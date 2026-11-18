@@ -5276,6 +5276,20 @@ button.speaker-badge:hover,
   animation: summarySpin 0.8s linear infinite;
 }
 
+.summary-elapsed-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.36);
+  color: #93c5fd;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 @keyframes summarySpin {
   to {
     transform: rotate(360deg);

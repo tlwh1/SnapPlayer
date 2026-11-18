@@ -651,6 +651,7 @@ class VideoSummaryRequest(BaseModel):
     llm_base_url: Optional[str] = None
     llm_api_key: Optional[str] = None
     allow_cc_fallback: bool = True
+    interactive: bool = False
     force_refresh: bool = False
     cache_only: bool = False
 
@@ -2652,6 +2653,8 @@ def _build_summary_response(
     chapters: list[dict[str, Any]],
     summary_source: str,
     summary_source_label: str,
+    interactive: bool,
+    allow_model_swap: bool,
     force_refresh: bool,
     cache_only: bool,
 ) -> dict[str, Any]:
@@ -2669,6 +2672,8 @@ def _build_summary_response(
         chapters=chapters,
         summary_source=summary_source,
         summary_source_label=summary_source_label,
+        interactive=interactive,
+        allow_model_swap=allow_model_swap,
         force_refresh=force_refresh,
         cache_only=cache_only,
     )
@@ -2701,6 +2706,11 @@ async def summarize_player_session(
         or "ko"
     )
     is_completed = getattr(session, "status", None) == LiveSessionStatus.COMPLETED
+    is_live_streaming = getattr(session, "status", None) in (
+        LiveSessionStatus.LOADING,
+        LiveSessionStatus.STREAMING,
+        LiveSessionStatus.SEEKING,
+    )
     try:
         segments, summary_source, summary_source_label = await asyncio.to_thread(
             _resolve_summary_segments_with_source,
@@ -2743,6 +2753,8 @@ async def summarize_player_session(
             chapters=chapters,
             summary_source=summary_source,
             summary_source_label=summary_source_label,
+            interactive=bool(req.interactive),
+            allow_model_swap=not is_live_streaming,
             force_refresh=bool(req.force_refresh),
             cache_only=bool(req.cache_only),
         )
@@ -2814,6 +2826,8 @@ async def summarize_batch_job(
             chapters=chapters,
             summary_source=summary_source,
             summary_source_label=summary_source_label,
+            interactive=bool(req.interactive),
+            allow_model_swap=True,
             force_refresh=bool(req.force_refresh),
             cache_only=bool(req.cache_only),
         )
@@ -2865,6 +2879,8 @@ async def generate_summary_from_segments(req: VideoSummaryRequest) -> dict[str, 
             chapters=chapters,
             summary_source=summary_source,
             summary_source_label=summary_source_label,
+            interactive=bool(req.interactive),
+            allow_model_swap=True,
             force_refresh=bool(req.force_refresh),
             cache_only=bool(req.cache_only),
         )

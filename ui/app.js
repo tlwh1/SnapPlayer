@@ -6723,9 +6723,6 @@ async function startLiveSession(opts = {}) {
             chunkPercent: 100,
             message: msg.message || "구간 자막 확보 완료",
           });
-          if (typeof liveSummaryCtrl?.maybePrefetchFastSummary === "function") {
-            liveSummaryCtrl.maybePrefetchFastSummary();
-          }
         } else if (msg.message) {
           setLiveWorkProgress({
             active: true,
@@ -11149,6 +11146,55 @@ function createSummaryController({
     requestSeq: 0,
     lastCompletedSignature: "",
     fastPrefetched: false,
+    startedAtMs: 0,
+    elapsedTimerId: null,
+    lastElapsedSec: null,
+    lastCached: false,
+
+    _formatElapsed(ms) {
+      const sec = Math.max(0, Number(ms || 0) / 1000);
+      if (sec < 60) return `${sec.toFixed(1)}초`;
+      const m = Math.floor(sec / 60);
+      const rem = (sec % 60).toFixed(0).padStart(2, "0");
+      return `${m}:${rem}`;
+    },
+
+    _syncElapsedDisplays() {
+      if (!ctrl.loading || !ctrl.startedAtMs) return;
+      const elapsedMs = Date.now() - ctrl.startedAtMs;
+      const elapsedSecInt = Math.floor(elapsedMs / 1000);
+      ctrl._setBadge(elapsedSecInt >= 1 ? `생성 중 ${elapsedSecInt}초` : "생성 중", {
+        loading: true,
+        visible: true,
+      });
+      const clockEl = summaryWrapEl?.querySelector(".summary-elapsed-clock");
+      if (clockEl) {
+        clockEl.textContent = `⏱ 경과 ${ctrl._formatElapsed(elapsedMs)}`;
+      }
+      const refreshBtn = summaryWrapEl?.querySelector(".summary-refresh-btn");
+      if (refreshBtn && ctrl.summary) {
+        refreshBtn.textContent = `생성 중 ${ctrl._formatElapsed(elapsedMs)}`;
+      }
+    },
+
+    _startElapsedTimer() {
+      ctrl._stopElapsedTimer({ saveElapsed: false });
+      ctrl.startedAtMs = Date.now();
+      ctrl.elapsedTimerId = setInterval(() => {
+        ctrl._syncElapsedDisplays();
+      }, 200);
+    },
+
+    _stopElapsedTimer({ saveElapsed = false } = {}) {
+      if (ctrl.elapsedTimerId !== null) {
+        clearInterval(ctrl.elapsedTimerId);
+        ctrl.elapsedTimerId = null;
+      }
+      if (saveElapsed && ctrl.startedAtMs > 0) {
+        ctrl.lastElapsedSec = Math.max(0.1, (Date.now() - ctrl.startedAtMs) / 1000);
+      }
+      ctrl.startedAtMs = 0;
+    },
 
     _setBadge(text, { loading = false, visible = true } = {}) {
       if (!badgeEl) return;
@@ -11198,6 +11244,7 @@ function createSummaryController({
 
     reset() {
       ctrl.requestSeq += 1;
+      ctrl._stopElapsedTimer({ saveElapsed: false });
       ctrl.summary = null;
       ctrl.markdown = "";
       ctrl.loading = false;
@@ -11206,6 +11253,8 @@ function createSummaryController({
       ctrl.currentTimelineIdx = -1;
       ctrl.lastCompletedSignature = "";
       ctrl.fastPrefetched = false;
+      ctrl.lastElapsedSec = null;
+      ctrl.lastCached = false;
       ctrl._setBadge(hasFastCcSource() ? "CC 가능" : "", { visible: hasFastCcSource() });
       if (ctrl.activeTab !== "primary") {
         ctrl.switchTab("primary");
@@ -11262,6 +11311,7 @@ function createSummaryController({
       const seq = ++ctrl.requestSeq;
       ctrl.loading = true;
       ctrl.error = "";
+      ctrl._startElapsedTimer();
       ctrl._setBadge("생성 중", { loading: true, visible: true });
       ctrl.render();
 
@@ -11279,6 +11329,7 @@ function createSummaryController({
         llm_base_url: meta.llmBaseUrl || null,
         chapters: Array.isArray(meta.chapters) ? meta.chapters : [],
         allow_cc_fallback: true,
+        interactive: !quiet,
         force_refresh: Boolean(forceRefresh),
         cache_only: false,
       };
@@ -11309,9 +11360,11 @@ function createSummaryController({
         }
         ctrl.summary = data.summary || null;
         ctrl.fallbackReason = data.fallback_reason || "";
+        ctrl.lastCached = Boolean(data.cached);
         ctrl.markdown = data.markdown || buildClientSummaryMarkdown(ctrl.summary);
         ctrl.activeKeyword = "";
         ctrl.loading = false;
+        ctrl._stopElapsedTimer({ saveElapsed: true });
         ctrl.error = "";
         const itemCount = Array.isArray(ctrl.summary?.timeline) ? ctrl.summary.timeline.length : 0;
         ctrl._setBadge(itemCount ? `${itemCount}구간` : "완료", { loading: false, visible: true });
@@ -11322,6 +11375,7 @@ function createSummaryController({
       } catch (err) {
         if (seq !== ctrl.requestSeq) return;
         ctrl.loading = false;
+        ctrl._stopElapsedTimer({ saveElapsed: false });
         ctrl.error = err?.message || "요약 타임라인 생성 중 오류가 발생했습니다.";
         ctrl._setBadge("오류", { loading: false, visible: Boolean(ctrl.summary) });
         ctrl.render();
@@ -11386,10 +11440,12 @@ function createSummaryController({
     render() {
       if (!summaryWrapEl) return;
       if (ctrl.loading && !ctrl.summary) {
+        const curElapsed = ctrl.startedAtMs ? ctrl._formatElapsed(Date.now() - ctrl.startedAtMs) : "0.0초";
         summaryWrapEl.innerHTML = `
           <div class="summary-loading-card">
             <div class="summary-spinner" aria-hidden="true"></div>
             <div class="summary-empty-title">체계적 요약 타임라인 생성 중...</div>
+            <div class="summary-elapsed-clock">⏱ 경과 ${escapeHtml(curElapsed)}</div>
             <p class="summary-empty-desc">자막 흐름과 주제를 분석해 클릭 가능한 타임라인 목차와 핵심 인사이트를 구성하고 있습니다.</p>
           </div>
         `;
@@ -11500,13 +11556,18 @@ function createSummaryController({
         `
         : "";
 
+      const elapsedBadge = ctrl.lastCached
+        ? " · 캐시 즉시"
+        : ctrl.lastElapsedSec !== null
+        ? ` · ${ctrl.lastElapsedSec.toFixed(1)}초`
+        : "";
       summaryWrapEl.innerHTML = `
         <div class="summary-toolbar">
           <div class="summary-toolbar-meta">
             <span class="summary-mode-pill${isAi ? "" : " is-extractive"}"${
               !isAi && ctrl.fallbackReason ? ` title="${escapeHtml(ctrl.fallbackReason)}"` : ""
             }>${isAi ? "✨ AI 체계적 요약" : "📋 구간 구조 요약"}</span>
-            <span>${timeline.length}개 구간 · ${Number(s.segment_count || 0)}문장</span>
+            <span>${timeline.length}개 구간 · ${Number(s.segment_count || 0)}문장${escapeHtml(elapsedBadge)}</span>
           </div>
           <div class="summary-toolbar-actions">
             <button type="button" class="btn btn-secondary btn-xs summary-refresh-btn" ${ctrl.loading ? "disabled" : ""} title="현재 자막 기준으로 요약 타임라인 다시 생성">${ctrl.loading ? "생성 중..." : "↻ 재생성"}</button>

@@ -189,14 +189,12 @@ def test_long_transcript_uses_hierarchical_map_reduce(tmp_path: Path) -> None:
         },
         ensure_ascii=False,
     )
-    class _MapReduceStub(_StubTranslator):
+    class _SinglePassDigestStub(_StubTranslator):
         def complete_chat(self, system_prompt: str, user_prompt: str, *, max_tokens: int = 384) -> str:
             self.calls.append((system_prompt, user_prompt, max_tokens))
-            if "Output ONLY valid JSON" in system_prompt:
-                return reduce_json
-            return "[0:00] 도입부: 노출 밸런스와 히스토그램 확인을 설명합니다."
+            return reduce_json
 
-    stub = _MapReduceStub()
+    stub = _SinglePassDigestStub()
     svc = VideoSummaryService(
         settings=AppSettings(),
         translator_registry=_StubRegistry(stub),  # type: ignore[arg-type]
@@ -208,7 +206,7 @@ def test_long_transcript_uses_hierarchical_map_reduce(tmp_path: Path) -> None:
         media_title="Masterclass",
         duration_sec=1200.0,
     )
-    assert len(stub.calls) >= 3  # Map 청크 + Reduce 통합 호출
+    assert len(stub.calls) == 1  # 장편 대본도 1회 압축 다이제스트 추론으로 지연 최소화
     assert res["summary"]["generator_mode"] == "ai"
     assert len(res["summary"]["timeline"]) == 2
 
@@ -422,7 +420,7 @@ def test_map_reduce_stays_within_1536_token_slot_budget_and_translates_fallback(
         },
         ensure_ascii=False,
     )
-    stub = _CtxEnforcingTranslator([map_korean] * 6 + [reduce_json])
+    stub = _CtxEnforcingTranslator([reduce_json])
     svc = VideoSummaryService(
         settings=AppSettings(),
         translator_registry=_StubRegistry(stub),  # type: ignore[arg-type]
@@ -437,6 +435,29 @@ def test_map_reduce_stays_within_1536_token_slot_budget_and_translates_fallback(
     )
     assert res["summary"]["generator_mode"] == "ai"
     assert res["summary"]["title"] == "필름 사진의 현실과 비용"
+    assert len(stub.calls) == 1
+
+    # 스트리밍 중 번역 특화(E2B) 모델 사용 시 12B 모델 스왑(핑퐁 병목) 없이 즉시 translate_batch 폴백 검증
+    e2b_stub = _CtxEnforcingTranslator()
+    svc_noswap = VideoSummaryService(
+        settings=AppSettings(),
+        translator_registry=_StubRegistry(e2b_stub),  # type: ignore[arg-type]
+        summary_repo=SqliteSummaryRepository(tmp_path / "noswap.db"),
+        has_local_model_fn=lambda mid: True,
+    )
+    noswap_res = svc_noswap.generate_summary(
+        segments=segs[:20],
+        media_identity="live_e2b.mp4",
+        media_title="Live Video",
+        duration_sec=100.0,
+        translator_backend="llm_local",
+        translator_model="17slever17/translate-gemma-4-sub-e2b-GGUF",
+        target_lang="ko",
+        allow_model_swap=False,
+    )
+    assert len(e2b_stub.calls) == 0  # complete_chat(모델 교체) 호출 없음
+    assert noswap_res["summary"]["generator_mode"] == "extractive"
+    assert noswap_res["summary"]["timeline"][0]["title"].startswith("[KO:ko]")
 
     # AI JSON 실패 시에도 폴백 요약이 목표 언어(target_lang)로 번역되는지 검증
     broken_stub = _CtxEnforcingTranslator(error=RuntimeError("model busy"))
