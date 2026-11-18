@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261118_1">
+  <link rel="stylesheet" href="/static/style.css?v=20261118_2">
 </head>
 <body>
   <div class="app-shell">
@@ -497,11 +497,18 @@
                     <option value="1.2">1.2x</option>
                     <option value="1.3">1.3x</option>
                   </select>
-                  <select id="liveTtsDucking" class="overlay-size-select" title="더빙 중 원본 영상 소리 크기(Auto-Ducking)">
+                  <select id="liveTtsDucking" class="overlay-size-select" title="더빙 중 원본 영상 소리 크기(Auto-Ducking · 5% 단위)">
                     <option value="0">원음 0%</option>
                     <option value="0.05">원음 5%</option>
+                    <option value="0.1">원음 10%</option>
                     <option value="0.15" selected>원음 15%</option>
+                    <option value="0.2">원음 20%</option>
+                    <option value="0.25">원음 25%</option>
                     <option value="0.3">원음 30%</option>
+                    <option value="0.35">원음 35%</option>
+                    <option value="0.4">원음 40%</option>
+                    <option value="0.45">원음 45%</option>
+                    <option value="0.5">원음 50%</option>
                   </select>
                   <button id="liveTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="선택한 성우 목소리 샘플 미리듣기">테스트</button>
                   <span id="liveTtsStatusBadge" class="quality-badge">대기</span>
@@ -918,28 +925,36 @@
       <div class="settings-modal-shell">
         <nav class="settings-nav" role="tablist" aria-label="설정 카테고리">
           <button type="button" class="settings-nav-btn is-active" data-settings-tab="quick" role="tab" aria-selected="true">
-            <span class="settings-nav-ico" aria-hidden="true">⚡</span>
+            <span class="settings-nav-ico" aria-hidden="true">
+              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            </span>
             <span class="settings-nav-copy">
               <strong>빠른 프로필</strong>
               <small>언어 · 모델 · 말투 · 용어집</small>
             </span>
           </button>
           <button type="button" class="settings-nav-btn" data-settings-tab="dubbing" role="tab" aria-selected="false">
-            <span class="settings-nav-ico" aria-hidden="true">🎙</span>
+            <span class="settings-nav-ico" aria-hidden="true">
+              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            </span>
             <span class="settings-nav-copy">
               <strong>더빙 · 화자</strong>
               <small>TTS 성우 · 속도 · 화자 분리</small>
             </span>
           </button>
           <button type="button" class="settings-nav-btn" data-settings-tab="source" role="tab" aria-selected="false">
-            <span class="settings-nav-ico" aria-hidden="true">📝</span>
+            <span class="settings-nav-ico" aria-hidden="true">
+              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            </span>
             <span class="settings-nav-copy">
               <strong>자막 소스</strong>
               <small>음성인식 · 외부자막 · OCR</small>
             </span>
           </button>
           <button type="button" class="settings-nav-btn" data-settings-tab="storage" role="tab" aria-selected="false">
-            <span class="settings-nav-ico" aria-hidden="true">💾</span>
+            <span class="settings-nav-ico" aria-hidden="true">
+              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+            </span>
             <span class="settings-nav-copy">
               <strong>버퍼 · 저장소</strong>
               <small>선행 버퍼 · 캐시 · 모델 용량</small>
@@ -947,14 +962,18 @@
           </button>
           <div class="settings-nav-divider" aria-hidden="true"></div>
           <button type="button" class="settings-nav-btn" data-settings-tab="advanced" role="tab" aria-selected="false">
-            <span class="settings-nav-ico" aria-hidden="true">🔧</span>
+            <span class="settings-nav-ico" aria-hidden="true">
+              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+            </span>
             <span class="settings-nav-copy">
               <strong>고급 엔진</strong>
               <small>백엔드 · 세부 프리셋 · 검수</small>
             </span>
           </button>
           <button type="button" class="settings-nav-btn" data-settings-tab="shortcuts" role="tab" aria-selected="false">
-            <span class="settings-nav-ico" aria-hidden="true">⌨</span>
+            <span class="settings-nav-ico" aria-hidden="true">
+              <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>
+            </span>
             <span class="settings-nav-copy">
               <strong>단축키 안내</strong>
               <small>재생 · 탐색 · 쉐도잉 키</small>
@@ -1098,8 +1117,15 @@
                   <select id="settingsTtsDucking">
                     <option value="0">원음 0% (더빙만)</option>
                     <option value="0.05">원음 5%</option>
+                    <option value="0.1">원음 10%</option>
                     <option value="0.15" selected>원음 15% (권장)</option>
+                    <option value="0.2">원음 20%</option>
+                    <option value="0.25">원음 25%</option>
                     <option value="0.3">원음 30%</option>
+                    <option value="0.35">원음 35%</option>
+                    <option value="0.4">원음 40%</option>
+                    <option value="0.45">원음 45%</option>
+                    <option value="0.5">원음 50%</option>
                   </select>
                 </div>
               </div>
@@ -1575,6 +1601,6 @@
   <script src="/static/auto-scroll-controller.js?v=20261118_1"></script>
   <script src="/static/tts-dubber.js?v=20261115_10"></script>
   <script src="/static/overlay-speaker.js?v=20261115_1"></script>
-  <script src="/static/app.js?v=20261118_6"></script>
+  <script src="/static/app.js?v=20261118_7"></script>
 </body>
 </html>

@@ -3714,7 +3714,7 @@ function populateTtsVoiceOptions(voiceSel, engineId, preferredVoiceId = "auto") 
   return chosen;
 }
 
-const TTS_DUCKING_LEVELS = [0, 0.05, 0.15, 0.3];
+const TTS_DUCKING_LEVELS = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5];
 
 function normalizeTtsDuckLevel(rawValue) {
   const num = Number(rawValue);

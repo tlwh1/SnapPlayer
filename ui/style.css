@@ -4514,6 +4514,8 @@ button.speaker-badge:hover,
   gap: 10px;
   width: 100%;
   padding: 9px 10px;
+  margin: 0;
+  box-sizing: border-box;
   border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
@@ -4535,9 +4537,26 @@ button.speaker-badge:hover,
 }
 
 .settings-nav-ico {
-  font-size: 15px;
-  line-height: 1;
-  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.08);
+  color: #94a3b8;
+  transition: background-color 0.14s, color 0.14s;
+}
+
+.settings-nav-btn:hover .settings-nav-ico {
+  background: rgba(59, 130, 246, 0.14);
+  color: #cbd5e1;
+}
+
+.settings-nav-btn.is-active .settings-nav-ico {
+  background: rgba(59, 130, 246, 0.24);
+  color: #60a5fa;
 }
 
 .settings-nav-copy {

@@ -749,10 +749,24 @@ def test_clipboard_paste_start_and_tts_ducking_options(monkeypatch) -> None:
     remote = TestClient(app, base_url="http://127.0.0.1", client=("192.168.1.20", 50000))
     assert remote.get("/api/system/clipboard").status_code == 403
 
-    # 3. AI 더빙 원음 덕킹 0 / 5 / 15 / 30% 범위
-    duck_block = html.split('id="liveTtsDucking"', 1)[1].split("</select>", 1)[0]
-    for val, label in (("0", "원음 0%"), ("0.05", "원음 5%"), ("0.15", "원음 15%"), ("0.3", "원음 30%")):
-        assert f'value="{val}"' in duck_block
-        assert label in duck_block
-    assert 'value="0.6"' not in duck_block
-    assert "TTS_DUCKING_LEVELS = [0, 0.05, 0.15, 0.3]" in js
+    # 3. AI 더빙 원음 덕킹 0% ~ 50% (5% 단위) 범위
+    expected_levels = (
+        ("0", "원음 0%"),
+        ("0.05", "원음 5%"),
+        ("0.1", "원음 10%"),
+        ("0.15", "원음 15%"),
+        ("0.2", "원음 20%"),
+        ("0.25", "원음 25%"),
+        ("0.3", "원음 30%"),
+        ("0.35", "원음 35%"),
+        ("0.4", "원음 40%"),
+        ("0.45", "원음 45%"),
+        ("0.5", "원음 50%"),
+    )
+    for select_id in ('id="liveTtsDucking"', 'id="settingsTtsDucking"'):
+        duck_block = html.split(select_id, 1)[1].split("</select>", 1)[0]
+        for val, label in expected_levels:
+            assert f'value="{val}"' in duck_block
+            assert label in duck_block
+        assert 'value="0.6"' not in duck_block
+    assert "TTS_DUCKING_LEVELS = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5]" in js
