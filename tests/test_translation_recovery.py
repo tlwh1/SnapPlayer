@@ -175,3 +175,45 @@ def test_null_chat_message_is_empty_and_triggers_recovery(monkeypatch, message):
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         monkeypatch.setattr(tr, "_ensure_started", lambda: (client, "http://test"))
         assert tr._chat_complete([], max_tokens=192) == ""
+
+
+def test_allow_unresolved_fallback_skips_single_bad_cue_without_caching_or_aborting_batch(tmp_path):
+    cache = SqliteTranslationCache(tmp_path / "c.db")
+    calls = []
+    emitted = []
+
+    class Translator:
+        def translate_batch(self, texts, *, on_group_translated=None, **kwargs):
+            calls.append(list(texts))
+            if len(texts) > 1:
+                raise TranslationResponseError("batch interrupted at cue 6")
+            if texts[0] == "bad cue 6":
+                raise TranslationResponseError("empty single response")
+            return [f"번역:{texts[0]}"]
+
+    cues = [
+        AsrSegment(5, 5.0, 6.0, "cue 5"),
+        AsrSegment(6, 6.0, 7.0, "bad cue 6"),
+        AsrSegment(7, 7.0, 8.0, "cue 7"),
+    ]
+    out = translate_chunk_with_cache(
+        cues,
+        Translator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="live-fallback",
+        use_cache=True,
+        context_before=["earlier"],
+        on_partial_translated=emitted.extend,
+        allow_unresolved_fallback=True,
+    )
+    assert [s.index for s in out] == [5, 6, 7]
+    assert out[0].translated_text == "번역:cue 5"
+    # 6번 대사는 원문 폴백을 유지하되 이후 7번 대사 번역을 중단하지 않음
+    assert out[1].translated_text == "bad cue 6"
+    assert out[2].translated_text == "번역:cue 7"
+    assert [s.index for s in emitted] == [5, 6, 7]
+    # 실패한 6번 폴백 원문은 번역 캐시에 오염 기록되지 않고 5·7번만 캐시됨
+    assert cache.get_stats()["count"] == 2
+    assert cache.get("bad cue 6", "en", "ko", out[1].translation_cache_key) is None

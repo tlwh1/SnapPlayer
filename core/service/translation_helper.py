@@ -325,6 +325,7 @@ def translate_chunk_with_cache(
     concise_dubbing: bool = False,
     work_priority: int = LIVE,
     cancel_check: Optional[Callable[[], bool]] = None,
+    allow_unresolved_fallback: bool = False,
 ) -> list[SubtitleSegment]:
     """캐시를 우선 조회한 뒤 미스된 대사만 번역기에 전달하고, 서브배치 완료 즉시 부분 스트리밍 콜백을 호출합니다."""
     if cancel_check is not None and cancel_check():
@@ -369,6 +370,7 @@ def translate_chunk_with_cache(
     translated_map: dict[int, str] = {}
     hit_indices: set[int] = set()
     preset_indices: set[int] = set()
+    unresolved_indices: set[int] = set()
     missing_indices: list[int] = []
     missing_texts: list[str] = []
     emitted_lock = threading.Lock()
@@ -577,10 +579,19 @@ def translate_chunk_with_cache(
             if cancel_check is not None and cancel_check():
                 return []
             if not value:
-                raise TranslationResponseError(
-                    f"{asr_chunk[idx].index}번 대사의 번역 응답을 재시도 후에도 받지 못했습니다. "
-                    "번역 모델 상태를 확인한 뒤 다시 시작해 주세요."
+                if not allow_unresolved_fallback:
+                    raise TranslationResponseError(
+                        f"{asr_chunk[idx].index}번 대사의 번역 응답을 재시도 후에도 받지 못했습니다. "
+                        "번역 모델 상태를 확인한 뒤 다시 시작해 주세요."
+                    )
+                fallback_val = sanitize_translated_subtitle_text(asr_chunk[idx].text) or asr_chunk[idx].text.strip()
+                logger.warning(
+                    "%d번 대사 번역 응답 미수신 — 원문 폴백(%r)으로 유지하고 다음 대사를 계속 진행합니다.",
+                    asr_chunk[idx].index,
+                    asr_chunk[idx].text[:40],
                 )
+                unresolved_indices.add(idx)
+                value = fallback_val
             recovered.append(value)
         translated_list = recovered
         if reflection_pass and callable(getattr(translator, "refine_batch", None)):
@@ -605,20 +616,29 @@ def translate_chunk_with_cache(
             if cancel_check is not None and cancel_check():
                 return []
             if isinstance(refined_list, list) and len(refined_list) == len(missing_texts):
-                translated_list = [clean_translation_response(r) or d for r, d in zip(refined_list, drafts)]
+                translated_list = [
+                    d if idx in unresolved_indices else (clean_translation_response(r) or d)
+                    for idx, r, d in zip(missing_indices, refined_list, drafts)
+                ]
 
         raw_tail_pairs: list[tuple[int, str]] = [
             (idx, tgt_text)
             for idx, tgt_text in zip(missing_indices, translated_list)
         ]
+        for idx, tgt_text in raw_tail_pairs:
+            if idx in unresolved_indices:
+                translated_map[idx] = tgt_text
         # _on_group 에서 이미 처리되지 않은 인덱스(또는 reflection_pass 경로)만 어조 일관화 후 기록
-        pending_tail = [p for p in raw_tail_pairs if p[0] not in translated_map or reflection_pass]
+        pending_tail = [
+            p for p in raw_tail_pairs
+            if p[0] not in unresolved_indices and (p[0] not in translated_map or reflection_pass)
+        ]
         if pending_tail:
             p_indices = [p[0] for p in pending_tail]
             p_harm = _finalize_group_texts(p_indices, [p[1] for p in pending_tail])
             for idx, cleaned_tgt in zip(p_indices, p_harm):
                 translated_map[idx] = cleaned_tgt
-                if use_cache and not defer_cache_write and cleaned_tgt:
+                if use_cache and not defer_cache_write and cleaned_tgt and idx not in unresolved_indices:
                     cache_repo.put(asr_chunk[idx].text, cleaned_tgt, source_lang, target_lang, storage_keys[idx])
 
     out: list[SubtitleSegment] = []
@@ -655,6 +675,7 @@ def translate_chunk_with_cache(
                 register_tracker=register_tracker,
                 concise_dubbing=concise_dubbing,
                 work_priority=work_priority, cancel_check=cancel_check,
+                allow_unresolved_fallback=allow_unresolved_fallback,
             )
             out.extend(child_subs)
             continue

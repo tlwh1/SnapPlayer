@@ -3563,6 +3563,7 @@ class LivePlayerSession:
                 register_tracker=self._register_tracker,
                 concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                 cancel_check=lambda: self._is_stale(epoch_gen),
+                allow_unresolved_fallback=True,
             )
             eff_tgt_ext = self._effective_target_lang(self.detected_language)
             for sub in translated:
@@ -4418,6 +4419,7 @@ class LivePlayerSession:
                     register_tracker=self._register_tracker,
                     concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                     cancel_check=lambda: self._is_stale(plan.epoch_gen),
+                    allow_unresolved_fallback=True,
                 )
 
                 if self._is_stale(plan.epoch_gen):

@@ -157,6 +157,7 @@ class PipelineService:
             reflection_pass=reflection_pass,
             register_tracker=register_tracker,
             work_priority=BATCH,
+            allow_unresolved_fallback=True,
         )
 
     def _try_extract_existing_subtitles(
