@@ -72,6 +72,17 @@ def parse_numbered_output(raw_text: str, expected_count: int) -> Optional[list[s
     return [mapped[i] for i in range(1, expected_count + 1)]
 
 
+_STAGE_CUE_STRIP_RE = re.compile(r"\[[^\]]{1,32}\]")
+_NON_SPOKEN_CHARS_RE = re.compile(r"[\s.,?!'\"“”‘’…·—–~:;()\[\]{}/\\|<>]+")
+
+
+def count_spoken_chars(text: str, target_lang: str = "ko") -> int:
+    """무대 지시어([음악])·공백·문장부호를 제외하고 실제 발화 음절/문자 수를 계산합니다."""
+    without_cues = _STAGE_CUE_STRIP_RE.sub("", str(text or ""))
+    cleaned = _NON_SPOKEN_CHARS_RE.sub("", without_cues)
+    return len(cleaned)
+
+
 def estimate_target_char_budget(duration_sec: Optional[float], target_lang: str = "ko") -> Optional[int]:
     """발화 슬롯 길이를 기준으로 자연스러운 더빙·자막 가독성 목표 글자 수 예산을 계산합니다."""
     if duration_sec is None or float(duration_sec) <= 0.25:
@@ -83,6 +94,65 @@ def estimate_target_char_budget(duration_sec: Optional[float], target_lang: str 
     if code in {"ja", "zh"}:
         return max(7, min(42, int(round(dur * 5.8))))
     return max(16, min(92, int(round(dur * 14.0))))
+
+
+def estimate_spoken_char_budget(duration_sec: Optional[float], target_lang: str = "ko") -> Optional[int]:
+    """TTS 급가속(1.5x+) 없이 1.0~1.15x 속도로 자연스럽게 낭독 가능한 발화 음절 수 예산을 계산합니다."""
+    if duration_sec is None or float(duration_sec) <= 0.35:
+        return None
+    dur = float(duration_sec)
+    code = (target_lang or "ko").strip().lower()[:2]
+    if code == "ko":
+        return max(7, min(38, int(round(dur * 5.4))))
+    if code in {"ja", "zh"}:
+        return max(6, min(34, int(round(dur * 4.8))))
+    return max(12, min(76, int(round(dur * 11.5))))
+
+
+def find_dubbing_overbudget_items(
+    segments: list[Any],
+    translated_texts: list[str],
+    *,
+    line_hints: Optional[list[dict[str, Any]]] = None,
+    target_lang: str = "ko",
+    tolerance_ratio: float = 1.25,
+    min_excess_chars: int = 3,
+) -> list[dict[str, Any]]:
+    """발화 슬롯 예산을 유의미하게 초과해 더빙 급가속을 유발할 수 있는 대사 목록을 추출합니다."""
+    items: list[dict[str, Any]] = []
+    for idx, (seg, tr_text) in enumerate(zip(segments, translated_texts)):
+        clean_tr = str(tr_text or "").strip()
+        if not clean_tr or _PURE_STAGE_ONLY_RE.match(clean_tr):
+            continue
+        start = float(getattr(seg, "start_sec", 0.0) or 0.0)
+        end = float(getattr(seg, "end_sec", 0.0) or 0.0)
+        dur = max(0.0, end - start)
+        if dur < 0.50:
+            continue
+        budget = estimate_spoken_char_budget(dur, target_lang)
+        if not budget:
+            continue
+        spoken_len = count_spoken_chars(clean_tr, target_lang)
+        threshold = max(budget + int(min_excess_chars), int(round(budget * float(tolerance_ratio))))
+        if spoken_len <= threshold:
+            continue
+        hint = (line_hints[idx] if line_hints and idx < len(line_hints) else None) or {}
+        src_text = str(getattr(seg, "text", getattr(seg, "source_text", "")) or "").strip()
+        if not src_text:
+            continue
+        items.append(
+            {
+                "index": idx,
+                "src": src_text,
+                "draft": clean_tr,
+                "sec": round(dur, 2),
+                "spoken_len": spoken_len,
+                "budget": budget,
+                "speaker": str(hint.get("speaker") or getattr(seg, "speaker", "") or "").strip(),
+                "register": str(hint.get("register") or "").strip().lower(),
+            }
+        )
+    return items
 
 
 def build_asr_line_hints(
@@ -111,6 +181,9 @@ def build_asr_line_hints(
         item: dict[str, Any] = {"sec": dur, "max_chars": budget, "speaker": spk_label, "register": reg}
         if concise_dubbing:
             item["concise"] = True
+            spoken_budget = estimate_spoken_char_budget(dur, target_lang) if dur > 0.35 else None
+            if spoken_budget:
+                item["spoken_budget"] = spoken_budget
         hints.append(item)
     return hints
 
@@ -119,11 +192,17 @@ def format_cue_hints_block(
     line_hints: Optional[list[dict[str, Any]]],
     expected_count: int,
     *,
-    header: str = "[Cue Timing & Speaker Hints - pacing guide only; NEVER cut source meaning/nuance to shrink chars, and NEVER copy tags into output]",
+    header: Optional[str] = None,
 ) -> str:
     """각 줄의 발화 길이·목표 글자 수·화자·어조 정보를 보조 힌트 블록으로 포맷합니다."""
     if not line_hints or len(line_hints) != expected_count:
         return ""
+    is_concise = _hinted_concise_mode(line_hints)
+    resolved_header = header or (
+        "[Cue Timing & Speaker Hints (Dubbing Concise Mode) - keep Korean spoken phrasing crisp within `<= N chars` / spoken syllable budget so AI dubbing fits naturally without rushing; keep core meaning, NEVER copy tags]"
+        if is_concise
+        else "[Cue Timing & Speaker Hints - pacing guide only; NEVER cut source meaning/nuance to shrink chars, and NEVER copy tags into output]"
+    )
     rows: list[str] = []
     has_speaker = any(str((h or {}).get("speaker") or "").strip() for h in line_hints)
     for idx, h in enumerate(line_hints, start=1):
@@ -132,8 +211,10 @@ def format_cue_hints_block(
         parts: list[str] = []
         sec = float(h.get("sec") or 0.0)
         max_chars = h.get("max_chars")
+        spoken_budget = h.get("spoken_budget")
         if max_chars:
-            parts.append(f"<= {int(max_chars)} chars" + (f" ({sec:.1f}s)" if sec > 0 else ""))
+            spoken_note = f" / ~{int(spoken_budget)} spoken" if spoken_budget else ""
+            parts.append(f"<= {int(max_chars)} chars{spoken_note}" + (f" ({sec:.1f}s)" if sec > 0 else ""))
         elif sec > 0:
             parts.append(f"{sec:.1f}s")
         spk = str(h.get("speaker") or "").strip()
@@ -148,7 +229,7 @@ def format_cue_hints_block(
             rows.append(f"#{idx}: " + ", ".join(parts))
     if not rows:
         return ""
-    return f"{header}\n" + "\n".join(rows) + "\n\n"
+    return f"{resolved_header}\n" + "\n".join(rows) + "\n\n"
 
 
 def _hinted_register_mode(line_hints: Optional[list[dict[str, Any]]]) -> str:
@@ -235,7 +316,12 @@ def build_numbered_translation_messages(
         if norm_glossary
         else ""
     )
-    pair_rule = _language_pair_style_rule(src_name, tgt_name)
+    pair_rule = _language_pair_style_rule(
+        src_name,
+        tgt_name,
+        register_mode=_hinted_register_mode(line_hints),
+        concise_dubbing=_hinted_concise_mode(line_hints),
+    )
     system_rules = (
         f"You are an expert {src_name}-to-{tgt_name} video subtitle translator specializing in spoken dialogue.\n"
         "Rules:\n"
@@ -743,9 +829,15 @@ def build_json_reflection_messages(
     norm_glossary = normalize_glossary(glossary)
     glossary_block = f"\n\n[Glossary / Proper Nouns]\n{norm_glossary}" if norm_glossary else ""
     reg_rule = _reflection_register_rule(line_hints)
+    is_concise = _hinted_concise_mode(line_hints)
+    fidelity_rule = (
+        f"1. Audit DRAFT against SRC carefully: preserve core meaning, facts, and speaker intent into brisk, natural spoken {tgt_name} (구어체), while trimming redundant fillers and keeping lines within the [Cue Timing & Speaker Hints] dubbing char/spoken budget so voice dubbing never rushes. Replace stiff translationese ('~것입니다', '~되어지다').\n"
+        if is_concise
+        else f"1. Audit DRAFT against SRC carefully: if DRAFT omitted any nuance, modifier, imagery, contrast, or key detail from SRC, flattened vivid expression into a generic summary (e.g. '정말 멋져요'), or mistranslated a term (e.g. '10-stop filter'->'10단계 필터'), RESTORE the full original meaning and nuance cleanly into vivid natural spoken {tgt_name} (구어체). Replace stiff translationese ('~것입니다', '~되어지다'), and NEVER sacrifice source meaning or nuance to force a shorter line.\n"
+    )
     sys_msg = (
         f"You are a senior {src_name}-to-{tgt_name} subtitle editor performing a second-pass spoken-dialogue fidelity review.\n"
-        f"1. Audit DRAFT against SRC carefully: if DRAFT omitted any nuance, modifier, imagery, contrast, or key detail from SRC, flattened vivid expression into a generic summary (e.g. '정말 멋져요'), or mistranslated a term (e.g. '10-stop filter'->'10단계 필터'), RESTORE the full original meaning and nuance cleanly into vivid natural spoken {tgt_name} (구어체). Replace stiff translationese ('~것입니다', '~되어지다'), and NEVER sacrifice source meaning or nuance to force a shorter line.\n"
+        f"{fidelity_rule}"
         f"{reg_rule}"
         f"3. Enforce [Glossary] if provided; eliminate ALL stray kana, kanji, foreign Hanzi characters, or untranslated foreign common nouns (keep only standard acronyms like GPU/AI or proper names); remove any parenthetical original-language glosses like '퀸지(quinzee)' or '단어(word)'.\n"
         "4. Judge each line strictly from its own SRC — NEVER repeat [Previous Context] and NEVER borrow words or pull clauses from neighboring lines; if DRAFT merged the next line into id=k, split it back so every id matches its own SRC 1:1.\n"
@@ -820,4 +912,79 @@ def build_translategemma_translation_messages(
             f"Please translate the following {src_name} lines into {tgt_name}:\n\n\n{numbered_in}"
         )
     return [{"role": "user", "content": header + body}]
+
+
+def _format_dubbing_condense_rows(items: list[dict[str, Any]]) -> str:
+    rows: list[str] = []
+    for i, item in enumerate(items, start=1):
+        sec = float(item.get("sec") or 0.0)
+        budget = int(item.get("budget") or 12)
+        spoken_len = int(item.get("spoken_len") or 0)
+        reg = str(item.get("register") or "").strip().lower()
+        reg_tag = " | Register: polite (~해요/~예요체)" if reg == "polite" else (" | Register: casual (반말 ~어/~야)" if reg == "casual" else "")
+        spk = str(item.get("speaker") or "").strip()
+        spk_tag = f" | Speaker {spk}" if spk else ""
+        src = str(item.get("src") or "").strip()
+        draft = str(item.get("draft") or "").strip()
+        rows.append(
+            f"{i}. [Slot {sec:.1f}s | Target <= {budget} spoken syllables (now {spoken_len}){spk_tag}{reg_tag}]\n"
+            f"   SRC: {src}\n"
+            f"   DRAFT: {draft}"
+        )
+    return "\n".join(rows)
+
+
+def build_json_dubbing_condense_messages(
+    items: list[dict[str, Any]],
+    *,
+    src_name: str,
+    tgt_name: str,
+    glossary: Optional[str] = None,
+) -> list[dict[str, str]]:
+    """발화 시간 예산을 초과한 더빙 번역문을 음절 예산 이내의 간결한 구어체로 압축하는 JSON 메시지를 생성합니다."""
+    norm_glossary = normalize_glossary(glossary)
+    glossary_block = f"\n\n[Glossary / Proper Nouns]\n{norm_glossary}" if norm_glossary else ""
+    sys_msg = (
+        f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
+        "The DRAFT translations below are too long to be spoken naturally within each video slot (`Slot Xs`), which would force fast-forward audio.\n"
+        "Rewrite EACH DRAFT into crisp, idiomatic spoken Korean (구어체) that fits comfortably within its `Target <= N spoken syllables` budget:\n"
+        "1. Keep the core meaning, key facts, and exact numbers from SRC intact, while cutting filler words, redundant modifiers, and wordy connective phrases.\n"
+        "2. Strictly preserve the speaker's register (`Register: polite` -> ~해요/~예요, `Register: casual` -> 자연스러운 반말 ~어/~야, or match DRAFT's register if unspecified).\n"
+        "3. Never cut a sentence off mid-thought, never leave untranslated foreign common words, and strictly preserve [Glossary] terms.\n"
+        '4. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering ids 1..'
+        f"{len(items)} strictly 1:1."
+        f"{glossary_block}"
+    )
+    rows_txt = _format_dubbing_condense_rows(items)
+    user_msg = (
+        f"[Over-budget lines ({len(items)})]\n{rows_txt}\n\n"
+        f'Return valid JSON `{{"translations": [{{"id": 1, "text": "..."}}, ...]}}` with concise spoken {tgt_name} strictly within each syllable budget:'
+    )
+    return [
+        {"role": "system", "content": sys_msg},
+        {"role": "user", "content": user_msg},
+    ]
+
+
+def build_numbered_dubbing_condense_messages(
+    items: list[dict[str, Any]],
+    *,
+    src_name: str,
+    tgt_name: str,
+    glossary: Optional[str] = None,
+) -> list[dict[str, str]]:
+    """JSON Schema 미지원 모델용 번호 형식 더빙 길이 축약 리라이트 메시지를 생성합니다."""
+    norm_glossary = normalize_glossary(glossary)
+    glossary_block = f"[Glossary / Proper Nouns]\n{norm_glossary}\n\n" if norm_glossary else ""
+    rows_txt = _format_dubbing_condense_rows(items)
+    user_msg = (
+        f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
+        "Rewrite each DRAFT into crisp, natural spoken Korean (구어체) within its `Target <= N spoken syllables` budget.\n"
+        "Keep core meaning, numbers, [Glossary] terms, and speaker register (~해요 vs 반말), trimming only redundant fillers and wordy phrasing.\n"
+        f"Output ONLY numbered lines `1. ...`..`{len(items)}. ...` with plain text.\n\n"
+        f"{glossary_block}"
+        f"[Over-budget lines ({len(items)})]\n{rows_txt}\n\n"
+        f"Output ONLY condensed lines 1..{len(items)}:"
+    )
+    return [{"role": "user", "content": user_msg}]
 

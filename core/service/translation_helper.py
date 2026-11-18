@@ -16,8 +16,14 @@ from core.domain.models import AsrSegment, LivePlayerOptions, PipelineOptions, S
 from core.infra.subtitle.postprocessor import wrap_korean_subtitle
 from core.infra.translation.prompt_utils import (
     build_asr_line_hints,
+    build_json_dubbing_condense_messages,
+    count_spoken_chars,
+    find_dubbing_overbudget_items,
     glossary_digest,
     normalize_glossary,
+    parse_json_translation_output,
+    parse_numbered_output,
+    resolve_llm_language_name,
     sanitize_translated_subtitle_text,
     clean_translation_response,
     TranslationResponseError,
@@ -140,6 +146,97 @@ def _call_translate_batch(
     if _supports_kwarg(translator.translate_batch, "cancel_check"):
         kwargs["cancel_check"] = cancel_check
     return translator.translate_batch(texts, **kwargs)  # type: ignore[arg-type]
+
+
+def _accept_condensed_translation(draft: str, candidate: str, *, target_lang: str) -> Optional[str]:
+    """축약 리라이트 결과가 실제로 발화 음절 수를 줄였고 손상되지 않았는지 검증합니다."""
+    cleaned = clean_translation_response(candidate)
+    if not cleaned:
+        return None
+    orig_spoken = count_spoken_chars(draft, target_lang)
+    new_spoken = count_spoken_chars(cleaned, target_lang)
+    if new_spoken < 2 or new_spoken >= orig_spoken:
+        return None
+    # 지나친 정보 소실(원래 문장의 30% 미만으로 과도 절단) 방지
+    if orig_spoken >= 12 and new_spoken < max(4, int(orig_spoken * 0.30)):
+        return None
+    return cleaned
+
+
+def _condense_overbudget_translations(
+    segments: list[AsrSegment],
+    translated_texts: list[str],
+    line_hints: list[dict[str, Any]],
+    translator: TranslatorInterface,
+    *,
+    source_lang: str,
+    target_lang: str,
+    glossary: str,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> list[str]:
+    """concise_dubbing 활성화 시 발화 시간 예산을 초과한 대사만 선택적으로 압축 리라이트합니다."""
+    if not segments or len(segments) != len(translated_texts):
+        return list(translated_texts)
+    if cancel_check is not None and cancel_check():
+        return list(translated_texts)
+
+    over_items = find_dubbing_overbudget_items(
+        segments,
+        translated_texts,
+        line_hints=line_hints,
+        target_lang=target_lang,
+    )
+    if not over_items:
+        return list(translated_texts)
+
+    rewritten: Optional[list[str]] = None
+    condense_fn = getattr(translator, "condense_for_dubbing_batch", None)
+    if callable(condense_fn):
+        try:
+            kwargs: dict[str, object] = {
+                "source_lang": source_lang,
+                "target_lang": target_lang,
+            }
+            if glossary and _supports_kwarg(condense_fn, "glossary"):
+                kwargs["glossary"] = glossary
+            rewritten = condense_fn(over_items, **kwargs)
+        except WorkCancelled:
+            raise
+        except Exception as exc:
+            logger.warning("더빙 길이 축약 리라이트 실패(원 번역 유지): %s", exc)
+            rewritten = None
+    elif callable(getattr(translator, "complete_chat", None)):
+        try:
+            msgs = build_json_dubbing_condense_messages(
+                over_items,
+                src_name=resolve_llm_language_name(source_lang, default="Japanese"),
+                tgt_name=resolve_llm_language_name(target_lang, default="Korean"),
+                glossary=glossary,
+            )
+            raw = translator.complete_chat(
+                msgs[0]["content"],
+                msgs[1]["content"],
+                max_tokens=min(1024, max(192, len(over_items) * 80 + 96)),
+            )
+            rewritten = parse_json_translation_output(raw, len(over_items)) or parse_numbered_output(
+                raw, len(over_items)
+            )
+        except WorkCancelled:
+            raise
+        except Exception as exc:
+            logger.warning("범용 LLM 더빙 길이 축약 실패(원 번역 유지): %s", exc)
+            rewritten = None
+
+    if not isinstance(rewritten, list) or len(rewritten) != len(over_items):
+        return list(translated_texts)
+
+    result = list(translated_texts)
+    for item, candidate in zip(over_items, rewritten):
+        idx = int(item["index"])
+        accepted = _accept_condensed_translation(result[idx], str(candidate or ""), target_lang=target_lang)
+        if accepted is not None:
+            result[idx] = accepted
+    return result
 
 
 def translate_chunk_with_cache(
@@ -299,6 +396,17 @@ def translate_chunk_with_cache(
                 sanitize_translated_subtitle_text(t) or t
                 for t in _harmonize_indices(grp_c_indices, grp_raw_texts)
             ]
+            if concise_dubbing:
+                grp_harm_texts = _condense_overbudget_translations(
+                    [asr_chunk[i] for i in grp_c_indices],
+                    grp_harm_texts,
+                    [all_hints[i] for i in grp_c_indices],
+                    translator,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    glossary=norm_glossary,
+                    cancel_check=cancel_check,
+                )
             for c_idx, cleaned_tgt in zip(grp_c_indices, grp_harm_texts):
                 src_text = asr_chunk[c_idx].text
                 translated_map[c_idx] = cleaned_tgt
@@ -391,6 +499,17 @@ def translate_chunk_with_cache(
                 sanitize_translated_subtitle_text(t) or t
                 for t in _harmonize_indices(p_indices, [p[1] for p in pending_tail])
             ]
+            if concise_dubbing:
+                p_harm = _condense_overbudget_translations(
+                    [asr_chunk[i] for i in p_indices],
+                    p_harm,
+                    [all_hints[i] for i in p_indices],
+                    translator,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    glossary=norm_glossary,
+                    cancel_check=cancel_check,
+                )
             for idx, cleaned_tgt in zip(p_indices, p_harm):
                 translated_map[idx] = cleaned_tgt
                 if use_cache and not defer_cache_write and cleaned_tgt:

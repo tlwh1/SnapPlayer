@@ -100,3 +100,139 @@ def test_pure_stage_cue_preserves_brackets_and_stays_silent_in_tts(tmp_path) -> 
     assert [s.translated_text for s in out] == ["바로 시작할게요.", "[음악]"]
     assert normalize_tts_text(out[1].translated_text, lang="ko") == ""
     assert "~해요/~예요" in _language_pair_style_rule("English", "Korean")
+
+
+def test_find_dubbing_overbudget_items_and_spoken_char_counter() -> None:
+    from core.infra.translation.prompt_utils import (
+        count_spoken_chars,
+        estimate_spoken_char_budget,
+        find_dubbing_overbudget_items,
+    )
+
+    # 공백·문장부호·[음악]은 발화 음절 수에서 제외 ("안녕오늘어때" = 6자)
+    assert count_spoken_chars("안녕, 오늘 어때? [음악]") == 6
+    assert estimate_spoken_char_budget(2.0, "ko") == 11
+
+    segs = [
+        AsrSegment(1, 0.0, 2.0, "It is really amazing out here.", language="en"),
+        AsrSegment(2, 2.5, 4.5, "Look at that.", language="en"),
+        AsrSegment(3, 5.0, 6.2, "[music]", language="en"),
+    ]
+    translations = [
+        "와 여기는 바깥 풍경이 정말 말도 안 되게 멋지네요.",  # 20 spoken (> threshold 14 for 2.0s)
+        "저기 좀 봐봐.",  # 5 spoken (예산 이내)
+        "[음악]",  # 무대 지시어 제외
+    ]
+    items = find_dubbing_overbudget_items(segs, translations, target_lang="ko")
+    assert len(items) == 1
+    assert items[0]["index"] == 0
+    assert items[0]["budget"] == 11
+    assert items[0]["spoken_len"] == 20
+
+
+def test_concise_dubbing_condenses_only_overbudget_lines_and_caches(tmp_path) -> None:
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+
+    cache = SqliteTranslationCache(tmp_path / "dub_cache.db")
+    condensed_requests: list[list[dict]] = []
+    partial_emitted: list[str] = []
+
+    class CondenseTranslator:
+        def translate_batch(self, texts, *, on_group_translated=None, **kwargs):
+            res = [
+                "지금 바깥 풍경이 믿을 수 없을 만큼 정말로 끝내주네요." if "amazing" in t else "저기 좀 봐."
+                for t in texts
+            ]
+            if on_group_translated:
+                on_group_translated(list(range(len(res))), res)
+            return res
+
+        def condense_for_dubbing_batch(self, items, *, source_lang, target_lang, glossary=None):
+            condensed_requests.append(list(items))
+            return ["여기 풍경 진짜 끝내줘!"]
+
+    segs = [
+        AsrSegment(1, 0.0, 2.0, "It is really amazing out here.", language="en"),
+        AsrSegment(2, 2.5, 4.5, "Look at that.", language="en"),
+    ]
+    out = translate_chunk_with_cache(
+        segs,
+        CondenseTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="dub-test|dub=1",
+        use_cache=True,
+        context_before=[],
+        concise_dubbing=True,
+        on_partial_translated=lambda subs: partial_emitted.extend(s.translated_text for s in subs),
+    )
+
+    assert len(condensed_requests) == 1
+    assert len(condensed_requests[0]) == 1
+    assert condensed_requests[0][0]["index"] == 0
+    assert [s.translated_text for s in out] == ["여기 풍경 진짜 끝내줘!", "저기 좀 봐."]
+    assert partial_emitted == ["여기 풍경 진짜 끝내줘!", "저기 좀 봐."]
+    # 2회차 호출 시 축약된 최종 결과가 캐시 히트됨
+    out2 = translate_chunk_with_cache(
+        segs,
+        CondenseTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="dub-test|dub=1",
+        use_cache=True,
+        context_before=[],
+        concise_dubbing=True,
+    )
+    assert [s.translated_text for s in out2] == ["여기 풍경 진짜 끝내줘!", "저기 좀 봐."]
+    assert len(condensed_requests) == 1
+
+
+def test_concise_dubbing_rejects_bad_condensation_and_falls_back_to_complete_chat(tmp_path) -> None:
+    import json
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+
+    cache = SqliteTranslationCache(tmp_path / "dub_fallback.db")
+
+    class ChatFallbackTranslator:
+        def translate_batch(self, texts, **kwargs):
+            return ["오늘은 정말로 바깥 날씨가 믿기 어려울 만큼 화창하고 좋네요." for _ in texts]
+
+        def complete_chat(self, system_prompt, user_prompt, *, max_tokens=256):
+            return json.dumps({"translations": [{"id": 1, "text": "오늘 날씨 진짜 좋네!"}]}, ensure_ascii=False)
+
+    segs = [AsrSegment(1, 0.0, 2.0, "Weather is unbelievably nice today.", language="en")]
+    out = translate_chunk_with_cache(
+        segs,
+        ChatFallbackTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="chat-dub",
+        use_cache=True,
+        context_before=[],
+        concise_dubbing=True,
+    )
+    assert out[0].translated_text == "오늘 날씨 진짜 좋네!"
+
+    # 길이가 줄지 않거나 과도 절단된 리라이트는 거부하고 초벌 번역 유지
+    class BadCondenseTranslator:
+        def translate_batch(self, texts, **kwargs):
+            return ["오늘은 정말 바깥 날씨가 너무나도 화창하고 좋네요." for _ in texts]
+
+        def condense_for_dubbing_batch(self, items, **kwargs):
+            return ["오늘."]  # 너무 짧음 (과도한 정보 소실)
+
+    out_bad = translate_chunk_with_cache(
+        segs,
+        BadCondenseTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="bad-dub",
+        use_cache=False,
+        context_before=[],
+        concise_dubbing=True,
+    )
+    assert out_bad[0].translated_text == "오늘은 정말 바깥 날씨가 너무나도 화창하고 좋네요."

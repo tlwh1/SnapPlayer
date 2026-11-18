@@ -27,8 +27,10 @@ from config import LANGUAGE_MAP
 from core.domain.interfaces import TranslatorInterface
 from core.infra.translation.local_llm_adapter import LocalLlmTranslator
 from core.infra.translation.prompt_utils import (
+    build_json_dubbing_condense_messages,
     build_json_reflection_messages,
     build_json_translation_messages,
+    build_numbered_dubbing_condense_messages,
     build_numbered_reflection_messages,
     build_subtitle_json_schema,
     build_translategemma_translation_messages,
@@ -1116,6 +1118,124 @@ class LlamaCppTranslator(TranslatorInterface):
         for orig_idx, refined_text in zip(non_empty_indices, refined_inputs):
             output[orig_idx] = refined_text or drafts[orig_idx]
         return output
+
+    def _condense_group(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        src_name: str,
+        tgt_name: str,
+        glossary: Optional[str] = None,
+        force_plain: bool = False,
+    ) -> list[str]:
+        if not items:
+            return []
+        use_json = (not force_plain) and self._json_schema_supported
+        if use_json:
+            messages = build_json_dubbing_condense_messages(
+                items,
+                src_name=src_name,
+                tgt_name=tgt_name,
+                glossary=glossary,
+            )
+            schema = build_subtitle_json_schema(len(items))
+        else:
+            messages = build_numbered_dubbing_condense_messages(
+                items,
+                src_name=src_name,
+                tgt_name=tgt_name,
+                glossary=glossary,
+            )
+            schema = None
+        max_tokens = min(1024, max(192, len(items) * 80 + 96))
+        try:
+            raw = self._chat_complete(
+                messages,
+                max_tokens=max_tokens,
+                response_format=schema,
+                cache_prompt=True,
+            )
+        except _JsonSchemaUnsupportedError as exc:
+            logger.info("llama-server 더빙 길이 축약 JSON Schema 미지원 감지로 번호 모드로 폴백합니다: %s", exc)
+            self._json_schema_supported = False
+            return self._condense_group(
+                items,
+                src_name=src_name,
+                tgt_name=tgt_name,
+                glossary=glossary,
+                force_plain=True,
+            )
+        except Exception as exc:
+            logger.warning("llama.cpp 더빙 길이 축약 실패(초벌 유지): %s", exc)
+            return [str(it.get("draft") or "") for it in items]
+
+        parsed = (
+            parse_json_translation_output(raw, len(items))
+            if use_json
+            else parse_numbered_output(raw, len(items))
+        )
+        if parsed is not None:
+            cleaned = [clean_translation_response(v) for v in parsed]
+            if all(cleaned):
+                return cleaned
+        if len(items) > 1:
+            mid = len(items) // 2
+            return self._condense_group(
+                items[:mid],
+                src_name=src_name,
+                tgt_name=tgt_name,
+                glossary=glossary,
+                force_plain=force_plain,
+            ) + self._condense_group(
+                items[mid:],
+                src_name=src_name,
+                tgt_name=tgt_name,
+                glossary=glossary,
+                force_plain=force_plain,
+            )
+        return [str(it.get("draft") or "") for it in items]
+
+    def condense_for_dubbing_batch(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        source_lang: str,
+        target_lang: str,
+        glossary: Optional[str] = None,
+    ) -> list[str]:
+        """발화 시간 예산을 초과한 더빙 대사만 선택적으로 간결 구어체로 리라이트합니다."""
+        if not items:
+            return []
+        src_name = resolve_llm_language_name(source_lang, LANGUAGE_MAP, default="Japanese")
+        tgt_name = resolve_llm_language_name(target_lang, LANGUAGE_MAP, default="Korean")
+        with self._translate_lock:
+            groups = [
+                items[start : start + self._group_size]
+                for start in range(0, len(items), self._group_size)
+            ]
+            if len(groups) == 1:
+                return self._condense_group(
+                    groups[0],
+                    src_name=src_name,
+                    tgt_name=tgt_name,
+                    glossary=glossary,
+                )
+            condensed: list[str] = []
+            par_groups = max(1, int(self._active_parallel_groups or self._parallel_groups))
+            for w_start in range(0, len(groups), par_groups):
+                wave = groups[w_start : w_start + par_groups]
+                condensed.extend(
+                    self._run_wave_parallel(
+                        wave,
+                        lambda grp: self._condense_group(
+                            grp,
+                            src_name=src_name,
+                            tgt_name=tgt_name,
+                            glossary=glossary,
+                        ),
+                    )
+                )
+            return condensed
 
     def unload(self) -> None:
         with self._state_lock:

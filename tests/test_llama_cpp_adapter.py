@@ -595,3 +595,37 @@ def test_registry_caps_e2b_group_size_to_one_and_concise_dubbing_prompt(tmp_path
         line_hints=hints,
     )
     assert "[Dubbing Conciseness ON]" in msgs[0]["content"]
+    assert "spoken" in msgs[1]["content"]
+
+
+def test_llama_cpp_condense_for_dubbing_batch_json_and_fallback(monkeypatch: Any) -> None:
+    import json
+
+    tr = LlamaCppTranslator(group_size=4)
+    seen_prompts: list[str] = []
+
+    def fake_chat(messages, *, max_tokens, response_format=None, cache_prompt=False):
+        seen_prompts.append(messages[-1]["content"])
+        return json.dumps(
+            {"translations": [{"id": 1, "text": "여기 풍경 끝내주네!"}]},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(tr, "_chat_complete", fake_chat)
+    out = tr.condense_for_dubbing_batch(
+        [
+            {
+                "index": 0,
+                "src": "It really looks awesome out here.",
+                "draft": "바깥 풍경이 정말로 말도 안 되게 멋져 보이네요.",
+                "sec": 2.0,
+                "spoken_len": 19,
+                "budget": 11,
+                "register": "casual",
+            }
+        ],
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert out == ["여기 풍경 끝내주네!"]
+    assert "Target <= 11 spoken syllables" in seen_prompts[0]
