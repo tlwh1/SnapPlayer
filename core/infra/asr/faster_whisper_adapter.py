@@ -228,14 +228,18 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                     if cancel_check is not None and cancel_check():
                         logger.info("사용자 요청으로 ASR 스트림이 중단되었습니다.")
                         break
-                    text = (seg.text or "").strip()
+                    text = (seg.text or "").replace("\ufffd", "").strip()
                     if not text:
                         continue
                     if options.enable_hallucination_filter and is_hallucinated_text(text):
                         continue
 
                     sub_chunks = (
-                        self._split_segment_by_words(seg, max_chars=lang_max_chars)
+                        self._split_segment_by_words(
+                            seg,
+                            max_chars=lang_max_chars,
+                            lang=detected_lang,
+                        )
                         if use_word_ts
                         else None
                     )
@@ -373,7 +377,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
     @staticmethod
     def _aligned_words(words: list[object], *, offset_sec: float = 0.0) -> list[AsrWord]:
         return [AsrWord(
-            text=str(getattr(word, "word", "")),
+            text=str(getattr(word, "word", "")).replace("\ufffd", ""),
             start_sec=round(float(getattr(word, "start", 0.0)) + offset_sec, 3),
             end_sec=round(float(getattr(word, "end", 0.0)) + offset_sec, 3),
             probability=getattr(word, "probability", None),
@@ -386,6 +390,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
         max_dur: float = 5.5,
         pause_gap: float = 0.42,
         max_chars: int = 36,
+        lang: Optional[str] = None,
     ) -> Optional[list[tuple[float, float, str, Optional[float], list[AsrWord]]]]:
         """단어 타임스탬프 기반으로 10초 이상 뭉친 다중 문장을 자연스러운 구절 단위로 분할합니다."""
         words = getattr(seg, "words", None) or []
@@ -393,8 +398,13 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
             return None
 
         raw_txt = str(getattr(seg, "text", "") or "")
-        is_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", raw_txt))
-        lang_hint = "ja" if is_cjk else "en"
+        # 한글은 띄어쓰기 언어이므로 일본어/중국어(spaceless CJK)와 구분하여 힌트를 전달한다.
+        if re.search(r"[\uac00-\ud7af]", raw_txt):
+            lang_hint = "ko"
+        elif re.search(r"[\u3040-\u30ff\u3400-\u9fff]", raw_txt):
+            lang_hint = "ja"
+        else:
+            lang_hint = (lang or "en").strip().lower() or "en"
         cues = split_words_to_cues(
             words,
             lang=lang_hint,

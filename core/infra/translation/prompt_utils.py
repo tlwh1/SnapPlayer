@@ -455,8 +455,8 @@ _PURE_STAGE_ONLY_RE = re.compile(r"^\[[^\]]{1,24}\]$")
 
 
 def sanitize_translated_subtitle_text(text: str) -> str:
-    """번역 자막에 섞여 든 JSON 파편(`(}), {`, `)), `), 화살표(`>>`), 장식선(`ㅡㅡ`) 등을 제거합니다."""
-    cleaned = str(text or "").strip()
+    """번역 자막에 섞여 든 JSON 파편(`(}), {`, `)), `), 화살표(`>>`), 장식선(`ㅡㅡ`), 깨진 문자(\ufffd) 등을 제거합니다."""
+    cleaned = str(text or "").replace("\ufffd", "").strip()
     if not cleaned:
         return ""
     if _PURE_STAGE_ONLY_RE.match(cleaned):

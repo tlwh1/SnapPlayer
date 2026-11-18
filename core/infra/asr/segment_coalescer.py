@@ -17,6 +17,7 @@ from core.infra.asr.vad_segmenter import (
     _is_non_speech_tag,
     ends_with_sentence_punct,
     is_cjk_language,
+    is_spaceless_cjk,
     is_standalone_short_utterance,
 )
 
@@ -94,10 +95,10 @@ def _weighted_logprob(prev: AsrSegment, cur: AsrSegment) -> Optional[float]:
     return round((p_lp * p_w + c_lp * c_w) / (p_w + c_w), 4)
 
 
-def _merge_two_segments(prev: AsrSegment, cur: AsrSegment, *, is_cjk: bool) -> AsrSegment:
+def _merge_two_segments(prev: AsrSegment, cur: AsrSegment, *, spaceless: bool) -> AsrSegment:
     p_txt = (prev.text or "").strip()
     c_txt = (cur.text or "").strip()
-    joined_text = f"{p_txt}{c_txt}" if (is_cjk and not p_txt.endswith((" ", ",", ".", "!", "?", "…"))) else f"{p_txt} {c_txt}".strip()
+    joined_text = f"{p_txt}{c_txt}" if (spaceless and not p_txt.endswith((" ", ",", ".", "!", "?", "…"))) else f"{p_txt} {c_txt}".strip()
 
     combined_words: list[AsrWord] = list(prev.words or []) + list(cur.words or [])
     no_speech: Optional[float]
@@ -156,9 +157,12 @@ def _should_coalesce_pair(
     if _is_non_speech_tag(p_txt) or _is_non_speech_tag(c_txt):
         return False
 
-    is_cjk = _has_cjk_text(f"{p_txt}{c_txt}", prev.language or cur.language)
+    combined_text = f"{p_txt}{c_txt}"
+    lang_hint = prev.language or cur.language
+    is_cjk = _has_cjk_text(combined_text, lang_hint)
+    spaceless = is_spaceless_cjk(lang_hint, combined_text)
     max_chars = max_cjk_chars if is_cjk else max_latin_chars
-    sep_len = 0 if is_cjk else 1
+    sep_len = 0 if spaceless else 1
     combined_len = len(p_txt) + sep_len + len(c_txt)
     if combined_len > max_chars:
         return False
@@ -180,7 +184,7 @@ def _should_coalesce_pair(
         return False
 
     # 일본어 조사·접속어미로 시작하거나 영문 미완결 단어(관사·전치사·접속사)로 끝난 경우
-    if is_cjk and c_txt.startswith(JA_CONTINUATION_PREFIXES):
+    if spaceless and c_txt.startswith(JA_CONTINUATION_PREFIXES):
         return True
     last_token = p_txt.rstrip(".,!?;:\"' ").split()[-1].lower() if " " in p_txt else ""
     dangling_en = (not is_cjk) and (last_token in EN_DANGLING_TAIL_WORDS or p_txt.endswith((",", ";", ":")))
@@ -241,9 +245,12 @@ def _try_carry_forward_sentence_tail(
     if len(head) < 4 or not tail:
         return None
 
-    is_cjk = _has_cjk_text(f"{tail}{c_txt}", prev.language or cur.language)
+    combined_text = f"{tail}{c_txt}"
+    lang_hint = prev.language or cur.language
+    is_cjk = _has_cjk_text(combined_text, lang_hint)
+    spaceless = is_spaceless_cjk(lang_hint, combined_text)
     max_chars = max_cjk_chars if is_cjk else max_latin_chars
-    sep = "" if (is_cjk and not tail.endswith((" ", ",", "、"))) else " "
+    sep = "" if (spaceless and not tail.endswith((" ", ",", "、"))) else " "
     new_cur_text = f"{tail}{sep}{c_txt}".strip()
     if len(new_cur_text) > max_chars + 12:
         return None
@@ -332,11 +339,14 @@ def _try_merge_stitch_orphan_pair(
     if prev.speaker and cur.speaker and prev.speaker != cur.speaker and prev_dur > 0.75:
         return None
 
-    is_cjk = _has_cjk_text(f"{p_txt}{c_txt}", prev.language or cur.language)
+    combined_text = f"{p_txt}{c_txt}"
+    lang_hint = prev.language or cur.language
+    is_cjk = _has_cjk_text(combined_text, lang_hint)
+    spaceless = is_spaceless_cjk(lang_hint, combined_text)
     last_tok = p_txt.lower().split()[-1].rstrip(",;:") if p_txt.split() else ""
     has_continuation_cue = (
-        (not is_cjk and c_txt[:1].islower())
-        or (is_cjk and c_txt.startswith(JA_CONTINUATION_PREFIXES))
+        (not spaceless and c_txt[:1].islower())
+        or (spaceless and c_txt.startswith(JA_CONTINUATION_PREFIXES))
         or "'" in p_txt
         or "’" in p_txt
         or last_tok in EN_DANGLING_TAIL_WORDS
@@ -347,7 +357,7 @@ def _try_merge_stitch_orphan_pair(
 
     joined_text = (
         f"{p_txt}{c_txt}"
-        if (is_cjk and not p_txt.endswith((" ", ",", ".", "!", "?", "…")))
+        if (spaceless and not p_txt.endswith((" ", ",", ".", "!", "?", "…")))
         else f"{p_txt} {c_txt}".strip()
     )
     char_limit = (max_cjk_chars if is_cjk else max_latin_chars) + 12
@@ -452,8 +462,8 @@ def coalesce_asr_segments(
             max_cjk_chars=max_cjk_chars,
             max_latin_chars=max_latin_chars,
         ):
-            is_cjk = _has_cjk_text(f"{prev.text}{item.text}", prev.language or item.language)
-            coalesced[-1] = _merge_two_segments(prev, item, is_cjk=is_cjk)
+            spaceless = is_spaceless_cjk(prev.language or item.language, f"{prev.text}{item.text}")
+            coalesced[-1] = _merge_two_segments(prev, item, spaceless=spaceless)
         else:
             coalesced.append(item)
 

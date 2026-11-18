@@ -617,3 +617,21 @@ def test_stitch_seam_orphan_reanchor_and_coalesce():
     assert merged[1].text == "One of the biggest risks"
     assert merged[1].start_sec >= 312.0
     assert merged[1].speech_onset_sec == merged[1].start_sec
+
+
+def test_korean_word_subword_spaces_preserved_and_ufffd_stripped():
+    """한국어 Whisper 서브워드 선행 공백은 어절 경계대로 보존하고 깨진 문자(\\ufffd)는 제거해야 한다."""
+    from core.infra.asr.vad_segmenter import split_words_to_cues
+
+    words = [
+        AsrWord(start_sec=1.00, end_sec=1.30, text=" 어떤", probability=0.95),
+        AsrWord(start_sec=1.30, end_sec=1.50, text=" 심\ufffd", probability=0.90),
+        AsrWord(start_sec=1.50, end_sec=1.85, text="박수는", probability=0.92),
+        AsrWord(start_sec=1.85, end_sec=2.15, text=" 저절로", probability=0.95),
+        AsrWord(start_sec=2.15, end_sec=2.50, text=" 낮아진다", probability=0.96),
+    ]
+    cues = split_words_to_cues(words, lang="ko")
+    assert len(cues) == 1
+    assert cues[0][2] == "어떤 심박수는 저절로 낮아진다"
+    assert "\ufffd" not in cues[0][2]
+    assert all("\ufffd" not in w.text for w in cues[0][4])

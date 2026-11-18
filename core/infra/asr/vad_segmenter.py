@@ -24,6 +24,9 @@ from core.logger import get_logger
 logger = get_logger("substream.asr.vad_segmenter")
 
 CJK_LANG_CODES = frozenset({"ja", "zh", "yue", "ko"})
+SPACELESS_CJK_LANG_CODES = frozenset({"ja", "zh", "yue"})
+_SPACELESS_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_HANGUL_CHAR_RE = re.compile(r"[\uac00-\ud7af]")
 
 # 일본어 후속 문장에 붙어야 자연스러운 조사·어미·접속사 (앞에서 분할 금지)
 JA_CONTINUATION_PREFIXES = (
@@ -70,6 +73,19 @@ def is_cjk_language(lang: Optional[str]) -> bool:
     """언어 코드가 CJK(한·중·일) 계열인지 반환합니다."""
     code = (lang or "").split("-")[0].strip().lower()
     return code in CJK_LANG_CODES
+
+
+def is_spaceless_cjk(lang: Optional[str], text: str = "") -> bool:
+    """일본어·중국어처럼 어절 띄어쓰기 없이 붙여서 분할·결합해야 하는 언어인지 판정합니다 (한국어 제외)."""
+    code = (lang or "").split("-")[0].strip().lower()
+    if code == "ko":
+        return False
+    if text:
+        if _HANGUL_CHAR_RE.search(text) and not _SPACELESS_CJK_CHAR_RE.search(text):
+            return False
+        if _SPACELESS_CJK_CHAR_RE.search(text):
+            return True
+    return code in SPACELESS_CJK_LANG_CODES
 
 
 def default_max_chars_for_lang(lang: Optional[str]) -> int:
@@ -267,6 +283,7 @@ def _split_transcript_into_cues(text: str, *, lang: str, max_chars: int) -> list
 
     cues: list[str] = []
     cjk = is_cjk_language(lang)
+    spaceless = is_spaceless_cjk(lang, cleaned)
     for sent in raw_sentences:
         if len(sent) <= max_chars:
             cues.append(sent)
@@ -275,32 +292,32 @@ def _split_transcript_into_cues(text: str, *, lang: str, max_chars: int) -> list
         # 2단계: 긴 문장은 쉼표/휴지 구두점 단위로 1차 세분화
         sub_parts = [
             p.strip()
-            for p in (re.split(r"(?<=[、,;:])", sent) if cjk else re.split(r"(?<=[,;:])\s+", sent))
+            for p in (re.split(r"(?<=[、,;:])", sent) if spaceless else re.split(r"(?<=[、,;:])\s+", sent))
             if p and p.strip()
         ]
         if len(sub_parts) > 1:
             buf = ""
             for p in sub_parts:
-                sep = "" if (not buf or cjk) else " "
+                sep = "" if (not buf or spaceless) else " "
                 if len(buf) + len(sep) + len(p) <= max_chars or len(buf) < 5:
                     buf = f"{buf}{sep}{p}"
                 else:
                     cues.append(buf)
                     buf = p
             if buf:
-                if cues and buf.startswith(JA_CONTINUATION_PREFIXES) and len(buf) <= 4:
+                if cues and spaceless and buf.startswith(JA_CONTINUATION_PREFIXES) and len(buf) <= 4:
                     cues[-1] = f"{cues[-1]}{buf}"
                 else:
                     cues.append(buf)
             continue
 
-        # 3단계: 공백/글자 기준 균등 분할 (단어 중간/조사 앞 절단 회피)
-        if not cjk and " " in sent:
+        # 3단계: 공백/글자 기준 균등 분할 (한국어·영문은 어절 공백 기준, 일본어·중국어는 조사 앞 절단 회피)
+        if not spaceless and " " in sent:
             words = sent.split(" ")
             buf = ""
             for w in words:
                 cand = f"{buf} {w}".strip() if buf else w
-                if len(cand) <= max_chars or len(buf) < 8:
+                if len(cand) <= max_chars or len(buf) < (5 if cjk else 8):
                     buf = cand
                 else:
                     cues.append(buf)
@@ -311,7 +328,7 @@ def _split_transcript_into_cues(text: str, *, lang: str, max_chars: int) -> list
             pos = 0
             while pos < len(sent):
                 end = min(len(sent), pos + max_chars)
-                if end < len(sent):
+                if end < len(sent) and spaceless:
                     # 바로 다음 글자가 조사/어미면 뒤까지 포함해 자연스럽게 끊기
                     while end < len(sent) and end - pos < max_chars + 4 and sent[end:].startswith(JA_CONTINUATION_PREFIXES):
                         end += 1
@@ -325,7 +342,8 @@ def _split_transcript_into_cues(text: str, *, lang: str, max_chars: int) -> list
 
 def _build_pseudo_words(cue_text: str, start_sec: float, end_sec: float, *, cjk: bool) -> list[AsrWord]:
     """큐 내부 텍스트에 비례 타임스탬프 AsrWord 목록을 생성합니다."""
-    tokens = list(cue_text) if cjk else [tok for tok in cue_text.split(" ") if tok]
+    spaceless = cjk and not (" " in cue_text or bool(_HANGUL_CHAR_RE.search(cue_text)))
+    tokens = list(cue_text) if spaceless else [tok for tok in cue_text.split(" ") if tok]
     if not tokens:
         return []
     span = max(0.05, end_sec - start_sec)
@@ -334,7 +352,7 @@ def _build_pseudo_words(cue_text: str, start_sec: float, end_sec: float, *, cjk:
     words: list[AsrWord] = []
     cur = start_sec
     for idx, (tok, w) in enumerate(zip(tokens, weights)):
-        word_text = tok if (cjk or idx == 0) else f" {tok}"
+        word_text = tok if (spaceless or idx == 0) else f" {tok}"
         dur = span * (w / total_w)
         nxt = end_sec if idx == len(tokens) - 1 else min(end_sec, cur + dur)
         words.append(AsrWord(text=word_text, start_sec=round(cur, 3), end_sec=round(max(cur + 0.01, nxt), 3)))
@@ -488,15 +506,50 @@ def _is_non_speech_tag(token: str) -> bool:
 def _extract_word_fields(w: Any) -> tuple[str, float, float, float]:
     """`AsrWord` 및 `faster-whisper` Word 객체를 `(raw_text, start, end, prob)`로 정규화합니다."""
     if hasattr(w, "text"):
-        txt = str(getattr(w, "text", "") or "")
+        txt = str(getattr(w, "text", "") or "").replace("\ufffd", "")
         st = float(getattr(w, "start_sec", 0.0) or 0.0)
         ed = float(getattr(w, "end_sec", st) or st)
     else:
-        txt = str(getattr(w, "word", "") or "")
+        txt = str(getattr(w, "word", "") or "").replace("\ufffd", "")
         st = float(getattr(w, "start", 0.0) or 0.0)
         ed = float(getattr(w, "end", st) or st)
     prob = float(getattr(w, "probability", 1.0) or 1.0)
     return txt, st, max(st, ed), prob
+
+
+def _join_word_group_text(
+    grp: Sequence[tuple[str, float, float, float]],
+    *,
+    spaceless: bool,
+    preserve_subword_spaces: bool,
+) -> str:
+    """언어·토크나이저 특성에 맞게 단어/서브워드 그룹의 띄어쓰기를 복원·결합합니다."""
+    if spaceless:
+        return "".join(x[0].strip() for x in grp).strip()
+    if preserve_subword_spaces:
+        buf_s = ""
+        for x in grp:
+            raw_piece = x[0]
+            piece_clean = raw_piece.strip()
+            if not piece_clean:
+                continue
+            if not buf_s or piece_clean.startswith((",", ".", "!", "?", ";", ":", "'")):
+                buf_s += piece_clean
+            elif raw_piece[:1].isspace():
+                buf_s += f" {piece_clean}"
+            else:
+                buf_s += piece_clean
+        return re.sub(r"\s+", " ", buf_s).strip()
+    buf_s = ""
+    for x in grp:
+        piece = x[0].strip()
+        if not piece:
+            continue
+        if not buf_s or piece.startswith((",", ".", "!", "?", ";", ":", "'")):
+            buf_s += piece
+        else:
+            buf_s += f" {piece}"
+    return buf_s.strip()
 
 
 def split_words_to_cues(
@@ -517,8 +570,10 @@ def split_words_to_cues(
     if not raw_items:
         return []
 
-    sample_text = " ".join(item[0].strip() for item in raw_items[:60])
+    sample_text = "".join(item[0] for item in raw_items[:60])
     is_cjk = is_cjk_language(lang) or bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", sample_text))
+    spaceless = is_spaceless_cjk(lang, sample_text)
+    preserve_subword_spaces = (not spaceless) and any(it[0][:1].isspace() for it in raw_items)
     if max_chars is None:
         eff_max_chars = default_max_chars_for_lang(lang) if is_cjk else 88
     else:
@@ -529,8 +584,10 @@ def split_words_to_cues(
     cur: list[tuple[str, float, float, float]] = []
 
     def _cur_joined_len(buf: list[tuple[str, float, float, float]]) -> int:
-        if is_cjk:
+        if spaceless:
             return sum(len(x[0].strip()) for x in buf)
+        if preserve_subword_spaces:
+            return len(_join_word_group_text(buf, spaceless=False, preserve_subword_spaces=True))
         return len(" ".join(x[0].strip() for x in buf))
 
     def _is_sentence_end_token(tok: str) -> bool:
@@ -616,10 +673,10 @@ def split_words_to_cues(
             )
 
             if prev_punct or acoustic_pause or clause_split or length_limit:
-                cur_text_joined = (
-                    "".join(t[0].strip() for t in cur)
-                    if is_cjk
-                    else " ".join(t[0].strip() for t in cur if t[0].strip())
+                cur_text_joined = _join_word_group_text(
+                    cur,
+                    spaceless=spaceless,
+                    preserve_subword_spaces=preserve_subword_spaces,
                 )
                 cur_span = cur[-1][2] - cur[0][1]
                 is_stitch_orphan = (
@@ -687,18 +744,11 @@ def split_words_to_cues(
     for grp in groups:
         if not grp:
             continue
-        if is_cjk:
-            txt = "".join(x[0].strip() for x in grp).strip()
-        else:
-            # 원어 공백 보존(단, 선행 구두점 토큰은 앞 단어와 밀착)
-            buf_s = ""
-            for x in grp:
-                piece = x[0].strip()
-                if not buf_s or piece.startswith((",", ".", "!", "?", ";", ":", "'")):
-                    buf_s += piece
-                else:
-                    buf_s += f" {piece}"
-            txt = buf_s.strip()
+        txt = _join_word_group_text(
+            grp,
+            spaceless=spaceless,
+            preserve_subword_spaces=preserve_subword_spaces,
+        )
         if not txt:
             continue
         probs = [x[3] for x in grp if x[3] > 0]

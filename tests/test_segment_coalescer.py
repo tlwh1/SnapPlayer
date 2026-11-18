@@ -261,3 +261,22 @@ def test_coalesce_merges_english_short_predicate_tail_across_brief_pause() -> No
     assert len(out) == 2
     assert out[0].text == "So hopefully said banana has fixed the issue, time will tell."
     assert out[1].text == "and sometimes the extra reach is really handy."
+
+
+def test_coalesce_preserves_korean_spacing_while_keeping_japanese_spaceless() -> None:
+    """한국어 세그먼트 병합 시 어절 사이 공백을 유지하고, 일본어 세그먼트는 공백 없이 이어 붙여야 한다."""
+    ko_segs = [
+        AsrSegment(index=1, start_sec=0.0, end_sec=1.1, text="그런데 힘든 걸", language="ko"),
+        AsrSegment(index=2, start_sec=1.18, end_sec=2.3, text="참고 뛴다고 해서", language="ko"),
+    ]
+    ko_out = coalesce_asr_segments(ko_segs)
+    assert len(ko_out) == 1
+    assert ko_out[0].text == "그런데 힘든 걸 참고 뛴다고 해서"
+
+    ja_segs = [
+        AsrSegment(index=1, start_sec=0.0, end_sec=1.1, text="今日は本当に", language="ja"),
+        AsrSegment(index=2, start_sec=1.18, end_sec=2.3, text="いい天気ですね", language="ja"),
+    ]
+    ja_out = coalesce_asr_segments(ja_segs)
+    assert len(ja_out) == 1
+    assert ja_out[0].text == "今日は本当にいい天気ですね"

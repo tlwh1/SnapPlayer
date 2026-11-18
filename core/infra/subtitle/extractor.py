@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence, Union
 
 from core.domain.models import AsrSegment, AsrWord, SubtitleSegment
-from core.infra.asr.vad_segmenter import is_cjk_language, split_words_to_cues
+from core.infra.asr.vad_segmenter import is_cjk_language, is_spaceless_cjk, split_words_to_cues
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +232,7 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
 
     raw_tokens: list[tuple[str, float, float]] = []
     cjk = is_cjk_language(language)
+    spaceless = is_spaceless_cjk(language)
     for ev in events:
         if not isinstance(ev, dict):
             continue
@@ -252,7 +253,7 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
                 continue
             offset_sec = max(0.0, float(seg.get("tOffsetMs", 0) or 0) / 1000.0)
             w_start = t0 + offset_sec
-            parts = [raw_piece] if (cjk and " " not in raw_piece) else [p for p in raw_piece.split() if p]
+            parts = [raw_piece] if (spaceless and " " not in raw_piece) else [p for p in raw_piece.split() if p]
             step = 0.14 if not cjk else 0.12
             for p_idx, tok in enumerate(parts):
                 raw_tokens.append((tok, w_start + p_idx * step, ev_end))
@@ -270,7 +271,7 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
             we = min(ws + 0.55, max(ws + 0.12, ev_end))
         words.append(
             AsrWord(
-                text=tok if (cjk or i == 0) else f" {tok}",
+                text=tok if (spaceless or i == 0) else f" {tok}",
                 start_sec=round(ws, 3),
                 end_sec=round(max(ws + 0.04, we), 3),
                 probability=0.95,
