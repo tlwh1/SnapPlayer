@@ -2193,6 +2193,17 @@ function updatePlayerSettingSummary() {
     } else if (backend === "openai_compat") {
       modelShort = "외부 LLM";
     }
+    const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
+    const srcShort = langShortMap[langCode] || langCode;
+    const effKoTgt = getEffectiveKoreanTargetLang();
+    const koOutBadge =
+      effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
+        ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
+        : "";
+    quickChipText.textContent = `${modelShort} · ${srcShort}${koOutBadge} · ${regLabel}`;
+  }
+}
+
 function normalizeComparableSubtitleText(text) {
   return String(text || "").replace(/\s+/g, " ").trim();
 }
@@ -2215,17 +2226,6 @@ function syncKoreanForeignUiDisabledState() {
   const sel = el("playerKoreanForeignLang");
   if (sel) {
     sel.disabled = !Boolean(el("playerKoreanForeignEnabled")?.checked);
-  }
-}
-
-    const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
-    const srcShort = langShortMap[langCode] || langCode;
-    const effKoTgt = getEffectiveKoreanTargetLang();
-    const koOutBadge =
-      effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
-        ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
-        : "";
-    quickChipText.textContent = `${modelShort} · ${srcShort}${koOutBadge} · ${regLabel}`;
   }
 }
 
