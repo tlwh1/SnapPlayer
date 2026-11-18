@@ -32,7 +32,7 @@ def test_distil_uses_actual_word_times_across_long_pauses(tmp_path: Path, monkey
     class Batched:
         def transcribe(self, audio, **kwargs):
             assert kwargs["word_timestamps"] is True
-            assert kwargs["without_timestamps"] is False
+            assert kwargs["without_timestamps"] is True
             return [NS(start=0, end=9.0, text=" We arrived. Beautiful sunset.", words=words)], NS(language="en")
 
     adapter = FasterWhisperAsrAdapter()
@@ -390,14 +390,87 @@ def test_word_splitter_preserves_abbreviations_and_absorbs_short_orphan_tail() -
     assert chunks_tail[0][2].endswith("last night")
 
 
-def test_build_asr_initial_prompt_uses_title_and_glossary(tmp_path) -> None:
-    opts = PipelineOptions(
+def test_build_asr_initial_prompt_excludes_noisy_title_and_uses_glossary(tmp_path) -> None:
+    # 임의 영상 제목만 있는 경우 initial_prompt를 주입하지 않아야 Whisper 타임스탬프·청크 앞단 누락을 방지한다.
+    opts_title_only = PipelineOptions(
+        video_path=tmp_path / "sample.mp4",
+        media_title='The Real Problem With "Purist" Photography.',
+    )
+    assert FasterWhisperAsrAdapter._build_asr_initial_prompt(opts_title_only) is None
+
+    opts_glossary = PipelineOptions(
         video_path=tmp_path / "sample.mp4",
         media_title="[건강] 심박수 낮추는 러닝 핵심 가이드",
         glossary="심박수=심박수\nVO2Max=최대산소섭취량",
     )
-    prompt = FasterWhisperAsrAdapter._build_asr_initial_prompt(opts)
+    prompt = FasterWhisperAsrAdapter._build_asr_initial_prompt(opts_glossary)
     assert prompt is not None
-    assert "심박수 낮추는 러닝 핵심 가이드" in prompt
     assert "VO2Max" in prompt
+    assert "러닝 핵심 가이드" not in prompt
     assert len(prompt) <= 160
+
+    opts_explicit = PipelineOptions(
+        video_path=tmp_path / "sample.mp4",
+        media_title="Ignored Title",
+        glossary="VO2Max=최대산소섭취량",
+        asr_initial_prompt="Custom domain hint.",
+    )
+    assert FasterWhisperAsrAdapter._build_asr_initial_prompt(opts_explicit) == "Custom domain hint."
+
+
+def test_batched_uses_without_timestamps_true_while_single_fallback_uses_false(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    wav_path = tmp_path / "sample.wav"
+    _create_sine_wav(wav_path)
+
+    batched_wt: list[bool] = []
+    single_wt: list[bool] = []
+
+    class DummyInfo:
+        language = "en"
+        language_probability = 0.99
+
+    class DummySeg:
+        def __init__(self, start: float, end: float, text: str) -> None:
+            self.start = start
+            self.end = end
+            self.text = text
+            self.words = []
+            self.avg_logprob = -0.1
+            self.no_speech_prob = 0.05
+
+    class DummyModel:
+        feature_extractor = object()
+
+        def transcribe(self, audio_input: Any, **kwargs: Any):
+            single_wt.append(bool(kwargs.get("without_timestamps")))
+            return [DummySeg(0.1, 0.9, "Single stream segment.")], DummyInfo()
+
+    class DummyBatched:
+        def transcribe(self, audio_input: Any, **kwargs: Any):
+            batched_wt.append(bool(kwargs.get("without_timestamps")))
+            return [DummySeg(0.1, 0.9, "Batched stream segment.")], DummyInfo()
+
+    adapter = FasterWhisperAsrAdapter()
+    monkeypatch.setattr(adapter, "_get_or_load_model", lambda *args: DummyModel())
+    monkeypatch.setattr(adapter, "_get_batched_pipeline", lambda m: DummyBatched())
+
+    segs_batched = list(
+        adapter.transcribe_stream(
+            wav_path,
+            PipelineOptions(video_path=wav_path, asr_preset="accurate_v3", asr_batch_size=4),
+        )
+    )
+    assert [s.text for s in segs_batched] == ["Batched stream segment."]
+    assert batched_wt == [True]
+
+    segs_single = list(
+        adapter.transcribe_stream(
+            wav_path,
+            PipelineOptions(video_path=wav_path, asr_preset="accurate_v3", asr_batch_size=1),
+        )
+    )
+    assert [s.text for s in segs_single] == ["Single stream segment."]
+    assert single_wt == [False]

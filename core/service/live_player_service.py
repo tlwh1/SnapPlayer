@@ -531,7 +531,9 @@ def _analyze_overlap_duplicate(
 
     ex_dur = max(0.05, ex_e - ex_s)
     cand_dur = max(0.05, cand_end - cand_start)
-    cand_is_fuller = (
+    # 후보가 기존 세그먼트보다 0.85초 넘게 뒤에서 시작한 경우(청크 경계 후속 발화) 기존 앞부분 대사를 덮어쓰지 않음
+    same_origin_for_replace = cand_start <= ex_s + 0.85
+    cand_is_fuller = same_origin_for_replace and (
         (len(cand_compact) >= max(len(ex_compact) + 4, int(len(ex_compact) * 1.15)) and cand_end >= ex_e + 0.15)
         or (ex_dur <= 0.45 and cand_dur > ex_dur * 1.5 and cand_end > ex_e + 0.3)
     )
@@ -556,7 +558,21 @@ def _analyze_overlap_duplicate(
         )
         substring_hit = len(shorter) >= 8 and shorter in longer
 
-        if token_ov >= 0.52 or seq_ratio >= 0.64 or substring_hit:
+        # 시작·종료 시점이 모두 1.2초 넘게 어긋난 연속 문장 이음매는 기능어('and', 'my' 등) 우연 중복으로 병합하지 않음
+        # 단, 직전 문장 꼬리를 3개 이하 새 단어와 함께 짧게(<=8어절) 되풀이한 이음매 에코는 중복으로 간주
+        disjoint_continuation = (
+            (cand_start > ex_s + 1.20 and cand_end > ex_e + 1.20)
+            or (ex_s > cand_start + 1.20 and ex_e > cand_end + 1.20)
+        )
+        is_short_tail_continuation = False
+        if disjoint_continuation and len(ex_words) >= 4 and len(cand_words) <= 8:
+            tail_window = set(ex_words[-6:]) if cand_start >= ex_s else set(cand_words[-6:])
+            probe_words = cand_words if cand_start >= ex_s else ex_words
+            novel_tail_words = [w for w in probe_words if w not in tail_window]
+            is_short_tail_continuation = len(novel_tail_words) <= 3
+        token_hit = (not disjoint_continuation or is_short_tail_continuation) and token_ov >= 0.52
+
+        if token_hit or seq_ratio >= 0.64 or substring_hit:
             return True, cand_is_fuller
 
     # 3) 발화 시작 시점이 0.38초 미만으로 사실상 동일한 두 세그먼트(0.35초 겹침 플래시 방지)

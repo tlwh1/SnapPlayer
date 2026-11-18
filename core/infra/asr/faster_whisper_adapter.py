@@ -194,6 +194,10 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
             def run_pass(curr_model: object, *, use_batched: bool) -> Iterator[AsrSegment]:
                 nonlocal probed_lang, probed_prob
                 effective_kwargs = dict(transcribe_kwargs)
+                # BatchedInferencePipeline은 이미 VAD 청크(<=15s)로 분리한 뒤 DTW 단어 정렬을 수행하므로
+                # 네이티브 기본값(without_timestamps=True)을 유지해야 청크 중간 조기 타임스탬프 종결로 인한
+                # 후속 대사 통째 누락을 방지할 수 있습니다.
+                effective_kwargs["without_timestamps"] = bool(use_batched)
                 if effective_kwargs.get("language") is None:
                     if probed_lang:
                         effective_kwargs["language"] = probed_lang
@@ -379,34 +383,32 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
 
     @staticmethod
     def _build_asr_initial_prompt(options: PipelineOptions) -> Optional[str]:
-        """영상 제목·용어집에서 동음이의어·고유명사 오인식을 줄이는 짧은 Whisper 힌트 프롬프트를 생성합니다."""
+        """명시적 프롬프트·용어집에서만 동음이의어·고유명사 오인식을 줄이는 짧은 Whisper 힌트를 생성합니다.
+
+        주의: 임의의 영상 제목(특히 구두점·인용부호가 포함된 유튜브 제목)을 initial_prompt로 주입하면
+        Whisper 디코더의 문맥·타임스탬프 예측이 오염되어 VAD 청크 경계 발화가 통째로 누락되거나
+        앞단 어절이 잘릴 수 있으므로 제목 자동 주입은 수행하지 않습니다.
+        """
         explicit = str(getattr(options, "asr_initial_prompt", "") or "").strip()
         if explicit:
             return explicit[:180]
-        parts: list[str] = []
-        title = re.sub(r"[\[\]()#|【】]+", " ", str(getattr(options, "media_title", "") or "")).strip()
-        title = re.sub(r"\s+", " ", title)
-        if title:
-            parts.append(title[:90])
         raw_glossary = str(getattr(options, "glossary", "") or "").strip()
-        if raw_glossary:
-            terms: list[str] = []
-            for row in raw_glossary.splitlines():
-                clean = row.strip()
-                if not clean or clean.startswith("#"):
-                    continue
-                left = clean.split("=", 1)[0].strip() if "=" in clean else clean
-                left = re.sub(r"\s*\([^)]*\)\s*$", "", left).strip()
-                if left and left not in terms:
-                    terms.append(left)
-                if len(terms) >= 8:
-                    break
-            if terms:
-                parts.append(", ".join(terms))
-        joined = ", ".join(p for p in parts if p).strip()
-        if not joined:
+        if not raw_glossary:
             return None
-        return joined[:160]
+        terms: list[str] = []
+        for row in raw_glossary.splitlines():
+            clean = row.strip()
+            if not clean or clean.startswith("#"):
+                continue
+            left = clean.split("=", 1)[0].strip() if "=" in clean else clean
+            left = re.sub(r"\s*\([^)]*\)\s*$", "", left).strip()
+            if left and left not in terms:
+                terms.append(left)
+            if len(terms) >= 8:
+                break
+        if not terms:
+            return None
+        return ", ".join(terms)[:160]
 
     @staticmethod
     def _aligned_words(words: list[object], *, offset_sec: float = 0.0) -> list[AsrWord]:

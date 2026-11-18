@@ -1122,7 +1122,38 @@ def test_merge_deduplicates_chunk_overlap_near_simultaneous_and_seam_echo(tmp_pa
             ]
         )
         assert len(added_d) == 1
-        assert len(session._segments) == 3
+
+        # 3초 이상 뒤로 밀린 후속 세그먼트는 공용 기능어('and', 'about', 'my') 겹침으로 앞 대사를 덮어쓰지 않아야 함
+        seq_a = session._merge_and_collect_new_locked(
+            [
+                SubtitleSegment(
+                    index=7,
+                    start_sec=113.17,
+                    end_sec=117.31,
+                    source_text="and very opinionated comments about my videos",
+                    translated_text="그리고 제 영상에 대해 아주 단호한 댓글들이 있어요",
+                )
+            ]
+        )
+        seq_updated: list[SubtitleSegment] = []
+        seq_b = session._merge_and_collect_new_locked(
+            [
+                SubtitleSegment(
+                    index=8,
+                    start_sec=116.50,
+                    end_sec=120.46,
+                    source_text="about my videos and especially my photography in general.",
+                    translated_text="제 영상과 특히 제 사진 전반에 대해서요.",
+                )
+            ],
+            updated_out=seq_updated,
+        )
+        assert len(seq_a) == 1
+        assert len(seq_b) == 1
+        assert "and very opinionated comments" in seq_a[0].source_text
+        assert "especially my photography" in seq_b[0].source_text
+        assert seq_a[0].end_sec < seq_b[0].start_sec
+        assert len(session._segments) == 5
         for prev_s, next_s in zip(session._segments, session._segments[1:]):
             assert prev_s.end_sec <= next_s.start_sec + 1e-6
 
