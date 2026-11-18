@@ -1358,7 +1358,8 @@ function createOverlayController(cfg) {
     const cueText = srcText ? `${headText}\n${srcText}` : headText;
     const start = Math.max(0, Number(seg.start_sec) || 0);
     const end = Math.max(start + 0.35, Number(seg.end_sec) || start + 1.0);
-    const bottomPctVal = layout.bottomPct !== null ? Math.round(layout.bottomPct) : null;
+    const activeLayout = getActiveLayout();
+    const bottomPctVal = activeLayout && activeLayout.bottomPct !== null ? Math.round(activeLayout.bottomPct) : null;
     const cueKey = `${start.toFixed(2)}|${end.toFixed(2)}|${bottomPctVal ?? "def"}|${cueText}`;
     if (cueKey === lastCueKey) return;
     lastCueKey = cueKey;

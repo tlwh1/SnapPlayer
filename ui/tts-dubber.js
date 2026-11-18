@@ -304,15 +304,19 @@
 
     function emitStatus(text, phase = "idle", detail = "") {
       statusMessage = text;
-      onStatus({
-        text,
-        phase,
-        detail,
-        enabled,
-        ducked,
-        inflightCount: inflight.size,
-        cachedCount: bufferCache.size,
-      });
+      try {
+        onStatus({
+          text,
+          phase,
+          detail,
+          enabled,
+          ducked,
+          inflightCount: inflight.size,
+          cachedCount: bufferCache.size,
+        });
+      } catch {
+        // UI 상태 콜백 오류가 Web Audio 더빙 스케줄링을 중단시키지 않도록 보호
+      }
     }
 
     function notifyError(message) {
@@ -482,7 +486,11 @@
       const idxNow = getSpeakingSegmentIndex();
       if (idxNow !== lastNotifiedSpeakingIdx) {
         lastNotifiedSpeakingIdx = idxNow;
-        onSpeakingChange(idxNow);
+        try {
+          onSpeakingChange(idxNow);
+        } catch {
+          // UI 자막 동기화 콜백 예외가 오디오 노드 start/onended 바인딩을 막지 않도록 보호
+        }
       }
     }
 

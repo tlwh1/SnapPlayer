@@ -1320,3 +1320,99 @@ test("tts-dubber: seg.target_lang 및 updateConfig({ lang })에 따라 TTS 요�
     globalThis.fetch = origFetch;
   }
 });
+
+test("tts-dubber: UI 콜백(onSpeakingChange/onStatus)이 예외를 던져도 연속 자막 src.start 및 onended가 중단되지 않는다", async () => {
+  const dubberMod = require("../ui/tts-dubber.js");
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+
+  const startedSources = [];
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setValueAtTime() {}, setTargetAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.currentTime = 0;
+      this.state = "running";
+      this.destination = {};
+    }
+    resume() { return Promise.resolve(); }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    decodeAudioData() { return Promise.resolve({ duration: 0.9 }); }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start(when, offset) { startedSources.push({ when, offset, src }); },
+        stop() {},
+      };
+      return src;
+    }
+  }
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "0.9" },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const segs = [
+      { index: 1, start_sec: 1.0, end_sec: 2.0, translated_text: "첫 번째 자막입니다." },
+      { index: 2, start_sec: 2.5, end_sec: 3.5, translated_text: "두 번째 자막입니다." },
+    ];
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      voiceId: "M1",
+      onSpeakingChange: () => {
+        throw new ReferenceError("simulated overlay error");
+      },
+      onStatus: () => {
+        throw new Error("simulated status error");
+      },
+    });
+
+    dubber.setEnabled(true);
+    dubber.tick();
+    await new Promise((r) => setTimeout(r, 25));
+
+    // 첫 번째 자막이 콜백 예외와 무관하게 정상 start & onended 바인딩 되어야 함
+    assert.equal(startedSources.length, 1);
+    assert.equal(typeof startedSources[0].src.onended, "function");
+    startedSources[0].src.onended();
+
+    // 두 번째 자막도 원음 더킹 후 침묵에 빠지지 않고 정상 재생되어야 함
+    fakeVideo.currentTime = 2.5;
+    dubber.tick();
+    assert.equal(startedSources.length, 2);
+    assert.equal(dubber.getSpeakingSegmentIndex(), 1);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("app.js syncNativeFallbackTrack은 독립 레이아웃 분리를 위해 getActiveLayout()을 사용한다", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const appJs = fs.readFileSync(path.join(__dirname, "..", "ui", "app.js"), "utf8");
+  const fnStart = appJs.indexOf("function syncNativeFallbackTrack(");
+  assert.ok(fnStart >= 0, "syncNativeFallbackTrack 함수가 존재해야 합니다");
+  const fnBody = appJs.slice(fnStart, fnStart + 1500);
+  assert.match(fnBody, /getActiveLayout\(\)/);
+  assert.doesNotMatch(fnBody, /\blayout\.bottomPct\b/);
+});
