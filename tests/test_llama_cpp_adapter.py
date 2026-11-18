@@ -676,3 +676,21 @@ def test_scheduled_e2b_concise_dubbing_does_not_deadlock_on_group_callback(tmp_p
     assert [s.translated_text for s in out] == ["여기 진짜 끝내줘!", "여기 진짜 끝내줘!"]
     assert emitted == ["여기 진짜 끝내줘!", "여기 진짜 끝내줘!"]
     assert scheduler.snapshot()["active"] is False
+
+
+def test_translategemma_prompt_includes_readonly_context_and_register_rule() -> None:
+    from core.infra.translation.prompt_utils import build_translategemma_translation_messages
+
+    msgs = build_translategemma_translation_messages(
+        ["and other pieces of plastic inside of it."],
+        src_name="English",
+        src_code="en",
+        tgt_name="Korean",
+        tgt_code="ko",
+        context_before=["I lost all awareness of a purse with a wallet => 지갑이 들어있는 가방을 의식조차 못 했어."],
+        line_hints=[{"sec": 1.9, "max_chars": 12, "speaker": "", "register": "casual", "concise": True}],
+    )
+    prompt_txt = msgs[0]["content"]
+    assert "[Previous Korean Context - READ-ONLY" in prompt_txt
+    assert "지갑이 들어있는 가방을 의식조차 못 했어." in prompt_txt
+    assert "NEVER use stiff written narrative ~다" in prompt_txt

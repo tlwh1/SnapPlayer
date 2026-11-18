@@ -246,11 +246,66 @@ _POLITE_TO_CASUAL_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"([가-힣]+)죠$"), r"\1지"),
 )
 
+_NARRATIVE_DA_TO_CASUAL_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(좋|많|적|작|낮|높|넓|좁|짧|맞|같|괜찮)다$"), r"\1아"),
+    (re.compile(r"([가-힣]*(?:힘들|거칠|서툴|어설프)|싫|길|멀|덜|싶)다$"), r"\1어"),
+    (re.compile(r"([가-힣]*)된다$"), r"\1돼"),
+    (re.compile(r"([가-힣]*)한다$"), r"\1해"),
+    (re.compile(r"([가-힣]*)온다$"), r"\1와"),
+    (re.compile(r"([가-힣]*)간다$"), r"\1가"),
+)
+
+_B_IRREG_DA_ADJECTIVES: dict[str, str] = {
+    "안타깝다": "안타까워",
+    "아깝다": "아까워",
+    "반갑다": "반가워",
+    "고맙다": "고마워",
+    "가깝다": "가까워",
+    "아름답다": "아름다워",
+    "부럽다": "부러워",
+    "무섭다": "무서워",
+    "어렵다": "어려워",
+    "쉽다": "쉬워",
+    "귀엽다": "귀여워",
+    "뜨겁다": "뜨거워",
+    "차갑다": "차가워",
+    "무겁다": "무거워",
+    "가볍다": "가벼워",
+    "즐겁다": "즐거워",
+    "괴롭다": "괴로워",
+    "외롭다": "외로워",
+    "새롭다": "새로워",
+    "그립다": "그리워",
+    "두렵다": "두려워",
+    "놀랍다": "놀라워",
+    "부끄럽다": "부끄러워",
+}
+
+
+def _convert_narrative_da_to_casual(last_tok: str) -> Optional[str]:
+    """문어체/서술체 종결('~았다/~렸다/~한다/~안타깝다')을 구어체 반말('~았어/~렸어/~해/~안타까워')로 자연 변환합니다."""
+    if not last_tok.endswith("다") or len(last_tok) < 2:
+        return None
+    if _is_past_or_exist_stem(last_tok[-2]):
+        return f"{last_tok[:-1]}어"
+    if last_tok in _B_IRREG_DA_ADJECTIVES:
+        return _B_IRREG_DA_ADJECTIVES[last_tok]
+    if last_tok == "크다":
+        return "커"
+    for pat, repl in _NARRATIVE_DA_TO_CASUAL_TABLE:
+        if pat.search(last_tok):
+            converted = pat.sub(repl, last_tok, count=1)
+            if converted != last_tok:
+                return converted
+    return None
+
 
 def _convert_last_token(last_tok: str, target_register: str) -> Optional[str]:
     if target_register == "polite":
         if len(last_tok) >= 2 and last_tok.endswith("어") and _is_past_or_exist_stem(last_tok[-2]):
             return f"{last_tok}요"
+        if len(last_tok) >= 2 and last_tok.endswith("다") and _is_past_or_exist_stem(last_tok[-2]):
+            return f"{last_tok[:-1]}어요"
         for pat, repl in _CASUAL_TO_POLITE_TABLE:
             if pat.search(last_tok):
                 # `-이야` -> `-이에요` 는 직전 음절 받침 여부 검증
@@ -326,6 +381,11 @@ def convert_korean_register(
                 converted = pat.sub(repl, last_tok, count=1)
                 if converted != last_tok:
                     return f"{prefix}{converted}{punct}"
+
+    if target_register == "casual" and last_tok.endswith("다"):
+        da_casual = _convert_narrative_da_to_casual(last_tok)
+        if da_casual:
+            return f"{prefix}{da_casual}{punct}"
 
     current = detect_korean_register(raw)
     if current is None or current == target_register:

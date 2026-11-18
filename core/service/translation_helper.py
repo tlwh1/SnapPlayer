@@ -460,6 +460,10 @@ def translate_chunk_with_cache(
                     glossary=norm_glossary,
                     cancel_check=cancel_check,
                 )
+                grp_harm_texts = [
+                    sanitize_translated_subtitle_text(t) or t
+                    for t in _harmonize_indices(grp_c_indices, grp_harm_texts)
+                ]
             for c_idx, cleaned_tgt in zip(grp_c_indices, grp_harm_texts):
                 src_text = asr_chunk[c_idx].text
                 translated_map[c_idx] = cleaned_tgt
@@ -563,6 +567,10 @@ def translate_chunk_with_cache(
                     glossary=norm_glossary,
                     cancel_check=cancel_check,
                 )
+                p_harm = [
+                    sanitize_translated_subtitle_text(t) or t
+                    for t in _harmonize_indices(p_indices, p_harm)
+                ]
             for idx, cleaned_tgt in zip(p_indices, p_harm):
                 translated_map[idx] = cleaned_tgt
                 if use_cache and not defer_cache_write and cleaned_tgt:

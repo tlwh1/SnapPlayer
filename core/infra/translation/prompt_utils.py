@@ -870,14 +870,25 @@ def build_translategemma_translation_messages(
     src_code: str,
     tgt_name: str,
     tgt_code: str,
+    context_before: Optional[list[str]] = None,
     glossary: Optional[str] = None,
     use_json: bool = False,
     line_hints: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, str]]:
-    """Google TranslateGemma 공식 템플릿 규격 + 구어체 자막 압축 가이드를 따르는 번역 메시지를 생성합니다."""
+    """Google TranslateGemma 공식 템플릿 규격 + 구어체 자막 압축·문맥·어조 가이드를 따르는 번역 메시지를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
     glossary_note = f" Glossary terms: {norm_glossary}." if norm_glossary else ""
     hints_block = format_cue_hints_block(line_hints, len(lines))
+    reg_mode = _hinted_register_mode(line_hints)
+    reg_note = (
+        " Keep EVERY sentence in natural polite spoken Korean (~해요/~예요체 consistently; NEVER use 반말 or stiff narrative ~다)."
+        if reg_mode == "polite"
+        else (
+            " Keep EVERY sentence in natural conversational casual Korean (구어체 반말 ~어/~야/~지; NEVER use stiff written narrative ~다 endings like ~했다/~았다)."
+            if reg_mode == "casual"
+            else " Keep tense, pronouns, and spoken Korean register (~해요 or conversational ~어/~야, avoiding stiff written narrative ~다) consistent with [Previous Context]."
+        )
+    )
     dub_note = (
         " Trim redundant spoken fillers and keep the output concise within the `<= N chars` hint so voice dubbing fits comfortably."
         if _hinted_concise_mode(line_hints)
@@ -885,7 +896,26 @@ def build_translategemma_translation_messages(
     )
     spoken_note = (
         f" Use brisk, natural spoken {tgt_name} suitable for short video subtitles and voice dubbing "
-        f"(avoid stiff translationese or literal pronouns).{dub_note}"
+        f"(avoid stiff translationese or literal pronouns).{reg_note}{dub_note}"
+    )
+    ctx_items: list[str] = []
+    for raw_c in (context_before or [])[-3:]:
+        c = str(raw_c or "").strip()
+        if not c:
+            continue
+        # TranslateGemma(2B)에 이전 원문 영문/일문을 그대로 넣으면 재번역/줄밀림이 생길 수 있으므로 확정된 한국어 문맥만 전달
+        if "=>" in c:
+            ko_part = c.split("=>", 1)[-1].strip()
+            if ko_part:
+                ctx_items.append(ko_part)
+        elif re.search(r"[\uac00-\ud7af]", c):
+            ctx_items.append(c)
+    ctx_block = (
+        f"[Previous Korean Context - READ-ONLY for tense/register continuity; NEVER translate or repeat]\n"
+        + "\n".join(f"- {c}" for c in ctx_items)
+        + "\n\n"
+        if ctx_items
+        else ""
     )
     header = (
         f"You are a professional {src_name} ({src_code}) to {tgt_name} ({tgt_code}) translator. "
@@ -897,18 +927,19 @@ def build_translategemma_translation_messages(
         body = (
             f'Produce ONLY a valid JSON object `{{"translations": [{{"id": 1, "text": "..."}}, ...]}}` '
             f"mapping ids 1..{len(lines)} strictly 1:1 in natural spoken {tgt_name} (never merge adjacent lines) "
-            f"without additional commentary.\n{hints_block}Please translate the following {src_name} lines into {tgt_name}:\n\n\n{numbered_in}"
+            f"without additional commentary.\n{ctx_block}{hints_block}Please translate the following {src_name} lines into {tgt_name}:\n\n\n{numbered_in}"
         )
     elif len(lines) == 1:
         single_hint = f"\n{hints_block.strip()}" if hints_block else ""
+        single_ctx = f"\n{ctx_block.strip()}" if ctx_block else ""
         body = (
-            f"Produce only the {tgt_name} translation, without any additional explanations or commentary.{single_hint} "
+            f"Produce only the {tgt_name} translation, without any additional explanations or commentary.{single_ctx}{single_hint} "
             f"Please translate the following {src_name} text into {tgt_name}:\n\n\n{lines[0]}"
         )
     else:
         numbered_in = "\n".join(f"{i}. {line}" for i, line in enumerate(lines, start=1))
         body = (
-            f"Produce ONLY numbered {tgt_name} lines `1. ...`..`{len(lines)}. ...` with no commentary.\n{hints_block}"
+            f"Produce ONLY numbered {tgt_name} lines `1. ...`..`{len(lines)}. ...` with no commentary.\n{ctx_block}{hints_block}"
             f"Please translate the following {src_name} lines into {tgt_name}:\n\n\n{numbered_in}"
         )
     return [{"role": "user", "content": header + body}]

@@ -573,6 +573,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_code=src_code,
                 tgt_name=tgt_name,
                 tgt_code=tgt_code,
+                context_before=context_before,
                 glossary=glossary,
                 use_json=use_json,
                 line_hints=line_hints,

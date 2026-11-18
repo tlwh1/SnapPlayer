@@ -240,3 +240,18 @@ def test_extended_casual_endings_and_preferred_register_override() -> None:
         "그것에 대해 신중해야 해요.",
     ]
     assert tracker.get_register_hint("화자 1") == "polite"
+
+
+def test_narrative_da_endings_convert_to_conversational_casual_and_polite() -> None:
+    # 반말 고정 시 서술체('~았다/~렸다/~힘들다/~안타깝다')를 구어체 반말('~었어/~워')로 일관화
+    assert convert_korean_register("코르티솔 수치가 치솟았다.", "casual") == "코르티솔 수치가 치솟았어."
+    assert convert_korean_register("문 밖으로 뛰쳐나가 울음을 터뜨렸다.", "casual") == "문 밖으로 뛰쳐나가 울음을 터뜨렸어."
+    assert convert_korean_register("예전에 누구였는지와 관련이 있었다.", "casual") == "예전에 누구였는지와 관련이 있었어."
+    assert convert_korean_register("상위 계층으로 올라가는 건 정말 힘들다.", "casual") == "상위 계층으로 올라가는 건 정말 힘들어."
+    assert convert_korean_register("안타깝다.", "casual") == "안타까워."
+    # 명사 '캐나다.' 등은 건드리지 않음
+    assert convert_korean_register("캐나다.", "casual") == "캐나다."
+
+    # 해요체 변환 시에도 ㅆ 과거 어간('터뜨렸다')을 빠뜨리지 않고 '~어요'로 변환
+    assert convert_korean_register("울음을 터뜨렸다.", "polite") == "울음을 터뜨렸어요."
+    assert convert_korean_register("코르티솔 수치가 치솟았다.", "polite") == "코르티솔 수치가 치솟았어요."
