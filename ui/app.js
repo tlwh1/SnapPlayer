@@ -97,6 +97,8 @@ const state = {
   },
 };
 
+const el = (id) => document.getElementById(id);
+
 const PLAYER_WIDE_MODE_STORAGE_KEY = "substream.playerWideMode.v1";
 
 function loadPlayerWideMode() {
@@ -237,8 +239,6 @@ state.ytQualityPref = loadYouTubeQualityPref();
 
 const audioLaunch = window.SubstreamPlayerAudio.readLaunch(window.location.href);
 window.history.replaceState(window.history.state, "", audioLaunch.cleanUrl);
-
-const el = (id) => document.getElementById(id);
 
 function formatSec(sec) {
   const s = Math.max(0, Number(sec) || 0);
