@@ -79,27 +79,11 @@
 
   /**
    * 자막 목록(실시간 자막 피드)에서 화자 배지·인라인 토글 버튼을 표시할지 판정합니다.
-   * - 실시간 경량 화자 분리(`diarizationEnabled`)가 체크되어 있거나
-   * - AI 더빙이 화자 기반 자동 매칭/복제 모드(`auto` / `clone` / `qwen3_clone`)로 켜져 있을 때만 표시합니다.
-   * 그 외(화자 분리 미체크 + 더빙 미사용 또는 단일 성우 고정)에는 목록에 불필요한 화자 표시를 숨깁니다.
+   * 사용자가 '실시간 경량 화자 분리'(`diarizationEnabled`)를 켠 경우에만 자막 목록에 화자 표시를 노출하며,
+   * 체크 해제 시에는 AI 더빙 자동 매칭이 켜져 있어도 자막 목록 UI에는 불필요한 화자 배지를 숨깁니다.
    */
   function shouldShowTranscriptSpeakerBadge(opts) {
-    const {
-      diarizationEnabled = false,
-      ttsEnabled = false,
-      ttsEngine = "supertonic",
-      ttsVoiceId = "auto",
-    } = opts || {};
-
-    if (diarizationEnabled) {
-      return true;
-    }
-    if (!ttsEnabled) {
-      return false;
-    }
-    const eng = String(ttsEngine || "supertonic").trim().toLowerCase();
-    const voice = String(ttsVoiceId || "auto").trim().toLowerCase();
-    return eng === "qwen3_clone" || voice === "auto" || voice === "clone";
+    return Boolean(opts && opts.diarizationEnabled);
   }
 
   const api = {

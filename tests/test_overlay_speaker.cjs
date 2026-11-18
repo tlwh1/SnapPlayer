@@ -102,8 +102,8 @@ test("formatOverlaySpeakerPrefix는 1남1여 시 남/여 1글자, 동성 다수 
   assert.equal(overlaySpk.formatOverlaySpeakerPrefix(unknownSegs[1], unknownSegs), "화2");
 });
 
-test("shouldShowTranscriptSpeakerBadge는 화자 분리 체크 또는 자동/클론 TTS일 때만 자막 목록 화자 표시를 허용한다", () => {
-  // 화자 분리 OFF + 더빙 OFF -> 숨김
+test("shouldShowTranscriptSpeakerBadge는 실시간 화자 분리 체크가 켜졌을 때만 자막 목록 화자 표시를 허용한다", () => {
+  // 화자 분리 OFF -> 더빙 OFF/ON(자동·클론·고정 모두) 상관없이 목록 화자 배지 숨김
   assert.equal(
     overlaySpk.shouldShowTranscriptSpeakerBadge({
       diarizationEnabled: false,
@@ -113,8 +113,6 @@ test("shouldShowTranscriptSpeakerBadge는 화자 분리 체크 또는 자동/클
     }),
     false
   );
-
-  // 화자 분리 OFF + 더빙 ON(고정 성우 M3) -> 숨김
   assert.equal(
     overlaySpk.shouldShowTranscriptSpeakerBadge({
       diarizationEnabled: false,
@@ -124,8 +122,6 @@ test("shouldShowTranscriptSpeakerBadge는 화자 분리 체크 또는 자동/클
     }),
     false
   );
-
-  // 화자 분리 OFF + 더빙 ON(자동 성우 매칭) -> 표시
   assert.equal(
     overlaySpk.shouldShowTranscriptSpeakerBadge({
       diarizationEnabled: false,
@@ -133,10 +129,8 @@ test("shouldShowTranscriptSpeakerBadge는 화자 분리 체크 또는 자동/클
       ttsEngine: "supertonic",
       ttsVoiceId: "auto",
     }),
-    true
+    false
   );
-
-  // 화자 분리 OFF + 더빙 ON(qwen3_clone) -> 표시
   assert.equal(
     overlaySpk.shouldShowTranscriptSpeakerBadge({
       diarizationEnabled: false,
@@ -144,10 +138,10 @@ test("shouldShowTranscriptSpeakerBadge는 화자 분리 체크 또는 자동/클
       ttsEngine: "qwen3_clone",
       ttsVoiceId: "clone",
     }),
-    true
+    false
   );
 
-  // 화자 분리 ON + 더빙 OFF 또는 고정 성우 -> 표시
+  // 화자 분리 ON -> 더빙 OFF/고정 성우 모두 목록 화자 배지 표시
   assert.equal(
     overlaySpk.shouldShowTranscriptSpeakerBadge({
       diarizationEnabled: true,

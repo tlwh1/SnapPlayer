@@ -1049,17 +1049,7 @@ function shouldShowTranscriptSpeakerBadge(opts) {
   if (window.SubstreamOverlaySpeaker?.shouldShowTranscriptSpeakerBadge) {
     return window.SubstreamOverlaySpeaker.shouldShowTranscriptSpeakerBadge(opts);
   }
-  const {
-    diarizationEnabled = false,
-    ttsEnabled = false,
-    ttsEngine = "supertonic",
-    ttsVoiceId = "auto",
-  } = opts || {};
-  if (diarizationEnabled) return true;
-  if (!ttsEnabled) return false;
-  const eng = String(ttsEngine || "supertonic").trim().toLowerCase();
-  const voice = String(ttsVoiceId || "auto").trim().toLowerCase();
-  return eng === "qwen3_clone" || voice === "auto" || voice === "clone";
+  return Boolean(opts && opts.diarizationEnabled);
 }
 
 function isLiveSpeakerBadgeEnabled() {
