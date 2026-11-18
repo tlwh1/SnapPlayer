@@ -95,6 +95,7 @@ from core.runtime_env import (
 )
 from core.service.translation_helper import (
     _supports_kwarg,
+    is_same_language_passthrough,
     translate_chunk_with_cache,
     translation_cache_identity,
 )
@@ -3684,9 +3685,12 @@ class LivePlayerSession:
             )
 
             # 첫 청크 오디오 추출/ASR과 동시에 로컬 LLM(llama-server)을 백그라운드 사전 기동하여 초기 지연 단축
+            # 단, 명시적 동일 언어(예: 한국어 영상 → 한국어 자막)는 번역을 건너뛰므로 LLM 기동을 생략
             warmup_fn = getattr(translator, "warmup", None)
+            same_explicit_lang = is_same_language_passthrough(self.options.source_lang, self.options.target_lang)
             if (
-                callable(warmup_fn)
+                not same_explicit_lang
+                and callable(warmup_fn)
                 and getattr(translator, "translator_id", "") == "llm_local"
                 and not bool(getattr(translator, "is_loaded", True))
             ):
@@ -4234,6 +4238,7 @@ class LivePlayerSession:
                 tier2_async = (
                     bool(self.options.reflection_pass)
                     and getattr(translator, "translator_id", "") != "passthrough"
+                    and not is_same_language_passthrough(self.detected_language, self.options.target_lang, batch_segs)
                     and callable(getattr(translator, "refine_batch", None))
                 )
                 draft_subs_for_tier2: list[SubtitleSegment] = []

@@ -87,6 +87,8 @@ def translation_batch_cache_keys(
 
 
 _PURE_STAGE_CUE_RE = re.compile(r"^\[([A-Za-z가-힣0-9_\-\s]{1,24})\]$")
+_HANGUL_CHAR_RE = re.compile(r"[\uac00-\ud7af]")
+_KANA_CHAR_RE = re.compile(r"[\u3040-\u30ff]")
 _PURE_STAGE_CUE_KO: dict[str, str] = {
     "music": "[음악]",
     "applause": "[박수]",
@@ -104,6 +106,33 @@ _PURE_STAGE_CUE_KO: dict[str, str] = {
     "환호": "[환호]",
     "노래": "[노래]",
 }
+
+
+def is_same_language_passthrough(
+    source_lang: Optional[str],
+    target_lang: Optional[str],
+    segments: Optional[list[AsrSegment]] = None,
+) -> bool:
+    """원본 언어와 목표 언어가 동일해 LLM 번역을 생략할 수 있는지 안전하게 판정합니다."""
+    src_base = (source_lang or "").split("-")[0].strip().lower()
+    tgt_base = (target_lang or "").split("-")[0].strip().lower()
+    if not src_base or src_base == "auto" or not tgt_base or src_base != tgt_base:
+        return False
+    if segments and src_base == "ko":
+        texts = [str(getattr(seg, "text", getattr(seg, "source_text", "")) or "").strip() for seg in segments]
+        non_empty = [t for t in texts if t]
+        if not non_empty:
+            return True
+        # 일본어 가나가 섞여 있으면 오감지(ko)로 간주해 번역 생략을 막습니다.
+        if any(_KANA_CHAR_RE.search(t) for t in non_empty):
+            return False
+        # 실제 한글 음절이 있거나 무대 지시 태그([music] 등)만 있을 때만 안전 패스스루
+        if any(_HANGUL_CHAR_RE.search(t) for t in non_empty):
+            return True
+        if all(_PURE_STAGE_CUE_RE.match(t) for t in non_empty):
+            return True
+        return False
+    return True
 
 
 def _translate_pure_stage_cue(text: str, target_lang: str) -> Optional[str]:
@@ -263,6 +292,30 @@ def translate_chunk_with_cache(
     """캐시를 우선 조회한 뒤 미스된 대사만 번역기에 전달하고, 서브배치 완료 즉시 부분 스트리밍 콜백을 호출합니다."""
     if cancel_check is not None and cancel_check():
         return []
+    if is_same_language_passthrough(source_lang, target_lang, asr_chunk):
+        passthrough_out: list[SubtitleSegment] = []
+        for seg in asr_chunk:
+            stage_cue = _translate_pure_stage_cue(seg.text, target_lang)
+            txt = stage_cue if stage_cue is not None else (sanitize_translated_subtitle_text(seg.text) or seg.text.strip())
+            passthrough_out.append(
+                SubtitleSegment(
+                    index=seg.index,
+                    start_sec=seg.start_sec,
+                    end_sec=seg.end_sec,
+                    source_text=seg.text,
+                    translated_text=txt,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    tier="final",
+                    speaker=getattr(seg, "speaker", ""),
+                    speaker_gender=getattr(seg, "speaker_gender", ""),
+                    voice_id=getattr(seg, "voice_id", ""),
+                    speech_onset_sec=getattr(seg, "speech_onset_sec", None),
+                )
+            )
+        if on_partial_translated is not None and passthrough_out:
+            on_partial_translated(passthrough_out)
+        return passthrough_out
     norm_glossary = normalize_glossary(glossary)
     spk_regs = register_tracker.snapshot_hints() if register_tracker is not None else None
     all_hints = build_asr_line_hints(

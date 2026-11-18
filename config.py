@@ -152,6 +152,7 @@ RECOMMENDED_ASR_PRESET_BY_LANG: dict[str, str] = {
     "ja": "accurate_v3",
     "en": "english_fast",
     "zh": "accurate_v3",
+    "ko": "accurate_v3",
     "auto": "accurate_v3",
 }
 

@@ -5,6 +5,7 @@ const state = {
     ja: "accurate_v3",
     en: "english_fast",
     zh: "accurate_v3",
+    ko: "accurate_v3",
     auto: "accurate_v3",
   },
   sampleVideoPath: "",
@@ -86,6 +87,8 @@ const state = {
   liveNextUpTimer: null,
   liveSubtitleOffsetSec: 0,
   liveMediaTitle: "",
+  liveTtsAutoPausedForKorean: false,
+  liveTtsManualKoreanOverride: false,
   playerWideMode: false,
   shadowing: {
     autoPause: false,
@@ -4019,6 +4022,50 @@ function ensureActiveSessionSpeakerAnalysis(forceEnable = false) {
     .catch(() => {});
 }
 
+function syncLiveTtsForSourceLang(langCode) {
+  const baseLang = String(langCode || "").split("-")[0].trim().toLowerCase();
+  const ttsChk = el("liveTtsEnabled");
+  const ttsSubBox = el("liveTtsSubControls");
+  if (!ttsChk) return;
+
+  if (baseLang === "ko") {
+    if (ttsChk.checked && !state.liveTtsManualKoreanOverride) {
+      state.liveTtsAutoPausedForKorean = true;
+      ttsChk.checked = false;
+      if (ttsSubBox) ttsSubBox.classList.add("hidden");
+      if (typeof liveTtsDubber !== "undefined" && liveTtsDubber) {
+        liveTtsDubber.setEnabled(false);
+        syncTtsTickTimer();
+      }
+      liveOverlayCtrl.sync();
+      syncLiveSpeakerBadges();
+      syncSettingsTtsMirrors();
+      showToast(
+        "한국어 영상 감지",
+        "원음 보호를 위해 AI 더빙을 일시 중지했습니다. 필요하면 더빙 스위치를 다시 켤 수 있습니다."
+      );
+    }
+    return;
+  }
+
+  if (baseLang && baseLang !== "auto" && state.liveTtsAutoPausedForKorean) {
+    state.liveTtsAutoPausedForKorean = false;
+    ttsChk.checked = true;
+    if (ttsSubBox) ttsSubBox.classList.remove("hidden");
+    const dubber = ensureTtsDubber();
+    if (dubber) {
+      dubber.setEnabled(true);
+      syncTtsTickTimer();
+      if (isAutoTtsRequested()) {
+        ensureActiveSessionSpeakerAnalysis();
+      }
+    }
+    liveOverlayCtrl.sync();
+    syncLiveSpeakerBadges();
+    syncSettingsTtsMirrors();
+  }
+}
+
 function renderTtsStatusBadge(statusObj) {
   const badge = el("liveTtsStatusBadge");
   if (!badge || !statusObj) return;
@@ -5853,8 +5900,15 @@ function upsertLiveTranscriptCard(seg) {
   }
 
   if (card.dataset.userEdited !== "1") {
+    const srcEl = card.querySelector(".transcript-src");
+    const rawSrc = String(effectiveSeg.source_text || "").trim();
+    const rawTr = String(effectiveSeg.translated_text || "").trim();
+    const isSameText = Boolean(rawSrc && rawTr && rawSrc === rawTr);
+    if (srcEl) {
+      srcEl.classList.toggle("hidden", isSameText);
+    }
     renderSourceTextTokens(
-      card.querySelector(".transcript-src"),
+      srcEl,
       effectiveSeg.source_text || "",
       effectiveSeg.source_lang || effectiveSeg.language || el("playerSourceLang")?.value || ""
     );
@@ -6289,6 +6343,8 @@ async function startLiveSession(opts = {}) {
       : null;
 
   state.liveDetectedLanguage = null;
+  state.liveTtsManualKoreanOverride = false;
+  syncLiveTtsForSourceLang(el("playerSourceLang")?.value || "auto");
   updatePlayerSettingSummary();
   el("playerStartBtn").disabled = true;
   el("playerStopBtn").disabled = false;
@@ -6422,6 +6478,7 @@ async function startLiveSession(opts = {}) {
       if (msg.type === "session_snapshot") {
         if (msg.detected_language && msg.detected_language !== "auto") {
           state.liveDetectedLanguage = msg.detected_language;
+          syncLiveTtsForSourceLang(msg.detected_language);
           updatePlayerSettingSummary();
         }
         if (Array.isArray(msg.segments) && msg.segments.length) {
@@ -6596,6 +6653,7 @@ async function startLiveSession(opts = {}) {
         const detLang = String(msg.detected_language).trim().toLowerCase();
         if (detLang && detLang !== "auto") {
           state.liveDetectedLanguage = detLang;
+          syncLiveTtsForSourceLang(detLang);
           updatePlayerSettingSummary();
           const langKoMap = { ja: "일본어", en: "영어", zh: "중국어", ko: "한국어" };
           const detLabel = langKoMap[detLang] || detLang.toUpperCase();
@@ -7466,6 +7524,16 @@ function setupLivePlayerControls() {
     }
 
     ttsChk.addEventListener("change", () => {
+      const curLang = String(state.liveDetectedLanguage || el("playerSourceLang")?.value || "")
+        .split("-")[0]
+        .trim()
+        .toLowerCase();
+      if (ttsChk.checked && curLang === "ko") {
+        state.liveTtsManualKoreanOverride = true;
+        state.liveTtsAutoPausedForKorean = false;
+      } else if (!ttsChk.checked) {
+        state.liveTtsAutoPausedForKorean = false;
+      }
       persistAndApplyTts(ttsChk.checked);
     });
     ttsEngineSel?.addEventListener("change", () => {

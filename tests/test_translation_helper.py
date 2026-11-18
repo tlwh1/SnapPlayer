@@ -236,3 +236,40 @@ def test_concise_dubbing_rejects_bad_condensation_and_falls_back_to_complete_cha
         concise_dubbing=True,
     )
     assert out_bad[0].translated_text == "오늘은 정말 바깥 날씨가 너무나도 화창하고 좋네요."
+
+
+def test_korean_source_video_bypasses_llm_translation_safely(tmp_path) -> None:
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+    from core.service.translation_helper import is_same_language_passthrough
+
+    cache = SqliteTranslationCache(tmp_path / "ko_pass.db")
+
+    class MustNotCallTranslator:
+        def translate_batch(self, texts, **kwargs):
+            raise AssertionError("한국어→한국어 동일 언어 구간에서 LLM 번역을 호출하면 안 됩니다.")
+
+    ko_segs = [
+        AsrSegment(1, 0.0, 2.0, "오늘 서울 날씨가 정말 좋네요.", language="ko"),
+        AsrSegment(2, 2.2, 3.0, "[music]", language="ko"),
+    ]
+    assert is_same_language_passthrough("ko", "ko", ko_segs) is True
+
+    emitted: list[str] = []
+    out = translate_chunk_with_cache(
+        ko_segs,
+        MustNotCallTranslator(),
+        cache,
+        source_lang="ko",
+        target_lang="ko",
+        model_cache_key="ko-test",
+        use_cache=True,
+        context_before=[],
+        on_partial_translated=lambda subs: emitted.extend(s.translated_text for s in subs),
+    )
+    assert [s.translated_text for s in out] == ["오늘 서울 날씨가 정말 좋네요.", "[음악]"]
+    assert all(s.tier == "final" for s in out)
+    assert emitted == ["오늘 서울 날씨가 정말 좋네요.", "[음악]"]
+
+    # 일본어 가나가 포함된 오감지(ko) 청크는 패스스루하지 않음
+    false_ko_segs = [AsrSegment(1, 0.0, 2.0, "今日はいい天気ですね。", language="ko")]
+    assert is_same_language_passthrough("ko", "ko", false_ko_segs) is False
