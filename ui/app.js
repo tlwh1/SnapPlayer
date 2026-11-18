@@ -3331,61 +3331,265 @@ async function muxBatchCurrentJob() {
   }
 }
 
-function bindFileDropZone(zoneEl, onUploaded, { allowMultiple = false } = {}) {
-  ["dragenter", "dragover"].forEach((ev) => {
-    zoneEl.addEventListener(ev, (e) => {
-      e.preventDefault();
-      zoneEl.classList.add("drag-over");
-    });
+function _extractDroppedUriPaths(dataTransfer) {
+  const filePaths = [];
+  const externalUrls = [];
+  const rawUriList = String(dataTransfer?.getData?.("text/uri-list") || "");
+  const rawPlain = String(dataTransfer?.getData?.("text/plain") || "");
+  const lines = `${rawUriList}\n${rawPlain}`
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s && !s.startsWith("#"));
+  for (const line of lines) {
+    if (/^file:\/\//i.test(line)) {
+      try {
+        let p = decodeURIComponent(line.replace(/^file:\/\//i, ""));
+        if (/^\/[a-zA-Z]:/.test(p)) {
+          p = p.slice(1);
+        }
+        p = p.replace(/\//g, "\\");
+        if (p) filePaths.push(p);
+      } catch {
+        // URI 디코딩 실패 무시
+      }
+    } else if (/^https?:\/\//i.test(line)) {
+      externalUrls.push(line);
+    }
+  }
+  return { filePaths, externalUrls };
+}
+
+async function _computeFileSampleFingerprint(file, sampleBytes = 65536) {
+  const size = Number(file?.size || 0);
+  if (!file || !Number.isFinite(size) || size < 0 || !window.crypto?.subtle?.digest) {
+    return null;
+  }
+  const slices = [];
+  if (size <= sampleBytes * 3) {
+    slices.push(await file.slice(0, size).arrayBuffer());
+  } else {
+    slices.push(await file.slice(0, sampleBytes).arrayBuffer());
+    const mid = Math.max(0, Math.floor((size - sampleBytes) / 2));
+    slices.push(await file.slice(mid, mid + sampleBytes).arrayBuffer());
+    const tail = Math.max(0, size - sampleBytes);
+    slices.push(await file.slice(tail, size).arrayBuffer());
+  }
+  const totalBytes = slices.reduce((acc, buf) => acc + buf.byteLength, 0);
+  const joined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const buf of slices) {
+    joined.set(new Uint8Array(buf), offset);
+    offset += buf.byteLength;
+  }
+  const hashBuf = await window.crypto.subtle.digest("SHA-256", joined);
+  const sampleSha = Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return {
+    filename: file.name || "video.mp4",
+    size,
+    sample_sha256: sampleSha,
+    sample_bytes: sampleBytes,
+    direct_path: typeof file.path === "string" && file.path.trim() ? file.path.trim() : null,
+  };
+}
+
+function _uploadMediaFileWithProgress(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/media/upload");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0 && typeof onProgress === "function") {
+        onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      const data = xhr.response && typeof xhr.response === "object" ? xhr.response : null;
+      if (xhr.status >= 200 && xhr.status < 300 && data?.path) {
+        resolve({ path: data.path, filename: data.filename || file.name });
+      } else {
+        reject(new Error(data?.detail || `업로드 실패 (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error("네트워크 업로드 오류"));
+    const form = new FormData();
+    form.append("file", file);
+    xhr.send(form);
   });
-  ["dragleave", "drop"].forEach((ev) => {
-    zoneEl.addEventListener(ev, (e) => {
-      e.preventDefault();
-      zoneEl.classList.remove("drag-over");
+}
+
+async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) {
+  const { filePaths: uriPaths } = _extractDroppedUriPaths(dataTransfer);
+  const sampleItems = [];
+  for (let i = 0; i < targetFiles.length; i += 1) {
+    const file = targetFiles[i];
+    const fp = await _computeFileSampleFingerprint(file).catch(() => null);
+    if (fp) {
+      if (!fp.direct_path && uriPaths.length === targetFiles.length) {
+        fp.direct_path = uriPaths[i];
+      }
+      sampleItems.push({ index: i, file, fp });
+    }
+  }
+
+  const resolvedMap = new Map();
+  if (sampleItems.length) {
+    if (statusEl) {
+      statusEl.textContent =
+        targetFiles.length > 1
+          ? `로컬 원본 파일 ${targetFiles.length}개 경로 확인 중...`
+          : `로컬 원본 경로 확인 중: ${targetFiles[0].name}`;
+    }
+    const hintPaths = [];
+    if (state.liveVideoPath) hintPaths.push(state.liveVideoPath);
+    const curInputPath = el("playerVideoPath")?.value?.trim();
+    if (curInputPath) hintPaths.push(curInputPath);
+    if (Array.isArray(state.recentServerItems)) {
+      state.recentServerItems.slice(0, 24).forEach((item) => {
+        if (item?.video_path) hintPaths.push(item.video_path);
+      });
+    }
+    try {
+      const res = await fetch("/api/media/resolve-local", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: sampleItems.map((s) => s.fp),
+          hint_paths: Array.from(new Set(hintPaths)).slice(0, 48),
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const resList = Array.isArray(data?.results) ? data.results : [];
+        sampleItems.forEach((entry, k) => {
+          const hit = resList[k];
+          if (hit?.found && hit.path) {
+            resolvedMap.set(entry.index, {
+              path: hit.path,
+              filename: hit.filename || entry.file.name,
+              direct: true,
+            });
+          }
+        });
+      }
+    } catch {
+      // 로컬 탐색 실패 시 업로드 폴백
+    }
+  }
+
+  const out = [];
+  for (let i = 0; i < targetFiles.length; i += 1) {
+    const directHit = resolvedMap.get(i);
+    if (directHit) {
+      out.push(directHit);
+      continue;
+    }
+    const file = targetFiles[i];
+    const uploaded = await _uploadMediaFileWithProgress(file, (pct) => {
+      if (statusEl) {
+        statusEl.textContent =
+          targetFiles.length > 1
+            ? `임시 업로드 중 (${i + 1}/${targetFiles.length} · ${pct}%): ${file.name}...`
+            : `임시 업로드 중 (${pct}%): ${file.name}...`;
+      }
     });
+    out.push({ ...uploaded, direct: false });
+  }
+  return out;
+}
+
+function _isFileOrUriDrag(dataTransfer) {
+  const types = Array.from(dataTransfer?.types || []);
+  return types.includes("Files") || types.includes("text/uri-list");
+}
+
+function bindFileDropZone(zoneEl, onUploaded, { allowMultiple = false, onDropUrl = null } = {}) {
+  if (!zoneEl) return;
+  let dragDepth = 0;
+  const setDragActive = (active) => {
+    zoneEl.classList.toggle("drag-over", Boolean(active));
+  };
+
+  zoneEl.addEventListener("dragenter", (e) => {
+    if (!_isFileOrUriDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth += 1;
+    setDragActive(true);
   });
-  zoneEl.addEventListener("drop", async (e) => {
-    const files = Array.from(e.dataTransfer?.files || []);
-    if (!files.length) return;
+  zoneEl.addEventListener("dragover", (e) => {
+    if (!_isFileOrUriDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    if (!zoneEl.classList.contains("drag-over")) {
+      setDragActive(true);
+    }
+  });
+  zoneEl.addEventListener("dragleave", (e) => {
+    if (!_isFileOrUriDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0 || !e.relatedTarget) {
+      dragDepth = 0;
+      setDragActive(false);
+    }
+  });
+  window.addEventListener("dragend", () => {
+    dragDepth = 0;
+    setDragActive(false);
+  });
+
+  const handleDataTransferDrop = async (dataTransfer) => {
+    const files = Array.from(dataTransfer?.files || []);
+    if (!files.length) {
+      if (typeof onDropUrl === "function") {
+        const { filePaths, externalUrls } = _extractDroppedUriPaths(dataTransfer);
+        const directSource = filePaths[0] || externalUrls[0] || "";
+        if (directSource) {
+          onDropUrl(directSource);
+          return true;
+        }
+      }
+      return false;
+    }
     const statusEl = zoneEl.classList.contains("live-drop-stage-wrap")
       ? el("liveStatusMessage")
       : zoneEl;
     const prevText = statusEl ? statusEl.textContent : "";
-    const uploadedPaths = [];
     const targetFiles = allowMultiple ? files : [files[0]];
     try {
-      for (let i = 0; i < targetFiles.length; i += 1) {
-        const file = targetFiles[i];
+      const resolvedList = await resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl);
+      if (resolvedList.length) {
         if (statusEl) {
+          const allDirect = resolvedList.every((item) => item.direct);
           statusEl.textContent =
-            targetFiles.length > 1
-              ? `업로드 중 (${i + 1}/${targetFiles.length}): ${file.name}...`
-              : `업로드 중: ${file.name}...`;
+            resolvedList.length > 1
+              ? `${allDirect ? "바로 열기" : "불러오기 완료"}: ${resolvedList.length}개 파일`
+              : `${allDirect ? "바로 열기" : "불러오기 완료"}: ${resolvedList[0].filename}`;
         }
-        const form = new FormData();
-        form.append("file", file);
-        const res = await fetch("/api/media/upload", { method: "POST", body: form });
-        const data = await res.json();
-        if (res.ok && data.path) {
-          uploadedPaths.push({ path: data.path, filename: data.filename || file.name });
-        }
+        onUploaded(resolvedList[0].path, resolvedList[0].filename, resolvedList);
+        return true;
       }
-      if (uploadedPaths.length) {
-        if (statusEl) {
-          statusEl.textContent =
-            uploadedPaths.length > 1
-              ? `업로드 완료: ${uploadedPaths.length}개 파일`
-              : `업로드 완료: ${uploadedPaths[0].filename}`;
-        }
-        onUploaded(uploadedPaths[0].path, uploadedPaths[0].filename, uploadedPaths);
-      } else if (statusEl) {
-        statusEl.textContent = prevText;
-      }
+      if (statusEl) statusEl.textContent = prevText;
     } catch {
       if (statusEl) {
-        statusEl.textContent = "드래그 업로드 실패 — '찾아보기'를 사용해 주세요.";
+        statusEl.textContent = "드래그 파일 열기 실패 — '열기' 버튼을 사용해 주세요.";
       }
     }
+    return false;
+  };
+
+  zoneEl.__handleDropTransfer = handleDataTransferDrop;
+  zoneEl.addEventListener("drop", async (e) => {
+    if (!_isFileOrUriDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = 0;
+    setDragActive(false);
+    await handleDataTransferDrop(e.dataTransfer);
   });
 }
 
@@ -5436,13 +5640,23 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
 
 async function loadAndStartLiveVideo(videoPath, opts = {}) {
   const cleanPath = (videoPath || "").trim();
-  if (!cleanPath || state.liveStarting || state.liveResolving) return;
+  if (!cleanPath) return;
+  const forceReplace = Boolean(opts.forceReplace);
+  if (!forceReplace && (state.liveStarting || state.liveResolving)) return;
+
+  const loadToken = (state.liveLoadToken || 0) + 1;
+  state.liveLoadToken = loadToken;
+  if (forceReplace) {
+    state.liveStarting = false;
+    state.liveResolving = false;
+  }
 
   if (!opts.keepPlaylist && isMultiSourceOrPlaylistInput(cleanPath)) {
     const rawLines = cleanPath.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const expandedOk = await expandPlayerPlaylist(rawLines, { autoplay: true });
     if (expandedOk) return;
   }
+  if (loadToken !== state.liveLoadToken) return;
 
   if (!opts.keepPlaylist) {
     const plistId = extractYouTubePlaylistParam(cleanPath);
@@ -5462,28 +5676,35 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   let mediaMeta = null;
   try {
     await stopLiveSession(true);
+    if (loadToken !== state.liveLoadToken) return;
     if (isYouTubeUrl(cleanPath)) {
       setLiveStatusBadge("loading");
       el("liveStatusMessage").textContent = "유튜브 영상 정보 및 실시간 스트림 분석 중...";
       try {
         mediaMeta = await resolveYouTubeMetadata(cleanPath);
+        if (loadToken !== state.liveLoadToken) return;
         resolvedPath = mediaMeta.webpage_url || cleanPath;
         el("playerVideoPath").value = resolvedPath;
         recordRecentTitle(resolvedPath, mediaMeta.title);
         syncPlayerPathDisplay();
       } catch (err) {
+        if (loadToken !== state.liveLoadToken) return;
         setLiveStatusBadge("failed");
         el("liveStatusMessage").textContent = err.message;
         showToast("유튜브 로드 실패", err.message, true);
         return;
       }
     }
+    if (loadToken !== state.liveLoadToken) return;
     attachLiveVideo(resolvedPath, mediaMeta);
   } finally {
-    state.liveResolving = false;
+    if (loadToken === state.liveLoadToken) {
+      state.liveResolving = false;
+    }
   }
+  if (loadToken !== state.liveLoadToken) return;
 
-  await startLiveSession({ mediaMeta });
+  await startLiveSession({ mediaMeta, loadToken });
 }
 
 function autoResizeKoEditor(editor) {
@@ -8987,7 +9208,7 @@ async function pasteAndStartLiveVideo() {
     }
     closeRecentVideosMenu();
     state.liveLastCommittedInput = targetPath;
-    await loadAndStartLiveVideo(targetPath);
+    await loadAndStartLiveVideo(targetPath, { forceReplace: true });
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -9002,7 +9223,7 @@ el("playerExtractGlossaryBtn")?.addEventListener("click", () => runAutoGlossaryE
 el("playerPastePlayBtn")?.addEventListener("click", () => pasteAndStartLiveVideo());
 el("playerBrowseBtn").addEventListener("click", () =>
   browseLocalVideo("playerVideoPath", el("playerBrowseBtn"), (path) => {
-    loadAndStartLiveVideo(path);
+    loadAndStartLiveVideo(path, { forceReplace: true });
   })
 );
 el("playerBrowseFolderBtn")?.addEventListener("click", async () => {
@@ -9815,13 +10036,55 @@ bindFileDropZone(
       }));
       state.livePlaylistIndex = 0;
       syncPlaylistBarUI();
-      loadAndStartLiveVideo(uploadedList[0].path, { keepPlaylist: true });
+      loadAndStartLiveVideo(uploadedList[0].path, { keepPlaylist: true, forceReplace: true });
     } else {
-      loadAndStartLiveVideo(path);
+      loadAndStartLiveVideo(path, { forceReplace: true });
     }
   },
-  { allowMultiple: true }
+  {
+    allowMultiple: true,
+    onDropUrl: (urlOrPath) => {
+      loadAndStartLiveVideo(urlOrPath, { forceReplace: true });
+    },
+  }
 );
+// 재생 중 플레이어 영역 어디에 끌어놓아도 즉시 새 파일로 전환하며, 브라우저 기본 파일 이동을 차단
+let _playerWindowDragTimer = null;
+document.addEventListener("dragover", (e) => {
+  if (!_isFileOrUriDrag(e.dataTransfer)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = state.mode === "player" ? "copy" : "none";
+  const liveZone = el("liveDropZone");
+  const overPlayer = Boolean(
+    e.target?.closest?.("#playerWorkspace, .live-drop-stage-wrap") ||
+      (document.fullscreenElement && document.fullscreenElement.contains(liveZone))
+  );
+  if (state.mode === "player" && liveZone && overPlayer) {
+    liveZone.classList.add("drag-over");
+    clearTimeout(_playerWindowDragTimer);
+    _playerWindowDragTimer = setTimeout(() => liveZone.classList.remove("drag-over"), 180);
+  }
+});
+document.addEventListener("drop", (e) => {
+  if (!_isFileOrUriDrag(e.dataTransfer)) return;
+  e.preventDefault();
+  const liveZone = el("liveDropZone");
+  liveZone?.classList.remove("drag-over");
+  clearTimeout(_playerWindowDragTimer);
+  const dropInsidePlayer = Boolean(
+    e.target?.closest?.("#playerWorkspace") ||
+      (document.fullscreenElement && document.fullscreenElement.contains(liveZone))
+  );
+  if (
+    state.mode === "player" &&
+    dropInsidePlayer &&
+    liveZone?.__handleDropTransfer &&
+    !el("dropZone")?.contains(e.target) &&
+    !liveZone.contains(e.target)
+  ) {
+    void liveZone.__handleDropTransfer(e.dataTransfer);
+  }
+});
 liveOverlayCtrl.bindEvents();
 setupLivePlayerControls();
 syncLiveStageEmptyState();

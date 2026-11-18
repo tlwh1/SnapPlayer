@@ -73,7 +73,7 @@ from core.infra.asr.segment_coalescer import coalesce_if_fragmented
 from core.infra.dictionary.lookup_service import DictionaryLookupService
 from core.infra.dictionary.vocabulary_repo import SqliteVocabularyRepository
 from core.infra.local_access import LocalAccessMiddleware
-from core.infra.file_identity import find_identical_file
+from core.infra.file_identity import find_identical_file, resolve_local_media_batch
 from core.infra.media.hls_proxy import YouTubeHlsProxy
 from core.infra.media.preview_transcoder import MediaPreviewService
 from core.infra.media.stream_proxy import UpstreamMediaStreamProxy
@@ -1011,6 +1011,53 @@ async def browse_folder() -> dict[str, Any]:
     if not selected:
         return {"cancelled": True, "path": ""}
     return {"cancelled": False, "path": selected}
+
+
+class ResolveLocalMediaItem(BaseModel):
+    filename: str
+    size: int = Field(ge=0)
+    sample_sha256: str = Field(min_length=64, max_length=64)
+    sample_bytes: int = Field(default=65536, ge=4096, le=1048576)
+    direct_path: Optional[str] = None
+
+
+class ResolveLocalMediaRequest(BaseModel):
+    items: list[ResolveLocalMediaItem] = Field(default_factory=list, max_length=64)
+    hint_paths: list[str] = Field(default_factory=list, max_length=64)
+
+
+@app.post("/api/media/resolve-local")
+async def resolve_local_media(req: ResolveLocalMediaRequest) -> dict[str, Any]:
+    """드래그&드롭 파일의 앞·중간·끝 샘플 SHA-256으로 로컬 원본 경로를 복사 없이 즉시 찾아냅니다."""
+    if not req.items:
+        return {"results": []}
+    payload_items = [item.model_dump() for item in req.items]
+    hints = list(req.hint_paths)
+    try:
+        for item in player_manager.list_recent_sessions(limit=24):
+            vp = item.get("video_path") if isinstance(item, dict) else getattr(item, "video_path", "")
+            if vp:
+                hints.append(str(vp))
+    except Exception:
+        pass
+
+    resolved_paths = await asyncio.to_thread(
+        resolve_local_media_batch,
+        payload_items,
+        hint_paths=hints,
+        workspace_dir=Path(__file__).resolve().parent,
+    )
+    out = []
+    for item, found in zip(req.items, resolved_paths):
+        safe_name = Path(item.filename or "video.mp4").name
+        out.append(
+            {
+                "found": found is not None,
+                "path": str(found) if found is not None else "",
+                "filename": found.name if found is not None else safe_name,
+            }
+        )
+    return {"results": out}
 
 
 @app.post("/api/media/upload")

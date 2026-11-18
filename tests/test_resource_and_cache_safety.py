@@ -47,6 +47,76 @@ def test_upload_requires_content_match_and_reuses_only_identical_files(tmp_path,
     assert list((tmp_path / "uploads" / "uploads").iterdir()) == [selected]
 
 
+def test_resolve_local_media_finds_exact_sample_match_without_upload_and_rejects_mismatch(tmp_path, monkeypatch):
+    import server
+    from fastapi.testclient import TestClient
+    from core.infra.file_identity import file_sample_sha256, resolve_local_media_batch
+
+    ext_dir = tmp_path / "ExternalDrive" / "Movies"
+    ext_dir.mkdir(parents=True)
+    target = ext_dir / "dropped-movie.mp4"
+    # head + mid + tail 구분이 되도록 256KB 생성
+    data = (b"H" * 70000) + (b"M" * 120000) + (b"T" * 70000)
+    target.write_bytes(data)
+
+    # 이름·크기가 같지만 중간 바이트가 다른 위조 파일
+    wrong_dir = tmp_path / "Downloads"
+    wrong_dir.mkdir(parents=True)
+    wrong = wrong_dir / "dropped-movie.mp4"
+    wrong.write_bytes((b"H" * 70000) + (b"X" * 120000) + (b"T" * 70000))
+
+    sig = file_sample_sha256(target, sample_bytes=65536)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    # 1. 탐색기 열린 폴더에 ext_dir이 있으면 이름·크기만 같은 wrong(Downloads)를 건너뛰고 실제 원본 target만 반환
+    resolved = resolve_local_media_batch(
+        [{"filename": "dropped-movie.mp4", "size": len(data), "sample_sha256": sig, "sample_bytes": 65536}],
+        explorer_lookup_fn=lambda: ([], [ext_dir]),
+    )
+    assert resolved == [target.resolve()]
+
+    # 2. HTTP /api/media/resolve-local 엔드포인트로도 무복사 해결 및 불일치 거부 검증
+    monkeypatch.setattr(
+        "core.infra.file_identity.get_open_explorer_locations",
+        lambda: ([target], [ext_dir]),
+    )
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    ok_res = client.post(
+        "/api/media/resolve-local",
+        json={
+            "items": [
+                {
+                    "filename": "dropped-movie.mp4",
+                    "size": len(data),
+                    "sample_sha256": sig,
+                    "sample_bytes": 65536,
+                }
+            ],
+            "hint_paths": [],
+        },
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["results"][0]["found"] is True
+    assert Path(ok_res.json()["results"][0]["path"]) == target.resolve()
+
+    bad_res = client.post(
+        "/api/media/resolve-local",
+        json={
+            "items": [
+                {
+                    "filename": "dropped-movie.mp4",
+                    "size": len(data),
+                    "sample_sha256": "0" * 64,
+                    "sample_bytes": 65536,
+                }
+            ],
+            "hint_paths": [str(ext_dir)],
+        },
+    )
+    assert bad_res.status_code == 200
+    assert bad_res.json()["results"][0]["found"] is False
+
+
 def test_translation_cache_isolates_context_timing_speakers_and_neighbours(tmp_path):
     cache = SqliteTranslationCache(tmp_path / "cache.db")
 

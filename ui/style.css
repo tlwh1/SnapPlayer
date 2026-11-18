@@ -1880,12 +1880,13 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   display: none;
   position: absolute;
   inset: 0;
-  z-index: 20;
-  background: rgba(11, 15, 23, 0.84);
+  z-index: 2147483645;
+  background: rgba(11, 15, 23, 0.86);
+  backdrop-filter: blur(4px);
   border: 2px dashed var(--accent);
   border-radius: 10px 10px 0 0;
   color: #dbeafe;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   align-items: center;
   justify-content: center;
