@@ -612,8 +612,17 @@ function renderRecentVideosMenu(filterText = "") {
   header.className = "recent-videos-header";
   header.innerHTML = `
     <span class="recent-videos-heading">최근 재생 목록</span>
-    <button type="button" class="recent-clear-btn">기록 지우기</button>
+    <span class="recent-header-actions">
+      <button type="button" class="recent-manage-btn" title="저장된 모든 영상 목록·삭제 관리 팝업 열기">전체 관리</button>
+      <button type="button" class="recent-clear-btn">기록 지우기</button>
+    </span>
   `;
+  const manageBtn = header.querySelector(".recent-manage-btn");
+  manageBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeRecentVideosMenu();
+    openSavedVideosModal();
+  });
   const clearBtn = header.querySelector(".recent-clear-btn");
   clearBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -9045,7 +9054,13 @@ document.addEventListener("keydown", (e) => {
       closeModelManagerModal();
     }
     const settingsModal = el("settingsModal");
-    if (settingsModal && !settingsModal.classList.contains("hidden")) {
+    const savedModal = el("savedVideosModal");
+    const appDialogOpen = el("appDialogModal") && !el("appDialogModal").classList.contains("hidden");
+    if (savedModal && !savedModal.classList.contains("hidden") && !appDialogOpen) {
+      closeSavedVideosModal();
+      return;
+    }
+    if (settingsModal && !settingsModal.classList.contains("hidden") && !appDialogOpen) {
       closeSettingsModal();
     }
     return;
@@ -9061,7 +9076,13 @@ document.addEventListener("keydown", (e) => {
   if (!editingField && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "?") {
     e.preventDefault();
     const settingsModal = el("settingsModal");
-    if (settingsModal && !settingsModal.classList.contains("hidden")) {
+    const savedModal = el("savedVideosModal");
+    const appDialogOpen = el("appDialogModal") && !el("appDialogModal").classList.contains("hidden");
+    if (savedModal && !savedModal.classList.contains("hidden") && !appDialogOpen) {
+      closeSavedVideosModal();
+      return;
+    }
+    if (settingsModal && !settingsModal.classList.contains("hidden") && !appDialogOpen) {
       closeSettingsModal();
     } else {
       openSettingsModal("shortcuts");
@@ -10090,7 +10111,23 @@ function renderSystemCacheStats(stats) {
     `저장된 작업 ${stCount}건(완료 ${stCompleted}건 · ${formatCompactBytes(stBytes)})` +
     ` · 번역 캐시 ${trCount}건 · 버퍼·임시 ${formatCompactBytes(totalBufBytes)}`;
 
+  const previewBytes = Number(stats.preview_cache?.bytes || 0);
   const ytBytes = Number(yt.disk_bytes || 0);
+  const tempBytes = Number(stats.temp_files?.bytes || 0);
+  const breakdownText =
+    `프리뷰 변환 ${formatCompactBytes(previewBytes)} · 유튜브 ${formatCompactBytes(ytBytes)} · 임시 ${formatCompactBytes(tempBytes)}`;
+  const breakdownSub = el("cacheBreakdownSub");
+  if (breakdownSub) {
+    breakdownSub.textContent = `세부 점유: ${breakdownText}`;
+  }
+  const btnCountEl = el("savedVideosBtnCount");
+  if (btnCountEl) {
+    btnCountEl.textContent = stCount > 0 ? `(${stCount}건)` : "";
+  }
+  const modalBreakdownPill = el("savedStorageBreakdownPill");
+  if (modalBreakdownPill) {
+    modalBreakdownPill.textContent = `${breakdownText} · 번역 캐시 ${trCount}건`;
+  }
   const limitMb = Number(yt.limit_mb ?? 1024);
   const limitBytes = Number(yt.limit_bytes ?? limitMb * 1024 * 1024);
   const usagePct = Number(yt.usage_percent || 0);
@@ -10267,6 +10304,310 @@ el("youtubeCacheLimitGb")?.addEventListener("keydown", (e) => {
 el("clearSavedStatesBtn")?.addEventListener("click", () => runSystemCacheClear("state"));
 el("clearBuffersBtn")?.addEventListener("click", () => runSystemCacheClear("buffer"));
 el("clearAllCacheBtn")?.addEventListener("click", () => runSystemCacheClear("all"));
+
+// ============================================================================
+// 저장된 영상 · 자막 작업 개별 관리 모달 (#savedVideosModal)
+// ============================================================================
+
+const savedVideosCtrl = {
+  items: [],
+  filter: "all",
+  selectedPaths: new Set(),
+};
+
+function _formatIsoShort(isoStr) {
+  const raw = String(isoStr || "").trim();
+  if (!raw) return "";
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return raw.slice(0, 16).replace("T", " ");
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
+
+function _displayVideoTitle(item) {
+  if (item.title && String(item.title).trim()) return String(item.title).trim();
+  const raw = String(item.video_path || "").trim();
+  if (!raw) return "제목 없는 영상";
+  if (item.is_youtube) return raw;
+  const normalized = raw.replace(/\\/g, "/");
+  return normalized.split("/").pop() || raw;
+}
+
+function _getFilteredSavedVideos() {
+  const q = String(el("savedVideosSearchInput")?.value || "").trim().toLowerCase();
+  return (savedVideosCtrl.items || []).filter((item) => {
+    if (savedVideosCtrl.filter === "youtube" && !item.is_youtube) return false;
+    if (savedVideosCtrl.filter === "local" && item.is_youtube) return false;
+    if (savedVideosCtrl.filter === "incomplete" && item.is_completed) return false;
+    if (!q) return true;
+    const title = _displayVideoTitle(item).toLowerCase();
+    const path = String(item.video_path || "").toLowerCase();
+    return title.includes(q) || path.includes(q);
+  });
+}
+
+function _syncSavedSelectionUI(visibleItems) {
+  const list = visibleItems || _getFilteredSavedVideos();
+  const selSet = savedVideosCtrl.selectedPaths;
+  const visibleSelectedCount = list.filter((it) => selSet.has(it.video_path)).length;
+  const totalSelectedCount = selSet.size;
+  const delBtn = el("savedVideosDeleteSelectedBtn");
+  if (delBtn) {
+    delBtn.disabled = totalSelectedCount === 0;
+    delBtn.textContent = `🗑 선택 삭제 (${totalSelectedCount})`;
+  }
+  const selectAllChk = el("savedVideosSelectAllChk");
+  if (selectAllChk) {
+    selectAllChk.checked = list.length > 0 && visibleSelectedCount === list.length;
+    selectAllChk.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < list.length;
+  }
+}
+
+function renderSavedVideosList() {
+  const listEl = el("savedVideosList");
+  if (!listEl) return;
+  const visible = _getFilteredSavedVideos();
+  const allItems = savedVideosCtrl.items || [];
+  const summaryLine = el("savedVideosSummaryLine");
+  if (summaryLine) {
+    const totalStates = allItems.reduce((acc, it) => acc + Number(it.state_count || 1), 0);
+    const totalBytes = allItems.reduce((acc, it) => acc + Number(it.total_compressed_bytes || 0), 0);
+    summaryLine.textContent = `영상 ${allItems.length}개 · 저장 작업 ${totalStates}건 (${formatCompactBytes(totalBytes)})`;
+  }
+
+  _syncSavedSelectionUI(visible);
+  listEl.replaceChildren();
+
+  if (!visible.length) {
+    const empty = document.createElement("div");
+    empty.className = "saved-video-empty";
+    empty.textContent = allItems.length
+      ? "검색 또는 필터 조건에 일치하는 영상이 없습니다."
+      : "저장된 영상 작업 기록이 없습니다.";
+    listEl.appendChild(empty);
+    return;
+  }
+
+  const currentPath = (el("playerVideoPath")?.value || state.liveVideoPath || "").trim().toLowerCase();
+
+  visible.forEach((item) => {
+    const isSelected = savedVideosCtrl.selectedPaths.has(item.video_path);
+    const row = document.createElement("div");
+    row.className = `saved-video-row${isSelected ? " is-selected" : ""}`;
+
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.className = "saved-video-chk";
+    chk.checked = isSelected;
+    chk.setAttribute("aria-label", `${_displayVideoTitle(item)} 선택`);
+    chk.addEventListener("change", () => {
+      if (chk.checked) savedVideosCtrl.selectedPaths.add(item.video_path);
+      else savedVideosCtrl.selectedPaths.delete(item.video_path);
+      row.classList.toggle("is-selected", chk.checked);
+      _syncSavedSelectionUI(visible);
+    });
+
+    const info = document.createElement("div");
+    info.className = "saved-video-info";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "saved-video-title-row";
+
+    const kindBadge = document.createElement("span");
+    kindBadge.className = `recent-badge ${item.is_youtube ? "is-youtube" : ""}`;
+    kindBadge.textContent = item.is_youtube ? "YouTube" : "로컬";
+    titleRow.appendChild(kindBadge);
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `saved-mini-pill ${item.is_completed ? "ok" : "warn"}`;
+    statusBadge.textContent = item.is_completed ? "완료" : `진행 ${Math.round(Number(item.progress_pct || 0))}%`;
+    titleRow.appendChild(statusBadge);
+
+    if (Number(item.state_count || 1) > 1) {
+      const verBadge = document.createElement("span");
+      verBadge.className = "saved-mini-pill";
+      verBadge.textContent = `${item.state_count}버전`;
+      verBadge.title = "다른 번역 모델·옵션으로 저장된 작업 기록 개수";
+      titleRow.appendChild(verBadge);
+    }
+
+    if (currentPath && item.video_path.toLowerCase() === currentPath) {
+      const curBadge = document.createElement("span");
+      curBadge.className = "saved-mini-pill ok";
+      curBadge.textContent = "현재 열림";
+      titleRow.appendChild(curBadge);
+    }
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "saved-video-title";
+    titleEl.textContent = _displayVideoTitle(item);
+    titleEl.title = _displayVideoTitle(item);
+    titleRow.appendChild(titleEl);
+    info.appendChild(titleRow);
+
+    const metaEl = document.createElement("div");
+    metaEl.className = "saved-video-meta";
+    const durText = item.duration_sec > 0 ? `${formatClock(item.playback_sec || 0)} / ${formatClock(item.duration_sec)}` : "재생시간 미상";
+    const dateText = _formatIsoShort(item.updated_at);
+    metaEl.textContent = `자막 ${Number(item.segment_count || 0)}줄 · ${durText} · ${formatCompactBytes(item.total_compressed_bytes || 0)}${dateText ? ` · ${dateText}` : ""}`;
+    info.appendChild(metaEl);
+
+    const pathEl = document.createElement("div");
+    pathEl.className = "saved-video-path";
+    pathEl.textContent = item.video_path;
+    pathEl.title = item.video_path;
+    info.appendChild(pathEl);
+
+    const actions = document.createElement("div");
+    actions.className = "saved-video-actions";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "btn btn-primary btn-xs";
+    openBtn.textContent = "▶ 열기";
+    openBtn.title = "저장된 자막으로 바로 이어보기";
+    openBtn.addEventListener("click", () => {
+      closeSavedVideosModal();
+      closeSettingsModal();
+      loadAndStartLiveVideo(item.video_path);
+    });
+
+    const rerunBtn = document.createElement("button");
+    rerunBtn.type = "button";
+    rerunBtn.className = "btn btn-secondary btn-xs";
+    rerunBtn.textContent = "↻";
+    rerunBtn.title = "설정 바꿔 다시 작업";
+    rerunBtn.addEventListener("click", () => {
+      closeSavedVideosModal();
+      closeSettingsModal();
+      openReprocessModal(item.video_path, { title: _displayVideoTitle(item) });
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-danger btn-xs";
+    delBtn.textContent = "삭제";
+    delBtn.title = "이 영상의 저장된 작업 상태·자막 기록 삭제";
+    delBtn.addEventListener("click", () => {
+      void deleteSavedVideoPaths([item.video_path], _displayVideoTitle(item));
+    });
+
+    actions.appendChild(openBtn);
+    actions.appendChild(rerunBtn);
+    actions.appendChild(delBtn);
+
+    row.appendChild(chk);
+    row.appendChild(info);
+    row.appendChild(actions);
+    listEl.appendChild(row);
+  });
+}
+
+async function loadSavedVideosList() {
+  const listEl = el("savedVideosList");
+  if (listEl && !savedVideosCtrl.items.length) {
+    listEl.innerHTML = `<div class="saved-video-empty">저장된 영상 목록을 불러오는 중...</div>`;
+  }
+  try {
+    const res = await fetch("/api/system/saved-videos?limit=200");
+    if (!res.ok) throw new Error("목록 조회 실패");
+    const data = await res.json();
+    savedVideosCtrl.items = Array.isArray(data.items) ? data.items : [];
+    const existingSet = new Set(savedVideosCtrl.items.map((it) => it.video_path));
+    for (const p of Array.from(savedVideosCtrl.selectedPaths)) {
+      if (!existingSet.has(p)) savedVideosCtrl.selectedPaths.delete(p);
+    }
+    if (data.stats) renderSystemCacheStats(data.stats);
+    renderSavedVideosList();
+  } catch (err) {
+    if (listEl) {
+      listEl.innerHTML = `<div class="saved-video-empty">목록을 불러오지 못했습니다: ${escapeHtml(err.message || "")}</div>`;
+    }
+  }
+}
+
+async function deleteSavedVideoPaths(paths, singleTitle = "") {
+  const targets = (paths || []).filter(Boolean);
+  if (!targets.length) return;
+  const msg =
+    targets.length === 1
+      ? `'${singleTitle || targets[0]}'\n이 영상의 저장된 자막·시청 기록을 삭제할까요?\n(원본 영상 파일은 삭제되지 않습니다)`
+      : `선택한 ${targets.length}개 영상의 저장된 자막·시청 기록을 삭제할까요?\n(원본 영상 파일은 삭제되지 않습니다)`;
+  const ok = await showAppConfirm(msg, {
+    title: "저장된 영상 기록 삭제",
+    confirmText: "삭제",
+    tone: "danger",
+  });
+  if (!ok) return;
+
+  try {
+    const res = await fetch("/api/system/saved-videos/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: targets }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "삭제 요청 실패");
+
+    const delSet = new Set(targets.map((p) => p.toLowerCase()));
+    targets.forEach((p) => savedVideosCtrl.selectedPaths.delete(p));
+    savedVideosCtrl.items = Array.isArray(data.items)
+      ? data.items
+      : savedVideosCtrl.items.filter((it) => !delSet.has(it.video_path.toLowerCase()));
+    state.recentServerItems = (state.recentServerItems || []).filter(
+      (it) => !delSet.has(String(it.video_path || "").toLowerCase())
+    );
+    renderRecentVideosMenu();
+    if (data.stats) renderSystemCacheStats(data.stats);
+    renderSavedVideosList();
+    showToast("저장 기록 삭제 완료", `${targets.length}개 영상 (${data.deleted_count || 0}건 작업) 삭제되었습니다.`);
+  } catch (err) {
+    showToast("삭제 실패", err.message || "처리 중 오류가 발생했습니다.", true);
+  }
+}
+
+function openSavedVideosModal() {
+  const modal = el("savedVideosModal");
+  if (!modal) return;
+  savedVideosCtrl.selectedPaths.clear();
+  modal.classList.remove("hidden");
+  void loadSavedVideosList();
+}
+
+function closeSavedVideosModal() {
+  el("savedVideosModal")?.classList.add("hidden");
+}
+
+el("openSavedVideosBtn")?.addEventListener("click", openSavedVideosModal);
+el("cacheOpenSavedVideosBtn")?.addEventListener("click", openSavedVideosModal);
+el("closeSavedVideosModalBtn")?.addEventListener("click", closeSavedVideosModal);
+el("savedVideosModal")?.addEventListener("click", (e) => {
+  if (e.target === el("savedVideosModal")) closeSavedVideosModal();
+});
+el("savedModalRefreshBtn")?.addEventListener("click", () => void loadSavedVideosList());
+el("savedModalClearBuffersBtn")?.addEventListener("click", async () => {
+  await runSystemCacheClear("buffer");
+  void loadSavedVideosList();
+});
+el("savedVideosSearchInput")?.addEventListener("input", renderSavedVideosList);
+document.querySelectorAll("[data-saved-filter]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    savedVideosCtrl.filter = btn.dataset.savedFilter || "all";
+    document.querySelectorAll("[data-saved-filter]").forEach((b) => {
+      b.classList.toggle("is-active", b === btn);
+    });
+    renderSavedVideosList();
+  });
+});
+el("savedVideosSelectAllChk")?.addEventListener("change", (e) => {
+  const visible = _getFilteredSavedVideos();
+  if (e.target.checked) visible.forEach((it) => savedVideosCtrl.selectedPaths.add(it.video_path));
+  else visible.forEach((it) => savedVideosCtrl.selectedPaths.delete(it.video_path));
+  renderSavedVideosList();
+});
+el("savedVideosDeleteSelectedBtn")?.addEventListener("click", () => {
+  void deleteSavedVideoPaths(Array.from(savedVideosCtrl.selectedPaths));
+});
 
 updateTranslatorFields();
 updatePlayerTranslatorFields();

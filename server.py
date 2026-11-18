@@ -497,6 +497,10 @@ class ClearCacheRequest(BaseModel):
     include_downloaded_media: bool = True
 
 
+class DeleteSavedVideosRequest(BaseModel):
+    paths: list[str] = Field(default_factory=list)
+
+
 class CacheConfigUpdateRequest(BaseModel):
     youtube_cache_max_mb: int = Field(default=1024, ge=0, le=102400)
 
@@ -785,6 +789,41 @@ def system_status() -> dict[str, Any]:
 def get_system_cache_stats() -> dict[str, Any]:
     """저장된 작업 상태·번역 캐시·선행 스트림/미디어 버퍼 점유 현황을 반환합니다."""
     return storage_cache_service.get_stats()
+
+
+@app.get("/api/system/saved-videos")
+def list_saved_videos(limit: int = Query(200, ge=1, le=500)) -> dict[str, Any]:
+    """저장된 영상 목록과 현재 디스크 캐시 통계를 함께 반환합니다."""
+    return {
+        "ok": True,
+        "items": player_manager.list_saved_videos(limit=limit),
+        "stats": storage_cache_service.get_stats(),
+    }
+
+
+@app.post("/api/system/saved-videos/delete")
+def delete_saved_videos(req: DeleteSavedVideosRequest) -> dict[str, Any]:
+    """선택한 영상들의 저장된 자막·진행 작업 상태를 개별 또는 일괄 삭제합니다."""
+    deleted_count = 0
+    deleted_paths: list[str] = []
+    seen: set[str] = set()
+    for raw_path in req.paths:
+        clean = str(raw_path or "").strip()
+        low = clean.lower()
+        if not clean or low in seen:
+            continue
+        seen.add(low)
+        removed = int(player_manager.delete_recent_session(video_path=clean) or 0)
+        deleted_count += removed
+        if removed > 0:
+            deleted_paths.append(clean)
+    return {
+        "ok": True,
+        "deleted_count": deleted_count,
+        "deleted_paths": deleted_paths,
+        "items": player_manager.list_saved_videos(limit=200),
+        "stats": storage_cache_service.get_stats(),
+    }
 
 
 @app.post("/api/system/cache/clear")

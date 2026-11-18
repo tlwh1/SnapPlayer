@@ -4794,3 +4794,224 @@ button.speaker-badge:hover,
     grid-template-columns: 1fr;
   }
 }
+
+/* 저장된 영상 · 자막 작업 개별 관리 모달 (#savedVideosModal) */
+.settings-head-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.saved-videos-dialog {
+  max-width: 900px;
+  height: min(760px, 88vh);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.saved-storage-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #131c2e;
+  border: 1px solid var(--border);
+}
+
+.saved-storage-metrics,
+.saved-storage-quick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.saved-videos-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saved-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.saved-filter-btn {
+  border: 1px solid #263552;
+  background: #0d1424;
+  color: #94a3b8;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s, background-color 0.14s, color 0.14s;
+}
+
+.saved-filter-btn:hover {
+  border-color: #3b82f6;
+  color: #e2e8f0;
+}
+
+.saved-filter-btn.is-active {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.22);
+  color: #eff6ff;
+}
+
+.saved-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.saved-select-all-wrap {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.saved-videos-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.saved-video-empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  border: 1px dashed #263552;
+  border-radius: 10px;
+}
+
+.saved-video-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #22304b;
+  background: #0b111e;
+  transition: border-color 0.14s, background-color 0.14s;
+}
+
+.saved-video-row:hover {
+  border-color: #3b82f6;
+  background: #10182b;
+}
+
+.saved-video-row.is-selected {
+  border-color: rgba(59, 130, 246, 0.72);
+  background: rgba(30, 58, 138, 0.22);
+}
+
+.saved-video-chk {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+
+.saved-video-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.saved-video-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.saved-video-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.saved-video-meta {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.saved-video-path {
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.saved-video-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.saved-mini-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid #2d3d5f;
+  background: rgba(30, 41, 59, 0.7);
+  color: #cbd5e1;
+}
+
+.saved-mini-pill.ok {
+  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.saved-mini-pill.warn {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+.recent-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.recent-manage-btn {
+  border: 0;
+  background: transparent;
+  color: #60a5fa;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.recent-manage-btn:hover {
+  text-decoration: underline;
+  color: #93c5fd;
+}

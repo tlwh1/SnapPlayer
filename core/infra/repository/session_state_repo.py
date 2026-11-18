@@ -396,6 +396,80 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             conn.commit()
             return int(cur.rowcount or 0)
 
+    def list_saved_videos(self, limit: int = 200) -> list[dict[str, Any]]:
+        """저장된 모든 영상을 영상 경로 기준으로 묶어 메타·용량·진행률과 함께 반환합니다."""
+        max_items = max(1, min(1000, int(limit or 200)))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT state_key, video_path, duration_sec, is_completed, segment_count,
+                       compressed_bytes, payload_zlib, updated_at
+                FROM session_states
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (max_items * 5,),
+            ).fetchall()
+
+        grouped: dict[str, dict[str, Any]] = {}
+        order: list[str] = []
+        for state_key, video_path, duration_sec, is_completed, seg_count, comp_bytes, payload_blob, updated_at in rows:
+            raw_path = str(video_path or "").strip()
+            if not raw_path:
+                continue
+            norm_key = raw_path.lower()
+
+            playback_sec = 0.0
+            media_title = ""
+            detected_lang = ""
+            has_user_edits = False
+            try:
+                data = json.loads(zlib.decompress(bytes(payload_blob)).decode("utf-8"))
+                playback_sec = float(data.get("p", 0.0) or 0.0)
+                media_title = str(data.get("t") or "").strip()
+                detected_lang = str(data.get("lang") or data.get("sl") or "").strip()
+                has_user_edits = bool(data.get("ue", False))
+            except Exception:
+                pass
+
+            c_bytes = int(comp_bytes or len(payload_blob or b""))
+            existing = grouped.get(norm_key)
+            if existing is None:
+                if len(order) >= max_items:
+                    continue
+                is_yt = raw_path.lower().startswith(("http://", "https://"))
+                dur = round(float(duration_sec or 0.0), 2)
+                pb = round(playback_sec, 2)
+                progress_pct = round(min(100.0, (pb / dur) * 100.0), 1) if dur > 0 else 0.0
+                grouped[norm_key] = {
+                    "state_key": str(state_key),
+                    "video_path": raw_path,
+                    "title": media_title,
+                    "is_youtube": is_yt,
+                    "duration_sec": dur,
+                    "playback_sec": pb,
+                    "progress_pct": progress_pct,
+                    "segment_count": int(seg_count or 0),
+                    "is_completed": bool(is_completed),
+                    "detected_language": detected_lang,
+                    "has_user_edits": has_user_edits,
+                    "state_count": 1,
+                    "total_compressed_bytes": c_bytes,
+                    "updated_at": str(updated_at or ""),
+                }
+                order.append(norm_key)
+            else:
+                existing["state_count"] += 1
+                existing["total_compressed_bytes"] += c_bytes
+                if not existing["title"] and media_title:
+                    existing["title"] = media_title
+                if is_completed:
+                    existing["is_completed"] = True
+                if has_user_edits:
+                    existing["has_user_edits"] = True
+
+        return [grouped[k] for k in order]
+
     def get_stats(self) -> dict[str, int]:
         """저장된 작업 상태 건수, 완료 건수, 총 자막 문장 수 및 용량을 반환합니다."""
         with self._lock, self._connect() as conn:

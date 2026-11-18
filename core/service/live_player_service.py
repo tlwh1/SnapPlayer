@@ -4918,6 +4918,13 @@ class LivePlayerManager:
             return []
         return list(list_fn(limit=limit))
 
+    def list_saved_videos(self, limit: int = 200) -> list[dict[str, Any]]:
+        """저장된 전체 영상 및 작업 상태 그룹 목록을 반환합니다."""
+        list_fn = getattr(self._state_repo, "list_saved_videos", None)
+        if callable(list_fn):
+            return list(list_fn(limit=limit))
+        return self.list_recent_sessions(limit=limit)
+
     def delete_recent_session(
         self,
         *,

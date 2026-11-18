@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261118_2">
+  <link rel="stylesheet" href="/static/style.css?v=20261118_3">
 </head>
 <body>
   <div class="app-shell">
@@ -1239,15 +1239,22 @@
             <div class="settings-section-block">
               <div class="settings-section-head">
                 <h3>디스크 캐시 · AI 모델 저장소</h3>
-                <button id="settingsOpenModelsBtn" type="button" class="btn btn-secondary btn-xs">📦 모델 저장소 · 용량 관리</button>
+                <div class="settings-head-btn-row">
+                  <button id="openSavedVideosBtn" type="button" class="btn btn-primary btn-xs" title="저장된 모든 영상 목록을 보고 개별 열기·재작업·삭제합니다">🎬 저장된 영상 관리 <span id="savedVideosBtnCount"></span></button>
+                  <button id="settingsOpenModelsBtn" type="button" class="btn btn-secondary btn-xs">📦 모델 저장소 · 용량 관리</button>
+                </div>
               </div>
               <div class="settings-cache-box" style="margin-top: 0;">
                 <div class="settings-cache-header">
                   <div class="switch-copy">
                     <span class="switch-title">작업 상태 · 선행 버퍼 현황</span>
                     <span id="cacheStatsSummary" class="switch-sub">저장 현황을 불러오는 중...</span>
+                    <span id="cacheBreakdownSub" class="switch-sub"></span>
                   </div>
-                  <button id="refreshCacheStatsBtn" type="button" class="btn btn-secondary btn-xs" title="저장 상태·버퍼 용량 다시 조회">새로고침</button>
+                  <div class="settings-head-btn-row">
+                    <button id="cacheOpenSavedVideosBtn" type="button" class="btn btn-secondary btn-xs" title="저장된 영상별 목록 팝업 열기">목록 보기</button>
+                    <button id="refreshCacheStatsBtn" type="button" class="btn btn-secondary btn-xs" title="저장 상태·버퍼 용량 다시 조회">새로고침</button>
+                  </div>
                 </div>
                 <div class="cache-quota-box">
                   <div class="cache-quota-head">
@@ -1579,6 +1586,49 @@
     </div>
   </div>
 
+  <!-- 저장된 영상 · 자막 작업 개별 관리 모달 -->
+  <div id="savedVideosModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="savedVideosModalTitle">
+    <div class="modal-dialog modal-dialog-wide saved-videos-dialog">
+      <div class="modal-head">
+        <div>
+          <h2 id="savedVideosModalTitle">🎬 저장된 영상 · 자막 작업 개별 관리</h2>
+          <p id="savedVideosModalSub" class="modal-sub">영상별로 저장된 자막·시청 위치 기록을 확인하고 열기 · 재작업 · 선택 삭제할 수 있습니다.</p>
+        </div>
+        <button id="closeSavedVideosModalBtn" type="button" class="btn btn-secondary btn-xs">✕ 닫기</button>
+      </div>
+
+      <div class="saved-storage-strip">
+        <div class="saved-storage-metrics">
+          <span id="savedVideosSummaryLine" class="pill ok">불러오는 중...</span>
+          <span id="savedStorageBreakdownPill" class="pill">버퍼 세부 용량 계산 중...</span>
+        </div>
+        <div class="saved-storage-quick-actions">
+          <button id="savedModalRefreshBtn" type="button" class="btn btn-secondary btn-xs">↻ 새로고침</button>
+          <button id="savedModalClearBuffersBtn" type="button" class="btn btn-secondary btn-xs" title="저장된 자막·목록은 유지한 채 프리뷰·유튜브·번역 임시 캐시만 비웁니다">🧹 프리뷰·버퍼 비우기</button>
+        </div>
+      </div>
+
+      <div class="saved-videos-toolbar">
+        <input id="savedVideosSearchInput" type="text" class="vocab-search-input" placeholder="영상 제목, 파일 경로, 유튜브 URL 검색..." autocomplete="off">
+        <div class="saved-filter-pills" role="group" aria-label="저장 영상 필터">
+          <button type="button" class="saved-filter-btn is-active" data-saved-filter="all">전체</button>
+          <button type="button" class="saved-filter-btn" data-saved-filter="youtube">YouTube</button>
+          <button type="button" class="saved-filter-btn" data-saved-filter="local">로컬</button>
+          <button type="button" class="saved-filter-btn" data-saved-filter="incomplete">미완료</button>
+        </div>
+        <div class="saved-bulk-actions">
+          <label class="toggle saved-select-all-wrap" title="현재 필터로 표시된 영상 전체 선택/해제">
+            <input id="savedVideosSelectAllChk" type="checkbox">
+            <span>전체 선택</span>
+          </label>
+          <button id="savedVideosDeleteSelectedBtn" type="button" class="btn btn-danger btn-xs" disabled>🗑 선택 삭제 (0)</button>
+        </div>
+      </div>
+
+      <div id="savedVideosList" class="saved-videos-list"></div>
+    </div>
+  </div>
+
   <!-- 공용 인앱 미니 확인/알림 모달 (크롬 네이티브 alert/confirm 대체) -->
   <div id="appDialogModal" class="modal-backdrop app-dialog-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle">
     <div id="appDialogCard" class="modal-dialog modal-dialog-compact">
@@ -1601,6 +1651,6 @@
   <script src="/static/auto-scroll-controller.js?v=20261118_1"></script>
   <script src="/static/tts-dubber.js?v=20261115_10"></script>
   <script src="/static/overlay-speaker.js?v=20261115_1"></script>
-  <script src="/static/app.js?v=20261118_7"></script>
+  <script src="/static/app.js?v=20261118_8"></script>
 </body>
 </html>

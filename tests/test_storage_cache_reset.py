@@ -376,3 +376,73 @@ def test_purge_video_files_and_slim_info_json(tmp_path: Path):
     parsed = json.loads(saved.read_text(encoding="utf-8"))
     assert "heatmap" not in parsed
     assert set(parsed["automatic_captions"].keys()) == {"fr-orig", "ko", "en"}
+
+
+def test_saved_videos_list_group_and_individual_delete_api(tmp_path: Path, monkeypatch):
+    import server
+
+    settings, state_repo, _, player_manager, proxy, yt_resolver, preview_service = (
+        _build_isolated_storage_stack(tmp_path)
+    )
+    svc = StorageCacheService(
+        settings=settings,
+        player_manager=player_manager,
+        stream_proxy=proxy,
+        youtube_resolver=yt_resolver,
+        preview_service=preview_service,
+    )
+    monkeypatch.setattr(server, "player_manager", player_manager)
+    monkeypatch.setattr(server, "storage_cache_service", svc)
+
+    seg1 = SubtitleSegment(
+        index=1, start_sec=0.0, end_sec=2.0,
+        source_text="hello", translated_text="안녕",
+        source_lang="en", target_lang="ko",
+    )
+    # 동일 로컬 영상 2개 버전(E2B / 12B) + 유튜브 영상 1건 저장
+    state_repo.save(SavedSessionState(
+        state_key="k1_e2b", video_path=r"C:\Videos\movie_a.mp4",
+        duration_sec=120.0, playback_sec=60.0, detected_language="en",
+        source_lang="en", target_lang="ko", intervals=[(0.0, 60.0)],
+        segments=[seg1], is_completed=False, media_title="Movie A",
+    ))
+    state_repo.save(SavedSessionState(
+        state_key="k1_12b", video_path=r"C:\Videos\movie_a.mp4",
+        duration_sec=120.0, playback_sec=90.0, detected_language="en",
+        source_lang="en", target_lang="ko", intervals=[(0.0, 120.0)],
+        segments=[seg1], is_completed=True, media_title="Movie A",
+    ))
+    state_repo.save(SavedSessionState(
+        state_key="k2_yt", video_path="https://www.youtube.com/watch?v=vid_xyz",
+        duration_sec=200.0, playback_sec=40.0, detected_language="ja",
+        source_lang="ja", target_lang="ko", intervals=[(0.0, 40.0)],
+        segments=[seg1], is_completed=False, media_title="YT Clip",
+    ))
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    resp = client.get("/api/system/saved-videos")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert len(data["items"]) == 2
+    by_path = {it["video_path"]: it for it in data["items"]}
+    assert by_path[r"C:\Videos\movie_a.mp4"]["state_count"] == 2
+    assert by_path[r"C:\Videos\movie_a.mp4"]["is_completed"] is True
+    assert by_path["https://www.youtube.com/watch?v=vid_xyz"]["is_youtube"] is True
+
+    # 개별 삭제 (Movie A 2개 버전 일괄 정리, YT Clip 보존)
+    del_resp = client.post("/api/system/saved-videos/delete", json={"paths": [r"C:\Videos\movie_a.mp4"]})
+    assert del_resp.status_code == 200
+    del_body = del_resp.json()
+    assert del_body["deleted_count"] == 2
+    assert len(del_body["items"]) == 1
+    assert del_body["items"][0]["video_path"] == "https://www.youtube.com/watch?v=vid_xyz"
+
+    # 프론트 모달 ID/핸들러 와이어링 검증
+    root = Path(__file__).resolve().parent.parent
+    html = (root / "ui" / "index.html").read_text(encoding="utf-8")
+    js = (root / "ui" / "app.js").read_text(encoding="utf-8")
+    for elem_id in ("savedVideosModal", "savedVideosList", "savedVideosSearchInput", "savedVideosDeleteSelectedBtn", "openSavedVideosBtn"):
+        assert f'id="{elem_id}"' in html
+    assert "function openSavedVideosModal()" in js
+    assert "/api/system/saved-videos" in js
