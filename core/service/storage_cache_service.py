@@ -112,6 +112,7 @@ class StorageCacheService:
         stream_proxy: Any = None,
         youtube_resolver: Any = None,
         preview_service: Any = None,
+        summary_repo: Any = None,
         active_job_ids_fn: Optional[Callable[[], set[str]]] = None,
         busy_check_fn: Optional[Callable[[], bool]] = None,
     ) -> None:
@@ -120,6 +121,7 @@ class StorageCacheService:
         self._stream_proxy = stream_proxy
         self._youtube_resolver = youtube_resolver
         self._preview_service = preview_service
+        self._summary_repo = summary_repo
         self._active_job_ids_fn = active_job_ids_fn
         self._busy_check_fn = busy_check_fn
 
@@ -244,6 +246,9 @@ class StorageCacheService:
                 res = clear_states_fn(stop_active=True)
                 cleared_states = int(res.get("cleared_count", 0))
                 stopped_active_sessions = bool(res.get("stopped_active_sessions", False))
+            clear_summary_fn = getattr(self._summary_repo, "clear_all", None)
+            if callable(clear_summary_fn):
+                clear_summary_fn()
 
         if normalized in {"translation", "buffer", "all"}:
             clear_tr_fn = getattr(self._player_manager, "clear_translation_cache", None)

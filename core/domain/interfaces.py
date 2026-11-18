@@ -16,6 +16,7 @@ from core.domain.models import (
     PipelineOptions,
     SavedSessionState,
     SubtitleSegment,
+    VideoSummaryResult,
 )
 
 
@@ -211,4 +212,25 @@ class TtsEngineInterface(ABC):
     def unload(self) -> None:
         """메모리 또는 VRAM에서 TTS 모델을 해제합니다."""
         return None
+
+
+class SummaryRepositoryInterface(ABC):
+    """영상 요약 타임라인 영구 캐시 저장소 인터페이스."""
+
+    @abstractmethod
+    def get(self, summary_key: str) -> Optional[VideoSummaryResult]:
+        """캐시된 요약 결과를 조회합니다."""
+
+    @abstractmethod
+    def put(self, summary: VideoSummaryResult) -> int:
+        """요약 결과를 저장하고 저장 바이트 수를 반환합니다."""
+
+    @abstractmethod
+    def delete(self, summary_key: str) -> bool:
+        """특정 요약 캐시를 삭제합니다."""
+
+    @abstractmethod
+    def clear_all(self) -> int:
+        """모든 요약 캐시를 삭제하고 삭제 건수를 반환합니다."""
+
 

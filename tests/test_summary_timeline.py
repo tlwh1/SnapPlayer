@@ -1,0 +1,309 @@
+"""체계적 요약 타임라인 저장소·서비스·API 엔드포인트 테스트."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+from config import AppSettings
+from core.domain.interfaces import TranslatorInterface
+from core.domain.models import PipelineOptions, SubtitleSegment
+from core.infra.repository.summary_repo import SqliteSummaryRepository
+from core.service.summary_service import (
+    VideoSummaryService,
+    format_summary_markdown,
+    parse_timestamp_to_sec,
+)
+
+
+class _StubTranslator(TranslatorInterface):
+    translator_id = "stub_llm"
+
+    def __init__(self, responses: list[str] | None = None, *, error: Exception | None = None) -> None:
+        self.responses = list(responses or [])
+        self.error = error
+        self.calls: list[tuple[str, str, int]] = []
+
+    def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+        return list(texts)
+
+    def complete_chat(self, system_prompt: str, user_prompt: str, *, max_tokens: int = 384) -> str:
+        self.calls.append((system_prompt, user_prompt, max_tokens))
+        if self.error is not None:
+            raise self.error
+        if self.responses:
+            return self.responses.pop(0)
+        return ""
+
+
+class _StubRegistry:
+    def __init__(self, translator: TranslatorInterface) -> None:
+        self._translator = translator
+
+    def get_translator(self, options: PipelineOptions) -> TranslatorInterface:
+        return self._translator
+
+
+def _sample_segments(count: int = 6) -> list[SubtitleSegment]:
+    texts = [
+        ("Welcome to landscape photo editing.", "풍경 사진 보정 7가지 실수 강의를 시작합니다."),
+        ("First mistake is heavy vignetting.", "첫 번째 실수는 **인위적인 비네팅**을 과하게 넣는 것입니다."),
+        ("Use radial gradient mask instead.", "대신 방사형 마스크로 자연스럽게 명암을 조절하세요."),
+        ("Next is superglow effect.", "다음은 광원과 무관한 과도한 글로우(Superglow) 문제입니다."),
+        ("Try HDR bracketing for sunsets.", "노출 차이가 큰 일몰은 **HDR 브라케팅 병합**이 좋습니다."),
+        ("Take a short break to check colors.", "보정 후 잠시 휴식을 취하며 객관적으로 색감을 점검하세요."),
+    ]
+    segs: list[SubtitleSegment] = []
+    for i in range(count):
+        src, tr = texts[i % len(texts)]
+        start = i * 45.0
+        segs.append(
+            SubtitleSegment(
+                index=i + 1,
+                start_sec=start,
+                end_sec=start + 20.0,
+                source_text=src,
+                translated_text=tr,
+                source_lang="en",
+                target_lang="ko",
+            )
+        )
+    return segs
+
+
+def test_parse_timestamp_to_sec_variants() -> None:
+    assert parse_timestamp_to_sec("1:08") == 68.0
+    assert parse_timestamp_to_sec("01:02:03") == 3723.0
+    assert parse_timestamp_to_sec(125.5) == 125.5
+    assert parse_timestamp_to_sec("invalid") is None
+
+
+def test_sqlite_summary_repo_roundtrip_and_clear(tmp_path: Path) -> None:
+    repo = SqliteSummaryRepository(tmp_path / "summary.db")
+    stub = _StubTranslator(
+        [
+            json.dumps(
+                {
+                    "title": "풍경 사진 보정 7가지 실수",
+                    "category": "튜토리얼",
+                    "overview": "초보자가 흔히 범하는 **사진 보정 실수**와 해결법을 정리합니다.",
+                    "keywords": ["비네팅", "방사형 마스크", "HDR"],
+                    "timeline": [
+                        {
+                            "start_time": "0:46",
+                            "title": "눈에 띄는 비네팅",
+                            "summary": "**방사형 마스크**로 자연스러운 명암을 만듭니다.",
+                            "key_points": ["원형 비네팅 도구 지양"],
+                        },
+                        {
+                            "start_time": "3:00",
+                            "title": "일몰 HDR 병합",
+                            "summary": "**브라케팅 촬영**으로 암부·명부 디테일을 확보합니다.",
+                            "key_points": ["노출 3단계 촬영"],
+                        },
+                    ],
+                    "takeaways": ["작업 후 휴식으로 객관적 색감 점검"],
+                },
+                ensure_ascii=False,
+            )
+        ]
+    )
+    svc = VideoSummaryService(
+        settings=AppSettings(),
+        translator_registry=_StubRegistry(stub),  # type: ignore[arg-type]
+        summary_repo=repo,
+    )
+    segs = _sample_segments()
+
+    res1 = svc.generate_summary(
+        segments=segs,
+        media_identity="sample_photo.mp4",
+        media_title="Landscape Editing",
+        duration_sec=280.0,
+    )
+    assert res1["ok"] is True
+    assert res1["cached"] is False
+    assert len(stub.calls) == 1
+    summary = res1["summary"]
+    assert summary["generator_mode"] == "ai"
+    assert summary["category"] == "튜토리얼"
+    assert len(summary["timeline"]) == 2
+    # 0:46 (46s) -> 최근접 세그먼트 45.0s로 스냅
+    assert summary["timeline"][0]["start_sec"] == 45.0
+    assert summary["timeline"][0]["end_sec"] == 180.0
+
+    # 캐시 히트 시 LLM 재호출 없음
+    res2 = svc.generate_summary(
+        segments=segs,
+        media_identity="sample_photo.mp4",
+        media_title="Landscape Editing",
+        duration_sec=280.0,
+    )
+    assert res2["cached"] is True
+    assert len(stub.calls) == 1
+
+    # 마크다운 직렬화 검증
+    from core.domain.models import VideoSummaryResult
+
+    md = format_summary_markdown(VideoSummaryResult.from_dict(summary))
+    assert "# 풍경 사진 보정 7가지 실수" in md
+    assert "0:45" in md
+    assert "방사형 마스크" in md
+
+    stats = repo.get_stats()
+    assert stats["count"] == 1
+    assert repo.clear_all() == 1
+    assert repo.get_stats()["count"] == 0
+
+
+def test_long_transcript_uses_hierarchical_map_reduce(tmp_path: Path) -> None:
+    repo = SqliteSummaryRepository(tmp_path / "summary_long.db")
+    long_segs: list[SubtitleSegment] = []
+    for i in range(60):
+        long_segs.append(
+            SubtitleSegment(
+                index=i + 1,
+                start_sec=i * 20.0,
+                end_sec=i * 20.0 + 15.0,
+                source_text=f"Source line {i}",
+                translated_text=f"세그먼트 {i + 1}번에서는 풍경 사진의 색감과 노출 밸런스를 세밀하게 다루는 방법을 설명합니다.",
+                source_lang="en",
+                target_lang="ko",
+            )
+        )
+
+    reduce_json = json.dumps(
+        {
+            "title": "장편 풍경 보정 마스터 클래스",
+            "category": "강의",
+            "overview": "전체 보정 파이프라인을 단계별로 다룹니다.",
+            "keywords": ["노출", "색감"],
+            "timeline": [
+                {"start_time": "0:00", "title": "도입 및 노출 설정", "summary": "기본 노출 정리", "key_points": []},
+                {"start_time": "10:00", "title": "후반 색감 보정", "summary": "HSL 균형 조정", "key_points": []},
+            ],
+            "takeaways": ["일관된 톤 유지"],
+        },
+        ensure_ascii=False,
+    )
+    stub = _StubTranslator(
+        [
+            "[0:00] 도입부 | 노출 밸런스 설명 | 히스토그램 확인",
+            "[10:00] 후반부 | 색감 균형 조정 | HSL 활용",
+            "[16:40] 마무리 | 최종 점검 | 모니터 교정",
+            reduce_json,
+        ]
+    )
+    svc = VideoSummaryService(
+        settings=AppSettings(),
+        translator_registry=_StubRegistry(stub),  # type: ignore[arg-type]
+        summary_repo=repo,
+    )
+    res = svc.generate_summary(
+        segments=long_segs,
+        media_identity="long_video.mp4",
+        media_title="Masterclass",
+        duration_sec=1200.0,
+    )
+    assert len(stub.calls) >= 3  # Map 청크 + Reduce 통합 호출
+    assert res["summary"]["generator_mode"] == "ai"
+    assert len(res["summary"]["timeline"]) == 2
+
+
+def test_passthrough_and_llm_error_fallback_to_extractive_chapters(tmp_path: Path) -> None:
+    repo = SqliteSummaryRepository(tmp_path / "summary_fb.db")
+    failing_stub = _StubTranslator(error=RuntimeError("LLM offline"))
+    svc = VideoSummaryService(
+        settings=AppSettings(),
+        translator_registry=_StubRegistry(failing_stub),  # type: ignore[arg-type]
+        summary_repo=repo,
+    )
+    segs = _sample_segments()
+    res = svc.generate_summary(
+        segments=segs,
+        media_identity="fallback.mp4",
+        media_title="Photo Guide",
+        duration_sec=280.0,
+        translator_backend="passthrough",
+        chapters=[
+            {"start_sec": 0.0, "title": "비네팅 피하기"},
+            {"start_sec": 135.0, "title": "글로우와 일몰 보정"},
+        ],
+    )
+    summary = res["summary"]
+    assert summary["generator_mode"] == "extractive"
+    assert [t["title"] for t in summary["timeline"]] == ["비네팅 피하기", "글로우와 일몰 보정"]
+
+    # LLM 실패 시에도 안전 폴백
+    res_err = svc.generate_summary(
+        segments=segs,
+        media_identity="fallback_err.mp4",
+        media_title="Photo Guide",
+        duration_sec=280.0,
+        translator_backend="llm_local",
+    )
+    assert res_err["summary"]["generator_mode"] == "extractive"
+    assert "LLM offline" in res_err["fallback_reason"]
+
+
+def test_summary_api_endpoints_and_ui_elements(tmp_path: Path, monkeypatch) -> None:
+    import server
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    assert 'id="liveTabSummaryBtn"' in index_resp.text
+    assert 'id="liveSummaryWrap"' in index_resp.text
+    assert 'id="batchTabSummaryBtn"' in index_resp.text
+    assert 'id="batchSummaryWrap"' in index_resp.text
+
+    # 범용 /api/summary/generate 엔드포인트 검증 (passthrough + 구조화 폴백)
+    gen_resp = client.post(
+        "/api/summary/generate",
+        json={
+            "media_title": "테스트 영상",
+            "media_identity": str(tmp_path / "demo.mp4"),
+            "duration_sec": 120.0,
+            "translator_backend": "passthrough",
+            "segments": [
+                {
+                    "index": 1,
+                    "start_sec": 0.0,
+                    "end_sec": 10.0,
+                    "source_text": "hello",
+                    "translated_text": "안녕하세요 첫 번째 주제입니다.",
+                },
+                {
+                    "index": 2,
+                    "start_sec": 55.0,
+                    "end_sec": 70.0,
+                    "source_text": "second",
+                    "translated_text": "두 번째 핵심 내용과 결론입니다.",
+                },
+            ],
+        },
+    )
+    assert gen_resp.status_code == 200
+    body = gen_resp.json()
+    assert body["ok"] is True
+    assert len(body["summary"]["timeline"]) >= 1
+    assert "타임라인 요약" in body["markdown"]
+
+    # 존재하지 않는 세션/작업 404 처리
+    assert client.post("/api/player/sessions/nonexistent/summary", json={}).status_code == 404
+    assert client.post("/api/jobs/nonexistent/summary", json={}).status_code == 404
+
+    # 모의 Live Session 엔드포인트 검증
+    fake_session = SimpleNamespace(
+        options=PipelineOptions(video_path=tmp_path / "live.mp4", translator_backend="passthrough"),
+        duration_sec=90.0,
+        detected_language="en",
+        get_segments_sorted=lambda: _sample_segments(3),
+    )
+    monkeypatch.setattr(server.player_manager, "get_session", lambda sid: fake_session if sid == "s-1" else None)
+    sess_resp = client.post("/api/player/sessions/s-1/summary", json={})
+    assert sess_resp.status_code == 200
+    assert sess_resp.json()["summary"]["segment_count"] == 3

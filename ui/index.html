@@ -518,17 +518,24 @@
           </div>
         </div>
 
-        <!-- 우측: 실시간 스트리밍 대본/점프/수정 패널 -->
+        <!-- 우측: 실시간 스트리밍 대본/점프/요약 타임라인 패널 -->
         <aside id="playerTranscriptPanel" class="panel player-transcript-panel">
           <div class="panel-header">
             <div class="feed-header-top">
-              <h2 class="feed-title" title="원문 단어를 클릭하거나 드래그하면 사전 팝오버가 열립니다">
-                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                <span>실시간 자막 피드</span>
-              </h2>
-              <span id="liveCountPill" class="counter-badge">0개 자막</span>
+              <div class="side-panel-tabs" role="tablist" aria-label="플레이어 우측 패널 탭">
+                <button type="button" id="liveTabTranscriptBtn" class="side-panel-tab is-active" data-live-side-tab="transcript" role="tab" aria-selected="true" title="실시간 자막 피드 및 인라인 편집">
+                  <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <span>자막 피드</span>
+                  <span id="liveCountPill" class="counter-badge tab-counter">0</span>
+                </button>
+                <button type="button" id="liveTabSummaryBtn" class="side-panel-tab" data-live-side-tab="summary" role="tab" aria-selected="false" title="번역/자막화 완료 후 타임라인별 체계적 요약 보기 (클릭 시 영상 이동)">
+                  <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1.5"/><circle cx="3.5" cy="12" r="1.5"/><circle cx="3.5" cy="18" r="1.5"/></svg>
+                  <span>요약 타임라인</span>
+                  <span id="liveSummaryTabBadge" class="tab-mini-badge hidden"></span>
+                </button>
+              </div>
             </div>
-            <div class="header-actions">
+            <div id="liveTranscriptActionsRow" class="header-actions">
               <label class="toggle" style="font-size: 12px;">
                 <input id="liveAutoScroll" type="checkbox" checked>
                 <span>자동 스크롤</span>
@@ -550,6 +557,12 @@
           <div id="liveTranscriptWrap" class="live-transcript-wrap">
             <div class="empty-transcript">
               영상을 재생하거나 타임라인을 스킵하면 첫 구간부터 즉시 번역되어 순서대로 나타납니다.
+            </div>
+          </div>
+          <div id="liveSummaryWrap" class="live-summary-wrap hidden" role="tabpanel" aria-labelledby="liveTabSummaryBtn">
+            <div class="summary-empty-card">
+              <div class="summary-empty-title">✨ 체계적 요약 타임라인</div>
+              <p class="summary-empty-desc">자막화 또는 번역이 완료되면 영상 전체 개요, 핵심 키워드, 클릭 가능한 타임라인 목차와 핵심 결론이 자동으로 정리됩니다.</p>
             </div>
           </div>
           <button
@@ -852,7 +865,17 @@
           </div>
         </div>
 
-        <div class="table-wrap">
+        <div class="batch-result-tabs" role="tablist" aria-label="일괄 작업 결과 보기 전환">
+          <button type="button" id="batchTabTableBtn" class="side-panel-tab is-active" data-batch-tab="table" role="tab" aria-selected="true">
+            <span>자막 편집 테이블</span>
+          </button>
+          <button type="button" id="batchTabSummaryBtn" class="side-panel-tab" data-batch-tab="summary" role="tab" aria-selected="false">
+            <span>요약 타임라인</span>
+            <span id="batchSummaryTabBadge" class="tab-mini-badge hidden"></span>
+          </button>
+        </div>
+
+        <div id="batchTableWrap" class="table-wrap">
           <table class="sub-table">
             <thead>
               <tr>
@@ -868,6 +891,13 @@
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <div id="batchSummaryWrap" class="batch-summary-wrap hidden" role="tabpanel" aria-labelledby="batchTabSummaryBtn">
+          <div class="summary-empty-card">
+            <div class="summary-empty-title">✨ 체계적 요약 타임라인</div>
+            <p class="summary-empty-desc">자막 생성이 완료되면 전체 개요, 핵심 키워드, 클릭 시 해당 구간으로 이동하는 타임라인 요약이 자동으로 생성됩니다.</p>
+          </div>
         </div>
       </section>
     </main>

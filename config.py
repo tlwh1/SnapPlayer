@@ -120,6 +120,7 @@ class AppSettings(BaseSettings):
     output_dir: Path = Field(default=BASE_DIR / "output")
     cache_db_path: Path = Field(default=BASE_DIR / "data" / "translation_cache.db")
     session_state_db_path: Path = Field(default=BASE_DIR / "data" / "session_states.db")
+    summary_db_path: Path = Field(default=BASE_DIR / "data" / "summary_cache.db")
     runtime_prefs_path: Path = Field(default=BASE_DIR / "data" / "runtime_prefs.json")
     jobs_dir: Path = Field(default=BASE_DIR / "data" / "jobs")
     temp_dir: Path = Field(default=BASE_DIR / "data" / "tmp")
@@ -138,6 +139,7 @@ class AppSettings(BaseSettings):
             self.output_dir,
             self.cache_db_path.parent,
             self.session_state_db_path.parent,
+            self.summary_db_path.parent,
             self.runtime_prefs_path.parent,
             self.jobs_dir,
             self.temp_dir,

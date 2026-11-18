@@ -85,6 +85,7 @@ from core.infra.media.youtube_resolver import (
 from core.infra.subtitle.extractor import extract_embedded_subtitle_segments, extract_local_subtitle_segments
 from core.infra.subtitle.muxer import mux_segments_into_video
 from core.infra.subtitle.writers import get_subtitle_writer
+from core.infra.repository.summary_repo import SqliteSummaryRepository
 from core.infra.translation.glossary_extractor import extract_glossary_with_translator
 from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
 from core.infra.tts.registry import TtsEngineRegistry
@@ -108,6 +109,7 @@ from core.service.live_player_service import LivePlayerManager
 from core.service.model_manager_service import ModelBusyError, ModelStorageService
 from core.service.pipeline_service import JobCancelledError, PipelineService
 from core.service.storage_cache_service import StorageCacheService
+from core.service.summary_service import VideoSummaryService, format_summary_markdown
 from core.service.translation_helper import translation_cache_identity, translation_storage_key
 from core.service.tts_dubbing_service import TtsDubbingService
 
@@ -244,12 +246,34 @@ model_manager = ModelStorageService(
     unload_hook=_unload_all_cached_models,
     busy_check=_is_processing_busy,
 )
+summary_repo = SqliteSummaryRepository(settings.resolve_path(settings.summary_db_path))
+
+
+def _is_local_model_installed(model_id: str) -> bool:
+    try:
+        items = model_manager.list_models().get("models") or []
+        target = str(model_id or "").strip().lower()
+        return any(
+            str(it.get("model_id") or "").strip().lower() == target and bool(it.get("installed"))
+            for it in items
+        )
+    except Exception:
+        return False
+
+
+summary_service = VideoSummaryService(
+    settings=settings,
+    translator_registry=shared_translator_registry,
+    summary_repo=summary_repo,
+    has_local_model_fn=_is_local_model_installed,
+)
 storage_cache_service = StorageCacheService(
     settings=settings,
     player_manager=player_manager,
     stream_proxy=stream_proxy,
     youtube_resolver=youtube_resolver,
     preview_service=preview_service,
+    summary_repo=summary_repo,
     active_job_ids_fn=_active_job_ids,
     busy_check_fn=_is_processing_busy,
 )
@@ -604,6 +628,28 @@ class GlossaryExtractRequest(BaseModel):
     llm_base_url: Optional[str] = None
     llm_api_key: Optional[str] = None
     existing_glossary: str = ""
+
+
+class SummaryChapterHint(BaseModel):
+    start_sec: float = 0.0
+    title: str = ""
+    translated_title: str = ""
+
+
+class VideoSummaryRequest(BaseModel):
+    segments: Optional[list[SegmentEditItem]] = None
+    chapters: list[SummaryChapterHint] = Field(default_factory=list)
+    media_title: str = ""
+    media_identity: str = ""
+    duration_sec: float = 0.0
+    source_lang: Optional[str] = None
+    target_lang: Optional[str] = None
+    translator_backend: Optional[str] = None
+    translator_model: Optional[str] = None
+    llm_base_url: Optional[str] = None
+    llm_api_key: Optional[str] = None
+    force_refresh: bool = False
+    cache_only: bool = False
 
 
 class PlayerExportRequest(BaseModel):
@@ -2480,6 +2526,210 @@ def extract_glossary_endpoint(req: GlossaryExtractRequest) -> dict[str, Any]:
         "added_count": len(added),
         "source_hint": source_hint,
     }
+
+
+def _build_summary_response(
+    *,
+    segments: list[SubtitleSegment],
+    media_identity: str,
+    media_title: str,
+    duration_sec: float,
+    source_lang: str,
+    target_lang: str,
+    translator_backend: str,
+    translator_model: Optional[str],
+    llm_base_url: Optional[str],
+    llm_api_key: Optional[str],
+    chapters: list[dict[str, Any]],
+    force_refresh: bool,
+    cache_only: bool,
+) -> dict[str, Any]:
+    res = summary_service.generate_summary(
+        segments=segments,
+        media_identity=media_identity,
+        media_title=media_title,
+        duration_sec=duration_sec,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        translator_backend=translator_backend,
+        translator_model=translator_model,
+        llm_base_url=llm_base_url,
+        llm_api_key=llm_api_key,
+        chapters=chapters,
+        force_refresh=force_refresh,
+        cache_only=cache_only,
+    )
+    if res.get("summary"):
+        from core.domain.models import VideoSummaryResult
+
+        res["markdown"] = format_summary_markdown(VideoSummaryResult.from_dict(res["summary"]))
+    return res
+
+
+@app.post("/api/player/sessions/{session_id}/summary")
+async def summarize_player_session(
+    session_id: str,
+    req: VideoSummaryRequest,
+) -> dict[str, Any]:
+    """실시간 플레이어 세션의 완료된 자막/번역 결과를 바탕으로 체계적 요약 타임라인을 생성합니다."""
+    session = player_manager.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
+
+    opts = session.options
+    segments = (
+        _edit_items_to_segments(
+            req.segments,
+            source_lang=opts.source_lang,
+            target_lang=opts.target_lang,
+        )
+        if req.segments
+        else session.get_segments_sorted()
+    )
+    if not segments:
+        raise HTTPException(status_code=400, detail="요약할 자막 또는 번역 결과가 아직 없습니다.")
+
+    media_title = (
+        (req.media_title or "").strip()
+        or str(opts.media_title or "").strip()
+        or opts.video_path.stem
+    )
+    media_identity = (
+        (req.media_identity or "").strip()
+        or str(opts.media_key or opts.source_url or opts.video_path).strip()
+    )
+    eff_target_lang = (
+        (req.target_lang or "").strip()
+        or (
+            opts.korean_target_lang
+            if str(getattr(session, "detected_language", "") or opts.source_lang).lower().startswith("ko")
+            and getattr(opts, "korean_target_lang", "ko")
+            else opts.target_lang
+        )
+        or "ko"
+    )
+    chapters = [ch.model_dump() for ch in req.chapters]
+
+    try:
+        return await asyncio.to_thread(
+            _build_summary_response,
+            segments=segments,
+            media_identity=media_identity,
+            media_title=media_title,
+            duration_sec=float(req.duration_sec or session.duration_sec or 0.0),
+            source_lang=req.source_lang or opts.source_lang,
+            target_lang=eff_target_lang,
+            translator_backend=req.translator_backend or opts.translator_backend,
+            translator_model=req.translator_model if req.translator_model is not None else opts.translator_model,
+            llm_base_url=req.llm_base_url if req.llm_base_url is not None else opts.llm_base_url,
+            llm_api_key=req.llm_api_key if req.llm_api_key is not None else opts.llm_api_key,
+            chapters=chapters,
+            force_refresh=bool(req.force_refresh),
+            cache_only=bool(req.cache_only),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"요약 타임라인 생성 실패: {exc}") from exc
+
+
+@app.post("/api/jobs/{job_id}/summary")
+async def summarize_batch_job(
+    job_id: str,
+    req: VideoSummaryRequest,
+) -> dict[str, Any]:
+    """일괄 자막 생성 작업의 자막 결과를 바탕으로 체계적 요약 타임라인을 생성합니다."""
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
+
+    opts = job.options
+    segments = (
+        _edit_items_to_segments(
+            req.segments,
+            source_lang=opts.source_lang,
+            target_lang=opts.target_lang,
+        )
+        if req.segments
+        else list(job.segments)
+    )
+    if not segments:
+        raise HTTPException(status_code=400, detail="요약할 자막 또는 번역 결과가 아직 없습니다.")
+
+    media_title = (
+        (req.media_title or "").strip()
+        or str(opts.media_title or "").strip()
+        or job.video_path.stem
+    )
+    media_identity = (
+        (req.media_identity or "").strip()
+        or str(opts.media_key or opts.source_url or job.video_path).strip()
+    )
+    dur_sec = float(
+        req.duration_sec
+        or (job.result.media_info.duration_sec if job.result is not None else 0.0)
+        or opts.media_duration_sec
+        or 0.0
+    )
+    chapters = [ch.model_dump() for ch in req.chapters]
+
+    try:
+        return await asyncio.to_thread(
+            _build_summary_response,
+            segments=segments,
+            media_identity=media_identity,
+            media_title=media_title,
+            duration_sec=dur_sec,
+            source_lang=req.source_lang or opts.source_lang,
+            target_lang=req.target_lang or opts.target_lang,
+            translator_backend=req.translator_backend or opts.translator_backend,
+            translator_model=req.translator_model if req.translator_model is not None else opts.translator_model,
+            llm_base_url=req.llm_base_url if req.llm_base_url is not None else opts.llm_base_url,
+            llm_api_key=req.llm_api_key if req.llm_api_key is not None else opts.llm_api_key,
+            chapters=chapters,
+            force_refresh=bool(req.force_refresh),
+            cache_only=bool(req.cache_only),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"요약 타임라인 생성 실패: {exc}") from exc
+
+
+@app.post("/api/summary/generate")
+async def generate_summary_from_segments(req: VideoSummaryRequest) -> dict[str, Any]:
+    """전달된 자막 세그먼트 목록을 바탕으로 체계적 요약 타임라인을 생성합니다."""
+    raw_segs = req.segments or []
+    if not raw_segs:
+        raise HTTPException(status_code=400, detail="요약할 자막 세그먼트가 비어 있습니다.")
+
+    src_lang = req.source_lang or "auto"
+    tgt_lang = req.target_lang or "ko"
+    segments = _edit_items_to_segments(raw_segs, source_lang=src_lang, target_lang=tgt_lang)
+    chapters = [ch.model_dump() for ch in req.chapters]
+
+    try:
+        return await asyncio.to_thread(
+            _build_summary_response,
+            segments=segments,
+            media_identity=req.media_identity or req.media_title or "custom-segments",
+            media_title=req.media_title or "영상 요약 타임라인",
+            duration_sec=float(req.duration_sec or 0.0),
+            source_lang=src_lang,
+            target_lang=tgt_lang,
+            translator_backend=req.translator_backend or "llm_local",
+            translator_model=req.translator_model,
+            llm_base_url=req.llm_base_url,
+            llm_api_key=req.llm_api_key,
+            chapters=chapters,
+            force_refresh=bool(req.force_refresh),
+            cache_only=bool(req.cache_only),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"요약 타임라인 생성 실패: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------

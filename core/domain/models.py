@@ -322,3 +322,101 @@ class SavedSessionState:
     media_title: Optional[str] = None
     has_user_edits: bool = False
 
+
+@dataclass
+class TimelineSummaryItem:
+    """영상 요약 타임라인의 개별 구간(챕터/주제) 항목."""
+
+    index: int
+    start_sec: float
+    end_sec: float
+    title: str
+    summary: str
+    key_points: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON 직렬화용 딕셔너리로 변환합니다."""
+        return {
+            "index": int(self.index),
+            "start_sec": round(max(0.0, float(self.start_sec)), 3),
+            "end_sec": round(max(0.0, float(self.end_sec)), 3),
+            "title": str(self.title or "").strip(),
+            "summary": str(self.summary or "").strip(),
+            "key_points": [str(p).strip() for p in self.key_points if str(p).strip()],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], *, default_index: int = 1) -> "TimelineSummaryItem":
+        """딕셔너리에서 TimelineSummaryItem을 복원합니다."""
+        return cls(
+            index=int(data.get("index") or default_index),
+            start_sec=max(0.0, float(data.get("start_sec") or 0.0)),
+            end_sec=max(0.0, float(data.get("end_sec") or 0.0)),
+            title=str(data.get("title") or "").strip(),
+            summary=str(data.get("summary") or "").strip(),
+            key_points=[str(p).strip() for p in (data.get("key_points") or []) if str(p).strip()],
+        )
+
+
+@dataclass
+class VideoSummaryResult:
+    """영상 전체 개요, 체계적 타임라인 항목, 핵심 결론을 담는 요약 결과."""
+
+    summary_key: str
+    title: str
+    category: str
+    overview: str
+    timeline: list[TimelineSummaryItem]
+    takeaways: list[str] = field(default_factory=list)
+    keywords: list[str] = field(default_factory=list)
+    target_lang: str = "ko"
+    generator_mode: str = "ai"  # ai | extractive
+    model_name: str = ""
+    segment_count: int = 0
+    duration_sec: float = 0.0
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    def to_dict(self) -> dict[str, Any]:
+        """API 응답 및 캐시 직렬화용 딕셔너리로 변환합니다."""
+        return {
+            "summary_key": self.summary_key,
+            "title": self.title,
+            "category": self.category,
+            "overview": self.overview,
+            "timeline": [item.to_dict() for item in self.timeline],
+            "takeaways": [str(t).strip() for t in self.takeaways if str(t).strip()],
+            "keywords": [str(k).strip() for k in self.keywords if str(k).strip()],
+            "target_lang": self.target_lang,
+            "generator_mode": self.generator_mode,
+            "model_name": self.model_name,
+            "segment_count": int(self.segment_count),
+            "duration_sec": round(max(0.0, float(self.duration_sec)), 3),
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "VideoSummaryResult":
+        """딕셔너리에서 VideoSummaryResult를 복원합니다."""
+        raw_timeline = data.get("timeline") or []
+        items = [
+            TimelineSummaryItem.from_dict(item, default_index=i)
+            for i, item in enumerate(raw_timeline, start=1)
+            if isinstance(item, dict)
+        ]
+        return cls(
+            summary_key=str(data.get("summary_key") or ""),
+            title=str(data.get("title") or "").strip(),
+            category=str(data.get("category") or "영상 요약").strip(),
+            overview=str(data.get("overview") or "").strip(),
+            timeline=items,
+            takeaways=[str(t).strip() for t in (data.get("takeaways") or []) if str(t).strip()],
+            keywords=[str(k).strip() for k in (data.get("keywords") or []) if str(k).strip()],
+            target_lang=str(data.get("target_lang") or "ko"),
+            generator_mode=str(data.get("generator_mode") or "ai"),
+            model_name=str(data.get("model_name") or ""),
+            segment_count=int(data.get("segment_count") or 0),
+            duration_sec=max(0.0, float(data.get("duration_sec") or 0.0)),
+            created_at=str(data.get("created_at") or datetime.now(timezone.utc).isoformat()),
+        )
+
+
