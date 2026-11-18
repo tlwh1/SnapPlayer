@@ -268,8 +268,8 @@
     let voiceId = String(options.voiceId || "auto");
     let testSampleTurn = 0;
     let speed = Number(options.speed || 1.08);
-    let duckLevel = Number(options.duckLevel ?? 0.15);
-    let ttsVolume = Number(options.ttsVolume ?? 1.0);
+    let duckLevel = Math.max(0, Math.min(1, Number(options.duckLevel ?? 0.15)));
+    let ttsVolume = Math.max(0, Math.min(2.0, Number(options.ttsVolume ?? 1.0)));
     let engine = normalizeEngineId(options.engine || "supertonic");
     let lang = normalizeTtsLang(options.lang || "ko");
 
@@ -355,7 +355,19 @@
           audioCtx = new AudioCtx();
           ttsGain = audioCtx.createGain();
           ttsGain.gain.value = ttsVolume;
-          ttsGain.connect(audioCtx.destination);
+          // 100% 초과 부스트 구간에서도 파형이 찢어지지 않도록 소프트 리미터 연결
+          if (typeof audioCtx.createDynamicsCompressor === "function") {
+            const limiter = audioCtx.createDynamicsCompressor();
+            limiter.threshold.value = -5;
+            limiter.knee.value = 8;
+            limiter.ratio.value = 6;
+            limiter.attack.value = 0.003;
+            limiter.release.value = 0.08;
+            ttsGain.connect(limiter);
+            limiter.connect(audioCtx.destination);
+          } else {
+            ttsGain.connect(audioCtx.destination);
+          }
         } catch {
           audioCtx = null;
           return null;
@@ -423,7 +435,7 @@
         }
       }
       if (ttsGain) {
-        const targetT = isMuted ? 0 : Math.max(0, Math.min(1.6, ttsVolume * masterVol));
+        const targetT = isMuted ? 0 : Math.max(0, Math.min(2.0, ttsVolume * masterVol));
         ttsGain.gain.setTargetAtTime(targetT, now, 0.02);
       }
     }
@@ -1247,7 +1259,7 @@
         applyGainTargets(false);
       }
       if (next.ttsVolume !== undefined) {
-        ttsVolume = Math.max(0, Math.min(1.6, Number(next.ttsVolume)));
+        ttsVolume = Math.max(0, Math.min(2.0, Number(next.ttsVolume)));
         applyGainTargets(false);
       }
       if (voiceOrSpeedChanged) {
@@ -1463,6 +1475,7 @@
         voiceId,
         speed,
         duckLevel,
+        ttsVolume,
         ducked,
         statusMessage,
         queuedCount: pendingQueue.length,

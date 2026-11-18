@@ -1948,7 +1948,6 @@ function syncSettingsTtsMirrors() {
   const liveEngine = el("liveTtsEngine");
   const liveVoice = el("liveTtsVoice");
   const liveSpeed = el("liveTtsSpeed");
-  const liveDuck = el("liveTtsDucking");
 
   if (el("settingsTtsEnabled") && liveEnabled) {
     el("settingsTtsEnabled").checked = Boolean(liveEnabled.checked);
@@ -1965,8 +1964,8 @@ function syncSettingsTtsMirrors() {
   if (el("settingsTtsSpeed") && liveSpeed) {
     el("settingsTtsSpeed").value = liveSpeed.value;
   }
-  if (el("settingsTtsDucking") && liveDuck) {
-    el("settingsTtsDucking").value = liveDuck.value;
+  if (typeof syncTtsMixerUI === "function") {
+    syncTtsMixerUI();
   }
 }
 
@@ -4034,6 +4033,7 @@ const TTS_ENGINE_VOICE_OPTIONS = {
 
 let liveTtsDubber = null;
 let liveTtsTickTimer = null;
+let syncTtsMixerUI = null;
 
 function normalizeTtsEngineChoice(engine) {
   const clean = String(engine || "supertonic").trim().toLowerCase();
@@ -4066,21 +4066,27 @@ function populateTtsVoiceOptions(voiceSel, engineId, preferredVoiceId = "auto") 
   return chosen;
 }
 
-const TTS_DUCKING_LEVELS = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5];
+const TTS_MIXER_DEFAULT_VOLUME = 1.3;
+const TTS_MIXER_DEFAULT_DUCK = 0.15;
+const TTS_MIXER_PRESETS = {
+  dub_only: { ttsVolume: 1.45, duckLevel: 0.0 },
+  balanced: { ttsVolume: 1.3, duckLevel: 0.15 },
+  blend: { ttsVolume: 1.15, duckLevel: 0.35 },
+  study: { ttsVolume: 1.0, duckLevel: 0.65 },
+};
+
+function normalizeTtsVolume(rawValue) {
+  const num = Number(rawValue);
+  if (!Number.isFinite(num)) return TTS_MIXER_DEFAULT_VOLUME;
+  const clamped = Math.max(0, Math.min(2.0, num));
+  return Math.round(clamped * 20) / 20;
+}
 
 function normalizeTtsDuckLevel(rawValue) {
   const num = Number(rawValue);
-  if (!Number.isFinite(num)) return 0.15;
-  let closest = TTS_DUCKING_LEVELS[0];
-  let bestDiff = Math.abs(num - closest);
-  for (let i = 1; i < TTS_DUCKING_LEVELS.length; i += 1) {
-    const diff = Math.abs(num - TTS_DUCKING_LEVELS[i]);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      closest = TTS_DUCKING_LEVELS[i];
-    }
-  }
-  return closest;
+  if (!Number.isFinite(num)) return TTS_MIXER_DEFAULT_DUCK;
+  const clamped = Math.max(0, Math.min(1.0, num));
+  return Math.round(clamped * 20) / 20;
 }
 
 function loadTtsPrefs() {
@@ -4094,21 +4100,30 @@ function loadTtsPrefs() {
       : (!parsed.voiceId || parsed.voiceId === "F1" ? "auto" : String(parsed.voiceId));
     const voiceId = allowed.has(migratedVoice) ? migratedVoice : items[0].value;
     return {
-      v: 3,
+      v: 4,
       enabled: Boolean(parsed.enabled),
       engine,
       voiceId,
       speed: Number(parsed.speed || 1.08),
-      duckLevel: parsed.duckLevel !== undefined ? normalizeTtsDuckLevel(parsed.duckLevel) : 0.15,
+      ttsVolume: parsed.ttsVolume !== undefined ? normalizeTtsVolume(parsed.ttsVolume) : TTS_MIXER_DEFAULT_VOLUME,
+      duckLevel: parsed.duckLevel !== undefined ? normalizeTtsDuckLevel(parsed.duckLevel) : TTS_MIXER_DEFAULT_DUCK,
     };
   } catch {
-    return { v: 3, enabled: false, engine: "supertonic", voiceId: "auto", speed: 1.08, duckLevel: 0.15 };
+    return {
+      v: 4,
+      enabled: false,
+      engine: "supertonic",
+      voiceId: "auto",
+      speed: 1.08,
+      ttsVolume: TTS_MIXER_DEFAULT_VOLUME,
+      duckLevel: TTS_MIXER_DEFAULT_DUCK,
+    };
   }
 }
 
 function saveTtsPrefs(prefs) {
   try {
-    localStorage.setItem(TTS_PREFS_STORAGE_KEY, JSON.stringify({ ...prefs, v: 3 }));
+    localStorage.setItem(TTS_PREFS_STORAGE_KEY, JSON.stringify({ ...prefs, v: 4 }));
   } catch {
     // 무시
   }
@@ -4307,6 +4322,7 @@ function ensureTtsDubber() {
     voiceId: prefs.voiceId,
     lang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto"),
     speed: prefs.speed,
+    ttsVolume: prefs.ttsVolume,
     duckLevel: prefs.duckLevel,
     onStatus: renderTtsStatusBadge,
     onError: (msg) => showToast("AI 더빙 오류", msg, true),
@@ -7280,6 +7296,7 @@ function setupCustomPlayerHud(video) {
       stage.classList.contains("is-empty") ||
       !video.getAttribute("src") ||
       hud.contains(e.target) ||
+      el("liveTtsMixerPopover")?.contains(e.target) ||
       el("liveSubtitleOverlay")?.contains(e.target) ||
       el("liveEmptyState")?.contains(e.target)
     ) {
@@ -7302,6 +7319,7 @@ function setupCustomPlayerHud(video) {
       stage.classList.contains("is-empty") ||
       !video.getAttribute("src") ||
       hud.contains(e.target) ||
+      el("liveTtsMixerPopover")?.contains(e.target) ||
       el("liveSubtitleOverlay")?.contains(e.target) ||
       el("liveEmptyState")?.contains(e.target)
     ) {
@@ -7715,16 +7733,88 @@ function setupLivePlayerControls() {
   const ttsEngineSel = el("liveTtsEngine");
   const ttsVoiceSel = el("liveTtsVoice");
   const ttsSpeedSel = el("liveTtsSpeed");
-  const ttsDuckSel = el("liveTtsDucking");
   const ttsTestBtn = el("liveTtsTestBtn");
   const dubber = ensureTtsDubber();
   if (ttsChk && dubber) {
     const initialPrefs = loadTtsPrefs();
+    let curTtsVolume = normalizeTtsVolume(initialPrefs.ttsVolume);
+    let curDuckLevel = normalizeTtsDuckLevel(initialPrefs.duckLevel);
     if (ttsEngineSel) ttsEngineSel.value = initialPrefs.engine;
     populateTtsVoiceOptions(ttsVoiceSel, initialPrefs.engine, initialPrefs.voiceId);
     if (ttsSpeedSel) ttsSpeedSel.value = String(initialPrefs.speed);
-    if (ttsDuckSel) ttsDuckSel.value = String(initialPrefs.duckLevel);
     ttsChk.checked = Boolean(initialPrefs.enabled);
+
+    let activeMixerAnchor = null;
+
+    const setRangeFill = (rangeEl, pctVal, isDub) => {
+      if (!rangeEl) return;
+      const clampedPct = Math.max(0, Math.min(100, pctVal));
+      rangeEl.style.setProperty("--pct", `${clampedPct.toFixed(1)}%`);
+      if (isDub) {
+        rangeEl.classList.toggle("is-boost", Number(rangeEl.value || 0) > 100);
+      }
+    };
+
+    const formatDuckPctText = (duckPct) => {
+      if (duckPct <= 0) return "0% · 음소거";
+      if (duckPct >= 100) return "100% · 유지";
+      return `${duckPct}%`;
+    };
+
+    syncTtsMixerUI = () => {
+      const dubPct = Math.round(curTtsVolume * 100);
+      const duckPct = Math.round(curDuckLevel * 100);
+      const isBoost = dubPct > 100;
+      const readout = el("liveTtsMixerReadout");
+      if (readout) {
+        readout.textContent = `더빙 ${dubPct}% · 원음 ${duckPct}%`;
+      }
+      const hudMixerBtn = el("liveHudTtsMixerBtn");
+      if (hudMixerBtn) {
+        const ttsOn = Boolean(ttsChk.checked);
+        hudMixerBtn.classList.toggle("hidden", !ttsOn);
+        hudMixerBtn.textContent = `더빙 ${dubPct}% · 원음 ${duckPct}%`;
+      }
+
+      [
+        ["liveTtsVolumeRange", "liveTtsVolumeVal", "liveTtsVolumeBoostTag"],
+        ["settingsTtsVolumeRange", "settingsTtsVolumeVal", "settingsTtsVolumeBoostTag"],
+      ].forEach(([rangeId, valId, tagId]) => {
+        const r = el(rangeId);
+        const v = el(valId);
+        const tag = el(tagId);
+        if (r) {
+          r.value = String(dubPct);
+          setRangeFill(r, (dubPct / 200) * 100, true);
+        }
+        if (v) v.textContent = `${dubPct}%`;
+        if (tag) tag.classList.toggle("hidden", !isBoost);
+      });
+
+      [
+        ["liveTtsDuckingRange", "liveTtsDuckingVal"],
+        ["settingsTtsDuckingRange", "settingsTtsDuckingVal"],
+      ].forEach(([rangeId, valId]) => {
+        const r = el(rangeId);
+        const v = el(valId);
+        if (r) {
+          r.value = String(duckPct);
+          setRangeFill(r, duckPct, false);
+        }
+        if (v) v.textContent = formatDuckPctText(duckPct);
+      });
+
+      document.querySelectorAll("[data-tts-preset]").forEach((btn) => {
+        const key = btn.dataset.ttsPreset;
+        const preset = TTS_MIXER_PRESETS[key];
+        const matched = Boolean(
+          preset &&
+            Math.abs(preset.ttsVolume - curTtsVolume) < 0.026 &&
+            Math.abs(preset.duckLevel - curDuckLevel) < 0.026
+        );
+        btn.classList.toggle("is-active", matched);
+      });
+    };
 
     const persistAndApplyTts = (toggleEnabled = null) => {
       const nextEngine = normalizeTtsEngineChoice(ttsEngineSel?.value || "supertonic");
@@ -7734,7 +7824,8 @@ function setupLivePlayerControls() {
         engine: nextEngine,
         voiceId: nextVoice,
         speed: Number(ttsSpeedSel?.value || 1.08),
-        duckLevel: normalizeTtsDuckLevel(ttsDuckSel?.value ?? 0.15),
+        ttsVolume: curTtsVolume,
+        duckLevel: curDuckLevel,
       };
       saveTtsPrefs(next);
       if (ttsSubBox) ttsSubBox.classList.toggle("hidden", !next.enabled);
@@ -7742,11 +7833,15 @@ function setupLivePlayerControls() {
         engine: next.engine,
         voiceId: next.voiceId,
         speed: next.speed,
+        ttsVolume: next.ttsVolume,
         duckLevel: next.duckLevel,
       });
       if (toggleEnabled !== null || dubber.isEnabled() !== next.enabled) {
         dubber.setEnabled(next.enabled);
         syncTtsTickTimer();
+      }
+      if (!next.enabled) {
+        closeTtsMixerPopover();
       }
       if (
         next.enabled &&
@@ -7759,7 +7854,156 @@ function setupLivePlayerControls() {
       syncSettingsTtsMirrors();
     };
 
+    const applyTtsMixerLevels = ({ nextVolume = null, nextDuck = null } = {}) => {
+      if (nextVolume !== null && nextVolume !== undefined) {
+        curTtsVolume = normalizeTtsVolume(nextVolume);
+      }
+      if (nextDuck !== null && nextDuck !== undefined) {
+        curDuckLevel = normalizeTtsDuckLevel(nextDuck);
+      }
+      syncTtsMixerUI();
+      persistAndApplyTts(null);
+    };
+
+    const syncMixerHostParent = () => {
+      const pop = el("liveTtsMixerPopover");
+      if (!pop) return;
+      const fsEl = document.fullscreenElement || null;
+      const targetParent = fsEl && (fsEl === el("liveVideoStage") || fsEl === el("liveVideo"))
+        ? el("liveVideoStage")
+        : document.body;
+      if (targetParent && pop.parentElement !== targetParent) {
+        targetParent.appendChild(pop);
+      }
+    };
+
+    const positionTtsMixerPopover = () => {
+      const pop = el("liveTtsMixerPopover");
+      if (!pop || pop.classList.contains("hidden")) return;
+      const anchor = activeMixerAnchor || el("liveTtsMixerBtn");
+      if (!anchor) return;
+      syncMixerHostParent();
+      const rect = anchor.getBoundingClientRect();
+      const popRect = pop.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      let left = rect.left + rect.width / 2 - popRect.width / 2;
+      left = Math.max(12, Math.min(vw - popRect.width - 12, left));
+      const spaceAbove = rect.top - 12;
+      const spaceBelow = vh - rect.bottom - 12;
+      let top = spaceAbove >= popRect.height + 8 || spaceAbove > spaceBelow
+        ? Math.max(12, rect.top - popRect.height - 8)
+        : Math.min(vh - popRect.height - 12, rect.bottom + 8);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    };
+
+    const closeTtsMixerPopover = () => {
+      const pop = el("liveTtsMixerPopover");
+      if (pop) {
+        pop.classList.add("hidden");
+        if (pop.parentElement !== document.body && !document.fullscreenElement) {
+          document.body.appendChild(pop);
+        }
+      }
+      el("liveTtsMixerBtn")?.setAttribute("aria-expanded", "false");
+      el("liveHudTtsMixerBtn")?.setAttribute("aria-expanded", "false");
+      activeMixerAnchor = null;
+    };
+
+    const toggleTtsMixerPopover = (anchorBtn) => {
+      const pop = el("liveTtsMixerPopover");
+      if (!pop || !anchorBtn) return;
+      const isOpen = !pop.classList.contains("hidden");
+      if (isOpen && activeMixerAnchor === anchorBtn) {
+        closeTtsMixerPopover();
+        return;
+      }
+      activeMixerAnchor = anchorBtn;
+      syncTtsMixerUI();
+      pop.classList.remove("hidden");
+      el("liveTtsMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveTtsMixerBtn")));
+      el("liveHudTtsMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveHudTtsMixerBtn")));
+      positionTtsMixerPopover();
+    };
+
+    el("liveTtsMixerBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleTtsMixerPopover(el("liveTtsMixerBtn"));
+    });
+    el("liveHudTtsMixerBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleTtsMixerPopover(el("liveHudTtsMixerBtn"));
+    });
+    el("liveTtsMixerResetBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyTtsMixerLevels({
+        nextVolume: TTS_MIXER_DEFAULT_VOLUME,
+        nextDuck: TTS_MIXER_DEFAULT_DUCK,
+      });
+    });
+    el("liveTtsMixerTestBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      ttsTestBtn?.click();
+    });
+
+    const bindMixerRange = (rangeId, onPct) => {
+      const r = el(rangeId);
+      if (!r) return;
+      r.addEventListener("input", () => onPct(Number(r.value) / 100));
+      r.addEventListener(
+        "wheel",
+        (e) => {
+          e.preventDefault();
+          const step = Number(r.step || 5);
+          const minV = Number(r.min || 0);
+          const maxV = Number(r.max || 100);
+          const dir = e.deltaY < 0 ? 1 : -1;
+          const nextPct = Math.max(minV, Math.min(maxV, Number(r.value || 0) + dir * step));
+          r.value = String(nextPct);
+          onPct(nextPct / 100);
+        },
+        { passive: false }
+      );
+    };
+
+    bindMixerRange("liveTtsVolumeRange", (v) => applyTtsMixerLevels({ nextVolume: v }));
+    bindMixerRange("liveTtsDuckingRange", (d) => applyTtsMixerLevels({ nextDuck: d }));
+    bindMixerRange("settingsTtsVolumeRange", (v) => applyTtsMixerLevels({ nextVolume: v }));
+    bindMixerRange("settingsTtsDuckingRange", (d) => applyTtsMixerLevels({ nextDuck: d }));
+
+    document.querySelectorAll("[data-tts-preset]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const preset = TTS_MIXER_PRESETS[btn.dataset.ttsPreset];
+        if (!preset) return;
+        applyTtsMixerLevels({ nextVolume: preset.ttsVolume, nextDuck: preset.duckLevel });
+      });
+    });
+
+    document.addEventListener("click", (evt) => {
+      const pop = el("liveTtsMixerPopover");
+      if (!pop || pop.classList.contains("hidden")) return;
+      if (
+        pop.contains(evt.target) ||
+        evt.target.closest?.("#liveTtsMixerBtn") ||
+        evt.target.closest?.("#liveHudTtsMixerBtn")
+      ) {
+        return;
+      }
+      closeTtsMixerPopover();
+    });
+    document.addEventListener("keydown", (evt) => {
+      if (evt.key === "Escape") closeTtsMixerPopover();
+    });
+    document.addEventListener("fullscreenchange", () => {
+      syncMixerHostParent();
+      positionTtsMixerPopover();
+    });
+    window.addEventListener("resize", positionTtsMixerPopover);
+
     if (ttsSubBox) ttsSubBox.classList.toggle("hidden", !ttsChk.checked);
+    syncTtsMixerUI();
     syncSettingsTtsMirrors();
     if (ttsChk.checked) {
       dubber.setEnabled(true);
@@ -7790,9 +8034,10 @@ function setupLivePlayerControls() {
     });
     ttsVoiceSel?.addEventListener("change", () => persistAndApplyTts(null));
     ttsSpeedSel?.addEventListener("change", () => persistAndApplyTts(null));
-    ttsDuckSel?.addEventListener("change", () => persistAndApplyTts(null));
     ttsTestBtn?.addEventListener("click", async () => {
       ttsTestBtn.disabled = true;
+      const popTestBtn = el("liveTtsMixerTestBtn");
+      if (popTestBtn) popTestBtn.disabled = true;
       try {
         const res = await dubber.playTestSample();
         const usedVoice = res.voiceId || ttsVoiceSel?.value || "auto";
@@ -7801,6 +8046,7 @@ function setupLivePlayerControls() {
         showToast("AI 더빙 테스트 실패", err?.message || "샘플 합성 오류", true);
       } finally {
         ttsTestBtn.disabled = false;
+        if (popTestBtn) popTestBtn.disabled = false;
       }
     });
   }
@@ -8397,11 +8643,6 @@ el("settingsTtsSpeed")?.addEventListener("change", () => {
   if (!el("liveTtsSpeed")) return;
   el("liveTtsSpeed").value = el("settingsTtsSpeed").value;
   el("liveTtsSpeed").dispatchEvent(new Event("change"));
-});
-el("settingsTtsDucking")?.addEventListener("change", () => {
-  if (!el("liveTtsDucking")) return;
-  el("liveTtsDucking").value = el("settingsTtsDucking").value;
-  el("liveTtsDucking").dispatchEvent(new Event("change"));
 });
 el("settingsTtsTestBtn")?.addEventListener("click", () => {
   el("liveTtsTestBtn")?.click();

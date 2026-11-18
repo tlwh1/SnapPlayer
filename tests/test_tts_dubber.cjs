@@ -1416,3 +1416,114 @@ test("app.js syncNativeFallbackTrack은 독립 레이아웃 분리를 위해 get
   assert.match(fnBody, /getActiveLayout\(\)/);
   assert.doesNotMatch(fnBody, /\blayout\.bottomPct\b/);
 });
+
+test("tts-dubber: 실시간 updateConfig({ ttsVolume, duckLevel })로 최대 200% 더빙 증폭 및 원음 덕킹을 발화 중단 없이 즉시 반영한다", async () => {
+  const dubberMod = require("../ui/tts-dubber.js");
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+
+  const gainEvents = { tts: [], video: [] };
+  const startedSources = [];
+  class FakeGain {
+    constructor(tag) {
+      const self = this;
+      this.gain = {
+        value: 1,
+        setValueAtTime(v) { gainEvents[tag].push(v); },
+        setTargetAtTime(v) {
+          self.gain.value = v;
+          gainEvents[tag].push(v);
+        },
+      };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.currentTime = 0;
+      this.state = "running";
+      this.destination = {};
+      this._gainCount = 0;
+    }
+    resume() { return Promise.resolve(); }
+    createGain() {
+      this._gainCount += 1;
+      return new FakeGain(this._gainCount === 1 ? "tts" : "video");
+    }
+    createDynamicsCompressor() {
+      return {
+        threshold: { value: 0 },
+        knee: { value: 0 },
+        ratio: { value: 1 },
+        attack: { value: 0 },
+        release: { value: 0 },
+        connect() {},
+      };
+    }
+    createMediaElementSource() { return { connect() {} }; }
+    decodeAudioData() { return Promise.resolve({ duration: 2.0 }); }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        stopped: false,
+        connect() {},
+        start(when, offset) { startedSources.push({ when, offset, src }); },
+        stop() { this.stopped = true; },
+      };
+      return src;
+    }
+  }
+
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "2.0" },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const segs = [
+      { index: 1, start_sec: 1.0, end_sec: 3.5, translated_text: "실시간 믹서 테스트입니다." },
+    ];
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      ttsVolume: 1.3,
+      duckLevel: 0.15,
+    });
+
+    dubber.setEnabled(true);
+    dubber.tick();
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(startedSources.length, 1);
+    assert.equal(gainEvents.tts[gainEvents.tts.length - 1], 1.3);
+    assert.equal(gainEvents.video[gainEvents.video.length - 1], 0.15);
+
+    // 발화 중 더빙 음량 190% 부스트 + 원음 40% 실시간 조정 -> 발화 끊김 없이 게인만 갱신
+    dubber.updateConfig({ ttsVolume: 1.9, duckLevel: 0.4 });
+    assert.equal(startedSources[0].src.stopped, false);
+    assert.equal(gainEvents.tts[gainEvents.tts.length - 1], 1.9);
+    assert.equal(gainEvents.video[gainEvents.video.length - 1], 0.4);
+    assert.equal(dubber.getState().ttsVolume, 1.9);
+    assert.equal(dubber.getState().duckLevel, 0.4);
+
+    // 상한 200% 클램핑 검증
+    dubber.updateConfig({ ttsVolume: 3.0 });
+    assert.equal(gainEvents.tts[gainEvents.tts.length - 1], 2.0);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});

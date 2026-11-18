@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261118_6">
+  <link rel="stylesheet" href="/static/style.css?v=20261118_7">
 </head>
 <body>
   <div class="app-shell">
@@ -303,6 +303,7 @@
                     <span id="liveHudTime" class="cp-time">00:00 / 00:00</span>
                   </div>
                   <div class="cp-controls-right">
+                    <button id="liveHudTtsMixerBtn" type="button" class="cp-btn cp-pill-btn cp-tts-mixer-btn hidden" title="더빙 · 원음 실시간 음량 믹서" aria-haspopup="dialog" aria-expanded="false">더빙 130%</button>
                     <button id="liveHudCaptionBtn" type="button" class="cp-btn cp-pill-btn is-active" title="영상 자막 켜기/끄기 (단축키 C)" aria-pressed="true">CC</button>
                     <button id="liveHudSpeedBtn" type="button" class="cp-btn cp-pill-btn" title="재생 배속 순환">1.0x</button>
                     <button id="livePipBtn" type="button" class="cp-btn hidden" title="작은 창(PiP) 모드 (단축키 P)" aria-label="작은 창 모드">
@@ -497,19 +498,12 @@
                     <option value="1.2">1.2x</option>
                     <option value="1.3">1.3x</option>
                   </select>
-                  <select id="liveTtsDucking" class="overlay-size-select" title="더빙 중 원본 영상 소리 크기(Auto-Ducking · 5% 단위)">
-                    <option value="0">원음 0%</option>
-                    <option value="0.05">원음 5%</option>
-                    <option value="0.1">원음 10%</option>
-                    <option value="0.15" selected>원음 15%</option>
-                    <option value="0.2">원음 20%</option>
-                    <option value="0.25">원음 25%</option>
-                    <option value="0.3">원음 30%</option>
-                    <option value="0.35">원음 35%</option>
-                    <option value="0.4">원음 40%</option>
-                    <option value="0.45">원음 45%</option>
-                    <option value="0.5">원음 50%</option>
-                  </select>
+                  <button id="liveTtsMixerBtn" type="button" class="tts-mixer-trigger" aria-haspopup="dialog" aria-expanded="false" title="더빙 목소리(최대 200%) 및 원음 크기 실시간 믹서">
+                    <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                    <span>음량 믹서</span>
+                    <span id="liveTtsMixerReadout" class="tts-mixer-readout">더빙 130% · 원음 15%</span>
+                    <span class="tts-mixer-caret" aria-hidden="true">▾</span>
+                  </button>
                   <button id="liveTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="선택한 성우 목소리 샘플 미리듣기">테스트</button>
                   <span id="liveTtsStatusBadge" class="quality-badge">대기</span>
                 </div>
@@ -946,6 +940,64 @@
     <div id="liveChapterMenuList" class="chapter-popover-list"></div>
   </div>
 
+  <div id="liveTtsMixerPopover" class="tts-mixer-popover hidden" role="dialog" aria-label="AI 더빙 오디오 믹서">
+    <div class="tts-mixer-head">
+      <div class="tts-mixer-title-wrap">
+        <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <span class="tts-mixer-title">더빙 · 원음 실시간 믹서</span>
+      </div>
+      <div class="tts-mixer-head-actions">
+        <button id="liveTtsMixerResetBtn" type="button" class="tts-mixer-mini-btn" title="추천 밸런스(더빙 130% · 원음 15%)로 되돌리기">초기화</button>
+        <button id="liveTtsMixerTestBtn" type="button" class="tts-mixer-mini-btn is-primary" title="현재 볼륨으로 성우 샘플 미리듣기">▶ 테스트</button>
+      </div>
+    </div>
+    <div class="tts-mixer-presets" role="group" aria-label="오디오 밸런스 빠른 프리셋">
+      <button type="button" class="tts-preset-chip" data-tts-preset="dub_only" title="더빙 145% · 원음 0% (더빙 음성만 듣기)">더빙 집중</button>
+      <button type="button" class="tts-preset-chip" data-tts-preset="balanced" title="더빙 130% · 원음 15% (또렷한 더빙 + 현장감)">표준 추천</button>
+      <button type="button" class="tts-preset-chip" data-tts-preset="blend" title="더빙 115% · 원음 35% (원어 억양 함께 듣기)">원음 함께</button>
+      <button type="button" class="tts-preset-chip" data-tts-preset="study" title="더빙 100% · 원음 65% (어학 리스닝 보조)">리스닝</button>
+    </div>
+    <div class="tts-mixer-channels">
+      <div class="tts-mixer-channel">
+        <div class="tts-channel-top">
+          <span class="tts-channel-label">
+            <span class="tts-channel-dot is-dub"></span>
+            더빙 목소리
+            <span id="liveTtsVolumeBoostTag" class="tts-boost-badge">부스트</span>
+          </span>
+          <span id="liveTtsVolumeVal" class="tts-channel-val">130%</span>
+        </div>
+        <div class="tts-slider-wrap has-center-notch">
+          <input id="liveTtsVolumeRange" type="range" class="tts-mixer-range is-dub" min="0" max="200" step="5" value="130" aria-label="더빙 목소리 음량 (0~200%)">
+          <span class="tts-slider-notch" title="원래 음량 100%"></span>
+        </div>
+        <div class="tts-channel-scale">
+          <span>0%</span>
+          <span>100% 기본</span>
+          <span>200% 최대</span>
+        </div>
+      </div>
+      <div class="tts-mixer-channel">
+        <div class="tts-channel-top">
+          <span class="tts-channel-label">
+            <span class="tts-channel-dot is-orig"></span>
+            더빙 중 원음
+          </span>
+          <span id="liveTtsDuckingVal" class="tts-channel-val is-orig">15%</span>
+        </div>
+        <div class="tts-slider-wrap">
+          <input id="liveTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="더빙 중 원음 크기 (0~100%)">
+        </div>
+        <div class="tts-channel-scale">
+          <span>0% 음소거</span>
+          <span>50%</span>
+          <span>100% 유지</span>
+        </div>
+      </div>
+    </div>
+    <div class="tts-mixer-foot">자막이 없는 구간에서는 원음이 자동으로 100% 복원됩니다 · 슬라이더 위 휠 미세조절</div>
+  </div>
+
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <!-- 통합 목적별 환경 설정 모달 -->
@@ -1222,7 +1274,7 @@
                   <input id="settingsTtsEnabled" type="checkbox">
                 </label>
               </div>
-              <div class="two-col" style="margin-top: 10px;">
+              <div class="tts-three-col" style="margin-top: 10px;">
                 <div class="field-group">
                   <label for="settingsTtsEngine">TTS 엔진</label>
                   <select id="settingsTtsEngine">
@@ -1244,21 +1296,44 @@
                     <option value="1.3">1.3x</option>
                   </select>
                 </div>
-                <div class="field-group">
-                  <label for="settingsTtsDucking">더빙 중 원음 크기 (Auto-Ducking)</label>
-                  <select id="settingsTtsDucking">
-                    <option value="0">원음 0% (더빙만)</option>
-                    <option value="0.05">원음 5%</option>
-                    <option value="0.1">원음 10%</option>
-                    <option value="0.15" selected>원음 15% (권장)</option>
-                    <option value="0.2">원음 20%</option>
-                    <option value="0.25">원음 25%</option>
-                    <option value="0.3">원음 30%</option>
-                    <option value="0.35">원음 35%</option>
-                    <option value="0.4">원음 40%</option>
-                    <option value="0.45">원음 45%</option>
-                    <option value="0.5">원음 50%</option>
-                  </select>
+              </div>
+              <div class="tts-settings-mixer-card" style="margin-top: 12px;">
+                <div class="tts-settings-mixer-head">
+                  <span class="tts-settings-mixer-title">더빙 · 원음 실시간 음량 밸런스</span>
+                  <div class="tts-mixer-presets" role="group" aria-label="오디오 밸런스 빠른 프리셋">
+                    <button type="button" class="tts-preset-chip" data-tts-preset="dub_only">더빙 집중</button>
+                    <button type="button" class="tts-preset-chip" data-tts-preset="balanced">표준 추천</button>
+                    <button type="button" class="tts-preset-chip" data-tts-preset="blend">원음 함께</button>
+                    <button type="button" class="tts-preset-chip" data-tts-preset="study">리스닝</button>
+                  </div>
+                </div>
+                <div class="two-col" style="margin-top: 10px;">
+                  <div class="tts-mixer-channel">
+                    <div class="tts-channel-top">
+                      <span class="tts-channel-label">
+                        <span class="tts-channel-dot is-dub"></span>
+                        더빙 목소리 (최대 200%)
+                        <span id="settingsTtsVolumeBoostTag" class="tts-boost-badge">부스트</span>
+                      </span>
+                      <span id="settingsTtsVolumeVal" class="tts-channel-val">130%</span>
+                    </div>
+                    <div class="tts-slider-wrap has-center-notch">
+                      <input id="settingsTtsVolumeRange" type="range" class="tts-mixer-range is-dub" min="0" max="200" step="5" value="130" aria-label="설정 더빙 목소리 음량">
+                      <span class="tts-slider-notch" title="원래 음량 100%"></span>
+                    </div>
+                  </div>
+                  <div class="tts-mixer-channel">
+                    <div class="tts-channel-top">
+                      <span class="tts-channel-label">
+                        <span class="tts-channel-dot is-orig"></span>
+                        더빙 중 원음 (Auto-Ducking)
+                      </span>
+                      <span id="settingsTtsDuckingVal" class="tts-channel-val is-orig">15%</span>
+                    </div>
+                    <div class="tts-slider-wrap">
+                      <input id="settingsTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="설정 더빙 중 원음 크기">
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1801,8 +1876,8 @@
   <script src="/static/vendor/hls.min.js?v=1.7.4"></script>
   <script src="/static/player-audio.js?v=20261118_1"></script>
   <script src="/static/auto-scroll-controller.js?v=20261118_2"></script>
-  <script src="/static/tts-dubber.js?v=20261118_12"></script>
+  <script src="/static/tts-dubber.js?v=20261118_13"></script>
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
-  <script src="/static/app.js?v=20261118_18"></script>
+  <script src="/static/app.js?v=20261118_19"></script>
 </body>
 </html>
