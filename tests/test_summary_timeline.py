@@ -189,14 +189,14 @@ def test_long_transcript_uses_hierarchical_map_reduce(tmp_path: Path) -> None:
         },
         ensure_ascii=False,
     )
-    stub = _StubTranslator(
-        [
-            "[0:00] 도입부 | 노출 밸런스 설명 | 히스토그램 확인",
-            "[10:00] 후반부 | 색감 균형 조정 | HSL 활용",
-            "[16:40] 마무리 | 최종 점검 | 모니터 교정",
-            reduce_json,
-        ]
-    )
+    class _MapReduceStub(_StubTranslator):
+        def complete_chat(self, system_prompt: str, user_prompt: str, *, max_tokens: int = 384) -> str:
+            self.calls.append((system_prompt, user_prompt, max_tokens))
+            if "Output ONLY valid JSON" in system_prompt:
+                return reduce_json
+            return "[0:00] 도입부: 노출 밸런스와 히스토그램 확인을 설명합니다."
+
+    stub = _MapReduceStub()
     svc = VideoSummaryService(
         settings=AppSettings(),
         translator_registry=_StubRegistry(stub),  # type: ignore[arg-type]
@@ -378,3 +378,82 @@ def test_fast_cc_summary_when_session_incomplete_and_option_off(tmp_path: Path, 
     assert summary["summary_source"] == "youtube_auto_cc"
     assert "유튜브 자동 CC" in summary["summary_source_label"]
     assert len(summary["timeline"]) >= 1
+
+
+def test_map_reduce_stays_within_1536_token_slot_budget_and_translates_fallback(tmp_path: Path) -> None:
+    from core.service.summary_service import _estimate_tokens
+
+    class _CtxEnforcingTranslator(_StubTranslator):
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            return [f"[KO:{target_lang}] {t}" for t in texts]
+
+        def complete_chat(self, system_prompt: str, user_prompt: str, *, max_tokens: int = 384) -> str:
+            est_prompt = _estimate_tokens(system_prompt) + _estimate_tokens(user_prompt) + 32
+            assert est_prompt + max_tokens <= 1536, f"Token budget exceeded: {est_prompt} + {max_tokens} > 1536"
+            return super().complete_chat(system_prompt, user_prompt, max_tokens=max_tokens)
+
+    # 300개 장문 한국어/영어 혼합 세그먼트 -> 1536 토큰 슬롯 초과 없이 Map-Reduce 성공 검증
+    segs: list[SubtitleSegment] = []
+    for i in range(300):
+        segs.append(
+            SubtitleSegment(
+                index=i + 1,
+                start_sec=i * 2.8,
+                end_sec=i * 2.8 + 2.5,
+                source_text=f"Segment {i + 1}: shooting 35mm film photography costs a lot today and requires careful exposure.",
+                translated_text="",
+                source_lang="en",
+                target_lang="ko",
+            )
+        )
+
+    map_korean = "[0:00] 필름 사진 비용: 35mm 필름 촬영 비용 증가와 노출 관리의 중요성을 설명합니다."
+    reduce_json = json.dumps(
+        {
+            "title": "필름 사진의 현실과 비용",
+            "category": "리뷰",
+            "overview": "필름 사진 촬영에 드는 **실제 비용**과 작업 과정을 분석합니다.",
+            "keywords": ["필름 사진", "35mm", "노출"],
+            "timeline": [
+                {"start_time": "0:00", "title": "스폰서 및 도입", "summary": "영상 주제를 소개합니다.", "key_points": ["도입 요약"]},
+                {"start_time": "4:40", "title": "필름 비용 분석", "summary": "롤당 비용을 계산합니다.", "key_points": ["현상 비용"]},
+            ],
+            "takeaways": ["예산 계획이 중요합니다."],
+        },
+        ensure_ascii=False,
+    )
+    stub = _CtxEnforcingTranslator([map_korean] * 6 + [reduce_json])
+    svc = VideoSummaryService(
+        settings=AppSettings(),
+        translator_registry=_StubRegistry(stub),  # type: ignore[arg-type]
+        summary_repo=SqliteSummaryRepository(tmp_path / "budget.db"),
+    )
+    res = svc.generate_summary(
+        segments=segs,
+        media_identity="film_budget.mp4",
+        media_title="Film Photography is Brutal.",
+        duration_sec=850.0,
+        target_lang="ko",
+    )
+    assert res["summary"]["generator_mode"] == "ai"
+    assert res["summary"]["title"] == "필름 사진의 현실과 비용"
+
+    # AI JSON 실패 시에도 폴백 요약이 목표 언어(target_lang)로 번역되는지 검증
+    broken_stub = _CtxEnforcingTranslator(error=RuntimeError("model busy"))
+    svc_fb = VideoSummaryService(
+        settings=AppSettings(),
+        translator_registry=_StubRegistry(broken_stub),  # type: ignore[arg-type]
+        summary_repo=SqliteSummaryRepository(tmp_path / "budget_fb.db"),
+    )
+    fb_res = svc_fb.generate_summary(
+        segments=segs[:20],
+        media_identity="film_fb.mp4",
+        media_title="Film Photography",
+        duration_sec=100.0,
+        target_lang="ja",
+    )
+    fb_summary = fb_res["summary"]
+    assert fb_summary["generator_mode"] == "extractive"
+    assert fb_summary["target_lang"] == "ja"
+    assert fb_summary["timeline"][0]["title"].startswith("[KO:ja]")
+    assert "区間構成要約" in fb_summary["category"]

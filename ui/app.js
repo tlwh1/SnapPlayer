@@ -11308,6 +11308,7 @@ function createSummaryController({
           throw new Error(data.detail || "요약 타임라인 생성에 실패했습니다.");
         }
         ctrl.summary = data.summary || null;
+        ctrl.fallbackReason = data.fallback_reason || "";
         ctrl.markdown = data.markdown || buildClientSummaryMarkdown(ctrl.summary);
         ctrl.activeKeyword = "";
         ctrl.loading = false;
@@ -11502,7 +11503,9 @@ function createSummaryController({
       summaryWrapEl.innerHTML = `
         <div class="summary-toolbar">
           <div class="summary-toolbar-meta">
-            <span class="summary-mode-pill${isAi ? "" : " is-extractive"}">${isAi ? "✨ AI 체계적 요약" : "📋 구간 구조 요약"}</span>
+            <span class="summary-mode-pill${isAi ? "" : " is-extractive"}"${
+              !isAi && ctrl.fallbackReason ? ` title="${escapeHtml(ctrl.fallbackReason)}"` : ""
+            }>${isAi ? "✨ AI 체계적 요약" : "📋 구간 구조 요약"}</span>
             <span>${timeline.length}개 구간 · ${Number(s.segment_count || 0)}문장</span>
           </div>
           <div class="summary-toolbar-actions">
@@ -11603,7 +11606,7 @@ liveSummaryCtrl = createSummaryController({
       mediaIdentity: state.liveVideoPath || "",
       durationSec: Number(state.liveDurationSec || el("liveVideo")?.duration || 0),
       sourceLang: state.liveDetectedLanguage || srcLang,
-      targetLang: resolvePlayerTargetLangForSource(srcLang),
+      targetLang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || srcLang),
       translatorBackend: translator,
       translatorModel,
       llmBaseUrl: el("playerLlmBaseUrl")?.value?.trim() || "",

@@ -23,7 +23,11 @@ from core.domain.models import (
     TimelineSummaryItem,
     VideoSummaryResult,
 )
-from core.infra.translation.prompt_utils import resolve_llm_language_name
+from core.infra.translation.prompt_utils import (
+    is_lightweight_translation_model,
+    is_translategemma_model,
+    resolve_llm_language_name,
+)
 from core.infra.translation.registry import TranslatorRegistry
 from core.logger import get_logger
 
@@ -48,9 +52,53 @@ _STOPWORDS = frozenset(
     }
 )
 
-_SINGLE_PASS_CHAR_LIMIT = 2200
-_MAP_CHUNK_CHAR_LIMIT = 1550
-_MAX_MAP_CHUNKS = 8
+_SINGLE_PASS_TOKEN_BUDGET = 500
+_MAP_CHUNK_TOKEN_BUDGET = 430
+_REDUCE_NOTES_TOKEN_BUDGET = 470
+_MAX_MAP_CHUNKS = 6
+
+
+def _estimate_tokens(text: str) -> int:
+    """한글/일본어/중국어 및 영문 혼합 텍스트의 LLM 토큰 수를 보수적으로 추정합니다."""
+    if not text:
+        return 0
+    ascii_chars = sum(1 for ch in text if ord(ch) < 128)
+    non_ascii = len(text) - ascii_chars
+    return int(ascii_chars * 0.38 + non_ascii * 1.05) + 8
+
+
+def _fit_lines_to_token_budget(lines: Sequence[str], token_budget: int) -> str:
+    """줄 단위 경계를 유지하면서 지정된 토큰 예산 이내로 텍스트를 균형 있게 축약합니다."""
+    clean_lines = [ln.strip() for ln in lines if ln and ln.strip()]
+    if not clean_lines:
+        return ""
+    joined = "\n".join(clean_lines)
+    if _estimate_tokens(joined) <= token_budget:
+        return joined
+
+    # 전체 흐름(앞·중간·뒤)을 고르게 보존하기 위해 간격 샘플링 후 예산 내 채우기
+    picked: list[str] = []
+    used_tokens = 0
+    step = 1
+    while step <= 4:
+        picked = []
+        used_tokens = 0
+        for ln in clean_lines[::step]:
+            est = _estimate_tokens(ln) + 2
+            if picked and used_tokens + est > token_budget:
+                continue
+            if not picked and est > token_budget:
+                # 단일 줄이 너무 길면 문자 단위로 절단
+                max_chars = max(80, int(token_budget * 0.8))
+                picked.append(ln[:max_chars].rstrip() + "...")
+                used_tokens = token_budget
+                break
+            picked.append(ln)
+            used_tokens += est
+        if len(picked) >= min(4, len(clean_lines)) or step == 4:
+            break
+        step += 1
+    return "\n".join(picked)
 
 
 def format_timestamp_clock(seconds: float) -> str:
@@ -161,20 +209,19 @@ def _parse_json_object(raw: str) -> Optional[dict[str, Any]]:
     cleaned = _strip_json_fences(raw)
     if not cleaned:
         return None
-    try:
-        parsed = json.loads(cleaned)
-        if isinstance(parsed, dict):
-            return parsed
-    except json.JSONDecodeError:
-        pass
+    candidates = [cleaned]
     match = _JSON_OBJECT_RE.search(cleaned)
-    if not match:
-        return None
-    try:
-        parsed = json.loads(match.group(0))
-        return parsed if isinstance(parsed, dict) else None
-    except json.JSONDecodeError:
-        return None
+    if match:
+        candidates.append(match.group(0))
+    for cand in candidates:
+        for attempt in (cand, re.sub(r",(\s*[}\]])", r"\1", cand)):
+            try:
+                parsed = json.loads(attempt)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                continue
+    return None
 
 
 def _clean_list_str(raw: Any, *, limit: int = 8) -> list[str]:
@@ -320,6 +367,100 @@ def _extract_top_keywords(texts: Sequence[str], *, limit: int = 6) -> list[str]:
     return [word for word, _ in counts.most_common(limit)]
 
 
+def _normalize_target_lang_base(target_lang: str) -> str:
+    base = str(target_lang or "ko").split("-")[0].strip().lower()
+    return base or "ko"
+
+
+def _infer_segments_lang_base(segments: Sequence[SubtitleSegment]) -> str:
+    """세그먼트 텍스트 분포를 바탕으로 주요 언어를 추정합니다."""
+    sample = " ".join(_pick_segment_display_text(s) for s in list(segments)[:15])
+    if not sample.strip():
+        return "auto"
+    hangul = len(re.findall(r"[가-힣]", sample))
+    kana = len(re.findall(r"[\u3040-\u30ff]", sample))
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", sample))
+    latin = len(re.findall(r"[A-Za-z]", sample))
+    if hangul >= 6:
+        return "ko"
+    if kana >= 4:
+        return "ja"
+    if cjk >= 6 and kana == 0:
+        return "zh"
+    if latin >= 12:
+        return "en"
+    for s in segments:
+        sl = str(getattr(s, "source_lang", "") or "").split("-")[0].strip().lower()
+        if sl and sl != "auto":
+            return sl
+    return "auto"
+
+
+def _localize_extractive_templates(target_lang: str) -> dict[str, str]:
+    base = _normalize_target_lang_base(target_lang)
+    if base == "en":
+        return {
+            "default_title": "Video Timeline Summary",
+            "category": "Section Outline",
+            "empty": "No subtitle segments available to summarize.",
+            "overview": "Structured timeline across {count} subtitles ({duration}) divided into {sections} sections. Opens with: \"{first}\"",
+            "takeaway_jump": "Click any of the {sections} timeline markers to jump straight to that moment.",
+            "takeaway_tail": "Closing note: {last}",
+        }
+    if base == "ja":
+        return {
+            "default_title": "動画タイムライン要約",
+            "category": "区間構成要約",
+            "empty": "要約する字幕セグメントがありません。",
+            "overview": "全{count}件の字幕({duration})を{sections}区間に整理したタイムライン要約です。冒頭: 「{first}」",
+            "takeaway_jump": "{sections}個のタイムライン区間をクリックすると該当シーンへすぐ移動できます。",
+            "takeaway_tail": "終盤のまとめ: {last}",
+        }
+    if base == "zh":
+        return {
+            "default_title": "视频时间线摘要",
+            "category": "分段结构摘要",
+            "empty": "暂无可用于生成摘要的字幕片段。",
+            "overview": "共 {count} 条字幕({duration})，已整理为 {sections} 个时间段。开场内容：「{first}」",
+            "takeaway_jump": "点击任意 {sections} 个时间线节点即可立即跳转至对应片段。",
+            "takeaway_tail": "结尾要点：{last}",
+        }
+    return {
+        "default_title": "영상 요약 타임라인",
+        "category": "구간 구조 요약",
+        "empty": "요약할 자막 세그먼트가 없습니다.",
+        "overview": "총 {count}개 자막({duration})을 {sections}개 구간으로 정리한 타임라인 요약입니다. 초반에는 \"{first}\" 내용으로 시작합니다.",
+        "takeaway_jump": "총 {sections}개 타임라인 구간 클릭으로 해당 장면으로 즉시 이동할 수 있습니다.",
+        "takeaway_tail": "후반 마무리: {last}",
+    }
+
+
+def _translate_strings_for_summary(
+    translator: Optional[TranslatorInterface],
+    texts: list[str],
+    *,
+    source_lang: str,
+    target_lang: str,
+) -> list[str]:
+    if translator is None or not texts:
+        return texts
+    tgt_base = _normalize_target_lang_base(target_lang)
+    src_base = _normalize_target_lang_base(source_lang) if source_lang != "auto" else "auto"
+    if src_base == tgt_base:
+        return texts
+    try:
+        translated = translator.translate_batch(
+            texts,
+            source_lang=src_base if src_base != "auto" else "en",
+            target_lang=tgt_base,
+        )
+        if isinstance(translated, list) and len(translated) == len(texts):
+            return [str(t or "").strip() or orig for t, orig in zip(translated, texts)]
+    except Exception as exc:
+        logger.debug("구조화 폴백 요약 번역 생략: %s", exc)
+    return texts
+
+
 def _build_extractive_summary(
     segments: Sequence[SubtitleSegment],
     *,
@@ -330,18 +471,20 @@ def _build_extractive_summary(
     chapters: Sequence[dict[str, Any]] = (),
     summary_source: str = "translated_subtitles",
     summary_source_label: str = "",
+    translator: Optional[TranslatorInterface] = None,
 ) -> VideoSummaryResult:
-    """LLM 미사용(passthrough) 또는 추론 불가 환경에서 구간 기반 구조화 요약을 생성합니다."""
+    """LLM 추론 불가 또는 폴백 시에도 목표 언어(target_lang)로 번역된 구간 요약을 생성합니다."""
+    tpl = _localize_extractive_templates(target_lang)
     valid_segs = [s for s in segments if _pick_segment_display_text(s)]
     eff_dur = max(duration_sec, valid_segs[-1].end_sec if valid_segs else 0.0)
-    clean_title = (media_title or "").strip() or "영상 요약 타임라인"
+    clean_title = (media_title or "").strip() or tpl["default_title"]
 
     if not valid_segs:
         return VideoSummaryResult(
             summary_key=summary_key,
             title=clean_title,
-            category="구간 요약",
-            overview="요약할 자막 세그먼트가 없습니다.",
+            category=tpl["category"],
+            overview=tpl["empty"],
             timeline=[],
             takeaways=[],
             keywords=[],
@@ -350,6 +493,8 @@ def _build_extractive_summary(
             model_name="structural-fallback",
             segment_count=0,
             duration_sec=eff_dur,
+            summary_source=summary_source,
+            summary_source_label=summary_source_label,
         )
 
     buckets: list[tuple[float, float, str, list[SubtitleSegment]]] = []
@@ -390,10 +535,10 @@ def _build_extractive_summary(
     for idx, (b_start, b_end, preset_title, grp) in enumerate(buckets, start=1):
         grp_texts = [_pick_segment_display_text(s) for s in grp]
         lead = grp_texts[0]
-        sec_title = preset_title or (lead[:34] + ("..." if len(lead) > 34 else ""))
+        sec_title = preset_title or (lead[:42] + ("..." if len(lead) > 42 else ""))
         summary_body = " ".join(grp_texts[:2])
-        if len(summary_body) > 150:
-            summary_body = summary_body[:147].rstrip() + "..."
+        if len(summary_body) > 160:
+            summary_body = summary_body[:157].rstrip() + "..."
         points: list[str] = []
         if len(grp_texts) >= 3:
             mid = grp_texts[len(grp_texts) // 2]
@@ -414,23 +559,55 @@ def _build_extractive_summary(
             )
         )
 
-    first_line = all_texts[0]
-    last_line = all_texts[-1]
-    overview = (
-        f"총 {len(valid_segs)}개 자막({format_timestamp_clock(eff_dur)})을 "
-        f"{len(timeline)}개 구간으로 정리한 타임라인 요약입니다. "
-        f"초반에는 \"{first_line[:60]}{'...' if len(first_line) > 60 else ''}\" 내용으로 시작합니다."
+    first_line = all_texts[0][:65] + ("..." if len(all_texts[0]) > 65 else "")
+    last_line = all_texts[-1][:90] + ("..." if len(all_texts[-1]) > 90 else "")
+
+    inferred_src = _infer_segments_lang_base(valid_segs)
+    tgt_base = _normalize_target_lang_base(target_lang)
+    if translator is not None and inferred_src != tgt_base:
+        batch_texts: list[str] = [first_line]
+        has_tail = bool(last_line and last_line != first_line)
+        if has_tail:
+            batch_texts.append(last_line)
+        item_slices: list[tuple[int, int, int]] = []
+        for item in timeline:
+            t_idx = len(batch_texts)
+            batch_texts.append(item.title)
+            s_idx = len(batch_texts)
+            batch_texts.append(item.summary)
+            p_start = len(batch_texts)
+            batch_texts.extend(item.key_points)
+            item_slices.append((t_idx, s_idx, p_start))
+
+        translated = _translate_strings_for_summary(
+            translator,
+            batch_texts,
+            source_lang=inferred_src,
+            target_lang=tgt_base,
+        )
+        first_line = translated[0]
+        if has_tail:
+            last_line = translated[1]
+        for item, (t_idx, s_idx, p_start) in zip(timeline, item_slices):
+            item.title = translated[t_idx]
+            item.summary = translated[s_idx]
+            for p_offset in range(len(item.key_points)):
+                item.key_points[p_offset] = translated[p_start + p_offset]
+
+    overview = tpl["overview"].format(
+        count=len(valid_segs),
+        duration=format_timestamp_clock(eff_dur),
+        sections=len(timeline),
+        first=first_line,
     )
-    takeaways = [
-        f"총 {len(timeline)}개 타임라인 구간 클릭으로 해당 장면으로 즉시 이동할 수 있습니다.",
-    ]
+    takeaways = [tpl["takeaway_jump"].format(sections=len(timeline))]
     if last_line and last_line != first_line:
-        takeaways.append(f"후반 마무리: {last_line[:90]}{'...' if len(last_line) > 90 else ''}")
+        takeaways.append(tpl["takeaway_tail"].format(last=last_line))
 
     return VideoSummaryResult(
         summary_key=summary_key,
         title=clean_title,
-        category="구간 구조 요약",
+        category=tpl["category"],
         overview=overview,
         timeline=timeline,
         takeaways=takeaways,
@@ -480,7 +657,7 @@ class VideoSummaryService:
         llm_api_key: Optional[str],
         source_lang: str,
         target_lang: str,
-    ) -> tuple[Optional[TranslatorInterface], str]:
+    ) -> tuple[Optional[TranslatorInterface], str, Optional[TranslatorInterface]]:
         backend = (translator_backend or "llm_local").strip().lower()
         effective_model = translator_model
 
@@ -493,29 +670,54 @@ class VideoSummaryService:
             elif (llm_base_url or "").strip():
                 backend = "openai_compat"
             else:
+                return None, "", None
+
+        def _make_translator(be: str, mdl: Optional[str]) -> tuple[Optional[TranslatorInterface], str]:
+            options = PipelineOptions(
+                video_path=Path("summary_context.mp4"),
+                source_lang=source_lang or "auto",
+                target_lang=target_lang or "ko",
+                translator_backend=be,
+                translator_model=mdl or None,
+                llm_base_url=llm_base_url or None,
+                llm_api_key=llm_api_key or None,
+            )
+            try:
+                inst = self._translator_registry.get_translator(options)
+            except Exception as exc:
+                logger.warning("요약용 번역/LLM 어댑터 로드 생략: %s", exc)
                 return None, ""
+            lbl = mdl or (
+                self._settings.llm_model
+                if be == "openai_compat"
+                else self._settings.default_local_llm_model
+            )
+            return inst, str(lbl or be)
 
-        options = PipelineOptions(
-            video_path=Path("summary_context.mp4"),
-            source_lang=source_lang or "auto",
-            target_lang=target_lang or "ko",
-            translator_backend=backend,
-            translator_model=effective_model or None,
-            llm_base_url=llm_base_url or None,
-            llm_api_key=llm_api_key or None,
-        )
-        try:
-            translator = self._translator_registry.get_translator(options)
-        except Exception as exc:
-            logger.warning("요약용 번역/LLM 어댑터 로드 생략: %s", exc)
-            return None, ""
+        active_translator, active_label = _make_translator(backend, effective_model)
+        if active_translator is None:
+            return None, "", None
 
-        model_label = effective_model or (
-            self._settings.llm_model
-            if backend == "openai_compat"
-            else self._settings.default_local_llm_model
-        )
-        return translator, str(model_label or backend)
+        # TranslateGemma / 초경량 번역 특화 모델은 자유 JSON 요약 지시 추종이 약하므로
+        # 일반 Instruct 모델(Gemma-3 12B 등)이 로컬에 설치되어 있으면 요약 생성용으로 우선 활용
+        if (
+            backend == "llm_local"
+            and (is_translategemma_model(active_label) or is_lightweight_translation_model(active_label))
+            and self._has_local_model_fn is not None
+        ):
+            instruct_default = self._settings.default_local_llm_model
+            if (
+                instruct_default
+                and instruct_default.strip().lower() != active_label.strip().lower()
+                and not is_translategemma_model(instruct_default)
+                and not is_lightweight_translation_model(instruct_default)
+                and self._has_local_model_fn(instruct_default)
+            ):
+                instruct_tr, instruct_lbl = _make_translator("llm_local", instruct_default)
+                if instruct_tr is not None:
+                    return instruct_tr, instruct_lbl, active_translator
+
+        return active_translator, active_label, active_translator
 
     @staticmethod
     def _build_timestamped_lines(segments: Sequence[SubtitleSegment]) -> list[tuple[float, str]]:
@@ -550,45 +752,44 @@ class VideoSummaryService:
     def _split_lines_into_chunks(
         lines: list[tuple[float, str]],
         *,
-        max_chars: int = _MAP_CHUNK_CHAR_LIMIT,
+        max_tokens: int = _MAP_CHUNK_TOKEN_BUDGET,
         max_chunks: int = _MAX_MAP_CHUNKS,
     ) -> list[list[tuple[float, str]]]:
         if not lines:
             return []
         chunks: list[list[tuple[float, str]]] = []
         current: list[tuple[float, str]] = []
-        cur_chars = 0
+        cur_tokens = 0
         for item in lines:
-            line_len = len(item[1]) + 1
-            if current and cur_chars + line_len > max_chars:
+            line_tok = _estimate_tokens(item[1])
+            if current and cur_tokens + line_tok > max_tokens:
                 chunks.append(current)
                 current = [item]
-                cur_chars = line_len
+                cur_tokens = line_tok
             else:
                 current.append(item)
-                cur_chars += line_len
+                cur_tokens += line_tok
         if current:
             chunks.append(current)
 
         if len(chunks) <= max_chunks:
             return chunks
 
-        # 장편 영상(수 시간)은 균등 병합 후 각 청크 내부를 균일 샘플링해 전체 타임라인 커버리지 유지
+        # 장편 영상은 균등 병합 후 각 청크 내부를 토큰 예산 내에서 균등 샘플링해 전체 구간 커버리지 유지
         merged: list[list[tuple[float, str]]] = []
         group_size = (len(chunks) + max_chunks - 1) // max_chunks
         for i in range(0, len(chunks), group_size):
             combined = [line for sub in chunks[i : i + group_size] for line in sub]
-            # 청크당 예산을 넘지 않도록 균등 간격 샘플링
-            budget = max_chars
             sampled: list[tuple[float, str]] = []
-            step = max(1, len(combined) // 18)
+            step = max(1, len(combined) // 14)
             acc = 0
             for j in range(0, len(combined), step):
                 cand = combined[j]
-                if acc + len(cand[1]) + 1 > budget:
+                tok = _estimate_tokens(cand[1])
+                if sampled and acc + tok > max_tokens:
                     break
                 sampled.append(cand)
-                acc += len(cand[1]) + 1
+                acc += tok
             if sampled:
                 merged.append(sampled)
         return merged
@@ -601,10 +802,12 @@ class VideoSummaryService:
         *,
         max_tokens: int,
     ) -> str:
-        """컨텍스트 예산 초과 에러 시 입력을 안전하게 줄여 재시도합니다."""
+        """컨텍스트 예산 초과 에러 시 입력을 토큰 예산에 맞춰 단계적으로 축약 재시도합니다."""
+        prompt_lines = user_prompt.splitlines()
         attempts = [
             (user_prompt, max_tokens),
-            (user_prompt[: max(800, int(len(user_prompt) * 0.72))], min(max_tokens, 560)),
+            (_fit_lines_to_token_budget(prompt_lines, 340), min(max_tokens, 560)),
+            (_fit_lines_to_token_budget(prompt_lines, 240), min(max_tokens, 460)),
         ]
         last_exc: Optional[Exception] = None
         for idx, (prompt_body, tok_budget) in enumerate(attempts):
@@ -613,8 +816,8 @@ class VideoSummaryService:
             except Exception as exc:
                 last_exc = exc
                 msg = str(exc).lower()
-                if idx == 0 and any(tok in msg for tok in ("분할", "context", "token", "length", "exceed")):
-                    logger.info("요약 입력 예산 초과 감지로 축약 재시도합니다: %s", exc)
+                if idx + 1 < len(attempts) and any(tok in msg for tok in ("분할", "context", "token", "length", "exceed")):
+                    logger.info("요약 입력 예산 초과 감지로 축약 재시도(%d/%d): %s", idx + 1, len(attempts) - 1, exc)
                     continue
                 raise
         if last_exc is not None:
@@ -641,67 +844,65 @@ class VideoSummaryService:
         chap_hint = self._format_chapters_hint(chapters)
         joined = "\n".join(text for _, text in lines)
 
-        if len(joined) <= _SINGLE_PASS_CHAR_LIMIT:
+        if _estimate_tokens(joined) <= _SINGLE_PASS_TOKEN_BUDGET:
             context_block = joined
         else:
             chunks = self._split_lines_into_chunks(lines)
             map_notes: list[str] = []
             map_sys = (
-                f"You directly read a video transcript segment (which may be in any original source language such as English, Japanese, Chinese, or already translated) "
-                f"and extract 1 to 3 key topic milestones directly in natural {tgt_lang_name} without needing line-by-line translation. "
-                "For each milestone, output strictly one concise line in the format:\n"
-                "[MM:SS] Topic Title | 1-sentence summary with **key terms** bolded | bullet detail\n"
-                "Do not invent timestamps outside the provided lines. No markdown fences or extra commentary."
+                f"Summarize this transcript chunk in natural {tgt_lang_name} as 1-2 subtopic milestones "
+                "(read the source text directly without line-by-line translation). "
+                "Output strictly one line per subtopic:\n"
+                "[MM:SS] Subtopic Title: concise 1-sentence summary\n"
+                "Use ONLY timestamps from the input. No markdown fences."
             )
             for idx, chunk in enumerate(chunks, start=1):
                 chunk_text = "\n".join(text for _, text in chunk)
-                chunk_user = (
-                    f"Video title: {media_title or 'Untitled'}\n"
-                    f"Chunk {idx}/{len(chunks)}:\n{chunk_text}"
-                )
-                raw_map = self._call_chat_safe(translator, map_sys, chunk_user, max_tokens=340)
+                chunk_user = f"Title: {(media_title or 'Video')[:60]}\nPart {idx}/{len(chunks)}:\n{chunk_text}"
+                raw_map = self._call_chat_safe(translator, map_sys, chunk_user, max_tokens=220)
                 cleaned_lines = [ln.strip() for ln in raw_map.splitlines() if ln.strip()]
                 if cleaned_lines:
-                    map_notes.extend(cleaned_lines[:3])
+                    map_notes.extend(cleaned_lines[:2])
                 elif chunk:
                     map_notes.append(chunk[0][1])
-            context_block = "\n".join(map_notes)[:_SINGLE_PASS_CHAR_LIMIT]
+            context_block = _fit_lines_to_token_budget(map_notes, _REDUCE_NOTES_TOKEN_BUDGET)
 
+        cat_examples = (
+            "튜토리얼|강의|리뷰|인터뷰|정보|대화"
+            if _normalize_target_lang_base(target_lang) == "ko"
+            else f"short category label in {tgt_lang_name} (e.g. Tutorial, Lecture, Review, Interview)"
+        )
         reduce_sys = (
-            f"You are an expert video content analyst writing in natural {tgt_lang_name}. "
-            "The provided transcript may be in its original source language (e.g., English, Japanese, Chinese) or already translated. "
-            f"Directly understand the source transcript and synthesize it into a systematic, structured timeline summary in {tgt_lang_name} "
-            "(no intermediate line-by-line translation needed), clearer and better organized than YouTube's AI summary.\n"
-            "Output ONLY a valid JSON object with this exact schema:\n"
+            f"Write a systematic timeline summary in natural {tgt_lang_name} from the timestamped transcript/notes "
+            "(if the source is in another language, understand it directly and output strictly in "
+            f"{tgt_lang_name}). Output ONLY valid JSON:\n"
             "{\n"
-            '  "title": "concise main video topic title",\n'
-            '  "category": "one short label such as 튜토리얼, 강의, 리뷰, 인터뷰, 다큐/정보, 뉴스, 대화",\n'
-            '  "overview": "2-3 sentence executive summary introducing the core theme and purpose (use **bold** for key concepts)",\n'
-            '  "keywords": ["3 to 6 short topic tags without #"],\n'
+            '  "title": "concise main topic",\n'
+            f'  "category": "{cat_examples}",\n'
+            '  "overview": "2-sentence overview (**bold** key concepts)",\n'
+            '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
             '  "timeline": [\n'
-            "    {\n"
-            '      "start_time": "M:SS or H:MM:SS from the transcript",\n'
-            '      "title": "short section title",\n'
-            '      "summary": "1-2 clear sentences explaining this section (use **bold** for important terms)",\n'
-            '      "key_points": ["optional 1-2 crisp actionable bullets"]\n'
-            "    }\n"
+            '    {"start_time": "M:SS", "title": "subtopic title", "summary": "1-2 clear sentences (**bold** key terms)", "key_points": ["detail"]}\n'
             "  ],\n"
-            '  "takeaways": ["2-3 concluding insights or practical tips"]\n'
+            '  "takeaways": ["key insight 1", "key insight 2"]\n'
             "}\n"
-            "Rules:\n"
-            "- Create 3 to 9 chronological timeline items covering the whole video evenly.\n"
-            "- Every start_time MUST come from the provided timestamps.\n"
-            f"- Write all text values in natural {tgt_lang_name}, never fabricate facts.\n"
-            "- Return ONLY valid JSON (no markdown fences)."
+            "Create 4-8 chronological subtopics covering the whole video evenly using ONLY provided timestamps. Output JSON only."
         )
 
-        user_parts = [f"Video title: {media_title or 'Untitled'}", f"Duration: {format_timestamp_clock(eff_dur)}"]
-        if chap_hint:
-            user_parts.append(f"[Video Chapters Reference]\n{chap_hint}")
-        user_parts.append(f"[Timestamped Content]\n{context_block}")
+        chap_trimmed = _fit_lines_to_token_budget(chap_hint.splitlines(), 90) if chap_hint else ""
+        header_tokens = 35 + (_estimate_tokens(chap_trimmed) if chap_trimmed else 0)
+        content_budget = max(240, 510 - header_tokens)
+        fitted_context = _fit_lines_to_token_budget(context_block.splitlines(), content_budget)
+
+        user_parts = [
+            f"Title: {(media_title or 'Video')[:80]} | Duration: {format_timestamp_clock(eff_dur)}",
+        ]
+        if chap_trimmed:
+            user_parts.append(f"[Chapters]\n{chap_trimmed}")
+        user_parts.append(f"[Transcript]\n{fitted_context}")
         user_prompt = "\n\n".join(user_parts)
 
-        raw_out = self._call_chat_safe(translator, reduce_sys, user_prompt, max_tokens=720)
+        raw_out = self._call_chat_safe(translator, reduce_sys, user_prompt, max_tokens=660)
         parsed = _parse_json_object(raw_out)
         if parsed is None:
             parsed = _parse_markdown_timeline_fallback(
@@ -713,8 +914,15 @@ class VideoSummaryService:
         if parsed is None:
             raise ValueError("LLM 응답에서 요약 타임라인 JSON을 파싱하지 못했습니다.")
 
+        raw_timeline = (
+            parsed.get("timeline")
+            or parsed.get("sections")
+            or parsed.get("chapters")
+            or parsed.get("items")
+            or []
+        )
         timeline_items = _normalize_timeline_items(
-            parsed.get("timeline") or [],
+            raw_timeline,
             segments=segments,
             duration_sec=eff_dur,
         )
@@ -825,7 +1033,7 @@ class VideoSummaryService:
                         "summary": cached.to_dict(),
                     }
 
-            translator, model_label = self._resolve_summary_translator(
+            translator, model_label, fallback_translator = self._resolve_summary_translator(
                 translator_backend=translator_backend,
                 translator_model=translator_model,
                 llm_base_url=llm_base_url,
@@ -864,6 +1072,7 @@ class VideoSummaryService:
                     chapters=chapters,
                     summary_source=summary_source,
                     summary_source_label=summary_source_label,
+                    translator=fallback_translator,
                 )
 
             if self._summary_repo is not None:
