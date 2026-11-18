@@ -593,6 +593,12 @@ def translate_chunk_with_cache(
                 unresolved_indices.add(idx)
                 value = fallback_val
             recovered.append(value)
+        if allow_unresolved_fallback and missing_indices and len(unresolved_indices) >= len(missing_indices):
+            first_failed_idx = missing_indices[0]
+            raise TranslationResponseError(
+                f"{asr_chunk[first_failed_idx].index}번 대사를 포함한 배치 전체의 번역 응답을 재시도 후에도 받지 못했습니다. "
+                "번역 모델 상태를 확인한 뒤 다시 시작해 주세요."
+            )
         translated_list = recovered
         if reflection_pass and callable(getattr(translator, "refine_batch", None)):
             drafts = list(translated_list)

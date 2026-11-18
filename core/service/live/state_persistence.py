@@ -1,0 +1,383 @@
+"""실시간 세션 작업 상태 DB 영속화, `.substream.json` 포터블 백업 및 사이드카 자막 동기화 모듈."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Optional
+
+from core.domain.models import LiveSessionStatus, SavedSessionState, SubtitleSegment
+from core.infra.media.youtube_resolver import sanitize_media_title
+from core.infra.subtitle.extractor import extract_sidecar_subtitle_segments
+from core.infra.subtitle.portable_backup import (
+    build_portable_quality_signature,
+    find_backup_json_path,
+    load_substream_backup,
+    save_substream_backup,
+    target_backup_json_path,
+)
+from core.infra.subtitle.source_profile import build_subtitle_input_profile
+from core.infra.subtitle.writers import get_subtitle_writer
+from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
+from core.infra.translation.register_consistency import format_bilingual_context_entry
+from core.logger import get_logger
+from core.service.live.overlap_merger import _has_corrupted_spaceless_korean
+
+
+if TYPE_CHECKING:
+    from core.service.live_player_service import LivePlayerSession
+
+
+logger = get_logger("substream.service.live_player")
+
+
+class LiveStatePersistence:
+    """실시간 세션의 SQLite 스냅샷 복원/저장 및 포터블 백업·사이드카 동기화를 담당합니다."""
+
+    def __init__(self, session: "LivePlayerSession") -> None:
+        self._s = session
+
+    def restore_saved_state(self) -> None:
+        """저장된 DB 작업 상태 또는 영상 폴더의 `.substream.json` 백업을 자동 복원합니다."""
+        s = self._s
+        rerun_mode = str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
+        if s.options.ignore_saved_state or rerun_mode in ("retranslate_only", "full_asr"):
+            if s.options.ignore_saved_state and s._state_repo is not None and s._state_key:
+                try:
+                    s._state_repo.delete(s._state_key)
+                except Exception as exc:
+                    logger.warning("저장 상태 초기화 실패 (%s): %s", s.session_id, exc)
+            return
+        if not s.options.use_saved_state:
+            return
+
+        saved: Optional[SavedSessionState] = None
+        if s._state_repo is not None and s._state_key:
+            try:
+                saved = s._state_repo.load(s._state_key)
+            except Exception as exc:
+                logger.warning("저장 상태 로드 실패 (%s): %s", s.session_id, exc)
+
+        backup_state: Optional[SavedSessionState] = None
+        backup_edited_indices: set[int] = set()
+        can_use_local_backup = (
+            not s.options.source_url
+            and s.options.subtitle_extractor is None
+            and s.options.video_path.is_file()
+        )
+        if can_use_local_backup:
+            q_sig = build_portable_quality_signature(s.options, s._settings)
+            loaded_backup = load_substream_backup(
+                s.options.video_path,
+                media_title=s.options.media_title,
+                state_key=s._state_key or "",
+                expected_quality_signature=q_sig,
+                expected_input_profile=build_subtitle_input_profile(s.options),
+            )
+            if loaded_backup is not None:
+                backup_state, backup_edited_indices = loaded_backup
+
+        # 사용자가 교정한 이력이나 포터블 백업(.substream.json)이 있으면 외부 .smi/.srt보다 우선 복원
+        if backup_state is None and (saved is None or not saved.has_user_edits):
+            try:
+                if s.options.subtitle_extractor is None and s.options.video_path.is_file():
+                    sidecar_check = extract_sidecar_subtitle_segments(
+                        s.options.video_path,
+                        source_lang=s.options.source_lang,
+                        target_lang=s._effective_target_lang(s.detected_language),
+                    )
+                    if sidecar_check is not None and sidecar_check.already_translated:
+                        return
+            except Exception:
+                pass
+
+        restored_from_portable = False
+        effective_saved: Optional[SavedSessionState] = saved
+        if saved is None and backup_state is not None:
+            effective_saved = backup_state
+            restored_from_portable = True
+        elif saved is not None and backup_state is not None:
+            if (backup_state.has_user_edits and not saved.has_user_edits) or (
+                backup_state.is_completed and not saved.is_completed
+            ):
+                effective_saved = backup_state
+                restored_from_portable = True
+
+        if effective_saved is None:
+            return
+
+        if (
+            not getattr(effective_saved, "has_user_edits", False)
+            and _has_corrupted_spaceless_korean(
+                effective_saved.segments,
+                effective_saved.detected_language,
+            )
+        ):
+            logger.info(
+                "띄어쓰기 누락 구버전 한국어 저장 상태를 감지해 폐기하고 새로 인식합니다 (%s)",
+                s.session_id,
+            )
+            if saved is not None and s._state_repo is not None and s._state_key:
+                try:
+                    s._state_repo.delete(s._state_key)
+                except Exception:
+                    pass
+            return
+
+        s.duration_sec = max(0.0, float(effective_saved.duration_sec))
+        saved_pb = max(0.0, float(getattr(effective_saved, "playback_sec", 0.0) or 0.0))
+        if float(s.options.start_sec or 0.0) <= 0.0 and saved_pb > 0.0:
+            if s.duration_sec > 0.0 and saved_pb >= max(0.0, s.duration_sec - 2.0) and s.duration_sec >= 15.0:
+                s.playback_sec = 0.0
+            else:
+                s.playback_sec = min(saved_pb, max(0.0, s.duration_sec - 0.5)) if s.duration_sec > 0.0 else saved_pb
+        if effective_saved.detected_language:
+            s.detected_language = effective_saved.detected_language
+            if s._locked_source_lang is None and effective_saved.detected_language not in ("", "auto"):
+                s._locked_source_lang = effective_saved.detected_language
+        for iv_s, iv_e in effective_saved.intervals:
+            s._intervals.add(iv_s, iv_e)
+        s._segments = []
+        s._next_seg_id = 1
+        s._merge_and_collect_new_locked(list(effective_saved.segments))
+        sanitized_restored = False
+        if s._segments:
+            kept_segs: list[SubtitleSegment] = []
+            for seg in s._segments:
+                clean_src = sanitize_translated_subtitle_text(seg.source_text)
+                clean_trn_lines = [
+                    sanitize_translated_subtitle_text(line)
+                    for line in str(seg.translated_text or "").splitlines()
+                ]
+                clean_trn = "\n".join(line for line in clean_trn_lines if line)
+                if clean_src != seg.source_text or clean_trn != seg.translated_text:
+                    sanitized_restored = True
+                if not clean_src and not clean_trn:
+                    sanitized_restored = True
+                    continue
+                kept_segs.append(
+                    replace(
+                        seg,
+                        index=len(kept_segs) + 1,
+                        source_text=clean_src or seg.source_text,
+                        translated_text=clean_trn,
+                    )
+                    if (clean_src != seg.source_text or clean_trn != seg.translated_text or len(kept_segs) + 1 != seg.index)
+                    else seg
+                )
+            s._segments = kept_segs
+        if restored_from_portable:
+            s._user_edited_indices.update(backup_edited_indices)
+            logger.info(
+                "포터블 백업(.substream.json)에서 자막·화자 상태 즉시 복원 (%s · %d문장)",
+                s.session_id,
+                len(s._segments),
+            )
+        elif backup_state is not None and backup_edited_indices:
+            s._user_edited_indices.update(backup_edited_indices)
+
+        donor_enriched = 0
+        if s._segments:
+            donor_enriched = s._enrich_segments_with_speaker_donor(
+                s._segments,
+                extra_donor=backup_state,
+            )
+            if donor_enriched > 0:
+                logger.info(
+                    "기존 저장 상태에서 누락된 화자 정보 자동 복구 (%s · %d문장)",
+                    s.session_id,
+                    sum(1 for seg in s._segments if getattr(seg, "speaker", "")),
+                )
+        if s._segments:
+            s._next_seg_id = max(int(seg.index) for seg in s._segments) + 1
+            s._register_tracker.resolve_batch_targets(
+                [getattr(seg, "speaker", "") for seg in s._segments],
+                [seg.source_text for seg in s._segments],
+                [seg.translated_text for seg in s._segments],
+                source_lang=s.detected_language,
+                target_lang=s._effective_target_lang(s.detected_language),
+            )
+            s._context_history = [
+                c
+                for c in (
+                    format_bilingual_context_entry(
+                        seg.source_text, seg.translated_text, getattr(seg, "speaker", "")
+                    )
+                    for seg in s._segments[-6:]
+                )
+                if c
+            ]
+        s.restored_from_save = True
+        s._has_user_edits = bool(
+            getattr(effective_saved, "has_user_edits", False) or s._user_edited_indices
+        )
+        s.saved_compressed_bytes = int(getattr(effective_saved, "compressed_bytes", 0) or 0)
+
+        fully_covered = bool(effective_saved.is_completed) or (
+            s.duration_sec > 0
+            and s._intervals.covered_span_in_range(0.0, s.duration_sec)
+            >= s.duration_sec - 0.5
+        )
+        if donor_enriched > 0 or restored_from_portable or sanitized_restored:
+            self.persist_state(is_completed=fully_covered)
+        elif (
+            can_use_local_backup
+            and (fully_covered or s._has_user_edits)
+            and find_backup_json_path(s.options.video_path, media_title=s.options.media_title) is None
+        ):
+            self.export_portable_backup(force=True)
+
+        if fully_covered:
+            s.status = LiveSessionStatus.COMPLETED
+            s._preloaded_completed = True
+
+    def build_saved_state_locked(self, *, is_completed: Optional[bool] = None) -> SavedSessionState:
+        s = self._s
+        dur = float(s.duration_sec)
+        intervals = s._intervals.as_tuples()
+        segments = list(s._segments)
+        comp_flag = (
+            bool(is_completed)
+            if is_completed is not None
+            else (
+                s.status == LiveSessionStatus.COMPLETED
+                or (dur > 0 and s._intervals.covered_span_in_range(0.0, dur) >= dur - 0.5)
+            )
+        )
+        return SavedSessionState(
+            state_key=s._state_key,
+            video_path=s.options.source_url or str(s.options.video_path.resolve()),
+            duration_sec=dur,
+            playback_sec=float(s.playback_sec),
+            detected_language=s.detected_language,
+            source_lang=s.options.source_lang,
+            target_lang=s._effective_target_lang(s.detected_language),
+            intervals=intervals,
+            segments=segments,
+            is_completed=comp_flag,
+            media_title=s.options.media_title,
+            has_user_edits=bool(s._has_user_edits),
+        )
+
+    def export_portable_backup(
+        self,
+        *,
+        snapshot: Optional[SavedSessionState] = None,
+        force: bool = False,
+        target_path: Optional[Path] = None,
+    ) -> Optional[Path]:
+        """로컬 영상 폴더에 `.substream.json` 포터블 백업 파일을 자동 동기화합니다."""
+        s = self._s
+        if not s._persistence_enabled:
+            return None
+        if target_path is None:
+            if s.options.source_url:
+                return None
+            try:
+                if not s.options.video_path.is_file():
+                    return None
+            except OSError:
+                return None
+
+        with s._cond:
+            snap = snapshot or self.build_saved_state_locked()
+            if not snap.segments:
+                return None
+            edited_copy = set(s._user_edited_indices)
+            rev = int(s._backup_revision)
+            spk_count = sum(1 for seg in snap.segments if getattr(seg, "speaker", ""))
+            sig = (len(snap.segments), bool(snap.is_completed), len(edited_copy), rev, spk_count)
+
+        out_path = target_path
+        if out_path is None:
+            existing = find_backup_json_path(s.options.video_path, media_title=s.options.media_title)
+            if not force and not snap.is_completed and not snap.has_user_edits and existing is None:
+                return None
+            out_path = existing or target_backup_json_path(s.options.video_path)
+
+        if not force and s._last_saved_backup_sig == sig and out_path.is_file():
+            return out_path
+
+        try:
+            q_sig = build_portable_quality_signature(s.options, s._settings)
+            saved_path = save_substream_backup(
+                out_path,
+                snap,
+                glossary=getattr(s.options, "glossary", ""),
+                speaker_diarization_mode=getattr(s.options, "speaker_diarization_mode", "gender_fixed"),
+                quality_signature=q_sig,
+                subtitle_input_profile=build_subtitle_input_profile(s.options),
+                user_edited_indices=edited_copy,
+                video_filename=s.options.video_path.name if not s.options.source_url else None,
+            )
+            s._last_saved_backup_sig = sig
+            s.backup_file_path = saved_path
+            return saved_path
+        except Exception as exc:
+            logger.warning("포터블 백업(.substream.json) 저장 실패 (%s): %s", s.session_id, exc)
+            return None
+
+    def persist_state(self, *, is_completed: Optional[bool] = None) -> None:
+        """현재까지 확보된 구간·자막을 압축 저장소에 영구 저장하고 포터블 백업을 동기화합니다."""
+        s = self._s
+        if not s._persistence_enabled:
+            return
+        with s._cond:
+            snapshot = self.build_saved_state_locked(is_completed=is_completed)
+            if snapshot.duration_sec <= 0 or (not snapshot.intervals and not snapshot.segments):
+                return
+        if s._state_repo is not None and s._state_key:
+            try:
+                comp_bytes = s._state_repo.save(snapshot)
+                s._last_persist_monotonic = time.monotonic()
+                with s._cond:
+                    s.saved_compressed_bytes = int(comp_bytes)
+            except Exception as exc:
+                logger.warning("작업 상태 자동 저장 실패 (%s): %s", s.session_id, exc)
+        self.export_portable_backup(snapshot=snapshot)
+
+    def maybe_persist_incremental(self, *, min_interval_sec: float = 4.0) -> None:
+        """장편 청크/기존자막 처리 중 중간 진행률(구간·세그먼트)을 주기적으로 체크포인트 저장합니다."""
+        s = self._s
+        if not s._persistence_enabled or s.stop_flag:
+            return
+        if (time.monotonic() - float(s._last_persist_monotonic or 0.0)) < float(min_interval_sec):
+            return
+        self.persist_state(is_completed=False)
+
+    def sync_existing_video_sidecars(self, segments: list[SubtitleSegment]) -> list[str]:
+        s = self._s
+        if not segments or s.options.source_url:
+            return []
+        video_path = s.options.video_path
+        try:
+            if not video_path.is_file():
+                return []
+            resolved_video = video_path.resolve()
+        except Exception:
+            return []
+
+        stem = (
+            sanitize_media_title(s.options.media_title, fallback=resolved_video.stem)
+            if s.options.media_title
+            else resolved_video.stem
+        )
+        parent = resolved_video.parent
+        candidates = [
+            (parent / f"{stem}.smi", "smi", True),
+            (parent / f"{stem}.ko.smi", "smi", False),
+            (parent / f"{stem}.srt", "srt", False),
+            (parent / f"{stem}.ko.srt", "srt", False),
+        ]
+        synced: list[str] = []
+        for target_path, fmt, bilingual in candidates:
+            if not target_path.is_file():
+                continue
+            try:
+                writer = get_subtitle_writer(fmt)
+                writer.write(segments, target_path, bilingual=bilingual, title=stem)
+                synced.append(str(target_path))
+            except Exception as exc:
+                logger.warning("기존 사이드카 자막 갱신 실패 (%s): %s", target_path, exc)
+        return synced
