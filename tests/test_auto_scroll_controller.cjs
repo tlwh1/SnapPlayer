@@ -133,3 +133,39 @@ test('disabling checkbox cancels pending auto-resume and immediate resume works'
   assert.equal(ctrl.notifyManualScroll(), false);
   assert.equal(resumeCount, 1);
 });
+
+test('resumeNow protects long smooth-scroll tail frames and wheel cancels guard immediately', () => {
+  const clock = makeFakeClock();
+  const ctrl = createAutoScrollController({
+    resumeDelayMs: 5000,
+    programmaticGuardMs: 650,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+  });
+
+  ctrl.notifyManualScroll();
+  assert.equal(ctrl.getSnapshot().paused, true);
+
+  // resumeNow 직후 장거리 smooth scroll 중 900ms 시점까지 발생하는 scroll 이벤트는 수동 스크롤로 오인하지 않아야 함
+  ctrl.resumeNow({ showNotice: true, triggerScroll: true });
+  clock.advance(900);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.canAutoScroll(), true);
+
+  // 반면 사용자가 직접 wheel 조작으로 notifyManualScroll을 호출하면 보호 중이라도 즉시 일시 수동 모드로 전환됨
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.canAutoScroll(), false);
+
+  // scrollend 후 짧은 tail 보호 동작 검증
+  ctrl.resumeNow({ showNotice: true, triggerScroll: true });
+  ctrl.clearProgrammaticScroll(120);
+  clock.advance(80);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  clock.advance(100);
+  assert.equal(ctrl.handleScrollEvent(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+});

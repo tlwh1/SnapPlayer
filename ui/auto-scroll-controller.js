@@ -62,8 +62,19 @@
       return enabled && !paused;
     }
 
-    function markProgrammaticScroll() {
-      programmaticUntilMs = nowFn() + programmaticGuardMs;
+    function markProgrammaticScroll(customDurationMs) {
+      const dur = Number.isFinite(Number(customDurationMs)) && Number(customDurationMs) > 0
+        ? Number(customDurationMs)
+        : programmaticGuardMs;
+      const candidateUntil = nowFn() + dur;
+      if (candidateUntil > programmaticUntilMs) {
+        programmaticUntilMs = candidateUntil;
+      }
+    }
+
+    function clearProgrammaticScroll(tailGuardMs = 0) {
+      const tail = Math.max(0, Number(tailGuardMs || 0));
+      programmaticUntilMs = tail > 0 ? nowFn() + tail : 0;
     }
 
     function isWithinProgrammaticGuard() {
@@ -75,6 +86,7 @@
       _clearTimers();
       paused = false;
       resumeAtMs = 0;
+      markProgrammaticScroll(Math.max(programmaticGuardMs, 1500));
       if (wasPaused && showNotice && enabled) {
         resumeNoticeVisible = true;
         _clearFlashTimer();
@@ -146,6 +158,7 @@
       canAutoScroll,
       getSnapshot,
       markProgrammaticScroll,
+      clearProgrammaticScroll,
       isWithinProgrammaticGuard,
       notifyManualScroll,
       handleScrollEvent,

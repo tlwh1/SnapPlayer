@@ -3538,7 +3538,7 @@ function scrollToCurrentLiveCue() {
 
 const liveAutoScrollCtrl = window.SubstreamAutoScroll.createAutoScrollController({
   resumeDelayMs: 5000,
-  programmaticGuardMs: 650,
+  programmaticGuardMs: 1400,
   initialEnabled: Boolean(el("liveAutoScroll")?.checked ?? true),
   onStateChange: syncAutoScrollStatusUi,
   onResume: () => {
@@ -3546,6 +3546,12 @@ const liveAutoScrollCtrl = window.SubstreamAutoScroll.createAutoScrollController
     scrollToCurrentLiveCue();
   },
 });
+
+let _programmaticScrollState = {
+  active: false,
+  targetTop: 0,
+  expiresAt: 0,
+};
 
 function isLiveAutoScrollReady() {
   if (!el("liveAutoScroll")?.checked) return false;
@@ -3555,13 +3561,23 @@ function isLiveAutoScrollReady() {
 
 function scrollLiveCardToCenter(wrap, card) {
   if (!wrap || !card) return;
-  liveAutoScrollCtrl.markProgrammaticScroll();
   const wrapRect = wrap.getBoundingClientRect();
   const cardRect = card.getBoundingClientRect();
   const deltaToCenter =
     cardRect.top + cardRect.height / 2 - (wrapRect.top + wrapRect.height / 2);
+  const maxScrollTop = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+  const targetTop = Math.max(0, Math.min(maxScrollTop, wrap.scrollTop + deltaToCenter));
+  if (Math.abs(targetTop - wrap.scrollTop) < 2) {
+    return;
+  }
+  _programmaticScrollState = {
+    active: true,
+    targetTop,
+    expiresAt: Date.now() + 2000,
+  };
+  liveAutoScrollCtrl.markProgrammaticScroll(1800);
   wrap.scrollTo({
-    top: Math.max(0, wrap.scrollTop + deltaToCenter),
+    top: targetTop,
     behavior: "smooth",
   });
 }
@@ -8580,29 +8596,43 @@ if (el("liveSearchToggleBtn") && el("liveSearchBar") && el("liveSearchInput")) {
 el("liveAutoScroll").addEventListener("change", (e) => {
   liveAutoScrollCtrl.setEnabled(Boolean(e.target.checked));
 });
-el("liveAutoScrollResumeBtn")?.addEventListener("click", () => {
+el("liveAutoScrollResumeBtn")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
   liveAutoScrollCtrl.resumeNow({ showNotice: true, triggerScroll: true });
 });
 (() => {
   const wrap = el("liveTranscriptWrap");
   if (!wrap) return;
   const canScrollFeed = () => wrap.scrollHeight > wrap.clientHeight + 4;
-  wrap.addEventListener(
-    "wheel",
-    () => {
-      if (canScrollFeed()) liveAutoScrollCtrl.notifyManualScroll();
-    },
-    { passive: true }
-  );
-  wrap.addEventListener(
-    "touchmove",
-    () => {
-      if (canScrollFeed()) liveAutoScrollCtrl.notifyManualScroll();
-    },
-    { passive: true }
-  );
+  const triggerManualPause = () => {
+    _programmaticScrollState.active = false;
+    if (canScrollFeed()) liveAutoScrollCtrl.notifyManualScroll();
+  };
+  wrap.addEventListener("wheel", triggerManualPause, { passive: true });
+  wrap.addEventListener("touchmove", triggerManualPause, { passive: true });
+  wrap.addEventListener("scrollend", () => {
+    if (_programmaticScrollState.active) {
+      _programmaticScrollState.active = false;
+      liveAutoScrollCtrl.clearProgrammaticScroll(120);
+    }
+  });
   wrap.addEventListener("scroll", () => {
-    if (canScrollFeed()) liveAutoScrollCtrl.handleScrollEvent();
+    if (!canScrollFeed()) return;
+    if (_programmaticScrollState.active) {
+      const now = Date.now();
+      if (now < _programmaticScrollState.expiresAt) {
+        if (Math.abs(wrap.scrollTop - _programmaticScrollState.targetTop) <= 2) {
+          _programmaticScrollState.active = false;
+          liveAutoScrollCtrl.clearProgrammaticScroll(120);
+        } else {
+          liveAutoScrollCtrl.markProgrammaticScroll(600);
+        }
+        return;
+      }
+      _programmaticScrollState.active = false;
+    }
+    liveAutoScrollCtrl.handleScrollEvent();
   });
 })();
 // ============================================================================
