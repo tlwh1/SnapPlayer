@@ -210,7 +210,10 @@ def test_settings_cache_reset_ui_wiring():
     root = Path(__file__).resolve().parent.parent
     html = (root / "ui" / "index.html").read_text(encoding="utf-8")
     css = (root / "ui" / "style.css").read_text(encoding="utf-8")
-    js = (root / "ui" / "app.js").read_text(encoding="utf-8")
+    js = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in [root / "ui" / "app.js", *sorted((root / "ui" / "modules").glob("*.js"))]
+    )
 
     for elem_id in (
         "cacheStatsSummary",
@@ -441,7 +444,10 @@ def test_saved_videos_list_group_and_individual_delete_api(tmp_path: Path, monke
     # 프론트 모달 ID/핸들러 와이어링 검증
     root = Path(__file__).resolve().parent.parent
     html = (root / "ui" / "index.html").read_text(encoding="utf-8")
-    js = (root / "ui" / "app.js").read_text(encoding="utf-8")
+    js = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in [root / "ui" / "app.js", *sorted((root / "ui" / "modules").glob("*.js"))]
+    )
     for elem_id in ("savedVideosModal", "savedVideosList", "savedVideosSearchInput", "savedVideosDeleteSelectedBtn", "openSavedVideosBtn"):
         assert f'id="{elem_id}"' in html
     assert "function openSavedVideosModal()" in js

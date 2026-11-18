@@ -169,7 +169,10 @@ def test_vocabulary_api_endpoints(tmp_path: Path, monkeypatch) -> None:
 def test_fullscreen_shadowing_and_vocab_ui_wiring() -> None:
     html = (APP_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
     css = (APP_ROOT / "ui" / "style.css").read_text(encoding="utf-8")
-    js = (APP_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+    js = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in [APP_ROOT / "ui" / "app.js", *sorted((APP_ROOT / "ui" / "modules").glob("*.js"))]
+    )
 
     # 전체화면 버그 수정 및 스테이지 인라인 사운드 컨트롤 회귀 방지
     assert 'controlsList="nofullscreen"' not in html

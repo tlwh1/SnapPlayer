@@ -219,7 +219,11 @@ def test_korean_dict_wikipedia_fallback_and_tab_ui(tmp_path: Path, monkeypatch) 
         assert 'data-dict-tab="native"' in index_res.text
         assert 'id="dictPopEditKoBtn"' in index_res.text
 
-        js = (Path(__file__).resolve().parents[1] / "ui" / "app.js").read_text(encoding="utf-8")
+        ui_dir = Path(__file__).resolve().parents[1] / "ui"
+        js = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in [ui_dir / "app.js", *sorted((ui_dir / "modules").glob("*.js"))]
+        )
         assert "renderDictActiveTab" in js
         assert "glossaryInput.value = koreanHint;" in js
         assert "DICT_TAB_STORAGE_KEY" in js
