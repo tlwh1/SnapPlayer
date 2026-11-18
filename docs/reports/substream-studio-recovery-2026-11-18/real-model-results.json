@@ -1,0 +1,144 @@
+{
+  "scope": "Cached GPU models, production helper, 24 baseline cues plus injected empty/malformed responses. One run per case.",
+  "models": {
+    "unsloth/gemma-3-12b-it-GGUF": {
+      "baseline": {
+        "ja": {
+          "sec": 4.084,
+          "rows": [
+            {
+              "source": "本気で言ってる？ あの橋、もう半分崩れてるよ。",
+              "translation": "진짜로 말하는 거야? 저 다리, 벌써 반쯤 무너졌어."
+            },
+            {
+              "source": "冗談じゃない。奈緒を置いていけるわけないだろ。",
+              "translation": "장난 아니야. 나오 두고 갈 수는 없어, 진짜."
+            },
+            {
+              "source": "平気なふりはやめて。手、震えてる。",
+              "translation": "괜찮은 척 하지 마. 손이 떨리고 있잖아."
+            },
+            {
+              "source": "あと三分で列車が出る。乗るなら今しかない。",
+              "translation": "3분 뒤에 기차 떠. 타려면 지금밖에 없어."
+            },
+            {
+              "source": "課長には私から話す。あなたは資料を仕上げて。",
+              "translation": "과장님한테는 내가 얘기하고. 너는 자료 끝내."
+            },
+            {
+              "source": "この店、閉店したはずじゃなかった？",
+              "translation": "이 가게, 폐점한 거 아니었어?"
+            },
+            {
+              "source": "財布を拾っただけです。中身は見ていません。",
+              "translation": "지갑만 주웠어요. 안은 안 봤어요."
+            },
+            {
+              "source": "駅まで送るよ。雨、さっきより強くなってきた。",
+              "translation": "역까지 데려다줄게. 비가 刚才보다 세졌어."
+            },
+            {
+              "source": "それ、褒めてるつもり？",
+              "translation": "칭찬하는 거 맞아?"
+            },
+            {
+              "source": "一回だけチャンスをくれ。次は絶対に失敗しない。",
+              "translation": "한 번만 기회를 줘. 이번엔 절대 안 망할게."
+            },
+            {
+              "source": "暗証番号は四桁。誕生日にするのはやめたほうがいい。",
+              "translation": "비밀번호는 네 자리. 생일로 하는 거 좀 그만둬."
+            },
+            {
+              "source": "いいニュースと悪いニュース、どっちから聞きたい？",
+              "translation": "좋은 소식, 나쁜 소식, 뭐부터 들을래?"
+            }
+          ]
+        },
+        "en": {
+          "sec": 5.159,
+          "rows": [
+            {
+              "source": "You’re telling me the backup was on the same server that just failed?",
+              "translation": "백업이 망가진 서버랑 똑같은 데 있었대?"
+            },
+            {
+              "source": "I said I’d handle it, not that I’d do it for free.",
+              "translation": "내가 한다고 했지, 공짜로 해준다고 한 건 아니잖아."
+            },
+            {
+              "source": "Give me a second. I need to make sure I heard that right.",
+              "translation": "잠깐만. 제대로 들은 건지 확인해 봐야겠어."
+            },
+            {
+              "source": "I’m not mad. I just don’t want us making the same mistake twice.",
+              "translation": "화 안 났어. 그냥 같은 실수 두 번 하고 싶지 않은 거야."
+            },
+            {
+              "source": "We’ve got maybe ten minutes before they notice the door is open.",
+              "translation": "거기, 문이 열린 거 알아차리기까지 10분 정도 남았어."
+            },
+            {
+              "source": "Well, that went about as smoothly as a shopping cart with one bad wheel.",
+              "translation": "완전히 엉망이었어, 진짜. 쇼핑 카트 바퀴 하나 망가진 것 같아."
+            },
+            {
+              "source": "Your sister called. She said it’s urgent, but wouldn’t tell me why.",
+              "translation": "네 누나 전화 왔어. 급하다고 했는데, 왜 그런진 안 말해줬어."
+            },
+            {
+              "source": "The label says take two every six hours. Don’t double up if you miss one.",
+              "translation": "라벨에 6시간마다 두 개씩 먹으라고 쓰여 있어. 하나 놓치면 두 배로 먹지 마."
+            },
+            {
+              "source": "If you want my honest opinion, we should leave the ending alone.",
+              "translation": "솔직히 말하면, 그냥 끝부분은 그대로 두자."
+            },
+            {
+              "source": "I can stay late, but I can’t promise I’ll be here by eight tomorrow.",
+              "translation": "늦게까지 있을 수 있는데, 내일 8시까지는 안 온다고 약속 못 해."
+            },
+            {
+              "source": "He’s not exactly the easiest person to talk to when he’s under pressure.",
+              "translation": "압박받을 때는 진짜 말하기 좀 힘든 사람이긴 해."
+            },
+            {
+              "source": "Fine. You win this round. Don’t get used to it.",
+              "translation": "알았어. 이번 판은 네가 이겼어. 너무 기대하지 마."
+            }
+          ]
+        }
+      },
+      "recovery": {
+        "two_empty": {
+          "translation": "이제 가자.",
+          "chat_calls": 3,
+          "invalid_responses": 2,
+          "cache_hit": true
+        },
+        "null_json": {
+          "translation": "지금 바로 가자.",
+          "chat_calls": 2,
+          "invalid_responses": 1,
+          "cache_hit": true
+        },
+        "wrong_count": {
+          "translation": "지금 바로 가자.",
+          "chat_calls": 2,
+          "invalid_responses": 1,
+          "cache_hit": true
+        },
+        "length_limit": {
+          "translation": "이제 가자.",
+          "chat_calls": 2,
+          "invalid_responses": 1,
+          "cache_hit": true
+        }
+      }
+    },
+    "17slever17/translate-gemma-4-sub-e2b-GGUF": {
+      "skipped": "Checkpoint is no longer installed locally."
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "python_tests": {
+    "passed": 295,
+    "seconds": 27.06
+  },
+  "node_tests": {
+    "passed": 25
+  },
+  "port_registry_tests": {
+    "passed": 4
+  },
+  "actual_model": "unsloth/gemma-3-12b-it-GGUF",
+  "baseline_cues": 24,
+  "recovery_cases": [
+    "two_empty",
+    "null_json",
+    "wrong_count",
+    "length_limit"
+  ],
+  "checkpoint_unavailable": "17slever17/translate-gemma-4-sub-e2b-GGUF",
+  "applied_server": {
+    "old_pid": 30472,
+    "new_pid": 30572,
+    "port": 4900,
+    "health_ok": true
+  },
+  "scope": "Output validation, bounded recovery, cache isolation, input-policy restoration and edited backup preservation."
+}

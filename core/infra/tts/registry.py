@@ -1,0 +1,132 @@
+"""TTS 엔진 팩토리 및 레지스트리 (향후 Qwen3-TTS 등 다중 엔진 확장용)."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any, Optional, Sequence
+
+from config import AppSettings
+from core.domain.interfaces import TtsEngineInterface
+from core.infra.tts.qwen3_adapter import Qwen3TtsAdapter, Qwen3WorkerClient
+from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter
+
+
+class TtsEngineRegistry:
+    """엔진 식별자별로 TTS 어댑터 인스턴스를 생성·캐싱합니다."""
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        *,
+        qwen_worker_command: Optional[Sequence[str]] = None,
+    ) -> None:
+        self._settings = settings
+        self._lock = threading.Lock()
+        self._instances: dict[str, TtsEngineInterface] = {}
+        self._qwen_worker_command = qwen_worker_command
+        self._qwen_worker: Optional[Qwen3WorkerClient] = None
+
+    def _get_qwen_worker_locked(self) -> Qwen3WorkerClient:
+        if self._qwen_worker is None:
+            self._qwen_worker = Qwen3WorkerClient(
+                python_exe=self._settings.resolve_path(self._settings.qwen_tts_python),
+                worker_command=self._qwen_worker_command,
+                device=self._settings.qwen_tts_device,
+                dtype=self._settings.qwen_tts_dtype,
+                chunk_size=self._settings.qwen_tts_chunk_size,
+            )
+        return self._qwen_worker
+
+    def get(self, engine_id: str = "supertonic") -> TtsEngineInterface:
+        key = (engine_id or self._settings.default_tts_engine or "supertonic").strip().lower()
+        with self._lock:
+            existing = self._instances.get(key)
+            if existing is not None:
+                return existing
+            if key == "supertonic":
+                adapter: TtsEngineInterface = SupertonicTtsAdapter(
+                    model_dir=self._settings.resolve_path(self._settings.models_cache_dir) / "supertonic3",
+                    auto_download=True,
+                )
+            elif key == "qwen3":
+                adapter = Qwen3TtsAdapter(
+                    mode="custom",
+                    worker_client=self._get_qwen_worker_locked(),
+                    model_id=self._settings.qwen_tts_custom_model,
+                    device=self._settings.qwen_tts_device,
+                    dtype=self._settings.qwen_tts_dtype,
+                    chunk_size=self._settings.qwen_tts_chunk_size,
+                )
+            elif key == "qwen3_clone":
+                adapter = Qwen3TtsAdapter(
+                    mode="clone",
+                    worker_client=self._get_qwen_worker_locked(),
+                    model_id=self._settings.qwen_tts_clone_model,
+                    device=self._settings.qwen_tts_device,
+                    dtype=self._settings.qwen_tts_dtype,
+                    chunk_size=self._settings.qwen_tts_chunk_size,
+                )
+            else:
+                raise ValueError(f"지원하지 않는 TTS 엔진입니다: {key}")
+            self._instances[key] = adapter
+            return adapter
+
+    def list_engines(self) -> list[dict[str, Any]]:
+        qwen_ready = (
+            self._qwen_worker_command is not None
+            or self._settings.resolve_path(self._settings.qwen_tts_python).is_file()
+        )
+        with self._lock:
+            st_loaded = bool(
+                "supertonic" in self._instances and self._instances["supertonic"].is_loaded
+            )
+            q_loaded = bool(
+                "qwen3" in self._instances and self._instances["qwen3"].is_loaded
+            )
+            qc_loaded = bool(
+                "qwen3_clone" in self._instances and self._instances["qwen3_clone"].is_loaded
+            )
+        return [
+            {
+                "id": "supertonic",
+                "label": "Supertonic-3 (CPU · 초고속)",
+                "loaded": st_loaded,
+                "available": True,
+                "voice_cloning": False,
+            },
+            {
+                "id": "qwen3",
+                "label": "Qwen3 0.6B (GPU · 남·여 성우)",
+                "loaded": q_loaded,
+                "available": qwen_ready,
+                "voice_cloning": False,
+            },
+            {
+                "id": "qwen3_clone",
+                "label": "Qwen3 0.6B (GPU · 원음 클론)",
+                "loaded": qc_loaded,
+                "available": qwen_ready,
+                "voice_cloning": True,
+            },
+        ]
+
+    def unload_gpu(self) -> None:
+        """GPU 기반 Qwen3 워커만 언로드하여 Whisper/LLM 번역 모델용 VRAM을 즉시 반환합니다."""
+        with self._lock:
+            for key in ("qwen3", "qwen3_clone"):
+                self._instances.pop(key, None)
+            if self._qwen_worker is not None:
+                self._qwen_worker.unload()
+
+    def has_gpu_loaded(self) -> bool:
+        """Qwen3 GPU 워커가 현재 VRAM에 적재되어 있는지 반환합니다."""
+        with self._lock:
+            return bool(self._qwen_worker is not None and self._qwen_worker.active_mode)
+
+    def unload_all(self) -> None:
+        with self._lock:
+            for inst in self._instances.values():
+                inst.unload()
+            self._instances.clear()
+            if self._qwen_worker is not None:
+                self._qwen_worker.unload()

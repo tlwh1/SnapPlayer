@@ -1,0 +1,91 @@
+{
+  "scope": "Real app DOM/assets and read-only API responses; synthetic session/SSE/media/edit/seek data. Model install/download state is simulated (no model download). No ASR/LLM/TTS inference. Every non-GET API request intercepted.",
+  "checks": {
+    "liveFrontendLoaded": "SubStream Studio — 실시간 AI 자막 영상 플레이어 & 자막 생성기",
+    "emptyInputValidation": "재생할 영상 파일이나 유튜브 주소를 입력해 주세요.",
+    "settingsVisible": true,
+    "translationBackends": [
+      "로컬 AI 번역 (내 PC에서 처리)",
+      "외부 LLM (Ollama · LM Studio 등)",
+      "원문만 표시"
+    ],
+    "localModelSelectors": [
+      {
+        "id": "playerLocalLlmModel",
+        "visible": true
+      }
+    ],
+    "smallModelUnavailableBeforeDownload": true,
+    "modelModalFocusOnOpen": {
+      "activeId": "closeModelModalBtn",
+      "insideModal": true,
+      "role": "dialog",
+      "ariaModal": "true"
+    },
+    "modelModalFocusAfterTab": {
+      "activeId": "pruneModelsBtn",
+      "insideModal": true
+    },
+    "modalEscapeCloses": true,
+    "modelModalRestoresFocus": true,
+    "batchSharesSelectedModel": "mradermacher/translategemma-4b-it-GGUF",
+    "smallModelHint": "모델 파일 약 2.6 GB. 4B는 VRAM 사용이 적지만, 12B와 번역 결과가 다를 수 있습니다. RTX 4080에서 24문장을 비교했을 때 4B 처리량은 12B의 0.64배였고, 일본어→한국어 오역·영어 출력이 자주 나왔습니다. 품질이 중요하면 기본 12B를 권합니다.",
+    "smallModelPersistsAfterReload": "mradermacher/translategemma-4b-it-GGUF",
+    "batchVisible": true,
+    "tabsAria": [
+      {
+        "id": "tabPlayerBtn",
+        "role": null,
+        "selected": null
+      },
+      {
+        "id": "tabBatchBtn",
+        "role": null,
+        "selected": null
+      },
+      {
+        "id": "tabSettingsBtn",
+        "role": null,
+        "selected": null
+      }
+    ],
+    "mobile": {
+      "viewport": 390,
+      "documentWidth": 390,
+      "statusMessage": {
+        "width": 318,
+        "height": 32
+      },
+      "hud": {
+        "left": 26,
+        "right": 364
+      },
+      "overflowingControls": []
+    },
+    "syntheticCueCount": 3,
+    "syntheticEdited": "1",
+    "syntheticExportEnabled": true,
+    "syntheticSeekTime": 6,
+    "noActualSessionCreated": true,
+    "sessionRequestedModel": "mradermacher/translategemma-4b-it-GGUF"
+  },
+  "pageErrors": [],
+  "consoleWarnings": [],
+  "interceptedWrites": [
+    {
+      "method": "POST",
+      "path": "/api/models/download"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/player/sessions/review-synthetic/segments"
+    }
+  ],
+  "screenshots": [
+    "studio-desktop.jpg",
+    "studio-settings.jpg",
+    "studio-models.jpg",
+    "studio-mobile.jpg",
+    "studio-synthetic-cues.jpg"
+  ]
+}

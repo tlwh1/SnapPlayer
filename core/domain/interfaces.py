@@ -1,0 +1,214 @@
+"""확장 가능한 인터페이스(추상 기반 클래스) 정의.
+
+모든 외부 의존성(FFmpeg, faster-whisper, WhisperJAV, NLLB, Ollama/LLM, 파일 저장소)은
+아래 추상 인터페이스에 의존하여 OCP(개방-폐쇄 원칙) 및 교체가 용이한 구조를 보장합니다.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import Any, Callable, Iterator, Optional, Union
+
+from core.domain.models import (
+    AsrSegment,
+    MediaInfo,
+    PipelineOptions,
+    SavedSessionState,
+    SubtitleSegment,
+)
+
+
+class AudioExtractorInterface(ABC):
+    """미디어 메타데이터 분석 및 오디오 추출 인터페이스."""
+
+    @abstractmethod
+    def probe(self, media_path: Union[Path, str]) -> MediaInfo:
+        """미디어 파일(또는 원격 스트림 URL)의 길이/코덱/해상도 정보를 조회합니다."""
+
+    @abstractmethod
+    def extract_wav(
+        self,
+        media_path: Union[Path, str],
+        output_wav_path: Path,
+        *,
+        sample_rate: int = 16000,
+        audio_filter: Optional[str] = None,
+        start_sec: Optional[float] = None,
+        duration_sec: Optional[float] = None,
+    ) -> Path:
+        """지정된 구간 또는 전체 미디어에서 16kHz 모노 WAV 오디오를 추출합니다."""
+
+
+class AsrEngineInterface(ABC):
+    """음성 인식(ASR) 백엔드 어댑터 인터페이스."""
+
+    engine_id: str = "base"
+
+    @abstractmethod
+    def transcribe_stream(
+        self,
+        audio_path: Path,
+        options: PipelineOptions,
+        *,
+        on_detected_language: Optional[Callable[[str, float], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Iterator[AsrSegment]:
+        """오디오를 인식하여 세그먼트를 실시간 스트림으로 방출합니다."""
+
+    def unload(self) -> None:
+        """모델 VRAM을 해제합니다 (필요 시 구현)."""
+        return None
+
+
+class TranslatorInterface(ABC):
+    """텍스트/자막 번역기 어댑터 인터페이스."""
+
+    translator_id: str = "base"
+
+    @property
+    def is_loaded(self) -> bool:
+        """번역 모델 또는 외부 엔드포인트가 즉시 번역 가능한 상태인지 반환합니다."""
+        return True
+
+    @abstractmethod
+    def translate_batch(
+        self,
+        texts: list[str],
+        *,
+        source_lang: str,
+        target_lang: str,
+        context_before: Optional[list[str]] = None,
+        glossary: Optional[str] = None,
+    ) -> list[str]:
+        """여러 문장을 문맥·용어집을 유지하며 일괄 번역합니다."""
+
+    def refine_batch(
+        self,
+        texts: list[str],
+        drafts: list[str],
+        *,
+        source_lang: str,
+        target_lang: str,
+        context_before: Optional[list[str]] = None,
+        glossary: Optional[str] = None,
+    ) -> list[str]:
+        """초벌 번역 결과를 원문·문맥·용어집 기준으로 2단계 검수(Reflection)합니다."""
+        return list(drafts)
+
+    def complete_chat(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int = 384,
+    ) -> str:
+        """단일 시스템/유저 프롬프트로 보조 추론(용어집 추출 등)을 수행합니다."""
+        raise NotImplementedError("이 번역 어댑터는 일반 채팅 추론을 지원하지 않습니다.")
+
+    def warmup(self) -> None:
+        """필요한 경우 번역 백엔드 프로세스/모델을 백그라운드에서 미리 기동합니다."""
+        return None
+
+    def unload(self) -> None:
+        """번역 모델 VRAM을 해제합니다 (필요 시 구현)."""
+        return None
+
+
+class SubtitleWriterInterface(ABC):
+    """자막 파일 포맷 출력 인터페이스."""
+
+    format_name: str = ""
+
+    @abstractmethod
+    def write(
+        self,
+        segments: list[SubtitleSegment],
+        output_path: Path,
+        *,
+        bilingual: bool = False,
+        title: str = "SubStream Studio",
+    ) -> Path:
+        """자막 세그먼트 목록을 지정 포맷 파일로 저장합니다."""
+
+
+class TranslationCacheRepositoryInterface(ABC):
+    """번역 결과 캐시 저장소 인터페이스."""
+
+    @abstractmethod
+    def get(
+        self,
+        source_text: str,
+        source_lang: str,
+        target_lang: str,
+        model_key: str,
+    ) -> Optional[str]:
+        """캐시된 번역 문장을 조회합니다."""
+
+    @abstractmethod
+    def put(
+        self,
+        source_text: str,
+        translated_text: str,
+        source_lang: str,
+        target_lang: str,
+        model_key: str,
+    ) -> None:
+        """번역 결과를 캐시에 저장합니다."""
+
+
+class SessionStateRepositoryInterface(ABC):
+    """실시간 플레이어 작업 상태(구간·세그먼트·완료여부) 영구 저장소 인터페이스."""
+
+    @abstractmethod
+    def load(self, state_key: str) -> Optional[SavedSessionState]:
+        """저장된 작업 상태를 로드합니다. 없으면 None을 반환합니다."""
+
+    @abstractmethod
+    def save(self, state: SavedSessionState) -> int:
+        """작업 상태를 압축 저장하고 실제 저장 바이트 수를 반환합니다."""
+
+    @abstractmethod
+    def delete(self, state_key: str) -> bool:
+        """특정 작업 상태 기록을 삭제합니다."""
+
+
+class TtsEngineInterface(ABC):
+    """실시간 AI 더빙(TTS) 백엔드 어댑터 인터페이스."""
+
+    engine_id: str = "base"
+
+    @property
+    def is_loaded(self) -> bool:
+        """모델이 메모리에 로드되어 즉시 합성 가능한지 반환합니다."""
+        return False
+
+    @property
+    def sample_rate(self) -> int:
+        """생성 오디오의 샘플레이트(Hz)를 반환합니다."""
+        return 44100
+
+    @abstractmethod
+    def list_voices(self) -> list[dict[str, str]]:
+        """사용 가능한 화자 프리셋 목록을 반환합니다."""
+
+    @abstractmethod
+    def synthesize_waveform(
+        self,
+        text: str,
+        *,
+        voice_id: str = "F1",
+        lang: str = "ko",
+        speed: float = 1.05,
+        steps: int = 5,
+    ) -> tuple[Any, int]:
+        """텍스트를 모노 float32 오디오 파형(1D ndarray)과 샘플레이트로 합성합니다."""
+
+    def warmup(self) -> dict[str, Any]:
+        """모델과 기본 화자 스타일을 사전에 로드합니다."""
+        return {"engine": self.engine_id, "loaded": self.is_loaded, "sample_rate": self.sample_rate}
+
+    def unload(self) -> None:
+        """메모리 또는 VRAM에서 TTS 모델을 해제합니다."""
+        return None
+

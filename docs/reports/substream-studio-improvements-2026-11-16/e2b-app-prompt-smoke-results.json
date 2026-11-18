@@ -1,0 +1,40 @@
+{
+  "model": "17slever17/translate-gemma-4-sub-e2b-GGUF",
+  "path": "actual app translate_chunk_with_cache -> adapter; in-memory ID detector override only",
+  "prompt_mode": "app-native TranslateGemma builder; JSON schema for batch",
+  "reasoning": "off; budget 0 via inherited llama.cpp environment",
+  "load_sec": 3.016,
+  "inference_sec": 0.966,
+  "cues": 4,
+  "cues_per_sec": 4.14,
+  "outputs": [
+    {
+      "index": 1,
+      "source": "本気で言ってる？ あの橋、もう半分崩れてるよ。",
+      "reference": "진심이야? 저 다리는 벌써 반쯤 무너졌어.",
+      "criteria": "다리 절반이 이미 무너짐; 화자의 놀람과 경고.",
+      "translation": "진심이야? 저 다리 반은 이미 무너졌어."
+    },
+    {
+      "index": 2,
+      "source": "冗談じゃない。奈緒を置いていけるわけないだろ。",
+      "reference": "농담 아니야. 나오를 두고 갈 순 없잖아.",
+      "criteria": "단호하게 나오를 두고 갈 수 없다고 함.",
+      "translation": "농담이 아니야. 나오를 두고 갈 순 없어."
+    },
+    {
+      "index": 3,
+      "source": "平気なふりはやめて。手、震えてる。",
+      "reference": "괜찮은 척 그만해. 손이 떨리고 있잖아.",
+      "criteria": "상대가 괜찮은 척하고 손이 떨림.",
+      "translation": "괜찮은 척 그만해. 손이 떨려."
+    },
+    {
+      "index": 4,
+      "source": "あと三分で列車が出る。乗るなら今しかない。",
+      "reference": "기차가 3분 뒤에 출발해. 탈 거면 지금뿐이야.",
+      "criteria": "기차 출발까지 3분, 지금이 마지막 기회.",
+      "translation": "3분 뒤에 기차가 떠. 타려면 지금밖에 없어."
+    }
+  ]
+}

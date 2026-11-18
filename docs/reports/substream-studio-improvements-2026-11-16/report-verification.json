@@ -1,0 +1,39 @@
+{
+  "title": "SubStream Studio · 저사양 모델 실험",
+  "localLinksChecked": 193,
+  "benchmarkRows": 24,
+  "statusMap": {
+    "implementedCode": true,
+    "measuredModelDecision": true,
+    "futureWorkMarkedNotImplemented": true
+  },
+  "lowSpecResearch": {
+    "hardwareLimitsClearlyMarked": true,
+    "e2bAndMoonshineExperimentsRecorded": true,
+    "mobile": {
+      "viewport": 390,
+      "documentWidth": 390
+    }
+  },
+  "experimentReport": {
+    "mobile": {
+      "viewport": 390,
+      "documentWidth": 390
+    },
+    "findingsVisible": true
+  },
+  "brokenImages": [],
+  "mobile": {
+    "viewport": 390,
+    "documentWidth": 390
+  },
+  "historicalReview": {
+    "localLinksChecked": 145,
+    "mobile": {
+      "viewport": 390,
+      "documentWidth": 390
+    },
+    "statusUpdateVisible": true
+  },
+  "pageErrors": []
+}

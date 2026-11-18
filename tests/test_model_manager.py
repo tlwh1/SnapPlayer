@@ -1,0 +1,211 @@
+"""모델 저장소 및 용량 관리 서비스/API 단위 테스트."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from config import AppSettings
+from core.service.model_manager_service import (
+    ModelBusyError,
+    ModelStorageService,
+)
+import server
+
+
+def _create_fake_hf_cache(models_dir: Path, model_id: str, payload: bytes = b"weights") -> Path:
+    """테스트용 HuggingFace 캐시(models--owner--repo/snapshots/rev/model.bin)를 생성합니다."""
+    owner, repo = model_id.split("/", 1)
+    cache_dir = models_dir / f"models--{owner}--{repo}"
+    snap_dir = cache_dir / "snapshots" / "abc123"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    (snap_dir / "model.bin").write_bytes(payload)
+    lock_dir = models_dir / ".locks" / f"models--{owner}--{repo}"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    (lock_dir / "dl.lock").write_text("lock", encoding="utf-8")
+    return cache_dir
+
+
+def test_list_models_tracks_catalog_and_custom_cache(tmp_path: Path) -> None:
+    """카탈로그 모델 + 사용자 추가 캐시 모델의 설치 여부 및 실용량 집계를 검증합니다."""
+    models_dir = tmp_path / "models"
+    _create_fake_hf_cache(models_dir, "Systran/faster-whisper-large-v3", b"a" * 1024)
+    _create_fake_hf_cache(models_dir, "custom-org/extra-asr", b"b" * 2048)
+
+    settings = AppSettings(models_cache_dir=str(models_dir))
+    svc = ModelStorageService(settings)
+    listing = svc.list_models()
+
+    by_id = {item["model_id"]: item for item in listing["models"]}
+    assert listing["total_used_bytes"] == 1024 + 2048
+
+    default_asr = by_id["Systran/faster-whisper-large-v3"]
+    assert default_asr["installed"] is True
+    assert default_asr["is_active_default"] is True
+    assert default_asr["recommended"] is True
+    assert default_asr["installed_bytes"] == 1024
+
+    distil = by_id["Systran/faster-distil-whisper-large-v3"]
+    assert distil["installed"] is False
+    assert distil["preset_id"] == "english_fast"
+    assert distil["recommended"] is True
+
+    assert by_id["deepdml/faster-whisper-large-v3-turbo-ct2"]["recommended"] is False
+    assert by_id["kotoba-tech/kotoba-whisper-v2.0-faster"]["recommended"] is False
+    assert by_id["quantumcookie/anime-whisper-ct2-fp16"]["recommended"] is False
+    assert by_id["Qwen/Qwen3-ASR-0.6B-hf"]["recommended"] is False
+    assert by_id["Qwen/Qwen3-ASR-1.7B-hf"]["recommended"] is False
+
+    custom = by_id["custom-org/extra-asr"]
+    assert custom["installed"] is True
+    assert custom["category"] == "other"
+    assert custom["is_active_default"] is False
+
+
+def test_cached_e2b_is_listed_as_selectable_translation_model(tmp_path: Path) -> None:
+    model_id = "17slever17/translate-gemma-4-sub-e2b-GGUF"
+    _create_fake_hf_cache(tmp_path / "models", model_id, b"gguf" * 1024)
+
+    service = ModelStorageService(AppSettings(models_cache_dir=tmp_path / "models"))
+    item = next(model for model in service.list_models()["models"] if model["model_id"] == model_id)
+
+    assert item["installed"] is True
+    assert item["category"] == "llm"
+    assert item["preset_id"] == "llm_local"
+    assert item["is_active_default"] is False
+
+
+def test_start_download_and_duplicate_guard(tmp_path: Path) -> None:
+    """백그라운드 온디맨드 다운로드 완료 전환 및 중복 요청 방어를 검증합니다."""
+    models_dir = tmp_path / "models"
+    settings = AppSettings(models_cache_dir=str(models_dir))
+    started_evt = threading.Event()
+    release_evt = threading.Event()
+
+    def fake_downloader(model_id: str, category: str, cache_dir: Path) -> None:
+        started_evt.set()
+        assert release_evt.wait(timeout=3.0)
+        _create_fake_hf_cache(cache_dir, model_id, b"dl" * 512)
+
+    svc = ModelStorageService(settings, downloader_fn=fake_downloader)
+
+    first = svc.start_download("Systran/faster-distil-whisper-large-v3")
+    assert first == {
+        "model_id": "Systran/faster-distil-whisper-large-v3",
+        "state": "downloading",
+        "started": True,
+    }
+    assert started_evt.wait(timeout=2.0)
+
+    # 진행 중 중복 요청은 started=False
+    second = svc.start_download("Systran/faster-distil-whisper-large-v3")
+    assert second["started"] is False
+    assert second["state"] == "downloading"
+
+    release_evt.set()
+
+    deadline = time.monotonic() + 3.0
+    final_item = None
+    while time.monotonic() < deadline:
+        listing = svc.list_models()
+        by_id = {m["model_id"]: m for m in listing["models"]}
+        item = by_id["Systran/faster-distil-whisper-large-v3"]
+        if item["download_state"] == "completed":
+            final_item = item
+            break
+        time.sleep(0.02)
+
+    assert final_item is not None
+    assert final_item["installed"] is True
+    assert final_item["installed_bytes"] == 1024
+
+
+def test_delete_and_prune_respects_busy_check_and_unloads(tmp_path: Path) -> None:
+    """실행 중 삭제 차단(ModelBusyError), 언로드 훅 호출, 기본 외 일괄 정리를 검증합니다."""
+    models_dir = tmp_path / "models"
+    default_dir = _create_fake_hf_cache(models_dir, "Systran/faster-whisper-large-v3", b"1" * 500)
+    _create_fake_hf_cache(models_dir, "unsloth/gemma-3-12b-it-GGUF", b"2" * 600)
+    turbo_dir = _create_fake_hf_cache(models_dir, "deepdml/faster-whisper-large-v3-turbo-ct2", b"3" * 700)
+    kotoba_dir = _create_fake_hf_cache(models_dir, "kotoba-tech/kotoba-whisper-v2.0-faster", b"4" * 800)
+
+    busy = True
+    unloaded_calls = 0
+
+    def unload_hook() -> None:
+        nonlocal unloaded_calls
+        unloaded_calls += 1
+
+    settings = AppSettings(models_cache_dir=str(models_dir))
+    svc = ModelStorageService(settings, unload_hook=unload_hook, busy_check=lambda: busy)
+
+    with pytest.raises(ModelBusyError):
+        svc.delete_model("deepdml/faster-whisper-large-v3-turbo-ct2")
+
+    with pytest.raises(ModelBusyError):
+        svc.prune_non_default_models()
+
+    busy = False
+    prune_res = svc.prune_non_default_models()
+    assert set(prune_res["deleted_models"]) == {
+        "deepdml/faster-whisper-large-v3-turbo-ct2",
+        "kotoba-tech/kotoba-whisper-v2.0-faster",
+    }
+    assert prune_res["freed_bytes"] == 700 + 800
+    assert unloaded_calls == 2
+    assert not turbo_dir.exists()
+    assert not kotoba_dir.exists()
+    # 기본 프리셋 2개는 유지됨
+    assert default_dir.exists()
+    assert (models_dir / "models--unsloth--gemma-3-12b-it-GGUF").exists()
+
+    with pytest.raises(FileNotFoundError):
+        svc.delete_model("deepdml/faster-whisper-large-v3-turbo-ct2")
+
+    with pytest.raises(ValueError):
+        svc.delete_model("../invalid")
+
+
+def test_models_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FastAPI /api/models* 엔드포인트 계약을 검증합니다."""
+    models_dir = tmp_path / "models"
+    _create_fake_hf_cache(models_dir, "Systran/faster-whisper-large-v3", b"a" * 400)
+    _create_fake_hf_cache(models_dir, "deepdml/faster-whisper-large-v3-turbo-ct2", b"b" * 900)
+
+    busy_flag = False
+    settings = AppSettings(models_cache_dir=str(models_dir))
+    svc = ModelStorageService(
+        settings,
+        busy_check=lambda: busy_flag,
+        downloader_fn=lambda mid, _cat, cdir: _create_fake_hf_cache(cdir, mid, b"z" * 128),
+    )
+    monkeypatch.setattr(server, "model_manager", svc)
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+
+    res = client.get("/api/models")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total_used_bytes"] == 1300
+
+    # invalid model_id -> 400
+    bad_dl = client.post("/api/models/download", json={"model_id": "invalid"})
+    assert bad_dl.status_code == 400
+
+    # busy delete -> 409 Conflict
+    busy_flag = True
+    conflict_del = client.post(
+        "/api/models/delete",
+        json={"model_id": "deepdml/faster-whisper-large-v3-turbo-ct2"},
+    )
+    assert conflict_del.status_code == 409
+
+    # unbusy prune -> 200
+    busy_flag = False
+    prune_res = client.post("/api/models/prune")
+    assert prune_res.status_code == 200
+    assert prune_res.json()["deleted_models"] == ["deepdml/faster-whisper-large-v3-turbo-ct2"]
+    assert prune_res.json()["freed_bytes"] == 900

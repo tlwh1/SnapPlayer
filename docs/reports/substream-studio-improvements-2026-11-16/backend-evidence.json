@@ -1,0 +1,18 @@
+{
+  "url": "http://127.0.0.1:4900",
+  "health": {
+    "ok": true,
+    "app": "substream-studio",
+    "port": 4900,
+    "pid": 39332
+  },
+  "translation_resources": {
+    "active": false,
+    "waiting": 0,
+    "foreground_waiting": 0,
+    "completed": 0,
+    "queue_wait_ms": 0.0
+  },
+  "default_model": "unsloth/gemma-3-12b-it-GGUF",
+  "duplicate_launch_preserves_pid": true
+}

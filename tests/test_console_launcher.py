@@ -1,0 +1,163 @@
+import json
+import os
+from types import SimpleNamespace
+
+import console_launcher as launcher
+
+
+def test_duplicate_launch_opens_existing_dashboard_without_owning_it(monkeypatch):
+    opened = []
+    monkeypatch.setattr(launcher, 'load_settings', lambda: SimpleNamespace(substream_host='127.0.0.1', substream_port=12345))
+    monkeypatch.setattr(launcher, 'resolve_server_port', lambda *a, **kw: ('already_running', 12347))
+    monkeypatch.setattr(launcher, 'open_dashboard_url', opened.append)
+    monkeypatch.setattr(launcher, 'start_owned_process', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('duplicate worker')))
+    assert launcher.run_console() == 0
+    assert opened == ['http://127.0.0.1:12347']
+
+
+def test_console_owner_lock_is_exclusive_and_released(tmp_path):
+    first = launcher.ConsoleOwnerLock(tmp_path / 'owner.lock')
+    second = launcher.ConsoleOwnerLock(tmp_path / 'owner.lock')
+    assert first.acquire()
+    assert not second.acquire()
+    first.release()
+    assert second.acquire()
+    second.release()
+
+
+def test_duplicate_launch_requests_restart_for_managed_owner(tmp_path, monkeypatch):
+    opened = []
+
+    class HeldLock:
+        def __init__(self, path):
+            pass
+
+        def acquire(self):
+            return False
+
+        def release(self):
+            pass
+
+    owner_dir = tmp_path / 'data' / 'tmp'
+    owner_dir.mkdir(parents=True)
+    (owner_dir / 'console_owner.json').write_text(json.dumps({
+        'launcher_pid': 100,
+        'server_pid': 101,
+        'port': 12347,
+        'token': 'private',
+    }))
+    monkeypatch.setattr(launcher, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(launcher, 'ConsoleOwnerLock', HeldLock)
+    monkeypatch.setattr(launcher, 'load_settings', lambda: SimpleNamespace(substream_host='127.0.0.1', substream_port=12345))
+    monkeypatch.setattr(launcher, 'resolve_server_port', lambda *a, **kw: ('already_running', 12347))
+    monkeypatch.setattr(launcher, '_request_restart', lambda host, port, token: token == 'private')
+    monkeypatch.setattr(launcher, '_wait_for_restart_owner', lambda **kwargs: opened.append(kwargs) or 0)
+    monkeypatch.setattr(launcher, 'open_dashboard_url', lambda url: opened.append(url))
+    assert launcher.run_console() == 0
+    assert opened == ['http://127.0.0.1:12347']
+    opened.clear()
+    assert launcher.run_console(restart=True) == 0
+    assert opened[0]['host'] == '127.0.0.1'
+    assert opened[0]['port'] == 12347
+    assert opened[0]['old_server_pid'] == 101
+
+
+def test_restart_waits_for_old_owner_then_starts_new_server(monkeypatch):
+    class Lock:
+        attempts = 0
+
+        def acquire(self):
+            self.attempts += 1
+            return self.attempts >= 2
+
+        def release(self):
+            pass
+
+    health = iter([{'pid': 101}, None])
+    monkeypatch.setattr(launcher, 'probe_app_health', lambda *a, **kw: next(health, None))
+    monkeypatch.setattr(launcher.time, 'sleep', lambda _seconds: None)
+    monkeypatch.setattr(launcher, 'resolve_server_port', lambda *a, **kw: ('bind', 12347))
+    monkeypatch.setattr(launcher, '_run_owned_server', lambda host, port, lock: (host, port, lock))
+    owner_lock = Lock()
+    result = launcher._wait_for_restart_owner(
+        host='127.0.0.1', port=12347, old_server_pid=101, owner_lock=owner_lock,
+    )
+    assert result[0:2] == ('127.0.0.1', 12347)
+    assert result[2] is owner_lock
+
+
+def test_only_console_owner_opens_browser_using_actual_server_port(tmp_path, monkeypatch):
+    events = []
+    original_browser_env = os.environ.get('WEB_JONKU_NO_BROWSER')
+
+    class Process:
+        code = None
+
+        def poll(self):
+            return self.code
+
+        def wait(self, timeout=None):
+            self.code = 0
+            return 0
+
+        def close(self):
+            events.append('process_closed')
+
+    def spawn(args, *, cwd, env):
+        assert env['WEB_JONKU_NO_BROWSER'] == '1'
+        assert args[-1] == str(tmp_path / 'server.py')
+        state = {'port': 12346, 'pid': 1234, 'url': 'http://127.0.0.1:12346'}
+        from pathlib import Path
+        Path(env['SUBSTREAM_LAUNCHER_STATE']).write_text(json.dumps(state))
+        return Process()
+
+    monkeypatch.setattr(launcher, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(launcher, 'load_settings', lambda: SimpleNamespace(substream_host='127.0.0.1', substream_port=12345))
+    monkeypatch.setattr(launcher, 'resolve_server_port', lambda *a, **kw: ('bind', 12345))
+    monkeypatch.setattr(launcher, 'start_owned_process', spawn)
+    monkeypatch.setattr(launcher, 'probe_app_health', lambda port, **kw: {'app': 'snapplayer', 'pid': 1234})
+    monkeypatch.setattr(launcher, 'open_dashboard_url', lambda url: events.append(('browser', url)))
+    monkeypatch.setattr(launcher, 'close_process_job', lambda: events.append('job_closed'))
+    assert launcher.run_console() == 0
+    assert events == [('browser', 'http://127.0.0.1:12346'), 'job_closed', 'process_closed']
+    assert os.environ.get('WEB_JONKU_NO_BROWSER') == original_browser_env
+    assert not list((tmp_path / 'data' / 'tmp').glob('console_[0-9a-f]*'))
+    assert not (tmp_path / 'data' / 'tmp' / 'console_owner.json').exists()
+
+
+def test_sse_iter_queue_unblocks_immediately_on_server_shutdown() -> None:
+    import asyncio
+    import queue
+    import threading
+    import server as srv
+
+    srv._SERVER_STOP_EVENT.clear()
+    sub_q: queue.Queue = queue.Queue()
+    cleaned = False
+
+    def cleanup() -> None:
+        nonlocal cleaned
+        cleaned = True
+
+    async def _run() -> list[str]:
+        chunks: list[str] = []
+
+        def trigger_stop() -> None:
+            import time
+            time.sleep(0.05)
+            srv._notify_all_sse_shutdown()
+
+        t = threading.Thread(target=trigger_stop, daemon=True)
+        t.start()
+        async for chunk in srv._iter_sse_queue(sub_q, cleanup, initial_item={'ok': True}):
+            chunks.append(chunk)
+        return chunks
+
+    try:
+        items = asyncio.run(_run())
+    finally:
+        srv._SERVER_STOP_EVENT.clear()
+
+    assert len(items) == 1
+    assert '"ok": true' in items[0]
+    assert cleaned is True

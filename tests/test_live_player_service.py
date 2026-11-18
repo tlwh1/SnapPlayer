@@ -1,0 +1,1131 @@
+"""Phase 2 실시간 스트리밍 자막 플레이어(LivePlayerService) 단위·시나리오 테스트."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+from config import AppSettings
+from core.domain.interfaces import AsrEngineInterface, AudioExtractorInterface, TranslatorInterface
+from core.domain.models import (
+    AsrSegment,
+    LivePlayerOptions,
+    LiveSessionStatus,
+    MediaInfo,
+    PipelineOptions,
+    SubtitleSegment,
+)
+from core.infra.repository.sqlite_cache import SqliteTranslationCache
+from core.service.live_player_service import (
+    AdaptiveBatchScheduler,
+    IntervalTracker,
+    LivePlayerManager,
+    LivePlayerSession,
+)
+
+
+class MockLongAudioExtractor(AudioExtractorInterface):
+    def __init__(self, duration_sec: float = 600.0) -> None:
+        self.duration_sec = duration_sec
+        self.extracted_ranges: list[tuple[float, float]] = []
+
+    def probe(self, media_path: Path) -> MediaInfo:
+        return MediaInfo(
+            path=media_path,
+            duration_sec=self.duration_sec,
+            has_audio=True,
+            audio_codec="aac",
+            video_codec="h264",
+        )
+
+    def extract_wav(
+        self,
+        media_path: Path,
+        output_wav_path: Path,
+        *,
+        sample_rate: int = 16000,
+        audio_filter: Optional[str] = None,
+        start_sec: Optional[float] = None,
+        duration_sec: Optional[float] = None,
+    ) -> Path:
+        s = float(start_sec or 0.0)
+        d = float(duration_sec or 10.0)
+        self.extracted_ranges.append((s, s + d))
+        output_wav_path.parent.mkdir(parents=True, exist_ok=True)
+        # 파일명에 extract 범위 정보를 기록해 Mock ASR이 청크 길이에 맞게 대사를 방출할 수 있게 함
+        output_wav_path.write_text(f"{s:.2f},{d:.2f}", encoding="utf-8")
+        return output_wav_path
+
+
+class MockChunkAsrEngine(AsrEngineInterface):
+    engine_id = "mock_chunk_asr"
+
+    def transcribe_stream(
+        self,
+        audio_path: Path,
+        options: PipelineOptions,
+        *,
+        on_detected_language: Optional[Callable[[str, float], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Iterator[AsrSegment]:
+        if on_detected_language:
+            on_detected_language("ja", 0.99)
+        raw = audio_path.read_text(encoding="utf-8")
+        base_start, dur = [float(x) for x in raw.split(",")]
+
+        # 2초 간격으로 최대 8~10문장을 방출해 2->4->8 배치 전환 테스트를 가능하게 함
+        cursor = 0.2
+        idx = 1
+        while cursor + 1.2 < dur:
+            if cancel_check and cancel_check():
+                return
+            abs_pos = round(base_start + cursor, 1)
+            yield AsrSegment(
+                index=idx,
+                start_sec=cursor,
+                end_sec=cursor + 1.2,
+                text=f"テスト文_{abs_pos}s",
+                language="ja",
+            )
+            cursor += 2.2
+            idx += 1
+            time.sleep(0.002)
+
+
+class MockAsrRegistry:
+    def __init__(self, engine: AsrEngineInterface) -> None:
+        self.engine = engine
+
+    def get_engine(self, backend_id: str) -> AsrEngineInterface:
+        return self.engine
+
+
+class BatchRecordingTranslator(TranslatorInterface):
+    translator_id = "recording_translator"
+
+    def __init__(self) -> None:
+        self.batch_sizes: list[int] = []
+        self.lock = threading.Lock()
+
+    def translate_batch(
+        self,
+        texts: list[str],
+        *,
+        source_lang: str,
+        target_lang: str,
+        context_before: Optional[list[str]] = None,
+    ) -> list[str]:
+        with self.lock:
+            self.batch_sizes.append(len(texts))
+        return [f"번역({t})" for t in texts]
+
+
+class MockTranslatorRegistry:
+    def __init__(self, translator: TranslatorInterface) -> None:
+        self.translator = translator
+
+    def get_translator(self, options: PipelineOptions) -> TranslatorInterface:
+        return self.translator
+
+
+def _wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+def test_adaptive_batch_scheduler_progression_and_reset() -> None:
+    sched = AdaptiveBatchScheduler([2, 4, 8])
+    assert sched.current_target() == 2
+    assert sched.advance() == 4
+    assert sched.advance() == 8
+    assert sched.advance() == 8
+    sched.reset()
+    assert sched.current_target() == 2
+
+
+def test_live_merge_keeps_audio_boundaries_without_duration_heuristics(tmp_path: Path) -> None:
+    session = LivePlayerSession(
+        "sync", LivePlayerOptions(video_path=tmp_path / "unused.mp4"), AppSettings(),
+        None, None, None, None,
+    )
+    candidates = [
+        SubtitleSegment(1, 10.12, 10.38, "Yes.", "네."),
+        SubtitleSegment(2, 17.26, 25.96, "A longer source phrase.", "조금 더 긴 대사예요."),
+    ]
+    with session._cond:
+        output = session._merge_and_collect_new_locked(candidates)
+    assert [(s.start_sec, s.end_sec) for s in output] == [(10.12, 10.38), (17.26, 25.96)]
+
+
+def test_interval_tracker_merges_and_finds_gaps() -> None:
+    tracker = IntervalTracker()
+    tracker.add(0.0, 20.0)
+    tracker.add(20.0, 50.0)
+    tracker.add(120.0, 150.0)
+
+    assert tracker.as_tuples() == [(0.0, 50.0), (120.0, 150.0)]
+    assert tracker.is_covered(15.0) is True
+    assert tracker.is_covered(60.0) is False
+    assert tracker.buffered_ahead(10.0) == 40.0
+    assert tracker.next_uncovered_from(0.0, 200.0) == (50.0, 120.0)
+    assert tracker.next_uncovered_from(0.0, 45.0) is None
+    assert tracker.next_uncovered_from(125.0, 200.0) == (150.0, 200.0)
+
+
+def test_out_of_order_translation_does_not_cover_missing_cues_or_reorder_context(tmp_path: Path) -> None:
+    video = tmp_path / "parallel.mp4"
+    video.write_bytes(b"fixture")
+    settings = AppSettings(_env_file=None, temp_dir=tmp_path / "temp", cache_db_path=tmp_path / "cache.db",
+                           session_state_db_path=tmp_path / "states.db")
+    observed_contexts = []
+    partial_coverage = []
+
+    class OutOfOrderTranslator(TranslatorInterface):
+        translator_id = "out_of_order"
+
+        def translate_batch(self, texts, *, context_before=None, on_group_translated=None, **kwargs):
+            observed_contexts.append(list(context_before or []))
+            translated = [f"번역({text})" for text in texts]
+            if on_group_translated:
+                for i in reversed(range(len(texts))):
+                    on_group_translated([i], [translated[i]])
+                    if len(observed_contexts) == 1:
+                        with session._cond:
+                            partial_coverage.append(session._intervals.is_covered(0.2))
+            return translated
+
+    manager = LivePlayerManager(settings, audio_extractor=MockLongAudioExtractor(20),
+                               asr_registry=MockAsrRegistry(MockChunkAsrEngine()),
+                               translator_registry=MockTranslatorRegistry(OutOfOrderTranslator()),
+                               cache_repo=SqliteTranslationCache(settings.cache_db_path))
+    session = manager.create_session(LivePlayerOptions(video_path=video, buffer_mode="full", lookahead_sec=0,
+                                      first_chunk_sec=18, chunk_sec=20, batch_schedule=[2, 2],
+                                      use_saved_state=False, use_translation_cache=False), auto_start=False)
+    session.start()
+    try:
+        assert _wait_until(lambda: session.status == LiveSessionStatus.COMPLETED)
+        assert partial_coverage == [False, False]
+        assert len(observed_contexts) >= 2
+        assert "0.2s" in observed_contexts[1][0]
+        assert "2.4s" in observed_contexts[1][1]
+        assert session._intervals.is_covered(0.2)
+    finally:
+        manager.stop_session(session.session_id)
+
+
+def test_live_player_adaptive_batches_bounded_lookahead_and_seek_skip(tmp_path: Path) -> None:
+    video = tmp_path / "long_mock.mp4"
+    video.write_bytes(b"fake")
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+
+    extractor = MockLongAudioExtractor(duration_sec=600.0)
+    translator = BatchRecordingTranslator()
+    manager = LivePlayerManager(
+        settings,
+        audio_extractor=extractor,
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    options = LivePlayerOptions(
+        video_path=video,
+        lookahead_sec=60.0,
+        first_chunk_sec=18.0,
+        chunk_sec=24.0,
+        chunk_overlap_sec=0.0,
+        batch_schedule=[2, 4, 8],
+        use_translation_cache=False,
+    )
+    session = manager.create_session(options)
+    _, evt_q = session.subscribe_with_snapshot()
+
+    try:
+        # 1) 0초부터 lookahead(60초)까지만 선행 작업 후 자동 대기(PAUSED_LOOKAHEAD) 전환 확인
+        assert _wait_until(lambda: session.status == LiveSessionStatus.PAUSED_LOOKAHEAD)
+        phases: set[str] = set()
+        while not evt_q.empty():
+            ev = evt_q.get_nowait()
+            if ev and ev.get("type") == "work_progress":
+                phases.add(ev["phase"])
+        session.unsubscribe(evt_q)
+        assert {"probe", "extract", "asr", "translate"}.issubset(phases)
+
+        snap, q = session.subscribe_with_snapshot()
+        session.unsubscribe(q)
+        assert snap["buffered_ahead_sec"] >= 59.0
+        assert all(iv["end_sec"] <= 60.5 for iv in snap["covered_intervals"])
+
+        # 2) 초반 배치 스케줄 검증: 첫 배치 2문장 -> 다음 4문장 -> 이후 최대 8문장 배치 확인
+        assert translator.batch_sizes[0] == 2
+        assert translator.batch_sizes[1] == 4
+        assert 8 in translator.batch_sizes
+
+        # 2-b) 하트비트 재생 진행 시 선행 버퍼가 추가 전진하는지 확인 (30초 재생 -> 90초까지 선행)
+        session.heartbeat(30.0)
+        assert _wait_until(
+            lambda: any(iv["end_sec"] >= 89.0 for iv in session._intervals.to_list())
+            and session.status == LiveSessionStatus.PAUSED_LOOKAHEAD
+        )
+
+        # 3) 스킵(320초 지점 점프) 시 미처리 구간 우선 분석 및 배치 스케줄 2문장 리셋 검증
+        prev_batch_count = len(translator.batch_sizes)
+        ack = session.seek(320.0)
+        assert ack["preempted"] is True
+        assert ack["batch_target"] == 2
+
+        assert _wait_until(
+            lambda: any(
+                iv["start_sec"] <= 320.0 < iv["end_sec"] for iv in session._intervals.to_list()
+            )
+            and session.status == LiveSessionStatus.PAUSED_LOOKAHEAD
+        )
+        # 스킵 직후 새 에포크의 첫 배치도 2문장이어야 함
+        assert translator.batch_sizes[prev_batch_count] == 2
+
+        # 4) 이미 처리된 구간(예: 10초)으로 되돌아가면 불필요한 preemption 없이 재생 유지
+        back_ack = session.seek(10.0)
+        assert back_ack["already_covered"] is True
+        assert back_ack["preempted"] is False
+
+        # 5) .smi 내보내기 검증
+        saved = manager.export_session_subtitles(session.session_id, formats=["smi"])
+        assert saved["smi"].exists()
+        assert "<SAMI>" in saved["smi"].read_text(encoding="utf-8")
+    finally:
+        manager.stop_session(session.session_id)
+
+
+def test_merge_and_collect_clamps_stretched_duration_and_clips_overlaps(tmp_path: Path) -> None:
+    video = tmp_path / "dummy.mp4"
+    video.write_bytes(b"fake")
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+
+    extractor = MockLongAudioExtractor(duration_sec=120.0)
+    translator = BatchRecordingTranslator()
+    session = LivePlayerSession(
+        session_id="test_clamp",
+        options=LivePlayerOptions(video_path=video),
+        settings=settings,
+        audio_extractor=extractor,
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    candidates = [
+        # 0.01초짜리 플래시 노이즈 세그먼트는 필터링
+        SubtitleSegment(
+            index=1,
+            start_sec=10.0,
+            end_sec=10.01,
+            source_text="あ",
+            translated_text="아",
+        ),
+        # 24초->39초(15초)로 비정상 연장된 짧은 대사는 최대 길이 상한 적용
+        SubtitleSegment(
+            index=2,
+            start_sec=24.0,
+            end_sec=39.0,
+            source_text="お会いしてます?",
+            translated_text="만나고 있어요?",
+        ),
+        # 직전 클램핑된 구간 말미와 겹치는 후속 세그먼트는 겹치지 않게 클리핑
+        SubtitleSegment(
+            index=3,
+            start_sec=27.5,
+            end_sec=29.2,
+            source_text="はい、そうです",
+            translated_text="네, 맞아요",
+        ),
+    ]
+
+    with session._cond:
+        added = session._merge_and_collect_new_locked(candidates)
+
+    assert len(added) == 2
+    first, second = added
+    assert first.start_sec == 24.0
+    assert first.end_sec <= 27.5 - 0.02 + 1e-6
+    assert (first.end_sec - first.start_sec) <= 6.5
+    assert second.start_sec == 27.5
+    assert second.end_sec >= 29.0
+    assert first.end_sec < second.start_sec
+
+
+def test_interval_tracker_covered_span_in_range() -> None:
+    tracker = IntervalTracker()
+    tracker.add(10.0, 25.0)
+    tracker.add(40.0, 70.0)
+    assert tracker.covered_span_in_range(0.0, 50.0) == 25.0
+    assert tracker.covered_span_in_range(15.0, 45.0) == 15.0
+    assert tracker.covered_span_in_range(26.0, 39.0) == 0.0
+
+
+def test_work_progress_is_monotonic_and_hysteresis_blocks_micro_chunks(tmp_path: Path) -> None:
+    video = tmp_path / "long_mock_hyst.mp4"
+    video.write_bytes(b"fake")
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+
+    extractor = MockLongAudioExtractor(duration_sec=600.0)
+    translator = BatchRecordingTranslator()
+    manager = LivePlayerManager(
+        settings,
+        audio_extractor=extractor,
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    options = LivePlayerOptions(
+        video_path=video,
+        lookahead_sec=60.0,
+        first_chunk_sec=18.0,
+        chunk_sec=24.0,
+        chunk_overlap_sec=0.0,
+        batch_schedule=[2, 4, 8],
+        use_translation_cache=False,
+    )
+    session = manager.create_session(options)
+    _, evt_q = session.subscribe_with_snapshot()
+
+    try:
+        assert _wait_until(lambda: session.status == LiveSessionStatus.PAUSED_LOOKAHEAD)
+
+        percents: list[int] = []
+        buffer_percents: list[int] = []
+        while not evt_q.empty():
+            ev = evt_q.get_nowait()
+            if not ev:
+                continue
+            if ev.get("type") == "work_progress":
+                percents.append(int(ev["percent"]))
+            elif ev.get("type") == "buffer_progress":
+                buffer_percents.append(int(ev["percent"]))
+                percents.append(int(ev["percent"]))
+        session.unsubscribe(evt_q)
+
+        # 2->4->8 배치 전환 및 청크 경계에서도 전체 진행률(%)이 역행(감소)하지 않아야 함
+        assert len(percents) >= 4
+        assert percents == sorted(percents)
+        assert buffer_percents[-1] == 100
+
+        # PAUSED_LOOKAHEAD 상태에서 2초 재생(임계값 12초 미만) 시 1~2초짜리 마이크로 청크 재가동 금지
+        extract_count_before = len(extractor.extracted_ranges)
+        hb = session.heartbeat(2.0)
+        assert hb["status"] == LiveSessionStatus.PAUSED_LOOKAHEAD.value
+        assert hb["buffer_percent"] >= 95
+        time.sleep(0.15)
+        assert len(extractor.extracted_ranges) == extract_count_before
+        assert session.status == LiveSessionStatus.PAUSED_LOOKAHEAD
+    finally:
+        manager.stop_session(session.session_id)
+
+
+def test_full_buffer_mode_prioritizes_forward_then_backfills_and_completes(tmp_path: Path) -> None:
+    video = tmp_path / "full_mode_mock.mp4"
+    video.write_bytes(b"fake")
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+
+    extractor = MockLongAudioExtractor(duration_sec=120.0)
+    translator = BatchRecordingTranslator()
+    manager = LivePlayerManager(
+        settings,
+        audio_extractor=extractor,
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    # 중간(60초) 위치에서 Full 모드로 시작 -> 전방(60~120초) 우선 후, 앞부분(0~60초) 자동 백필 및 COMPLETED 전환 검증
+    options = LivePlayerOptions(
+        video_path=video,
+        start_sec=60.0,
+        buffer_mode="full",
+        lookahead_sec=0.0,
+        first_chunk_sec=20.0,
+        chunk_sec=30.0,
+        chunk_overlap_sec=0.0,
+        batch_schedule=[2, 4, 8],
+        use_translation_cache=False,
+    )
+    session = manager.create_session(options)
+    snapshot, evt_q = session.subscribe_with_snapshot()
+
+    try:
+        assert _wait_until(lambda: session.status == LiveSessionStatus.COMPLETED, timeout=8.0)
+
+        completed_events = []
+        if snapshot.get("status") == "completed":
+            completed_events.append(snapshot)
+        while not evt_q.empty():
+            ev = evt_q.get_nowait()
+            if ev and ev.get("type") == "status" and ev.get("status") == "completed":
+                completed_events.append(ev)
+        session.unsubscribe(evt_q)
+
+        assert len(completed_events) >= 1
+        assert completed_events[-1]["buffer_percent"] == 100
+        assert completed_events[-1]["buffer_mode"] == "full"
+
+        # 첫 추출은 반드시 60초(전방)부터 시작하고, 나중 추출은 0초(백필)를 채워 전체 [0, 120] 완성해야 함
+        assert extractor.extracted_ranges[0][0] == 60.0
+        assert any(s < 1.0 for s, _e in extractor.extracted_ranges)
+        assert session._intervals.as_tuples() == [(0.0, 120.0)]
+    finally:
+        manager.stop_session(session.session_id)
+
+
+def test_smart_batch_scheduler_policies_and_flush_triggers() -> None:
+    scheduler = AdaptiveBatchScheduler()
+
+    # 1) 초기 단계: 초저지연 2문장
+    p0 = scheduler.select_policy(effective_ahead_sec=0.0, is_paused=False, is_backfill=False)
+    assert p0.target_count == 2
+    assert "초저지연" in p0.label
+
+    scheduler.advance()  # stage 1
+    scheduler.advance()  # stage 2
+
+    # 2) 버퍼 고갈 직전(< 8초): 자동으로 긴급 추격 2문장 축소
+    p_urgent = scheduler.select_policy(effective_ahead_sec=5.0, is_paused=False, is_backfill=False)
+    assert p_urgent.target_count == 2
+    assert "긴급" in p_urgent.label
+
+    # 3) 일반 여유(20~59초): 표준 8문장 / 일시정지 or 백필 or 60초 이상 여유: 고속 12문장
+    p_std = scheduler.select_policy(effective_ahead_sec=30.0, is_paused=False, is_backfill=False)
+    assert p_std.target_count == 8
+    p_paused = scheduler.select_policy(effective_ahead_sec=5.0, is_paused=True, is_backfill=False)
+    assert p_paused.target_count == 12
+    assert "고속" in p_paused.label
+    p_backfill = scheduler.select_policy(effective_ahead_sec=0.0, is_paused=False, is_backfill=True)
+    assert p_backfill.target_count == 12
+
+    # 4) 다중 시그널 플러시: 글자수 상한 / 재생 근접 / 대기 상한
+    flush_chars, _, reason_chars = scheduler.should_flush(
+        pending_count=2,
+        total_chars=360,
+        wait_elapsed_sec=0.5,
+        first_start_sec=50.0,
+        playback_sec=20.0,
+        effective_ahead_sec=30.0,
+        is_paused=False,
+        is_backfill=False,
+    )
+    assert flush_chars is True
+    assert reason_chars == "chars"
+
+    flush_prox, _, reason_prox = scheduler.should_flush(
+        pending_count=2,
+        total_chars=30,
+        wait_elapsed_sec=0.5,
+        first_start_sec=22.0,
+        playback_sec=20.0,
+        effective_ahead_sec=30.0,
+        is_paused=False,
+        is_backfill=False,
+    )
+    assert flush_prox is True
+    assert reason_prox == "proximity"
+
+    # 일시정지 중에는 재생 근접 플러시 대신 고속 배치로 모아야 함
+    flush_paused, _, reason_paused = scheduler.should_flush(
+        pending_count=2,
+        total_chars=30,
+        wait_elapsed_sec=7.0,
+        first_start_sec=22.0,
+        playback_sec=20.0,
+        effective_ahead_sec=30.0,
+        is_paused=True,
+        is_backfill=False,
+    )
+    assert flush_paused is False
+    assert reason_paused == ""
+
+    flush_deadline, _, reason_deadline = scheduler.should_flush(
+        pending_count=1,
+        total_chars=20,
+        wait_elapsed_sec=6.5,
+        first_start_sec=50.0,
+        playback_sec=20.0,
+        effective_ahead_sec=30.0,
+        is_paused=False,
+        is_backfill=False,
+    )
+    assert flush_deadline is True
+    assert reason_deadline == "deadline"
+
+
+def test_full_completion_seek_never_reprocesses_and_auto_save_restores_without_gpu(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    video = tmp_path / "saved_movie.mp4"
+    video.write_bytes(b"fake_movie_payload")
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+
+    extractor1 = MockLongAudioExtractor(duration_sec=120.0)
+    translator1 = BatchRecordingTranslator()
+    manager1 = LivePlayerManager(
+        settings,
+        audio_extractor=extractor1,
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator1),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    opts = LivePlayerOptions(
+        video_path=video,
+        buffer_mode="full",
+        lookahead_sec=0.0,
+        first_chunk_sec=20.0,
+        chunk_sec=30.0,
+        chunk_overlap_sec=0.0,
+        use_translation_cache=False,
+    )
+    s1 = manager1.create_session(opts)
+    try:
+        assert _wait_until(lambda: s1.status == LiveSessionStatus.COMPLETED, timeout=8.0)
+        orig_segments = s1.get_segments_sorted()
+        assert len(orig_segments) > 10
+        extract_calls_after_complete = len(extractor1.extracted_ranges)
+
+        # Full 완료 후 영상 중간(45초)·처음(0초)·종료 직전(119.97초) 스킵해도 재작업/preemption 금지
+        for seek_pos in (45.0, 0.0, 119.97):
+            ack = s1.seek(seek_pos)
+            assert ack["already_covered"] is True
+            assert ack["preempted"] is False
+            assert ack["status"] == LiveSessionStatus.COMPLETED.value
+            assert ack["buffer_percent"] == 100
+        assert len(extractor1.extracted_ranges) == extract_calls_after_complete
+
+        # zlib 압축 저장 크기 확인 (비압축 JSON 대비 현저히 작아야 함)
+        raw_json_bytes = len(
+            json.dumps([seg.to_dict() for seg in orig_segments], ensure_ascii=False).encode("utf-8")
+        )
+        assert 0 < s1.saved_compressed_bytes < raw_json_bytes
+    finally:
+        manager1.stop_session(s1.session_id)
+
+    # 동일 영상 재오픈: 자동 로드로 즉시 COMPLETED 복원 & GPU/오디오 추출 0회
+    extractor2 = MockLongAudioExtractor(duration_sec=120.0)
+    translator2 = BatchRecordingTranslator()
+    manager2 = LivePlayerManager(
+        settings,
+        audio_extractor=extractor2,
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator2),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+    s2 = manager2.create_session(opts)
+    try:
+        assert s2.restored_from_save is True
+        assert s2.status == LiveSessionStatus.COMPLETED
+        assert len(s2.get_segments_sorted()) == len(orig_segments)
+        assert extractor2.extracted_ranges == []
+        assert translator2.batch_sizes == []
+
+        snap, q = s2.subscribe_with_snapshot()
+        s2.unsubscribe(q)
+        assert snap["status"] == LiveSessionStatus.COMPLETED.value
+        assert snap["restored_from_save"] is True
+        assert snap["buffer_percent"] == 100
+        assert len(snap["segments"]) == len(orig_segments)
+    finally:
+        manager2.stop_session(s2.session_id)
+
+    # ignore_saved_state=True: 기존 저장 상태를 무시하고 처음부터 다시 작업
+    extractor3 = MockLongAudioExtractor(duration_sec=120.0)
+    translator3 = BatchRecordingTranslator()
+    manager3 = LivePlayerManager(
+        settings,
+        audio_extractor=extractor3,
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator3),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+    rework_opts = LivePlayerOptions(
+        video_path=video,
+        buffer_mode="full",
+        lookahead_sec=0.0,
+        first_chunk_sec=20.0,
+        chunk_sec=30.0,
+        chunk_overlap_sec=0.0,
+        use_translation_cache=False,
+        ignore_saved_state=True,
+    )
+    s3 = manager3.create_session(rework_opts)
+    try:
+        assert s3.restored_from_save is False
+        assert _wait_until(lambda: s3.status == LiveSessionStatus.COMPLETED, timeout=8.0)
+        assert len(extractor3.extracted_ranges) >= 4
+        assert len(translator3.batch_sizes) >= 1
+    finally:
+        manager3.stop_session(s3.session_id)
+
+
+def test_full_mode_long_video_ramps_to_bulk_and_completes_middle_to_backfill(tmp_path: Path) -> None:
+    video = tmp_path / "long_full_mock.mp4"
+    video.write_bytes(b"fake")
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+        live_full_chunk_sec=180.0,
+        live_full_asr_batch_size=4,
+    )
+    settings.ensure_directories()
+
+    class LongDenseAsrEngine:
+        engine_id = "mock_dense"
+
+        def __init__(self) -> None:
+            self.observed_batch_sizes: list[int] = []
+
+        def transcribe_stream(
+            self,
+            audio_path: Path,
+            options: PipelineOptions,
+            on_detected_language: Optional[Any] = None,
+            cancel_check: Optional[Any] = None,
+        ) -> Any:
+            if on_detected_language is not None:
+                on_detected_language("ja", 0.99)
+            self.observed_batch_sizes.append(int(getattr(options, "asr_batch_size", 1)))
+            # 파일 이름/extract_dur와 무관하게 최대 20개 완결 가짜 문장 생성(일괄 배치 확인용)
+            for idx in range(20):
+                yield AsrSegment(
+                    index=idx + 1,
+                    start_sec=0.2 + idx * 1.4,
+                    end_sec=1.3 + idx * 1.4,
+                    text=f"DENSE_{idx}.",
+                    language="ja",
+                )
+
+    extractor = MockLongAudioExtractor(duration_sec=600.0)
+    asr = LongDenseAsrEngine()
+    translator = BatchRecordingTranslator()
+    manager = LivePlayerManager(
+        settings,
+        audio_extractor=extractor,
+        asr_registry=MockAsrRegistry(asr),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    # 중간(300초) 위치에서 600초 영상 Full 모드 시작 -> 점진 확장(18->30->90->162) + 백필(180+120)
+    opts = LivePlayerOptions(
+        video_path=video,
+        start_sec=300.0,
+        buffer_mode="full",
+        lookahead_sec=0.0,
+        first_chunk_sec=18.0,
+        chunk_sec=30.0,
+        chunk_overlap_sec=0.0,
+        use_translation_cache=False,
+        use_saved_state=False,
+    )
+    session = manager.create_session(opts)
+    try:
+        assert _wait_until(lambda: session.status == LiveSessionStatus.COMPLETED, timeout=10.0)
+        spans = [dur for _s, dur in extractor.extracted_ranges]
+        # 점진 확장으로 인해 90초/180초급 대용량 청크가 생성되어야 함
+        assert max(spans) >= 150.0
+        # 초기 청크(asr_batch_size=1) 후 일괄/백필 청크는 asr_batch_size=4로 전환되어야 함
+        assert 1 in asr.observed_batch_sizes
+        assert 4 in asr.observed_batch_sizes
+        # 전방 [300, 600]이 백필 [0, 300)보다 먼저 완료되어야 함
+        fwd_starts = [s for s, _ in extractor.extracted_ranges if s >= 300.0]
+        back_starts = [s for s, _ in extractor.extracted_ranges if s < 300.0]
+        assert fwd_starts and back_starts
+        first_back_idx = extractor.extracted_ranges.index(
+            next(item for item in extractor.extracted_ranges if item[0] < 300.0)
+        )
+        assert all(idx < first_back_idx for idx, item in enumerate(extractor.extracted_ranges) if item[0] >= 300.0)
+        # 일괄 구간에서는 16문장 wave 단위 번역이 실행되어야 함
+        assert max(translator.batch_sizes) >= 16
+    finally:
+        manager.stop_session(session.session_id)
+
+
+def test_full_mode_ultra_long_video_ramps_to_360s(tmp_path: Path) -> None:
+    video = tmp_path / "ultra_long_full_mock.mp4"
+    video.write_bytes(b"fake")
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+        live_full_chunk_sec=180.0,
+        live_full_long_chunk_sec=360.0,
+        live_full_asr_batch_size=8,
+    )
+    settings.ensure_directories()
+
+    class UltraLongAsrEngine:
+        engine_id = "mock_ultra_long"
+
+        def __init__(self) -> None:
+            self.observed_batch_sizes: list[int] = []
+
+        def transcribe_stream(
+            self,
+            audio_path: Path,
+            options: PipelineOptions,
+            on_detected_language: Optional[Any] = None,
+            cancel_check: Optional[Any] = None,
+        ) -> Any:
+            if on_detected_language is not None:
+                on_detected_language("ja", 0.99)
+            self.observed_batch_sizes.append(int(getattr(options, "asr_batch_size", 1)))
+            yield AsrSegment(
+                index=1,
+                start_sec=0.2,
+                end_sec=0.8,
+                text="ULTRA",
+                language="ja",
+            )
+
+    extractor = MockLongAudioExtractor(duration_sec=3600.0)
+    asr = UltraLongAsrEngine()
+    translator = BatchRecordingTranslator()
+    manager = LivePlayerManager(
+        settings,
+        audio_extractor=extractor,
+        asr_registry=MockAsrRegistry(asr),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(translator),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    opts = LivePlayerOptions(
+        video_path=video,
+        start_sec=1800.0,
+        buffer_mode="full",
+        lookahead_sec=0.0,
+        first_chunk_sec=18.0,
+        chunk_sec=30.0,
+        chunk_overlap_sec=0.0,
+        use_translation_cache=False,
+        use_saved_state=False,
+    )
+    session = manager.create_session(opts)
+    try:
+        assert _wait_until(lambda: session.status == LiveSessionStatus.COMPLETED, timeout=15.0)
+        spans = [dur for _s, dur in extractor.extracted_ranges]
+        # 1시간 이상 장편 영상에서는 대청크 상한(360초 = 6분)까지 확장되어야 함
+        assert max(spans) >= 350.0
+        assert 8 in asr.observed_batch_sizes
+    finally:
+        manager.stop_session(session.session_id)
+
+
+def test_standard_3min_full_mode_stays_streaming_and_buffer_guard_prevents_bulk_starvation(
+    tmp_path: Path,
+) -> None:
+    video = tmp_path / "three_min_sample.mp4"
+    video.write_bytes(b"fake")
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+        live_full_chunk_sec=180.0,
+        live_full_asr_batch_size=8,
+    )
+    settings.ensure_directories()
+
+    class RecordingAsrEngine:
+        engine_id = "mock_rec"
+
+        def __init__(self) -> None:
+            self.observed_batch_sizes: list[int] = []
+
+        def transcribe_stream(
+            self,
+            audio_path: Path,
+            options: PipelineOptions,
+            on_detected_language: Optional[Any] = None,
+            cancel_check: Optional[Any] = None,
+        ) -> Any:
+            if on_detected_language is not None:
+                on_detected_language("ja", 0.99)
+            self.observed_batch_sizes.append(int(getattr(options, "asr_batch_size", 1)))
+            yield AsrSegment(index=1, start_sec=0.2, end_sec=1.0, text="테스트", language="ja")
+
+    extractor = MockLongAudioExtractor(duration_sec=180.0)
+    asr = RecordingAsrEngine()
+    manager = LivePlayerManager(
+        settings,
+        audio_extractor=extractor,
+        asr_registry=MockAsrRegistry(asr),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(BatchRecordingTranslator()),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    opts = LivePlayerOptions(
+        video_path=video,
+        start_sec=0.0,
+        buffer_mode="full",
+        lookahead_sec=0.0,
+        first_chunk_sec=18.0,
+        chunk_sec=30.0,
+        chunk_overlap_sec=0.0,
+        use_translation_cache=False,
+        use_saved_state=False,
+    )
+    session = manager.create_session(opts)
+    try:
+        assert _wait_until(lambda: session.status == LiveSessionStatus.COMPLETED, timeout=8.0)
+        # 3분(180초<=210초) 일반 영상에서는 90~180초 대용량 일괄 청크로 빠지지 않고 저지연 스트리밍 유지
+        assert all(bs == 1 for bs in asr.observed_batch_sizes)
+        assert max((e - s) for s, e in extractor.extracted_ranges) <= 30.0 + 1e-6
+
+        # 600초 장편이라도 재생 위치가 따라붙어 선행 여유<45초이면 대청크 전환 차단
+        with session._cond:
+            session.duration_sec = 600.0
+            session.playback_sec = 330.0
+            session.is_paused = False
+            session._intervals = IntervalTracker()
+            session._intervals.add(300.0, 348.0)  # buffered_ahead = 18.0s < 45.0s
+            span_tight, bulk_tight = session._resolve_chunk_plan_params_locked(
+                is_backfill=False,
+                is_first=False,
+                chunk_index=2,
+            )
+            assert span_tight == 30.0
+            assert bulk_tight is False
+
+            session._intervals.add(348.0, 410.0)  # buffered_ahead = 80.0s >= 45.0s
+            span_safe, bulk_safe = session._resolve_chunk_plan_params_locked(
+                is_backfill=False,
+                is_first=False,
+                chunk_index=2,
+            )
+            assert span_safe >= 90.0
+            assert bulk_safe is True
+    finally:
+        manager.stop_session(session.session_id)
+
+
+def test_merge_and_collect_new_locked_preserves_distinct_overlapping_cues(tmp_path: Path) -> None:
+    from core.domain.models import SubtitleSegment
+
+    video = tmp_path / "overlap_cues.mp4"
+    video.write_bytes(b"fake")
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+    session = LivePlayerSession(
+        "overlap-merge-test",
+        LivePlayerOptions(video_path=video, use_translation_cache=False, use_saved_state=False),
+        settings,
+        audio_extractor=MockLongAudioExtractor(duration_sec=20.0),
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(BatchRecordingTranslator()),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    with session._cond:
+        added1 = session._merge_and_collect_new_locked(
+            [
+                SubtitleSegment(
+                    index=1,
+                    start_sec=0.20,
+                    end_sec=2.40,
+                    source_text="There are features that's going to blow",
+                    translated_text="당신을 놀라게 할 기능들이 있고,",
+                )
+            ]
+        )
+        added2 = session._merge_and_collect_new_locked(
+            [
+                SubtitleSegment(
+                    index=2,
+                    start_sec=1.40,
+                    end_sec=4.60,
+                    source_text="your mind, and then there are features",
+                    translated_text="지갑을 털어갈 기능들도 있습니다.",
+                ),
+                # 동일 시작점(<=0.25s)의 동일/중복 문장은 걸러야 함
+                SubtitleSegment(
+                    index=3,
+                    start_sec=0.25,
+                    end_sec=2.45,
+                    source_text="there are features that's going to blow",
+                    translated_text="중복 대사",
+                ),
+            ]
+        )
+        assert len(added1) == 1
+        assert len(added2) == 1
+        assert added2[0].source_text == "your mind, and then there are features"
+        assert len(session._segments) == 2
+
+
+def test_merge_deduplicates_chunk_overlap_near_simultaneous_and_seam_echo(tmp_path: Path) -> None:
+    from core.domain.models import SubtitleSegment
+
+    video = tmp_path / "chunk_dup_cues.mp4"
+    video.write_bytes(b"fake")
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+    session = LivePlayerSession(
+        "chunk-dup-test",
+        LivePlayerOptions(video_path=video, use_translation_cache=False, use_saved_state=False),
+        settings,
+        audio_extractor=MockLongAudioExtractor(duration_sec=120.0),
+        asr_registry=MockAsrRegistry(MockChunkAsrEngine()),  # type: ignore[arg-type]
+        translator_registry=MockTranslatorRegistry(BatchRecordingTranslator()),  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+
+    with session._cond:
+        added_a = session._merge_and_collect_new_locked(
+            [
+                SubtitleSegment(
+                    index=1,
+                    start_sec=46.155,
+                    end_sec=47.40,
+                    source_text="For years, I've honed my survival skills.",
+                    translated_text="오랫동안 생존 기술을 갈고 닦았지.",
+                    speech_onset_sec=46.155,
+                )
+            ]
+        )
+        updated: list[SubtitleSegment] = []
+        added_b = session._merge_and_collect_new_locked(
+            [
+                SubtitleSegment(
+                    index=2,
+                    start_sec=46.500,
+                    end_sec=49.460,
+                    source_text="I've honed my survival skills in every corner of the planet.",
+                    translated_text="지구 구석구석 생존 기술 다 연마했어.",
+                    tier="refined",
+                    speech_onset_sec=46.500,
+                )
+            ],
+            updated_out=updated,
+        )
+        assert len(added_a) == 1
+        assert len(added_b) == 0
+        assert len(updated) == 1
+        assert updated[0].index == added_a[0].index
+        assert updated[0].start_sec == 46.155
+        assert updated[0].end_sec == 49.46
+        assert "every corner of the planet" in updated[0].source_text
+
+        added_c = session._merge_and_collect_new_locked(
+            [
+                SubtitleSegment(
+                    index=3,
+                    start_sec=72.315,
+                    end_sec=76.840,
+                    source_text="No film crew, no food, no water, no tools, and just a bare minimum.",
+                    translated_text="촬영팀도 음식도 물도 없이 최소한의 것만 가지고.",
+                ),
+                SubtitleSegment(
+                    index=4,
+                    start_sec=76.860,
+                    end_sec=78.600,
+                    source_text="and just the bare minimum of clothes.",
+                    translated_text="옷은 정말 최소한만 챙겼지.",
+                ),
+            ]
+        )
+        assert len(added_c) == 1
+        assert "No film crew" in added_c[0].source_text
+
+        # 동일 시점(차이 < 0.38s)에 다른 텍스트가 들어와도 0.35초 겹침 스텁을 만들지 않아야 함
+        added_d = session._merge_and_collect_new_locked(
+            [
+                SubtitleSegment(
+                    index=5,
+                    start_sec=90.00,
+                    end_sec=91.80,
+                    source_text="First decode line.",
+                    translated_text="첫 번째 자막",
+                ),
+                SubtitleSegment(
+                    index=6,
+                    start_sec=90.30,
+                    end_sec=91.50,
+                    source_text="Second decode alternative.",
+                    translated_text="두 번째 자막",
+                ),
+            ]
+        )
+        assert len(added_d) == 1
+        assert len(session._segments) == 3
+        for prev_s, next_s in zip(session._segments, session._segments[1:]):
+            assert prev_s.end_sec <= next_s.start_sec + 1e-6
+
+
+
+

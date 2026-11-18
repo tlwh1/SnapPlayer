@@ -1,0 +1,410 @@
+"""실시간 자막 더빙(TTS) 전처리, 무음 트리밍, 구간 맞추기(Pacing) 및 인메모리 LRU 캐시 서비스."""
+
+from __future__ import annotations
+
+import inspect
+import io
+import re
+import threading
+import wave
+from collections import OrderedDict
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, Iterator, Optional
+
+import numpy as np
+
+from core.infra.tts.registry import TtsEngineRegistry
+from core.infra.tts.time_stretch import wsola_time_stretch
+from core.logger import get_logger
+
+
+logger = get_logger("substream.service.tts")
+
+_STAGE_DIRECTION_RE = re.compile(
+    r"[\[(](?:음악|효과음|박수|웃음|한숨|배경음|BGM|SFX|music|applause|laughter|♪[^\])]*)[\])]",
+    re.IGNORECASE,
+)
+# 외국어/원어 표기 뒤 한글 음역·번역 병기: "quinzee(퀸지)를" -> "퀸지를"
+_FOREIGN_WITH_KO_GLOSS_RE = re.compile(
+    r"\b([A-Za-z][A-Za-z0-9\-_'’]*|[\u3040-\u30ff\u3400-\u9fff]+)\s*\(([가-힣][가-힣0-9\s·\-]*)\)"
+)
+# 한글/영문/숫자 뒤 괄호 원어 병기 제거: "퀸지(quinzee)를" -> "퀸지를", "도쿄(東京)에" -> "도쿄에"
+_FOREIGN_PAREN_GLOSS_RE = re.compile(
+    r"\s*\((?=[^)]*[A-Za-z\u3040-\u30ff\u3400-\u9fff])[A-Za-z0-9\s\-_.'’·,:;/!?+&~\u3040-\u30ff\u3400-\u9fff]+\)"
+)
+_PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_DOLLAR_RE = re.compile(r"\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
+_EURO_RE = re.compile(r"€\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
+_YEN_RE = re.compile(r"[¥￥]\s*(\d+(?:,\d{3})*(?:\.\d+)?)")
+_VERSION_RE = re.compile(r"\bv\.?(\d+(?:\.\d+)+)\b", re.IGNORECASE)
+_VS_TOKEN_RE = re.compile(r"(?<=\s)vs\.?(?=\s|$)", re.IGNORECASE)
+_HAS_SPEECH_CHAR_RE = re.compile(r"[0-9A-Za-z가-힣ぁ-んァ-ヶ一-龥]")
+_KO_TTS_DISALLOWED_RE = re.compile(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶ一-龥\s.,?!]")
+_GEN_TTS_DISALLOWED_RE = re.compile(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶ一-龥\s.,?!'’\-。、？！]")
+_JSON_TTS_ARTIFACT_RE = re.compile(r"\(\s*\}\s*\)\s*,?\s*\{?|\}\s*,?\s*\{|\{\s*\}|^\s*[)\]]+\s*,?\s*")
+_DECORATIVE_TTS_SYMBOL_RE = re.compile(r"(?:>{2,}|<{2,}|[▶▷♪♫★☆※•·]+|ㅡ{2,}|─{2,}|—{2,}|--+)")
+_MAX_TTS_CHARS = 280
+
+
+def normalize_tts_text(raw_text: str, lang: str = "ko") -> str:
+    """화면 자막 텍스트를 TTS 엔진이 오류 없이 낭독하도록 문자·기본 구두점(. , ? !) 중심으로 정제합니다."""
+    text = str(raw_text or "").replace("\r\n", " ").replace("\n", " ").strip()
+    if not text:
+        return ""
+    text = _JSON_TTS_ARTIFACT_RE.sub(" ", text)
+    text = _STAGE_DIRECTION_RE.sub(" ", text)
+    text = _DECORATIVE_TTS_SYMBOL_RE.sub(" ", text)
+    if (lang or "ko").strip().lower().startswith("ko"):
+        # 원어 병기 중복 발음 방지: "퀸지(quinzee)를" -> "퀸지를", "quinzee(퀸지)를" -> "퀸지를"
+        text = _FOREIGN_WITH_KO_GLOSS_RE.sub(r"\2", text)
+        text = _FOREIGN_PAREN_GLOSS_RE.sub("", text)
+        text = re.sub(r"[()]", " ", text)
+        text = _PERCENT_RE.sub(r"\1퍼센트", text)
+        text = _DOLLAR_RE.sub(r"\1달러", text)
+        text = _EURO_RE.sub(r"\1유로", text)
+        text = _YEN_RE.sub(r"\1엔", text)
+        text = _VERSION_RE.sub(r"버전 \1", text)
+        text = _VS_TOKEN_RE.sub("대", text)
+    text = re.sub(r"\s*\.{3,}\s*|…+", ", ", text)
+    text = re.sub(r"\s*→\s*", "에서 ", text)
+    # TTS 발화 안정성을 위해 글자·공백·문장부호(. , ? !) 외 특수문자·괄호·단독 자모 ㅡ 제거
+    if (lang or "ko").strip().lower().startswith("ko"):
+        text = re.sub(r"(?:^|\s)ㅡ+(?=\s|$|[.,?!])", " ", text)
+        text = _KO_TTS_DISALLOWED_RE.sub(" ", text)
+    else:
+        text = _GEN_TTS_DISALLOWED_RE.sub(" ", text)
+    text = re.sub(r"\s+([.,?!])", r"\1", text)
+    text = re.sub(r"([?!])\.+", r"\1", text)
+    text = re.sub(r"([.,?!])\1+", r"\1", text)
+    text = re.sub(r",\s*\.", ".", text)
+    text = re.sub(r"\.\s*,", ".", text)
+    text = re.sub(r"\s+", " ", text).strip(" ,")
+    if not _HAS_SPEECH_CHAR_RE.search(text):
+        return ""
+    if len(text) > _MAX_TTS_CHARS:
+        text = text[:_MAX_TTS_CHARS].rstrip()
+    return text
+
+
+def trim_silence(
+    samples: np.ndarray,
+    sample_rate: int,
+    *,
+    threshold: float = 0.006,
+    head_pad_sec: float = 0.02,
+    tail_pad_sec: float = 0.035,
+    fade_sec: float = 0.012,
+) -> np.ndarray:
+    """모델 앞뒤의 긴 무음 패딩(~0.5초+)을 제거해 자막 타임코드 시작점에 밀착시킵니다."""
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0 or sample_rate <= 0:
+        return arr
+
+    active_idx = np.flatnonzero(np.abs(arr) > float(threshold))
+    if active_idx.size == 0:
+        return np.zeros(0, dtype=np.float32)
+
+    head_pad = int(max(0.0, head_pad_sec) * sample_rate)
+    tail_pad = int(max(0.0, tail_pad_sec) * sample_rate)
+    start = max(0, int(active_idx[0]) - head_pad)
+    end = min(arr.size, int(active_idx[-1]) + 1 + tail_pad)
+    sliced = np.array(arr[start:end], dtype=np.float32, copy=True)
+
+    fade_len = min(int(max(0.0, fade_sec) * sample_rate), sliced.size // 4)
+    if fade_len > 1:
+        ramp_in = np.linspace(0.0, 1.0, fade_len, dtype=np.float32)
+        ramp_out = np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
+        sliced[:fade_len] *= ramp_in
+        sliced[-fade_len:] *= ramp_out
+
+    peak = float(np.max(np.abs(sliced)))
+    if peak > 0.96:
+        sliced *= 0.96 / peak
+    return sliced
+
+
+def encode_wav_pcm16(samples: np.ndarray, sample_rate: int) -> bytes:
+    """모노 float32 파형을 브라우저 Web Audio 디코딩용 16-bit PCM WAV 바이트로 인코딩합니다."""
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    clipped = np.clip(arr, -1.0, 1.0)
+    pcm16 = (clipped * 32767.0).astype(np.int16)
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
+
+
+@dataclass(frozen=True)
+class TtsClipResult:
+    """합성된 TTS 오디오 클립 결과."""
+
+    wav_bytes: bytes
+    duration_sec: float
+    applied_speed: float
+    sample_rate: int
+    cached: bool = False
+
+
+class TtsDubbingService:
+    """실시간 더빙 클립 합성·구간 길이 맞춤·인메모리 LRU 캐시 관리 서비스."""
+
+    def __init__(
+        self,
+        registry: TtsEngineRegistry,
+        *,
+        max_cache_items: int = 320,
+        max_cache_bytes: int = 96 * 1024 * 1024,
+    ) -> None:
+        self._registry = registry
+        self._max_items = max(1, int(max_cache_items))
+        self._max_bytes = max(1024, int(max_cache_bytes))
+        self._cache_lock = threading.Lock()
+        self._cache: OrderedDict[tuple[Any, ...], TtsClipResult] = OrderedDict()
+        self._cache_bytes = 0
+        self._inflight_guard = threading.Lock()
+        self._inflight_locks: dict[tuple[Any, ...], list[Any]] = {}
+
+    @contextmanager
+    def _acquire_key_lock(self, key: tuple[Any, ...]) -> Iterator[None]:
+        with self._inflight_guard:
+            entry = self._inflight_locks.get(key)
+            if entry is None:
+                entry = [threading.Lock(), 0]
+                self._inflight_locks[key] = entry
+            entry[1] += 1
+            lock = entry[0]
+        lock.acquire()
+        try:
+            yield
+        finally:
+            lock.release()
+            with self._inflight_guard:
+                cur = self._inflight_locks.get(key)
+                if cur is entry:
+                    cur[1] -= 1
+                    if cur[1] <= 0:
+                        self._inflight_locks.pop(key, None)
+
+    def _cache_get(self, key: tuple[Any, ...]) -> Optional[TtsClipResult]:
+        with self._cache_lock:
+            item = self._cache.get(key)
+            if item is None:
+                return None
+            self._cache.move_to_end(key)
+            return TtsClipResult(
+                wav_bytes=item.wav_bytes,
+                duration_sec=item.duration_sec,
+                applied_speed=item.applied_speed,
+                sample_rate=item.sample_rate,
+                cached=True,
+            )
+
+    def _cache_put(self, key: tuple[Any, ...], result: TtsClipResult) -> None:
+        size = len(result.wav_bytes)
+        if size <= 0 or size > self._max_bytes:
+            return
+        with self._cache_lock:
+            prev = self._cache.pop(key, None)
+            if prev is not None:
+                self._cache_bytes -= len(prev.wav_bytes)
+            self._cache[key] = result
+            self._cache_bytes += size
+            while (len(self._cache) > self._max_items or self._cache_bytes > self._max_bytes) and self._cache:
+                _, evicted = self._cache.popitem(last=False)
+                self._cache_bytes -= len(evicted.wav_bytes)
+
+    def list_engines(self) -> list[dict[str, Any]]:
+        return self._registry.list_engines()
+
+    def list_voices(self, engine_id: str = "supertonic") -> list[dict[str, str]]:
+        return self._registry.get(engine_id).list_voices()
+
+    def warmup(self, engine_id: str = "supertonic") -> dict[str, Any]:
+        return self._registry.get(engine_id).warmup()
+
+    def get_cache_stats(self) -> dict[str, int]:
+        with self._cache_lock:
+            return {"items": len(self._cache), "bytes": int(self._cache_bytes)}
+
+    def clear_cache(self) -> dict[str, int]:
+        with self._cache_lock:
+            freed = int(self._cache_bytes)
+            cleared = len(self._cache)
+            self._cache.clear()
+            self._cache_bytes = 0
+            return {"cleared_items": cleared, "freed_bytes": freed}
+
+    @staticmethod
+    def _normalize_voice_id(engine_id: str, voice_id: str, speaker_gender: str = "") -> str:
+        if engine_id == "supertonic":
+            raw = (voice_id or "F1").strip().upper()
+            return "F1" if raw in ("", "AUTO") else raw
+        if engine_id == "qwen3_clone":
+            return "clone"
+        raw = (voice_id or "").strip().lower()
+        if raw in ("", "auto", "f1", "m1"):
+            if raw.startswith("m") or str(speaker_gender).strip().lower() == "male":
+                return "ryan"
+            return "sohee"
+        return raw
+
+    @staticmethod
+    def _invoke_synth(
+        engine: Any,
+        text: str,
+        *,
+        voice_id: str,
+        lang: str,
+        speed: float,
+        steps: int,
+        ref_audio_path: Optional[str],
+        ref_text: str,
+        ref_cache_key: str,
+        speaker_gender: str,
+        instruct: Optional[str],
+    ) -> tuple[Any, int]:
+        kwargs: dict[str, Any] = {
+            "voice_id": voice_id,
+            "lang": lang,
+            "speed": speed,
+            "steps": steps,
+        }
+        try:
+            sig = inspect.signature(engine.synthesize_waveform)
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            params = sig.parameters
+        except (TypeError, ValueError):
+            has_var_kw = False
+            params = {}
+
+        opt_values = {
+            "ref_audio_path": ref_audio_path,
+            "ref_text": ref_text,
+            "ref_cache_key": ref_cache_key,
+            "speaker_gender": speaker_gender,
+            "instruct": instruct,
+        }
+        for k, v in opt_values.items():
+            if has_var_kw or k in params:
+                kwargs[k] = v
+        return engine.synthesize_waveform(text, **kwargs)
+
+    def synthesize_clip(
+        self,
+        text: str,
+        *,
+        engine_id: str = "supertonic",
+        voice_id: str = "F1",
+        lang: str = "ko",
+        speed: float = 1.08,
+        steps: int = 5,
+        max_duration_sec: Optional[float] = None,
+        ref_audio_path: Optional[str] = None,
+        ref_text: str = "",
+        ref_cache_key: str = "",
+        speaker_gender: str = "",
+        instruct: Optional[str] = None,
+    ) -> Optional[TtsClipResult]:
+        """텍스트를 더빙용 WAV 클립으로 합성합니다. 비언어/빈 자막이면 None을 반환합니다."""
+        clean_lang = (lang or "ko").strip().lower()[:2] or "ko"
+        clean_text = normalize_tts_text(text, lang=clean_lang)
+        if not clean_text:
+            return None
+
+        clean_engine = (engine_id or "supertonic").strip().lower()
+        clean_voice = self._normalize_voice_id(clean_engine, voice_id, speaker_gender)
+        base_speed = max(0.75, min(1.55, float(speed)))
+        safe_steps = max(2, min(12, int(steps)))
+        slot_cap = round(float(max_duration_sec), 2) if max_duration_sec and max_duration_sec > 0 else 0.0
+        ref_key = str(ref_cache_key or ref_audio_path or "")
+        clean_instruct = str(instruct or "")
+
+        cache_key = (
+            clean_engine,
+            clean_voice,
+            clean_lang,
+            round(base_speed, 2),
+            safe_steps,
+            slot_cap,
+            ref_key,
+            str(speaker_gender or "").strip().lower(),
+            clean_instruct,
+            clean_text,
+        )
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
+
+        with self._acquire_key_lock(cache_key):
+            cached = self._cache_get(cache_key)
+            if cached is not None:
+                return cached
+
+            engine = self._registry.get(clean_engine)
+            raw_wave, sr = self._invoke_synth(
+                engine,
+                clean_text,
+                voice_id=clean_voice,
+                lang=clean_lang,
+                speed=base_speed,
+                steps=safe_steps,
+                ref_audio_path=ref_audio_path,
+                ref_text=ref_text,
+                ref_cache_key=ref_key,
+                speaker_gender=speaker_gender,
+                instruct=instruct,
+            )
+            trimmed = trim_silence(raw_wave, sr)
+            if trimmed.size == 0:
+                return None
+
+            applied_speed = base_speed
+            active_dur = trimmed.size / float(sr)
+
+            # 자막 허용 시간(slot_cap)보다 음성이 길면 음높이를 유지한 채 최대 1.58배속까지 맞추어 겹침 최소화
+            if slot_cap >= 0.45 and active_dur > slot_cap * 1.02 and base_speed < 1.54:
+                target_speed = min(1.58, base_speed * (active_dur / slot_cap) * 1.03)
+                if target_speed - base_speed >= 0.05:
+                    if getattr(engine, "supports_native_speed", True):
+                        raw2, sr2 = self._invoke_synth(
+                            engine,
+                            clean_text,
+                            voice_id=clean_voice,
+                            lang=clean_lang,
+                            speed=target_speed,
+                            steps=safe_steps,
+                            ref_audio_path=ref_audio_path,
+                            ref_text=ref_text,
+                            ref_cache_key=ref_key,
+                            speaker_gender=speaker_gender,
+                            instruct=instruct,
+                        )
+                        trimmed2 = trim_silence(raw2, sr2)
+                        if trimmed2.size > 0:
+                            trimmed = trimmed2
+                            sr = sr2
+                            active_dur = trimmed.size / float(sr)
+                            applied_speed = target_speed
+                    else:
+                        rel_factor = target_speed / max(0.5, base_speed)
+                        stretched = wsola_time_stretch(trimmed, sr, rel_factor)
+                        if stretched.size > 0:
+                            trimmed = stretched
+                            active_dur = trimmed.size / float(sr)
+                            applied_speed = target_speed
+
+            wav_bytes = encode_wav_pcm16(trimmed, sr)
+            result = TtsClipResult(
+                wav_bytes=wav_bytes,
+                duration_sec=round(float(active_dur), 3),
+                applied_speed=round(float(applied_speed), 2),
+                sample_rate=int(sr),
+                cached=False,
+            )
+            self._cache_put(cache_key, result)
+            return result

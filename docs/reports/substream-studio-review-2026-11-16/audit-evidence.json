@@ -1,0 +1,695 @@
+{
+  "scope": "Synthetic probes; no ASR/LLM/TTS model inference; no live app mutation",
+  "probes": {
+    "context_and_duration_cache": {
+      "contexts": [
+        "direction",
+        "agreement"
+      ],
+      "durations_sec": [
+        4.0,
+        0.6
+      ],
+      "outputs": [
+        "오른쪽이에요.",
+        "오른쪽이에요."
+      ],
+      "translator_calls": 1,
+      "finding_reproduced": true
+    },
+    "translator_device_identity": {
+      "same_instance": true,
+      "second_requested_device": "cpu",
+      "actual_adapter_device": "cuda"
+    },
+    "slow_subscriber_queue": {
+      "published_events": 5000,
+      "queued_events": 5000,
+      "maxsize": 0,
+      "tier2_maxsize": 0
+    },
+    "upload_same_name_size": {
+      "uploaded_bytes": "BBBB",
+      "selected_bytes": "AAAA",
+      "wrong_file_selected": true
+    }
+  },
+  "source_files": [
+    {
+      "file": "apps/substream-studio/cli.py",
+      "lines": 187,
+      "bytes": 7669,
+      "sha256": "5c98904e78ec6c33112cbdcbb70fd728719cfb98cd9fa60162f4e34bb200a8ed"
+    },
+    {
+      "file": "apps/substream-studio/config.py",
+      "lines": 415,
+      "bytes": 18674,
+      "sha256": "7eb99d6dca1f0a2a848d15f71ccdd916c2d1f1da6aa967bb4c6a41d64f27f8e7"
+    },
+    {
+      "file": "apps/substream-studio/console_launcher.py",
+      "lines": 269,
+      "bytes": 11234,
+      "sha256": "dd93ca38f3bb95dd0da23a21e0f149ec2ce727c5ba49d4c0dd1927d883cb4dd1"
+    },
+    {
+      "file": "apps/substream-studio/core/__init__.py",
+      "lines": 1,
+      "bytes": 41,
+      "sha256": "1a94427a1319c03261b5584fd5e235f37d6fd88bcf5e557134c18e5703cbafc2"
+    },
+    {
+      "file": "apps/substream-studio/core/domain/__init__.py",
+      "lines": 1,
+      "bytes": 71,
+      "sha256": "5b42dcda478358c5478f4c21c17eba4b0d49b39f917e75541de67b42872d08b9"
+    },
+    {
+      "file": "apps/substream-studio/core/domain/interfaces.py",
+      "lines": 214,
+      "bytes": 6641,
+      "sha256": "8e5e665e7cb44d05d1498b8e163d99f94530619e0c2cc1730d64e28602bc9427"
+    },
+    {
+      "file": "apps/substream-studio/core/domain/models.py",
+      "lines": 311,
+      "bytes": 10468,
+      "sha256": "090c555e9fe4a70c3c0e83e506e704206145eb7e1adf452d10313058189e296a"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/__init__.py",
+      "lines": 1,
+      "bytes": 46,
+      "sha256": "8cf8330a5b9b16471014d56b8ed16a27422b918fd20be0cacd5ab7433715b2bc"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/__init__.py",
+      "lines": 1,
+      "bytes": 46,
+      "sha256": "08636e972a83e2fabb730dcf750918db6da209291b5d77c1c492c498c5d7db2c"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/faster_whisper_adapter.py",
+      "lines": 438,
+      "bytes": 19507,
+      "sha256": "2a78e077c239d2ae02e2ee1cdc53be9fbcfc7d93138bb76ab613f916356a3577"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/qwen3_aligner.py",
+      "lines": 195,
+      "bytes": 7836,
+      "sha256": "765b8cf1151a4d73b87498089373c8a18ead414950ec95b3d556cae219e42bf4"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/qwen3_asr_adapter.py",
+      "lines": 357,
+      "bytes": 12911,
+      "sha256": "884ae59a05e47a300bf038ee69571a68fbf1ecb9e89cd39bb528c412c1a15c84"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/registry.py",
+      "lines": 46,
+      "bytes": 1880,
+      "sha256": "066b6df3feef5abcecd0042854193c6bfd295d1d8de2d8df3738466b12b3dc41"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/segment_coalescer.py",
+      "lines": 505,
+      "bytes": 18747,
+      "sha256": "966df219b6178c5264a2c1c92c6b255fdaccf1529f22e344c51327a902be5e07"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/speaker_diarizer.py",
+      "lines": 925,
+      "bytes": 38034,
+      "sha256": "d3f6c06fe1528da4f0171fd8bf9bd101aa0266fc8c534e1bac6c81c993c50859"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/speaker_gender_classifier.py",
+      "lines": 777,
+      "bytes": 32205,
+      "sha256": "7ae0a5bce094e4735159fddf885ac49e85ff7bbed75d13717eba163342ce4304"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/vad_segmenter.py",
+      "lines": 1049,
+      "bytes": 43322,
+      "sha256": "5af5b9336e9eafd4b8d79c85e06192a9b8fc4a4375cbba24df88c4c13a8b3ed6"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/asr/whisperjav_cli_adapter.py",
+      "lines": 97,
+      "bytes": 3718,
+      "sha256": "ebb0176efa90f3f79a3d3f07d91f3fa2fea2b51e2d0aa7aef1e0814c7d00c658"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/dictionary/__init__.py",
+      "lines": 1,
+      "bytes": 55,
+      "sha256": "8adfa23cbd06bcdfb46195bd1896066a45cbf67675e2de2df1db231f178f164f"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/dictionary/lookup_service.py",
+      "lines": 663,
+      "bytes": 28402,
+      "sha256": "0c847227c4abe1d340ef5ea9df6918c5cd039376da913240ca96a160f9143b27"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/dictionary/vocabulary_repo.py",
+      "lines": 404,
+      "bytes": 16099,
+      "sha256": "17aa58d0d8b635fb877168bebefe61b89a3812f503f13cc510da84ab2fd9ea6b"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/ffmpeg_audio.py",
+      "lines": 127,
+      "bytes": 4606,
+      "sha256": "b1ba8e4b82eb1f5cb3a5b968a20cac55759afbd7cc1dc0440059764fc420f7f3"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/local_access.py",
+      "lines": 39,
+      "bytes": 1622,
+      "sha256": "a3044dc16782c7d57ceeb2bb1937c696323813874a262d51dddbbaebb81e9263"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/managed_process.py",
+      "lines": 186,
+      "bytes": 7493,
+      "sha256": "fcbc677f9a48dfb3978fe298264afea7d65cdd394989361b27fdd3abda74df1d"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/media/__init__.py",
+      "lines": 23,
+      "bytes": 539,
+      "sha256": "a3a8c594141d866abc83c98cd8666c10d742e0f0438895fe4760f6fa39c1e55e"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/media/hls_proxy.py",
+      "lines": 508,
+      "bytes": 22697,
+      "sha256": "573d26171f85ccc23c84c167980ebad94bd1fa81ba207a992ee5b97cb8a1fbc9"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/media/preview_transcoder.py",
+      "lines": 578,
+      "bytes": 23485,
+      "sha256": "da780ee0af1606faf0c645c97e316e611de93e67c7a7b9160ca6af8d751df595"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/media/stream_proxy.py",
+      "lines": 776,
+      "bytes": 32636,
+      "sha256": "db137eb812b7c5cd6c829387fd304f42d5b9825d827873c34acde30c73d698f5"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/media/youtube_resolver.py",
+      "lines": 1602,
+      "bytes": 67111,
+      "sha256": "1dd332bcb17347df99a654610881c6dfa08aceeee7d872400372da1a26fcbf3f"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/repository/__init__.py",
+      "lines": 1,
+      "bytes": 49,
+      "sha256": "ae9263365f04db3a8139551fc7c82ffd62605cfe45a79b95cb5224d3acdc3e0b"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/repository/session_state_repo.py",
+      "lines": 400,
+      "bytes": 16818,
+      "sha256": "721e8813ecd16848fe8228cd3ba18295de2ca9b684a2b1df36ef352e8aa763db"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/repository/sqlite_cache.py",
+      "lines": 110,
+      "bytes": 3870,
+      "sha256": "daead6a1a090f9db8449aca9244b2ed7300b3544dd3b92cb13464a72584b6eba"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/subtitle/__init__.py",
+      "lines": 1,
+      "bytes": 59,
+      "sha256": "40742be0335117fda7b73abd074a6d4455d597fba4c64f2d6a25393dc7d76edc"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/subtitle/extractor.py",
+      "lines": 1266,
+      "bytes": 50865,
+      "sha256": "eb6fa800caac9da274c4fef0624fdcf7a38977021a801ac66bf2606c6207c30a"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/subtitle/hardsub_ocr.py",
+      "lines": 777,
+      "bytes": 29102,
+      "sha256": "f4f09bb01cd0c195061495f9a78f9fb6d1eca0b441ae1614ca62a13593c3fee7"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/subtitle/muxer.py",
+      "lines": 240,
+      "bytes": 7375,
+      "sha256": "2baaa19e44f1fce22d6025106be3f6a10d0ec61003a9fe0ce5cca5016d23f633"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/subtitle/portable_backup.py",
+      "lines": 331,
+      "bytes": 13392,
+      "sha256": "1c92859599e653a1f7fde1312c986773546cffdf3b8cf0c886d94b6a8a7c6df7"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/subtitle/postprocessor.py",
+      "lines": 237,
+      "bytes": 9469,
+      "sha256": "86a99a433d587fcb975a844a02ef7536fb27925a6aa3b0802927092454f2266c"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/subtitle/writers.py",
+      "lines": 376,
+      "bytes": 14860,
+      "sha256": "a9aac750ecaf656742edf60881874326224c034cf2832c703107956dffed1dfb"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/__init__.py",
+      "lines": 1,
+      "bytes": 41,
+      "sha256": "427a9075745e328c07aff6e4838a461dad1fec9e7e13d77a1745ac372fcc5a80"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/glossary_extractor.py",
+      "lines": 130,
+      "bytes": 5392,
+      "sha256": "7f4dfc92b6228960db2800f9b7f661021c53b58bcfd795046a582324f907e7cd"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/llama_cpp_adapter.py",
+      "lines": 1068,
+      "bytes": 43949,
+      "sha256": "ede0593d4b5a3a229e630e436a465adeeb445419bbe875deb409cd984cdd999b"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/local_llm_adapter.py",
+      "lines": 504,
+      "bytes": 19455,
+      "sha256": "7a630861d6b6a11a45e64b9570757f681a361206219ab5f6f0e2c84c646fbd41"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/openai_compat_adapter.py",
+      "lines": 214,
+      "bytes": 8771,
+      "sha256": "9278d740fefbf44ab81b7d7dc529f2ce76a2690f9a76d7997cf26ae07c8c037e"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/passthrough_adapter.py",
+      "lines": 23,
+      "bytes": 601,
+      "sha256": "ba1791cda876b50bbedcbb2ad7af6df294964fbdc2f4f04e9c1eb780fb858975"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/prompt_utils.py",
+      "lines": 544,
+      "bytes": 28382,
+      "sha256": "084fbd3274e0107eacf1b4a69f643cf1b948a15024a0e0d9c64f9d9fba305b7f"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/register_consistency.py",
+      "lines": 401,
+      "bytes": 18450,
+      "sha256": "afbd42c90b043083a58cf4bf272cb4b90951abd2b5c36a4a5c13a72733f8f744"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/translation/registry.py",
+      "lines": 87,
+      "bytes": 4036,
+      "sha256": "33477c55f1e08e051bd9ac581971c41977457a5c6297b22381c99f8201f2d852"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/tts/__init__.py",
+      "lines": 12,
+      "bytes": 386,
+      "sha256": "f14739278c55a32d69586f6c30e0e3598c7f3ed7a3401453c6ac56bc6cbd28ce"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/tts/qwen3_adapter.py",
+      "lines": 400,
+      "bytes": 14803,
+      "sha256": "c64227817ef5e5ba21df55de1ed4acaa2fa99c4016cdf3d796cf7c1cb8271c06"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/tts/qwen3_worker.py",
+      "lines": 346,
+      "bytes": 13674,
+      "sha256": "a36c84b458237b5dd87d75f512c4ae021f3f3444a2aa58f6f14f52e4693eed9e"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/tts/registry.py",
+      "lines": 132,
+      "bytes": 5362,
+      "sha256": "f17781b0942c7d515e43a422d69da22d18811d22082863121466c555293c63ea"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/tts/supertonic_adapter.py",
+      "lines": 158,
+      "bytes": 5695,
+      "sha256": "5cf63037a44821fa9c4f4234a20923b61b9cfeafe6ebb7bee71c0593278afa42"
+    },
+    {
+      "file": "apps/substream-studio/core/infra/tts/time_stretch.py",
+      "lines": 111,
+      "bytes": 4074,
+      "sha256": "cdd70d4ecea7310fd861b4df149210583d255a302ab2fe5e2a2d82c533296908"
+    },
+    {
+      "file": "apps/substream-studio/core/logger.py",
+      "lines": 32,
+      "bytes": 948,
+      "sha256": "79a0a682b952ddb6de756749f1afed8f9729e75b133bbaf7a92c291a5d308edc"
+    },
+    {
+      "file": "apps/substream-studio/core/runtime_env.py",
+      "lines": 258,
+      "bytes": 8590,
+      "sha256": "6edf05c9dd4b068f35cf46cc1d3be41ef2aca1a454c6f73556d49f0b51f35656"
+    },
+    {
+      "file": "apps/substream-studio/core/service/__init__.py",
+      "lines": 1,
+      "bytes": 53,
+      "sha256": "18596088b3bc24e00ac40ae615e6c8b6f1d295b43494bff3a50798073ec28114"
+    },
+    {
+      "file": "apps/substream-studio/core/service/batch_queue_service.py",
+      "lines": 499,
+      "bytes": 19005,
+      "sha256": "38f7f26dc240e71550d4bf1b06de25f4442385ad03636e24bfd3239f12c64cd2"
+    },
+    {
+      "file": "apps/substream-studio/core/service/live_player_service.py",
+      "lines": 4882,
+      "bytes": 222834,
+      "sha256": "81738ea478e3aa0a7c52475d02bb89e80d395d6b32e0533b8f1d290a6e4ece79"
+    },
+    {
+      "file": "apps/substream-studio/core/service/model_manager_service.py",
+      "lines": 435,
+      "bytes": 18820,
+      "sha256": "d2f7408a5b51378d44a9244f0a27bae437730e32e86dcff4e038a29180a4cab0"
+    },
+    {
+      "file": "apps/substream-studio/core/service/pipeline_service.py",
+      "lines": 803,
+      "bytes": 34343,
+      "sha256": "20c3a4d3ec4ce5d92417c5fc6fc4f4fa33d2f4cd0c97c04fde5a58f9e5c00fdf"
+    },
+    {
+      "file": "apps/substream-studio/core/service/storage_cache_service.py",
+      "lines": 340,
+      "bytes": 13156,
+      "sha256": "03f9ec69eea98dfe9b17279add5ef56a389f12b6fdbfaa2403d5968c10ca7696"
+    },
+    {
+      "file": "apps/substream-studio/core/service/translation_helper.py",
+      "lines": 359,
+      "bytes": 15720,
+      "sha256": "5a20f958bb2e505c190d8d080a0a2b9bfd2954f07c6d2a5f39230adb43251920"
+    },
+    {
+      "file": "apps/substream-studio/core/service/tts_dubbing_service.py",
+      "lines": 410,
+      "bytes": 16182,
+      "sha256": "66ed8753191399f3669c320b9cc53cf9040e5428efb26c2eb635c04dede02f60"
+    },
+    {
+      "file": "apps/substream-studio/server.py",
+      "lines": 2856,
+      "bytes": 107381,
+      "sha256": "44e941674f94ca9b137ceec5ac5d36df57783383838400e08bd67d3d7d11b8ef"
+    },
+    {
+      "file": "apps/substream-studio/tests/conftest.py",
+      "lines": 8,
+      "bytes": 283,
+      "sha256": "2a357582d932690a25413a62d50d4af1ec2a76f47a465b6282c70512bedbe90a"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_auto_language_detection.py",
+      "lines": 329,
+      "bytes": 13981,
+      "sha256": "551031a0f9858efa0a8b118ae728c00a2beef48bebdc45cdbf358d8c27f18171"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_batch_queue_and_muxing.py",
+      "lines": 362,
+      "bytes": 12929,
+      "sha256": "d274f9e0dca65b1259d275629ef1500401ac771741768e7de9e50f175edd3a08"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_console_launcher.py",
+      "lines": 160,
+      "bytes": 5987,
+      "sha256": "df33c84f284241fe3ac86e70cfc5faa6376bc0e7436b03d98e07a6cf84319f87"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_dictionary_lookup.py",
+      "lines": 254,
+      "bytes": 10067,
+      "sha256": "3d88ce493f24c3311e1f3bdbddc8094b42378aeebc07a35c8059f873152dfaae"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_existing_subtitle_fastpath.py",
+      "lines": 774,
+      "bytes": 29122,
+      "sha256": "495f9c5a8e2e4a603700a94c9cd83d6c87cefa1d2c555174e19e12c75a896bb4"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_faster_whisper_adapter.py",
+      "lines": 390,
+      "bytes": 14591,
+      "sha256": "b7ccc661c14e576fdc33cc4e5c38acf27640b488fa1739e9f87b72e64274317f"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_ffmpeg_e2e.py",
+      "lines": 71,
+      "bytes": 2296,
+      "sha256": "06bb61f6e0c77426239a4b101ce013dcad591b31d511e30678a38db2da67f311"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_glossary_extract_and_ab_loop.py",
+      "lines": 148,
+      "bytes": 5376,
+      "sha256": "b5ffc939c8bded8e4dfd58afd92879c478638a0a68c0277be99b19e76ee4863b"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_glossary_reflection.py",
+      "lines": 297,
+      "bytes": 11644,
+      "sha256": "ba5352b36dc5350f132807201442166f63e5b24e8f235e20d30112b43270fbd7"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_live_player_service.py",
+      "lines": 1090,
+      "bytes": 41090,
+      "sha256": "bea4636f3f76ba3179f31f5b53a30b3e1092c0f99dc025b2ede2359377d738f6"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_llama_cpp_adapter.py",
+      "lines": 497,
+      "bytes": 20556,
+      "sha256": "70a414981fa08528509ba16fc505e91426d5b60fdd2097396d85cff96b0e8422"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_local_llm_adapter.py",
+      "lines": 144,
+      "bytes": 5806,
+      "sha256": "03e57879cb2de6215036e342ba476bbc57fd9973a7e89003170af5c1466bb7f1"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_managed_process.py",
+      "lines": 131,
+      "bytes": 5494,
+      "sha256": "e47630ec0d7255e24fe7c78c14c95624b2a5c572ebac5d9be7b1f5f9702f8790"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_model_manager.py",
+      "lines": 198,
+      "bytes": 7732,
+      "sha256": "8d6bb6bf3c7e3a832405ef2733d2d102e094e7b334d6b77ef146149449b2259b"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_nextgen_asr.py",
+      "lines": 300,
+      "bytes": 11063,
+      "sha256": "d4be7f6d53de475b1f248c0fce902b0ac02510f45210d1ea4f2eae882e73c9a6"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_overlay_speaker.cjs",
+      "lines": 103,
+      "bytes": 3230,
+      "sha256": "ddcbda6216d0dcb0fa5a42eac8dc6cb2530efdc11e3900c524ee6bd2629b34e4"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_pipeline_mock.py",
+      "lines": 137,
+      "bytes": 4779,
+      "sha256": "27534272b76d9e725fc8c8933beae8ad2423c823d85f6a360631fd259fcda53f"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_player_audio.cjs",
+      "lines": 108,
+      "bytes": 3842,
+      "sha256": "d0ca1e00eb26b313593e9b16d45d6ddc97d7bb5540c0646afffdbc0088d8f6f3"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_postprocessor.py",
+      "lines": 178,
+      "bytes": 8756,
+      "sha256": "863263d381a32f286905a854614d6d2060c3aa773877e7d516bb3196dff62c97"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_preview_transcoder.py",
+      "lines": 330,
+      "bytes": 12701,
+      "sha256": "5effc0096cc2635ad08cb0e8637cc9833b1fcc725fdb8696a626cf6fcd937ad9"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_register_consistency.py",
+      "lines": 191,
+      "bytes": 9378,
+      "sha256": "124d6be90740ab8e03bf186b06f339dff2b114c36d1b43d106fe751863454cc2"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_segment_coalescer.py",
+      "lines": 250,
+      "bytes": 8882,
+      "sha256": "7dc551436d4d7d60fc6c96d6b3e99d79f297bc20e9dc4be28d9f59d7c5e547d9"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_server_api.py",
+      "lines": 723,
+      "bytes": 28639,
+      "sha256": "1c1da41f586d12d557daf6f458fa81fa026b371a1d2ddf7f561abaac57a204a6"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_session_lifecycle.py",
+      "lines": 99,
+      "bytes": 4672,
+      "sha256": "07f7ea3d8192a3be006459caca6ff6986d94ae44b2c65e1639e1705f9d457a24"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_speaker_diarization.py",
+      "lines": 643,
+      "bytes": 26937,
+      "sha256": "0124da832e3c5b43405203e60ddfc75c081655f064a77c52825523a0d16cd6ba"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_storage_cache_reset.py",
+      "lines": 378,
+      "bytes": 15853,
+      "sha256": "e5e5471c0327a7429db482f2832f35b1295ed59dca649bcd0ce9bce3fe6004cb"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_stream_proxy.py",
+      "lines": 180,
+      "bytes": 7290,
+      "sha256": "1c9bddd5d24214f7ec3366d3a0f4d414c4163a02a6f25129eaaca301fad9241e"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_translation_helper.py",
+      "lines": 102,
+      "bytes": 4458,
+      "sha256": "75674597bdc7ce832a3bbdda8015162e2905566c994d88fa325ef29930392691"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_tts_dubber.cjs",
+      "lines": 1163,
+      "bytes": 42697,
+      "sha256": "babfebeba0c215f905f76392f4f4ee7f688881e89dd2a392fe5c04db3c1d0944"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_tts_dubbing.py",
+      "lines": 721,
+      "bytes": 31302,
+      "sha256": "e44739de34fbd21665ce6076000d8b86c0df470efeab9c70bb6a369cfeb2bd9b"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_vad_and_alignment.py",
+      "lines": 619,
+      "bytes": 24324,
+      "sha256": "04aaf9d2b4edfc638569de1337555d516f0d44733bc4acac75e547ef2e887be7"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_vocabulary_and_shadowing.py",
+      "lines": 211,
+      "bytes": 7603,
+      "sha256": "8bf58a56add63c21f258b8b6d5fcb2d6011cb4cb8fa010686659cbf1db1486f9"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_writers.py",
+      "lines": 68,
+      "bytes": 2665,
+      "sha256": "159660174e04e112d7822bfb16b50e335917823fe381699fe851d91088170b1a"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_youtube_hls_streaming.py",
+      "lines": 283,
+      "bytes": 12692,
+      "sha256": "3e19872d6951ff8d3ce8c9a6f2170090629a331a8ddd28713895f8139212df7d"
+    },
+    {
+      "file": "apps/substream-studio/tests/test_youtube_support.py",
+      "lines": 1040,
+      "bytes": 41786,
+      "sha256": "a4e5681bbfbe8f8cd7bb33d9d1106cd6f95061690b70b9efbf9025131b84770d"
+    },
+    {
+      "file": "apps/substream-studio/ui/app.js",
+      "lines": 9336,
+      "bytes": 335809,
+      "sha256": "b74bef554d17e7c6900aa2ebd55238ea9d727330907773585c535acd68ef9724"
+    },
+    {
+      "file": "apps/substream-studio/ui/index.html",
+      "lines": 1141,
+      "bytes": 79583,
+      "sha256": "e00226973deb5531b86a3f093210b99fe1ff57966c01d8f26499f41fb75dea99"
+    },
+    {
+      "file": "apps/substream-studio/ui/overlay-speaker.js",
+      "lines": 88,
+      "bytes": 2934,
+      "sha256": "afebc92d517efcb1f1c6f066bd6d2849aba27750b836c658d361663f230cc187"
+    },
+    {
+      "file": "apps/substream-studio/ui/player-audio.js",
+      "lines": 66,
+      "bytes": 2748,
+      "sha256": "3fe7228209b0b3f3ce219ad3a55289050c19dca0da588be343f2f70fdd650b72"
+    },
+    {
+      "file": "apps/substream-studio/ui/style.css",
+      "lines": 4165,
+      "bytes": 78032,
+      "sha256": "e91aac8d9681d01f81b253c6d5528162ea2dea2598250e0efecc27b703ded20b"
+    },
+    {
+      "file": "apps/substream-studio/ui/tts-dubber.js",
+      "lines": 1370,
+      "bytes": 51024,
+      "sha256": "61ded47d4ab80e8c9e961aad52ffc0d631027b3f12e8f80a2c951edcdd134b9f"
+    }
+  ],
+  "versions": {
+    "faster-whisper": "1.2.1",
+    "ctranslate2": "4.9.0",
+    "transformers": "5.22.2",
+    "torch": "2.6.0+cu124",
+    "fastapi": "0.162.5",
+    "uvicorn": "0.54.0",
+    "pydantic": "2.14.3",
+    "httpx": "0.28.1",
+    "supertonic": "1.3.1",
+    "onnxruntime": "1.31.1",
+    "yt-dlp": "not installed in main venv",
+    "pytest": "9.2.0"
+  }
+}

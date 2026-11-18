@@ -1,0 +1,389 @@
+{
+  "model": "17slever17/translate-gemma-4-sub-e2b-GGUF",
+  "device": "cpu",
+  "host": {
+    "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+    "logical_cpus": 16,
+    "physical_memory_mb": 32480
+  },
+  "path": "actual app translate_chunk_with_cache -> adapter; in-memory ID detector override only",
+  "prompt_mode": "app-native TranslateGemma builder; JSON schema for batch",
+  "reasoning": "off; budget 0 via inherited llama.cpp environment",
+  "load_sec": 1.524,
+  "inference_sec_median_sum": 28.665,
+  "cues": 24,
+  "cues_per_sec_median": 0.837,
+  "repeats": 1,
+  "language_seconds_runs": {
+    "ja": [
+      11.301
+    ],
+    "en": [
+      17.364
+    ]
+  },
+  "language_median_seconds": {
+    "ja": 11.301,
+    "en": 17.364
+  },
+  "server_profile": {
+    "parallel_groups": 4,
+    "ctx_per_slot": 2048,
+    "fit_target_mb": 2048,
+    "gpu_layers": null
+  },
+  "process_tree_peak_rss_mb": 2826.6,
+  "gpu_memory_peak_mb": 9860,
+  "run_outputs": {
+    "ja": [
+      [
+        {
+          "index": 1,
+          "source": "本気で言ってる？ あの橋、もう半分崩れてるよ。",
+          "reference": "진심이야? 저 다리는 벌써 반쯤 무너졌어.",
+          "criteria": "다리 절반이 이미 무너짐; 화자의 놀람과 경고.",
+          "translation": "진심이야? 저 다리 반은 이미 무너졌어."
+        },
+        {
+          "index": 2,
+          "source": "冗談じゃない。奈緒を置いていけるわけないだろ。",
+          "reference": "농담 아니야. 나오를 두고 갈 순 없잖아.",
+          "criteria": "단호하게 나오를 두고 갈 수 없다고 함.",
+          "translation": "농담 아니야. 나오를 두고 떠날 수 없어."
+        },
+        {
+          "index": 3,
+          "source": "平気なふりはやめて。手、震えてる。",
+          "reference": "괜찮은 척 그만해. 손이 떨리고 있잖아.",
+          "criteria": "상대가 괜찮은 척하고 손이 떨림.",
+          "translation": "괜찮은 척 그만해. 손이 떨려."
+        },
+        {
+          "index": 4,
+          "source": "あと三分で列車が出る。乗るなら今しかない。",
+          "reference": "기차가 3분 뒤에 출발해. 탈 거면 지금뿐이야.",
+          "criteria": "기차 출발까지 3분, 지금이 마지막 기회.",
+          "translation": "3분 뒤에 기차가 떠. 타려면 지금밖에 없어."
+        },
+        {
+          "index": 5,
+          "source": "課長には私から話す。あなたは資料を仕上げて。",
+          "reference": "과장님께는 내가 말씀드릴게요. 당신은 자료를 마무리해요.",
+          "criteria": "화자가 상사에게 말하고 상대는 자료 마무리.",
+          "translation": "부장님께는 내가 말할게. 자네는 자료를 마무리해."
+        },
+        {
+          "index": 6,
+          "source": "この店、閉店したはずじゃなかった？",
+          "reference": "이 가게 문 닫은 거 아니었어?",
+          "criteria": "가게가 폐업했다고 알고 있었음.",
+          "translation": "이 가게, 문 닫았어야 하는 거 아니었어?"
+        },
+        {
+          "index": 7,
+          "source": "財布を拾っただけです。中身は見ていません。",
+          "reference": "지갑을 주웠을 뿐입니다. 안에 든 건 보지 않았어요.",
+          "criteria": "지갑만 주웠고 내용물은 확인 안 함.",
+          "translation": "지갑을 주웠을 뿐이야. 안 봤어."
+        },
+        {
+          "index": 8,
+          "source": "駅まで送るよ。雨、さっきより強くなってきた。",
+          "reference": "역까지 데려다줄게. 비가 아까보다 세졌어.",
+          "criteria": "역까지 데려다주겠다고 제안; 비가 더 세짐.",
+          "translation": "역까지 데려다줄게. 아까보다 비가 더 세졌어."
+        },
+        {
+          "index": 9,
+          "source": "それ、褒めてるつもり？",
+          "reference": "그거 칭찬이라고 한 거야?",
+          "criteria": "상대 말을 빈정거리며 반문.",
+          "translation": "그거 칭찬하는 거야?"
+        },
+        {
+          "index": 10,
+          "source": "一回だけチャンスをくれ。次は絶対に失敗しない。",
+          "reference": "한 번만 기회를 줘. 다음엔 절대 실패하지 않을게.",
+          "criteria": "기회 한 번을 구하고 재실패 않겠다고 약속.",
+          "translation": "딱 한 번만 기회를 줘. 다음엔 절대 실패 안 해."
+        },
+        {
+          "index": 11,
+          "source": "暗証番号は四桁。誕生日にするのはやめたほうがいい。",
+          "reference": "비밀번호는 네 자리야. 생일로 하는 건 피하는 게 좋아.",
+          "criteria": "PIN 네 자리, 생일은 피하라는 조언.",
+          "translation": "암호는 네 자리. 생일로 하면 안 돼."
+        },
+        {
+          "index": 12,
+          "source": "いいニュースと悪いニュース、どっちから聞きたい？",
+          "reference": "좋은 소식이랑 나쁜 소식, 뭐부터 들을래?",
+          "criteria": "좋은 소식/나쁜 소식 중 순서를 물음.",
+          "translation": "좋은 소식과 나쁜 소식, 어느 쪽부터 듣고 싶어?"
+        }
+      ]
+    ],
+    "en": [
+      [
+        {
+          "index": 1,
+          "source": "You’re telling me the backup was on the same server that just failed?",
+          "reference": "백업도 방금 고장 난 그 서버에 있었다고?",
+          "criteria": "백업이 고장 난 동일 서버에 있었는지 놀라서 확인.",
+          "translation": "백업이 방금 고장 난 서버에 있었다는 거야?"
+        },
+        {
+          "index": 2,
+          "source": "I said I’d handle it, not that I’d do it for free.",
+          "reference": "내가 맡겠다고 했지, 공짜로 해주겠다고는 안 했어.",
+          "criteria": "맡겠다는 뜻과 무보수라는 뜻을 구분.",
+          "translation": "내가 처리하겠다고 한 거지, 공짜로 해줄 거라는 뜻은 아니야."
+        },
+        {
+          "index": 3,
+          "source": "Give me a second. I need to make sure I heard that right.",
+          "reference": "잠깐만. 내가 제대로 들은 게 맞는지 확인해야겠어.",
+          "criteria": "잠깐 기다려 달라며 들은 내용 확인.",
+          "translation": "잠깐만. 내가 제대로 들었는지 확인해야겠어."
+        },
+        {
+          "index": 4,
+          "source": "I’m not mad. I just don’t want us making the same mistake twice.",
+          "reference": "화난 거 아니야. 같은 실수를 두 번 하고 싶지 않을 뿐이야.",
+          "criteria": "화가 난 것이 아니라 반복 실수를 피하고 싶음.",
+          "translation": "화난 게 아니야. 그냥 우리가 같은 실수를 또 저지르는 건 싫어."
+        },
+        {
+          "index": 5,
+          "source": "We’ve got maybe ten minutes before they notice the door is open.",
+          "reference": "저 사람들이 열린 문을 알아차리기까지 10분쯤 남았어.",
+          "criteria": "열린 문을 눈치채기 전까지 약 10분.",
+          "translation": "문이 열린 걸 알아차리기 전에 10분 정도밖에 안 남았어."
+        },
+        {
+          "index": 6,
+          "source": "Well, that went about as smoothly as a shopping cart with one bad wheel.",
+          "reference": "이야, 바퀴 하나 고장 난 카트처럼 아주 순조로웠네.",
+          "criteria": "일이 매끄럽지 않았다는 빈정거림.",
+          "translation": "마치 바퀴 하나가 고장 난 쇼핑 카트처럼 순조롭게 진행됐지."
+        },
+        {
+          "index": 7,
+          "source": "Your sister called. She said it’s urgent, but wouldn’t tell me why.",
+          "reference": "네 누나한테 전화 왔어. 급한 일이래. 이유는 안 알려줬고.",
+          "criteria": "누나가 급하다고 했으나 이유는 밝히지 않음.",
+          "translation": "누나한테 전화 왔어. 급한 일이라는데 왜 그런지는 말 안 해."
+        },
+        {
+          "index": 8,
+          "source": "The label says take two every six hours. Don’t double up if you miss one.",
+          "reference": "설명서엔 6시간마다 두 알씩 먹으래. 한 번 놓쳤다고 두 배로 먹진 마.",
+          "criteria": "라벨 지시: 6시간마다 2정, 놓쳤다고 용량 두 배 금지.",
+          "translation": "라벨에 적혀있어. 6시간마다 두 알씩 먹어. 하나를 놓치면 두 알 먹지 마."
+        },
+        {
+          "index": 9,
+          "source": "If you want my honest opinion, we should leave the ending alone.",
+          "reference": "솔직히 말하면, 결말은 그대로 두는 게 좋겠어.",
+          "criteria": "정직한 의견으로 결말 유지 권고.",
+          "translation": "솔직히 말하면, 엔딩은 그대로 두는 게 좋을 것 같아."
+        },
+        {
+          "index": 10,
+          "source": "I can stay late, but I can’t promise I’ll be here by eight tomorrow.",
+          "reference": "늦게까지 남을 순 있지만, 내일 8시까지 올 수 있다고 장담은 못 해.",
+          "criteria": "야근 가능, 다음 날 8시 도착 보장 불가.",
+          "translation": "밤늦게까지는 있어도, 내일 아홉 시까지는 못 갈 것 같아."
+        },
+        {
+          "index": 11,
+          "source": "He’s not exactly the easiest person to talk to when he’s under pressure.",
+          "reference": "그 사람은 압박받을 때 대화하기가 썩 편한 편은 아니야.",
+          "criteria": "압박받을 때 대화하기 어렵다는 완곡한 표현.",
+          "translation": "압박받으면 그 사람이 말을 잘 들어주는 편은 아니야."
+        },
+        {
+          "index": 12,
+          "source": "Fine. You win this round. Don’t get used to it.",
+          "reference": "좋아. 이번 판은 네가 이겼어. 익숙해지진 마.",
+          "criteria": "이번엔 져주지만 앞으로 당연하게 여기지 말라는 장난스러운 경고.",
+          "translation": "좋아. 이번 판은 네가 이겼어. 너무 익숙해하지 마."
+        }
+      ]
+    ]
+  },
+  "results": {
+    "ja": [
+      {
+        "index": 1,
+        "source": "本気で言ってる？ あの橋、もう半分崩れてるよ。",
+        "reference": "진심이야? 저 다리는 벌써 반쯤 무너졌어.",
+        "criteria": "다리 절반이 이미 무너짐; 화자의 놀람과 경고.",
+        "translation": "진심이야? 저 다리 반은 이미 무너졌어."
+      },
+      {
+        "index": 2,
+        "source": "冗談じゃない。奈緒を置いていけるわけないだろ。",
+        "reference": "농담 아니야. 나오를 두고 갈 순 없잖아.",
+        "criteria": "단호하게 나오를 두고 갈 수 없다고 함.",
+        "translation": "농담 아니야. 나오를 두고 떠날 수 없어."
+      },
+      {
+        "index": 3,
+        "source": "平気なふりはやめて。手、震えてる。",
+        "reference": "괜찮은 척 그만해. 손이 떨리고 있잖아.",
+        "criteria": "상대가 괜찮은 척하고 손이 떨림.",
+        "translation": "괜찮은 척 그만해. 손이 떨려."
+      },
+      {
+        "index": 4,
+        "source": "あと三分で列車が出る。乗るなら今しかない。",
+        "reference": "기차가 3분 뒤에 출발해. 탈 거면 지금뿐이야.",
+        "criteria": "기차 출발까지 3분, 지금이 마지막 기회.",
+        "translation": "3분 뒤에 기차가 떠. 타려면 지금밖에 없어."
+      },
+      {
+        "index": 5,
+        "source": "課長には私から話す。あなたは資料を仕上げて。",
+        "reference": "과장님께는 내가 말씀드릴게요. 당신은 자료를 마무리해요.",
+        "criteria": "화자가 상사에게 말하고 상대는 자료 마무리.",
+        "translation": "부장님께는 내가 말할게. 자네는 자료를 마무리해."
+      },
+      {
+        "index": 6,
+        "source": "この店、閉店したはずじゃなかった？",
+        "reference": "이 가게 문 닫은 거 아니었어?",
+        "criteria": "가게가 폐업했다고 알고 있었음.",
+        "translation": "이 가게, 문 닫았어야 하는 거 아니었어?"
+      },
+      {
+        "index": 7,
+        "source": "財布を拾っただけです。中身は見ていません。",
+        "reference": "지갑을 주웠을 뿐입니다. 안에 든 건 보지 않았어요.",
+        "criteria": "지갑만 주웠고 내용물은 확인 안 함.",
+        "translation": "지갑을 주웠을 뿐이야. 안 봤어."
+      },
+      {
+        "index": 8,
+        "source": "駅まで送るよ。雨、さっきより強くなってきた。",
+        "reference": "역까지 데려다줄게. 비가 아까보다 세졌어.",
+        "criteria": "역까지 데려다주겠다고 제안; 비가 더 세짐.",
+        "translation": "역까지 데려다줄게. 아까보다 비가 더 세졌어."
+      },
+      {
+        "index": 9,
+        "source": "それ、褒めてるつもり？",
+        "reference": "그거 칭찬이라고 한 거야?",
+        "criteria": "상대 말을 빈정거리며 반문.",
+        "translation": "그거 칭찬하는 거야?"
+      },
+      {
+        "index": 10,
+        "source": "一回だけチャンスをくれ。次は絶対に失敗しない。",
+        "reference": "한 번만 기회를 줘. 다음엔 절대 실패하지 않을게.",
+        "criteria": "기회 한 번을 구하고 재실패 않겠다고 약속.",
+        "translation": "딱 한 번만 기회를 줘. 다음엔 절대 실패 안 해."
+      },
+      {
+        "index": 11,
+        "source": "暗証番号は四桁。誕生日にするのはやめたほうがいい。",
+        "reference": "비밀번호는 네 자리야. 생일로 하는 건 피하는 게 좋아.",
+        "criteria": "PIN 네 자리, 생일은 피하라는 조언.",
+        "translation": "암호는 네 자리. 생일로 하면 안 돼."
+      },
+      {
+        "index": 12,
+        "source": "いいニュースと悪いニュース、どっちから聞きたい？",
+        "reference": "좋은 소식이랑 나쁜 소식, 뭐부터 들을래?",
+        "criteria": "좋은 소식/나쁜 소식 중 순서를 물음.",
+        "translation": "좋은 소식과 나쁜 소식, 어느 쪽부터 듣고 싶어?"
+      }
+    ],
+    "en": [
+      {
+        "index": 1,
+        "source": "You’re telling me the backup was on the same server that just failed?",
+        "reference": "백업도 방금 고장 난 그 서버에 있었다고?",
+        "criteria": "백업이 고장 난 동일 서버에 있었는지 놀라서 확인.",
+        "translation": "백업이 방금 고장 난 서버에 있었다는 거야?"
+      },
+      {
+        "index": 2,
+        "source": "I said I’d handle it, not that I’d do it for free.",
+        "reference": "내가 맡겠다고 했지, 공짜로 해주겠다고는 안 했어.",
+        "criteria": "맡겠다는 뜻과 무보수라는 뜻을 구분.",
+        "translation": "내가 처리하겠다고 한 거지, 공짜로 해줄 거라는 뜻은 아니야."
+      },
+      {
+        "index": 3,
+        "source": "Give me a second. I need to make sure I heard that right.",
+        "reference": "잠깐만. 내가 제대로 들은 게 맞는지 확인해야겠어.",
+        "criteria": "잠깐 기다려 달라며 들은 내용 확인.",
+        "translation": "잠깐만. 내가 제대로 들었는지 확인해야겠어."
+      },
+      {
+        "index": 4,
+        "source": "I’m not mad. I just don’t want us making the same mistake twice.",
+        "reference": "화난 거 아니야. 같은 실수를 두 번 하고 싶지 않을 뿐이야.",
+        "criteria": "화가 난 것이 아니라 반복 실수를 피하고 싶음.",
+        "translation": "화난 게 아니야. 그냥 우리가 같은 실수를 또 저지르는 건 싫어."
+      },
+      {
+        "index": 5,
+        "source": "We’ve got maybe ten minutes before they notice the door is open.",
+        "reference": "저 사람들이 열린 문을 알아차리기까지 10분쯤 남았어.",
+        "criteria": "열린 문을 눈치채기 전까지 약 10분.",
+        "translation": "문이 열린 걸 알아차리기 전에 10분 정도밖에 안 남았어."
+      },
+      {
+        "index": 6,
+        "source": "Well, that went about as smoothly as a shopping cart with one bad wheel.",
+        "reference": "이야, 바퀴 하나 고장 난 카트처럼 아주 순조로웠네.",
+        "criteria": "일이 매끄럽지 않았다는 빈정거림.",
+        "translation": "마치 바퀴 하나가 고장 난 쇼핑 카트처럼 순조롭게 진행됐지."
+      },
+      {
+        "index": 7,
+        "source": "Your sister called. She said it’s urgent, but wouldn’t tell me why.",
+        "reference": "네 누나한테 전화 왔어. 급한 일이래. 이유는 안 알려줬고.",
+        "criteria": "누나가 급하다고 했으나 이유는 밝히지 않음.",
+        "translation": "누나한테 전화 왔어. 급한 일이라는데 왜 그런지는 말 안 해."
+      },
+      {
+        "index": 8,
+        "source": "The label says take two every six hours. Don’t double up if you miss one.",
+        "reference": "설명서엔 6시간마다 두 알씩 먹으래. 한 번 놓쳤다고 두 배로 먹진 마.",
+        "criteria": "라벨 지시: 6시간마다 2정, 놓쳤다고 용량 두 배 금지.",
+        "translation": "라벨에 적혀있어. 6시간마다 두 알씩 먹어. 하나를 놓치면 두 알 먹지 마."
+      },
+      {
+        "index": 9,
+        "source": "If you want my honest opinion, we should leave the ending alone.",
+        "reference": "솔직히 말하면, 결말은 그대로 두는 게 좋겠어.",
+        "criteria": "정직한 의견으로 결말 유지 권고.",
+        "translation": "솔직히 말하면, 엔딩은 그대로 두는 게 좋을 것 같아."
+      },
+      {
+        "index": 10,
+        "source": "I can stay late, but I can’t promise I’ll be here by eight tomorrow.",
+        "reference": "늦게까지 남을 순 있지만, 내일 8시까지 올 수 있다고 장담은 못 해.",
+        "criteria": "야근 가능, 다음 날 8시 도착 보장 불가.",
+        "translation": "밤늦게까지는 있어도, 내일 아홉 시까지는 못 갈 것 같아."
+      },
+      {
+        "index": 11,
+        "source": "He’s not exactly the easiest person to talk to when he’s under pressure.",
+        "reference": "그 사람은 압박받을 때 대화하기가 썩 편한 편은 아니야.",
+        "criteria": "압박받을 때 대화하기 어렵다는 완곡한 표현.",
+        "translation": "압박받으면 그 사람이 말을 잘 들어주는 편은 아니야."
+      },
+      {
+        "index": 12,
+        "source": "Fine. You win this round. Don’t get used to it.",
+        "reference": "좋아. 이번 판은 네가 이겼어. 익숙해지진 마.",
+        "criteria": "이번엔 져주지만 앞으로 당연하게 여기지 말라는 장난스러운 경고.",
+        "translation": "좋아. 이번 판은 네가 이겼어. 너무 익숙해하지 마."
+      }
+    ]
+  }
+}

@@ -1,0 +1,358 @@
+{
+  "audio_sec": 42.841,
+  "samples": 12,
+  "normalization": "NFKC lower; keep Unicode L/N",
+  "accurate_v3": {
+    "snapshot": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+    "device_precision": [
+      "cuda",
+      "float16"
+    ],
+    "load_sec": 6.097145500010811,
+    "inference_sec": 5.131352399883326,
+    "rtf": 0.11977667187701795,
+    "cer": 0.04524886877828054,
+    "per_sample": [
+      {
+        "index": 1,
+        "hypothesis": "本気で言ってる?あの橋もう半分崩れてるよ。",
+        "reference_chars": 19,
+        "edit_distance": 0,
+        "wall_sec": 0.8555798000306822
+      },
+      {
+        "index": 2,
+        "hypothesis": "冗談じゃない。名称を置いていけるわけないだろ。",
+        "reference_chars": 21,
+        "edit_distance": 2,
+        "wall_sec": 0.3923400999628939
+      },
+      {
+        "index": 3,
+        "hypothesis": "平気なふりはやめて、震えてる。",
+        "reference_chars": 14,
+        "edit_distance": 1,
+        "wall_sec": 0.3418420000234619
+      },
+      {
+        "index": 4,
+        "hypothesis": "あと3分で列車が出る乗るなら今しか",
+        "reference_chars": 19,
+        "edit_distance": 3,
+        "wall_sec": 0.38462229998549446
+      },
+      {
+        "index": 5,
+        "hypothesis": "課長には私から話す。あなたは資料を仕上げて。",
+        "reference_chars": 20,
+        "edit_distance": 0,
+        "wall_sec": 0.4215224999934435
+      },
+      {
+        "index": 6,
+        "hypothesis": "この店閉店したはずじゃなかった?",
+        "reference_chars": 15,
+        "edit_distance": 0,
+        "wall_sec": 0.3209543999982998
+      },
+      {
+        "index": 7,
+        "hypothesis": "財布を拾っただけです。中身は見ていません。",
+        "reference_chars": 19,
+        "edit_distance": 0,
+        "wall_sec": 0.3663410999579355
+      },
+      {
+        "index": 8,
+        "hypothesis": "駅まで送るよ。雨さっきより強くなってきた。",
+        "reference_chars": 19,
+        "edit_distance": 0,
+        "wall_sec": 0.40699879999738187
+      },
+      {
+        "index": 9,
+        "hypothesis": "それ褒めてるつもり?",
+        "reference_chars": 9,
+        "edit_distance": 0,
+        "wall_sec": 0.3092072000144981
+      },
+      {
+        "index": 10,
+        "hypothesis": "一回だけチャンスをくれ、次は絶対に失敗しない。",
+        "reference_chars": 21,
+        "edit_distance": 0,
+        "wall_sec": 0.42343699996126816
+      },
+      {
+        "index": 11,
+        "hypothesis": "暗証番号は4桁。誕生日にするのはやめたほうがいい。",
+        "reference_chars": 23,
+        "edit_distance": 1,
+        "wall_sec": 0.48279969999566674
+      },
+      {
+        "index": 12,
+        "hypothesis": "良いニュースと悪いニウス、どっちから聞きたい?",
+        "reference_chars": 22,
+        "edit_distance": 3,
+        "wall_sec": 0.42570749996230006
+      }
+    ]
+  },
+  "small_streaming": {
+    "load_sec": 0.863,
+    "inference_sec": 1.754,
+    "rtf": 0.0409,
+    "cer": 0.0407,
+    "per_sample": [
+      {
+        "index": 1,
+        "reference_chars": 19,
+        "hypothesis_chars": 19,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.901,
+        "wall_sec": 0.1878,
+        "hypothesis": "本気で言ってる?あの橋もう半分崩れてるよ"
+      },
+      {
+        "index": 2,
+        "reference_chars": 21,
+        "hypothesis_chars": 22,
+        "edit_distance": 3,
+        "cer": 0.1429,
+        "audio_sec": 3.413,
+        "wall_sec": 0.1316,
+        "hypothesis": "冗談じゃない、名称を置いていけるわけないだろう"
+      },
+      {
+        "index": 3,
+        "reference_chars": 14,
+        "hypothesis_chars": 13,
+        "edit_distance": 2,
+        "cer": 0.1429,
+        "audio_sec": 2.926,
+        "wall_sec": 0.1116,
+        "hypothesis": "平気な振りはやめて震えてる"
+      },
+      {
+        "index": 4,
+        "reference_chars": 19,
+        "hypothesis_chars": 18,
+        "edit_distance": 2,
+        "cer": 0.1053,
+        "audio_sec": 3.762,
+        "wall_sec": 0.1342,
+        "hypothesis": "あと3分で列車が出る乗るなら今しかい"
+      },
+      {
+        "index": 5,
+        "reference_chars": 20,
+        "hypothesis_chars": 20,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 4.249,
+        "wall_sec": 0.1799,
+        "hypothesis": "課長には私から話すあなたは資料を仕上げて"
+      },
+      {
+        "index": 6,
+        "reference_chars": 15,
+        "hypothesis_chars": 15,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.065,
+        "wall_sec": 0.1178,
+        "hypothesis": "この店閉店したはずじゃなかった?"
+      },
+      {
+        "index": 7,
+        "reference_chars": 19,
+        "hypothesis_chars": 19,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.692,
+        "wall_sec": 0.166,
+        "hypothesis": "財布を拾っただけです中身は見ていません"
+      },
+      {
+        "index": 8,
+        "reference_chars": 19,
+        "hypothesis_chars": 19,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.483,
+        "wall_sec": 0.1628,
+        "hypothesis": "駅まで送るよ雨さっきより強くなってきた"
+      },
+      {
+        "index": 9,
+        "reference_chars": 9,
+        "hypothesis_chars": 9,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 1.95,
+        "wall_sec": 0.0633,
+        "hypothesis": "それ褒めてるつもり"
+      },
+      {
+        "index": 10,
+        "reference_chars": 21,
+        "hypothesis_chars": 21,
+        "edit_distance": 1,
+        "cer": 0.0476,
+        "audio_sec": 3.762,
+        "wall_sec": 0.1498,
+        "hypothesis": "1回だけチャンスをくれ次は絶対に失敗しない"
+      },
+      {
+        "index": 11,
+        "reference_chars": 23,
+        "hypothesis_chars": 23,
+        "edit_distance": 1,
+        "cer": 0.0435,
+        "audio_sec": 5.085,
+        "wall_sec": 0.2139,
+        "hypothesis": "暗証番号は4桁誕生日にするのはやめたほうがいい"
+      },
+      {
+        "index": 12,
+        "reference_chars": 22,
+        "hypothesis_chars": 22,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.553,
+        "wall_sec": 0.1354,
+        "hypothesis": "いいニュースと悪いニュース、どっちから聞きたい?"
+      }
+    ]
+  },
+  "tiny_streaming": {
+    "load_sec": 0.182,
+    "inference_sec": 0.915,
+    "rtf": 0.0214,
+    "cer": 0.0362,
+    "per_sample": [
+      {
+        "index": 1,
+        "reference_chars": 19,
+        "hypothesis_chars": 19,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.901,
+        "wall_sec": 0.0907,
+        "hypothesis": "本気で言ってるあの橋、もう半分崩れてるよ"
+      },
+      {
+        "index": 2,
+        "reference_chars": 21,
+        "hypothesis_chars": 23,
+        "edit_distance": 4,
+        "cer": 0.1905,
+        "audio_sec": 3.413,
+        "wall_sec": 0.0754,
+        "hypothesis": "冗談じゃない、ナショウを置いていけるわけないだろ"
+      },
+      {
+        "index": 3,
+        "reference_chars": 14,
+        "hypothesis_chars": 13,
+        "edit_distance": 1,
+        "cer": 0.0714,
+        "audio_sec": 2.926,
+        "wall_sec": 0.0666,
+        "hypothesis": "平気なふりはやめて、震えてる"
+      },
+      {
+        "index": 4,
+        "reference_chars": 19,
+        "hypothesis_chars": 17,
+        "edit_distance": 2,
+        "cer": 0.1053,
+        "audio_sec": 3.762,
+        "wall_sec": 0.0751,
+        "hypothesis": "あと三分で列車が出る乗るなら今しか"
+      },
+      {
+        "index": 5,
+        "reference_chars": 20,
+        "hypothesis_chars": 20,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 4.249,
+        "wall_sec": 0.0897,
+        "hypothesis": "課長には私から話す。あなたは資料を仕上げて。"
+      },
+      {
+        "index": 6,
+        "reference_chars": 15,
+        "hypothesis_chars": 15,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.065,
+        "wall_sec": 0.0556,
+        "hypothesis": "この店閉店したはずじゃなかった"
+      },
+      {
+        "index": 7,
+        "reference_chars": 19,
+        "hypothesis_chars": 19,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.692,
+        "wall_sec": 0.084,
+        "hypothesis": "財布を拾っただけです。中身は見ていません。"
+      },
+      {
+        "index": 8,
+        "reference_chars": 19,
+        "hypothesis_chars": 19,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.483,
+        "wall_sec": 0.0884,
+        "hypothesis": "駅まで送るよ雨、さっきより強くなってきた"
+      },
+      {
+        "index": 9,
+        "reference_chars": 9,
+        "hypothesis_chars": 9,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 1.95,
+        "wall_sec": 0.0373,
+        "hypothesis": "それ褒めてるつもり"
+      },
+      {
+        "index": 10,
+        "reference_chars": 21,
+        "hypothesis_chars": 21,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.762,
+        "wall_sec": 0.0805,
+        "hypothesis": "一回だけチャンスをくれ、次は絶対に失敗しない"
+      },
+      {
+        "index": 11,
+        "reference_chars": 23,
+        "hypothesis_chars": 23,
+        "edit_distance": 1,
+        "cer": 0.0435,
+        "audio_sec": 5.085,
+        "wall_sec": 0.1034,
+        "hypothesis": "暗証番号は4桁誕生日にするのはやめたほうがいい"
+      },
+      {
+        "index": 12,
+        "reference_chars": 22,
+        "hypothesis_chars": 22,
+        "edit_distance": 0,
+        "cer": 0.0,
+        "audio_sec": 3.553,
+        "wall_sec": 0.0686,
+        "hypothesis": "いいニュースと悪いニュース、どっちから聞きたい"
+      }
+    ]
+  }
+}

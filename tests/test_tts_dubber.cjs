@@ -1,0 +1,1248 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const dubberMod = require("../ui/tts-dubber.js");
+
+test("computeSlotMaxDuration caps overlapping interval against next subtitle", () => {
+  const segs = [
+    { start_sec: 1.0, end_sec: 5.0, translated_text: "첫 문장" },
+    { start_sec: 3.1, end_sec: 6.0, translated_text: "둘째 문장" },
+    { start_sec: 15.0, end_sec: 17.0, translated_text: "셋째 문장" },
+  ];
+  // 1번은 다음 자막이 3.1초에 시작하므로 3.1 - 1.0 - 0.06 = 2.04초 이내로 제한
+  assert.equal(dubberMod.computeSlotMaxDuration(segs, 0, 0), 2.04);
+  // 2번은 다음 자막이 15초라 여유가 있으므로 15.0 - 3.1 - 0.06 = 11.84초까지 압축 없이 허용
+  assert.equal(dubberMod.computeSlotMaxDuration(segs, 1, 0), 11.84);
+  assert.equal(dubberMod.computePlaybackSlotEnd(segs, 1, 0), 14.94);
+});
+
+test("findActiveSegmentIndex handles binary search and offset shifts", () => {
+  const segs = [
+    { start_sec: 2.0, end_sec: 4.5, translated_text: "하나" },
+    { start_sec: 7.0, end_sec: 10.0, translated_text: "둘" },
+  ];
+  assert.equal(dubberMod.findActiveSegmentIndex(segs, 1.0, 0), -1);
+  assert.equal(dubberMod.findActiveSegmentIndex(segs, 2.5, 0), 0);
+  assert.equal(dubberMod.findActiveSegmentIndex(segs, 5.5, 0), -1);
+  assert.equal(dubberMod.findActiveSegmentIndex(segs, 8.2, 0), 1);
+  // +1.0초 싱크 오프셋 적용 시 7초 자막은 8초에 활성화
+  assert.equal(dubberMod.findActiveSegmentIndex(segs, 7.5, 1.0), -1);
+  assert.equal(dubberMod.findActiveSegmentIndex(segs, 8.2, 1.0), 1);
+});
+
+test("selectPrefetchIndices skips empty cues and limits horizon/count", () => {
+  const segs = [
+    { start_sec: 0.5, end_sec: 2.0, translated_text: "과거" },
+    { start_sec: 5.0, end_sec: 7.0, translated_text: "" },
+    { start_sec: 6.0, end_sec: 8.0, translated_text: "현재1" },
+    { start_sec: 9.0, end_sec: 11.0, translated_text: "현재2" },
+    { start_sec: 45.0, end_sec: 48.0, translated_text: "먼 미래" },
+  ];
+  assert.deepEqual(dubberMod.selectPrefetchIndices(segs, 5.5, 20, 0, 5), [2, 3]);
+});
+
+test("createTtsDubber manages prefetch, playback, ducking, and seek reset", async () => {
+  const sourcesCreated = [];
+  const gainOps = [];
+
+  class FakeGain {
+    constructor() {
+      this.gain = {
+        value: 1,
+        setTargetAtTime(val) {
+          this.value = val;
+          gainOps.push(val);
+        },
+        setValueAtTime(val) {
+          this.value = val;
+          gainOps.push(val);
+        },
+      };
+    }
+    connect() {}
+  }
+
+  class FakeAudioCtx {
+    constructor() {
+      this.currentTime = 0;
+      this.state = "running";
+      this.destination = {};
+    }
+    createGain() {
+      return new FakeGain();
+    }
+    createMediaElementSource() {
+      return { connect() {} };
+    }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start(when, off) {
+          src.startedAt = { when, off };
+          sourcesCreated.push(src);
+        },
+        stop() {
+          src.stopped = true;
+        },
+      };
+      return src;
+    }
+    async decodeAudioData() {
+      return { duration: 1.8 };
+    }
+    async resume() {}
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "1.800" },
+      arrayBuffer: async () => new ArrayBuffer(128),
+    };
+  };
+
+  try {
+    const fakeVideo = { currentTime: 2.2, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [{ start_sec: 2.0, end_sec: 4.5, translated_text: "테스트 문장입니다" }];
+    const statuses = [];
+    const dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      duckLevel: 0.2,
+      onStatus: (s) => statuses.push(s),
+    });
+
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 25));
+    dubber.tick();
+
+    assert.equal(sourcesCreated.length, 1);
+    assert.ok(sourcesCreated[0].startedAt.off >= 0.19 && sourcesCreated[0].startedAt.off <= 0.25);
+    assert.equal(dubber.getState().ducked, true);
+
+    // 발화 종료 시 원음 더킹 자동 해제
+    sourcesCreated[0].onended();
+    assert.equal(dubber.getState().ducked, false);
+
+    // 시크 후 같은 구간으로 돌아오면 재재생 가능
+    dubber.handleSeek();
+    dubber.tick();
+    assert.equal(sourcesCreated.length, 2);
+  } finally {
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("resolveSegmentVoiceId & auto mode send per-speaker voice_id per segment", async () => {
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "male", voice_id: "M4" }, "auto"),
+    "M4"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S2", speaker_gender: "female", voice_id: "" }, "auto"),
+    "F1"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S2", speaker_gender: "female", voice_id: "F2" }, "M5"),
+    "M5"
+  );
+  const overrides = new Map([["S1", "F5"]]);
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "female", voice_id: "F2" }, "auto", overrides),
+    "F5"
+  );
+
+  const synthRequests = [];
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.currentTime = 0;
+      this.state = "running";
+      this.destination = {};
+    }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    createBufferSource() {
+      return { buffer: null, playbackRate: { value: 1 }, onended: null, connect() {}, start() {}, stop() {} };
+    }
+    async decodeAudioData() { return { duration: 1.5 }; }
+    async resume() {}
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    if (u.includes("/api/tts/synthesize")) {
+      synthRequests.push(JSON.parse(init.body));
+    }
+    return { ok: true, status: 200, headers: { get: () => "1.5" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  try {
+    const fakeVideo = { currentTime: 1.2, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { start_sec: 1.0, end_sec: 3.0, translated_text: "여성 대사입니다.", speaker: "S1", speaker_gender: "female", voice_id: "F2" },
+      { start_sec: 4.0, end_sec: 6.0, translated_text: "남성 대사입니다.", speaker: "S2", speaker_gender: "male", voice_id: "M4" },
+    ];
+    const dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      voiceId: "auto",
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 30));
+
+    const voicesUsed = synthRequests.map((r) => r.voice_id);
+    assert.ok(voicesUsed.includes("F2"), `expected F2 in ${JSON.stringify(voicesUsed)}`);
+    assert.ok(voicesUsed.includes("M4"), `expected M4 in ${JSON.stringify(voicesUsed)}`);
+
+    // 소급 화자/성별 분석으로 뒤늦게 voice_id가 할당되면 refreshPrefetch가 즉시 새 성우로 재프리페치해야 함
+    segs.push({ start_sec: 7.0, end_sec: 9.0, translated_text: "소급 남성 대사입니다." });
+    fakeVideo.currentTime = 4.2;
+    dubber.refreshPrefetch();
+    await new Promise((r) => setTimeout(r, 20));
+    const beforeCount = synthRequests.length;
+    segs[2].speaker = "S3";
+    segs[2].speaker_gender = "male";
+    segs[2].voice_id = "M5";
+    dubber.refreshPrefetch();
+    await new Promise((r) => setTimeout(r, 30));
+    const afterVoices = synthRequests.slice(beforeCount).map((r) => r.voice_id);
+    assert.ok(afterVoices.includes("M5"), `expected backfilled M5 in ${JSON.stringify(afterVoices)}`);
+  } finally {
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("tick queues overlapping next segment without mid-word cutoff and applies catchup rate on handoff", async () => {
+  const sourcesCreated = [];
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.currentTime = 0;
+      this.state = "running";
+      this.destination = {};
+    }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        stopped: false,
+        startedAt: null,
+        connect() {},
+        start(w, off) { node.startedAt = { w, off }; },
+        stop() { node.stopped = true; },
+      };
+      sourcesCreated.push(node);
+      return node;
+    }
+    async decodeAudioData() { return { duration: 2.2 }; }
+    async resume() {}
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    return { ok: true, status: 200, headers: { get: () => "2.2" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  try {
+    const fakeVideo = { currentTime: 0.2, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { start_sec: 0.0, end_sec: 1.0, translated_text: "첫 번째 문장이 조금 깁니다" },
+      { start_sec: 1.05, end_sec: 3.4, translated_text: "곧바로 이어지는 두 번째 문장" },
+    ];
+    const dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      getSubtitleOffsetSec: () => 0,
+      voiceId: "F1",
+    });
+
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 30));
+    dubber.tick();
+
+    assert.equal(sourcesCreated.length, 1);
+    assert.equal(sourcesCreated[0].stopped, false);
+
+    // 1.1초(+0.9초 전진, seek 아님)로 진입 -> 두 번째 자막 텀이지만 첫 번째 대사가 아직 ~1.9초 미만 남음
+    fakeVideo.currentTime = 1.1;
+    dubber.tick();
+
+    // 중간 절단 없이 큐 대기 상태여야 하며, 첫 번째 음성은 stopped 되지 않고 살짝 가속됨
+    assert.equal(sourcesCreated[0].stopped, false);
+    assert.equal(sourcesCreated.length, 1);
+    assert.equal(dubber.getState().queuedCount, 1);
+    assert.ok(sourcesCreated[0].playbackRate.value > 1.05);
+
+    // 앞 대사 자연 종료 시 대기 중이던 두 번째 대사가 자동 연속 재생 + 캐치업 배속 적용
+    sourcesCreated[0].onended();
+    assert.equal(sourcesCreated.length, 2);
+    assert.equal(dubber.getState().queuedCount, 0);
+    assert.ok(sourcesCreated[1].playbackRate.value >= 1.0);
+
+    // 시크 시 재생 중인 소스가 정리됨
+    dubber.handleSeek();
+    assert.equal(sourcesCreated[1].stopped, true);
+  } finally {
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("onSpeakingChange and getSpeakingSegmentIndex lock UI subtitle to active voice across cue transition", async () => {
+  const sourcesCreated = [];
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.state = "running";
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 2.2 }); }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        stopped: false,
+        connect() {},
+        start() {},
+        stop() { this.stopped = true; },
+        disconnect() {},
+      };
+      sourcesCreated.push(src);
+      return src;
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    return { ok: true, status: 200, headers: { get: () => "2.2" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  try {
+    const fakeVideo = { currentTime: 0.2, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { start_sec: 0.0, end_sec: 1.0, translated_text: "첫 번째 빠른 대사입니다" },
+      { start_sec: 1.05, end_sec: 3.4, translated_text: "이어지는 두 번째 대사입니다" },
+    ];
+    const speakingEvents = [];
+    const dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      getSubtitleOffsetSec: () => 0,
+      voiceId: "F1",
+      onSpeakingChange: (idx) => speakingEvents.push(idx),
+    });
+
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 30));
+    dubber.tick();
+
+    assert.equal(dubber.getSpeakingSegmentIndex(), 0);
+    assert.equal(dubber.getState().speakingIndex, 0);
+    assert.deepEqual(speakingEvents, [0]);
+
+    // 영상 시간은 2번 자막(1.05~)으로 넘어갔어도 음성이 0번을 읽는 중이면 speakingIndex는 0으로 고정되어야 함
+    fakeVideo.currentTime = 1.2;
+    dubber.tick();
+    assert.equal(dubber.getSpeakingSegmentIndex(), 0);
+    assert.equal(dubber.getState().queuedCount, 1);
+
+    // 0번 음성 완독 후 1번으로 전환될 때 speakingIndex=1 통지
+    sourcesCreated[0].onended();
+    assert.equal(dubber.getSpeakingSegmentIndex(), 1);
+    assert.equal(dubber.getState().speakingIndex, 1);
+    assert.deepEqual(speakingEvents, [0, 1]);
+
+    // 1번 음성까지 모두 끝나면 -1 복귀
+    sourcesCreated[1].onended();
+    assert.equal(dubber.getSpeakingSegmentIndex(), -1);
+    assert.deepEqual(speakingEvents, [0, 1, -1]);
+  } finally {
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("zero-drift scheduler cuts excessive overrun, rejects stale queue (>0.75s), and tracks segIndex across array reorder", async () => {
+  const sourcesCreated = [];
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.state = "running";
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 2.0 }); }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        stopped: false,
+        startedAt: null,
+        connect() {},
+        start(w, off) { src.startedAt = { w, off }; },
+        stop() { this.stopped = true; },
+        disconnect() {},
+      };
+      sourcesCreated.push(src);
+      return src;
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  const abortedSignals = [];
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    if (init && init.signal) {
+      init.signal.addEventListener("abort", () => abortedSignals.push(u));
+    }
+    return { ok: true, status: 200, headers: { get: () => "2.0" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  try {
+    const fakeVideo = { currentTime: 0.35, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { index: 101, start_sec: 0.0, end_sec: 1.0, translated_text: "첫 대사입니다." },
+      { index: 102, start_sec: 1.05, end_sec: 3.1, translated_text: "둘째 대사입니다." },
+      { index: 103, start_sec: 3.15, end_sec: 5.5, translated_text: "셋째 대사입니다." },
+    ];
+    const dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      voiceId: "F1",
+    });
+
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 30));
+    dubber.tick();
+    assert.equal(sourcesCreated.length, 1);
+    assert.equal(dubber.getSpeakingSegment().segIndex, 101);
+
+    // 배열 앞부분 삽입으로 idx가 밀려도 segIndex 추적이 유지되어야 함
+    segs.unshift({ index: 100, start_sec: 0.0, end_sec: 0.01, translated_text: "" });
+    assert.equal(dubber.getSpeakingSegmentIndex(), 1);
+    assert.equal(dubber.getSpeakingSegment().segIndex, 101);
+    segs.shift();
+
+    // +0.85초 전진(seek 아님) -> 101번 종료(1.0) 직후라 최대 1개 대기열(102번)만 허용
+    fakeVideo.currentTime = 1.2;
+    dubber.tick();
+    assert.equal(dubber.getState().queuedCount, 1);
+
+    // +0.80초 추가 전진(2.0s): 이전 대사가 원 종료(1.0)보다 0.85초 초과(2.0 - 1.0 = 1.0 > 0.85)해 끌고 있으므로
+    // 앞 대사를 끊고 현재 시점(102번)을 즉시 재생해 누적 드리프트 차단
+    fakeVideo.currentTime = 2.0;
+    dubber.tick();
+    assert.equal(sourcesCreated[0].stopped, true);
+    assert.equal(sourcesCreated.length, 2);
+    assert.equal(dubber.getSpeakingSegment().segIndex, 102);
+
+    // 시크 없이 +1.25초 이동해 103번 구간 정시 재생 확인
+    fakeVideo.currentTime = 3.25;
+    dubber.handleSeek();
+    dubber.tick();
+    assert.equal(sourcesCreated.length, 3);
+    assert.equal(dubber.getSpeakingSegment().segIndex, 103);
+  } finally {
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("refreshPrefetch keeps matching inflight fetches alive and aborts only stale voice fetches", async () => {
+  const pendingResolvers = [];
+  let abortedCount = 0;
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 1.5 }); }
+    createBufferSource() {
+      return { buffer: null, playbackRate: { value: 1 }, onended: null, connect() {}, start() {}, stop() {} };
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) {
+      return Promise.resolve({ ok: true, json: async () => ({ ok: true }) });
+    }
+    return new Promise((resolve, reject) => {
+      if (init && init.signal) {
+        init.signal.addEventListener("abort", () => {
+          abortedCount += 1;
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      }
+      pendingResolvers.push(() =>
+        resolve({ ok: true, status: 200, headers: { get: () => "1.5" }, arrayBuffer: async () => new ArrayBuffer(64) })
+      );
+    });
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 0.1, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { index: 1, start_sec: 0.0, end_sec: 2.0, translated_text: "유지 대사", speaker: "S1", voice_id: "F1" },
+      { index: 2, start_sec: 2.1, end_sec: 4.0, translated_text: "변경 대사", speaker: "S2", voice_id: "F1" },
+    ];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      voiceId: "auto",
+    });
+
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 15));
+    // 세그먼트 변화 없이 refreshPrefetch 호출 -> 기존 inflight 2건 모두 취소되지 않아야 함
+    dubber.refreshPrefetch();
+    assert.equal(abortedCount, 0);
+
+    // 2번 화자만 M4로 바뀌면 M4 키만 달라지므로 기존 2번(F1) 1건만 취소되고 1번(F1)은 유지되어야 함
+    segs[1].voice_id = "M4";
+    dubber.refreshPrefetch();
+    assert.equal(abortedCount, 1);
+  } finally {
+    dubber?.setEnabled(false);
+    while (pendingResolvers.length > 0) {
+      pendingResolvers.shift()();
+    }
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("speech_onset_sec 우선 동기화 및 Web Audio 미래 정밀 예약 스케줄링 검증", async () => {
+  const seg = { index: 1, start_sec: 4.1, speech_onset_sec: 5.0, end_sec: 7.2, translated_text: "정밀 동기화 테스트" };
+  assert.equal(dubberMod.getSegmentSyncStart(seg, 0), 5.0);
+  assert.equal(dubberMod.getSegmentSyncStart(seg, 0.25), 5.25);
+
+  // speech_onset_sec=5.0 이면 4.5초 시점에는 아직 트리거되지 않아야 함
+  assert.equal(dubberMod.findActiveSegmentIndex([seg], 4.5, 0), -1);
+  assert.equal(dubberMod.findActiveSegmentIndex([seg], 5.05, 0), 0);
+
+  const startedCalls = [];
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.state = "running";
+      this.currentTime = 10.0;
+      this.destination = {};
+    }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 1.6 }); }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start(when, off) { startedCalls.push({ when, off }); },
+        stop() {},
+      };
+      return node;
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    return { ok: true, status: 200, headers: { get: () => "1.6" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  let dubber = null;
+  try {
+    // speech_onset_sec=5.0 직전 60ms(t=4.94)에서 사전 예약 스케줄링 검증
+    const fakeVideo = { currentTime: 4.94, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => [seg],
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 25));
+    dubber.tick();
+
+    assert.equal(startedCalls.length, 1);
+    assert.ok(startedCalls[0].when >= 10.05 && startedCalls[0].when <= 10.07);
+    assert.equal(startedCalls[0].off, 0);
+
+    // 시크 후 미세 폴링 지연(5.06초, +60ms) 진입 시 첫 음절 절단 없이 offset=0으로 시작해야 함
+    dubber.handleSeek();
+    fakeVideo.currentTime = 5.06;
+    dubber.tick();
+    assert.equal(startedCalls.length, 2);
+    assert.equal(startedCalls[1].off, 0);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("resolveSegmentVoiceId & buildClipKey support qwen3 and qwen3_clone engines", () => {
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "female" }, "auto", null, "qwen3"),
+    "sohee"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "male" }, "auto", null, "qwen3"),
+    "ryan"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S2", speaker_gender: "male" }, "auto", null, "qwen3"),
+    "dylan"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "female" }, "ryan", null, "qwen3"),
+    "ryan"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "male" }, "auto", null, "qwen3_clone"),
+    "clone"
+  );
+
+  const s1Key = dubberMod.buildClipKey({ speaker: "S1", translated_text: "안녕" }, "clone", 1.08, 2.0, "qwen3_clone");
+  const s2Key = dubberMod.buildClipKey({ speaker: "S2", translated_text: "안녕" }, "clone", 1.08, 2.0, "qwen3_clone");
+  const stKey = dubberMod.buildClipKey({ speaker: "S1", translated_text: "안녕" }, "F1", 1.08, 2.0, "supertonic");
+  assert.notEqual(s1Key, s2Key);
+  assert.notEqual(s1Key, stKey);
+});
+
+test("createTtsDubber forwards engine, session_id, speaker on qwen3_clone switch", async () => {
+  const fetchCalls = [];
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 1.5 }); }
+    createBufferSource() {
+      return { buffer: null, playbackRate: { value: 1 }, onended: null, connect() {}, start() {}, stop() {} };
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, init = {}) => {
+    fetchCalls.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    return { ok: true, status: 200, headers: { get: () => "1.500" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [{ index: 1, start_sec: 1.0, end_sec: 3.5, speaker: "S1", speaker_gender: "male", translated_text: "테스트입니다." }];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      getSessionId: () => "sess_qwen_1",
+      engine: "qwen3_clone",
+      voiceId: "clone",
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 25));
+
+    const warmupCall = fetchCalls.find((c) => c.url.includes("/api/tts/warmup"));
+    assert.ok(warmupCall && warmupCall.url.includes("engine=qwen3_clone"));
+    const synthCall = fetchCalls.find((c) => c.url.includes("/api/tts/synthesize"));
+    assert.ok(synthCall);
+    assert.equal(synthCall.body.engine, "qwen3_clone");
+    assert.equal(synthCall.body.voice_id, "clone");
+    assert.equal(synthCall.body.session_id, "sess_qwen_1");
+    assert.equal(synthCall.body.speaker, "S1");
+    assert.equal(synthCall.body.speaker_gender, "male");
+    assert.equal(synthCall.body.segment_start_sec, 1);
+    assert.equal(synthCall.body.segment_end_sec, 3.5);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("createTtsDubber pauses retry storm cleanly on HTTP 503 and reports error", async () => {
+  const fetchCalls = [];
+  const errors = [];
+  const statuses = [];
+
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 1.5 }); }
+    createBufferSource() {
+      return { buffer: null, playbackRate: { value: 1 }, onended: null, connect() {}, start() {}, stop() {} };
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    fetchCalls.push(String(url));
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return {
+      ok: false,
+      status: 503,
+      json: async () => ({ detail: "GPU VRAM 여유 부족 (1200MB)" }),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { index: 1, start_sec: 1.0, end_sec: 3.5, translated_text: "오류 테스트 문장 1" },
+      { index: 2, start_sec: 4.0, end_sec: 6.5, translated_text: "오류 테스트 문장 2" },
+    ];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      engine: "qwen3",
+      voiceId: "sohee",
+      onStatus: (s) => statuses.push(s),
+      onError: (m) => errors.push(m),
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 25));
+
+    // 동일·후속 클립 재-틱 시 전역 5xx 쿨다운으로 반복 재요청 금지
+    const callsAfterFirst = fetchCalls.length;
+    dubber.tick();
+    fakeVideo.currentTime = 4.2;
+    dubber.tick();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(fetchCalls.length, callsAfterFirst);
+    assert.ok(errors.some((e) => e.includes("GPU VRAM 여유 부족")));
+    assert.equal(statuses[statuses.length - 1].phase, "error");
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: GPU 엔진 워밍업 중 tick() 반복 호출 시 스탬피드(동시 폭주) 없이 현재 세그먼트만 순차 합성한다", async () => {
+  const synthTexts = [];
+  let resolveWarmup = null;
+
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 1.5 }); }
+    createBufferSource() {
+      return { buffer: null, playbackRate: { value: 1 }, onended: null, connect() {}, start() {}, stop() {} };
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      await new Promise((r) => { resolveWarmup = r; });
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    const body = JSON.parse(opts?.body || "{}");
+    synthTexts.push(body.text);
+    await new Promise((r) => setTimeout(r, 20));
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { index: 1, start_sec: 0.5, end_sec: 2.5, translated_text: "과거 구간 문장 1" },
+      { index: 2, start_sec: 10.0, end_sec: 13.0, translated_text: "현재 재생 문장 2" },
+      { index: 3, start_sec: 13.2, end_sec: 16.0, translated_text: "다음 예열 문장 3" },
+    ];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      engine: "qwen3",
+      voiceId: "sohee",
+    });
+    dubber.setEnabled(true);
+    // 워밍업 대기 중 비디오 시간이 10.5초로 진행되며 tick() 다중 호출
+    for (let i = 0; i < 10; i += 1) {
+      fakeVideo.currentTime = 1.0 + i * 1.0;
+      dubber.tick();
+    }
+    fakeVideo.currentTime = 10.5;
+    dubber.tick();
+    assert.equal(synthTexts.length, 0);
+
+    // 워밍업 완료 시 이미 지나간 1번 구간(end=2.5s)은 건너뛰고 2번 구간부터 단 1개씩 순차 합성
+    resolveWarmup();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(synthTexts, ["현재 재생 문장 2"]);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: GPU 엔진(qwen3) 합성 완료 직후 다음 미합성 자막 구간에 진입해도 앞 음절 잘림 없이(offset=0) 즉시 재생한다", async () => {
+  const startedSources = [];
+  let resolveSynth1 = null;
+
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 2.2 }); }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start(when, offset) {
+          startedSources.push({ when, offset, rate: this.playbackRate.value });
+        },
+        stop() {},
+      };
+      return src;
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    const body = JSON.parse(opts?.body || "{}");
+    if (body.text === "연속 자막 첫 문장") {
+      await new Promise((r) => { resolveSynth1 = r; });
+    } else {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { index: 1, start_sec: 1.0, end_sec: 3.0, translated_text: "연속 자막 첫 문장" },
+      { index: 2, start_sec: 3.05, end_sec: 5.5, translated_text: "연속 자막 둘째 문장" },
+    ];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      engine: "qwen3",
+      voiceId: "sohee",
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 15));
+
+    // GPU 합성(2.2초 소요) 완료 시점에 비디오는 이미 3.2초(2번 자막 구간)로 넘어간 상황
+    fakeVideo.currentTime = 3.2;
+    resolveSynth1();
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(startedSources.length, 1);
+    assert.equal(startedSources[0].offset, 0);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("short subtitle with wide silence gap before next subtitle does not compress or rush playback", async () => {
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  const startedSources = [];
+  const synthPayloads = [];
+
+  class FakeAudioContext {
+    constructor() {
+      this.state = "running";
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+    createGain() {
+      return {
+        gain: { value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {} },
+        connect() {},
+        disconnect() {},
+      };
+    }
+    createMediaElementSource() {
+      return { connect() {} };
+    }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        disconnect() {},
+        start(when, offset) {
+          startedSources.push({ when, offset, rate: node.playbackRate.value, node });
+        },
+        stop() {
+          node.stopped = true;
+        },
+      };
+      return node;
+    }
+    decodeAudioData() {
+      // 실제 한국어 대사 길이(2.4초)가 자막 표시 구간(1초)보다 길지만 다음 자막까지 공백이 충분한 상황
+      return Promise.resolve({ duration: 2.4 });
+    }
+  }
+
+  globalThis.AudioContext = FakeAudioContext;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    const body = JSON.parse(opts.body);
+    synthPayloads.push(body);
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "2.400" },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    // 사용자 보고 사례: #62 (07:23 -> 07:24), 다음 #63 (07:32 -> 07:32)
+    const segs = [
+      { index: 62, start_sec: 443.0, end_sec: 444.0, translated_text: "해리, 난 완전히 누구네 할머니 꼴이잖아." },
+      { index: 63, start_sec: 452.0, end_sec: 452.8, translated_text: "뭐가 그렇게 웃긴데?" },
+    ];
+    const fakeVideo = { currentTime: 443.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      engine: "edge",
+      voiceId: "ko-KR-InJoonNeural",
+    });
+    dubber.setEnabled(true);
+    dubber.tick();
+    await new Promise((r) => setTimeout(r, 25));
+    dubber.tick();
+
+    assert.equal(synthPayloads[0].max_duration_sec, 8.94);
+    assert.equal(startedSources.length, 1);
+    assert.equal(startedSources[0].rate, 1);
+
+    // 443.8 -> 444.5 -> 445.0(원본 자막 end_sec=444.0 이후 공백 구간)에서도 #62 음성이 조기 중단되거나 가속되지 않아야 함
+    fakeVideo.currentTime = 443.8;
+    dubber.tick();
+    fakeVideo.currentTime = 444.5;
+    dubber.tick();
+    fakeVideo.currentTime = 445.0;
+    dubber.tick();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(Boolean(startedSources[0].node.stopped), false);
+    assert.equal(startedSources[0].node.playbackRate.value, 1);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: 실시간 화자 변환·자막 교정 후 invalidateSegments 호출 시 즉시 새 화자/텍스트로 재합성한다", async () => {
+  const synthCalls = [];
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 0.9 }); }
+    createBufferSource() {
+      return { buffer: null, playbackRate: { value: 1 }, onended: null, connect() {}, start() {}, stop() {} };
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    const body = JSON.parse(opts?.body || "{}");
+    synthCalls.push(body);
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const segs = [
+      {
+        index: 2,
+        start_sec: 10.0,
+        end_sec: 12.0,
+        source_text: "PADFOOT",
+        translated_text: "— 패드풋으로부터",
+        speaker: "S2",
+        speaker_gender: "female",
+        voice_id: "F1",
+      },
+    ];
+    const fakeVideo = { currentTime: 10.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      engine: "supertonic",
+      voiceId: "auto",
+    });
+    dubber.setEnabled(true);
+    dubber.tick();
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(synthCalls[0].speaker, "S2");
+    assert.equal(synthCalls[0].voice_id, "F1");
+    assert.equal(synthCalls[0].text, "— 패드풋으로부터");
+
+    // 사용자가 화자를 S1 남성, 자막을 '패드풋이 보냈어.'로 실시간 교정
+    segs[0].speaker = "S1";
+    segs[0].speaker_gender = "male";
+    segs[0].voice_id = "M3";
+    segs[0].translated_text = "패드풋이 보냈어.";
+    dubber.invalidateSegments([2]);
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(synthCalls.length >= 2, true);
+    const latest = synthCalls[synthCalls.length - 1];
+    assert.equal(latest.speaker, "S1");
+    assert.equal(latest.speaker_gender, "male");
+    assert.equal(latest.voice_id, "M3");
+    assert.equal(latest.text, "패드풋이 보냈어.");
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: 재생 중 일시정지 후 다시 재생 시 현재 자막을 건너뛰지 않고 멈춘 위치부터 이어 재생한다", async () => {
+  const startedCalls = [];
+
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 2.2 }); }
+    createBufferSource() {
+      return {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start(when, offset) {
+          startedCalls.push({ when, offset });
+        },
+        stop() {},
+      };
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const segs = [
+      { index: 1, start_sec: 1.0, end_sec: 4.0, translated_text: "일시정지 후 이어서 말할 첫 문장" },
+      { index: 2, start_sec: 5.0, end_sec: 7.0, translated_text: "그다음 두 번째 문장" },
+    ];
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      engine: "supertonic",
+      voiceId: "F1",
+    });
+    dubber.setEnabled(true);
+    dubber.tick();
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(startedCalls.length, 1);
+    assert.equal(startedCalls[0].offset, 0);
+
+    // 0.4초가량 재생되다가 Space로 일시정지
+    await new Promise((r) => setTimeout(r, 400));
+    fakeVideo.currentTime = 1.4;
+    fakeVideo.paused = true;
+    dubber.tick();
+    assert.equal(dubber.getSpeakingSegmentIndex(), -1);
+
+    // 다시 Space로 재생 -> 다음 자막(#2)으로 패싱되지 않고 #1의 멈춘 위치 근처에서 재개
+    fakeVideo.paused = false;
+    dubber.tick();
+    assert.equal(startedCalls.length, 2);
+    assert.equal(startedCalls[1].offset > 0.1, true);
+    assert.equal(startedCalls[1].offset < 1.5, true);
+    assert.equal(dubber.getSpeakingSegmentIndex(), 0);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});

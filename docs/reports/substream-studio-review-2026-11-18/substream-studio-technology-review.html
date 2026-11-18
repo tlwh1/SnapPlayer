@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Substream Studio 기술 평가와 개선 보고서 · 2026.11.18</title>
+<style>
+  :root{--ink:#192a31;--muted:#4b6068;--accent:#0b6057;--line:#cfdad8;--paper:#f4f7f5;--white:#fff;--soft:#e5f1ed;--warn:#86421b;--warm:#fbf1e6}
+  *{box-sizing:border-box}html{scroll-padding-top:1.25rem}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.75 'Malgun Gothic','맑은 고딕','Apple SD Gothic Neo',system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+  a{color:var(--accent);text-underline-offset:.18em}a:hover{text-decoration-thickness:2px}:focus-visible{outline:3px solid #b55d26;outline-offset:3px}code{font-family:Consolas,'SFMono-Regular',monospace;font-size:.91em;background:#eef3f2;padding:.12em .28em;border-radius:4px}pre{overflow:auto;background:#142e32;color:#f0faf6;padding:1rem;border-radius:8px;font:13px/1.7 Consolas,monospace;word-break:normal}pre code{background:none;padding:0;color:inherit}
+  .wrap{width:min(1232px,calc(100% - 64px));margin:auto}.hero{background:#112e31;color:#f7fbf9;border-bottom:5px solid #58ac94;padding:3.4rem 0 3.1rem}.hero .meta{color:#b4d8cd;font-size:.9rem;letter-spacing:.03em;margin:0 0 .65rem}.hero h1{font-size:clamp(2.1rem,5vw,4.25rem);line-height:1.13;letter-spacing:-.06em;margin:0;max-width:18ch}.hero .lead{font-size:clamp(1.03rem,2vw,1.24rem);max-width:69ch;color:#dbede8;margin:1.25rem 0 0}
+  .layout{display:grid;grid-template-columns:178px minmax(0,1fr);gap:3rem;align-items:start;padding:2.2rem 0 4rem}nav{position:sticky;top:1.25rem;border-left:1px solid var(--line);padding-left:1rem}nav a{display:block;margin:.18rem 0;padding:.22rem .05rem;color:var(--muted);font-size:.9rem;text-decoration:none}nav a:hover{text-decoration:underline;color:var(--accent)}nav strong{display:block;margin-bottom:.5rem;font-size:.88rem}.skip{position:absolute;left:.5rem;top:-10rem;padding:.5rem;background:white}.skip:focus{top:.5rem}
+  main{min-width:0}section+section{margin-top:2.7rem;border-top:1px solid var(--line);padding-top:2.25rem}h2{font-size:clamp(1.52rem,3vw,2.15rem);line-height:1.28;letter-spacing:-.045em;margin:0 0 1rem}h3{font-size:1.13rem;line-height:1.45;letter-spacing:-.026em;margin:0 0 .45rem}p{margin:.5rem 0 .85rem}ul,ol{padding-left:1.35rem}li+li{margin-top:.42rem}.intro{font-size:1.08rem}.small,.refs,figcaption{color:var(--muted);font-size:.86rem}.refs{margin:.65rem 0 0}.refs a{margin-right:.55em}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.95rem;margin:1.15rem 0}.card,.callout{background:var(--white);border:1px solid var(--line);border-radius:10px;padding:1.1rem 1.2rem}.card p:last-child,.callout p:last-child{margin-bottom:0}.callout{background:var(--soft);border-left:4px solid var(--accent);margin:1rem 0}.warn{background:var(--warm);border-left-color:#ab5a28}.tag{display:inline-block;font-size:.76rem;font-weight:700;color:var(--accent);background:var(--soft);padding:.05rem .46rem;border-radius:4px;vertical-align:.12em;margin-right:.28rem}.tag.hot{background:var(--warm);color:var(--warn)}
+  .scroll{overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:8px;background:var(--white);margin:1rem 0}table{width:100%;border-collapse:collapse;text-align:left;min-width:620px}caption{text-align:left;padding:.75rem .82rem;color:var(--muted);font-size:.87rem}th,td{padding:.65rem .78rem;border-top:1px solid var(--line);vertical-align:top}thead th{background:#eaf2ef;font-size:.87rem}tbody th{font-size:.94rem;min-width:130px}td{font-size:.92rem}td.num{font-variant-numeric:tabular-nums;white-space:nowrap}.findings{display:grid;gap:.85rem}.finding h3{margin-top:.1rem}.finding p{margin:.38rem 0}.steps li{padding-left:.2rem}.steps li+li{margin-top:.85rem}details{border:1px solid var(--line);background:#fff;border-radius:8px;padding:.55rem .85rem;margin:.72rem 0}summary{cursor:pointer;font-weight:700;color:var(--accent)}footer{border-top:1px solid var(--line);padding:1.2rem 0 2rem;color:var(--muted);font-size:.87rem}
+  @media(max-width:920px){.wrap{width:min(100% - 44px,900px)}.layout{display:block;padding-top:1.3rem}nav{position:static;display:flex;flex-wrap:wrap;gap:.1rem 1.05rem;border-left:0;border-bottom:1px solid var(--line);padding:0 0 .9rem;margin-bottom:1.45rem}nav strong{flex-basis:100%;margin:0}nav a{padding:.3rem 0}}
+  @media(max-width:600px){.wrap{width:calc(100% - 28px)}.hero{padding:2.1rem 0}.grid{grid-template-columns:1fr}.card,.callout{padding:.86rem .9rem}section+section{margin-top:1.95rem;padding-top:1.65rem}nav a{font-size:.88rem}pre{padding:.7rem}}
+  @media print{body{background:white;font-size:10.5pt}.wrap{width:100%}.hero{background:white;color:black;border-bottom:2px solid #555;padding:.5rem 0 1rem}.hero .meta,.hero .lead{color:#303b3c}.hero h1{font-size:25pt;max-width:none}.layout{display:block;padding-top:1rem}nav,.skip{display:none}.grid{gap:.55rem}.card,.callout,tr{break-inside:avoid}h2,h3{break-after:avoid}.scroll{overflow:visible}table{min-width:0}td,th{font-size:9pt;padding:.4rem}.refs a{color:#252525}pre{color:#222;background:#eee;white-space:pre-wrap}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="hero">
+  <div class="wrap">
+    <p class="meta">2026년 11월 18일 · Windows 로컬 워크스페이스</p>
+    <h1>Substream Studio 기술 평가와 개선 보고서</h1>
+    <p class="lead">영어·일본어 영상에 한국어 자막과 더빙을 입히는 현재 앱을 검토하고, 앞선 공개 기술을 어디에 적용할지 판단했습니다.</p>
+  </div>
+</header>
+<div class="wrap layout">
+<nav aria-label="보고서 목차">
+  <strong>목차</strong>
+  <a href="#verdict">종합 평가</a><a href="#current">현재 구현과 실측</a><a href="#findings">확인한 문제</a><a href="#apps">비교할 앱</a><a href="#research">오픈소스·논문</a><a href="#plan">적용 순서</a><a href="#benchmark">채택 기준</a><a href="#evidence">검증 자료</a>
+</nav>
+<main id="main">
+<section id="verdict">
+  <h2>종합 평가</h2>
+  <p class="intro"><strong>7.5 / 10</strong> · 현재 사용 목적과 코드를 기준으로 한 정성 평가입니다. 로컬 재생 중 생성된 한국어 자막과 더빙을 즉시 듣고, 같은 세션에서 교정·저장까지 할 수 있는 구성이 강합니다. 다음 개선의 효과는 <strong>번역 실패 복구, 시크 직후 응답, 자막 검수 시간</strong>에서 가장 클 것으로 봅니다.</p>
+  <div class="grid">
+    <article class="card"><h3>가장 먼저 수정</h3><p>모델 응답이 비었을 때 원문을 번역 결과로 캐시하는 동작과, 자막 입력 방식을 변경해도 같은 저장 세션을 가져올 수 있는 동작을 재현했습니다. 먼저 자막이 어디서 왔고 어떤 상태인지 구분해야 합니다.</p></article>
+    <article class="card"><h3>먼저 시험할 모델</h3><p>번역은 <strong>Hy-MT2-1.8B GGUF</strong>를 Gemma 3 12B 및 E2B와 비교하고, 일본어 CPU 인식은 <strong>Moonshine Tiny·Small Streaming</strong>을 실제 대화로 검증할 가치가 있습니다. 이번 동일 음원 실험에서 둘 다 현재 Whisper보다 전사 시간이 짧았습니다. 상태를 유지하는 다국어 스트리밍은 <strong>Nemotron 3.5 0.6B</strong>가 그다음입니다.</p></article>
+    <article class="card"><h3>편집 흐름의 기준</h3><p>Subtitle Edit의 검수 그리드와 파형을 참고해 자막을 하나씩 재생하면서 문제 구간을 찾는 시간을 줄일 수 있습니다. 기존 자막 편집 화면에 품질 경고와 변경 미리보기를 먼저 붙이는 편이 구현 비용이 낮습니다.</p></article>
+    <article class="card"><h3>유지할 제품 방향</h3><p>선행 버퍼, 시크 우선 처리, 단어장·Anki 내보내기, 교정한 자막 보존, CPU 더빙을 함께 제공하는 흐름을 발전시키는 편이 좋습니다. 기본 번역인 Gemma 3 12B는 실사용 후보 비교의 기준으로 삼습니다.</p></article>
+  </div>
+  <div class="scroll" role="region" aria-label="항목별 평가표" tabindex="0">
+    <table>
+      <caption>5개 항목을 같은 비중으로 반영했습니다. 각 점수는 현재 시청·제작 용도에 대한 정성 평가입니다.</caption>
+      <thead><tr><th scope="col">항목</th><th scope="col">평가</th><th scope="col">판단 근거</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">로컬 시청 흐름</th><td class="num">9 / 10</td><td>파일·YouTube·재생목록, 선행 자막, 시크, 더빙, 사전까지 연결됩니다. YouTube 경로의 실시간 가용성은 서비스와 다운로더 상태에 영향을 받습니다.</td></tr>
+        <tr><th scope="row">한국어 자막</th><td class="num">7.5 / 10</td><td>문맥·용어집·말투·발화 길이를 활용합니다. 실패 응답과 정상 번역의 구분, 장면별 사람 검수, 줄 길이·노출 속도 검사에 개선 여지가 있습니다.</td></tr>
+        <tr><th scope="row">더빙</th><td class="num">7.5 / 10</td><td>CPU 고정 성우, 원음 더킹, 화자별 배정, 발화 기준 오버레이가 있습니다. 겹침과 빠른 대사에서 지연·잘림·가속이 얼마나 발생하는지 수치가 필요합니다.</td></tr>
+        <tr><th scope="row">편집·납품</th><td class="num">7 / 10</td><td>편집·되돌리기, 여러 자막 포맷과 무손실 컨테이너 병합이 강점입니다. 파형 기반 타이밍 편집과 문제 구간 일괄 검수는 전문 편집기를 참고할 만합니다.</td></tr>
+        <tr><th scope="row">복구·배포</th><td class="num">6.5 / 10</td><td>포트 관리·로컬 세션 복원·최근 동시성 개선은 좋습니다. 입력 변경 시 복원 기준, 배치 재개, 저사양 실측, 깨끗한 Windows 환경에서의 설치 경로가 남아 있습니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+<section id="current">
+  <h2>현재 구현과 실측</h2>
+  <p><code>start_substream_studio.bat</code> → 앱 BAT → <code>console_launcher.py</code> → FastAPI/브라우저 UI로 이어집니다. 기존 자막·OCR·ASR에서 자막 원문을 만들고, 분할·타이밍 보정 → 문맥 번역 → SSE로 화면 전달 → 선택적 검수·더빙·내보내기 순으로 처리합니다. 실행 중인 로컬 서버의 <code>/api/health</code>에서 앱 ID와 4900번 포트를 확인했고, 메인 화면 및 상태 API가 응답했습니다.</p>
+  <p class="refs"><a href="../../start_substream_studio.bat">루트 런처</a><a href="../../apps/substream-studio/console_launcher.py">콘솔 런처</a><a href="../../apps/substream-studio/server.py">서버</a><a href="../../apps/substream-studio/README.md">앱 기능 문서</a></p>
+  <ul>
+    <li><strong>이미 반영된 개선.</strong> 업로드 경로 재사용 전 SHA-256 확인, 문맥과 인접 큐를 포함한 번역 캐시, ASR·번역 인스턴스 공유, 대기 중인 번역 요청의 재생 우선 처리, 플레이어 SSE 상한과 전체 스냅샷 복구가 현재 작업 트리에 있습니다. 다음 투자 대상은 실행 중 배치 때문에 생기는 재생 지연과 배치 구독의 적체입니다.</li>
+    <li><strong>이미 쓰는 기술.</strong> faster-whisper/CTranslate2, 선택 가능한 Qwen3-ASR·강제 정렬, VAD·문장 경계, llama.cpp JSON 스키마 번역, Supertonic-3 CPU 더빙과 선택형 Qwen3-TTS, 화자 분석, 하드섭 RapidOCR, 단어장과 Anki 내보내기가 있습니다. 앱의 <code>transcribe_stream()</code>과 네이티브 증분 ASR을 구분할 필요가 있습니다. 현재 Qwen3 어댑터는 오디오를 읽고 Transformers 생성 및 정렬로 큐를 반환합니다. 정렬 모델을 쓸 수 없으면 에너지·구두점 기반 분할로 전환합니다.</li>
+  </ul>
+  <p class="refs"><a href="../../apps/substream-studio/core/infra/file_identity.py">파일 확인</a><a href="../../apps/substream-studio/core/infra/translation/scheduling.py">번역 스케줄러</a><a href="../../apps/substream-studio/core/infra/asr/qwen3_asr_adapter.py">Qwen3 어댑터 236행</a><a href="../../apps/substream-studio/core/service/live_player_service.py">재생 서비스 2381행</a></p>
+  <div class="scroll" role="region" aria-label="이전 모델 벤치마크" tabindex="0">
+    <table>
+      <caption>11월 16일 보관 실험 · RTX 4080, 자체 작성 일본어 12개 + 영어 12개, 짧은 자막 번역</caption>
+      <thead><tr><th scope="col">모델</th><th scope="col">번역 처리량</th><th scope="col">의미·한국어 통과</th><th scope="col">현재 판단</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Gemma 3 12B</th><td class="num">3.084개/초</td><td class="num">21 / 24</td><td>현재 기본값. 영어 첫 큐 중앙값 3.455초, 일본어 3.100초. llama-server 기동 시간은 별도입니다.</td></tr>
+        <tr><th scope="row">TranslateGemma 4B</th><td class="num">1.957개/초</td><td class="num">13 / 24</td><td>12B 처리량의 0.635배. 일본어만 보면 4/12 통과. 이전 검토 후 카탈로그에서 제거됐습니다.</td></tr>
+        <tr><th scope="row">Translate Gemma 4 Sub E2B</th><td class="num">9.71개/초</td><td class="num">20 / 24</td><td>3회 누적 처리량 기록. 프롬프트·집계 방식 차이가 있어 기본값 변경 근거로는 부족합니다. 현재 선택형입니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>11월 18일 동일 음원 재측정 · 현재 앱과 일본어 CPU 인식기</h3>
+  <p>기존 실험이 사용한 Supertonic-3 F1 합성 일본어 WAV 12개(총 42.84초)를 다시 사용했습니다. 현재 앱의 <code>accurate_v3</code> 전사 경로와 Moonshine 일본어 체크포인트 두 종에 같은 입력을 각각 한 번씩 전달했습니다. 정규화 후 기준 문자는 221자입니다.</p>
+  <div class="scroll" role="region" aria-label="동일 음원의 ASR 실측" tabindex="0">
+    <table><thead><tr><th scope="col">실행 경로</th><th scope="col">모델 로드</th><th scope="col">12개 전사</th><th scope="col">RTF</th><th scope="col">문자 오류율</th></tr></thead><tbody>
+      <tr><th scope="row">앱 Whisper large-v3 · RTX 4080 FP16</th><td>6.10초</td><td>5.13초</td><td>0.120</td><td>4.52% · 10/221</td></tr>
+      <tr><th scope="row">Moonshine Small Streaming · CPU</th><td>0.86초</td><td>1.75초</td><td>0.041</td><td>4.07% · 9/221</td></tr>
+      <tr><th scope="row">Moonshine Tiny Streaming · CPU</th><td>0.18초</td><td>0.92초</td><td>0.021</td><td>3.62% · 8/221</td></tr>
+    </tbody></table>
+  </div>
+  <p><strong>해석.</strong> 이 샘플에서는 작은 CPU 모델도 재생 속도를 따라갈 여유가 있었습니다. 문자 오류 차이는 한두 글자이며, 세 모델 모두 인명 ‘奈緒’를 틀렸습니다. 기준 문장의 한자·숫자 표기가 다르면 의미가 같아도 문자 오류로 집계됩니다. 고유명사 보존과 누락, 실제 잡음·복수 화자 성능을 별도 채점해야 합니다.</p>
+  <p class="small">RTF는 전사 시간 ÷ 오디오 길이입니다. Whisper는 WAV 읽기·앱의 VAD/타이밍 처리를 포함하고, Moonshine은 기존 실험의 파일 단위 <code>transcribe_without_streaming</code> 호출 시간을 사용합니다. 로드 시간은 전사 시간에서 분리했습니다. 각 경로의 출력 정렬·타이밍 정밀도가 다르며 첫 자막·시크·더빙까지의 지연은 이 표에서 측정하지 않았습니다. 장치는 RTX 4080 16,376 MiB, FFmpeg 8.1.1, Python 3.12.10입니다.</p>
+  <p class="refs"><a href="asr-results.json">11월 18일 문장별 출력·편집거리·처리 시간</a><a href="compare_asr.py">실행 코드</a><a href="../substream-studio-improvements-2026-11-16/asr-probe-manifest.json">동일 음원과 정답 목록</a></p>
+  <p class="refs"><a href="../substream-studio-improvements-2026-11-16/benchmark-comparison.html">기존 4B·12B 실험</a><a href="../substream-studio-improvements-2026-11-16/low-spec-model-experiments.html">E2B·Moonshine 실험</a><a href="../substream-studio-improvements-2026-11-16/moonshine-asr-results.json">Moonshine 원자료</a></p>
+</section>
+<section id="findings">
+  <h2>확인한 문제와 적용 피드백</h2>
+  <div class="findings">
+    <article class="card finding"><h3><span class="tag hot">P0 · 재현</span> 빈 번역이 복구 후에도 캐시에 남음</h3><p>격리 SQLite와 빈 응답을 반환하는 번역 어댑터로 재현했습니다. 영어→한국어 요청의 첫 결과 <code>We leave now.</code>가 캐시됐습니다. 번역기가 <code>지금 출발해요.</code>를 반환할 수 있게 바꾼 뒤 캐시를 켜면 여전히 영어였고, 캐시를 끄면 한국어였습니다. 정상적으로 유지해야 할 고유명사·기호도 있으므로 원문과 결과 문자열이 같은지만 검사하면 오탐이 납니다.</p><p><strong>적용.</strong> 어댑터에서 성공·원문 보존·재시도 필요를 구분해 전달하고, 정상 결과만 영속화합니다. 실패한 큐는 화면에서 원문으로 계속 읽을 수 있게 두고 내보내기 전 미번역을 표시합니다. 구 캐시는 버전 경계와 호환 읽기 기준을 정하고 기존 자막 교정본을 보존합니다.</p><p class="refs"><a href="../../apps/substream-studio/core/service/translation_helper.py">번역 흐름 260·326행</a><a href="../../apps/substream-studio/core/infra/translation/llama_cpp_adapter.py">어댑터 폴백 705행</a></p></article>
+    <article class="card finding"><h3><span class="tag hot">P0 · 재현</span> ASR에서 기존 자막·하드섭으로 바꿔도 세션 키가 같음</h3><p>완료된 영어 ASR 세션을 임시 SQLite에 저장한 뒤, 같은 테스트 파일로 <code>prefer_existing_subtitles</code> 또는 <code>prefer_hardsub_ocr</code>만 켜고 각각 새 플레이어 세션을 열었습니다. 두 경우 모두 이전 자막을 복원했고 <code>start()</code> 호출 뒤 상태는 <code>completed</code>, 새 워커 호출은 0회였습니다. 이 실험은 수동 교정·외부 한국어 자막이 없는 조건입니다. 코드에는 새 한국어 사이드카를 우선할 수 있는 별도 분기가 있습니다. 영상 재생 위치와 버퍼 모드가 같은 키를 쓰도록 한 설계는 유용합니다.</p><p><strong>적용.</strong> 입력 방식과 선택한 트랙·사이드카의 서명을 생성 프로필에 포함합니다. 미디어별 재생 위치, 자동 생성 결과, 수동 교정 이력을 구분해 저장하고, SQLite 키와 포터블 백업의 품질 서명 양쪽을 갱신해야 합니다. 구 버전 교정은 가져오기로 보존합니다. 회귀 검증에는 ASR 완료 후 원어 SRT를 추가하는 경우, 사이드카 없이 OCR을 켜는 경우, 한국어 교정본을 다시 여는 경우를 각각 넣습니다.</p><p class="refs"><a href="../../apps/substream-studio/core/infra/repository/session_state_repo.py">상태 키 26행</a><a href="../../apps/substream-studio/core/service/live_player_service.py">복원 627행·워커 시작 1870행</a><a href="../../apps/substream-studio/core/infra/subtitle/portable_backup.py">포터블 품질 서명 32행</a></p></article>
+    <article class="card finding"><h3><span class="tag">P1 · 구조 확인</span> 재생 우선이 실행 중 배치 작업을 기다림</h3><p>번역 스케줄러는 우선순위를 대기열에 적용합니다. 이미 시작한 호출은 완료될 때까지 다음 호출이 대기합니다. ASR 어댑터도 공유 인스턴스에 추론 경로 잠금이 있어, 배치와 재생을 함께 돌리면 모델 속도가 빨라도 화면에 처음 뜨기까지 오래 걸릴 수 있습니다. 이 경합의 실제 지연은 이번에 새로 계측하지 않았습니다.</p><p><strong>적용.</strong> 재생 시점 주변 작업의 마감 시각과 세대 번호로 새 작업을 선별합니다. 배치 번역은 소그룹마다 실행권을 반환하고, ASR는 파이프라인의 기존 청크 단위에서 안전한 양보 지점을 둡니다. 스케줄러에 단계별 대기·실행시간과 최대 대기치를 남겨 p95를 비교합니다.</p><p class="refs"><a href="../../apps/substream-studio/core/infra/translation/scheduling.py">비선점형 스케줄러 21행</a><a href="../../apps/substream-studio/core/infra/asr/faster_whisper_adapter.py">ASR 잠금 118행</a><a href="../../apps/substream-studio/core/service/pipeline_service.py">배치 번역 263행</a></p></article>
+    <article class="card finding"><h3><span class="tag">P1 · 재현</span> 일괄 구독 이벤트와 작업 상태의 수명</h3><p>합성 배치 구독자를 읽지 않은 채 스냅샷 500개를 발행했더니 최초 스냅샷을 포함해 501개가 쌓였고 큐의 상한은 0(무제한)이었습니다. 배치 매니저의 작업 목록도 프로세스 메모리에 있으며 재시작 시 재개에 필요한 영속 기록 경로가 이 매니저에 없습니다. 큐 항목 수가 많으면 전체 상태 복제 비용도 커집니다.</p><p><strong>적용.</strong> 배치 이벤트는 최신 진행률을 합쳐서 전달하고 완료·실패 상태를 보존합니다. 사용자 작업 입출력과 상태를 SQLite에 기록해 재시작 후 완료 항목을 건너뛰고 중단된 항목을 다시 시작할 수 있게 합니다. 재시도 중 기존 출력이 있으면 임시 파일과 원자적 교체로 손상을 막습니다.</p><p class="refs"><a href="../../apps/substream-studio/core/service/batch_queue_service.py">스냅샷·구독·상태 196·227·249행</a></p></article>
+    <article class="card finding"><h3><span class="tag">P1 · OCR 실측</span> 긴 하드섭 처리에서 프레임 메모리가 누적됨</h3><p>현재 OCR은 매 프레임에 마스크를 계산하고, 조건을 통과한 자막 영역(ROI)의 컬러 프레임 사본을 한 편 전체에 걸쳐 보관한 뒤 인식합니다. 동일한 영어 한 줄을 끝까지 띄운 720p·30fps 영상을 캐시된 실제 RapidOCR로 처리했습니다. 5초와 20초 모두 문구와 시작·끝을 검출했지만, 모델 준비 후 추적한 Python·NumPy 할당 피크는 <strong>131.74 → 205.93 MiB</strong>로 74.19 MiB 증가했습니다. 이 값은 FFmpeg 자식 프로세스나 ONNX 전체 RSS를 포함하지 않습니다. 기본 1080p ROI를 약 1,600×80으로 놓으면 60분·30fps에서 전체 보존 시 픽셀 사본만 <strong>약 38.6 GiB</strong>, 25% 보존 시 <strong>약 9.7 GiB</strong>입니다. 실제 보존율과 메모리 사용량은 영상에 따라 달라지며 장편 수치는 실제 피크와 별도로 계산한 프레임 사본 크기입니다. 현재 타임스탬프는 프레임 번호와 FPS로 산출해 VFR 영상에서는 PTS 기반 결과를 대조해야 합니다.</p><p><strong>적용.</strong> 마스크와 소수 대표 이미지만 제한된 버퍼에서 유지하고, 자막 구간 확정 즉시 OCR을 수행합니다. 최종 경계는 원본 프레임 PTS로 복원합니다. 압축·페이드·두 줄·화면 상단·VFR 샘플에서 기존 검출률과 타이밍을 비교한 뒤 OCR 가중치를 교체합니다.</p><p class="refs"><a href="../../apps/substream-studio/core/infra/subtitle/hardsub_ocr.py">ROI 68행, BGR 보관 385행, 시간 산출 500행</a></p></article>
+    <article class="card finding"><h3><span class="tag">P2 · 구조 확인</span> 교정 기능과 품질 검사 사이의 간격</h3><p>현재 플레이어는 텍스트 교정·되돌리기와 싱크 조정을 지원합니다. 줄바꿈은 문자 수를 기준으로 공백으로 나누는 휴리스틱이 중심입니다. 플레이어·일괄·설정 탭은 컨테이너에 <code>tablist</code>가 있으나 버튼의 선택 상태와 연결 패널 관계가 소스 마크업에 드러나지 않습니다.</p><p><strong>적용.</strong> 먼저 CPS·줄 수·겹침·극단적으로 짧은 노출·미번역 검사와 해당 큐로 가는 버튼을 붙입니다. 이후 파형 위 시작·끝 핸들, 원문/번역/교정 diff, 선택 적용을 추가합니다. 키보드 탭 이동과 현재 탭 발표를 점검합니다.</p><p class="refs"><a href="../../apps/substream-studio/core/infra/subtitle/postprocessor.py">줄바꿈 147행</a><a href="../../apps/substream-studio/ui/index.html">모드 탭 34행</a><a href="../../apps/substream-studio/ui/app.js">교정 되돌리기 4934행</a></p></article>
+  </div>
+</section>
+<section id="apps">
+  <h2>기능별로 앞선 앱</h2>
+  <p>공식 문서와 릴리스 노트에 나온 기능을 비교했습니다. 속도·정확도 순위는 같은 영상과 같은 환경에서 계측해야 합니다.</p>
+  <div class="scroll" role="region" aria-label="비교 앱별 가져올 기능" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">앱</th><th scope="col">비교할 분야</th><th scope="col">Substream Studio에 적용할 점</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Subtitle Edit 5.4.0</th><td>파형 편집과 로컬 AI 교정 전후 비교가 가능합니다. 5.4는 음성과 자막의 오프셋·프레임률 자동 검출, 선택 행 문맥 번역, 지정 시간대의 영상 OCR을 제공합니다.</td><td>기존 편집 패널에 파형과 오류 이동, 전후 diff, 개별 수락을 추가합니다. PGS/VobSub 등 이미지 자막은 비디오에 박힌 하드섭과 처리 경로가 다릅니다. <a href="https://github.com/SubtitleEdit/subtitleedit/discussions/16666">5.4 공식 변경 내역</a> · <a href="https://github.com/SubtitleEdit/subtitleedit/discussions/12929">AI 검수 소개</a></td></tr>
+        <tr><th scope="row">LLPlayer</th><td>Windows에서 원어·보조 자막의 역할을 분리해 언어 학습에 집중. 비트맵 자막의 실시간 OCR과 엔진 선택.</td><td>이미 있는 사전·단어장·Anki를 활용해 원어와 번역의 지연·표시 타이밍을 각각 조절하고 이미지 자막 지원을 추가할 후보입니다. GPL-3.0 프로젝트의 UX를 참고할 수 있습니다. <a href="https://github.com/umlx5h/LLPlayer">공식 저장소</a></td></tr>
+        <tr><th scope="row">VideoLingo 3.2.0</th><td>3.2는 HarfBuzz로 실제 글꼴의 표시 폭을 측정해 줄을 나누고, 선택형 audio.cpp 경로로 Qwen3-ASR와 강제 정렬을 실행합니다. 3.1.1에는 더빙 길이 초과 로그와 배속 상한이 있습니다.</td><td>한글·영문·숫자가 섞인 큐에서 실제 폭으로 줄바꿈하고 세로 화면·큰 글꼴에서 넘침을 검증합니다. 배치 제작에는 더빙 실패/길이 초과 큐만 모아 재시도하는 기능을 적용할 수 있습니다. <a href="https://github.com/Huanshere/VideoLingo/releases/tag/v3.2.0">3.2 변경 내역</a> · <a href="https://github.com/Huanshere/VideoLingo/releases/tag/v3.1.1">3.1.1 변경 내역</a></td></tr>
+        <tr><th scope="row">VideoSubFinder</th><td>영상 내 자막 후보 시점 검출과 OCR용 배경 정리 이미지를 따로 만들 수 있습니다.</td><td>검출/인식의 정확도를 따로 평가하는 기준으로 씁니다. ROI 미리보기 및 실패한 자막 구간의 이미지 확인부터 가져올 가치가 있습니다. <a href="https://sourceforge.net/projects/videosubfinder/">공식 프로젝트</a></td></tr>
+        <tr><th scope="row">Windows Live Captions</th><td>특정 플레이어와 분리된 시스템 자막. Copilot+ PC의 번역 목표는 공식 문서에서 영어·중국어 간체입니다.</td><td>오버레이의 사용 편의성 참고. 한국어 번역·재생 시크·파일 저장은 Substream Studio 사용자 경험에서 계속 중요한 차별점입니다. <a href="https://support.microsoft.com/en-gb/accessibility/windows/use-live-captions-to-better-understand-audio">Microsoft 지원 문서</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+<section id="research">
+  <h2>오픈소스·논문 후보와 채택 판단</h2>
+  <div class="grid">
+    <article class="card"><h3><span class="tag">번역 · 우선 시험</span> Hy-MT2-1.8B GGUF</h3><p>Tencent 공식 GGUF와 llama.cpp 예제가 있고 모델 카드에 영어·일본어·한국어가 있습니다. 현재 로컬 번역 인프라에서 실험할 수 있어 통합 비용이 낮습니다. 후보의 기본 프롬프트와 앱의 문맥·용어집 프롬프트를 각각 시험하고, 단일 큐와 4큐 배치에서 응답 수가 같은지 확인합니다. Apache-2.0 표기의 공식 가중치를 고정해 시작합니다.</p><p class="refs"><a href="https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF">공식 GGUF</a><a href="https://huggingface.co/tencent/Hy-MT2-1.8B">모델 카드·지원 언어</a><a href="https://github.com/Tencent-Hunyuan/HY-MT">공식 추론 예제</a></p></article>
+    <article class="card"><h3><span class="tag">자막 번역 · 적용</span> WMT26 자막 번역 과제</h3><p>공식 총괄과 QwenSub-MT에서 장면 문맥, 인접 큐 묶음, 제약을 고려한 후보 선택을 참고할 수 있습니다. 평가 방향은 간체 중국어에서 영어·태국어·인도네시아어·말레이어·번체 중국어입니다. 앱은 빠른 재생에 초벌 한 번, 시간이 있는 일괄 처리에 장면 요약과 위반 큐의 재생성을 적용해 볼 수 있습니다. 현재 Reflection은 전 큐 일괄 재검수보다 숫자·부정·이름·길이·목표 언어 위반으로 선별할 때 비용을 비교하기 쉽습니다.</p><p class="refs"><a href="https://aclanthology.org/2026.wmt-main.58/">WMT26 총괄 논문</a><a href="https://aclanthology.org/2026.wmt-main.202/">QwenSub-MT</a><a href="https://aclanthology.org/2026.wmt-main.207/">전체 영상 문맥·후보 선택</a></p></article>
+    <article class="card"><h3><span class="tag">ASR · 우선 시험</span> Moonshine Small Streaming / Nemotron 3.5</h3><p>Moonshine 일본어 Small Streaming은 공식 문서상 MIT이고 기존 합성 테스트에서 CPU 속도 가능성이 보였습니다. Nemotron 3.5 ASR Streaming 0.6B는 영어·일본어·한국어 로캘을 지원하는 캐시 기반 모델로, sherpa-onnx에 다국어 560ms INT8 내보내기가 있습니다. 이 560ms는 청크 옵션입니다. 음성 종료부터 화면에 안정된 한국어가 보이는 시간은 인식 확정·번역·렌더링까지 재야 합니다. Nemotron 가중치의 OpenMDW 1.1과 배포물 조건을 확인하고 Windows에서 로드·정렬·자원 경합을 검증합니다.</p><p class="refs"><a href="https://github.com/moonshine-ai/moonshine/blob/main/docs/models/available-models.md">Moonshine 언어·라이선스</a><a href="https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b">NVIDIA 모델 카드</a><a href="https://k2-fsa.github.io/sherpa/onnx/nemo/nemotron-streaming.html">sherpa-onnx 어댑터 참고</a></p></article>
+    <article class="card"><h3><span class="tag">ASR · 구조 참고</span> SimulStreaming·WhisperLiveKit</h3><p>LocalAgreement는 연속 추론에서 합의한 접두를 확정하는 방식이고 AlignAtt는 Whisper 어텐션의 정렬 정보를 이용합니다. 현재 앱에는 <strong>바뀔 수 있는 원문</strong>과 <strong>확정한 큐</strong>를 구분하는 이벤트가 유용합니다. 임시 큐는 UI만 갱신하고, 확정 이후에 번역·캐시·더빙을 연결하면 화면 수정과 오디오 재합성을 함께 줄일 수 있습니다. 기존 영상 VOD에는 선행 버퍼가 있어 즉시 도입 효과를 따로 검증합니다.</p><p class="refs"><a href="https://github.com/ufal/SimulStreaming">UFAL SimulStreaming</a><a href="https://github.com/QuentinFuxa/WhisperLiveKit">WhisperLiveKit</a><a href="https://github.com/QwenLM/Qwen3-ASR">Qwen3-ASR 스트리밍 제약</a></p></article>
+    <article class="card"><h3><span class="tag">배치 ASR · 시험</span> MOSS-Transcribe-Diarize 0.9B</h3><p>긴 음성에서 전사·화자 태그·타임스탬프·음향 이벤트를 함께 출력하는 공개 모델입니다. 공식 모델 카드의 평가 언어에 한·일·영이 있습니다. 현재 Whisper/Qwen3 + CAM++ 방식과 라운드테이블·교차 발화에서 비교해 배치용 후보로 판단합니다. 화자 태그를 실제 성우 ID로 연결하는 정책과 단어 수준 정렬은 기존 앱과 맞춰야 합니다. 모델 카드의 원격 커스텀 코드 요구는 버전을 고정한 실험 환경에서 검토합니다.</p><p class="refs"><a href="https://github.com/OpenMOSS/MOSS-Transcribe-Diarize">공식 저장소</a><a href="https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize">모델 카드</a></p></article>
+    <article class="card"><h3><span class="tag">OCR · 메모리 개선 후 시험</span> RapidOCR·PP-OCRv5/v6</h3><p>현재 영어 OCR 모델은 PP-OCRv3입니다. 최신 RapidOCR 문서의 모델 목록에서 영어·일본어 후보는 v6 인식기를, 한국어는 v5 모바일 한국어 인식기를 대조합니다. 먼저 현재 영어 문구 필터·영문 중앙 정렬 가정·결과 언어 고정(<code>language="en"</code>)을 언어별로 분리해야 새 가중치가 효과를 냅니다. v6의 범용 인식 목록에 한국어가 빠져 있으므로 검출기와 언어별 인식기를 나눠 선택합니다. 연속 프레임 다수결은 샘플 간 오타를 줄일 수 있지만 다른 두 자막을 합치지 않도록 구간 경계가 먼저 정확해야 합니다.</p><p class="refs"><a href="https://rapidai.github.io/RapidOCRDocs/main/en/model_list/">RapidOCR 모델 목록</a><a href="https://www.paddleocr.ai/main/en/version3.x/pipeline_usage/OCR.html">PaddleOCR 언어 표</a></p></article>
+    <article class="card"><h3><span class="tag">더빙 · 적용 후 시험</span> 길이 검수와 CosyVoice 3</h3><p>현재 CPU 더빙에 쓰는 Supertonic의 공식 저장소는 개발·지원을 종료하고 보관 상태로 전환됐습니다. 동작이 확인된 런타임·모델을 버전 고정하고, 기존 한국어 성우로 합성·싱크 회귀를 확인하면서 대체 엔진을 시험할 이유가 있습니다. 1차 합성 길이가 슬롯을 넘으면 의미를 보존한 짧은 한국어 문장으로 다시 생성하고, 다음 발화까지 허용된 여유를 계산한 뒤 배속을 적용합니다. 긴 더빙엔 한국어 지원과 스트리밍 입출력을 문서화한 CosyVoice 3 0.5B를 Qwen3-TTS와 비교할 수 있습니다. IndexTTS2의 길이 조건부 합성은 설계 참고용입니다. 프로젝트별로 한국어 지원과 가중치 배포 조건을 확인합니다.</p><p class="refs"><a href="https://github.com/supertone-oss-archive/supertonic">Supertonic 공식 보관 공지</a><a href="https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512">CosyVoice 3 모델 카드</a><a href="https://github.com/QwenLM/Qwen3-TTS">Qwen3-TTS</a><a href="https://ojs.aaai.org/index.php/AAAI/article/view/40820">IndexTTS2 논문</a></p></article>
+    <article class="card"><h3><span class="tag">장기 관찰</span> 직접 음성→음성 번역</h3><p>Hy-SimulMT는 공개 설명상 중국어↔영어이며, Index-Echo S2ST의 공개 추론 가이드는 중국어·영어 입력과 영어·스페인어·일본어·중국어 출력을 명시합니다. 한국어 시청을 우선하는 현재 앱에서는 지연 평가 방법과 발화 확정 설계를 참고합니다. 편집·재생·내보내기까지 연결되는 중간 텍스트가 확보되는지도 채택의 조건입니다.</p><p class="refs"><a href="https://github.com/Tencent-Hunyuan/Hy-SimulMT">Hy-SimulMT</a><a href="https://github.com/bilibili/Index-Translate/blob/main/inference/echo-s2st/README.md">Index-Echo S2ST 공개 추론</a><a href="https://aclanthology.org/2026.iwslt-1.3/">IWSLT 2026 긴 음성 평가</a></p></article>
+  </div>
+</section>
+<section id="plan">
+  <h2>적용 순서</h2>
+  <ol class="steps">
+    <li><strong>첫 작업 · 실패와 복원 정확성.</strong> 번역이 없으면 원문 대체로 표시하고 정상 번역 캐시와 구분합니다. 자막 경로를 변경한 세션과 새 사이드카가 생긴 세션에서 자동 생성 결과를 다시 판단하게 합니다. 확인 기준은 빈 응답 후 복구 성공, 입력 방식 변경 시 이전 완료 구간의 잘못된 재사용 0건, 수동 교정 가져오기입니다.</li>
+    <li><strong>두 번째 작업 · 재생을 기다리는 시간과 장편 메모리.</strong> 오디오 준비, ASR, 번역 대기, LLM 처리, 화면 표시, TTS 생성·재생을 구분해 기록합니다. 배치 동시 실행 중 시크를 우선 처리하고, 배치 SSE는 최신 상태로 병합합니다. 하드섭은 프레임 상한을 둘 수 있는 개별 작업으로 처리합니다.</li>
+    <li><strong>세 번째 작업 · 자막 검수 화면.</strong> 품질 문제 목록, 큐 이동, 전후 비교와 선택 수락을 먼저 만듭니다. 한국어 화면 읽기와 음성 낭독의 길이 제약은 따로 계산합니다. 파형 편집과 배치 재개까지 이어서 적용할 수 있습니다.</li>
+    <li><strong>네 번째 작업 · 후보 모델 비교와 프로필.</strong> 12B·E2B·Hy-MT2의 번역, faster-whisper·Qwen3·Moonshine/Nemotron의 전사를 단계별로 시험합니다. CPU와 8GB급 GPU에 대한 설치·피크 메모리 실측으로 ‘저사양’ 프로필을 결정하고, 검증한 모델만 추천 목록에 노출합니다.</li>
+  </ol>
+  <div class="callout"><h3>시청과 제작에 다른 목표를 적용</h3><p>시청은 첫 자막과 시크 복귀, 유지되는 선행 버퍼가 중요합니다. 배치 제작은 구간 재시도와 정밀 정렬, 사람의 교정 시간, 내보낸 파일의 규격이 중요합니다. 같은 ASR과 번역기를 쓸 수 있어도 승인 기준과 실행 우선순위는 달라집니다.</p></div>
+</section>
+<section id="benchmark">
+  <h2>모델과 기능의 채택 기준</h2>
+  <p>아래 표의 수치는 <strong>첫 실험에 사용할 합격선 제안</strong>입니다. 초기 baseline으로 검증하고, 파일 길이와 장치 조건을 고정한 뒤 비교합니다.</p>
+  <p><strong>표본.</strong> 영어→한국어, 일본어→한국어 각각 실제 짧은 클립 20개와 한국어 ASR·자막 패스스루 클립 10개를 준비합니다. 초기 표본에서 +2%p 같은 작은 차이를 확정하기는 어려워, 후보를 좁힌 뒤 영상 단위로 표본을 늘리고 신뢰구간을 보고합니다. 대화·특정 장르·인터뷰·소음·동시 발화·무음·고유명사·숫자·코드 스위칭을 포함하고, 별도의 45~60분 파일로 탐색·재시작·하드섭 장편 내구성을 봅니다. 파라미터 조정용과 평가용 영상은 제목/에피소드 단위로 분리합니다. FLEURS 같은 읽기 음성은 ASR 통제 비교에 활용합니다.</p>
+  <p class="refs"><a href="https://huggingface.co/datasets/google/fleurs">Google FLEURS</a><a href="https://aclanthology.org/2022.iwslt-1.1/">SubER 논문</a><a href="https://github.com/apptek/SubER">SubER 도구·언어별 처리</a><a href="https://github.com/Unbabel/COMET">COMET</a><a href="https://aclanthology.org/2026.iwslt-1.3/">긴 음성 지연 평가</a></p>
+  <div class="scroll" role="region" aria-label="성과와 채택 기준" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">단계</th><th scope="col">측정 방법</th><th scope="col">채택 기준 제안</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">자막 확정 지연</th><td>캐시 없이 첫 재생, 로딩된 상태의 시크, 재생+배치+더빙을 분리. 네트워크 VOD와 로컬 파일도 분리. 브라우저에서 실제 렌더된 시점을 기록.</td><td>RTX 4080 로컬 영상에서 모델 로드 이후 첫 확정 자막 p95 ≤ 4초 또는 시크 복귀 p95 25% 개선. 레이스로 무효화된 세션 결과가 화면에 나타나는 건 0건.</td></tr>
+        <tr><th scope="row">번역 채택</th><td>같은 원문·구간으로 12B, E2B, Hy-MT2를 모델별 출력 제약과 함께 비교. 모델명을 가린 평가자가 원문·장면·참고 번역을 보고 의미·숫자·부정·인물·말투 오류를 채점합니다. COMET은 보조 지표로 사용합니다.</td><td>빠른 프로필은 같은 장치에서 첫 큐 p95 25% 이상 감소 또는 처리량 1.5배 이상. 주요 오류율은 12B 기준 +2%p 이내를 가설로 두고 언어별 표본 수와 편차를 함께 제시.</td></tr>
+        <tr><th scope="row">ASR·정렬</th><td>영어 WER, 한·일 CER, 무음 구간의 허위 자막률, 큐 시작·끝 오차, CPU/GPU/RAM, 동시 실행 시 RTF. 숫자·고유명사는 별도 보고.</td><td>빠른 프로필에서 첫 확정 p95 25% 개선, 언어별 오류율 +2%p 이내, 타이밍 p95의 회귀 없음. 최종 자막은 단어·큐 경계 기준으로 따로 검수.</td></tr>
+        <tr><th scope="row">자막 편집·납품</th><td>SubER로 텍스트·시간·분할을 함께 보고, CPS·2줄 초과·겹침과 수동 교정 분/영상 10분을 따로 기록.</td><td>리뷰 UI로 교정 시간이 20% 이상 감소. 선택형 한국어 납품 프로필은 예시 기준으로 16자/줄, 성인 번역자막 12자/초를 표시하고 SDH는 다른 설정을 사용.</td></tr>
+        <tr><th scope="row">더빙·화자</th><td>발화 시작 오차 p50/p95, 뒤로 밀림, 잘림·누락 비율, 1.35배 넘긴 발화 비율, 동시 발화에서 화자 바뀜 횟수. 장편은 실제 음성 재생 기준으로 집계.</td><td>장면당 미끄러지는 지연이 누적되지 않고 독해 가능한 템포를 유지. 기준선 대비 겹침·누락 감소와 한국어 청취 평가 통과가 모두 필요.</td></tr>
+        <tr><th scope="row">하드섭·장편 안정성</th><td>같은 코덱/ROI 10분·60분 영상과 VFR 파일로 작업 RSS와 결과 경계 오차 측정. 읽기 느린 SSE 클라이언트와 배치 중간 재시작도 포함.</td><td>60분 처리의 OCR 증분 RSS를 10분 처리의 1.25배 이내로 제한하는 목표. 기존 대비 주요 큐 재현율 감소 없음. 재개 시 완료 항목의 중복 처리 0건.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>한국어 줄 길이와 읽기 속도 수치는 Netflix의 해당 납품 프로필을 예로 든 것입니다. 시청 모드나 다른 플랫폼의 기본값은 자막 크기·노출 시간과 목표에 맞게 둡니다.</p>
+  <p class="refs"><a href="https://partnerhelp.netflixstudios.com/hc/en-us/articles/216001127-Korean-Timed-Text-Style-Guide">Netflix 한국어 Timed Text 가이드</a><a href="https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines">타이밍 가이드</a></p>
+</section>
+<section id="evidence">
+  <h2>검증 자료와 범위</h2>
+  <p>검토 대상은 11월 18일 워크스페이스의 현재 작업 사본입니다. 기준 커밋은 <code>2531ac1</code>이며 기존 미커밋 변경을 포함해 검토했습니다. 실제 서버 상태 확인은 읽기 전용 GET으로 진행했습니다. 앱 소스의 새 구현이나 모델 다운로드 없이 보고서를 작성했습니다.</p>
+  <p>회귀 테스트, 격리 재현, 합성 영상 OCR 및 동일 음원 ASR 실험으로 코드 동작을 확인했습니다. 경쟁 앱은 공식 문서·논문으로 비교했습니다. 번역 수치는 11월 16일의 기존 실험입니다. Hy-MT2·Nemotron·MOSS의 로컬 성능과 실제 장편에서의 종단 지연은 후속 측정 항목입니다.</p>
+  <details open><summary>현재 환경에서 확인한 결과</summary>
+    <ul>
+      <li>로컬 GET <code>/api/health</code> 응답 <code>ok=true, app=substream-studio, port=4900</code>. 메인 화면 200 및 모드 3개 확인.</li>
+      <li>앱 Python 테스트 268개 통과(37.30초), Node 재생·더빙·오버레이 테스트 25개 통과. 포트 레지스트리·BAT 검사 4개 통과. 포트 테스트는 Windows 루프백이 허용된 실행 환경에서 검증했습니다.</li>
+      <li>번역 빈 응답·캐시 재사용, 실제 세션 시작 시 완료 상태 복원, 배치 구독 적체를 임시 저장소에서 재현했습니다. OCR은 동일 자막의 5초 및 20초 합성 영상으로 직접 실행했습니다.</li>
+    </ul>
+  </details>
+  <details><summary>테스트 명령과 재현 방법</summary>
+    <pre><code># 워크스페이스 루트
+apps/substream-studio/.venv/Scripts/python.exe reports/substream-studio-review-2026-11-18/verify_findings.py --ocr
+apps/substream-studio/.venv/Scripts/python.exe reports/substream-studio-review-2026-11-18/compare_asr.py
+apps/substream-studio/.venv/Scripts/python.exe -m pytest tools/port-registry/test_port_registry.py -v
+node --test apps/substream-studio/tests/test_tts_dubber.cjs apps/substream-studio/tests/test_player_audio.cjs apps/substream-studio/tests/test_overlay_speaker.cjs
+
+# apps/substream-studio 디렉터리
+.venv/Scripts/python.exe -m pytest tests -q -o faulthandler_timeout=60</code></pre>
+    <ul>
+      <li>임시 SQLite에 <code>translate_chunk_with_cache</code>로 1개 영어 큐를 요청합니다. 가짜 어댑터가 빈 문자열을 반환하도록 한 뒤 한국어를 반환하도록 전환합니다. 같은 옵션으로 캐시 사용·우회를 비교합니다.</li>
+      <li><code>LivePlayerOptions</code> 한 객체의 <code>prefer_existing_subtitles</code>와 <code>prefer_hardsub_ocr</code>를 각각 변경해 <code>build_live_state_key</code> 값을 비교합니다.</li>
+      <li>항목이 빈 <code>BatchQueueState</code>에 구독자 하나를 추가하고, 읽지 않은 채 <code>publish</code>를 500번 호출해 큐 길이와 <code>maxsize</code>를 조사합니다.</li>
+    </ul>
+  </details>
+  <p class="refs"><a href="../substream-studio-review-2026-11-16/substream-studio-deep-review.html">11월 16일 심층 리뷰</a><a href="verify_findings.py">격리 재현 스크립트</a><a href="compare_asr.py">ASR 비교 스크립트</a><a href="asr-results.json">ASR 재측정 원자료</a><a href="../substream-studio-improvements-2026-11-16/implementation-report.html">후속 구현 보고서</a><a href="../substream-studio-improvements-2026-11-16/benchmark-results.json">기존 번역 측정 원자료</a><a href="../substream-studio-improvements-2026-11-16/quality-evaluation.json">기존 번역 품질 채점</a></p>
+</section>
+</main>
+</div>
+<footer><div class="wrap">Substream Studio 기술 평가 · 2026.11.18</div></footer>
+</body>
+</html>

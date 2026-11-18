@@ -1,0 +1,40 @@
+[project]
+name = "snapplayer"
+version = "0.2.0"
+description = "RTX 4080 최적화 실시간·배치 AI 음성인식, 문맥 번역 및 AI 더빙 스튜디오 (SnapPlayer)"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "faster-whisper>=1.1.0",
+    "ctranslate2>=4.4.0",
+    "transformers>=4.46.0",
+    "bitsandbytes>=0.45.0",
+    "sentencepiece>=0.2.0",
+    "accelerate>=1.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "python-multipart>=0.0.12",
+    "httpx>=0.27.2",
+    "supertonic>=1.3.0",
+    "nvidia-cublas-cu12",
+    "nvidia-cudnn-cu12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[project.scripts]
+snapplayer = "cli:main"
+
+[tool.setuptools]
+py-modules = ["cli", "config", "server", "console_launcher"]
+
+[tool.setuptools.packages.find]
+include = ["core*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,309 @@
+"""차세대 ASR 프리셋(Anime-Whisper) 및 Qwen3-ASR 어댑터 단위 테스트."""
+
+from __future__ import annotations
+
+import builtins
+import sys
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from cli import build_parser
+from config import ASR_PRESETS, AppSettings, resolve_asr_backend
+from core.domain.models import PipelineOptions
+from core.infra.asr.qwen3_asr_adapter import Qwen3AsrAdapter, normalize_language_code
+from core.infra.asr.registry import AsrEngineRegistry
+from core.service.model_manager_service import ModelStorageService, build_default_catalog
+
+
+def _write_pcm16_wav(path: Path, samples: np.ndarray, sr: int = 16000) -> None:
+    pcm = np.clip(samples * 32767.0, -32768, 32767).astype(np.int16)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+
+class _FakeTensor:
+    def __init__(self, shape=(1, 4), floating: bool = False) -> None:
+        self.shape = shape
+        self._floating = floating
+        self.moved_to: list[str] = []
+        self.casted_to: list[object] = []
+
+    def to(self, *args, **kwargs):
+        if args and isinstance(args[0], str):
+            self.moved_to.append(args[0])
+        if "dtype" in kwargs and kwargs["dtype"] is not None:
+            self.casted_to.append(kwargs["dtype"])
+        return self
+
+    def is_floating_point(self) -> bool:
+        return self._floating
+
+
+class _FakeBatch(dict):
+    def to(self, device: str):
+        for v in self.values():
+            if hasattr(v, "to"):
+                v.to(device)
+        return self
+
+
+class _FakeOutputIds:
+    def __init__(self, prompt_len: int, gen_token: int) -> None:
+        self._prompt_len = prompt_len
+        self._gen_token = gen_token
+
+    def __getitem__(self, item):
+        return [self._gen_token]
+
+
+class _FakeProcessor:
+    def __init__(self, responses: list[dict[str, object]]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict[str, object]] = []
+        self.decode_idx = 0
+
+    def apply_transcription_request(self, *, audio, language=None, prompt=None):
+        self.calls.append({"audio_len": len(audio), "language": language, "prompt": prompt})
+        return _FakeBatch(
+            {
+                "input_ids": _FakeTensor(shape=(1, 5), floating=False),
+                "input_features": _FakeTensor(shape=(1, 80, 100), floating=True),
+            }
+        )
+
+    def decode(self, token_ids, return_format="parsed"):
+        assert return_format == "parsed"
+        item = self.responses[self.decode_idx]
+        self.decode_idx += 1
+        return item
+
+
+class _FakeModel:
+    def __init__(self) -> None:
+        self.generate_calls = 0
+
+    def generate(self, **kwargs):
+        self.generate_calls += 1
+        prompt_len = kwargs["input_ids"].shape[1]
+        return _FakeOutputIds(prompt_len=prompt_len, gen_token=self.generate_calls)
+
+
+def test_nextgen_asr_presets_and_backend_resolution() -> None:
+    anime = ASR_PRESETS["anime_whisper"]
+    assert anime["model"] == "quantumcookie/anime-whisper-ct2-fp16"
+    assert anime["backend"] == "faster_whisper"
+    assert anime["word_timestamps"] is True
+
+    qwen_fast = ASR_PRESETS["qwen3_asr_fast"]
+    qwen_pro = ASR_PRESETS["qwen3_asr_pro"]
+    assert qwen_fast["model"] == "Qwen/Qwen3-ASR-0.6B-hf"
+    assert qwen_fast["backend"] == "qwen3_asr"
+    assert qwen_pro["model"] == "Qwen/Qwen3-ASR-1.7B-hf"
+    assert qwen_pro["backend"] == "qwen3_asr"
+
+    assert resolve_asr_backend("faster_whisper", "qwen3_asr_fast") == "qwen3_asr"
+    assert resolve_asr_backend("qwen3_asr", "anime_whisper") == "faster_whisper"
+    assert resolve_asr_backend("whisperjav_cli", "qwen3_asr_fast") == "whisperjav_cli"
+
+
+def test_catalog_and_download_routing_for_nextgen_models(tmp_path: Path, monkeypatch) -> None:
+    settings = AppSettings(models_cache_dir=tmp_path)
+    specs = {spec.model_id: spec for spec in build_default_catalog(settings)}
+
+    assert specs["quantumcookie/anime-whisper-ct2-fp16"].preset_id == "anime_whisper"
+    assert specs["Qwen/Qwen3-ASR-0.6B-hf"].preset_id == "qwen3_asr_fast"
+    assert specs["Qwen/Qwen3-ASR-1.7B-hf"].preset_id == "qwen3_asr_pro"
+    assert specs["bullerwins/translategemma-12b-it-GGUF"].preset_id == "llm_local"
+    e2b = specs["17slever17/translate-gemma-4-sub-e2b-GGUF"]
+    assert e2b.category == "llm"
+    assert e2b.preset_id == "llm_local"
+    assert e2b.is_active_default is False
+    assert e2b.approx_gb == 3.2
+    assert "mradermacher/translategemma-4b-it-GGUF" not in specs
+
+    ct2_calls: list[tuple[str, str]] = []
+    hf_calls: list[tuple[str, str]] = []
+    gguf_calls: list[tuple[str, str, str]] = []
+
+    monkeypatch.setitem(
+        sys.modules,
+        "faster_whisper.utils",
+        SimpleNamespace(download_model=lambda mid, cache_dir: ct2_calls.append((mid, cache_dir))),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "huggingface_hub",
+        SimpleNamespace(
+            snapshot_download=lambda mid, cache_dir: hf_calls.append((mid, cache_dir)),
+            hf_hub_download=lambda **kwargs: gguf_calls.append(
+                (kwargs["repo_id"], kwargs["filename"], kwargs["cache_dir"])
+            ),
+        ),
+    )
+
+    ModelStorageService._default_download("quantumcookie/anime-whisper-ct2-fp16", "asr", tmp_path)
+    ModelStorageService._default_download("Qwen/Qwen3-ASR-0.6B-hf", "asr", tmp_path)
+    ModelStorageService._default_download("bullerwins/translategemma-12b-it-GGUF", "llm", tmp_path)
+    ModelStorageService._default_download("17slever17/translate-gemma-4-sub-e2b-GGUF", "llm", tmp_path)
+
+    assert ct2_calls == [("quantumcookie/anime-whisper-ct2-fp16", str(tmp_path))]
+    assert hf_calls == [("Qwen/Qwen3-ASR-0.6B-hf", str(tmp_path))]
+    assert gguf_calls == [
+        ("bullerwins/translategemma-12b-it-GGUF", "translategemma-12b-it-Q4_K_M.gguf", str(tmp_path)),
+        ("17slever17/translate-gemma-4-sub-e2b-GGUF", "translate_gemma4_sub-E2B-Q4_K_XL.gguf", str(tmp_path)),
+    ]
+
+    retired = ModelStorageService(settings, downloader_fn=lambda *args: pytest.fail("Retired model must not download"))
+    with pytest.raises(ValueError, match="지원 목록에서 제외"):
+        retired.start_download("mradermacher/translategemma-4b-it-GGUF")
+
+
+def test_asr_registry_returns_qwen3_asr_adapter(tmp_path: Path) -> None:
+    registry = AsrEngineRegistry(models_cache_dir=tmp_path)
+    eng1 = registry.get_engine("qwen3_asr")
+    eng2 = registry.get_engine("qwen3_asr")
+    assert isinstance(eng1, Qwen3AsrAdapter)
+    assert eng1 is eng2
+
+
+def test_qwen3_asr_adapter_transcribe_stream_vad_and_unload(tmp_path: Path, monkeypatch) -> None:
+    wav_path = tmp_path / "sample.wav"
+    _write_pcm16_wav(wav_path, np.zeros(16000 * 6, dtype=np.float32), sr=16000)
+
+    monkeypatch.setattr(
+        "faster_whisper.vad.get_speech_timestamps",
+        lambda audio, vad_options=None, sampling_rate=16000: [
+            {"start": 0, "end": 32000},
+            {"start": 40000, "end": 64000},
+            {"start": 72000, "end": 96000},
+        ],
+    )
+
+    fake_model = _FakeModel()
+    fake_proc = _FakeProcessor(
+        responses=[
+            {"language": "Japanese", "transcription": "おはようございます。"},
+            {"language": "Japanese", "transcription": "ご視聴ありがとうございました。"},  # 환각 필터 대상
+            {"language": "Japanese", "transcription": "今日も始めましょう。"},
+        ]
+    )
+    adapter = Qwen3AsrAdapter(models_cache_dir=tmp_path)
+    monkeypatch.setattr(
+        adapter,
+        "_get_or_load_model",
+        lambda model_name, device, compute_type: (fake_model, fake_proc, "cpu", "float32"),
+    )
+    adapter._model = fake_model
+    adapter._processor = fake_proc
+
+    detected: list[tuple[str, float]] = []
+    options = PipelineOptions(
+        video_path=wav_path,
+        asr_backend="qwen3_asr",
+        asr_preset="qwen3_asr_fast",
+        source_lang="auto",
+        enable_hallucination_filter=True,
+    )
+    segments = list(
+        adapter.transcribe_stream(
+            wav_path,
+            options,
+            on_detected_language=lambda lang, prob: detected.append((lang, prob)),
+        )
+    )
+
+    assert len(segments) == 2
+    assert segments[0].index == 1
+    assert segments[0].start_sec == pytest.approx(0.0)
+    assert segments[0].end_sec == pytest.approx(2.0)
+    assert segments[0].text == "おはようございます。"
+    assert segments[0].language == "ja"
+    assert segments[1].index == 2
+    assert segments[1].start_sec == pytest.approx(4.5)
+    assert segments[1].end_sec == pytest.approx(6.0)
+    assert segments[1].text == "今日も始めましょう。"
+    assert detected == [("ja", 1.0)]
+    assert fake_proc.calls[0]["language"] is None
+
+    released: list[bool] = []
+    monkeypatch.setattr("core.infra.asr.qwen3_asr_adapter.release_cuda_memory", lambda: released.append(True))
+    adapter.unload()
+    assert released == [True]
+    assert adapter._model is None
+    assert adapter._processor is None
+
+
+def test_qwen3_asr_adapter_cancel_and_language_norm(tmp_path: Path, monkeypatch) -> None:
+    wav_path = tmp_path / "cancel.wav"
+    _write_pcm16_wav(wav_path, np.zeros(16000 * 3, dtype=np.float32), sr=16000)
+
+    monkeypatch.setattr(
+        "faster_whisper.vad.get_speech_timestamps",
+        lambda audio, vad_options=None, sampling_rate=16000: [{"start": 0, "end": 32000}],
+    )
+    adapter = Qwen3AsrAdapter(models_cache_dir=tmp_path)
+    monkeypatch.setattr(
+        adapter,
+        "_get_or_load_model",
+        lambda model_name, device, compute_type: (_FakeModel(), _FakeProcessor([]), "cpu", "float32"),
+    )
+
+    options = PipelineOptions(
+        video_path=wav_path,
+        asr_backend="qwen3_asr",
+        asr_preset="qwen3_asr_pro",
+        source_lang="ja",
+    )
+    segments = list(adapter.transcribe_stream(wav_path, options, cancel_check=lambda: True))
+    assert segments == []
+    assert normalize_language_code("English") == "en"
+    assert normalize_language_code(None, fallback="ko") == "ko"
+
+
+def test_cli_accepts_nextgen_asr_backend_and_presets() -> None:
+    parser = build_parser()
+    args = parser.parse_args(["movie.mp4", "--asr-backend", "qwen3_asr", "--preset", "qwen3_asr_pro"])
+    assert args.asr_backend == "qwen3_asr"
+    assert args.preset == "qwen3_asr_pro"
+    assert resolve_asr_backend(args.asr_backend, args.preset) == "qwen3_asr"
+
+    args2 = parser.parse_args(["anime.mkv", "--preset", "anime_whisper"])
+    assert resolve_asr_backend(args2.asr_backend, args2.preset) == "faster_whisper"
+
+
+def test_qwen3_asr_load_audio_decodes_non_16k_stereo_via_ffmpeg(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        pytest.skip("ffmpeg 바이너리가 없어 비표준 WAV 디코딩 테스트를 건너뜁니다.")
+
+    stereo48 = tmp_path / "stereo48.wav"
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1.0:sample_rate=48000",
+            "-ac",
+            "2",
+            str(stereo48),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    arr = Qwen3AsrAdapter._load_audio_array(stereo48)
+    assert arr.dtype == np.float32
+    assert arr.ndim == 1
+    assert 15500 <= len(arr) <= 16500

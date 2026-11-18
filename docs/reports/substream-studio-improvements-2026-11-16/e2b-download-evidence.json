@@ -1,0 +1,8 @@
+{
+  "repo_id": "17slever17/translate-gemma-4-sub-e2b-GGUF",
+  "filename": "translate_gemma4_sub-E2B-Q4_K_XL.gguf",
+  "bytes": 3184494816,
+  "sha256": "ade14eaefcd3f70051f87a359b48e284b456d757b3d63ce7c8b397991b5b9d8d",
+  "path": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\apps\\substream-studio\\data\\models\\models--17slever17--translate-gemma-4-sub-e2b-GGUF\\snapshots\\dc7285667d34af7679d4d6b824d6565e7b69ec84\\translate_gemma4_sub-E2B-Q4_K_XL.gguf",
+  "model_card": "https://huggingface.co/17slever17/translate-gemma-4-sub-e2b-GGUF"
+}

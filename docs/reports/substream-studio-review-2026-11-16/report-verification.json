@@ -1,0 +1,25 @@
+{
+  "status": "passed",
+  "findings": 22,
+  "sections": 12,
+  "sources": 28,
+  "localLinkTargets": 29,
+  "duplicateIds": 0,
+  "brokenAnchors": 0,
+  "pageErrors": [],
+  "externalResourceRequests": [],
+  "mobile": {
+    "viewport": 390,
+    "width": 390
+  },
+  "checks": [
+    "filters",
+    "search",
+    "policy explorer",
+    "roadmap checklist",
+    "print expansion/restore",
+    "embedded screenshots",
+    "local links",
+    "desktop/mobile rendering"
+  ]
+}

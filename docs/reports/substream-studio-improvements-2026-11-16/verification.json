@@ -1,0 +1,35 @@
+{
+  "date": "2026-11-16",
+  "python_full_suite": {
+    "passed": 265,
+    "duration_sec": 27.39
+  },
+  "python_after_final_queue_changes": {
+    "passed": 29,
+    "duration_sec": 4.25
+  },
+  "node_frontend_logic": {
+    "passed": 24
+  },
+  "port_and_bat_rules": {
+    "passed": 4
+  },
+  "new_regressions": 14,
+  "actual_4b_download": false,
+  "actual_inference_benchmark": false,
+  "backend": "backend-evidence.json",
+  "frontend": "frontend-evidence.json",
+  "commands": [
+    "cd apps/substream-studio; .venv/Scripts/python.exe -m pytest tests -q -o faulthandler_timeout=60",
+    "apps/substream-studio/.venv/Scripts/python.exe -m pytest tools/port-registry/test_port_registry.py -v",
+    "node --test apps/substream-studio/tests/test_tts_dubber.cjs apps/substream-studio/tests/test_player_audio.cjs apps/substream-studio/tests/test_overlay_speaker.cjs",
+    "node reports/substream-studio-improvements-2026-11-16/frontend_qa.cjs"
+  ],
+  "model_retirement": {
+    "freed_bytes": 2489909800,
+    "cache_exists": false,
+    "catalog_entry": false,
+    "download_rejected_http": 400,
+    "default_model": "unsloth/gemma-3-12b-it-GGUF"
+  }
+}

@@ -1,0 +1,51 @@
+const {chromium} = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+
+(async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+  const errors=[],external=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',r=>{if(/^https?:/.test(r.url()))external.push(r.url());});
+  try{
+    await page.goto(pathToFileURL(path.join(__dirname,'substream-studio-deep-review.html')).href,{waitUntil:'load'});
+    assert.equal(await page.locator('.finding').count(),22);
+    assert.equal(await page.locator('.source-list li').count(),28);
+    assert.equal(await page.locator('.report-section').count(),12);
+    assert.deepEqual(await page.evaluate(()=>{const ids=[...document.querySelectorAll('[id]')].map(e=>e.id);return ids.filter((x,i)=>ids.indexOf(x)!==i);}),[]);
+    assert.deepEqual(await page.locator('a[href^="#"]').evaluateAll(els=>els.map(e=>e.getAttribute('href').slice(1)).filter(id=>!document.getElementById(id))),[]);
+    const localLinks=await page.locator('a[href]').evaluateAll(els=>[...new Set(els.map(e=>e.getAttribute('href')).filter(h=>!h.startsWith('#')&&!/^https?:|^data:/.test(h)))]);
+    for(const link of localLinks)await fs.access(path.resolve(__dirname,link));
+    await page.screenshot({path:path.join(__dirname,'assets/report-desktop.jpg'),type:'jpeg',quality:85});
+    await page.locator('#evidenceFilter').selectOption('재현');
+    assert.equal(await page.locator('.finding:visible').count(),4);
+    await page.locator('#resetFilters').click();
+    await page.locator('#findingSearch').fill('43.8px');
+    assert.equal(await page.locator('.finding:visible').count(),1);
+    assert.equal(await page.locator('.finding:visible').getAttribute('id'),'F20');
+    await page.locator('#resetFilters').click();
+    await page.locator('#techFilter').selectOption('keep');
+    assert.equal(await page.locator('[data-tech]:visible').count(),5);
+    await page.locator('#techFilter').selectOption('all');
+    await page.locator('#hardware').selectOption('cpu');
+    assert.match(await page.locator('#configOutput').innerText(),/절약/);
+    await page.locator('#plan-1').check();
+    assert.match(await page.locator('#planText').innerText(),/1 \/ 5/);
+    await page.locator('#plan-1').uncheck();
+    await page.evaluate(()=>{window.dispatchEvent(new Event('beforeprint'));});
+    assert.equal(await page.locator('details:not([open])').count(),0);
+    await page.evaluate(()=>{window.dispatchEvent(new Event('afterprint'));});
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('.hero').scrollIntoViewIfNeeded();
+    const overflow=await page.evaluate(()=>({viewport:innerWidth,width:document.documentElement.scrollWidth}));
+    assert.ok(overflow.width<=overflow.viewport+1,JSON.stringify(overflow));
+    await page.screenshot({path:path.join(__dirname,'assets/report-mobile.jpg'),type:'jpeg',quality:85});
+    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+    const result={status:'passed',findings:22,sections:12,sources:28,localLinkTargets:localLinks.length,duplicateIds:0,brokenAnchors:0,pageErrors:errors,externalResourceRequests:external,mobile:overflow,checks:['filters','search','policy explorer','roadmap checklist','print expansion/restore','embedded screenshots','local links','desktop/mobile rendering']};
+    await fs.writeFile(path.join(__dirname,'report-verification.json'),JSON.stringify(result,null,2));
+    console.log(JSON.stringify(result,null,2));
+  }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

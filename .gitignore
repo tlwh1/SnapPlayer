@@ -1,0 +1,27 @@
+# Python & 가상환경
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 로컬 환경 설정
+.env
+logs/
+*.log
+
+# 대용량 모델 · 런타임 · 로컬 DB · 캐시 · 산출물
+data/
+output/
+tmp/
+scratch/
+
+# 리포트 내 대용량 임시 캐시·가상환경·프로브 오디오 제외 (HTML/JSON/스크립트 문서는 보존)
+docs/reports/**/uv-cache/
+docs/reports/**/moonshine-venv/
+docs/reports/**/moonshine-models/
+docs/reports/**/asr-probes/
+docs/reports/**/__pycache__/
+docs/reports/**/*.log

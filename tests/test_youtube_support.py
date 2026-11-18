@@ -1,0 +1,1040 @@
+"""유튜브 URL 해석, 스트림 프록시, 원격 FFmpeg 추출 및 자막 다운로드 테스트."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from urllib.parse import unquote
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import server
+from config import AppSettings
+from core.domain.models import LivePlayerOptions, SubtitleSegment
+from core.infra.ffmpeg_audio import FfmpegAudioExtractor
+from core.infra.media.youtube_resolver import (
+    YouTubeResolver,
+    YouTubeStreamInfo,
+    extract_youtube_video_id,
+    is_remote_media_url,
+    is_youtube_url,
+    normalize_youtube_url,
+    sanitize_media_title,
+)
+from core.infra.repository.session_state_repo import build_live_state_key
+from core.service.live_player_service import LivePlayerManager
+
+
+def test_youtube_url_parsing_variants() -> None:
+    assert extract_youtube_video_id("https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL123") == "aqz-KE-bpKQ"
+    assert extract_youtube_video_id("https://youtu.be/aqz-KE-bpKQ?t=30") == "aqz-KE-bpKQ"
+    assert extract_youtube_video_id("https://www.youtube.com/shorts/aqz-KE-bpKQ") == "aqz-KE-bpKQ"
+    assert extract_youtube_video_id("https://m.youtube.com/live/aqz-KE-bpKQ") == "aqz-KE-bpKQ"
+    assert extract_youtube_video_id("youtube.com/embed/aqz-KE-bpKQ") == "aqz-KE-bpKQ"
+    assert normalize_youtube_url("https://youtu.be/aqz-KE-bpKQ?t=5") == "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+    assert is_youtube_url("https://www.youtube.com/watch?v=aqz-KE-bpKQ") is True
+    assert is_youtube_url(r"D:\Videos\movie.mp4") is False
+    assert is_youtube_url("https://example.com/watch?v=1234567") is False
+    assert is_remote_media_url("https://rr1.googlevideo.com/videoplayback") is True
+    assert is_remote_media_url(Path("C:/temp/a.mp4")) is False
+
+
+@pytest.mark.parametrize("endpoint,fallback_name,media_type", [
+    ("youtube-stream", "ensure_local_playback", "video/mp4"),
+    ("youtube-audio", "ensure_local_audio", "audio/mp4"),
+])
+def test_rejected_cdn_urls_fall_back_to_seekable_local_media(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, endpoint: str, fallback_name: str, media_type: str,
+) -> None:
+    info = YouTubeStreamInfo(
+        video_id="aqz-KE-bpKQ", webpage_url="https://youtu.be/aqz-KE-bpKQ",
+        title="Sample", duration_sec=120, playback_url="https://cdn.example/blocked.mp4",
+        audio_url="https://cdn.example/blocked.m4a",
+    )
+    refreshes = []
+
+    def resolve(url, **kwargs):
+        refreshes.append(kwargs.get("force_refresh", False))
+        return info
+
+    sample = tmp_path / "playback.mp4"
+    sample.write_bytes(b"0123456789")
+    downloads = []
+
+    def fallback(url):
+        downloads.append(url)
+        return sample
+
+    responses = []
+
+    def upstream(request):
+        assert request.headers["range"] == "bytes=2-5"
+        response = httpx.Response(403, request=request)
+        responses.append(response)
+        return response
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_client(
+        **kwargs, transport=httpx.MockTransport(upstream),
+    ))
+    monkeypatch.setattr(server.youtube_resolver, "resolve", resolve)
+    monkeypatch.setattr(server.youtube_resolver, fallback_name, fallback)
+    monkeypatch.setattr(server.youtube_resolver, "try_get_cached_audio", lambda url: None)
+    monkeypatch.setattr(server.youtube_resolver, "start_audio_prefetch", lambda info: None)
+    response = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)).get(
+        f"/api/media/{endpoint}", params={"url": info.webpage_url}, headers={"Range": "bytes=2-5"},
+    )
+    assert response.status_code == 206
+    assert response.content == b"2345"
+    assert response.headers["content-range"] == "bytes 2-5/10"
+    assert response.headers["content-type"] == media_type
+    assert refreshes == [False, True]
+    assert downloads == [info.webpage_url]
+    assert len(responses) == 2 and all(response.is_closed for response in responses)
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_playback_download_checks_formats_and_reuses_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, paired: bool,
+) -> None:
+    resolver = YouTubeResolver(AppSettings(youtube_cache_dir=tmp_path))
+    info = YouTubeStreamInfo(
+        video_id="aqz-KE-bpKQ", webpage_url="https://youtu.be/aqz-KE-bpKQ", title="Sample",
+        duration_sec=120, playback_url="https://cdn.example/blocked.mp4", audio_url="https://cdn.example/a.m4a",
+        paired_audio=paired, audio_format_id="139-20",
+    )
+    commands = []
+
+    def download(cmd, **kwargs):
+        commands.append(cmd)
+        Path(cmd[cmd.index("-o") + 1]).write_bytes(b"complete MP4")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(resolver, "resolve", lambda url: info)
+    monkeypatch.setattr(resolver, "resolve_yt_dlp_bin", lambda: "yt-dlp")
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", download)
+    first = resolver.ensure_local_playback(info.webpage_url)
+    assert first == info.local_fallback_path
+    assert first.name == "aqz-KE-bpKQ.mp4"
+    assert info.paired_audio is False
+    assert resolver.ensure_local_playback(info.webpage_url) == first
+    assert len(commands) == 1
+    assert "--check-formats" in commands[0]
+    selector = commands[0][commands[0].index("-f") + 1]
+    assert "protocol^=m3u8" in selector
+    assert "+139-20" in selector
+
+
+def test_sanitize_media_title_for_windows_filenames() -> None:
+    assert sanitize_media_title('Test: <Video>? "EP/01"*  ') == "Test_ _Video_ _EP_01"
+    assert sanitize_media_title("   ") == "youtube"
+    assert len(sanitize_media_title("a" * 120, max_len=40)) <= 40
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_resolver_finds_completed_playback_cache_after_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, paired: bool,
+) -> None:
+    resolver = YouTubeResolver(AppSettings(youtube_cache_dir=tmp_path))
+    video_id = "aqz-KE-bpKQ"
+    cached = tmp_path / f"{video_id}.mp4"
+    cached.write_bytes(b"completed muxed video")
+    formats = [
+        {"url": "https://cdn.example/v", "protocol": "https", "ext": "mp4",
+         "vcodec": "avc1", "acodec": "none" if paired else "mp4a", "height": 720},
+        {"url": "https://cdn.example/a", "protocol": "https", "ext": "m4a", "vcodec": "none", "acodec": "mp4a"},
+    ]
+    monkeypatch.setattr(resolver, "_run_yt_dlp_json", lambda url: {"id": video_id, "formats": formats})
+    info = resolver.resolve(f"https://youtu.be/{video_id}")
+    assert info.paired_audio is False
+    assert info.local_fallback_path == cached
+
+
+def test_resolver_remuxes_legacy_video_only_and_cached_audio_after_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    resolver = YouTubeResolver(AppSettings(youtube_cache_dir=tmp_path))
+    video_id = "aqz-KE-bpKQ"
+    legacy_video = tmp_path / f"{video_id}_video.mp4"
+    legacy_video.write_bytes(b"video-only")
+    cached_audio = tmp_path / f"{video_id}_audio_139-20.m4a"
+    cached_audio.write_bytes(b"orig-audio")
+    formats = [
+        {"format_id": "139-20", "url": "https://cdn.example/a", "protocol": "https", "ext": "m4a",
+         "vcodec": "none", "acodec": "mp4a.40.5", "language": "en-US", "format_note": "English original", "abr": 48},
+        {"format_id": "18", "url": "https://cdn.example/18", "protocol": "https", "ext": "mp4",
+         "vcodec": "avc1", "acodec": "mp4a.40.2", "language": "ar", "height": 360, "tbr": 500},
+    ]
+    remux_calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        remux_calls.append(list(cmd))
+        out_file = Path(cmd[-1])
+        out_file.write_bytes(b"muxed mp4")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(resolver, "_run_yt_dlp_json", lambda url: {"id": video_id, "language": "en-US", "formats": formats})
+    monkeypatch.setattr(resolver, "_resolve_ffmpeg_bin", lambda: "ffmpeg")
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", fake_run)
+
+    info = resolver.resolve(f"https://youtu.be/{video_id}")
+    assert len(remux_calls) == 1
+    assert info.local_fallback_path == tmp_path / f"{video_id}.mp4"
+    assert info.local_fallback_path.read_bytes() == b"muxed mp4"
+    assert info.paired_audio is False
+
+
+def test_build_live_state_key_uses_media_key_for_youtube() -> None:
+    opt1 = LivePlayerOptions(
+        video_path=Path("output/title_a.mp4"),
+        media_key="youtube:aqz-KE-bpKQ",
+        source_lang="ja",
+        target_lang="ko",
+    )
+    opt2 = LivePlayerOptions(
+        video_path=Path("other_dir/title_b.mp4"),
+        media_key="youtube:aqz-KE-bpKQ",
+        source_lang="ja",
+        target_lang="ko",
+    )
+    opt3 = LivePlayerOptions(
+        video_path=Path("output/title_a.mp4"),
+        media_key="youtube:otherVideo11",
+        source_lang="ja",
+        target_lang="ko",
+    )
+    assert build_live_state_key(opt1) == build_live_state_key(opt2)
+    assert build_live_state_key(opt1) != build_live_state_key(opt3)
+
+
+def test_ffmpeg_extractor_accepts_remote_url_with_reconnect(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        if "ffprobe" in cmd[0]:
+            payload = {
+                "format": {"duration": "123.5", "size": "0"},
+                "streams": [
+                    {"codec_type": "audio", "codec_name": "aac", "sample_rate": "44100"},
+                    {"codec_type": "video", "codec_name": "h264", "width": 640, "height": 360},
+                ],
+            }
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        out_wav = Path(cmd[-1])
+        out_wav.write_bytes(b"RIFFfakewav")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("core.infra.ffmpeg_audio.subprocess.run", fake_run)
+
+    extractor = FfmpegAudioExtractor(ffmpeg_bin="ffmpeg", ffprobe_bin="ffprobe")
+    remote_url = "https://rr1---sn.googlevideo.com/videoplayback?id=123"
+    info = extractor.probe(remote_url)
+    assert info.has_audio is True
+    assert info.duration_sec == 123.5
+
+    wav_out = tmp_path / "chunk.wav"
+    extractor.extract_wav(remote_url, wav_out, start_sec=10.0, duration_sec=18.0)
+    assert wav_out.exists()
+    ffmpeg_cmd = calls[1]
+    assert "-reconnect" in ffmpeg_cmd
+    assert remote_url in ffmpeg_cmd
+
+
+def test_youtube_resolver_prefers_progressive_mp4_and_m4a_audio(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    settings = AppSettings(base_dir=tmp_path, youtube_cache_dir=tmp_path / "youtube_cache")
+    resolver = YouTubeResolver(settings)
+
+    sample_json = {
+        "id": "aqz-KE-bpKQ",
+        "title": "Big Buck Bunny: 60fps?",
+        "duration": 635,
+        "thumbnail": "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg",
+        "uploader": "Blender Foundation",
+        "is_live": False,
+        "formats": [
+            {
+                "format_id": "139",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.5",
+                "protocol": "https",
+                "abr": 48,
+                "url": "https://audio.example/139.m4a",
+                "http_headers": {"User-Agent": "TestUA"},
+            },
+            {
+                "format_id": "18",
+                "ext": "mp4",
+                "vcodec": "avc1.42001E",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "height": 360,
+                "tbr": 360,
+                "url": "https://video.example/18.mp4",
+                "http_headers": {"User-Agent": "TestUA"},
+            },
+        ],
+    }
+
+    run_count = 0
+
+    def fake_run(cmd, **kwargs):
+        nonlocal run_count
+        run_count += 1
+        return SimpleNamespace(returncode=0, stdout=json.dumps(sample_json), stderr="")
+
+    monkeypatch.setattr(resolver, "resolve_yt_dlp_bin", lambda: "yt-dlp.exe")
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", fake_run)
+
+    info1 = resolver.resolve("https://www.youtube.com/watch?v=aqz-KE-bpKQ")
+    info2 = resolver.resolve("https://youtu.be/aqz-KE-bpKQ")
+    assert info1.playback_url == "https://video.example/18.mp4"
+    assert info1.audio_url == "https://audio.example/139.m4a"
+    assert info1.title == "Big Buck Bunny: 60fps?"
+    assert info2 is info1
+    assert run_count == 1  # TTL 캐시 적중
+
+
+def test_youtube_resolver_prefers_original_non_drc_and_pairs_hd_on_dub_mismatch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    settings = AppSettings(base_dir=tmp_path, youtube_cache_dir=tmp_path / "youtube_cache")
+    resolver = YouTubeResolver(settings)
+
+    multi_json = {
+        "id": "MW_OU5duS3w",
+        "title": "Minimalist Survival Challenge",
+        "duration": 974,
+        "language": "en-US",
+        "is_live": False,
+        "formats": [
+            {
+                "format_id": "140-0",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "language": "ar",
+                "format_note": "Arabic, medium",
+                "abr": 129.0,
+                "url": "https://audio.example/140-ar.m4a",
+            },
+            {
+                "format_id": "140-drc",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "language": "en-US",
+                "format_note": "English (US) original (default), medium, DRC",
+                "abr": 129.0,
+                "url": "https://audio.example/140-drc.m4a",
+            },
+            {
+                "format_id": "139-20",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.5",
+                "protocol": "https",
+                "language": "en-US",
+                "format_note": "English (US) original (default), low",
+                "abr": 48.8,
+                "url": "https://audio.example/139-orig.m4a",
+            },
+            {
+                "format_id": "18",
+                "ext": "mp4",
+                "vcodec": "avc1.42001E",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "language": "ar",
+                "height": 360,
+                "tbr": 727.0,
+                "url": "https://video.example/18-ar.mp4",
+            },
+            {
+                "format_id": "136",
+                "ext": "mp4",
+                "vcodec": "avc1.4D401F",
+                "acodec": "none",
+                "protocol": "https",
+                "height": 720,
+                "tbr": 1008.0,
+                "url": "https://video.example/136-720p.mp4",
+            },
+        ],
+    }
+
+    def fake_run(cmd, **kwargs):
+        if "--dump-single-json" in cmd:
+            return SimpleNamespace(returncode=0, stdout=json.dumps(multi_json), stderr="")
+        out_idx = cmd.index("-o") + 1
+        Path(cmd[out_idx]).parent.mkdir(parents=True, exist_ok=True)
+        Path(cmd[out_idx]).write_bytes(b"ftypM4A" + b"\x00" * 16 + b"mdat" + b"\x00" * 44)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(resolver, "resolve_yt_dlp_bin", lambda: "yt-dlp.exe")
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", fake_run)
+
+    info = resolver.resolve("https://www.youtube.com/watch?v=MW_OU5duS3w")
+    assert info.audio_format_id == "139-20"
+    assert info.audio_url == "https://audio.example/139-orig.m4a"
+    # 18이 아랍어(ar) 더빙이고 영상이 en-US이므로 paired_audio 활성화 + <video> 스피커 컨트롤 유지를 위해 18.mp4 선택
+    assert info.paired_audio is True
+    assert info.playback_url == "https://video.example/18-ar.mp4"
+
+    # best_prog(18)가 아예 없는 경우에는 video-only(136-720p)로 폴백
+    no_prog_json = {
+        **multi_json,
+        "id": "MW_OU5duS3w_no18",
+        "formats": [f for f in multi_json["formats"] if f["format_id"] != "18"],
+    }
+    monkeypatch.setattr(
+        resolver,
+        "_run_yt_dlp_json",
+        lambda url: no_prog_json,
+    )
+    info_no_prog = resolver.resolve("https://www.youtube.com/watch?v=MW_OU5duS3w", force_refresh=True)
+    assert info_no_prog.paired_audio is True
+    assert info_no_prog.playback_url == "https://video.example/136-720p.mp4"
+
+    # 원어 오디오 다운로드 검증 (기존 multi_json 복원 후)
+    monkeypatch.setattr(resolver, "resolve", lambda url, **kwargs: info)
+    cached_path = resolver.ensure_local_audio("https://www.youtube.com/watch?v=MW_OU5duS3w")
+    assert cached_path.exists()
+    assert "MW_OU5duS3w_audio_139-20.m4a" in cached_path.name
+
+
+def test_youtube_endpoints_resolve_stream_and_download(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    fake_info = YouTubeStreamInfo(
+        video_id="aqz-KE-bpKQ",
+        webpage_url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+        title="Sample: Talk Show",
+        duration_sec=120.0,
+        playback_url="https://video.example/18.mp4",
+        audio_url="https://audio.example/139.m4a",
+        http_headers={"User-Agent": "Mozilla/5.0"},
+        thumbnail="https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg",
+        uploader="Channel",
+    )
+    monkeypatch.setattr(server.youtube_resolver, "resolve", lambda url, **kwargs: fake_info)
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    res = client.get("/api/media/youtube/resolve", params={"url": "https://youtu.be/aqz-KE-bpKQ"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["video_id"] == "aqz-KE-bpKQ"
+    assert body["title"] == "Sample: Talk Show"
+    assert "/api/media/youtube-stream?url=" in body["preview_url"]
+    assert body["paired_audio"] is False
+
+    # 원어 오디오 다운로드 서빙 엔드포인트 검증 (캐시 히트 시 즉시 FileResponse)
+    sample_audio = tmp_path / "cached_orig.m4a"
+    sample_audio.write_bytes(b"M4AAUDIO")
+    monkeypatch.setattr(server.youtube_resolver, "try_get_cached_audio", lambda url: sample_audio)
+    audio_resp = client.get("/api/media/youtube-audio", params={"url": "https://youtu.be/aqz-KE-bpKQ"})
+    assert audio_resp.status_code == 200
+    assert audio_resp.content == b"M4AAUDIO"
+
+    # Range 프록시 모의 검증 (비디오 + 미캐시 오디오 실시간 스트림 프록시 포함)
+    class FakeUpstreamResponse:
+        status_code = 206
+        headers = {
+            "content-type": "video/mp4",
+            "content-length": "5",
+            "content-range": "bytes 0-4/100",
+            "accept-ranges": "bytes",
+        }
+
+        async def aiter_bytes(self, chunk_size: int = 65536):
+            yield b"ftypm"
+
+        async def aclose(self) -> None:
+            return None
+
+    class FakeAsyncClient:
+        def __init__(self, **kwargs) -> None:
+            self.closed = False
+
+        def build_request(self, method: str, url: str, headers: dict[str, str] | None = None):
+            return SimpleNamespace(method=method, url=url, headers=headers or {})
+
+        async def send(self, req, stream: bool = False):
+            assert req.headers.get("Range") == "bytes=0-4"
+            return FakeUpstreamResponse()
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+    stream_resp = client.get(
+        "/api/media/youtube-stream",
+        params={"url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ"},
+        headers={"Range": "bytes=0-4"},
+    )
+    assert stream_resp.status_code == 206
+    assert stream_resp.content == b"ftypm"
+    assert stream_resp.headers["content-range"] == "bytes 0-4/100"
+
+    monkeypatch.setattr(server.youtube_resolver, "try_get_cached_audio", lambda url: None)
+    monkeypatch.setattr(server.youtube_resolver, "start_audio_prefetch", lambda info: None)
+    audio_stream_resp = client.get(
+        "/api/media/youtube-audio",
+        params={"url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ"},
+        headers={"Range": "bytes=0-4"},
+    )
+    assert audio_stream_resp.status_code == 206
+    assert audio_stream_resp.content == b"ftypm"
+
+    # 세션 자막 내보내기 + 브라우저 다운로드 검증
+    test_settings = AppSettings(base_dir=tmp_path, youtube_cache_dir=tmp_path / "youtube_cache")
+    test_settings.ensure_directories()
+    mgr = LivePlayerManager(test_settings)
+    fake_session = MagicMock()
+    fake_session.options = LivePlayerOptions(
+        video_path=tmp_path / "output" / "Sample_ Talk Show.mp4",
+        source_url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+        media_key="youtube:aqz-KE-bpKQ",
+        media_title="Sample: Talk Show",
+    )
+    fake_session.get_segments_sorted.return_value = [
+        SubtitleSegment(1, 0.0, 2.5, "こんにちは", "안녕하세요", "ja", "ko")
+    ]
+    mgr._sessions["yt-sess-1"] = fake_session
+    monkeypatch.setattr(server, "player_manager", mgr)
+
+    dl_resp = client.get("/api/player/sessions/yt-sess-1/download/srt")
+    assert dl_resp.status_code == 200
+    assert "안녕하세요" in dl_resp.text
+    assert "Sample_ Talk Show.srt" in unquote(dl_resp.headers.get("content-disposition", ""))
+
+
+def test_extract_audio_section_wav_slices_without_waiting_full_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    test_settings = AppSettings(base_dir=tmp_path, youtube_cache_dir=tmp_path / "youtube_cache")
+    test_settings.ensure_directories()
+    resolver = YouTubeResolver(test_settings)
+    fake_info = YouTubeStreamInfo(
+        video_id="MW_OU5duS3w",
+        webpage_url="https://www.youtube.com/watch?v=MW_OU5duS3w",
+        title="Long Stream",
+        duration_sec=7200.0,
+        playback_url="https://video.example/136.mp4",
+        audio_url="https://audio.example/139.m4a",
+        audio_format_id="139-20",
+        audio_ext="m4a",
+        paired_audio=True,
+    )
+    monkeypatch.setattr(resolver, "resolve", lambda url, **kwargs: fake_info)
+    monkeypatch.setattr(resolver, "start_audio_prefetch", lambda info: None)
+    monkeypatch.setattr(resolver, "resolve_yt_dlp_bin", lambda: "yt-dlp.exe")
+
+    recorded_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        recorded_cmds.append(list(cmd))
+        out_idx = cmd.index("-o") + 1
+        Path(cmd[out_idx]).parent.mkdir(parents=True, exist_ok=True)
+        Path(cmd[out_idx]).write_bytes(b"SLICE_M4A")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", fake_run)
+
+    extracted_calls: list[tuple[Path, float, float]] = []
+
+    class FakeAudioExtractor:
+        def extract_wav(self, source, wav_path, *, sample_rate=16000, audio_filter=None, start_sec=0.0, duration_sec=0.0):
+            extracted_calls.append((Path(source), start_sec, duration_sec))
+            wav_path.write_bytes(b"RIFF_WAV")
+            return wav_path
+
+    out_wav = tmp_path / "tmp" / "chunk_16.wav"
+    res = resolver.extract_audio_section_wav(
+        "https://www.youtube.com/watch?v=MW_OU5duS3w",
+        out_wav,
+        audio_extractor=FakeAudioExtractor(),
+        start_sec=16.5,
+        duration_sec=31.5,
+        wait_cache_sec=0.0,
+    )
+    assert res == out_wav
+    assert out_wav.read_bytes() == b"RIFF_WAV"
+    assert recorded_cmds and "--download-sections" in recorded_cmds[0]
+    sec_arg = recorded_cmds[0][recorded_cmds[0].index("--download-sections") + 1]
+    assert sec_arg == "*00:00:16.500-00:00:48.000"
+    assert extracted_calls and extracted_calls[0][1] == 0.0
+    assert extracted_calls[0][2] == 31.5
+    assert not out_wav.with_suffix(".slice.m4a").exists()
+
+
+def test_extract_section_uses_cached_info_json_and_falls_back_on_failure(tmp_path: Path, monkeypatch: Any) -> None:
+    from config import AppSettings
+    from core.infra.media.youtube_resolver import YouTubeResolver, YouTubeStreamInfo
+
+    settings = AppSettings(youtube_cache_dir=tmp_path / "yt_cache")
+    resolver = YouTubeResolver(settings)
+    info_json = tmp_path / "yt_cache" / ".vid123.info.json"
+    info_json.parent.mkdir(parents=True, exist_ok=True)
+    info_json.write_text('{"id":"vid123","formats":[]}', encoding="utf-8")
+
+    fake_info = YouTubeStreamInfo(
+        video_id="vid123",
+        webpage_url="https://www.youtube.com/watch?v=vid123",
+        title="Test",
+        duration_sec=120.0,
+        playback_url="https://cdn.example/video.mp4",
+        audio_url="https://cdn.example/audio.m4a",
+        audio_format_id="139",
+        audio_ext="m4a",
+        info_json_path=info_json,
+    )
+    monkeypatch.setattr(resolver, "resolve", lambda url, **kwargs: fake_info)
+    monkeypatch.setattr(resolver, "start_audio_prefetch", lambda info: True)
+    monkeypatch.setattr(resolver, "resolve_yt_dlp_bin", lambda: "yt-dlp.exe")
+
+    recorded: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        recorded.append(list(cmd))
+        out_idx = cmd.index("-o") + 1
+        if "--load-info-json" in cmd:
+            return SimpleNamespace(returncode=1, stdout="", stderr="expired")
+        Path(cmd[out_idx]).parent.mkdir(parents=True, exist_ok=True)
+        Path(cmd[out_idx]).write_bytes(b"OK_M4A")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", fake_run)
+
+    class FakeAudioExtractor:
+        def extract_wav(self, source, wav_path, **kwargs):
+            wav_path.write_bytes(b"WAV")
+            return wav_path
+
+    out_wav = tmp_path / "tmp" / "c0.wav"
+    res = resolver.extract_audio_section_wav(
+        "https://www.youtube.com/watch?v=vid123",
+        out_wav,
+        audio_extractor=FakeAudioExtractor(),
+        start_sec=0.0,
+        duration_sec=18.0,
+        wait_cache_sec=1.2,
+    )
+    assert res == out_wav
+    assert len(recorded) == 2
+    assert "--load-info-json" in recorded[0]
+    assert "https://www.youtube.com/watch?v=vid123" in recorded[1]
+
+
+def test_start_audio_prefetch_deduplicates_active_video(tmp_path: Path, monkeypatch: Any) -> None:
+    import threading
+    import time
+
+    from config import AppSettings
+    from core.infra.media.youtube_resolver import YouTubeResolver, YouTubeStreamInfo
+
+    settings = AppSettings(youtube_cache_dir=tmp_path / "yt_cache")
+    resolver = YouTubeResolver(settings)
+    gate = threading.Event()
+    calls: list[str] = []
+
+    def fake_ensure(url: str):
+        calls.append(url)
+        gate.wait(timeout=2.0)
+        return tmp_path / "a.m4a"
+
+    monkeypatch.setattr(resolver, "ensure_local_audio", fake_ensure)
+    info = YouTubeStreamInfo(
+        video_id="dupvid",
+        webpage_url="https://www.youtube.com/watch?v=dupvid",
+        title="Dup",
+        duration_sec=30.0,
+        playback_url="https://cdn.example/v.mp4",
+        audio_url="https://cdn.example/a.m4a",
+        audio_format_id="139",
+        audio_ext="m4a",
+    )
+    assert resolver.start_audio_prefetch(info) is True
+    assert resolver.start_audio_prefetch(info) is False
+    gate.set()
+    time.sleep(0.05)
+    assert len(calls) == 1
+
+
+def test_youtube_resolver_builds_multi_resolution_variants_preferring_avc1(
+    tmp_path: Path, monkeypatch
+) -> None:
+    payload = {
+        "id": "hdvid123456",
+        "title": "HD Sample",
+        "duration": 240.0,
+        "formats": [
+            {
+                "format_id": "18",
+                "ext": "mp4",
+                "vcodec": "avc1.42001E",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "height": 360,
+                "fps": 30,
+                "tbr": 550.0,
+                "url": "https://video.example/18_360p.mp4",
+            },
+            {
+                "format_id": "136",
+                "ext": "mp4",
+                "vcodec": "avc1.4d401f",
+                "acodec": "none",
+                "protocol": "https",
+                "height": 720,
+                "fps": 30,
+                "tbr": 1600.0,
+                "url": "https://video.example/136_720p_avc1.mp4",
+            },
+            {
+                "format_id": "399",
+                "ext": "mp4",
+                "vcodec": "av01.0.08M.08",
+                "acodec": "none",
+                "protocol": "https",
+                "height": 1080,
+                "fps": 60,
+                "tbr": 2400.0,
+                "url": "https://video.example/399_1080p_av1.mp4",
+            },
+            {
+                "format_id": "299",
+                "ext": "mp4",
+                "vcodec": "avc1.64002a",
+                "acodec": "none",
+                "protocol": "https",
+                "height": 1080,
+                "fps": 60,
+                "tbr": 3800.0,
+                "url": "https://video.example/299_1080p_avc1.mp4",
+            },
+            {
+                "format_id": "313",
+                "ext": "webm",
+                "vcodec": "vp9",
+                "acodec": "none",
+                "protocol": "https",
+                "height": 2160,
+                "fps": 30,
+                "tbr": 12000.0,
+                "url": "https://video.example/313_2160p_vp9.webm",
+            },
+            {
+                "format_id": "140",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "abr": 128.0,
+                "url": "https://audio.example/140.m4a",
+            },
+        ],
+    }
+    resolver = YouTubeResolver(AppSettings(youtube_cache_dir=tmp_path / "yt_cache"))
+    monkeypatch.setattr(resolver, "_run_yt_dlp_json", lambda url: payload)
+
+    info = resolver.resolve("https://www.youtube.com/watch?v=hdvid123456")
+    assert info.playback_url == "https://video.example/18_360p.mp4"
+    assert info.default_quality == "360p"
+    assert info.recommended_hd_quality == "1080p"
+    assert [v["id"] for v in info.video_variants] == ["2160p", "1080p", "720p", "360p"]
+
+    # 같은 1080p 내에서는 AV1(399)보다 H.264(avc1, 299)를 우선 채택
+    v1080 = next(v for v in info.video_variants if v["id"] == "1080p")
+    assert v1080["format_id"] == "299"
+    assert v1080["label"] == "1080p60"
+    assert v1080["has_audio"] is False
+
+    url_1080, _hdrs, meta_1080 = info.select_video_variant("1080p")
+    assert url_1080 == "https://video.example/299_1080p_avc1.mp4"
+    assert meta_1080["id"] == "1080p"
+
+    # 요청 해상도가 존재하지 않을 경우 이하 근접 해상도(1080p)로 안전 폴백
+    url_1440, _hdrs, meta_1440 = info.select_video_variant("1440p")
+    assert url_1440 == "https://video.example/299_1080p_avc1.mp4"
+    assert meta_1440["id"] == "1080p"
+
+    # auto는 빠른 시작 기본 스트림 반환
+    url_auto, _hdrs, _ = info.select_video_variant("auto")
+    assert url_auto == "https://video.example/18_360p.mp4"
+
+
+def test_youtube_resolve_and_stream_quality_parameter(tmp_path: Path, monkeypatch) -> None:
+    fake_info = YouTubeStreamInfo(
+        video_id="hdapi123456",
+        webpage_url="https://www.youtube.com/watch?v=hdapi123456",
+        title="HD API Sample",
+        duration_sec=180.0,
+        playback_url="https://video.example/360p.mp4",
+        audio_url="https://audio.example/140.m4a",
+        http_headers={"User-Agent": "Mozilla/5.0"},
+        paired_audio=False,
+        default_quality="360p",
+        recommended_hd_quality="1080p",
+        video_variants=[
+            {
+                "id": "1080p",
+                "label": "1080p60",
+                "height": 1080,
+                "fps": 60,
+                "tbr": 3800.0,
+                "has_audio": False,
+                "vcodec": "avc1.64002a",
+                "ext": "mp4",
+                "format_id": "299",
+                "url": "https://video.example/1080p.mp4",
+                "headers": {"User-Agent": "Mozilla/5.0"},
+            },
+            {
+                "id": "360p",
+                "label": "360p",
+                "height": 360,
+                "fps": 30,
+                "tbr": 550.0,
+                "has_audio": True,
+                "vcodec": "avc1.42001E",
+                "ext": "mp4",
+                "format_id": "18",
+                "url": "https://video.example/360p.mp4",
+                "headers": {"User-Agent": "Mozilla/5.0"},
+            },
+        ],
+    )
+    monkeypatch.setattr(server.youtube_resolver, "resolve", lambda url, **kwargs: fake_info)
+    monkeypatch.setattr(server.youtube_resolver, "start_audio_prefetch", lambda info: False)
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+
+    # 기본(auto) 조회: 빠른 360p 시작 + 전체 화질 목록 및 오디오 프리뷰 URL 제공
+    res_auto = client.get("/api/media/youtube/resolve", params={"url": fake_info.webpage_url})
+    assert res_auto.status_code == 200
+    body_auto = res_auto.json()
+    assert body_auto["active_quality"] == "360p"
+    assert body_auto["recommended_hd_quality"] == "1080p"
+    assert body_auto["paired_audio"] is False
+    assert body_auto["audio_preview_url"] is not None
+    assert [q["id"] for q in body_auto["qualities"]] == ["1080p", "360p"]
+    assert "url" not in body_auto["qualities"][0]
+
+    # 명시적 1080p 요청: paired_audio=True 활성화 및 ?quality=1080p 프록시 URL 반환
+    res_hd = client.get(
+        "/api/media/youtube/resolve",
+        params={"url": fake_info.webpage_url, "quality": "1080p"},
+    )
+    assert res_hd.status_code == 200
+    body_hd = res_hd.json()
+    assert body_hd["active_quality"] == "1080p"
+    assert body_hd["paired_audio"] is True
+    assert "quality=1080p" in body_hd["preview_url"]
+
+    # youtube-stream?quality=1080p 호출 시 실제 1080p 업스트림 URL로 라우팅 검증
+    requested_urls: list[str] = []
+
+    class FakeResp:
+        status_code = 206
+        headers = {
+            "content-type": "video/mp4",
+            "content-length": "4",
+            "content-range": "bytes 0-3/100",
+            "accept-ranges": "bytes",
+        }
+
+        async def aiter_bytes(self, chunk_size: int = 65536):
+            yield b"1080"
+
+        async def aclose(self) -> None:
+            return None
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            self.closed = False
+
+        def build_request(self, method: str, target_url: str, headers=None):
+            return SimpleNamespace(method=method, url=target_url, headers=headers or {})
+
+        async def send(self, req, stream: bool = False):
+            requested_urls.append(req.url)
+            return FakeResp()
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+    stream_resp = client.get(
+        "/api/media/youtube-stream",
+        params={"url": fake_info.webpage_url, "quality": "1080p"},
+        headers={"Range": "bytes=0-3"},
+    )
+    assert stream_resp.status_code == 206
+    assert stream_resp.content == b"1080"
+    assert requested_urls == ["https://video.example/1080p.mp4"]
+
+
+def test_youtube_resolver_and_api_expose_normalized_chapters(tmp_path: Path, monkeypatch) -> None:
+    payload = {
+        "id": "chapvid1234",
+        "title": "Chapters Demo",
+        "duration": 300.0,
+        "chapters": [
+            {"title": "Intro", "start_time": 0.0, "end_time": 45.0},
+            {"title": "   ", "start_time": 45.0, "end_time": 120.5},
+            {"title": "Invalid Zero", "start_time": 120.0, "end_time": 120.0},
+            {"title": "Ending", "start_time": 120.5, "end_time": 300.0},
+        ],
+        "formats": [
+            {
+                "format_id": "18",
+                "ext": "mp4",
+                "vcodec": "avc1.42001E",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "height": 360,
+                "url": "https://video.example/18.mp4",
+            },
+            {
+                "format_id": "140",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "url": "https://audio.example/140.m4a",
+            },
+        ],
+    }
+    resolver = YouTubeResolver(AppSettings(youtube_cache_dir=tmp_path / "yt_cache"))
+    monkeypatch.setattr(resolver, "_run_yt_dlp_json", lambda url: payload)
+
+    info = resolver.resolve("https://www.youtube.com/watch?v=chapvid1234")
+    assert [c["title"] for c in info.chapters] == ["Intro", "챕터 2", "Ending"]
+    assert info.chapters[1]["start_sec"] == 45.0
+
+    monkeypatch.setattr(server.youtube_resolver, "resolve", lambda url, **kwargs: info)
+    monkeypatch.setattr(server.youtube_resolver, "start_audio_prefetch", lambda si: False)
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    resp = client.get("/api/media/youtube/resolve", params={"url": info.webpage_url})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["chapters"]) == 3
+    assert body["chapters"][2]["title"] == "Ending"
+
+
+def test_youtube_resolver_rejects_and_cleans_corrupt_header_only_m4a_stub(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cache_dir = tmp_path / "yt_cache"
+    resolver = YouTubeResolver(AppSettings(youtube_cache_dir=cache_dir))
+    video_id = "stubvid9999"
+    corrupt_stub = cache_dir / f"{video_id}_audio_139-20.m4a"
+    corrupt_stub.parent.mkdir(parents=True, exist_ok=True)
+    # moov/moof/mdat 박스가 전혀 없는 71바이트 ftypM4A 손상 스텁 배치
+    corrupt_stub.write_bytes(b"\x00\x00\x00\x18ftypM4A " + b"\x00" * 55)
+
+    payload = {
+        "id": video_id,
+        "title": "Corrupt Stub Test",
+        "duration": 120.0,
+        "formats": [
+            {
+                "format_id": "18",
+                "ext": "mp4",
+                "vcodec": "avc1.42001E",
+                "acodec": "mp4a.40.2",
+                "protocol": "https",
+                "height": 360,
+                "url": "https://video.example/18.mp4",
+            },
+            {
+                "format_id": "139-20",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.5",
+                "protocol": "https",
+                "url": "https://audio.example/139.m4a",
+            },
+        ],
+    }
+    monkeypatch.setattr(resolver, "_run_yt_dlp_json", lambda url: payload)
+
+    info = resolver.resolve(f"https://www.youtube.com/watch?v={video_id}")
+    assert info.local_audio_path is None
+    assert resolver.try_get_cached_audio(info.webpage_url) is None
+    assert not corrupt_stub.exists()
+
+
+def test_youtube_chapters_translate_endpoint_and_custom_menu_ui(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import server
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+
+    calls: list[list[str]] = []
+
+    class _FakeTranslator:
+        def translate_batch(self, texts, *, source_lang: str, target_lang: str):
+            calls.append(list(texts))
+            mapping = {
+                "Intro": "인트로",
+                "Use Aperture Priority": "조리개 우선 모드 사용",
+                "Focus Efficiency": "초점 효율성",
+            }
+            return [mapping.get(t, f"번역:{t}") for t in texts]
+
+    cache_repo = SqliteTranslationCache(tmp_path / "chap_cache.db")
+    monkeypatch.setattr(server.player_manager, "_cache", cache_repo)
+    monkeypatch.setattr(
+        server.player_manager._translator_registry,
+        "get_translator",
+        lambda _opts: _FakeTranslator(),
+    )
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    resp = client.post(
+        "/api/youtube/chapters/translate",
+        json={
+            "titles": ["Intro", "이미 한국어", "USE APERTURE PRIORITY", "FOCUS EFFICIENCY"],
+            "source_lang": "auto",
+            "target_lang": "ko",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    # 이미 한국어인 항목은 스킵하고, 대문자 영어 제목은 자연스럽게 정규화 후 번역됨
+    assert calls == [["Intro", "Use Aperture Priority", "Focus Efficiency"]]
+    assert body["translated_titles"] == ["인트로", "이미 한국어", "조리개 우선 모드 사용", "초점 효율성"]
+    assert body["translated_count"] == 3
+
+    # 두 번째 호출은 SQLite 번역 캐시 히트로 번역기 호출 없이 즉시 반환
+    resp2 = client.post(
+        "/api/youtube/chapters/translate",
+        json={
+            "titles": ["Intro", "이미 한국어", "USE APERTURE PRIORITY", "FOCUS EFFICIENCY"],
+            "source_lang": "auto",
+            "target_lang": "ko",
+        },
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["cache_hits"] == 3
+    assert len(calls) == 1
+
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "ui" / "index.html").read_text(encoding="utf-8")
+    css = (root / "ui" / "style.css").read_text(encoding="utf-8")
+    js = (root / "ui" / "app.js").read_text(encoding="utf-8")
+    assert 'id="liveChapterBtn"' in html
+    assert 'id="liveChapterMenu"' in html
+    assert "background: var(--panel-alt)" in css.split(".chapter-trigger-btn", 1)[1].split("}", 1)[0]
+    assert "translateLiveChaptersAsync" in js
+    assert "renderChapterMenuList" in js
+    sync_fn = js.split("function syncCurrentChapterUI", 1)[1].split("function scrollLiveCardToCenter", 1)[0]
+    assert "renderChapterMenuList" not in sync_fn

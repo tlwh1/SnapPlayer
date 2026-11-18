@@ -1,0 +1,18 @@
+{
+  "health": {
+    "ok": true,
+    "app": "substream-studio",
+    "port": 4900,
+    "pid": 34960
+  },
+  "model_id": "mradermacher/translategemma-4b-it-GGUF",
+  "installed_cache_exists": false,
+  "catalog_entry_present": false,
+  "download_rejected_http": 400,
+  "default_model": "unsloth/gemma-3-12b-it-GGUF",
+  "default_installed": true,
+  "models_directory_free_gb": 105.0,
+  "model_list_total_gb": 11.59,
+  "freed_bytes": 2489909800,
+  "freed_mb": 2374.6
+}

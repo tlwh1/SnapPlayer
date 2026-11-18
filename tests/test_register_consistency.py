@@ -1,0 +1,242 @@
+"""한국어 자막 말투(존댓말/반말) 일관성 추적 및 비파괴적 어조 조화 검증."""
+
+from __future__ import annotations
+
+from core.domain.models import AsrSegment
+from core.infra.repository.sqlite_cache import SqliteTranslationCache
+from core.infra.translation.prompt_utils import build_json_translation_messages
+from core.infra.translation.register_consistency import (
+    SpeakerRegisterTracker,
+    convert_korean_register,
+    detect_korean_register,
+    format_bilingual_context_entry,
+)
+from core.service.translation_helper import translate_chunk_with_cache
+
+
+def test_detect_and_convert_korean_register_preserves_nouns_and_fragments() -> None:
+    assert detect_korean_register("오늘 아침 멋졌어.") == "casual"
+    assert detect_korean_register("여기서 워크숍 첫 아침이에요.") == "polite"
+    assert detect_korean_register("진짜 대박이었어.") == "casual"
+    assert detect_korean_register("엄청 멋진 하늘이야.") == "casual"
+    # 명사 종결/조사·전치사형 연결어/미완성 줄임표/무대 태그는 중립(None)으로 보존해야 함
+    assert detect_korean_register("카메라.") is None
+    assert detect_korean_register("이유.") is None
+    assert detect_korean_register("어떤 구도와") is None
+    assert detect_korean_register("그러기 위해") is None
+    assert detect_korean_register("만약에...") is None
+    assert detect_korean_register("[음악]") is None
+    assert format_bilingual_context_entry("[music]", "[음악]", "S1") == ""
+
+    # 확장된 해요체 탐지 및 반말 변환(게요/인데요/려요/져요/고요)
+    assert detect_korean_register("보여드릴게요.") == "polite"
+    assert detect_korean_register("정말 멋진 아침인데요!") == "polite"
+    assert detect_korean_register("반짝거려요.") == "polite"
+    assert detect_korean_register("정말 멋져요.") == "polite"
+    assert detect_korean_register("그 안개 덕도 봤고요.") == "polite"
+    assert convert_korean_register("보여드릴게요.", "casual") == "보여드릴게."
+    assert convert_korean_register("정말 멋진 아침인데요!", "casual") == "정말 멋진 아침인데!"
+    assert convert_korean_register("그 안개 덕도 봤고요.", "casual") == "그 안개 덕도 봤고."
+
+    assert convert_korean_register("오늘 아침 멋졌어.", "polite") == "오늘 아침 멋졌어요."
+    assert convert_korean_register("엄청 멋진 하늘이야.", "polite") == "엄청 멋진 하늘이에요."
+    assert convert_korean_register("진짜 대박이었어.", "polite") == "진짜 대박이었어요."
+    assert convert_korean_register("카메라.", "polite") == "카메라."
+    assert convert_korean_register("필요.", "casual") == "필요."
+
+    # 반말 락일 때는 반대로 해요체를 반말로 자연 변환
+    assert convert_korean_register("여기서 워크숍 첫 아침이에요.", "casual") == "여기서 워크숍 첫 아침이야."
+    assert convert_korean_register("아름다운 블레드 호수에 왔어요.", "casual") == "아름다운 블레드 호수에 왔어."
+    assert convert_korean_register("호수 안개가 섬 교회랑 배경을 나눠줘요.", "casual") == "호수 안개가 섬 교회랑 배경을 나눠줘."
+
+
+def test_speaker_register_tracker_locks_both_polite_and_casual_monologues() -> None:
+    # 시나리오 1: 실제 Lake Bled 브이로그처럼 한 화자가 해요체 우세 속에서 반말이 섞인 경우 -> 해요체로 통일
+    tracker_polite = SpeakerRegisterTracker()
+    batch1 = tracker_polite.resolve_batch_targets(
+        ["화자 1"] * 5,
+        [
+            "So, what a morning.",
+            "First morning we've had here on the workshop.",
+            "We are here at the beautiful Lake Bled,",
+            "and we've probably had the best morning we've ever had here.",
+            "Beautiful fog along the lake here to create this beautiful separation.",
+        ],
+        [
+            "오늘 아침 멋졌어.",
+            "여기서 워크숍 첫 아침이에요.",
+            "아름다운 블레드 호수에 왔어요.",
+            "지금까지 최고로 좋은 아침이에요.",
+            "호수 안개가 섬 교회랑 배경을 나눠줘요.",
+        ],
+        source_lang="en",
+    )
+    assert batch1[0] == "오늘 아침 멋졌어요."
+    assert all(detect_korean_register(x) == "polite" for x in batch1)
+    assert tracker_polite.locked.get("화자 1") == "polite"
+
+    batch2 = tracker_polite.resolve_batch_targets(
+        ["화자 1"] * 3,
+        ["And then we've had like the most", "epic sky.", "Like super beautiful deep red colors just blowing up."],
+        ["진짜 대박이었어.", "엄청 멋진 하늘이야.", "진짜 예쁜 빨간색이 대박이었어."],
+        source_lang="en",
+    )
+    assert batch2 == [
+        "진짜 대박이었어요.",
+        "엄청 멋진 하늘이에요.",
+        "진짜 예쁜 빨간색이 대박이었어요.",
+    ]
+
+    # 시나리오 2: 처음부터 혼잣말 반말이 일관된 경우 -> 반말 락이 걸리고 뒤의 실수 존댓말을 반말로 교정
+    tracker_casual = SpeakerRegisterTracker()
+    c_batch1 = tracker_casual.resolve_batch_targets(
+        ["화자 1"] * 3,
+        ["Whoa, look at that.", "I totally missed it.", "This is wild."],
+        ["와 저거 봐.", "완전 놓쳤어.", "진짜 대박이야."],
+        source_lang="en",
+    )
+    assert c_batch1 == ["와 저거 봐.", "완전 놓쳤어.", "진짜 대박이야."]
+    assert tracker_casual.locked.get("화자 1") == "casual"
+
+    c_batch2 = tracker_casual.resolve_batch_targets(
+        ["화자 1"],
+        ["It feels amazing here."],
+        ["여긴 기분이 정말 좋아요."],
+        source_lang="en",
+    )
+    assert c_batch2 == ["여긴 기분이 정말 좋아."]
+
+
+def test_japanese_explicit_source_register_is_respected_and_prompts_receive_hints(tmp_path) -> None:
+    cache = SqliteTranslationCache(tmp_path / "reg_cache.db")
+    tracker = SpeakerRegisterTracker()
+    seen_hints: list[list[dict]] = []
+    seen_ctx: list[list[str]] = []
+
+    class CaptureTranslator:
+        def translate_batch(self, texts, *, context_before=None, line_hints=None, **kwargs):
+            seen_ctx.append(list(context_before or []))
+            seen_hints.append(list(line_hints or []))
+            if len(texts) == 3:
+                return ["오늘 아침 최고네.", "정말 좋았어요.", "완전 대박이었어."]
+            return ["그건 정말 좋네요."]
+
+    segs1 = [
+        AsrSegment(1, 0.0, 2.0, "今朝最高だね。", language="ja", speaker="S1"),
+        # 일본어 원문이 명확히 정중체(です)이므로 반말 락에서도 원문 존대 존중
+        AsrSegment(2, 2.2, 4.0, "本当によかったです。", language="ja", speaker="S1"),
+        AsrSegment(3, 4.2, 6.0, "マジでヤバいじゃん。", language="ja", speaker="S1"),
+    ]
+    out1 = translate_chunk_with_cache(
+        segs1,
+        CaptureTranslator(),
+        cache,
+        source_lang="ja",
+        target_lang="ko",
+        model_cache_key="reg-test",
+        use_cache=False,
+        context_before=[],
+        register_tracker=tracker,
+    )
+    assert [s.translated_text for s in out1] == ["오늘 아침 최고네.", "정말 좋았어요.", "완전 대박이었어."]
+    assert tracker.get_register_hint("S1") == "casual"
+
+    bilingual_ctx = [format_bilingual_context_entry(s.source_text, s.translated_text, s.speaker) for s in out1]
+    segs2 = [AsrSegment(4, 6.5, 8.5, "これすごくいい。", language="ja", speaker="S1")]
+    out2 = translate_chunk_with_cache(
+        segs2,
+        CaptureTranslator(),
+        cache,
+        source_lang="ja",
+        target_lang="ko",
+        model_cache_key="reg-test",
+        use_cache=False,
+        context_before=bilingual_ctx,
+        register_tracker=tracker,
+    )
+    assert seen_hints[-1][0]["register"] == "casual"
+    assert out2[0].translated_text == "그건 정말 좋네."
+
+    msgs = build_json_translation_messages(
+        [segs2[0].text],
+        src_name="Japanese",
+        tgt_name="Korean",
+        context_before=bilingual_ctx,
+        line_hints=seen_hints[-1],
+    )
+    assert "=> 오늘 아침 최고네." in msgs[1]["content"]
+    assert "Register: casual" in msgs[1]["content"]
+
+
+def test_neutral_tie_defaults_to_casual_banmal_and_reflection_preserves_nuance() -> None:
+    from core.infra.translation.prompt_utils import build_json_reflection_messages
+
+    tracker = SpeakerRegisterTracker()
+    # 동률(존대 1, 반말 1)이거나 중립 문장일 때 기본 어조는 자연스러운 반말(casual)로 통일
+    tie_out = tracker.resolve_batch_targets(
+        ["화자 1", "화자 1"],
+        ["Every now and then, everything aligns,", "unforgettable moments every photographer dreams of."],
+        ["가끔 모든 게 딱 맞아요.", "잊을 수 없는 순간을 꿈꿨어."],
+        source_lang="en",
+    )
+    assert all(detect_korean_register(x) == "casual" for x in tie_out)
+
+    ref_msgs = build_json_reflection_messages(
+        ["towards the mountains that getting lit by the morning light, the sunrise."],
+        ["산들이 보여요."],
+        src_name="English",
+        tgt_name="Korean",
+    )
+    assert "omitted any nuance" in ref_msgs[0]["content"]
+    assert "반말" in ref_msgs[0]["content"]
+
+
+def test_extended_casual_endings_and_preferred_register_override() -> None:
+    assert detect_korean_register("보기 싫어.") == "casual"
+    assert detect_korean_register("이건 VND야.") == "casual"
+    assert detect_korean_register("프로 라인업 중 하나야.") == "casual"
+    assert detect_korean_register("전용 케이블이 필요해.") == "casual"
+    assert detect_korean_register("안 쓰고 싶지 않아.") == "casual"
+    assert detect_korean_register("4P를 받게 됐지.") == "casual"
+
+    assert convert_korean_register("보기 싫어.", "polite") == "보기 싫어요."
+    assert convert_korean_register("이건 VND야.", "polite") == "이건 VND예요."
+    assert convert_korean_register("프로 라인업 중 하나야.", "polite") == "프로 라인업 중 하나예요."
+    assert convert_korean_register("전용 케이블이 필요해.", "polite") == "전용 케이블이 필요해요."
+    assert convert_korean_register("안 쓰고 싶지 않아.", "polite") == "안 쓰고 싶지 않아요."
+    assert convert_korean_register("4P를 받게 됐지.", "polite") == "4P를 받게 됐죠."
+    assert convert_korean_register("정말 편하네.", "polite") == "정말 편하네요."
+    assert convert_korean_register("백만 가지야.", "polite") == "백만 가지예요."
+    assert convert_korean_register("유용하더라고.", "polite") == "유용하더라고요."
+    # 명사 '이해.', '광야.'는 오탐 변환하지 않아야 함
+    assert convert_korean_register("이해.", "polite") == "이해."
+    assert convert_korean_register("광야.", "polite") == "광야."
+
+    # preferred_register='polite' 지정 시 초반 문장이 반말이어도 해요체로 통일
+    tracker = SpeakerRegisterTracker(preferred_register="polite")
+    out = tracker.resolve_batch_targets(
+        ["화자 1", "화자 1", "화자 1", "화자 1", "화자 1"],
+        [
+            "I think it's good.",
+            "I need a cable.",
+            "Order your photos as you wish.",
+            "I'll give it a try.",
+            "Be deliberate about it.",
+        ],
+        [
+            "좋은 것 같아.",
+            "케이블이 필요해.",
+            "원하는 대로 순서를 정하면 돼.",
+            "한번 해볼까 해.",
+            "그것에 대해 신중해야 합니다.",
+        ],
+        source_lang="en",
+    )
+    assert out == [
+        "좋은 것 같아요.",
+        "케이블이 필요해요.",
+        "원하는 대로 순서를 정하면 돼요.",
+        "한번 해볼까 해요.",
+        "그것에 대해 신중해야 해요.",
+    ]
+    assert tracker.get_register_hint("화자 1") == "polite"

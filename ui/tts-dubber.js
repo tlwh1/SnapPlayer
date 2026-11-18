@@ -1,0 +1,1450 @@
+(function (root) {
+  "use strict";
+
+  const DEFAULT_TEST_TEXT = "안녕하세요, 실시간 한국어 더빙 테스트 목소리입니다.";
+  const PRE_SCHEDULE_SEC = 0.095;
+  const NO_CLIP_LATE_TOLERANCE_SEC = 0.12;
+
+  function getSegmentSyncStart(seg, subtitleOffsetSec = 0) {
+    const off = Number(subtitleOffsetSec || 0);
+    const onset = seg?.speech_onset_sec;
+    const raw =
+      onset !== undefined && onset !== null && Number.isFinite(Number(onset))
+        ? Number(onset)
+        : Number(seg?.start_sec || 0);
+    return raw + off;
+  }
+
+  function normalizeSegmentText(rawText) {
+    return String(rawText || "")
+      .replace(/\r\n/g, " ")
+      .replace(/\n/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function computeSlotMaxDuration(segments, index, subtitleOffsetSec = 0) {
+    if (!Array.isArray(segments) || index < 0 || index >= segments.length) return 0;
+    const seg = segments[index];
+    const startSec = getSegmentSyncStart(seg, subtitleOffsetSec);
+    const endSec = Number(seg?.end_sec || 0) + Number(subtitleOffsetSec || 0);
+    const segDur = Math.max(0.6, endSec - startSec);
+    const nextSeg = index + 1 < segments.length ? segments[index + 1] : null;
+    if (nextSeg) {
+      const nextStart = getSegmentSyncStart(nextSeg, subtitleOffsetSec);
+      const gapUntilNext = nextStart - startSec - 0.06;
+      if (gapUntilNext > 0.45) {
+        // 다음 자막까지 공백 여유가 있으면 실제 음성 끝시간(end_sec)에 맞춰 억지로 압축하지 않음
+        return Math.round(Math.min(20.0, Math.max(0.6, gapUntilNext)) * 100) / 100;
+      }
+      const tightCap = Math.min(Math.max(1.2, segDur * 1.25), Math.max(0.6, nextStart - startSec - 0.02));
+      return Math.round(Math.min(20.0, Math.max(0.6, tightCap)) * 100) / 100;
+    }
+    // 스트리밍 배치 마지막 세그먼트는 nextSeg 도착 전 과대 합성을 막기 위해 1.02배 이내로 제한
+    const tailCap = Math.max(0.85, segDur * 1.02);
+    return Math.round(Math.min(20.0, Math.max(0.6, tailCap)) * 100) / 100;
+  }
+
+  function computePlaybackSlotEnd(segments, index, subtitleOffsetSec = 0) {
+    if (!Array.isArray(segments) || index < 0 || index >= segments.length) return 0;
+    const seg = segments[index];
+    const startSec = getSegmentSyncStart(seg, subtitleOffsetSec);
+    const segEnd = Math.max(startSec + 0.4, Number(seg?.end_sec || 0) + Number(subtitleOffsetSec || 0));
+    const nextSeg = index + 1 < segments.length ? segments[index + 1] : null;
+    if (!nextSeg) return segEnd;
+    const nextStart = getSegmentSyncStart(nextSeg, subtitleOffsetSec);
+    const safeNextBoundary = nextStart - 0.06;
+    if (safeNextBoundary > startSec + 0.4) {
+      return safeNextBoundary;
+    }
+    return segEnd;
+  }
+
+  function findActiveSegmentIndex(segments, timeSec, subtitleOffsetSec = 0, tailGraceSec = 0.2) {
+    if (!Array.isArray(segments) || !segments.length) return -1;
+    const t = Number(timeSec);
+    if (!Number.isFinite(t)) return -1;
+    const off = Number(subtitleOffsetSec || 0);
+    const grace = Number.isFinite(Number(tailGraceSec)) ? Math.max(0.2, Number(tailGraceSec)) : 0.2;
+
+    let lo = 0;
+    let hi = segments.length - 1;
+    let candidate = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const sStart = getSegmentSyncStart(segments[mid], off);
+      if (sStart <= t + 0.04) {
+        candidate = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (candidate < 0) return -1;
+    const seg = segments[candidate];
+    const sStart = getSegmentSyncStart(seg, off);
+    const sEnd = Math.max(sStart + 0.4, Number(seg?.end_sec || 0) + off);
+    if (t >= sStart - 0.04 && t <= sEnd + grace) {
+      return candidate;
+    }
+    return -1;
+  }
+
+  function selectPrefetchIndices(
+    segments,
+    timeSec,
+    lookaheadSec = 24,
+    subtitleOffsetSec = 0,
+    maxCount = 6
+  ) {
+    if (!Array.isArray(segments) || !segments.length) return [];
+    const t = Number(timeSec) || 0;
+    const off = Number(subtitleOffsetSec || 0);
+    const horizon = t + Math.max(3, Number(lookaheadSec) || 24);
+    const out = [];
+
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      const sStart = getSegmentSyncStart(seg, off);
+      const sEnd = Number(seg?.end_sec || 0) + off;
+      if (sEnd < t - 0.5) continue;
+      if (sStart > horizon) break;
+      const txt = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+      if (!txt) continue;
+      out.push(i);
+      if (out.length >= maxCount) break;
+    }
+    return out;
+  }
+
+  const QWEN3_VOICE_IDS = new Set(["sohee", "serena", "vivian", "ryan", "dylan", "aiden"]);
+  const QWEN3_MALE_SET = new Set(["ryan", "dylan", "aiden"]);
+  const QWEN3_MALE_ROTATION = ["ryan", "dylan", "aiden"];
+  const QWEN3_FEMALE_ROTATION = ["sohee", "serena", "vivian"];
+
+  function normalizeEngineId(engine) {
+    const clean = String(engine || "supertonic").trim().toLowerCase();
+    if (clean === "qwen3" || clean === "qwen3_clone") return clean;
+    return "supertonic";
+  }
+
+  function genderMarkForVoice(voiceId, speakerGender = "") {
+    const clean = String(voiceId || "").trim();
+    const low = clean.toLowerCase();
+    if (low === "clone") {
+      const g = String(speakerGender || "").trim().toLowerCase();
+      if (g === "male") return "♂";
+      if (g === "female") return "♀";
+      return "🎙";
+    }
+    if (QWEN3_MALE_SET.has(low) || /^M[1-5]$/i.test(clean)) return "♂";
+    if (QWEN3_VOICE_IDS.has(low) || /^F[1-5]$/i.test(clean)) return "♀";
+    return String(speakerGender || "").trim().toLowerCase() === "male" ? "♂" : "♀";
+  }
+
+  function buildClipKey(seg, voiceId, speed, maxDurationSec, engine = "supertonic") {
+    const txt = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+    const spd = Number(speed || 1.08).toFixed(2);
+    const cap = Number(maxDurationSec || 0).toFixed(2);
+    const eng = normalizeEngineId(engine);
+    const spk = eng === "qwen3_clone" ? `:${String(seg?.speaker || "S1").trim().toUpperCase() || "S1"}` : "";
+    return `${eng}|${voiceId || "F1"}${spk}|${spd}|${cap}|${txt}`;
+  }
+
+  function isValidConcreteVoiceId(voiceId, engine = "supertonic") {
+    const eng = normalizeEngineId(engine);
+    const clean = String(voiceId || "").trim();
+    if (!clean) return false;
+    if (eng === "qwen3_clone") return clean.toLowerCase() === "clone";
+    if (eng === "qwen3") return QWEN3_VOICE_IDS.has(clean.toLowerCase());
+    return /^[FM][1-5]$/.test(clean.toUpperCase());
+  }
+
+  function resolveSegmentVoiceId(
+    seg,
+    configVoiceId = "auto",
+    speakerVoiceOverrides = null,
+    engine = "supertonic"
+  ) {
+    const eng = normalizeEngineId(engine);
+    if (eng === "qwen3_clone") {
+      return "clone";
+    }
+
+    const mode = String(configVoiceId || "auto").trim();
+    const spk = String(seg?.speaker || "").trim().toUpperCase();
+
+    if (eng === "qwen3") {
+      if (mode && mode.toLowerCase() !== "auto") {
+        if (isValidConcreteVoiceId(mode, "qwen3")) return mode.toLowerCase();
+      }
+      if (speakerVoiceOverrides && spk) {
+        const custom = typeof speakerVoiceOverrides.get === "function"
+          ? speakerVoiceOverrides.get(spk)
+          : speakerVoiceOverrides[spk];
+        if (isValidConcreteVoiceId(custom, "qwen3")) {
+          return String(custom).trim().toLowerCase();
+        }
+      }
+      const rawSegGender = String(seg?.speaker_gender || "").trim().toLowerCase();
+      const rawSegVoice = String(seg?.voice_id || "").trim().toUpperCase();
+      const inferredMale = rawSegGender === "male" || /^M[1-5]$/.test(rawSegVoice);
+      const inferredFemale = rawSegGender === "female" || /^F[1-5]$/.test(rawSegVoice);
+      const spkIdx = spk.startsWith("S") && /^\d+$/.test(spk.slice(1)) ? Math.max(0, Number(spk.slice(1)) - 1) : 0;
+      if (inferredMale) return QWEN3_MALE_ROTATION[spkIdx % QWEN3_MALE_ROTATION.length];
+      if (inferredFemale) return QWEN3_FEMALE_ROTATION[spkIdx % QWEN3_FEMALE_ROTATION.length];
+      const mixed = ["sohee", "ryan", "serena", "dylan", "vivian", "aiden"];
+      return mixed[spkIdx % mixed.length];
+    }
+
+    if (mode && mode.toLowerCase() !== "auto") {
+      return isValidConcreteVoiceId(mode, "supertonic") ? mode.toUpperCase() : "F1";
+    }
+
+    if (speakerVoiceOverrides && spk) {
+      const custom = typeof speakerVoiceOverrides.get === "function"
+        ? speakerVoiceOverrides.get(spk)
+        : speakerVoiceOverrides[spk];
+      if (isValidConcreteVoiceId(custom, "supertonic")) {
+        return String(custom).trim().toUpperCase();
+      }
+    }
+
+    const segVoice = String(seg?.voice_id || "").trim().toUpperCase();
+    if (isValidConcreteVoiceId(segVoice, "supertonic")) {
+      return segVoice;
+    }
+
+    const gender = String(seg?.speaker_gender || "").trim().toLowerCase();
+    if (gender === "male") return "M3";
+    if (gender === "female") return "F1";
+
+    if (spk.startsWith("S") && /^\d+$/.test(spk.slice(1))) {
+      const spkIdx = Number(spk.slice(1));
+      const autoRotation = ["F1", "M3", "F4", "M1", "F2", "M4"];
+      return autoRotation[(Math.max(1, spkIdx) - 1) % autoRotation.length];
+    }
+    return "F1";
+  }
+
+  function createTtsDubber(options = {}) {
+    const getVideo = options.getVideo || (() => null);
+    const getPairedAudio = options.getPairedAudio || (() => null);
+    const isPairedAudioActive = options.isPairedAudioActive || (() => false);
+    const getSegments = options.getSegments || (() => []);
+    const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
+    const getSessionId = options.getSessionId || (() => "");
+    const onStatus = options.onStatus || (() => {});
+    const onError = options.onError || (() => {});
+    const onSpeakingChange = options.onSpeakingChange || (() => {});
+
+    const bufferCache = new Map(); // clipKey -> AudioBuffer | null(무음)
+    const inflight = new Map(); // clipKey -> AbortController
+    const failedClips = new Map(); // clipKey -> retryAllowedAtMs
+    const triggeredKeys = new Set();
+    const elementSources = new WeakMap();
+    const speakerVoiceOverrides = new Map();
+
+    let warmupCooldownUntil = 0;
+    let synthCooldownUntil = 0;
+    let lastErrorMessage = "";
+    let lastErrorToastAt = 0;
+
+    let enabled = Boolean(options.enabled);
+    let voiceId = String(options.voiceId || "auto");
+    let testSampleTurn = 0;
+    let speed = Number(options.speed || 1.08);
+    let duckLevel = Number(options.duckLevel ?? 0.15);
+    let ttsVolume = Number(options.ttsVolume ?? 1.0);
+    let engine = normalizeEngineId(options.engine || "supertonic");
+    let lang = String(options.lang || "ko");
+
+    let audioCtx = null;
+    let videoGain = null;
+    let pairedGain = null;
+    let ttsGain = null;
+    let activeSource = null;
+    let activeSegKey = "";
+    let activeMeta = null; // { idx, segKey, startedPerfMs, bufferDurationSec, startOffsetSec, playbackRate, segVoice }
+    let pausedResume = null;
+    let lastNotifiedSpeakingIdx = -1;
+    const pendingQueue = []; // 겹침 시 현재 문장을 자르지 않고 자연 이어 말하기 대기열
+    let ducked = false;
+    let lastObservedTime = -1;
+    let maxBufferEntries = 96;
+    let maxConcurrentFetch = 3;
+    let warmedUp = false;
+    let warmupPromise = null;
+    let statusMessage = "대기";
+
+    function isGpuEngine() {
+      return engine === "qwen3" || engine === "qwen3_clone";
+    }
+
+    function getEffectiveMaxConcurrent() {
+      if (options.maxConcurrentFetch !== undefined) {
+        return Math.max(1, Number(options.maxConcurrentFetch) || 1);
+      }
+      return isGpuEngine() ? 1 : maxConcurrentFetch;
+    }
+
+    function emitStatus(text, phase = "idle", detail = "") {
+      statusMessage = text;
+      onStatus({
+        text,
+        phase,
+        detail,
+        enabled,
+        ducked,
+        inflightCount: inflight.size,
+        cachedCount: bufferCache.size,
+      });
+    }
+
+    function notifyError(message) {
+      const msg = String(message || "TTS 처리 오류").trim();
+      lastErrorMessage = msg;
+      const now = Date.now();
+      if (now - lastErrorToastAt > 6000) {
+        lastErrorToastAt = now;
+        try {
+          onError(msg);
+        } catch {
+          // 무시
+        }
+      }
+      return msg;
+    }
+
+    async function extractResponseError(res, fallbackPrefix = "TTS 오류") {
+      try {
+        if (typeof res?.json === "function") {
+          const data = await res.json();
+          if (data && data.detail) return String(data.detail);
+        }
+      } catch {
+        // 무시
+      }
+      return `${fallbackPrefix} (${res?.status || "network"})`;
+    }
+
+    function ensureAudioGraph(allowCreate = false) {
+      const AudioCtx = root.AudioContext || root.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!audioCtx) {
+        if (!allowCreate) return null;
+        try {
+          audioCtx = new AudioCtx();
+          ttsGain = audioCtx.createGain();
+          ttsGain.gain.value = ttsVolume;
+          ttsGain.connect(audioCtx.destination);
+        } catch {
+          audioCtx = null;
+          return null;
+        }
+      }
+
+      const video = getVideo();
+      if (video && !elementSources.has(video)) {
+        try {
+          const vSrc = audioCtx.createMediaElementSource(video);
+          videoGain = audioCtx.createGain();
+          videoGain.gain.value = 1;
+          vSrc.connect(videoGain);
+          videoGain.connect(audioCtx.destination);
+          elementSources.set(video, { source: vSrc, gain: videoGain });
+        } catch {
+          // 동일 엘리먼트 중복 연결·정책 오류 방지
+        }
+      }
+
+      const paired = getPairedAudio();
+      if (paired && isPairedAudioActive() && !elementSources.has(paired)) {
+        try {
+          const pSrc = audioCtx.createMediaElementSource(paired);
+          pairedGain = audioCtx.createGain();
+          pairedGain.gain.value = 1;
+          pSrc.connect(pairedGain);
+          pairedGain.connect(audioCtx.destination);
+          elementSources.set(paired, { source: pSrc, gain: pairedGain });
+        } catch {
+          // 무시
+        }
+      }
+
+      return audioCtx;
+    }
+
+    function applyGainTargets(immediate = false) {
+      const pairedActive = Boolean(isPairedAudioActive());
+      const ctx = ensureAudioGraph(pairedActive || enabled);
+      if (!ctx) return;
+
+      const video = getVideo();
+      const isMuted = Boolean(video?.muted);
+      const masterVol = Number.isFinite(Number(video?.volume)) ? Number(video.volume) : 1;
+      const shouldDuck = Boolean(enabled && ducked);
+      const duckScale = shouldDuck ? Math.max(0, Math.min(1, duckLevel)) : 1;
+      const now = ctx.currentTime;
+      const tau = immediate ? 0.005 : shouldDuck ? 0.045 : 0.14;
+
+      if (videoGain) {
+        const targetV = pairedActive ? 0 : duckScale;
+        if (immediate) {
+          videoGain.gain.setValueAtTime(targetV, now);
+        } else {
+          videoGain.gain.setTargetAtTime(targetV, now, tau);
+        }
+      }
+      if (pairedGain) {
+        const targetP = pairedActive ? duckScale : 0;
+        if (immediate) {
+          pairedGain.gain.setValueAtTime(targetP, now);
+        } else {
+          pairedGain.gain.setTargetAtTime(targetP, now, tau);
+        }
+      }
+      if (ttsGain) {
+        const targetT = isMuted ? 0 : Math.max(0, Math.min(1.6, ttsVolume * masterVol));
+        ttsGain.gain.setTargetAtTime(targetT, now, 0.02);
+      }
+    }
+
+    function setDucked(flag) {
+      if (ducked === Boolean(flag)) return;
+      ducked = Boolean(flag);
+      applyGainTargets(false);
+    }
+
+    function clearPendingQueue() {
+      pendingQueue.length = 0;
+    }
+
+    function advanceActiveBufferCursor(nowMs = Date.now()) {
+      if (!activeMeta) return 0;
+      const dtSec = Math.max(0, (nowMs - Number(activeMeta.lastTickPerfMs || nowMs)) / 1000);
+      const rate = Math.max(0.5, Number(activeMeta.playbackRate || 1));
+      activeMeta.bufferPosSec = Number(activeMeta.bufferPosSec || 0) + dtSec * rate;
+      activeMeta.lastTickPerfMs = nowMs;
+      return activeMeta.bufferPosSec;
+    }
+
+    function setActivePlaybackRate(src, nextRate) {
+      if (!src || !activeMeta) return;
+      const clamped = Math.max(0.5, Math.min(2.0, Number(nextRate || 1)));
+      if (Math.abs(Number(activeMeta.playbackRate || 1) - clamped) <= 0.02) return;
+      advanceActiveBufferCursor();
+      src.playbackRate.value = clamped;
+      activeMeta.playbackRate = clamped;
+    }
+
+    function getActiveRemainingSec() {
+      if (!activeSource || !activeMeta) return 0;
+      const playedPos = advanceActiveBufferCursor();
+      return Math.max(0, Number(activeMeta.bufferDurationSec || 0) - playedPos);
+    }
+
+    function getSpeakingSegmentIndex() {
+      if (!enabled || !activeSource || !activeMeta) return -1;
+      const segs = getSegments();
+      if (activeMeta.segIndex !== null && activeMeta.segIndex !== undefined && Array.isArray(segs)) {
+        const curPos = segs.findIndex((s) => s && s.index === activeMeta.segIndex);
+        if (curPos >= 0) return curPos;
+      }
+      return activeMeta.idx >= 0 ? activeMeta.idx : -1;
+    }
+
+    function getSpeakingSegment() {
+      if (!enabled || !activeSource || !activeMeta || activeMeta.idx < 0) return null;
+      return {
+        idx: getSpeakingSegmentIndex(),
+        segIndex: activeMeta.segIndex ?? null,
+        startSec: Number(activeMeta.sStart || 0),
+        endSec: Number(activeMeta.sEnd || 0),
+      };
+    }
+
+    function notifySpeakingSegment() {
+      const idxNow = getSpeakingSegmentIndex();
+      if (idxNow !== lastNotifiedSpeakingIdx) {
+        lastNotifiedSpeakingIdx = idxNow;
+        onSpeakingChange(idxNow);
+      }
+    }
+
+    function computeCatchupRate(baseRate, lagSec, remainingSlotSec = 0, clipDurationSec = 0) {
+      const base = Math.max(0.5, Math.min(2.0, Number(baseRate || 1)));
+      let desired = base;
+      if (lagSec > 0.05) {
+        const boost = Math.min(0.40, lagSec * 0.35);
+        desired = Math.max(desired, Math.min(2.0, base * 1.38, base + boost));
+      }
+      if (remainingSlotSec > 0.28 && clipDurationSec > 0.25) {
+        // 남은 슬롯 안에 음성이 끝나도록 자연 배속 상한(1.48x)까지 압축해 누적 드리프트 방지
+        const fitRate = clipDurationSec / Math.max(0.28, remainingSlotSec - 0.04);
+        if (fitRate > desired) {
+          desired = Math.min(2.0, base * 1.48, fitRate);
+        }
+      }
+      return desired;
+    }
+
+    function snapshotPausedResume(videoTimeSec) {
+      if (!activeSource || !activeMeta || !activeSource.buffer) return;
+      const nowMs = Date.now();
+      const notYetStarted = Number(activeMeta.startedPerfMs || 0) > nowMs + 10;
+      const playedPos = notYetStarted
+        ? Number(activeMeta.startOffsetSec || 0)
+        : advanceActiveBufferCursor(nowMs);
+      const bufDur = Number(activeMeta.bufferDurationSec || activeSource.buffer.duration || 0);
+      const remainingAudio = Math.max(0, bufDur - playedPos);
+      if (remainingAudio <= 0.14) return;
+      const resumeOffset = notYetStarted
+        ? Math.max(0, playedPos)
+        : Math.max(0, playedPos - 0.10);
+      pausedResume = {
+        segKey: activeSegKey,
+        buffer: activeSource.buffer,
+        offsetSec: Math.min(Math.max(0, bufDur - 0.08), resumeOffset),
+        voiceLabel: String(activeMeta.segVoice || ""),
+        idx: Number(activeMeta.idx ?? -1),
+        segIndex: activeMeta.segIndex ?? null,
+        sStart: Number(activeMeta.sStart || 0),
+        sEnd: Number(activeMeta.sEnd || 0),
+        sSlotEnd: Number(activeMeta.sSlotEnd || activeMeta.sEnd || 0),
+        videoTime: Number(videoTimeSec || 0),
+      };
+    }
+
+    function stopActivePlayback(clearQueue = false, shouldNotify = true) {
+      if (clearQueue) {
+        clearPendingQueue();
+      }
+      if (activeSource) {
+        try {
+          activeSource.onended = null;
+          activeSource.stop();
+        } catch {
+          // 이미 정지됨
+        }
+        activeSource = null;
+      }
+      activeSegKey = "";
+      activeMeta = null;
+      setDucked(false);
+      if (shouldNotify) {
+        notifySpeakingSegment();
+      }
+    }
+
+    function putBufferCache(key, value) {
+      if (bufferCache.has(key)) {
+        bufferCache.delete(key);
+      }
+      bufferCache.set(key, value);
+      while (bufferCache.size > maxBufferEntries) {
+        const oldestKey = bufferCache.keys().next().value;
+        bufferCache.delete(oldestKey);
+      }
+    }
+
+    function abortAllInflight() {
+      for (const ctrl of inflight.values()) {
+        try {
+          ctrl.abort();
+        } catch {
+          // 무시
+        }
+      }
+      inflight.clear();
+    }
+
+    function ensureWarmup() {
+      if (warmedUp) return Promise.resolve(true);
+      if (warmupPromise) return warmupPromise;
+      if (Date.now() < warmupCooldownUntil) return Promise.resolve(false);
+      const isGpu = engine === "qwen3" || engine === "qwen3_clone";
+      emitStatus(isGpu ? "GPU 모델 로딩 중..." : "AI 성우 모델 준비 중...", "loading");
+      const targetEngine = engine;
+      warmupPromise = root
+        .fetch(`/api/tts/warmup?engine=${encodeURIComponent(targetEngine)}`, { method: "POST" })
+        .then(async (res) => {
+          if (targetEngine !== engine) return false;
+          if (res.ok) {
+            warmedUp = true;
+            warmupCooldownUntil = 0;
+            lastErrorMessage = "";
+            return true;
+          }
+          const errMsg = await extractResponseError(res, "TTS 모델 로드 실패");
+          warmupCooldownUntil = Date.now() + 8000;
+          notifyError(errMsg);
+          if (enabled) emitStatus("더빙 준비 실패", "error", errMsg);
+          return false;
+        })
+        .catch((err) => {
+          if (targetEngine !== engine) return false;
+          const errMsg = err?.message || "TTS 모델 연결 실패";
+          warmupCooldownUntil = Date.now() + 8000;
+          notifyError(errMsg);
+          if (enabled) emitStatus("더빙 준비 실패", "error", errMsg);
+          return false;
+        })
+        .finally(() => {
+          warmupPromise = null;
+          if (!enabled || targetEngine !== engine) return;
+          if (warmedUp) {
+            emitStatus("더빙 준비 완료", "ready");
+            tick();
+          }
+        });
+      return warmupPromise;
+    }
+
+    async function fetchAndDecodeClip(text, resolvedVoiceId, maxDurationSec, clipKey, seg = null) {
+      if (bufferCache.has(clipKey) || inflight.has(clipKey)) return;
+      if ((failedClips.get(clipKey) || 0) > Date.now()) return;
+      if (Date.now() < synthCooldownUntil) return;
+      if (inflight.size >= getEffectiveMaxConcurrent()) return;
+      if (!warmedUp) {
+        const ready = await ensureWarmup();
+        if (!ready || !enabled) return;
+      }
+      if (bufferCache.has(clipKey) || inflight.has(clipKey)) return;
+      if (inflight.size >= getEffectiveMaxConcurrent()) return;
+      if (seg) {
+        const vNow = getVideo();
+        if (vNow) {
+          const curT = Number(vNow.currentTime || 0);
+          const offNow = Number(getSubtitleOffsetSec() || 0);
+          const sEnd = Math.max(getSegmentSyncStart(seg, offNow) + 0.4, Number(seg.end_sec || 0) + offNow);
+          const staleGrace = isGpuEngine() ? 1.6 : 0.35;
+          if (curT > sEnd + staleGrace) return;
+        }
+      }
+
+      const ctrl = new AbortController();
+      inflight.set(clipKey, ctrl);
+      if (enabled && !activeSource) {
+        emitStatus("음성 합성 중...", "synth");
+      }
+      let wasAborted = false;
+      let hadError = false;
+      try {
+        const sid = String(getSessionId() || "").trim();
+        const rawStart = Number(seg?.start_sec);
+        const rawEnd = Number(seg?.end_sec);
+        const res = await root.fetch("/api/tts/synthesize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            text,
+            engine,
+            voice_id: resolvedVoiceId,
+            lang,
+            speed,
+            max_duration_sec: maxDurationSec > 0 ? maxDurationSec : null,
+            session_id: sid || null,
+            speaker: seg?.speaker ? String(seg.speaker) : null,
+            speaker_gender: seg?.speaker_gender ? String(seg.speaker_gender) : null,
+            segment_start_sec: Number.isFinite(rawStart) && rawStart >= 0 ? rawStart : null,
+            segment_end_sec: Number.isFinite(rawEnd) && rawEnd >= 0 ? rawEnd : null,
+          }),
+        });
+        if (res.status === 204) {
+          putBufferCache(clipKey, null);
+          return;
+        }
+        if (!res.ok) {
+          hadError = true;
+          const errMsg = await extractResponseError(res, "TTS 합성 실패");
+          failedClips.set(clipKey, Date.now() + 10000);
+          if (res.status >= 500) {
+            synthCooldownUntil = Date.now() + 6000;
+          }
+          notifyError(errMsg);
+          if (enabled && !activeSource) {
+            emitStatus("더빙 오류", "error", errMsg);
+          }
+          return;
+        }
+        const arrBuf = await res.arrayBuffer();
+        const ctx = ensureAudioGraph(true);
+        if (!ctx) return;
+        const decoded = await ctx.decodeAudioData(arrBuf);
+        putBufferCache(clipKey, decoded);
+        failedClips.delete(clipKey);
+        warmedUp = true;
+      } catch (err) {
+        if (err && err.name === "AbortError") {
+          wasAborted = true;
+          return;
+        }
+        hadError = true;
+        const errMsg = err?.message || "TTS 네트워크 오류";
+        failedClips.set(clipKey, Date.now() + 8000);
+        notifyError(errMsg);
+        if (enabled && !activeSource) {
+          emitStatus("더빙 오류", "error", errMsg);
+        }
+      } finally {
+        inflight.delete(clipKey);
+        if (enabled && !wasAborted && !hadError) {
+          const v = getVideo();
+          if (v) {
+            tick();
+            schedulePrefetch(Number(v.currentTime || 0));
+          }
+        }
+        if (enabled && !activeSource && inflight.size === 0 && !hadError) {
+          emitStatus("더빙 대기 중", "ready");
+        }
+      }
+    }
+
+    function schedulePrefetch(currentTime) {
+      if (!enabled) return;
+      if (!warmedUp) {
+        void ensureWarmup();
+        return;
+      }
+      if (Date.now() < synthCooldownUntil) return;
+      const maxConc = getEffectiveMaxConcurrent();
+      if (inflight.size >= maxConc) return;
+      const segments = getSegments();
+      if (!segments.length) return;
+      const offsetSec = Number(getSubtitleOffsetSec() || 0);
+      const indices = selectPrefetchIndices(segments, currentTime, 30, offsetSec, 8);
+      const nowMs = Date.now();
+      const gpuMode = isGpuEngine();
+      for (let pos = 0; pos < indices.length; pos += 1) {
+        if (inflight.size >= maxConc) break;
+        const idx = indices[pos];
+        const seg = segments[idx];
+        const text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+        if (!text) continue;
+        const cap = computeSlotMaxDuration(segments, idx, offsetSec);
+        const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+        const clipKey = buildClipKey(seg, segVoice, speed, cap, engine);
+        if (bufferCache.has(clipKey) || inflight.has(clipKey)) continue;
+        if ((failedClips.get(clipKey) || 0) > nowMs) continue;
+        if (gpuMode && pos + 1 < indices.length) {
+          const sEnd = Math.max(getSegmentSyncStart(seg, offsetSec) + 0.4, Number(seg?.end_sec || 0) + offsetSec);
+          if (sEnd < Number(currentTime || 0) + 0.45) continue;
+        }
+        void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg);
+      }
+    }
+
+    function playBufferForSegment(
+      segKey,
+      buffer,
+      offsetSec,
+      playbackRate,
+      activeVoiceLabel = "",
+      metaIdx = -1,
+      segMeta = null,
+      scheduleDelaySec = 0
+    ) {
+      const ctx = ensureAudioGraph(true);
+      if (!ctx || !ttsGain || !buffer) return;
+      if (ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
+      stopActivePlayback(false, false);
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const effRate = Math.max(0.5, Math.min(2.0, Number(playbackRate || 1)));
+      src.playbackRate.value = effRate;
+      src.connect(ttsGain);
+      activeSource = src;
+      activeSegKey = segKey;
+      const startOffset = Math.max(0, Math.min(Math.max(0, Number(buffer.duration || 0) - 0.05), offsetSec));
+      const delaySec = Math.max(0, Math.min(0.65, Number(scheduleDelaySec || 0)));
+      const nowMs = Date.now();
+      activeMeta = {
+        idx: metaIdx,
+        segIndex: segMeta?.segIndex ?? null,
+        sStart: Number(segMeta?.sStart || 0),
+        sEnd: Number(segMeta?.sEnd || 0),
+        segKey,
+        startedPerfMs: nowMs + delaySec * 1000,
+        lastTickPerfMs: nowMs,
+        bufferPosSec: startOffset,
+        bufferDurationSec: Number(buffer.duration || 0),
+        startOffsetSec: startOffset,
+        playbackRate: effRate,
+        segVoice: activeVoiceLabel,
+      };
+      setDucked(true);
+      const statusTxt = activeVoiceLabel ? `더빙 중 · ${activeVoiceLabel}` : "더빙 재생 중";
+      emitStatus(statusTxt, "speaking");
+      notifySpeakingSegment();
+
+      src.onended = () => {
+        if (activeSource !== src) return;
+        activeSource = null;
+        activeSegKey = "";
+        activeMeta = null;
+
+        // 직후 1개 대기 대사만 허용하되, 앞 대사가 일찍 끝나면 정시까지 예약 대기, 지연되면 가속 추격
+        while (pendingQueue.length > 0 && enabled) {
+          const nextItem = pendingQueue.shift();
+          const video = getVideo();
+          if (!video || video.paused || video.ended) {
+            continue;
+          }
+          const offsetNow = Number(getSubtitleOffsetSec() || 0);
+          const curTime = Number(video.currentTime || 0);
+          const sStart = getSegmentSyncStart(nextItem.seg, offsetNow);
+          const sEnd = Math.max(sStart + 0.4, Number(nextItem.seg?.end_sec || 0) + offsetNow);
+          const curSegments = getSegments();
+          const refreshedSlotEnd =
+            Array.isArray(curSegments) && nextItem.idx >= 0 && nextItem.idx < curSegments.length
+              ? computePlaybackSlotEnd(curSegments, nextItem.idx, offsetNow)
+              : 0;
+          const sSlotEnd = Math.max(sEnd, Number(nextItem.slotEnd || 0), refreshedSlotEnd);
+          const earlySec = Math.max(0, sStart - curTime);
+          const lagSec = Math.max(0, curTime - sStart);
+          const remainingSlot = sSlotEnd - curTime;
+          const clipDur = Number(nextItem.decoded?.duration || 0);
+          const videoRateNow = Math.max(0.5, Math.min(2.0, Number(video.playbackRate || 1)));
+          const earlyDelayAudioSec = earlySec / videoRateNow;
+          // 다음 발화까지 > 0.35초 여유가 남아 있으면 조기 발화하지 않고 일반 tick() 정시 예약에 위임
+          if (earlySec > 0.35) {
+            continue;
+          }
+          const minNeededTime = clipDur / Math.min(2.0, videoRateNow * 1.55);
+          const gpuMode = isGpuEngine();
+          const maxHandOffLag = gpuMode ? 3.0 : 0.75;
+          const minHandOffSlot = gpuMode ? -0.8 : 0.35;
+          const slotSlack = gpuMode ? 1.8 : 0.25;
+          if (lagSec <= maxHandOffLag && remainingSlot >= minHandOffSlot && minNeededTime <= remainingSlot + slotSlack) {
+            triggeredKeys.add(nextItem.segKey);
+            const catchRate = computeCatchupRate(videoRateNow, lagSec, Math.max(0.35, remainingSlot), clipDur);
+            playBufferForSegment(
+              nextItem.segKey,
+              nextItem.decoded,
+              0,
+              catchRate,
+              nextItem.voiceLabel,
+              nextItem.idx,
+              { segIndex: nextItem.seg?.index ?? null, sStart, sEnd, sSlotEnd },
+              earlyDelayAudioSec
+            );
+            return;
+          }
+          triggeredKeys.add(nextItem.segKey);
+        }
+
+        setDucked(false);
+        notifySpeakingSegment();
+        if (enabled) emitStatus("더빙 대기 중", "ready");
+      };
+
+      try {
+        const ctxNow = Number(ctx.currentTime || 0);
+        const startWhen = delaySec > 0.004 ? ctxNow + delaySec : 0;
+        src.start(startWhen, startOffset);
+      } catch {
+        stopActivePlayback(true);
+      }
+    }
+
+    function findReadyRecentGpuSegment(segments, t, offsetSec, maxSearchIdx) {
+      const hi = Math.min(segments.length - 1, Math.max(0, maxSearchIdx));
+      for (let i = hi; i >= 0 && i >= hi - 2; i -= 1) {
+        const cand = segments[i];
+        const cStart = getSegmentSyncStart(cand, offsetSec);
+        const cEnd = Math.max(cStart + 0.4, Number(cand?.end_sec || 0) + offsetSec);
+        if (cStart > t + 0.05) continue;
+        if (t - cEnd > 2.4) break;
+        const cText = normalizeSegmentText(cand?.translated_text || cand?.source_text || "");
+        if (!cText) continue;
+        const cCap = computeSlotMaxDuration(segments, i, offsetSec);
+        const cVoice = resolveSegmentVoiceId(cand, voiceId, speakerVoiceOverrides, engine);
+        const cClipKey = buildClipKey(cand, cVoice, speed, cCap, engine);
+        const cUid = cand?.index !== undefined ? cand.index : i;
+        const cSegKey = `${cUid}:${cClipKey}`;
+        if (!triggeredKeys.has(cSegKey) && bufferCache.get(cClipKey)) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    function tick() {
+      applyGainTargets(false);
+      if (!enabled) return;
+      const video = getVideo();
+      if (!video) return;
+      const t = Number(video.currentTime || 0);
+
+      if (lastObservedTime >= 0 && Math.abs(t - lastObservedTime) > 1.0) {
+        handleSeek();
+      }
+      lastObservedTime = t;
+
+      schedulePrefetch(t);
+      if (!warmedUp) {
+        return;
+      }
+
+      const videoReady = video.readyState === undefined || Number(video.readyState) >= 3;
+      if (video.ended) {
+        pausedResume = null;
+        if (activeSource || pendingQueue.length > 0) stopActivePlayback(true);
+        return;
+      }
+      if (video.paused || !videoReady) {
+        if (activeSource) {
+          snapshotPausedResume(t);
+        }
+        if (activeSource || pendingQueue.length > 0) stopActivePlayback(true);
+        return;
+      }
+
+      if (pausedResume) {
+        const sameSpot = Math.abs(t - pausedResume.videoTime) <= 0.85;
+        const maxResumeEnd = Math.max(pausedResume.sEnd, pausedResume.sSlotEnd) + (isGpuEngine() ? 2.2 : 0.65);
+        if (sameSpot && t <= maxResumeEnd && pausedResume.buffer) {
+          const resume = pausedResume;
+          pausedResume = null;
+          triggeredKeys.add(resume.segKey);
+          const videoRateNow = Math.max(0.5, Math.min(2.0, Number(video.playbackRate || 1)));
+          const remSlot = Math.max(0.35, Number(resume.sSlotEnd || resume.sEnd || t + 1) - t);
+          const remAudio = Math.max(0.1, Number(resume.buffer.duration || 0) - resume.offsetSec);
+          const resumeRate = computeCatchupRate(videoRateNow, 0, remSlot, remAudio);
+          playBufferForSegment(
+            resume.segKey,
+            resume.buffer,
+            resume.offsetSec,
+            resumeRate,
+            resume.voiceLabel,
+            resume.idx,
+            {
+              segIndex: resume.segIndex,
+              sStart: resume.sStart,
+              sEnd: resume.sEnd,
+              sSlotEnd: resume.sSlotEnd,
+            },
+            0
+          );
+          return;
+        }
+        pausedResume = null;
+      }
+
+      const segments = getSegments();
+      if (!segments.length) return;
+      const offsetSec = Number(getSubtitleOffsetSec() || 0);
+      const gpuMode = isGpuEngine();
+      let idx = findActiveSegmentIndex(segments, t, offsetSec, 0.2);
+      if (idx < 0 && gpuMode && !activeSource) {
+        idx = findActiveSegmentIndex(segments, t, offsetSec, 2.4);
+      }
+      const lookIdx = findActiveSegmentIndex(segments, t + PRE_SCHEDULE_SEC, offsetSec, 0.2);
+      if (lookIdx >= 0 && lookIdx !== idx && !activeSource) {
+        if (idx < 0) {
+          idx = lookIdx;
+        } else {
+          const curSeg = segments[idx];
+          const curCap = computeSlotMaxDuration(segments, idx, offsetSec);
+          const curVoice = resolveSegmentVoiceId(curSeg, voiceId, speakerVoiceOverrides, engine);
+          const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, curCap, engine)}`;
+          const lookStart = getSegmentSyncStart(segments[lookIdx], offsetSec);
+          if (triggeredKeys.has(curKey) && lookStart - t >= 0 && lookStart - t <= PRE_SCHEDULE_SEC) {
+            idx = lookIdx;
+          }
+        }
+      }
+      if (idx < 0) return;
+
+      let seg = segments[idx];
+      let text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+      if (!text) return;
+
+      let cap = computeSlotMaxDuration(segments, idx, offsetSec);
+      let segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+      let clipKey = buildClipKey(seg, segVoice, speed, cap, engine);
+      let segUid = seg?.index !== undefined ? seg.index : idx;
+      let segKey = `${segUid}:${clipKey}`;
+      const videoRate = Math.max(0.5, Math.min(2.0, Number(video.playbackRate || 1)));
+      let segStart = getSegmentSyncStart(seg, offsetSec);
+      let segEnd = Math.max(segStart + 0.4, Number(seg.end_sec || 0) + offsetSec);
+      let slotEnd = Math.max(segEnd, computePlaybackSlotEnd(segments, idx, offsetSec));
+
+      if (activeSource && activeSegKey === segKey) {
+        if (activeMeta) {
+          activeMeta.idx = idx;
+          activeMeta.sSlotEnd = slotEnd;
+          if (Math.abs(activeMeta.playbackRate - videoRate) > 0.02 && t <= slotEnd) {
+            setActivePlaybackRate(activeSource, videoRate);
+          }
+        }
+        return;
+      }
+
+      // 이전 대사가 아직 말하고 있는 중이면 누적 드리프트 상한 이내에서 완결 후 1개 이어 말하기
+      const isActiveEarlierSeg = Boolean(
+        activeSource &&
+          activeMeta &&
+          activeMeta.idx >= 0 &&
+          activeSegKey !== segKey &&
+          (Number(activeMeta.sStart || 0) < segStart - 0.04 || activeMeta.idx < idx)
+      );
+      if (isActiveEarlierSeg) {
+        const remaining = getActiveRemainingSec();
+        const prevSlotEnd = Number(activeMeta.sSlotEnd || activeMeta.sEnd || 0);
+        const pastPrevEnd = prevSlotEnd > 0 ? t - prevSlotEnd : 0;
+        const maxRem = gpuMode ? 4.8 : 2.2;
+        const maxPastEnd = gpuMode ? (bufferCache.has(clipKey) ? 2.8 : 4.5) : 0.85;
+        const maxQueueLag = gpuMode ? 2.8 : 0.65;
+        if (remaining > 0.03 && remaining <= maxRem && pastPrevEnd <= maxPastEnd) {
+          if (remaining > 0.18) {
+            const gentleCatch = Math.min(
+              2.0,
+              videoRate * 1.38,
+              Math.max(activeMeta.playbackRate, videoRate * 1.22)
+            );
+            setActivePlaybackRate(activeSource, gentleCatch);
+          }
+          if (triggeredKeys.has(segKey) || pendingQueue.some((q) => q.segKey === segKey)) {
+            return;
+          }
+          if (!bufferCache.has(clipKey)) {
+            if (!inflight.has(clipKey)) {
+              void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg);
+            }
+            return;
+          }
+          const queuedDecoded = bufferCache.get(clipKey);
+          if (queuedDecoded === null) {
+            triggeredKeys.add(segKey);
+            return;
+          }
+          // 누적 지연 방지를 위해 직후 1개 세그먼트만 대기열 허용 (실제 재생/폐기 시점에 triggeredKeys 기록)
+          if (pendingQueue.length < 1 && t - segStart <= maxQueueLag) {
+            const gMark = genderMarkForVoice(segVoice, seg?.speaker_gender);
+            pendingQueue.push({
+              idx,
+              seg,
+              segKey,
+              decoded: queuedDecoded,
+              voiceLabel: `${gMark} ${segVoice}`,
+              slotEnd,
+            });
+          }
+          return;
+        }
+        // 누적 지연 상한 초과 시 이전 대사를 중단하고 즉시 현재 시점 대사로 재동기화
+        stopActivePlayback(true, false);
+      }
+
+      if (triggeredKeys.has(segKey)) return;
+
+      if (!bufferCache.has(clipKey)) {
+        if (!inflight.has(clipKey)) {
+          void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg);
+        }
+        if (gpuMode && !activeSource && idx > 0) {
+          const readyPrevIdx = findReadyRecentGpuSegment(segments, t, offsetSec, idx - 1);
+          if (readyPrevIdx >= 0) {
+            idx = readyPrevIdx;
+            seg = segments[idx];
+            text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+            cap = computeSlotMaxDuration(segments, idx, offsetSec);
+            segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+            clipKey = buildClipKey(seg, segVoice, speed, cap, engine);
+            segUid = seg?.index !== undefined ? seg.index : idx;
+            segKey = `${segUid}:${clipKey}`;
+            segStart = getSegmentSyncStart(seg, offsetSec);
+            segEnd = Math.max(segStart + 0.4, Number(seg.end_sec || 0) + offsetSec);
+            slotEnd = Math.max(segEnd, computePlaybackSlotEnd(segments, idx, offsetSec));
+          } else {
+            return;
+          }
+        } else {
+          return;
+        }
+      }
+
+      const decoded = bufferCache.get(clipKey);
+      if (decoded === null) {
+        triggeredKeys.add(segKey);
+        return;
+      }
+
+      const leadSec = Math.max(0, segStart - t);
+      const rawElapsed = Math.max(0, t - segStart);
+      if (gpuMode) {
+        const maxGpuLagSec = Math.max(Number(decoded.duration || 0) + 1.8, (slotEnd - segStart) + 1.8);
+        if (rawElapsed >= maxGpuLagSec) {
+          triggeredKeys.add(segKey);
+          return;
+        }
+      } else if (rawElapsed >= decoded.duration - 0.12) {
+        triggeredKeys.add(segKey);
+        return;
+      }
+
+      // GPU 엔진은 온디맨드 합성 후에도 첫 음절 절단 없이 항상 0초부터 재생 + 배속 보정
+      const startOffsetSec = gpuMode ? 0 : (rawElapsed <= NO_CLIP_LATE_TOLERANCE_SEC ? 0 : rawElapsed);
+      const scheduleDelaySec = leadSec > 0.004 ? leadSec / videoRate : 0;
+
+      triggeredKeys.add(segKey);
+      if (triggeredKeys.size > 400) {
+        triggeredKeys.clear();
+        triggeredKeys.add(segKey);
+      }
+      const genderMark = genderMarkForVoice(segVoice, seg?.speaker_gender);
+      const remainingSlot = Math.max(0.3, slotEnd - Math.max(t, segStart));
+      const lagForRate = rawElapsed > NO_CLIP_LATE_TOLERANCE_SEC ? rawElapsed * 0.45 : rawElapsed;
+      const playRate = computeCatchupRate(
+        videoRate,
+        lagForRate,
+        remainingSlot,
+        Math.max(0.1, decoded.duration - startOffsetSec)
+      );
+      playBufferForSegment(
+        segKey,
+        decoded,
+        startOffsetSec,
+        playRate,
+        `${genderMark} ${segVoice}`,
+        idx,
+        {
+          segIndex: seg?.index ?? null,
+          sStart: segStart,
+          sEnd: segEnd,
+          sSlotEnd: slotEnd,
+        },
+        scheduleDelaySec
+      );
+    }
+
+    function handleSeek() {
+      pausedResume = null;
+      stopActivePlayback(true);
+      abortAllInflight();
+      triggeredKeys.clear();
+    }
+
+    function refreshPrefetch() {
+      if (!enabled) return;
+      const video = getVideo();
+      const curTime = Number(video?.currentTime || 0);
+      const segments = getSegments();
+      const offsetSec = Number(getSubtitleOffsetSec() || 0);
+      const wantedKeys = new Set();
+      if (segments.length) {
+        const indices = selectPrefetchIndices(segments, curTime, 30, offsetSec, 8);
+        for (const idx of indices) {
+          const seg = segments[idx];
+          const text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+          if (!text) continue;
+          const cap = computeSlotMaxDuration(segments, idx, offsetSec);
+          const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+          wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine));
+        }
+      }
+      // 현재·예정 세그먼트 키와 일치하는 inflight 요청은 취소하지 않고 구식 성우/과거 키만 중단
+      for (const [k, ctrl] of Array.from(inflight.entries())) {
+        if (!wantedKeys.has(k)) {
+          try {
+            ctrl.abort();
+          } catch {
+            // 무시
+          }
+          inflight.delete(k);
+        }
+      }
+      schedulePrefetch(curTime);
+    }
+
+    function setEnabled(nextEnabled) {
+      enabled = Boolean(nextEnabled);
+      if (enabled) {
+        const ctx = ensureAudioGraph(true);
+        if (ctx && ctx.state === "suspended") {
+          ctx.resume().catch(() => {});
+        }
+        void ensureWarmup();
+        tick();
+      } else {
+        pausedResume = null;
+        stopActivePlayback(true);
+        abortAllInflight();
+        triggeredKeys.clear();
+        applyGainTargets(true);
+        emitStatus("꺼짐", "idle");
+      }
+    }
+
+    function updateConfig(next = {}) {
+      let voiceOrSpeedChanged = false;
+      let engineChanged = false;
+      if (next.engine !== undefined) {
+        const nextEngine = normalizeEngineId(next.engine);
+        if (nextEngine !== engine) {
+          engine = nextEngine;
+          warmedUp = false;
+          warmupPromise = null;
+          warmupCooldownUntil = 0;
+          synthCooldownUntil = 0;
+          lastErrorMessage = "";
+          bufferCache.clear();
+          failedClips.clear();
+          speakerVoiceOverrides.clear();
+          voiceOrSpeedChanged = true;
+          engineChanged = true;
+        }
+      }
+      if (next.voiceId !== undefined && String(next.voiceId) !== voiceId) {
+        voiceId = String(next.voiceId || "auto");
+        voiceOrSpeedChanged = true;
+      }
+      if (next.speed !== undefined && Math.abs(Number(next.speed) - speed) > 0.005) {
+        speed = Math.max(0.75, Math.min(1.55, Number(next.speed) || 1.08));
+        voiceOrSpeedChanged = true;
+      }
+      if (next.duckLevel !== undefined) {
+        duckLevel = Math.max(0, Math.min(1, Number(next.duckLevel)));
+        applyGainTargets(false);
+      }
+      if (next.ttsVolume !== undefined) {
+        ttsVolume = Math.max(0, Math.min(1.6, Number(next.ttsVolume)));
+        applyGainTargets(false);
+      }
+      if (voiceOrSpeedChanged) {
+        synthCooldownUntil = 0;
+        pausedResume = null;
+        stopActivePlayback(true);
+        abortAllInflight();
+        triggeredKeys.clear();
+        if (enabled) {
+          if (engineChanged) void ensureWarmup();
+          tick();
+        }
+      }
+    }
+
+    function resetMedia() {
+      pausedResume = null;
+      stopActivePlayback(true);
+      abortAllInflight();
+      triggeredKeys.clear();
+      lastObservedTime = -1;
+      applyGainTargets(true);
+    }
+
+    async function playTestSample(sampleText = DEFAULT_TEST_TEXT) {
+      synthCooldownUntil = 0;
+      const ctx = ensureAudioGraph(true);
+      if (ctx && ctx.state === "suspended") {
+        await ctx.resume().catch(() => {});
+      }
+      if (!warmedUp) {
+        warmupCooldownUntil = 0;
+        const ready = await ensureWarmup();
+        if (!ready) {
+          throw new Error(lastErrorMessage || "TTS 모델 로드에 실패했습니다.");
+        }
+      }
+      let testVoice = voiceId;
+      if (engine === "qwen3_clone") {
+        testVoice = "clone";
+      } else if (String(voiceId || "").trim().toLowerCase() === "auto") {
+        if (engine === "qwen3") {
+          testVoice = (testSampleTurn % 2 === 0) ? "sohee" : "ryan";
+        } else {
+          testVoice = (testSampleTurn % 2 === 0) ? "F1" : "M3";
+        }
+        testSampleTurn += 1;
+      }
+      const gMark = genderMarkForVoice(testVoice);
+      emitStatus("샘플 음성 생성 중...", "synth");
+      const sid = String(getSessionId() || "").trim();
+      const res = await root.fetch("/api/tts/synthesize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: sampleText,
+          engine,
+          voice_id: testVoice,
+          lang,
+          speed,
+          session_id: sid || null,
+          speaker: engine === "qwen3_clone" ? "S1" : null,
+        }),
+      });
+      if (!res.ok) {
+        const errMsg = await extractResponseError(res, "TTS 테스트 실패");
+        emitStatus("더빙 오류", "error", errMsg);
+        throw new Error(errMsg);
+      }
+      const arrBuf = await res.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arrBuf);
+      playBufferForSegment("test-sample", decoded, 0, 1.0, `${gMark} ${testVoice}`);
+      return {
+        engine,
+        voiceId: testVoice,
+        durationSec: Number(res.headers.get("X-Substream-TTS-Duration") || decoded.duration || 0),
+        speed: Number(res.headers.get("X-Substream-TTS-Speed") || speed),
+      };
+    }
+
+    function setSpeakerOverride(speakerLabel, nextVoice) {
+      const spk = String(speakerLabel || "").trim().toUpperCase();
+      if (!spk) return;
+      if (isValidConcreteVoiceId(nextVoice, engine)) {
+        speakerVoiceOverrides.set(
+          spk,
+          engine === "qwen3" ? String(nextVoice).trim().toLowerCase() : String(nextVoice).trim().toUpperCase()
+        );
+      } else {
+        speakerVoiceOverrides.delete(spk);
+      }
+      pausedResume = null;
+      stopActivePlayback(true);
+      abortAllInflight();
+      triggeredKeys.clear();
+      if (enabled) tick();
+    }
+
+    function clearSpeakerOverrides() {
+      speakerVoiceOverrides.clear();
+      pausedResume = null;
+      stopActivePlayback(true);
+      abortAllInflight();
+      triggeredKeys.clear();
+      if (enabled) tick();
+    }
+
+    /**
+     * 사용자가 자막이나 화자/성별을 실시간 교정했을 때 해당 구간의 프리페치/재생 잠금 캐시를 무효화하고 즉시 재합성합니다.
+     */
+    function invalidateSegments(indices = null, { clearAudioCache = true } = {}) {
+      const targetSet = indices instanceof Set
+        ? indices
+        : Array.isArray(indices)
+          ? new Set(indices.map((n) => String(n)))
+          : indices !== null && indices !== undefined
+            ? new Set([String(indices)])
+            : null;
+
+      if (!targetSet) {
+        pausedResume = null;
+        stopActivePlayback(true);
+        abortAllInflight();
+        triggeredKeys.clear();
+        if (clearAudioCache) {
+          bufferCache.clear();
+          failedClips.clear();
+        }
+      } else {
+        if (pausedResume) {
+          const resumePrefix = String(pausedResume.segKey || "").split(":")[0];
+          if (targetSet.has(resumePrefix)) {
+            pausedResume = null;
+          }
+        }
+        for (const tKey of Array.from(triggeredKeys)) {
+          const prefix = String(tKey).split(":")[0];
+          if (targetSet.has(prefix)) {
+            triggeredKeys.delete(tKey);
+          }
+        }
+        for (let i = pendingQueue.length - 1; i >= 0; i -= 1) {
+          const item = pendingQueue[i];
+          const prefix = String(item?.segKey || "").split(":")[0];
+          if (targetSet.has(prefix)) {
+            pendingQueue.splice(i, 1);
+          }
+        }
+        if (activeSegKey) {
+          const activePrefix = String(activeSegKey).split(":")[0];
+          if (targetSet.has(activePrefix)) {
+            stopActivePlayback(false);
+          }
+        }
+        if (clearAudioCache) {
+          // 수정된 세그먼트의 이전 클립 키가 잔존하지 않도록 해당 문장/화자 관련 프리페치·실패 캐시 정리
+          const segments = getSegments();
+          const affectedKeys = new Set();
+          for (const seg of segments) {
+            if (!targetSet.has(String(seg?.index))) continue;
+            const normTxt = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+            if (normTxt) affectedKeys.add(normTxt);
+          }
+          for (const [cKey, ctrl] of Array.from(inflight.entries())) {
+            try { ctrl.abort(); } catch (_) {}
+            inflight.delete(cKey);
+          }
+          if (engine === "qwen3_clone") {
+            bufferCache.clear();
+            failedClips.clear();
+          } else {
+            for (const cKey of Array.from(bufferCache.keys())) {
+              const tail = String(cKey).split("|").slice(4).join("|");
+              if (!affectedKeys.size || affectedKeys.has(tail)) {
+                bufferCache.delete(cKey);
+              }
+            }
+            for (const fKey of Array.from(failedClips.keys())) {
+              failedClips.delete(fKey);
+            }
+          }
+        }
+      }
+      if (enabled) {
+        const v = getVideo();
+        refreshPrefetch(v ? Number(v.currentTime || 0) : 0);
+        tick();
+      }
+    }
+
+    return {
+      tick,
+      handleSeek,
+      refreshPrefetch,
+      setEnabled,
+      updateConfig,
+      resetMedia,
+      syncMediaRouting: () => applyGainTargets(false),
+      playTestSample,
+      setSpeakerOverride,
+      clearSpeakerOverrides,
+      invalidateSegments,
+      getSpeakingSegmentIndex,
+      getSpeakingSegment,
+      isEnabled: () => enabled,
+      getState: () => ({
+        enabled,
+        engine,
+        voiceId,
+        speed,
+        duckLevel,
+        ducked,
+        statusMessage,
+        queuedCount: pendingQueue.length,
+        speakingIndex: getSpeakingSegmentIndex(),
+      }),
+    };
+  }
+
+  const api = {
+    getSegmentSyncStart,
+    normalizeSegmentText,
+    computeSlotMaxDuration,
+    computePlaybackSlotEnd,
+    findActiveSegmentIndex,
+    selectPrefetchIndices,
+    buildClipKey,
+    resolveSegmentVoiceId,
+    createTtsDubber,
+  };
+  root.SubstreamTtsDubber = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(globalThis);

@@ -1,0 +1,79 @@
+{
+  "scope": "Real app DOM/assets and read-only API responses; synthetic session/SSE/media/edit/seek data. No ASR/LLM/TTS inference. Every non-GET API request intercepted.",
+  "checks": {
+    "liveFrontendLoaded": "SubStream Studio — 실시간 AI 자막 영상 플레이어 & 자막 생성기",
+    "emptyInputValidation": "재생할 영상 파일이나 유튜브 주소를 입력해 주세요.",
+    "settingsVisible": true,
+    "translationBackends": [
+      "로컬 Gemma-3 12B GPU (오프라인 · 문맥 번역)",
+      "외부 LLM (Ollama · LM Studio 등)",
+      "원문만 표시"
+    ],
+    "localModelSelectors": [],
+    "modelModalFocusOnOpen": {
+      "activeId": "modelManagerBtn",
+      "insideModal": false,
+      "role": "dialog",
+      "ariaModal": "true"
+    },
+    "modelModalFocusAfterTab": {
+      "activeId": "resetPlayerSettingsBtn",
+      "insideModal": false
+    },
+    "modalEscapeCloses": true,
+    "batchVisible": true,
+    "tabsAria": [
+      {
+        "id": "tabPlayerBtn",
+        "role": null,
+        "selected": null
+      },
+      {
+        "id": "tabBatchBtn",
+        "role": null,
+        "selected": null
+      },
+      {
+        "id": "tabSettingsBtn",
+        "role": null,
+        "selected": null
+      }
+    ],
+    "mobile": {
+      "viewport": 390,
+      "documentWidth": 390,
+      "statusMessage": {
+        "width": 43.78125,
+        "height": 160
+      },
+      "hud": {
+        "left": 26,
+        "right": 364
+      },
+      "overflowingControls": [
+        "liveHudWideBtn",
+        "liveInlineFullscreenBtn"
+      ]
+    },
+    "syntheticCueCount": 3,
+    "syntheticEdited": "1",
+    "syntheticExportEnabled": true,
+    "syntheticSeekTime": 6,
+    "noActualSessionCreated": true
+  },
+  "pageErrors": [],
+  "consoleWarnings": [],
+  "interceptedWrites": [
+    {
+      "method": "PATCH",
+      "path": "/api/player/sessions/review-synthetic/segments"
+    }
+  ],
+  "screenshots": [
+    "studio-desktop.jpg",
+    "studio-settings.jpg",
+    "studio-models.jpg",
+    "studio-mobile.jpg",
+    "studio-synthetic-cues.jpg"
+  ]
+}

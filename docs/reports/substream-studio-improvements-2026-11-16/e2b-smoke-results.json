@@ -1,0 +1,42 @@
+{
+  "model": "17slever17/translate-gemma-4-sub-e2b-GGUF",
+  "file_bytes": 3184494816,
+  "runtime_version": "",
+  "profile": {
+    "parallel_groups": 3,
+    "ctx_per_slot": 1536,
+    "fit_target_mb": 4500,
+    "gpu_layers": null,
+    "hybrid_offload": false
+  },
+  "load_sec": 3.243,
+  "inference_sec": 0.779,
+  "cues": 3,
+  "cue_per_sec": 3.851,
+  "process_tree_peak_rss_mb": 2865.0,
+  "gpu_memory_peak_mb": 12104,
+  "outputs": [
+    {
+      "index": 1,
+      "source": "本気で言ってる？ あの橋、もう半分崩れてるよ。",
+      "reference": "진심이야? 저 다리는 벌써 반쯤 무너졌어.",
+      "criteria": "다리 절반이 이미 무너짐; 화자의 놀람과 경고.",
+      "translation": "진심이야? 저 다리 절반이 무너졌어."
+    },
+    {
+      "index": 2,
+      "source": "冗談じゃない。奈緒を置いていけるわけないだろ。",
+      "reference": "농담 아니야. 나오를 두고 갈 순 없잖아.",
+      "criteria": "단호하게 나오를 두고 갈 수 없다고 함.",
+      "translation": "농담이 아니야. 나오를 두고 갈 순 없어."
+    },
+    {
+      "index": 3,
+      "source": "平気なふりはやめて。手、震えてる。",
+      "reference": "괜찮은 척 그만해. 손이 떨리고 있잖아.",
+      "criteria": "상대가 괜찮은 척하고 손이 떨림.",
+      "translation": "괜찮은 척 그만해. 손이 떨려."
+    }
+  ],
+  "scope": "3 Japanese lines · production app translation helper/prompt · one run · not a quality score"
+}

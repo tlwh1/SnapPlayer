@@ -1,0 +1,16 @@
+{
+  "title": "SubStream Studio — 실시간 AI 자막 영상 플레이어 & 자막 생성기",
+  "retiredChoiceInSelector": false,
+  "retiredChoiceInModelManager": false,
+  "formerStoredChoiceResetsTo": "unsloth/gemma-3-12b-it-GGUF",
+  "remainingModels": [
+    "Gemma-3 12B GGUF (고속 CUDA · 기본) · 설치됨",
+    "TranslateGemma 12B GGUF (번역 특화 · 고정밀) · 다운로드 필요"
+  ],
+  "mobile": {
+    "viewport": 390,
+    "documentWidth": 390
+  },
+  "pageErrors": [],
+  "interceptedWrites": []
+}

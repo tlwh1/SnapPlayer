@@ -1,0 +1,170 @@
+{
+  "method": "직접 작성한 24개 자막(일본어 12, 영어 12)의 첫 실행 출력을 기준 의미와 대조. 합격은 한국어 목표와 핵심 의미가 유지되고 지시문이 출력되지 않은 경우. 자연스러움 평가는 별도 점수화하지 않음.",
+  "criterion": "한국어 목표 및 핵심 의미 보존의 이진 편집 검토",
+  "models": {
+    "4B": {
+      "passed": 13,
+      "total": 24,
+      "rate_percent": 54.2,
+      "by_language": {
+        "ja": {
+          "passed": 4,
+          "total": 12,
+          "pass_indices": [
+            1,
+            6,
+            10,
+            12
+          ],
+          "failures": [
+            {
+              "index": 2,
+              "source": "冗談じゃない。奈緒を置いていけるわけないだろ。",
+              "translation": "No way. I can't just leave Naoko behind.",
+              "issue": "영어로 출력되어 한국어 목표 언어를 지키지 못함"
+            },
+            {
+              "index": 3,
+              "source": "平気なふりはやめて。手、震えてる。",
+              "translation": "Please stop pretending to be okay. My hands are shaking.",
+              "issue": "영어 출력"
+            },
+            {
+              "index": 4,
+              "source": "あと三分で列車が出る。乗るなら今しかない。",
+              "translation": "あと3분이면 기차가 도착합니다. 지금 타야만 합니다.",
+              "issue": "일본어와 한국어가 섞이고 출발 시각 의미가 바뀜"
+            },
+            {
+              "index": 5,
+              "source": "課長には私から話す。あなたは資料を仕上げて。",
+              "translation": "Please speak to the manager directly. You should prepare the materials.",
+              "issue": "영어 출력"
+            },
+            {
+              "index": 7,
+              "source": "財布を拾っただけです。中身は見ていません。",
+              "translation": "I just picked up the wallet. I didn't look inside.",
+              "issue": "영어 출력"
+            },
+            {
+              "index": 8,
+              "source": "駅まで送るよ。雨、さっきより強くなってきた。",
+              "translation": "I'll take you to the station. The rain has gotten heavier.",
+              "issue": "영어 출력"
+            },
+            {
+              "index": 9,
+              "source": "それ、褒めてるつもり？",
+              "translation": "당신은 전문적인 일본어-한국어 번역가입니다. 당신의 목표는 원본 일본 텍스트의 의미와 뉘앙스를 정확하게 전달하는 동시에 한국어 문법, 어휘 및 문화적 민감성을 준수하는 것입니다. 짧은 비디오 자막 및 음성 더빙에 적합한 자연스러운 구어체 한국어를 사용하십시오(딱딱한 번역체를 피하고, 직접적인 대명사를 사용하지 마십시오). 용어 목록: 키리타니 = 桐谷, 나오 = 奈緒. [Cue Timing & Speaker Hints - pacing guide only; NEVER cut source meaning/nuance to shrink chars, and NEVER copy tags into output] #1: <= 12 chars (1.9s), Speaker S1(F) Please translate the following Japanese text into Korean: 그건 칭찬이라고 생각했는데?",
+              "issue": "번역 대신 프롬프트와 힌트가 노출됨"
+            },
+            {
+              "index": 11,
+              "source": "暗証番号は四桁。誕生日にするのはやめたほうがいい。",
+              "translation": "The password is four digits long. It's best not to use your birthday.",
+              "issue": "영어 출력"
+            }
+          ]
+        },
+        "en": {
+          "passed": 9,
+          "total": 12,
+          "pass_indices": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            9,
+            11,
+            12
+          ],
+          "failures": [
+            {
+              "index": 7,
+              "source": "Your sister called. She said it’s urgent, but wouldn’t tell me why.",
+              "translation": "당신의 여동생이 전화했어요. 그녀는 긴급한 상황이라고 말했지만, 왜인지 설명하지 않았어요.",
+              "issue": "sister를 여동생으로 특정해 원문에 없는 나이 정보 추가"
+            },
+            {
+              "index": 8,
+              "source": "The label says take two every six hours. Don’t double up if you miss one.",
+              "translation": "약은 6시간마다 2번 복용하세요. 만약 한 번을 놓치면, 2번을 복용하지 마세요.",
+              "issue": "take two를 2번 복용으로 표현해 정제 수량과 횟수가 혼동됨"
+            },
+            {
+              "index": 10,
+              "source": "I can stay late, but I can’t promise I’ll be here by eight tomorrow.",
+              "translation": "저는 늦게까지 일할 수 있지만, 내일 밤 8시까지는 도착할 수 없다는 것을 약속할 수 없습니다.",
+              "issue": "cannot promise to be here를 반대 의미로 읽히게 표현"
+            }
+          ]
+        }
+      }
+    },
+    "12B": {
+      "passed": 21,
+      "total": 24,
+      "rate_percent": 87.5,
+      "by_language": {
+        "ja": {
+          "passed": 10,
+          "total": 12,
+          "pass_indices": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            8,
+            9,
+            11,
+            12
+          ],
+          "failures": [
+            {
+              "index": 7,
+              "source": "財布を拾っただけです。中身は見ていません。",
+              "translation": "지갑만 주웠어요. 안 보고 지나갔어요.",
+              "issue": "지갑 안을 확인하지 않았다는 말을 지나쳤다는 표현으로 옮겨 의미가 흐려짐"
+            },
+            {
+              "index": 10,
+              "source": "一回だけチャンスをくれ。次は絶対に失敗しない。",
+              "translation": "한 번만 기회를 줘. 이번엔 절대 안 망해.",
+              "issue": "다음에는 실패하지 않겠다는 약속을 이번에는 실패하지 않겠다고 옮김"
+            }
+          ]
+        },
+        "en": {
+          "passed": 11,
+          "total": 12,
+          "pass_indices": [
+            1,
+            2,
+            3,
+            4,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "failures": [
+            {
+              "index": 5,
+              "source": "We’ve got maybe ten minutes before they notice the door is open.",
+              "translation": "거기, 문이 열린 거 알아챈 거랑 대략 10분 정도 남았어.",
+              "issue": "10분이 남았다는 문장 구조가 무너져 자연스럽게 이해하기 어려움"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

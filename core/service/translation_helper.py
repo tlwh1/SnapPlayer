@@ -1,0 +1,459 @@
+"""문맥 및 SQLite 캐시를 공유하는 번역 청크 헬퍼."""
+
+from __future__ import annotations
+
+import hashlib
+import inspect
+import json
+import re
+import threading
+from typing import Any, Callable, Optional
+
+from config import AppSettings
+from core.logger import get_logger
+from core.domain.interfaces import TranslationCacheRepositoryInterface, TranslatorInterface
+from core.domain.models import AsrSegment, LivePlayerOptions, PipelineOptions, SubtitleSegment
+from core.infra.subtitle.postprocessor import wrap_korean_subtitle
+from core.infra.translation.prompt_utils import (
+    build_asr_line_hints,
+    glossary_digest,
+    normalize_glossary,
+    sanitize_translated_subtitle_text,
+    clean_translation_response,
+    TranslationResponseError,
+)
+from core.infra.translation.register_consistency import SpeakerRegisterTracker
+from core.infra.translation.scheduling import LIVE, WorkCancelled
+
+
+logger = get_logger("substream.translation.recovery")
+
+
+def translation_cache_identity(options: LivePlayerOptions | PipelineOptions, settings: AppSettings) -> str:
+    remote = options.translator_backend == "openai_compat"
+    model = options.translator_model or (settings.llm_model if remote else settings.default_local_llm_model)
+    identity = f"{options.translator_backend}:{model}"
+    if remote:
+        endpoint = (options.llm_base_url or settings.llm_base_url).rstrip("/")
+        identity += ":" + hashlib.sha256(endpoint.encode("utf-8")).hexdigest()
+    g_digest = glossary_digest(getattr(options, "glossary", ""))
+    if g_digest:
+        identity += f"|g={g_digest}"
+    if getattr(options, "reflection_pass", False):
+        identity += "|reflect=1"
+    pref_reg = str(getattr(options, "preferred_register", "auto") or "auto").strip().lower()
+    if pref_reg in ("polite", "casual"):
+        identity += f"|reg={pref_reg}"
+    if getattr(options, "concise_dubbing", False):
+        identity += "|dub=1"
+    return identity
+
+
+def _supports_kwarg(fn: object, name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD or p.name == name
+        for p in sig.parameters.values()
+    )
+
+
+def translation_storage_key(model_cache_key: str) -> str:
+    """번역 캐시 저장소에서 사용하는 정규화 스토리지 키를 생성합니다."""
+    return f"{model_cache_key}|validated-response-v9"
+
+
+def translation_batch_cache_keys(
+    model_cache_key: str, segments: list[AsrSegment], *, context_before: list[str],
+    line_hints: list[dict[str, Any]], glossary: str = "", max_line_chars: int = 22,
+    reflection: bool = False,
+) -> list[str]:
+    """Cache exact translation inputs, including neighbouring cues and pacing hints."""
+    payload = {"context": context_before, "sources": [s.text for s in segments],
+               "hints": line_hints, "glossary": normalize_glossary(glossary),
+               "line_chars": max_line_chars, "reflection": reflection}
+    digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                       separators=(",", ":")).encode("utf-8")).hexdigest()
+    return [f"{translation_storage_key(model_cache_key)}|ctx={digest}|cue={i}"
+            for i in range(len(segments))]
+
+
+_PURE_STAGE_CUE_RE = re.compile(r"^\[([A-Za-z가-힣0-9_\-\s]{1,24})\]$")
+_PURE_STAGE_CUE_KO: dict[str, str] = {
+    "music": "[음악]",
+    "applause": "[박수]",
+    "laughter": "[웃음]",
+    "laugh": "[웃음]",
+    "cheering": "[환호]",
+    "cheer": "[환호]",
+    "singing": "[노래]",
+    "silence": "[무음]",
+    "sound": "[효과음]",
+    "sfx": "[효과음]",
+    "음악": "[음악]",
+    "박수": "[박수]",
+    "웃음": "[웃음]",
+    "환호": "[환호]",
+    "노래": "[노래]",
+}
+
+
+def _translate_pure_stage_cue(text: str, target_lang: str) -> Optional[str]:
+    """단독 무대/음향 지시 태그([music] 등)는 괄호를 유지해 자막 표기·TTS 무음 스킵을 보장합니다."""
+    matched = _PURE_STAGE_CUE_RE.match((text or "").strip())
+    if not matched:
+        return None
+    inner = matched.group(1).strip().lower()
+    if (target_lang or "").strip().lower().startswith("ko") and inner in _PURE_STAGE_CUE_KO:
+        return _PURE_STAGE_CUE_KO[inner]
+    return f"[{matched.group(1).strip()}]"
+
+
+def _call_translate_batch(
+    translator: TranslatorInterface,
+    texts: list[str],
+    *,
+    source_lang: str,
+    target_lang: str,
+    context_before: list[str],
+    glossary: str,
+    line_hints: Optional[list[dict[str, Any]]] = None,
+    on_group_translated: Optional[Callable[[list[int], list[str]], None]] = None,
+    work_priority: int = LIVE,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> list[str]:
+    kwargs: dict[str, object] = {
+        "source_lang": source_lang,
+        "target_lang": target_lang,
+        "context_before": context_before,
+    }
+    if glossary and _supports_kwarg(translator.translate_batch, "glossary"):
+        kwargs["glossary"] = glossary
+    if line_hints and _supports_kwarg(translator.translate_batch, "line_hints"):
+        kwargs["line_hints"] = line_hints
+    if on_group_translated is not None and _supports_kwarg(translator.translate_batch, "on_group_translated"):
+        kwargs["on_group_translated"] = on_group_translated
+    if _supports_kwarg(translator.translate_batch, "work_priority"):
+        kwargs["work_priority"] = work_priority
+    if _supports_kwarg(translator.translate_batch, "cancel_check"):
+        kwargs["cancel_check"] = cancel_check
+    return translator.translate_batch(texts, **kwargs)  # type: ignore[arg-type]
+
+
+def translate_chunk_with_cache(
+    asr_chunk: list[AsrSegment],
+    translator: TranslatorInterface,
+    cache_repo: TranslationCacheRepositoryInterface,
+    *,
+    source_lang: str,
+    target_lang: str,
+    model_cache_key: str,
+    use_cache: bool,
+    context_before: list[str],
+    max_line_chars: int = 22,
+    glossary: Optional[str] = None,
+    reflection_pass: bool = False,
+    on_partial_translated: Optional[Callable[[list[SubtitleSegment]], None]] = None,
+    default_tier: str = "final",
+    defer_cache_write: bool = False,
+    register_tracker: Optional[SpeakerRegisterTracker] = None,
+    concise_dubbing: bool = False,
+    work_priority: int = LIVE,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> list[SubtitleSegment]:
+    """캐시를 우선 조회한 뒤 미스된 대사만 번역기에 전달하고, 서브배치 완료 즉시 부분 스트리밍 콜백을 호출합니다."""
+    if cancel_check is not None and cancel_check():
+        return []
+    norm_glossary = normalize_glossary(glossary)
+    spk_regs = register_tracker.snapshot_hints() if register_tracker is not None else None
+    all_hints = build_asr_line_hints(
+        asr_chunk,
+        target_lang=target_lang,
+        speaker_registers=spk_regs,
+        concise_dubbing=concise_dubbing,
+    )
+    storage_keys = translation_batch_cache_keys(
+        model_cache_key, asr_chunk, context_before=context_before, line_hints=all_hints,
+        glossary=norm_glossary, max_line_chars=max_line_chars,
+        reflection=bool(reflection_pass or defer_cache_write),
+    )
+    translated_map: dict[int, str] = {}
+    hit_indices: set[int] = set()
+    preset_indices: set[int] = set()
+    missing_indices: list[int] = []
+    missing_texts: list[str] = []
+    emitted_lock = threading.Lock()
+    register_lock = threading.Lock()
+    emitted_indices: set[int] = set()
+
+    def _harmonize_indices(indices: list[int], texts: list[str]) -> list[str]:
+        if register_tracker is None or not indices:
+            return texts
+        spks = [getattr(asr_chunk[i], "speaker", "") for i in indices]
+        srcs = [asr_chunk[i].text for i in indices]
+        with register_lock:
+            return register_tracker.resolve_batch_targets(
+                spks,
+                srcs,
+                texts,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                context_before=context_before,
+            )
+
+    def _seg_tier(idx: int) -> str:
+        if defer_cache_write and idx in hit_indices:
+            return "refined"
+        return default_tier
+
+    def _emit_if_ready(chunk_indices: list[int]) -> None:
+        if on_partial_translated is None:
+            return
+        ready_subs: list[SubtitleSegment] = []
+        with emitted_lock:
+            for c_idx in chunk_indices:
+                if c_idx in emitted_indices:
+                    continue
+                seg = asr_chunk[c_idx]
+                txt = translated_map.get(c_idx, seg.text)
+                wrapped = wrap_korean_subtitle(txt, max_line_chars=max_line_chars)
+                if len(wrapped.splitlines()) > 2 and len(seg.words) > 1:
+                    # 3줄 이상 분할 대상 세그먼트는 하위 재분할 완료 후 방출
+                    continue
+                emitted_indices.add(c_idx)
+                ready_subs.append(
+                    SubtitleSegment(
+                        index=seg.index,
+                        start_sec=seg.start_sec,
+                        end_sec=seg.end_sec,
+                        source_text=seg.text,
+                        translated_text=txt,
+                        source_lang=source_lang,
+                        target_lang=target_lang,
+                        tier=_seg_tier(c_idx),
+                        speaker=getattr(seg, "speaker", ""),
+                        speaker_gender=getattr(seg, "speaker_gender", ""),
+                        voice_id=getattr(seg, "voice_id", ""),
+                        speech_onset_sec=getattr(seg, "speech_onset_sec", None),
+                        translation_cache_key=storage_keys[c_idx],
+                    )
+                )
+        if ready_subs:
+            on_partial_translated(ready_subs)
+
+    for idx, seg in enumerate(asr_chunk):
+        if not seg.text.strip():
+            translated_map[idx] = ""
+            continue
+        stage_cue = _translate_pure_stage_cue(seg.text, target_lang)
+        if stage_cue is not None:
+            translated_map[idx] = stage_cue
+            preset_indices.add(idx)
+            continue
+        if use_cache:
+            cached = cache_repo.get(seg.text, source_lang, target_lang, storage_keys[idx])
+            if cached is not None:
+                sanitized_cached = sanitize_translated_subtitle_text(cached)
+                if sanitized_cached:
+                    if sanitized_cached != cached:
+                        cache_repo.put(seg.text, sanitized_cached, source_lang, target_lang, storage_keys[idx])
+                    translated_map[idx] = sanitized_cached
+                    hit_indices.add(idx)
+                    continue
+        missing_indices.append(idx)
+        missing_texts.append(seg.text)
+
+    if hit_indices and register_tracker is not None:
+        sorted_hits = sorted(hit_indices)
+        harm_hits = _harmonize_indices(sorted_hits, [translated_map[i] for i in sorted_hits])
+        for i, h_txt in zip(sorted_hits, harm_hits):
+            translated_map[i] = h_txt
+
+    if (hit_indices or preset_indices) and on_partial_translated is not None:
+        _emit_if_ready(sorted(hit_indices | preset_indices))
+
+    if missing_texts:
+        missing_hints = [all_hints[i] for i in missing_indices]
+
+        def _on_group(local_positions: list[int], group_trans: list[str]) -> None:
+            if cancel_check is not None and cancel_check():
+                return
+            # Tier-2(reflection_pass) 인라인 정제 대상이면 검수 후 방출
+            if reflection_pass:
+                return
+            valid_pairs: list[tuple[int, str]] = []
+            for loc_pos, trans_txt in zip(local_positions, group_trans):
+                if loc_pos < 0 or loc_pos >= len(missing_indices):
+                    continue
+                c_idx = missing_indices[loc_pos]
+                cleaned = clean_translation_response(trans_txt)
+                if cleaned:
+                    valid_pairs.append((c_idx, cleaned))
+            if not valid_pairs:
+                return
+            grp_c_indices = [p[0] for p in valid_pairs]
+            grp_raw_texts = [p[1] for p in valid_pairs]
+            grp_harm_texts = [
+                sanitize_translated_subtitle_text(t) or t
+                for t in _harmonize_indices(grp_c_indices, grp_raw_texts)
+            ]
+            for c_idx, cleaned_tgt in zip(grp_c_indices, grp_harm_texts):
+                src_text = asr_chunk[c_idx].text
+                translated_map[c_idx] = cleaned_tgt
+                if use_cache and not defer_cache_write and cleaned_tgt:
+                    cache_repo.put(src_text, cleaned_tgt, source_lang, target_lang, storage_keys[c_idx])
+            _emit_if_ready(grp_c_indices)
+
+        try:
+            translated_list = _call_translate_batch(
+                translator, missing_texts, source_lang=source_lang, target_lang=target_lang,
+                context_before=context_before, glossary=norm_glossary, line_hints=missing_hints,
+                on_group_translated=_on_group if (on_partial_translated is not None and not reflection_pass) else None,
+                work_priority=work_priority, cancel_check=cancel_check,
+            )
+        except TranslationResponseError:
+            # Completed subgroups remain usable. Recover only unresolved cues.
+            translated_list = []
+        except WorkCancelled:
+            return []
+        if cancel_check is not None and cancel_check():
+            return []
+
+        responses = translated_list if isinstance(translated_list, list) else []
+        recovered: list[str] = []
+        for local_idx, idx in enumerate(missing_indices):
+            value = clean_translation_response(responses[local_idx]) if local_idx < len(responses) else ""
+            value = value or translated_map.get(idx, "")
+            for attempt in range(2):
+                if value:
+                    break
+                if cancel_check is not None and cancel_check():
+                    return []
+                logger.warning("%d번 대사 번역 응답 재시도 (%d/2)", asr_chunk[idx].index, attempt + 1)
+                try:
+                    retry = _call_translate_batch(
+                        translator, [missing_texts[local_idx]], source_lang=source_lang,
+                        target_lang=target_lang, context_before=context_before if attempt == 0 else [],
+                        glossary=norm_glossary,
+                        line_hints=[missing_hints[local_idx]] if attempt == 0 else None,
+                        work_priority=work_priority, cancel_check=cancel_check,
+                    )
+                except TranslationResponseError:
+                    continue
+                except WorkCancelled:
+                    return []
+                if isinstance(retry, list) and len(retry) == 1:
+                    value = clean_translation_response(retry[0])
+            if cancel_check is not None and cancel_check():
+                return []
+            if not value:
+                raise TranslationResponseError(
+                    f"{asr_chunk[idx].index}번 대사의 번역 응답을 재시도 후에도 받지 못했습니다. "
+                    "번역 모델 상태를 확인한 뒤 다시 시작해 주세요."
+                )
+            recovered.append(value)
+        translated_list = recovered
+        if reflection_pass and callable(getattr(translator, "refine_batch", None)):
+            drafts = list(translated_list)
+            refine_kwargs: dict[str, object] = {
+                "source_lang": source_lang,
+                "target_lang": target_lang,
+                "context_before": context_before,
+            }
+            if norm_glossary and _supports_kwarg(translator.refine_batch, "glossary"):
+                refine_kwargs["glossary"] = norm_glossary
+            if missing_hints and _supports_kwarg(translator.refine_batch, "line_hints"):
+                refine_kwargs["line_hints"] = missing_hints
+            if _supports_kwarg(translator.refine_batch, "work_priority"):
+                refine_kwargs["work_priority"] = work_priority
+            if _supports_kwarg(translator.refine_batch, "cancel_check"):
+                refine_kwargs["cancel_check"] = cancel_check
+            try:
+                refined_list = translator.refine_batch(missing_texts, drafts, **refine_kwargs)  # type: ignore[arg-type]
+            except WorkCancelled:
+                return []
+            if cancel_check is not None and cancel_check():
+                return []
+            if isinstance(refined_list, list) and len(refined_list) == len(missing_texts):
+                translated_list = [clean_translation_response(r) or d for r, d in zip(refined_list, drafts)]
+
+        raw_tail_pairs: list[tuple[int, str]] = [
+            (idx, tgt_text)
+            for idx, tgt_text in zip(missing_indices, translated_list)
+        ]
+        # _on_group 에서 이미 처리되지 않은 인덱스(또는 reflection_pass 경로)만 어조 일관화 후 기록
+        pending_tail = [p for p in raw_tail_pairs if p[0] not in translated_map or reflection_pass]
+        if pending_tail:
+            p_indices = [p[0] for p in pending_tail]
+            p_harm = [
+                sanitize_translated_subtitle_text(t) or t
+                for t in _harmonize_indices(p_indices, [p[1] for p in pending_tail])
+            ]
+            for idx, cleaned_tgt in zip(p_indices, p_harm):
+                translated_map[idx] = cleaned_tgt
+                if use_cache and not defer_cache_write and cleaned_tgt:
+                    cache_repo.put(asr_chunk[idx].text, cleaned_tgt, source_lang, target_lang, storage_keys[idx])
+
+    out: list[SubtitleSegment] = []
+    for idx, seg in enumerate(asr_chunk):
+        translated_text = translated_map[idx]
+        if len(wrap_korean_subtitle(translated_text, max_line_chars).splitlines()) > 2 and len(seg.words) > 1:
+            # 한국어/영어 글자 수 비율로 임의 분할하지 않고 실제 단어 경계에서 더 짧은 원문 구절로 재번역합니다.
+            words = seg.words
+            middle = len(words) // 2
+            candidates = range(max(1, len(words) // 3), min(len(words), len(words) * 2 // 3 + 1))
+            split_at = max(candidates, key=lambda pos: (
+                words[pos].start_sec - words[pos - 1].end_sec, -abs(pos - middle),
+            ))
+            children = [AsrSegment(
+                index=seg.index,
+                start_sec=part[0].start_sec,
+                end_sec=part[-1].end_sec,
+                text="".join(word.text for word in part).strip(),
+                language=seg.language, avg_logprob=seg.avg_logprob,
+                no_speech_prob=seg.no_speech_prob, words=part,
+                speaker=getattr(seg, "speaker", ""),
+                speaker_gender=getattr(seg, "speaker_gender", ""),
+                voice_id=getattr(seg, "voice_id", ""),
+            ) for part in (words[:split_at], words[split_at:])]
+            child_subs = translate_chunk_with_cache(
+                children, translator, cache_repo,
+                source_lang=source_lang, target_lang=target_lang,
+                model_cache_key=model_cache_key, use_cache=use_cache,
+                context_before=context_before, max_line_chars=max_line_chars,
+                glossary=norm_glossary, reflection_pass=reflection_pass,
+                on_partial_translated=on_partial_translated,
+                default_tier=default_tier,
+                defer_cache_write=defer_cache_write,
+                register_tracker=register_tracker,
+                concise_dubbing=concise_dubbing,
+                work_priority=work_priority, cancel_check=cancel_check,
+            )
+            out.extend(child_subs)
+            continue
+        sub = SubtitleSegment(
+            index=seg.index,
+            start_sec=seg.start_sec,
+            end_sec=seg.end_sec,
+            source_text=seg.text,
+            translated_text=translated_text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            tier=_seg_tier(idx),
+            speaker=getattr(seg, "speaker", ""),
+            speaker_gender=getattr(seg, "speaker_gender", ""),
+            voice_id=getattr(seg, "voice_id", ""),
+            speech_onset_sec=getattr(seg, "speech_onset_sec", None),
+            translation_cache_key=storage_keys[idx],
+        )
+        out.append(sub)
+        if on_partial_translated is not None:
+            with emitted_lock:
+                not_sent = idx not in emitted_indices
+                if not_sent:
+                    emitted_indices.add(idx)
+            if not_sent:
+                on_partial_translated([sub])
+    return out

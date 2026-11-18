@@ -1,0 +1,429 @@
+"""SQLite + zlib 압축 기반 실시간 플레이어 작업 상태 저장소.
+
+영상별 처리 완료 타임라인 구간(intervals)과 자막 세그먼트를
+반복 JSON 키를 제거한 콤팩트 배열로 직렬화한 뒤 zlib(deflate) 압축해 저장합니다.
+일반 JSON/텍스트 대비 약 80~90% 용량을 절감하며, 재오픈 시 기존 작업을
+중복 실행하지 않고 즉시 이어하거나 완료 상태로 복원할 수 있습니다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from config import ASR_PRESETS, AppSettings
+from core.domain.interfaces import SessionStateRepositoryInterface
+from core.domain.models import LivePlayerOptions, SavedSessionState, SubtitleSegment
+from core.infra.translation.prompt_utils import glossary_digest
+from core.infra.subtitle.source_profile import build_subtitle_input_profile
+
+
+def build_live_state_key(options: LivePlayerOptions, settings: Optional[AppSettings] = None) -> str:
+    """영상 파일 메타데이터(경로·크기·수정시각)와 ASR/번역 모델 조합으로 고유 키를 생성합니다.
+
+    buffer_mode(3분 vs Full)나 start_sec 변경 시에도 기존 작업 진행률을 그대로
+    공유·이어하기 위해 버퍼 모드는 키에서 의도적으로 제외합니다.
+    """
+    if options.media_key:
+        media_identity = options.media_key.strip().lower()
+        file_sig = "stream"
+    else:
+        resolved = options.video_path.resolve()
+        try:
+            st = resolved.stat()
+            file_sig = f"{st.st_size}|{st.st_mtime_ns}"
+        except OSError:
+            file_sig = "0|0"
+        media_identity = str(resolved).lower()
+
+    effective_settings = settings or AppSettings()
+    remote_llm = options.translator_backend == "openai_compat"
+    preset = ASR_PRESETS.get(options.asr_preset, {})
+    identity = {
+        "revision": "validated-translation-source-v9",
+        "subtitle_input": build_subtitle_input_profile(options),
+        "media": media_identity,
+        "file": file_sig,
+        "asr_backend": options.asr_backend,
+        "asr_preset": options.asr_preset,
+        "asr_parameters": preset,
+        "asr_model": options.asr_model or preset.get("model") or effective_settings.default_asr_model,
+        "source_lang": options.source_lang,
+        "target_lang": options.target_lang,
+        "translator_backend": options.translator_backend,
+        "translator_model": options.translator_model or (
+            effective_settings.llm_model if remote_llm else effective_settings.default_local_llm_model
+        ),
+        "llm_endpoint": (options.llm_base_url or effective_settings.llm_base_url).rstrip("/") if remote_llm else "",
+        "audio_filter": options.apply_audio_filter,
+        "hallucination_filter": options.enable_hallucination_filter,
+        "max_line_chars": options.max_line_chars,
+        "device": options.device,
+        "compute_type": options.compute_type,
+    }
+    g_digest = glossary_digest(getattr(options, "glossary", ""))
+    if g_digest:
+        identity["glossary_sha256"] = g_digest
+    if getattr(options, "reflection_pass", False):
+        identity["reflection_pass"] = True
+    pref_reg = str(getattr(options, "preferred_register", "auto") or "auto").strip().lower()
+    if pref_reg in ("polite", "casual"):
+        identity["preferred_register"] = pref_reg
+    if getattr(options, "concise_dubbing", False):
+        identity["concise_dubbing"] = True
+    if getattr(options, "enable_speaker_diarization", False):
+        identity["speaker_diarization"] = True
+        identity["speaker_diarization_mode"] = str(
+            getattr(options, "speaker_diarization_mode", "gender_fixed") or "gender_fixed"
+        )
+    raw = json.dumps(identity, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+class SqliteSessionStateRepository(SessionStateRepositoryInterface):
+    """스레드 안전한 SQLite + zlib 압축 작업 상태 저장소."""
+
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self._db_path), timeout=10.0)
+        conn.execute("PRAGMA journal_mode=WAL")
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS session_states (
+                    state_key TEXT PRIMARY KEY,
+                    video_path TEXT NOT NULL,
+                    duration_sec REAL NOT NULL,
+                    is_completed INTEGER NOT NULL DEFAULT 0,
+                    segment_count INTEGER NOT NULL DEFAULT 0,
+                    compressed_bytes INTEGER NOT NULL DEFAULT 0,
+                    payload_zlib BLOB NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.commit()
+
+    @staticmethod
+    def _decode_row(state_key: str, row: tuple[Any, ...]) -> Optional[SavedSessionState]:
+        video_path, duration_sec, is_completed, compressed_bytes, payload_blob, updated_at = row
+        try:
+            raw_json = zlib.decompress(bytes(payload_blob)).decode("utf-8")
+            data = json.loads(raw_json)
+        except Exception:
+            return None
+
+        src_lang = str(data.get("sl") or "ja")
+        tgt_lang = str(data.get("tl") or "ko")
+        intervals = [
+            (float(iv[0]), float(iv[1]))
+            for iv in (data.get("iv") or [])
+            if isinstance(iv, (list, tuple)) and len(iv) >= 2 and float(iv[1]) > float(iv[0])
+        ]
+        segments: list[SubtitleSegment] = []
+        for idx, item in enumerate(data.get("seg") or [], start=1):
+            if not isinstance(item, (list, tuple)) or len(item) < 4:
+                continue
+            segments.append(
+                SubtitleSegment(
+                    index=idx,
+                    start_sec=float(item[0]),
+                    end_sec=float(item[1]),
+                    source_text=str(item[2]),
+                    translated_text=str(item[3]),
+                    source_lang=src_lang,
+                    target_lang=tgt_lang,
+                    speaker=str(item[4]) if len(item) >= 5 and item[4] else "",
+                    speaker_gender=str(item[5]) if len(item) >= 6 and item[5] else "",
+                    voice_id=str(item[6]) if len(item) >= 7 and item[6] else "",
+                    speech_onset_sec=(
+                        float(item[7]) if len(item) >= 8 and item[7] is not None else None
+                    ),
+                )
+            )
+
+        return SavedSessionState(
+            state_key=state_key,
+            video_path=str(video_path),
+            duration_sec=float(data.get("d", duration_sec) or duration_sec or 0.0),
+            playback_sec=float(data.get("p", 0.0) or 0.0),
+            detected_language=str(data.get("lang") or src_lang),
+            source_lang=src_lang,
+            target_lang=tgt_lang,
+            intervals=intervals,
+            segments=segments,
+            is_completed=bool(data.get("c", is_completed)),
+            compressed_bytes=int(compressed_bytes or len(payload_blob)),
+            updated_at=str(updated_at or ""),
+            media_title=str(data.get("t") or "").strip() or None,
+            has_user_edits=bool(data.get("ue", False)),
+        )
+
+    def load(self, state_key: str) -> Optional[SavedSessionState]:
+        """zlib 압축된 작업 상태를 복호화해 SavedSessionState로 복원합니다."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT video_path, duration_sec, is_completed, compressed_bytes, payload_zlib, updated_at
+                FROM session_states
+                WHERE state_key = ?
+                """,
+                (state_key,),
+            ).fetchone()
+        if not row:
+            return None
+        return self._decode_row(state_key, row)
+
+    def load_latest_speaker_donor(
+        self,
+        video_path: str,
+        *,
+        exclude_key: str = "",
+    ) -> Optional[SavedSessionState]:
+        """동일 영상의 다른 옵션 키에 저장된 가장 최근 화자 분석/교정 데이터를 조회합니다."""
+        target = str(video_path or "").strip()
+        if not target:
+            return None
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT state_key, video_path, duration_sec, is_completed, compressed_bytes, payload_zlib, updated_at
+                FROM session_states
+                WHERE lower(video_path) = lower(?)
+                ORDER BY updated_at DESC
+                LIMIT 12
+                """,
+                (target,),
+            ).fetchall()
+        for row in rows:
+            row_key = str(row[0] or "")
+            if exclude_key and row_key == exclude_key:
+                continue
+            decoded = self._decode_row(row_key, row[1:])
+            if decoded is None or not decoded.segments:
+                continue
+            if any(getattr(s, "speaker", "") or getattr(s, "speaker_gender", "") for s in decoded.segments):
+                return decoded
+        return None
+
+    def load_latest_by_video(self, video_path: str) -> Optional[SavedSessionState]:
+        """동일 영상 경로/URL의 가장 최근 저장 세션을 조회합니다 (완료된 세션 우선)."""
+        target = str(video_path or "").strip()
+        if not target:
+            return None
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT state_key, video_path, duration_sec, is_completed, compressed_bytes, payload_zlib, updated_at
+                FROM session_states
+                WHERE lower(video_path) = lower(?)
+                ORDER BY is_completed DESC, updated_at DESC
+                LIMIT 10
+                """,
+                (target,),
+            ).fetchall()
+        for row in rows:
+            decoded = self._decode_row(str(row[0] or ""), row[1:])
+            if decoded is not None and decoded.segments:
+                return decoded
+        return None
+
+    def save(self, state: SavedSessionState) -> int:
+        """구간/세그먼트를 콤팩트 배열 + zlib 압축 BLOB으로 원자 저장합니다."""
+        compact = {
+            "v": 1,
+            "d": round(float(state.duration_sec), 3),
+            "p": round(float(state.playback_sec), 2),
+            "lang": state.detected_language,
+            "sl": state.source_lang,
+            "tl": state.target_lang,
+            "c": bool(state.is_completed),
+            "iv": [[round(float(s), 3), round(float(e), 3)] for s, e in state.intervals],
+            "seg": [
+                (
+                    [
+                        round(float(seg.start_sec), 3),
+                        round(float(seg.end_sec), 3),
+                        seg.source_text,
+                        seg.translated_text,
+                        seg.speaker,
+                        getattr(seg, "speaker_gender", ""),
+                        getattr(seg, "voice_id", ""),
+                        round(float(seg.speech_onset_sec), 3),
+                    ]
+                    if getattr(seg, "speech_onset_sec", None) is not None
+                    else (
+                        [
+                            round(float(seg.start_sec), 3),
+                            round(float(seg.end_sec), 3),
+                            seg.source_text,
+                            seg.translated_text,
+                            seg.speaker,
+                            getattr(seg, "speaker_gender", ""),
+                            getattr(seg, "voice_id", ""),
+                        ]
+                        if (
+                            getattr(seg, "speaker", "")
+                            or getattr(seg, "speaker_gender", "")
+                            or getattr(seg, "voice_id", "")
+                        )
+                        else [
+                            round(float(seg.start_sec), 3),
+                            round(float(seg.end_sec), 3),
+                            seg.source_text,
+                            seg.translated_text,
+                        ]
+                    )
+                )
+                for seg in state.segments
+            ],
+        }
+        if state.media_title:
+            compact["t"] = str(state.media_title).strip()
+        if getattr(state, "has_user_edits", False):
+            compact["ue"] = True
+        encoded = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        compressed = zlib.compress(encoded, level=6)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        comp_len = len(compressed)
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO session_states (
+                    state_key, video_path, duration_sec, is_completed,
+                    segment_count, compressed_bytes, payload_zlib, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    state.state_key,
+                    state.video_path,
+                    float(state.duration_sec),
+                    1 if state.is_completed else 0,
+                    len(state.segments),
+                    comp_len,
+                    sqlite3.Binary(compressed),
+                    now_iso,
+                ),
+            )
+            conn.commit()
+        return comp_len
+
+    def delete(self, state_key: str) -> bool:
+        """저장된 작업 상태 레코드를 삭제합니다."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM session_states WHERE state_key = ?",
+                (state_key,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_recent(self, limit: int = 12) -> list[dict[str, Any]]:
+        """최근 시청·작업한 영상 목록을 중복 없이 최신순으로 반환합니다."""
+        fetch_cap = max(12, int(limit) * 3)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT state_key, video_path, duration_sec, is_completed, segment_count, payload_zlib, updated_at
+                FROM session_states
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (fetch_cap,),
+            ).fetchall()
+
+        results: list[dict[str, Any]] = []
+        seen_paths: set[str] = set()
+        for state_key, video_path, duration_sec, is_completed, seg_count, payload_blob, updated_at in rows:
+            raw_path = str(video_path or "").strip()
+            norm_key = raw_path.lower()
+            if not raw_path or norm_key in seen_paths:
+                continue
+            seen_paths.add(norm_key)
+
+            playback_sec = 0.0
+            media_title = ""
+            try:
+                data = json.loads(zlib.decompress(bytes(payload_blob)).decode("utf-8"))
+                playback_sec = float(data.get("p", 0.0) or 0.0)
+                media_title = str(data.get("t") or "").strip()
+            except Exception:
+                pass
+
+            is_yt = raw_path.lower().startswith(("http://", "https://"))
+            results.append(
+                {
+                    "state_key": str(state_key),
+                    "video_path": raw_path,
+                    "title": media_title,
+                    "is_youtube": is_yt,
+                    "duration_sec": round(float(duration_sec or 0.0), 2),
+                    "playback_sec": round(playback_sec, 2),
+                    "segment_count": int(seg_count or 0),
+                    "is_completed": bool(is_completed),
+                    "updated_at": str(updated_at or ""),
+                }
+            )
+            if len(results) >= max(1, int(limit)):
+                break
+        return results
+
+    def delete_by_video_path(self, video_path: str) -> int:
+        """지정된 영상 경로/URL의 최근 기록을 삭제합니다."""
+        target = str(video_path or "").strip()
+        if not target:
+            return 0
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM session_states WHERE lower(video_path) = lower(?)",
+                (target,),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
+
+    def get_stats(self) -> dict[str, int]:
+        """저장된 작업 상태 건수, 완료 건수, 총 자막 문장 수 및 용량을 반환합니다."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*),
+                    COALESCE(SUM(CASE WHEN is_completed != 0 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(segment_count), 0),
+                    COALESCE(SUM(compressed_bytes), 0)
+                FROM session_states
+                """
+            ).fetchone()
+        try:
+            db_bytes = int(self._db_path.stat().st_size) if self._db_path.is_file() else 0
+        except OSError:
+            db_bytes = 0
+        return {
+            "count": int(row[0] or 0) if row else 0,
+            "completed_count": int(row[1] or 0) if row else 0,
+            "segment_count": int(row[2] or 0) if row else 0,
+            "compressed_bytes": int(row[3] or 0) if row else 0,
+            "db_bytes": db_bytes,
+        }
+
+    def clear_all(self) -> int:
+        """저장된 모든 최근 세션 기록을 비웁니다."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM session_states")
+            conn.commit()
+            return int(cur.rowcount or 0)

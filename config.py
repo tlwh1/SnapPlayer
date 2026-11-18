@@ -1,0 +1,414 @@
+"""SnapPlayer 중앙 설정 관리 모듈.
+
+환경 변수(.env) 및 기본 설정을 중앙에서 로드하고,
+오디오/ASR/번역/자막 출력/캐시 경로를 일관되게 제공합니다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Optional
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from core.infra.port_helper import load_app_port_spec
+
+
+BASE_DIR = Path(__file__).resolve().parent
+_DEFAULT_PORT = int(load_app_port_spec("snapplayer", 4900)["port"])
+
+
+class AppSettings(BaseSettings):
+    """애플리케이션 전역 설정 모델."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(BASE_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # 웹 스튜디오 서버 설정
+    substream_host: str = Field(
+        default="127.0.0.1",
+        validation_alias=AliasChoices("SNAPPLAYER_HOST", "SUBSTREAM_HOST"),
+    )
+    substream_port: int = Field(
+        default=_DEFAULT_PORT,
+        validation_alias=AliasChoices("SNAPPLAYER_PORT", "SUBSTREAM_PORT"),
+    )
+
+    # 외부 실행 바이너리 경로
+    ffmpeg_bin: str = Field(default="ffmpeg")
+    ffprobe_bin: str = Field(default="ffprobe")
+    whisperjav_bin: str = Field(default="whisperjav")
+    yt_dlp_bin: Optional[str] = Field(default=None)
+    llama_cpp_dir: Path = Field(default=BASE_DIR / "data" / "runtime" / "llama_cpp")
+
+    # ASR 기본 설정 (RTX 4080 실측 검증 완료 기본값: large-v3 + 저잡음 VAD + word_timestamps)
+    default_asr_backend: str = Field(default="faster_whisper")
+    default_asr_preset: str = Field(default="accurate_v3")
+    default_asr_model: str = Field(default="Systran/faster-whisper-large-v3")
+    default_source_lang: str = Field(default="auto")
+    default_compute_type: str = Field(default="float16")
+    default_device: str = Field(default="cuda")
+
+    # 번역 기본 설정 (RTX 4080 실측 승자: llama.cpp CUDA + Gemma-3 12B Q4_K_M GGUF, bnb-4bit 대비 ~10x 고속)
+    default_translator: str = Field(default="llm_local")
+    default_local_llm_model: str = Field(default="unsloth/gemma-3-12b-it-GGUF")
+    default_target_lang: str = Field(default="ko")
+
+    # OpenAI 호환 LLM 번역 설정 (Ollama / LM Studio / vLLM / DeepSeek 등)
+    llm_base_url: str = Field(default="http://localhost:11434/v1")
+    llm_api_key: str = Field(default="ollama")
+    llm_model: str = Field(default="qwen2.5:14b")
+    llm_batch_size: int = Field(default=12)
+    llm_context_lines: int = Field(default=3)
+
+    # Phase 2: 실시간 스트리밍 플레이어 선행 버퍼/적응형 배치 설정
+    live_default_buffer_mode: str = Field(default="lookahead_3m")  # lookahead_3m | full
+    live_default_lookahead_sec: float = Field(default=180.0)  # 기본 3분 선행 버퍼
+    live_min_lookahead_sec: float = Field(default=180.0)
+    live_max_lookahead_sec: float = Field(default=180.0)
+    live_first_chunk_sec: float = Field(default=18.0)  # 초기/스킵 직후 초고속 첫 자막용 짧은 청크
+    live_chunk_sec: float = Field(default=30.0)  # 일반/워밍업 청크 길이
+    live_full_chunk_sec: float = Field(default=180.0)  # Full 모드 기본 대용량 청크 길이 (3분 단위)
+    live_full_long_chunk_sec: float = Field(default=360.0)  # 10분 초과 장편 영상 Full 안정화 청크 (6분 단위)
+    live_full_asr_batch_size: int = Field(default=4)  # Full/대용량 청크 BatchedInferencePipeline GPU 배치 크기 (16GB VRAM 공존 안전값)
+    live_gguf_group_size: int = Field(default=4)  # GGUF llama.cpp 프롬프트당 묶음 문장 수 (문맥·어조 일관성 유지 + 줄 수 불일치 시 자동 이진 분할)
+    live_full_llm_group_size: int = Field(default=10)  # Transformers 폴백 시 서브그룹 문장 수
+    live_full_llm_parallel_groups: int = Field(default=4)  # 로컬 LLM 동시 병렬 슬롯 수 (llama.cpp -np 4)
+    live_chunk_overlap_sec: float = Field(default=1.5)
+    live_adaptive_batch_schedule: list[int] = Field(default_factory=lambda: [2, 4, 8])
+    retained_player_sessions: int = Field(default=8, ge=2, le=100)
+    retained_batch_jobs: int = Field(default=8, ge=2, le=100)
+
+    # 유튜브 고화질 Range 스트리밍 프록시 & 선행 캐시 설정
+    stream_proxy_cache_mb: int = Field(default=128, ge=16, le=1024)
+    stream_proxy_block_kb: int = Field(default=2048, ge=256, le=8192)
+    stream_proxy_prefetch_blocks: int = Field(default=3, ge=0, le=8)
+    stream_proxy_prefetch_concurrency: int = Field(default=2, ge=1, le=4)
+    youtube_cache_max_mb: int = Field(default=1024, ge=0, le=102400)  # 기본 1GB (0=무제한)
+
+    # 실시간 AI 더빙(TTS) 및 화자 성별/음색 자동 매칭 설정
+    default_tts_engine: str = Field(default="supertonic")
+    default_tts_voice: str = Field(default="F1")
+    default_tts_speed: float = Field(default=1.08, ge=0.7, le=1.6)
+    default_tts_steps: int = Field(default=5, ge=2, le=12)
+    tts_cache_max_bytes: int = Field(default=96 * 1024 * 1024, ge=8 * 1024 * 1024, le=512 * 1024 * 1024)
+    qwen_tts_python: Path = Field(
+        default=BASE_DIR / "data" / "runtime" / "qwen_tts_venv" / "Scripts" / "python.exe"
+    )
+    qwen_tts_custom_model: str = Field(default="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
+    qwen_tts_clone_model: str = Field(default="Qwen/Qwen3-TTS-12Hz-0.6B-Base")
+    qwen_tts_device: str = Field(default="cuda:0")
+    qwen_tts_dtype: str = Field(default="bfloat16")
+    qwen_tts_chunk_size: int = Field(default=6, ge=2, le=24)
+    enable_speaker_gender_onnx: bool = Field(default=True)
+    speaker_gender_w2v2_subdir: str = Field(default="w2v2_age_gender_6")
+    speaker_gender_w2v2_url: str = Field(
+        default="https://zenodo.org/records/7761387/files/w2v2-L-robust-6-age-gender.25c844af-1.1.1.zip"
+    )
+    speaker_gender_model_repo: str = Field(default="Alice-Sabrina-Ivy/voice-gender-classifier-onnx-q8")
+    speaker_gender_model_file: str = Field(default="onnx/model_quantized.onnx")
+    enable_speaker_embedding_onnx: bool = Field(default=True)
+    speaker_embedding_model_repo: str = Field(default="Wespeaker/wespeaker-voxceleb-campplus-LM")
+    speaker_embedding_model_file: str = Field(default="voxceleb_CAM++_LM.onnx")
+
+    # 디렉터리 및 데이터 저장소 경로
+    output_dir: Path = Field(default=BASE_DIR / "output")
+    cache_db_path: Path = Field(default=BASE_DIR / "data" / "translation_cache.db")
+    session_state_db_path: Path = Field(default=BASE_DIR / "data" / "session_states.db")
+    runtime_prefs_path: Path = Field(default=BASE_DIR / "data" / "runtime_prefs.json")
+    jobs_dir: Path = Field(default=BASE_DIR / "data" / "jobs")
+    temp_dir: Path = Field(default=BASE_DIR / "data" / "tmp")
+    youtube_cache_dir: Path = Field(default=BASE_DIR / "data" / "youtube_cache")
+    models_cache_dir: Path = Field(default=BASE_DIR / "data" / "models")
+
+    def resolve_path(self, path_value: Path) -> Path:
+        """상대 경로를 앱 기준 절대 경로로 변환합니다."""
+        if path_value.is_absolute():
+            return path_value
+        return (BASE_DIR / path_value).resolve()
+
+    def ensure_directories(self) -> None:
+        """필수 런타임 디렉터리를 사전에 생성합니다."""
+        for raw_path in (
+            self.output_dir,
+            self.cache_db_path.parent,
+            self.session_state_db_path.parent,
+            self.runtime_prefs_path.parent,
+            self.jobs_dir,
+            self.temp_dir,
+            self.youtube_cache_dir,
+            self.models_cache_dir,
+        ):
+            self.resolve_path(raw_path).mkdir(parents=True, exist_ok=True)
+
+
+# 사전 정의된 ASR 프리셋 테이블 (WhisperJAV 연구 및 RTX 4080 실영상 벤치마크 반영)
+RECOMMENDED_ASR_PRESET_BY_LANG: dict[str, str] = {
+    "ja": "accurate_v3",
+    "en": "english_fast",
+    "zh": "accurate_v3",
+    "auto": "accurate_v3",
+}
+
+
+ASR_PRESETS: dict[str, dict] = {
+    "accurate_v3": {
+        "label": "자동·통합 초정밀 · Large-v3 공통 추천 (일·영·다국어)",
+        "short_label": "Large-v3 통합 추천",
+        "description": "일어·영어·중국어 등 모든 언어에 공통 적용되는 Whisper Large-v3 + VAD 발화 기반 언어 자동 고정 + 균형 VAD(0.33) + 단어 단위 정밀 싱크 기본 프리셋",
+        "recommended": True,
+        "recommended_langs": ["auto", "ja", "en", "zh"],
+        "model": "Systran/faster-whisper-large-v3",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.33,
+            "min_speech_duration_ms": 150,
+            "max_speech_duration_s": 6.0,
+            "min_silence_duration_ms": 250,
+            "speech_pad_ms": 120,
+        },
+        "beam_size": 5,
+        "condition_on_previous_text": False,
+        "repetition_penalty": 1.1,
+        "no_repeat_ngram_size": 3,
+        "no_speech_threshold": 0.70,
+        "compression_ratio_threshold": 2.0,
+        "log_prob_threshold": -1.0,
+        "hallucination_silence_threshold": 1.2,
+        "word_timestamps": True,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "english_fast": {
+        "label": "영어 특화 · Distil-Large-v3 초고속 (추천)",
+        "short_label": "영어 특화 · Distil-Large-v3",
+        "description": "영어 전용 경량 증류 모델 + 침묵 환각 억제(1.2s) + 단어·절 단위 정밀 정렬로 영어 강의·유튜브를 빠르고 깔끔하게 처리합니다.",
+        "recommended": True,
+        "recommended_langs": ["en"],
+        "model": "Systran/faster-distil-whisper-large-v3",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.28,
+            "min_speech_duration_ms": 140,
+            "max_speech_duration_s": 10.0,
+            "min_silence_duration_ms": 250,
+            "speech_pad_ms": 150,
+        },
+        "beam_size": 5,
+        "condition_on_previous_text": False,
+        "repetition_penalty": 1.1,
+        "no_repeat_ngram_size": 3,
+        "no_speech_threshold": 0.65,
+        "compression_ratio_threshold": 2.0,
+        "log_prob_threshold": -1.0,
+        "hallucination_silence_threshold": 1.2,
+        "word_timestamps": True,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "realtime_turbo": {
+        "label": "고속 Large-v3-Turbo (초고속 · 저지연)",
+        "description": "large-v3-turbo + 단어별 타임스탬프 + 저음량 VAD(0.25) 조합의 초고속 프리셋",
+        "recommended": False,
+        "model": "deepdml/faster-whisper-large-v3-turbo-ct2",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.25,
+            "min_speech_duration_ms": 150,
+            "max_speech_duration_s": 8.0,
+            "min_silence_duration_ms": 250,
+            "speech_pad_ms": 150,
+        },
+        "beam_size": 3,
+        "condition_on_previous_text": False,
+        "repetition_penalty": 1.1,
+        "no_repeat_ngram_size": 3,
+        "no_speech_threshold": 0.70,
+        "compression_ratio_threshold": 2.2,
+        "log_prob_threshold": -1.0,
+        "hallucination_silence_threshold": 1.5,
+        "word_timestamps": True,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "jav_noise_robust": {
+        "label": "WhisperJAV 노이즈 억제 (일본어 대화 특화 · Kotoba v2)",
+        "description": "kotoba-whisper-v2.0 기반 배경 잡음/발성 억제 프리셋 (단어 타임스탬프 미지원으로 구간 경계가 다소 넓을 수 있음)",
+        "recommended": False,
+        "model": "kotoba-tech/kotoba-whisper-v2.0-faster",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.55,
+            "min_speech_duration_ms": 250,
+            "max_speech_duration_s": 8.0,
+            "min_silence_duration_ms": 400,
+            "speech_pad_ms": 200,
+        },
+        "beam_size": 5,
+        "condition_on_previous_text": False,
+        "repetition_penalty": 1.15,
+        "no_repeat_ngram_size": 3,
+        "no_speech_threshold": 0.65,
+        "compression_ratio_threshold": 2.1,
+        "log_prob_threshold": -1.0,
+        "hallucination_silence_threshold": None,
+        "word_timestamps": False,
+        "audio_filter": "highpass=f=80,lowpass=f=7500",
+    },
+    "high_accuracy_v3": {
+        "label": "초정밀 Large-v3 (다국어 최고 정확도)",
+        "description": "긴 문맥과 다국어/혼합 발화에 가장 높은 정확도를 제공하는 Large-v3 프리셋",
+        "recommended": False,
+        "model": "Systran/faster-whisper-large-v3",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.48,
+            "min_speech_duration_ms": 200,
+            "max_speech_duration_s": 10.0,
+            "min_silence_duration_ms": 400,
+            "speech_pad_ms": 250,
+        },
+        "beam_size": 5,
+        "condition_on_previous_text": False,
+        "repetition_penalty": 1.12,
+        "no_repeat_ngram_size": 3,
+        "no_speech_threshold": 0.6,
+        "compression_ratio_threshold": 2.2,
+        "log_prob_threshold": -1.0,
+        "hallucination_silence_threshold": 1.5,
+        "word_timestamps": True,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "anime_whisper": {
+        "label": "Anime-Whisper (일본 애니메이션·감정 연기 특화)",
+        "description": "일본 애니메이션·성우 발성·배경음(BGM) 환경에 미세조정된 CTranslate2 모델입니다. 단어 타임스탬프와 Silero VAD로 정밀 싱크를 맞춥니다.",
+        "recommended": False,
+        "backend": "faster_whisper",
+        "model": "quantumcookie/anime-whisper-ct2-fp16",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.35,
+            "min_speech_duration_ms": 140,
+            "max_speech_duration_s": 10.0,
+            "min_silence_duration_ms": 260,
+            "speech_pad_ms": 180,
+        },
+        "beam_size": 5,
+        "condition_on_previous_text": False,
+        "repetition_penalty": 1.1,
+        "no_repeat_ngram_size": 3,
+        "no_speech_threshold": 0.68,
+        "compression_ratio_threshold": 2.0,
+        "log_prob_threshold": -1.0,
+        "hallucination_silence_threshold": None,
+        "word_timestamps": True,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "qwen3_asr_fast": {
+        "label": "Qwen3-ASR 0.6B (고속 다국어·일본어 차세대 엔진)",
+        "description": "Alibaba Qwen3-ASR 0.6B 네이티브 엔진 + Silero VAD 구간 분할. 고속 처리와 높은 다국어(일·영·중·한) 인식 정확도를 제공합니다.",
+        "recommended": False,
+        "backend": "qwen3_asr",
+        "model": "Qwen/Qwen3-ASR-0.6B-hf",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.36,
+            "min_speech_duration_ms": 160,
+            "max_speech_duration_s": 12.0,
+            "min_silence_duration_ms": 280,
+            "speech_pad_ms": 180,
+        },
+        "word_timestamps": False,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "qwen3_asr_pro": {
+        "label": "Qwen3-ASR 1.7B (초고정밀 다국어·일본어 차세대 엔진)",
+        "description": "Alibaba Qwen3-ASR 1.7B 고정밀 네이티브 엔진 + Silero VAD 구간 분할. 난이도 높은 일본어·다국어 발화의 오인식을 크게 줄입니다.",
+        "recommended": False,
+        "backend": "qwen3_asr",
+        "model": "Qwen/Qwen3-ASR-1.7B-hf",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.36,
+            "min_speech_duration_ms": 160,
+            "max_speech_duration_s": 12.0,
+            "min_silence_duration_ms": 280,
+            "speech_pad_ms": 180,
+        },
+        "word_timestamps": False,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+}
+
+
+def resolve_asr_backend(asr_backend: str | None, asr_preset: str | None) -> str:
+    """프리셋 메타데이터를 우선 반영해 실행할 ASR 백엔드 ID를 결정합니다."""
+    requested = (asr_backend or "faster_whisper").strip().lower()
+    if requested == "whisperjav_cli":
+        return "whisperjav_cli"
+    preset = ASR_PRESETS.get(asr_preset or "")
+    if preset and preset.get("backend"):
+        return str(preset["backend"]).strip().lower()
+    return requested or "faster_whisper"
+
+
+# 지원 언어 코드 및 표시명 매핑 테이블
+LANGUAGE_MAP: dict[str, dict[str, str]] = {
+    "ja": {"name": "일본어", "llm_name": "Japanese"},
+    "en": {"name": "영어", "llm_name": "English"},
+    "zh": {"name": "중국어", "llm_name": "Chinese"},
+    "ko": {"name": "한국어", "llm_name": "Korean"},
+    "auto": {"name": "자동 감지", "llm_name": "the source language"},
+}
+
+
+def apply_runtime_prefs(settings: AppSettings) -> None:
+    """UI에서 변경한 영구 런타임 설정(예: 유튜브 캐시 상한)을 로드해 반영합니다."""
+    prefs_path = settings.resolve_path(settings.runtime_prefs_path)
+    if not prefs_path.is_file():
+        return
+    try:
+        raw = json.loads(prefs_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(raw, dict):
+        return
+    if "youtube_cache_max_mb" in raw:
+        try:
+            val = int(raw["youtube_cache_max_mb"])
+            if val == 0 or (256 <= val <= 102400):
+                settings.youtube_cache_max_mb = val
+        except (TypeError, ValueError):
+            pass
+
+
+def save_runtime_prefs(settings: AppSettings, updates: dict[str, Any]) -> Path:
+    """런타임 설정 변경분을 기존 JSON과 병합해 원자적으로 저장합니다."""
+    prefs_path = settings.resolve_path(settings.runtime_prefs_path)
+    prefs_path.parent.mkdir(parents=True, exist_ok=True)
+    current: dict[str, Any] = {}
+    if prefs_path.is_file():
+        try:
+            loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                current.update(loaded)
+        except (OSError, ValueError):
+            pass
+    current.update(updates)
+    tmp_path = prefs_path.with_suffix(".json.tmp")
+    tmp_path.write_text(
+        json.dumps(current, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    os.replace(tmp_path, prefs_path)
+    return prefs_path
+
+
+def load_settings() -> AppSettings:
+    """설정을 로드하고 필수 디렉터리 및 영구 사용자 설정을 초기화합니다."""
+    settings = AppSettings()
+    settings.ensure_directories()
+    apply_runtime_prefs(settings)
+    return settings

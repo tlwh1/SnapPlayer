@@ -1,0 +1,438 @@
+"""faster-whisper + Silero VAD 기반 GPU 가속 음성 인식 어댑터.
+
+WhisperJAV 연구에서 입증된 비언어적 발성/배경음 환각 억제 파라미터
+(엄격한 Silero VAD, condition_on_previous_text=False, repetition_penalty,
+hallucination_silence_threshold)를 프리셋 형태로 지원하며,
+RTX 4080 CUDA float16 가속으로 초고속 스트리밍 인식을 제공합니다.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import threading
+import wave
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+import numpy as np
+
+from config import ASR_PRESETS
+from core.domain.interfaces import AsrEngineInterface
+from core.domain.models import AsrSegment, AsrWord, PipelineOptions
+from core.infra.asr.vad_segmenter import (
+    compute_chunk_speech_profile,
+    default_max_chars_for_lang,
+    split_words_to_cues,
+    tighten_segment_to_active_speech,
+)
+from core.infra.subtitle.postprocessor import is_hallucinated_text
+from core.logger import get_logger
+from core.runtime_env import (
+    bootstrap_cuda_dlls,
+    get_gpu_status,
+    release_cuda_memory,
+    select_device,
+)
+
+
+logger = get_logger("substream.asr.faster_whisper")
+
+
+def is_cuda_runtime_error(exc: BaseException) -> bool:
+    """CUDA OOM·컨텍스트 손상(cudaErrorInvalidDevice 등) 예외 여부를 판별합니다."""
+    msg = str(exc).lower()
+    return any(
+        tok in msg
+        for tok in (
+            "cuda",
+            "out of memory",
+            "cublas",
+            "cudnn",
+            "invalid device",
+            "parallel_for",
+        )
+    )
+
+
+class FasterWhisperAsrAdapter(AsrEngineInterface):
+    """CTranslate2 기반 faster-whisper 스트리밍 ASR 어댑터."""
+
+    engine_id = "faster_whisper"
+
+    def __init__(self, models_cache_dir: Optional[Path] = None) -> None:
+        self._models_cache_dir = models_cache_dir
+        self._model = None
+        self._batched_pipeline = None
+        self._loaded_key: Optional[tuple[str, str, str]] = None
+        self._lock = threading.RLock()
+
+    def _get_or_load_model(self, model_name: str, device: str, compute_type: str):
+        bootstrap_cuda_dlls()
+        resolved_device = select_device(device)
+        resolved_compute = compute_type if resolved_device == "cuda" else "int8"
+        key = (model_name, resolved_device, resolved_compute)
+
+        if self._model is not None and self._loaded_key == key:
+            return self._model
+
+        self.unload()
+        from faster_whisper import WhisperModel
+
+        download_root = str(self._models_cache_dir) if self._models_cache_dir else None
+        logger.info(
+            "faster-whisper 모델 로드 중: model=%s, device=%s, compute_type=%s",
+            model_name,
+            resolved_device,
+            resolved_compute,
+        )
+        self._model = WhisperModel(
+            model_name,
+            device=resolved_device,
+            compute_type=resolved_compute,
+            download_root=download_root,
+        )
+        self._batched_pipeline = None
+        self._loaded_key = key
+        return self._model
+
+    def _get_batched_pipeline(self, model: object):
+        if self._batched_pipeline is not None:
+            return self._batched_pipeline
+        from faster_whisper import BatchedInferencePipeline
+
+        self._batched_pipeline = BatchedInferencePipeline(model=model)
+        return self._batched_pipeline
+
+    def transcribe_stream(
+        self,
+        audio_path: Path,
+        options: PipelineOptions,
+        *,
+        on_detected_language: Optional[Callable[[str, float], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Iterator[AsrSegment]:
+        preset = ASR_PRESETS.get(options.asr_preset, ASR_PRESETS["jav_noise_robust"])
+        model_name = options.asr_model or preset["model"]
+
+        with self._lock:
+            model = self._get_or_load_model(model_name, options.device, options.compute_type)
+
+            lang_arg = None if options.source_lang in ("", "auto") else options.source_lang
+            vad_params = dict(preset.get("vad_parameters", {}))
+
+            # Distil-Large-v3 includes valid alignment heads (verified with the
+            # installed CUDA runtime). Keep only Kotoba's native-aligner guard.
+            use_word_ts = "kotoba" not in model_name.lower() and bool(preset.get("word_timestamps", False))
+            halluc_thresh = None if not use_word_ts else preset.get("hallucination_silence_threshold")
+
+            transcribe_kwargs = {
+                "language": lang_arg,
+                "task": "transcribe",
+                "beam_size": int(preset.get("beam_size", 5)),
+                "vad_filter": bool(preset.get("vad_filter", True)),
+                "vad_parameters": vad_params if vad_params else None,
+                "condition_on_previous_text": bool(preset.get("condition_on_previous_text", False)),
+                "repetition_penalty": float(preset.get("repetition_penalty", 1.15)),
+                "no_repeat_ngram_size": int(preset.get("no_repeat_ngram_size", 3)),
+                "no_speech_threshold": float(preset.get("no_speech_threshold", 0.65)),
+                "compression_ratio_threshold": float(preset.get("compression_ratio_threshold", 2.1)),
+                "log_prob_threshold": float(preset.get("log_prob_threshold", -1.0)),
+                "hallucination_silence_threshold": halluc_thresh,
+                "word_timestamps": use_word_ts,
+                "without_timestamps": False,
+            }
+
+            audio_input = self._load_audio_input(audio_path)
+            req_batch = max(1, int(getattr(options, "asr_batch_size", 1) or 1))
+            if self._loaded_key is not None and self._loaded_key[1] == "cuda" and req_batch > 1:
+                gpu = get_gpu_status(refresh=False)
+                if gpu.total_vram_mb > 0:
+                    if gpu.free_vram_mb < 1600:
+                        req_batch = 1
+                    elif gpu.free_vram_mb < 3200:
+                        req_batch = min(req_batch, 2)
+
+            can_batched = (
+                req_batch > 1
+                and hasattr(model, "feature_extractor")
+                and (self._loaded_key is None or self._loaded_key[1] == "cuda")
+            )
+
+            probed_lang: Optional[str] = None
+            probed_prob: float = 0.0
+
+            speech_profile = (
+                compute_chunk_speech_profile(audio_input, 16000)
+                if isinstance(audio_input, np.ndarray) and audio_input.size > 0
+                else None
+            )
+
+            def _tighten_seg(
+                seg_start: float,
+                seg_end: float,
+                seg_text: str,
+                seg_words: list[AsrWord],
+            ) -> tuple[float, float, list[AsrWord]]:
+                if speech_profile is None:
+                    return seg_start, seg_end, seg_words
+                return tighten_segment_to_active_speech(
+                    seg_start,
+                    seg_end,
+                    text=seg_text,
+                    rms_env=speech_profile.rms_env,
+                    hop_sec=speech_profile.hop_sec,
+                    noise_floor=speech_profile.noise_floor,
+                    vad_probs=speech_profile.vad_probs,
+                    vad_hop_sec=speech_profile.vad_hop_sec,
+                    words=seg_words,
+                )
+
+            def run_pass(curr_model: object, *, use_batched: bool) -> Iterator[AsrSegment]:
+                nonlocal probed_lang, probed_prob
+                effective_kwargs = dict(transcribe_kwargs)
+                if effective_kwargs.get("language") is None:
+                    if probed_lang:
+                        effective_kwargs["language"] = probed_lang
+                    elif "distil" in model_name.lower():
+                        effective_kwargs["language"] = "en"
+                        probed_lang = "en"
+                        probed_prob = 1.0
+                    else:
+                        v_lang, v_prob = self._detect_language_with_vad(curr_model, audio_input, vad_params)
+                        if v_lang and v_prob >= 0.65:
+                            effective_kwargs["language"] = v_lang
+                            probed_lang = v_lang
+                            probed_prob = v_prob
+
+                if use_batched:
+                    batched = self._get_batched_pipeline(curr_model)
+                    segments_iter, info = batched.transcribe(
+                        audio_input,
+                        batch_size=min(8, req_batch),
+                        # 30s 배치 병합 시 DTW가 무음 배경음 앞쪽에 단어를 끌어다 붙이는 현상을 줄이기 위해 15s 사용
+                        chunk_length=15,
+                        **effective_kwargs,
+                    )
+                else:
+                    segments_iter, info = curr_model.transcribe(audio_input, **effective_kwargs)
+
+                detected_lang = probed_lang or getattr(info, "language", None) or options.source_lang or "ja"
+                lang_prob = probed_prob if probed_lang else float(getattr(info, "language_probability", 0.0) or 0.0)
+                if on_detected_language is not None:
+                    on_detected_language(detected_lang, lang_prob)
+
+                lang_max_chars = default_max_chars_for_lang(detected_lang)
+                idx = 1
+                for seg in segments_iter:
+                    if cancel_check is not None and cancel_check():
+                        logger.info("사용자 요청으로 ASR 스트림이 중단되었습니다.")
+                        break
+                    text = (seg.text or "").strip()
+                    if not text:
+                        continue
+                    if options.enable_hallucination_filter and is_hallucinated_text(text):
+                        continue
+
+                    sub_chunks = (
+                        self._split_segment_by_words(seg, max_chars=lang_max_chars)
+                        if use_word_ts
+                        else None
+                    )
+                    if not sub_chunks:
+                        aligned = self._aligned_words(getattr(seg, "words", None) or [])
+                        t_start, t_end, t_words = _tighten_seg(
+                            aligned[0].start_sec if aligned else float(seg.start),
+                            aligned[-1].end_sec if aligned else float(seg.end),
+                            text,
+                            aligned,
+                        )
+                        yield AsrSegment(
+                            index=idx,
+                            start_sec=t_start,
+                            end_sec=t_end,
+                            text=text,
+                            language=detected_lang,
+                            avg_logprob=getattr(seg, "avg_logprob", None),
+                            no_speech_prob=getattr(seg, "no_speech_prob", None),
+                            words=t_words,
+                            speech_onset_sec=t_start,
+                        )
+                        idx += 1
+                        continue
+
+                    for sub_start, sub_end, sub_text, sub_lp, sub_words in sub_chunks:
+                        t_start, t_end, t_words = _tighten_seg(
+                            sub_start,
+                            sub_end,
+                            sub_text,
+                            sub_words,
+                        )
+                        yield AsrSegment(
+                            index=idx,
+                            start_sec=t_start,
+                            end_sec=t_end,
+                            text=sub_text,
+                            language=detected_lang,
+                            avg_logprob=sub_lp,
+                            no_speech_prob=getattr(seg, "no_speech_prob", None),
+                            words=t_words,
+                            speech_onset_sec=t_start,
+                        )
+                        idx += 1
+
+            yielded_any = False
+            try:
+                for out_seg in run_pass(model, use_batched=can_batched):
+                    yielded_any = True
+                    yield out_seg
+            except Exception as exc:
+                is_cuda_err = is_cuda_runtime_error(exc)
+                if is_cuda_err:
+                    # CUDA OOM/컨텍스트 오류 발생 시 손상된 모델 캐시를 즉시 폐기해 이후 cudaErrorInvalidDevice 연쇄 실패 차단
+                    self.unload()
+                if can_batched and not yielded_any:
+                    logger.warning("BatchedInferencePipeline 실패 -> 모델 재초기화 후 단일 스트림 폴백 (%s)", exc)
+                    release_cuda_memory()
+                    fresh_model = self._get_or_load_model(model_name, options.device, options.compute_type)
+                    try:
+                        for out_seg in run_pass(fresh_model, use_batched=False):
+                            yield out_seg
+                    except Exception as retry_exc:
+                        if is_cuda_runtime_error(retry_exc):
+                            self.unload()
+                        raise
+                else:
+                    raise
+
+    @staticmethod
+    def _detect_language_with_vad(
+        model: object,
+        audio_input: object,
+        vad_params: dict[str, Any],
+        *,
+        sample_rate: int = 16000,
+        max_scan_sec: float = 90.0,
+        max_speech_sec: float = 30.0,
+    ) -> tuple[Optional[str], float]:
+        """무음·BGM 인트로를 Silero VAD로 건너뛴 뒤 순수 음성 구간만으로 언어를 판별합니다."""
+        detect_fn = getattr(model, "detect_language", None)
+        if not callable(detect_fn):
+            return None, 0.0
+
+        try:
+            import numpy as np
+        except Exception:
+            return None, 0.0
+
+        if not isinstance(audio_input, np.ndarray) or audio_input.size < int(sample_rate * 0.5):
+            return None, 0.0
+
+        probe_audio = audio_input[: int(sample_rate * max_scan_sec)]
+        speech_clip = probe_audio
+        try:
+            from faster_whisper.vad import VadOptions, collect_chunks, get_speech_timestamps
+
+            vad_opts = VadOptions(
+                threshold=float(vad_params.get("threshold", 0.35)),
+                min_speech_duration_ms=int(vad_params.get("min_speech_duration_ms", 150)),
+                min_silence_duration_ms=int(vad_params.get("min_silence_duration_ms", 250)),
+            )
+            timestamps = get_speech_timestamps(probe_audio, vad_opts, sampling_rate=sample_rate)
+            if timestamps:
+                picked: list[dict[str, int]] = []
+                acc_samples = 0
+                target_samples = int(sample_rate * max_speech_sec)
+                for ts in timestamps:
+                    picked.append(ts)
+                    acc_samples += max(0, int(ts.get("end", 0)) - int(ts.get("start", 0)))
+                    if acc_samples >= target_samples:
+                        break
+                collected = collect_chunks(probe_audio, picked, sampling_rate=sample_rate)
+                chunks = collected[0] if isinstance(collected, tuple) else collected
+                if isinstance(chunks, list):
+                    valid_chunks = [c for c in chunks if isinstance(c, np.ndarray) and c.size > 0]
+                    gathered = np.concatenate(valid_chunks) if valid_chunks else np.empty(0, dtype=np.float32)
+                else:
+                    gathered = chunks
+                if isinstance(gathered, np.ndarray) and gathered.size >= sample_rate:
+                    speech_clip = gathered
+        except Exception as exc:
+            logger.debug("VAD 언어 프로브 추출 폴백(원본 구간 사용): %s", exc)
+
+        try:
+            res = detect_fn(speech_clip[: int(sample_rate * max_speech_sec)])
+        except Exception as exc:
+            logger.debug("model.detect_language 실행 실패 -> 내부 감지 폴백: %s", exc)
+            return None, 0.0
+
+        if isinstance(res, tuple) and len(res) >= 2 and res[0]:
+            return str(res[0]), float(res[1] or 0.0)
+        return None, 0.0
+
+    @staticmethod
+    def _aligned_words(words: list[object], *, offset_sec: float = 0.0) -> list[AsrWord]:
+        return [AsrWord(
+            text=str(getattr(word, "word", "")),
+            start_sec=round(float(getattr(word, "start", 0.0)) + offset_sec, 3),
+            end_sec=round(float(getattr(word, "end", 0.0)) + offset_sec, 3),
+            probability=getattr(word, "probability", None),
+        ) for word in words]
+
+    @staticmethod
+    def _split_segment_by_words(
+        seg: object,
+        *,
+        max_dur: float = 5.5,
+        pause_gap: float = 0.42,
+        max_chars: int = 36,
+    ) -> Optional[list[tuple[float, float, str, Optional[float], list[AsrWord]]]]:
+        """단어 타임스탬프 기반으로 10초 이상 뭉친 다중 문장을 자연스러운 구절 단위로 분할합니다."""
+        words = getattr(seg, "words", None) or []
+        if len(words) < 2:
+            return None
+
+        raw_txt = str(getattr(seg, "text", "") or "")
+        is_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", raw_txt))
+        lang_hint = "ja" if is_cjk else "en"
+        cues = split_words_to_cues(
+            words,
+            lang=lang_hint,
+            max_dur=max_dur,
+            pause_gap=pause_gap,
+            max_chars=max_chars,
+        )
+        if not cues:
+            return None
+
+        seg_lp = getattr(seg, "avg_logprob", None)
+        out: list[tuple[float, float, str, Optional[float], list[AsrWord]]] = []
+        for st, ed, chunk_text, avg_prob, w_list in cues:
+            grp_lp = math.log(max(1e-6, avg_prob)) if (avg_prob is not None and any(w.probability > 0 for w in w_list)) else seg_lp
+            out.append((st, ed, chunk_text, grp_lp, w_list))
+        return out or None
+
+    @staticmethod
+    def _load_audio_input(audio_path: Path) -> np.ndarray | str:
+        """16kHz 모노 16-bit PCM WAV를 float32 ndarray로 직접 디코딩해 PyAV 버전 충돌을 우회합니다."""
+        if audio_path.suffix.lower() == ".wav":
+            try:
+                with wave.open(str(audio_path), "rb") as wf:
+                    if (
+                        wf.getnchannels() == 1
+                        and wf.getsampwidth() == 2
+                        and wf.getframerate() == 16000
+                    ):
+                        raw = wf.readframes(wf.getnframes())
+                        return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            except Exception as exc:
+                logger.warning("WAV 직접 로드 실패, 경로 폴백 사용: %s", exc)
+        return str(audio_path)
+
+    def unload(self) -> None:
+        with self._lock:
+            if self._model is not None or self._batched_pipeline is not None:
+                self._batched_pipeline = None
+                self._model = None
+                self._loaded_key = None
+                release_cuda_memory()

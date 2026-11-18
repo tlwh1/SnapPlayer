@@ -1,0 +1,282 @@
+{
+  "task": "Japanese ASR on clean synthetic Supertonic-3 speech; scores are a screening probe, not an anime-domain evaluation.",
+  "hardware": "CPU execution; report host CPU separately",
+  "results": {
+    "small_streaming": {
+      "label": "small_streaming",
+      "architecture": "SMALL_STREAMING",
+      "load_sec": 0.568,
+      "process_rss_before_mb": 37.3,
+      "process_rss_after_load_mb": 214.3,
+      "process_rss_peak_mb": 284.2,
+      "samples": 12,
+      "total_audio_sec": 42.841,
+      "total_inference_sec": 1.593,
+      "real_time_factor": 0.0372,
+      "audio_seconds_per_wall_second": 26.901,
+      "aggregate_cer": 0.0407,
+      "median_cer": 0.0,
+      "per_sample": [
+        {
+          "index": 1,
+          "reference_chars": 19,
+          "hypothesis_chars": 19,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.901,
+          "wall_sec": 0.1739,
+          "hypothesis": "本気で言ってる?あの橋もう半分崩れてるよ"
+        },
+        {
+          "index": 2,
+          "reference_chars": 21,
+          "hypothesis_chars": 22,
+          "edit_distance": 3,
+          "cer": 0.1429,
+          "audio_sec": 3.413,
+          "wall_sec": 0.1236,
+          "hypothesis": "冗談じゃない、名称を置いていけるわけないだろう"
+        },
+        {
+          "index": 3,
+          "reference_chars": 14,
+          "hypothesis_chars": 13,
+          "edit_distance": 2,
+          "cer": 0.1429,
+          "audio_sec": 2.926,
+          "wall_sec": 0.1183,
+          "hypothesis": "平気な振りはやめて震えてる"
+        },
+        {
+          "index": 4,
+          "reference_chars": 19,
+          "hypothesis_chars": 18,
+          "edit_distance": 2,
+          "cer": 0.1053,
+          "audio_sec": 3.762,
+          "wall_sec": 0.1407,
+          "hypothesis": "あと3分で列車が出る乗るなら今しかい"
+        },
+        {
+          "index": 5,
+          "reference_chars": 20,
+          "hypothesis_chars": 20,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 4.249,
+          "wall_sec": 0.1469,
+          "hypothesis": "課長には私から話すあなたは資料を仕上げて"
+        },
+        {
+          "index": 6,
+          "reference_chars": 15,
+          "hypothesis_chars": 15,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.065,
+          "wall_sec": 0.0996,
+          "hypothesis": "この店閉店したはずじゃなかった?"
+        },
+        {
+          "index": 7,
+          "reference_chars": 19,
+          "hypothesis_chars": 19,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.692,
+          "wall_sec": 0.142,
+          "hypothesis": "財布を拾っただけです中身は見ていません"
+        },
+        {
+          "index": 8,
+          "reference_chars": 19,
+          "hypothesis_chars": 19,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.483,
+          "wall_sec": 0.1501,
+          "hypothesis": "駅まで送るよ雨さっきより強くなってきた"
+        },
+        {
+          "index": 9,
+          "reference_chars": 9,
+          "hypothesis_chars": 9,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 1.95,
+          "wall_sec": 0.0629,
+          "hypothesis": "それ褒めてるつもり"
+        },
+        {
+          "index": 10,
+          "reference_chars": 21,
+          "hypothesis_chars": 21,
+          "edit_distance": 1,
+          "cer": 0.0476,
+          "audio_sec": 3.762,
+          "wall_sec": 0.1396,
+          "hypothesis": "1回だけチャンスをくれ次は絶対に失敗しない"
+        },
+        {
+          "index": 11,
+          "reference_chars": 23,
+          "hypothesis_chars": 23,
+          "edit_distance": 1,
+          "cer": 0.0435,
+          "audio_sec": 5.085,
+          "wall_sec": 0.1806,
+          "hypothesis": "暗証番号は4桁誕生日にするのはやめたほうがいい"
+        },
+        {
+          "index": 12,
+          "reference_chars": 22,
+          "hypothesis_chars": 22,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.553,
+          "wall_sec": 0.1145,
+          "hypothesis": "いいニュースと悪いニュース、どっちから聞きたい?"
+        }
+      ],
+      "model_root": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\moonshine-models\\download.moonshine.ai\\model\\small-streaming-ja\\quantized_26_08_23"
+    },
+    "tiny_streaming": {
+      "label": "tiny_streaming",
+      "architecture": "TINY_STREAMING",
+      "load_sec": 0.097,
+      "process_rss_before_mb": 78.8,
+      "process_rss_after_load_mb": 126.6,
+      "process_rss_peak_mb": 154.7,
+      "samples": 12,
+      "total_audio_sec": 42.841,
+      "total_inference_sec": 0.863,
+      "real_time_factor": 0.0202,
+      "audio_seconds_per_wall_second": 49.618,
+      "aggregate_cer": 0.0362,
+      "median_cer": 0.0,
+      "per_sample": [
+        {
+          "index": 1,
+          "reference_chars": 19,
+          "hypothesis_chars": 19,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.901,
+          "wall_sec": 0.0756,
+          "hypothesis": "本気で言ってるあの橋、もう半分崩れてるよ"
+        },
+        {
+          "index": 2,
+          "reference_chars": 21,
+          "hypothesis_chars": 23,
+          "edit_distance": 4,
+          "cer": 0.1905,
+          "audio_sec": 3.413,
+          "wall_sec": 0.0707,
+          "hypothesis": "冗談じゃない、ナショウを置いていけるわけないだろ"
+        },
+        {
+          "index": 3,
+          "reference_chars": 14,
+          "hypothesis_chars": 13,
+          "edit_distance": 1,
+          "cer": 0.0714,
+          "audio_sec": 2.926,
+          "wall_sec": 0.0615,
+          "hypothesis": "平気なふりはやめて、震えてる"
+        },
+        {
+          "index": 4,
+          "reference_chars": 19,
+          "hypothesis_chars": 17,
+          "edit_distance": 2,
+          "cer": 0.1053,
+          "audio_sec": 3.762,
+          "wall_sec": 0.0692,
+          "hypothesis": "あと三分で列車が出る乗るなら今しか"
+        },
+        {
+          "index": 5,
+          "reference_chars": 20,
+          "hypothesis_chars": 20,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 4.249,
+          "wall_sec": 0.086,
+          "hypothesis": "課長には私から話す。あなたは資料を仕上げて。"
+        },
+        {
+          "index": 6,
+          "reference_chars": 15,
+          "hypothesis_chars": 15,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.065,
+          "wall_sec": 0.055,
+          "hypothesis": "この店閉店したはずじゃなかった"
+        },
+        {
+          "index": 7,
+          "reference_chars": 19,
+          "hypothesis_chars": 19,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.692,
+          "wall_sec": 0.0825,
+          "hypothesis": "財布を拾っただけです。中身は見ていません。"
+        },
+        {
+          "index": 8,
+          "reference_chars": 19,
+          "hypothesis_chars": 19,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.483,
+          "wall_sec": 0.0833,
+          "hypothesis": "駅まで送るよ雨、さっきより強くなってきた"
+        },
+        {
+          "index": 9,
+          "reference_chars": 9,
+          "hypothesis_chars": 9,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 1.95,
+          "wall_sec": 0.0348,
+          "hypothesis": "それ褒めてるつもり"
+        },
+        {
+          "index": 10,
+          "reference_chars": 21,
+          "hypothesis_chars": 21,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.762,
+          "wall_sec": 0.0785,
+          "hypothesis": "一回だけチャンスをくれ、次は絶対に失敗しない"
+        },
+        {
+          "index": 11,
+          "reference_chars": 23,
+          "hypothesis_chars": 23,
+          "edit_distance": 1,
+          "cer": 0.0435,
+          "audio_sec": 5.085,
+          "wall_sec": 0.0977,
+          "hypothesis": "暗証番号は4桁誕生日にするのはやめたほうがいい"
+        },
+        {
+          "index": 12,
+          "reference_chars": 22,
+          "hypothesis_chars": 22,
+          "edit_distance": 0,
+          "cer": 0.0,
+          "audio_sec": 3.553,
+          "wall_sec": 0.0685,
+          "hypothesis": "いいニュースと悪いニュース、どっちから聞きたい"
+        }
+      ],
+      "model_root": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\moonshine-models\\download.moonshine.ai\\model\\tiny-streaming-ja\\quantized_26_08_23"
+    }
+  }
+}

@@ -1,0 +1,439 @@
+"""로컬 AI 모델 저장소(다운로드·삭제·용량 관리) 서비스."""
+
+from __future__ import annotations
+
+import gc
+import re
+import shutil
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from config import ASR_PRESETS, AppSettings
+from core.logger import get_logger
+from core.runtime_env import release_cuda_memory
+
+
+logger = get_logger("substream.service.model_manager")
+
+_REPO_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_RETIRED_MODEL_IDS = frozenset({"mradermacher/translategemma-4b-it-GGUF"})
+
+
+class ModelBusyError(RuntimeError):
+    """활성 작업/세션이 실행 중이라 모델을 삭제할 수 없을 때 발생하는 예외."""
+
+
+@dataclass(frozen=True)
+class ModelCatalogSpec:
+    """관리 대상 모델 메타데이터."""
+
+    model_id: str
+    category: str  # asr | llm | other
+    title: str
+    languages: str
+    description: str
+    approx_gb: float
+    preset_id: Optional[str] = None
+    is_active_default: bool = False
+    recommended: bool = True
+
+
+def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
+    """현재 프리셋 및 확장 선택 모델을 중앙 카탈로그로 구성합니다."""
+    default_asr_model = ASR_PRESETS.get(settings.default_asr_preset, {}).get(
+        "model", settings.default_asr_model
+    )
+    default_llm_model = settings.default_local_llm_model
+
+    specs = [
+        ModelCatalogSpec(
+            model_id="Systran/faster-whisper-large-v3",
+            category="asr",
+            title="Whisper Large-v3 (초정밀 · 다국어)",
+            languages="일본어 · 영어 · 중국어 · 한국어 등 다국어",
+            description="현재 기본 음성인식 프리셋(accurate_v3) 모델. 일본어뿐 아니라 영어·중국어 영상에도 그대로 사용 가능합니다.",
+            approx_gb=2.9,
+            preset_id="accurate_v3",
+            is_active_default=("Systran/faster-whisper-large-v3" == default_asr_model),
+        ),
+        ModelCatalogSpec(
+            model_id="unsloth/gemma-3-12b-it-GGUF",
+            category="llm",
+            title="Gemma-3 12B GGUF (고속 CUDA · 기본)",
+            languages="다국어 → 한국어 문맥 번역",
+            description="llama.cpp CUDA + FlashAttention(q8_0 KV)로 동작하는 기본 초고속 오프라인 번역 모델입니다.",
+            approx_gb=7.3,
+            preset_id="llm_local",
+            is_active_default=("unsloth/gemma-3-12b-it-GGUF" == default_llm_model),
+        ),
+        ModelCatalogSpec(
+            model_id="bullerwins/translategemma-12b-it-GGUF",
+            category="llm",
+            title="TranslateGemma 12B GGUF (번역 특화 · 고정밀)",
+            languages="55개 언어 ↔ 한국어 번역 특화",
+            description="Google 번역 특화 Gemma-3 12B Q4_K_M 모델로 일본어·영어·중국어 구어체 번역 정확도가 뛰어납니다.",
+            approx_gb=7.4,
+            preset_id="llm_local",
+            is_active_default=("bullerwins/translategemma-12b-it-GGUF" == default_llm_model),
+        ),
+        ModelCatalogSpec(
+            model_id="17slever17/translate-gemma-4-sub-e2b-GGUF",
+            category="llm",
+            title="TranslateGemma 4 Sub E2B GGUF (경량 · 실험용)",
+            languages="일본어 · 영어 · 중국어 등 → 한국어 자막 번역",
+            description="Q4_K_XL 약 3.2GB의 소형 번역 모델입니다. 12B보다 가볍게 실행해 비교할 수 있으며, 품질은 영상과 문맥에 따라 직접 확인해 주세요.",
+            approx_gb=3.2,
+            preset_id="llm_local",
+            is_active_default=("17slever17/translate-gemma-4-sub-e2b-GGUF" == default_llm_model),
+            recommended=True,
+        ),
+        ModelCatalogSpec(
+            model_id="Systran/faster-distil-whisper-large-v3",
+            category="asr",
+            title="Distil-Whisper Large-v3 (영어 초고속)",
+            languages="영어 전용",
+            description="영어 영상 시청 시 추론 속도를 크게 높여주는 경량 증류 모델(english_fast 프리셋). 필요할 때만 받아 쓰세요.",
+            approx_gb=1.5,
+            preset_id="english_fast",
+            is_active_default=("Systran/faster-distil-whisper-large-v3" == default_asr_model),
+        ),
+        ModelCatalogSpec(
+            model_id="Systran/faster-whisper-medium",
+            category="asr",
+            title="Whisper Medium (경량 다국어)",
+            languages="영어 · 일본어 · 다국어",
+            description="VRAM/디스크 부담이 적은 중형 다국어 ASR 모델입니다.",
+            approx_gb=1.5,
+            preset_id=None,
+            is_active_default=False,
+            recommended=False,
+        ),
+        ModelCatalogSpec(
+            model_id="deepdml/faster-whisper-large-v3-turbo-ct2",
+            category="asr",
+            title="Whisper Large-v3 Turbo (고속 다국어)",
+            languages="일본어 · 영어 · 중국어 등 다국어",
+            description="realtime_turbo 프리셋용 고속 CTranslate2 모델입니다. 속도 우선 작업이 필요할 때 받으세요.",
+            approx_gb=1.5,
+            preset_id="realtime_turbo",
+            is_active_default=("deepdml/faster-whisper-large-v3-turbo-ct2" == default_asr_model),
+            recommended=False,
+        ),
+        ModelCatalogSpec(
+            model_id="kotoba-tech/kotoba-whisper-v2.0-faster",
+            category="asr",
+            title="Kotoba-Whisper v2.0 (일본어 대화 특화)",
+            languages="일본어 전용",
+            description="jav_noise_robust 프리셋용 일본어 대화 특화 모델입니다. 필요 시에만 다운로드해 사용하세요.",
+            approx_gb=1.4,
+            preset_id="jav_noise_robust",
+            is_active_default=("kotoba-tech/kotoba-whisper-v2.0-faster" == default_asr_model),
+            recommended=False,
+        ),
+        ModelCatalogSpec(
+            model_id="quantumcookie/anime-whisper-ct2-fp16",
+            category="asr",
+            title="Anime-Whisper CT2 FP16 (애니메이션·성우 발성 특화)",
+            languages="일본어 특화 (애니메이션/BGM 환경)",
+            description="anime_whisper 프리셋용 모델입니다. 성우 감정 연기, 속삭임, 배경음악 혼합 구간의 일본어 인식을 개선합니다.",
+            approx_gb=1.6,
+            preset_id="anime_whisper",
+            is_active_default=("quantumcookie/anime-whisper-ct2-fp16" == default_asr_model),
+            recommended=False,
+        ),
+        ModelCatalogSpec(
+            model_id="Qwen/Qwen3-ASR-0.6B-hf",
+            category="asr",
+            title="Qwen3-ASR 0.6B (차세대 고속 다국어 엔진)",
+            languages="일본어 · 영어 · 중국어 · 한국어 등 다국어",
+            description="qwen3_asr_fast 프리셋용 Transformers 네이티브 모델입니다. 가볍고 빠른 차세대 ASR 추론을 제공합니다.",
+            approx_gb=1.5,
+            preset_id="qwen3_asr_fast",
+            is_active_default=("Qwen/Qwen3-ASR-0.6B-hf" == default_asr_model),
+            recommended=False,
+        ),
+        ModelCatalogSpec(
+            model_id="Qwen/Qwen3-ASR-1.7B-hf",
+            category="asr",
+            title="Qwen3-ASR 1.7B (차세대 고정밀 다국어 엔진)",
+            languages="일본어 · 영어 · 중국어 · 한국어 등 다국어",
+            description="qwen3_asr_pro 프리셋용 Transformers 네이티브 고정밀 모델입니다. 어려운 일본어/다국어 대사의 오인식을 줄입니다.",
+            approx_gb=3.8,
+            preset_id="qwen3_asr_pro",
+            is_active_default=("Qwen/Qwen3-ASR-1.7B-hf" == default_asr_model),
+            recommended=False,
+        ),
+    ]
+    return specs
+
+
+def _repo_id_to_cache_dirname(model_id: str) -> str:
+    owner, repo = model_id.split("/", 1)
+    return f"models--{owner}--{repo}"
+
+
+def _cache_dirname_to_repo_id(dirname: str) -> Optional[str]:
+    if not dirname.startswith("models--"):
+        return None
+    parts = dirname[len("models--") :].split("--", 1)
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    return f"{parts[0]}/{parts[1]}"
+
+
+def _dir_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    total = 0
+    for item in path.rglob("*"):
+        if item.is_file():
+            try:
+                total += item.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _has_snapshot_files(model_dir: Path) -> bool:
+    snap_dir = model_dir / "snapshots"
+    if not snap_dir.is_dir():
+        return False
+    for f in snap_dir.rglob("*"):
+        if f.is_file() and f.stat().st_size > 0:
+            return True
+    return False
+
+
+class ModelStorageService:
+    """로컬 HuggingFace 모델 캐시 조회·온디맨드 다운로드·삭제 관리자."""
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        *,
+        unload_hook: Optional[Callable[[], None]] = None,
+        busy_check: Optional[Callable[[], bool]] = None,
+        downloader_fn: Optional[Callable[[str, str, Path], None]] = None,
+    ) -> None:
+        self._settings = settings
+        self._models_dir = settings.resolve_path(settings.models_cache_dir)
+        self._models_dir.mkdir(parents=True, exist_ok=True)
+        self._unload_hook = unload_hook
+        self._busy_check = busy_check
+        self._downloader_fn = downloader_fn or self._default_download
+        self._lock = threading.Lock()
+        self._download_states: dict[str, dict[str, str]] = {}
+
+    @staticmethod
+    def _validate_model_id(model_id: str) -> str:
+        clean = (model_id or "").strip()
+        if (
+            not _REPO_ID_RE.match(clean)
+            or ".." in clean
+            or clean.startswith(".")
+            or clean.endswith(".")
+        ):
+            raise ValueError(f"올바르지 않은 모델 ID 형식입니다: {model_id}")
+        return clean
+
+    @staticmethod
+    def _default_download(model_id: str, category: str, cache_dir: Path) -> None:
+        if category == "asr" and "qwen3-asr" not in model_id.lower():
+            from faster_whisper.utils import download_model
+
+            download_model(model_id, cache_dir=str(cache_dir))
+        elif "gguf" in model_id.lower():
+            from huggingface_hub import hf_hub_download
+            from core.infra.translation.llama_cpp_adapter import infer_gguf_filename
+
+            hf_hub_download(
+                repo_id=model_id,
+                filename=infer_gguf_filename(model_id),
+                cache_dir=str(cache_dir),
+            )
+        else:
+            from huggingface_hub import snapshot_download
+
+            snapshot_download(model_id, cache_dir=str(cache_dir))
+
+    def _spec_map(self) -> dict[str, ModelCatalogSpec]:
+        return {spec.model_id: spec for spec in build_default_catalog(self._settings)}
+
+    def list_models(self) -> dict[str, Any]:
+        """설치 여부, 실 디스크 점유 용량, 다운로드 상태를 포함한 모델 목록을 반환합니다."""
+        self._models_dir.mkdir(parents=True, exist_ok=True)
+        spec_map = self._spec_map()
+        seen_ids: set[str] = set()
+        items: list[dict[str, Any]] = []
+
+        # 1) 카탈로그 우선 정렬
+        ordered_specs: list[ModelCatalogSpec] = list(spec_map.values())
+
+        # 2) 캐시 디렉터리 내 미등록 추가 모델도 누락 없이 스캔
+        for entry in sorted(self._models_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not entry.is_dir():
+                continue
+            repo_id = _cache_dirname_to_repo_id(entry.name)
+            if repo_id and repo_id not in spec_map and repo_id not in _RETIRED_MODEL_IDS:
+                ordered_specs.append(
+                    ModelCatalogSpec(
+                        model_id=repo_id,
+                        category="other",
+                        title=repo_id,
+                        languages="사용자 추가 캐시 모델",
+                        description="로컬 캐시에 존재하는 사용자/기타 모델입니다.",
+                        approx_gb=0.0,
+                        preset_id=None,
+                        is_active_default=False,
+                    )
+                )
+
+        with self._lock:
+            dl_snapshot = {k: dict(v) for k, v in self._download_states.items()}
+
+        total_used_bytes = 0
+        for spec in ordered_specs:
+            if spec.model_id in seen_ids:
+                continue
+            seen_ids.add(spec.model_id)
+            cache_dir = self._models_dir / _repo_id_to_cache_dirname(spec.model_id)
+            used_bytes = _dir_size_bytes(cache_dir) if cache_dir.is_dir() else 0
+            total_used_bytes += used_bytes
+            installed = cache_dir.is_dir() and _has_snapshot_files(cache_dir)
+            dl_info = dl_snapshot.get(spec.model_id, {"state": "idle", "message": ""})
+            items.append(
+                {
+                    "model_id": spec.model_id,
+                    "category": spec.category,
+                    "title": spec.title,
+                    "languages": spec.languages,
+                    "description": spec.description,
+                    "approx_gb": spec.approx_gb,
+                    "preset_id": spec.preset_id,
+                    "is_active_default": spec.is_active_default,
+                    "recommended": spec.recommended,
+                    "installed": installed,
+                    "installed_bytes": used_bytes,
+                    "installed_mb": round(used_bytes / (1024 * 1024), 1),
+                    "installed_gb": round(used_bytes / (1024**3), 2),
+                    "download_state": dl_info.get("state", "idle"),
+                    "download_message": dl_info.get("message", ""),
+                }
+            )
+
+        usage = shutil.disk_usage(self._models_dir)
+        return {
+            "models_dir": str(self._models_dir),
+            "total_used_bytes": total_used_bytes,
+            "total_used_gb": round(total_used_bytes / (1024**3), 2),
+            "disk_free_bytes": usage.free,
+            "disk_free_gb": round(usage.free / (1024**3), 1),
+            "models": items,
+        }
+
+    def start_download(self, model_id: str) -> dict[str, Any]:
+        """백그라운드 스레드로 지정 모델을 다운로드합니다."""
+        clean_id = self._validate_model_id(model_id)
+        if clean_id in _RETIRED_MODEL_IDS:
+            raise ValueError(f"평가 후 지원 목록에서 제외한 모델입니다: {clean_id}")
+        spec = self._spec_map().get(clean_id)
+        category = spec.category if spec else "asr"
+
+        with self._lock:
+            cur = self._download_states.get(clean_id, {})
+            if cur.get("state") == "downloading":
+                return {"model_id": clean_id, "state": "downloading", "started": False}
+            self._download_states[clean_id] = {
+                "state": "downloading",
+                "message": "모델 파일 다운로드 중...",
+            }
+
+        def _worker() -> None:
+            try:
+                logger.info("모델 온디맨드 다운로드 시작: %s (%s)", clean_id, category)
+                self._downloader_fn(clean_id, category, self._models_dir)
+                with self._lock:
+                    self._download_states[clean_id] = {
+                        "state": "completed",
+                        "message": "다운로드 완료",
+                    }
+                logger.info("모델 온디맨드 다운로드 완료: %s", clean_id)
+            except Exception as exc:
+                logger.exception("모델 다운로드 실패 (%s): %s", clean_id, exc)
+                with self._lock:
+                    self._download_states[clean_id] = {
+                        "state": "failed",
+                        "message": f"다운로드 실패: {exc}",
+                    }
+
+        threading.Thread(
+            target=_worker,
+            name=f"model-dl-{clean_id.replace('/', '_')}",
+            daemon=True,
+        ).start()
+        return {"model_id": clean_id, "state": "downloading", "started": True}
+
+    def delete_model(self, model_id: str) -> dict[str, Any]:
+        """지정 모델 캐시 디렉터리를 안전하게 삭제해 디스크 공간을 확보합니다."""
+        clean_id = self._validate_model_id(model_id)
+        if self._busy_check and self._busy_check():
+            raise ModelBusyError("실행 중인 작업 또는 실시간 플레이어 세션을 먼저 중단해 주세요.")
+
+        with self._lock:
+            if self._download_states.get(clean_id, {}).get("state") == "downloading":
+                raise ModelBusyError("다운로드가 진행 중인 모델은 삭제할 수 없습니다.")
+
+        dirname = _repo_id_to_cache_dirname(clean_id)
+        target_dir = (self._models_dir / dirname).resolve()
+        if target_dir.parent != self._models_dir.resolve():
+            raise ValueError("잘못된 모델 저장소 경로입니다.")
+        if not target_dir.exists():
+            raise FileNotFoundError(f"삭제할 모델 캐시가 존재하지 않습니다: {clean_id}")
+
+        # Windows mmap 파일 잠금 방지를 위해 로드된 GPU 엔진을 먼저 언로드
+        if self._unload_hook:
+            try:
+                self._unload_hook()
+            except Exception as exc:
+                logger.warning("모델 삭제 전 언로드 중 경고: %s", exc)
+        gc.collect()
+        release_cuda_memory()
+
+        freed_bytes = _dir_size_bytes(target_dir)
+        shutil.rmtree(target_dir)
+
+        lock_dir = (self._models_dir / ".locks" / dirname).resolve()
+        if lock_dir.exists() and str(lock_dir).startswith(str(self._models_dir.resolve())):
+            shutil.rmtree(lock_dir, ignore_errors=True)
+
+        with self._lock:
+            self._download_states.pop(clean_id, None)
+
+        logger.info("모델 캐시 삭제 완료: %s (%.1f MB 확보)", clean_id, freed_bytes / (1024**2))
+        return {
+            "model_id": clean_id,
+            "freed_bytes": freed_bytes,
+            "freed_mb": round(freed_bytes / (1024**2), 1),
+        }
+
+    def prune_non_default_models(self) -> dict[str, Any]:
+        """현재 기본 프리셋에 속하지 않는 미사용 캐시 모델을 일괄 삭제합니다."""
+        if self._busy_check and self._busy_check():
+            raise ModelBusyError("실행 중인 작업 또는 실시간 플레이어 세션을 먼저 중단해 주세요.")
+
+        listing = self.list_models()
+        deleted: list[str] = []
+        total_freed = 0
+        for item in listing["models"]:
+            if item["installed"] and not item["is_active_default"]:
+                res = self.delete_model(item["model_id"])
+                deleted.append(item["model_id"])
+                total_freed += int(res["freed_bytes"])
+
+        return {
+            "deleted_models": deleted,
+            "freed_bytes": total_freed,
+            "freed_gb": round(total_freed / (1024**3), 2),
+        }

@@ -1,0 +1,485 @@
+"""자막 번역 어조(존댓말/반말) 일관성 추적 및 비파괴적 어미 정규화 모듈.
+
+동일 화자(또는 단독 나레이션)가 배치 경계·컨텍스트 단절로 인해
+'해요체(~해요/~예요)'와 '반말(~어/~야)' 사이를 불규칙하게 오가는 현상을 방지하기 위해,
+1) 이중언어 직전 문맥(`원문 => 한국어 번역문`) 포맷팅,
+2) 화자별 말투 락(`SpeakerRegisterTracker`) 추론·유지,
+3) 명백한 한국어 종결어미 이탈만 교정하는 안전 정규화기를 제공합니다.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Optional, Sequence
+
+_STAGE_TAG_ONLY_RE = re.compile(r"^[\[(].*[\])]$")
+_TRAILING_PUNCT_RE = re.compile(r"(?P<body>.*?)(?P<punct>[.?!~\s\"”’\)\]]*)$")
+
+# 일본어 원문이 명확한 정중체(です/ます) 또는 단정 반말(だ/じゃん)인지 판별
+_JA_POLITE_END_RE = re.compile(
+    r"(?:です|ます|ません|でした|ましょう|でしょうか|でございます|ください|なさい|ませんか)[かとねよな]?[。．.?!~！？」』\s]*$"
+)
+_JA_CASUAL_END_RE = re.compile(
+    r"(?:だ|だろ|だろう|じゃん|ぜ|ぞ|かな|だわ|だよ|だね|ちゃう|てる|てた)[。．.?!！？」』\s]*$"
+)
+
+# 한국어 요체 종결 중 명사 어근('-요') 오탐 방지 목록
+_NOMINAL_YO_STEMS = (
+    "필요", "주요", "개요", "재료", "수요", "음료", "연료", "원료",
+    "치료", "완료", "종료", "진료", "강요", "중요", "요요", "교요",
+    "월요", "화요", "수요", "목요", "금요", "토요", "일요",
+)
+
+# 명사+조사('-해', '-와') 오탐 방지: 연결/후치사로 끝나는 어절은 반말 종결이 아님
+_NON_CASUAL_CONNECTIVE_TOKENS: frozenset[str] = frozenset(
+    {
+        "위해", "대해", "통해", "관해", "향해", "인해", "비해",
+        "위하여", "대하여", "통하여", "관하여", "향하여", "인하여", "비하여",
+    }
+)
+
+# 1) 명백한 해요체/하십시오체 탐지 패턴 (마지막 공백 구분 어절 기준)
+_POLITE_END_RE = re.compile(
+    r"(?:"
+    r"[가-힣]+(?:습니다|ㅂ니다|습니까|ㅂ니까|십시오|시죠|세요|셔요|드려요|주세요|마세요)"
+    r"|[가-힣]*(?:아니|이)?에요|[가-힣]*(?:거|아니|[가-힣])예요"
+    r"|[가-힣]+(?:어요|아요|여요|해요|돼요|봐요|줘요|와요|가요|나요|까요|네요|군요|래요|대요|잖아요|거든요|던데요|는데요|은데요|ㄴ데요|인데요|데요|게요|려요|져요|쳐요|켜요|펴요|혀요|고요|서요|도요|죠)"
+    r")$"
+)
+
+# 2) 명백한 반말(해체/해라체) 종결 탐지 패턴 (단순 명사 어말과 구별)
+_COMMON_HAE_PREDICATE_STEMS = (
+    "필요|유용|가능|불가능|중요|충분|궁금|미안|사랑|고민|생각|기대|사용|추천|촬영|편집|"
+    "설명|준비|시작|확인|연결|선택|유지|포함|제공|비교|부족|만족|편리|불편|완벽|간단|"
+    "복잡|분명|확실|유명|특별|이상|비슷|다양|어색|익숙|신선|조용|깨끗|따뜻|시원|안전|"
+    "위험|행복|지루|심심|피곤|건강|대단|솔직|좋아|싫어|해야"
+)
+_CASUAL_YA_NOUNS = (
+    "아니|거|이거|그거|저거|뭐|진짜|가짜|최고|누구|여기|거기|저기|어디|"
+    "하나|번째|마찬가지|친구|문제|차이"
+)
+_NON_CASUAL_YA_NOUNS: frozenset[str] = frozenset(
+    {"야", "광야", "황야", "심야", "금야", "백야", "가야", "마야", "인야", "밤야", "우야"}
+)
+
+
+def _is_vowel_ending_casual_ya(token: str) -> bool:
+    """받침 없는 한글 명사+서술격 '-야'(예: 가지야, 하나야, 카메라야)인지 판별합니다."""
+    if not token.endswith("야") or len(token) < 2 or token.endswith("이야"):
+        return False
+    if token in _NON_CASUAL_YA_NOUNS:
+        return False
+    prev_ch = token[-2]
+    code = ord(prev_ch) - 0xAC00
+    return 0 <= code <= 11171 and (code % 28) == 0
+
+_CASUAL_END_RE = re.compile(
+    r"(?:"
+    r"[가-힣]*(?:했|였|었|았|겠|졌|됐|왔|갔|났|봤|줬|섰|셨|잤|컸|썼|껐|떴|찼|팠|탔|샀|렸|겼|녔|쳤|켰|폈|혔|있|없)(?:어|지|다|네|구나)"
+    r"|(?:좋|많|적|작|낮|높|넓|좁|짧|맞|같|괜찮|그렇|않)아"
+    r"|(?:싫|크|길|멀|적|덜|있|없)어"
+    r"|[가-힣]*(?:최고|대박|좋|싫|맞|같|괜찮|그렇|예쁘|바쁘|슬프|기쁘|귀엽|멋지|재밌|맛있|편하|유용하|필요하|가능하|중요하)네"
+    r"|(?:아파|예뻐|바빠|슬퍼|기뻐|무서워|추워|더워|쉬워|어려워|달라|몰라|알아|괜찮아|그래|싫어)"
+    r"|[가-힣]*(?:잖아|거든|던데|는데|더라고|할게|줄게|갈게|볼게|올게|먹을게|할래|갈래|볼래|줄래|먹을래)"
+    rf"|[가-힣]*(?:{_COMMON_HAE_PREDICATE_STEMS})해"
+    r"|[가-힣]+(?:어야|아야|여야|해야|돼|해|줘|봐|냐|니)"
+    r"|(?:돼|줘|봐|와)"
+    r"|(?:이리|다녀|가져|들어|갔다)와"
+    rf"|(?:{_CASUAL_YA_NOUNS})야"
+    r"|[A-Za-z0-9]+야"
+    r"|[가-힣]+이야"
+    r"|[가-힣]*(?:있다|없다|같다|싶다|좋다|싫다|된다|한다|온다|간다)"
+    r")$"
+)
+
+
+def _has_jongseong(ch: str) -> bool:
+    code = ord(ch) - 0xAC00
+    if 0 <= code <= 11171:
+        return (code % 28) != 0
+    return False
+
+
+def format_bilingual_context_entry(
+    source_text: str,
+    translated_text: str = "",
+    speaker: str = "",
+) -> str:
+    """`[Previous Context]` 에 원문과 확정된 한국어 번역문(어조 기준점)을 1줄로 병기합니다."""
+    src = re.sub(r"\s+", " ", (source_text or "").strip())
+    tgt = re.sub(r"\s+", " ", (translated_text or "").strip())
+    spk = (speaker or "").strip()
+    if not src or _STAGE_TAG_ONLY_RE.fullmatch(src):
+        return ""
+    if tgt and _STAGE_TAG_ONLY_RE.fullmatch(tgt):
+        return ""
+    prefix = f"[{spk}] " if spk else ""
+    if tgt and tgt != src:
+        return f"{prefix}{src} => {tgt}"
+    return f"{prefix}{src}"
+
+
+def _is_past_or_exist_stem(ch: str) -> bool:
+    code = ord(ch) - 0xAC00
+    if 0 <= code <= 11171:
+        return (code % 28) == 20 or ch in ("있", "없")
+    return False
+
+
+def _detect_clause_register(clause: str) -> Optional[str]:
+    clean = (clause or "").strip()
+    if not clean or "..." in clean[-4:] or "…" in clean[-2:]:
+        return None
+    if _STAGE_TAG_ONLY_RE.fullmatch(clean):
+        return None
+
+    m = _TRAILING_PUNCT_RE.match(clean)
+    body = (m.group("body") if m else clean).strip()
+    if not body:
+        return None
+    last_tok = re.split(r"\s+", body)[-1]
+    if not re.search(r"[가-힣]", last_tok):
+        return None
+
+    # 명사 '-요' 및 전치사성 연결어('위해/대해/통해' 등) 오탐 제외
+    if any(last_tok.endswith(stem) for stem in _NOMINAL_YO_STEMS):
+        return None
+    if last_tok in _NON_CASUAL_CONNECTIVE_TOKENS:
+        return None
+
+    if _POLITE_END_RE.fullmatch(last_tok):
+        return "polite"
+
+    # '-이야'는 직전 음절에 받침이 있을 때만, '-야'는 받침 없는 명사일 때 서술격 조사 반말로 인정
+    if last_tok.endswith("이야") and len(last_tok) >= 3 and _has_jongseong(last_tok[-3]):
+        return "casual"
+    if _is_vowel_ending_casual_ya(last_tok):
+        return "casual"
+
+    # 쌍시옷(ㅆ) 과거/추측 어간('꿈꿨어', '멋졌지', '배웠네' 등) 및 '있/없'+어/지/다/네/구나
+    if len(last_tok) >= 2 and last_tok[-1] in ("어", "지", "다", "네") and _is_past_or_exist_stem(last_tok[-2]):
+        return "casual"
+    if len(last_tok) >= 3 and last_tok.endswith("구나") and _is_past_or_exist_stem(last_tok[-3]):
+        return "casual"
+
+    if _CASUAL_END_RE.fullmatch(last_tok):
+        return "casual"
+    if last_tok == "해" and re.search(r"[가-힣]+(?:면|아|어|야|까|게|고|도|만|잘|못|안)\s+해$", body):
+        return "casual"
+
+    return None
+
+
+def detect_korean_register(text: str) -> Optional[str]:
+    """한국어 자막 문자열의 최종 문장 종결 어조(`polite` | `casual` | `None`)를 판별합니다."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    flat = re.sub(r"\s+", " ", raw)
+    return _detect_clause_register(flat)
+
+
+def source_marked_register(source_text: str, source_lang: str = "en") -> Optional[str]:
+    """원문 자체에 명시적인 존대/반말 문법 표지가 있는 경우(현재 일본어)만 반환합니다."""
+    lang = (source_lang or "").split("-")[0].strip().lower()
+    src = (source_text or "").strip()
+    if not src or lang != "ja":
+        return None
+    if _JA_POLITE_END_RE.search(src):
+        return "polite"
+    if _JA_CASUAL_END_RE.search(src):
+        return "casual"
+    return None
+
+
+# 순서 중요: 구체적 어미부터 일반 어미 순으로 변환
+_CASUAL_TO_POLITE_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"아니야$"), "아니에요"),
+    (re.compile(r"(거|건가|건)야$"), "거예요"),
+    (re.compile(rf"({_CASUAL_YA_NOUNS})야$"), r"\1예요"),
+    (re.compile(r"([A-Za-z0-9]+)야$"), r"\1예요"),
+    (re.compile(r"([가-힣])이야$"), r"\1이에요"),
+    (
+        re.compile(r"([가-힣]*(?:했|였|었|았|겠|졌|됐|왔|갔|났|봤|줬|섰|셨|잤|컸|썼|껐|떴|찼|팠|탔|샀|렸|겼|녔|쳤|켰|폈|혔|있|없))어$"),
+        r"\1어요",
+    ),
+    (re.compile(r"([가-힣]*(?:했|였|었|았|겠|됐|졌|났|봤|줬|섰|셨|왔|갔))지$"), r"\1죠"),
+    (re.compile(r"([가-힣]*(?:했|였|었|았|겠|됐|졌|났|봤|줬|섰|셨|왔|갔|최고|대박|좋|싫|맞|같|괜찮|그렇|예쁘|바쁘|슬프|기쁘|귀엽|멋지|재밌|맛있|편하|유용하|필요하|가능하|중요하))네$"), r"\1네요"),
+    (re.compile(r"([가-힣]*(?:했|였|었|았|겠|있|없))다$"), r"\1어요"),
+    (re.compile(r"(좋|많|적|작|낮|높|넓|좁|짧|맞|같|괜찮|않)아$"), r"\1아요"),
+    (re.compile(r"(싫|크|길|멀|덜)어$"), r"\1어요"),
+    (re.compile(r"(좋|싫|같|많|적)다$"), r"\1아요"),
+    (re.compile(r"(크)다$"), "커요"),
+    (re.compile(r"(쉽)다$"), "쉬워요"),
+    (re.compile(r"(된다)$"), "돼요"),
+    (re.compile(r"(한다)$"), "해요"),
+    (re.compile(r"(온다)$"), "와요"),
+    (re.compile(r"(간다)$"), "가요"),
+    (re.compile(r"(싶)다$"), "싶어요"),
+    (re.compile(r"(아파|예뻐|바빠|슬퍼|기뻐|무서워|추워|더워|쉬워|어려워|달라|몰라|알아|괜찮아|그래|싫어)$"), r"\1요"),
+    (re.compile(r"([가-힣]*(?:잖아|거든|던데|는데|더라고))$"), r"\1요"),
+    (re.compile(rf"([가-힣]*(?:{_COMMON_HAE_PREDICATE_STEMS})해)$"), r"\1요"),
+    (re.compile(r"([가-힣]+(?:할게|줄게|갈게|볼게|올게|할래|갈래|볼래|줄래|나눠줘|보여줘|알려줘|도와줘|해봐|가봐|와봐|해야해|해야돼))$"), r"\1요"),
+    (re.compile(r"^(줘|봐|해|돼|와)$"), r"\1요"),
+)
+
+_POLITE_TO_CASUAL_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"아니에요$"), "아니야"),
+    (re.compile(r"거예요$"), "거야"),
+    (re.compile(r"(뭐|진짜|최고|가짜|누구|여기|거기|저기|어디)예요$"), r"\1야"),
+    (re.compile(r"([가-힣])이에요$"), r"\1이야"),
+    (re.compile(r"([가-힣])예요$"), r"\1야"),
+    (re.compile(r"([가-힣]*(?:했|였|었|았|겠|졌|됐|왔|갔|났|봤|줬|섰|셨|있|없))어요$"), r"\1어"),
+    (re.compile(r"([가-힣]*(?:했|였|었|았|겠))죠$"), r"\1지"),
+    (re.compile(r"([가-힣]*(?:잖아|거든|던데|는데|인데|은데|ㄴ데|군|네|래|대))요$"), r"\1"),
+    (re.compile(r"([가-힣]+)게요$"), r"\1게"),
+    (re.compile(r"([가-힣]+)세요$"), r"\1"),
+    (re.compile(r"(아파|예뻐|바빠|슬퍼|기뻐|무서워|추워|더워|쉬워|어려워|달라|몰라|알아|괜찮아|그래|좋아|싫어|맞아|같아)요$"), r"\1"),
+    (re.compile(r"([가-힣]+(?:어|아|해|돼|봐|줘|와|가|나|셔|려|져|쳐|켜|펴|혀|고))요$"), r"\1"),
+    (re.compile(r"([가-힣]*(?:었|았|였|겠|했))습니다$"), r"\1어"),
+    (re.compile(r"입니다$"), "이야"),
+    (re.compile(r"합니다$"), "해"),
+    (re.compile(r"됩니다$"), "돼"),
+    (re.compile(r"있습니다$"), "있어"),
+    (re.compile(r"없습니다$"), "없어"),
+    (re.compile(r"([가-힣]+)죠$"), r"\1지"),
+)
+
+
+def _convert_last_token(last_tok: str, target_register: str) -> Optional[str]:
+    if target_register == "polite":
+        if len(last_tok) >= 2 and last_tok.endswith("어") and _is_past_or_exist_stem(last_tok[-2]):
+            return f"{last_tok}요"
+        for pat, repl in _CASUAL_TO_POLITE_TABLE:
+            if pat.search(last_tok):
+                # `-이야` -> `-이에요` 는 직전 음절 받침 여부 검증
+                if pat.pattern == r"([가-힣])이야$":
+                    if len(last_tok) < 3 or not _has_jongseong(last_tok[-3]):
+                        continue
+                converted = pat.sub(repl, last_tok, count=1)
+                if converted != last_tok:
+                    return converted
+        if _is_vowel_ending_casual_ya(last_tok):
+            return f"{last_tok[:-1]}예요"
+        return None
+
+    if target_register == "casual":
+        if len(last_tok) >= 3 and last_tok.endswith("어요") and _is_past_or_exist_stem(last_tok[-3]):
+            return last_tok[:-1]
+        for pat, repl in _POLITE_TO_CASUAL_TABLE:
+            if pat.search(last_tok):
+                if pat.pattern == r"([가-힣])이에요$":
+                    if len(last_tok) < 4 or not _has_jongseong(last_tok[-4]):
+                        continue
+                if any(last_tok.endswith(stem) for stem in _NOMINAL_YO_STEMS):
+                    continue
+                converted = pat.sub(repl, last_tok, count=1)
+                if converted != last_tok:
+                    return converted
+        return None
+
+    return None
+
+
+_FORMAL_TO_HAEYO_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^합니다$"), "해요"),
+    (re.compile(r"^됩니다$"), "돼요"),
+    (re.compile(r"^있습니다$"), "있어요"),
+    (re.compile(r"^없습니다$"), "없어요"),
+    (re.compile(r"([가-힣]+)합니다$"), r"\1해요"),
+    (re.compile(r"([가-힣]+)됩니다$"), r"\1돼요"),
+    (re.compile(r"([가-힣]+)있습니다$"), r"\1있어요"),
+    (re.compile(r"([가-힣]+)없습니다$"), r"\1없어요"),
+)
+
+
+def convert_korean_register(
+    text: str,
+    target_register: str,
+    *,
+    harmonize_formal: bool = False,
+) -> str:
+    """문장 끝 어조가 `target_register`(`polite`|`casual`)와 반대일 때 자연스럽게 어미를 교정합니다."""
+    if target_register not in ("polite", "casual"):
+        return text
+    raw = (text or "").strip()
+    if not raw:
+        return text
+
+    m = _TRAILING_PUNCT_RE.match(raw)
+    if m is None:
+        return text
+    body = m.group("body")
+    punct = m.group("punct") or ""
+    if not body:
+        return text
+
+    # 줄바꿈 등 공백 구분을 그대로 보존하며 마지막 토큰만 안전 치환
+    last_space = max(body.rfind(" "), body.rfind("\n"), body.rfind("\t"))
+    prefix = body[: last_space + 1] if last_space >= 0 else ""
+    last_tok = body[last_space + 1 :] if last_space >= 0 else body
+
+    if harmonize_formal and target_register == "polite" and last_tok.endswith(("합니다", "됩니다", "있습니다", "없습니다")):
+        for pat, repl in _FORMAL_TO_HAEYO_TABLE:
+            if pat.search(last_tok):
+                converted = pat.sub(repl, last_tok, count=1)
+                if converted != last_tok:
+                    return f"{prefix}{converted}{punct}"
+
+    current = detect_korean_register(raw)
+    if current is None or current == target_register:
+        return text
+
+    converted_tok = _convert_last_token(last_tok, target_register)
+    if not converted_tok:
+        return text
+    return f"{prefix}{converted_tok}{punct}"
+
+
+@dataclass
+class SpeakerRegisterTracker:
+    """화자별 한국어 말투(존댓말/반말) 누적 빈도를 추적하고 일정 신뢰도 이상 시 고정합니다."""
+
+    counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    locked: dict[str, str] = field(default_factory=dict)
+    preferred_register: str = "auto"
+
+    def _normalized_pref(self) -> Optional[str]:
+        pref = (self.preferred_register or "auto").strip().lower()
+        return pref if pref in ("polite", "casual") else None
+
+    @staticmethod
+    def _norm_speaker(speaker: str) -> str:
+        clean = (speaker or "").strip()
+        return clean if clean else "_default"
+
+    def get_register_hint(self, speaker: str = "") -> Optional[str]:
+        """화자에게 확정된 말투가 있으면 반환하고, 없으면 가장 일관된 다수 우세 어조를 반환합니다."""
+        pref = self._normalized_pref()
+        if pref is not None:
+            return pref
+        key = self._norm_speaker(speaker)
+        if key in self.locked:
+            return self.locked[key]
+        bucket = self.counts.get(key)
+        if not bucket:
+            return None
+        p_cnt = bucket.get("polite", 0)
+        c_cnt = bucket.get("casual", 0)
+        if p_cnt > c_cnt:
+            return "polite"
+        if c_cnt > p_cnt:
+            return "casual"
+        return None
+
+    def resolve_batch_targets(
+        self,
+        speakers: Sequence[str],
+        source_texts: Sequence[str],
+        translated_texts: Sequence[str],
+        *,
+        source_lang: str = "en",
+        target_lang: str = "ko",
+        context_before: Optional[Sequence[str]] = None,
+    ) -> list[str]:
+        """배치 내 동일 화자의 번역문을 우세/고정 어조로 일관화하고 누적 잠금을 갱신합니다."""
+        if not translated_texts or not (target_lang or "ko").strip().lower().startswith("ko"):
+            return list(translated_texts)
+
+        # 배치 내 화자별 표본 집계 (원문에 명확한 존대/반말 표지가 있으면 별도 기록)
+        batch_counts: dict[str, dict[str, int]] = {}
+        first_seen: dict[str, str] = {}
+        for idx, ko_txt in enumerate(translated_texts):
+            key = self._norm_speaker(speakers[idx] if idx < len(speakers) else "")
+            reg = detect_korean_register(ko_txt)
+            if reg in ("polite", "casual"):
+                bucket = batch_counts.setdefault(key, {"polite": 0, "casual": 0})
+                bucket[reg] += 1
+                first_seen.setdefault(key, reg)
+
+        ctx_reg: Optional[str] = None
+        for c in reversed(list(context_before or [])):
+            # `SRC => KO` 또는 한국어 문장에서 직전 문맥 어조 추출
+            part = c.split("=>", 1)[-1].strip() if "=>" in c else c
+            det = detect_korean_register(part)
+            if det in ("polite", "casual"):
+                ctx_reg = det
+                break
+
+        src_code = (source_lang or "en").split("-")[0].strip().lower()
+        pref = self._normalized_pref()
+        speaker_target: dict[str, str] = {}
+        all_keys = {
+            self._norm_speaker(speakers[i] if i < len(speakers) else "")
+            for i in range(len(translated_texts))
+        }
+        for key in all_keys:
+            if pref is not None:
+                speaker_target[key] = pref
+                self.locked[key] = pref
+                continue
+            if key in self.locked:
+                speaker_target[key] = self.locked[key]
+                continue
+            hist = self.counts.get(key, {"polite": 0, "casual": 0})
+            cur = batch_counts.get(key, {"polite": 0, "casual": 0})
+            tot_p = hist.get("polite", 0) + cur.get("polite", 0)
+            tot_c = hist.get("casual", 0) + cur.get("casual", 0)
+            if tot_p > tot_c:
+                chosen = "polite"
+            elif tot_c > tot_p:
+                chosen = "casual"
+            elif ctx_reg in ("polite", "casual"):
+                chosen = ctx_reg
+            else:
+                # 명시적 존대 우세가 없으면 브이로그/혼잣말/나레이션에 자연스러운 반말(casual)을 기본 채택
+                chosen = "casual"
+            speaker_target[key] = chosen
+
+        out: list[str] = []
+        for idx, ko_txt in enumerate(translated_texts):
+            src_txt = source_texts[idx] if idx < len(source_texts) else ""
+            key = self._norm_speaker(speakers[idx] if idx < len(speakers) else "")
+            target_reg = speaker_target.get(key)
+            src_mark = None if pref is not None else source_marked_register(src_txt, source_lang)
+
+            # 일본어 등에서 원문 종결이 명확하게 다른 어조면 원문 존비어를 우선 존중
+            eff_target = src_mark if src_mark is not None else target_reg
+            harmonized = (
+                convert_korean_register(ko_txt, eff_target, harmonize_formal=(pref == "polite"))
+                if eff_target
+                else ko_txt
+            )
+            out.append(harmonized)
+
+            final_reg = detect_korean_register(harmonized) or target_reg
+            if final_reg in ("polite", "casual"):
+                hist_b = self.counts.setdefault(key, {"polite": 0, "casual": 0})
+                hist_b[final_reg] += 1
+
+        # 표본 >= 3 및 우위 차이 >= 2 확보 시 해당 화자 어조 영구 잠금
+        for key in all_keys:
+            if key in self.locked:
+                continue
+            hist_b = self.counts.get(key)
+            if not hist_b:
+                continue
+            p_n = hist_b.get("polite", 0)
+            c_n = hist_b.get("casual", 0)
+            if max(p_n, c_n) >= 3 and abs(p_n - c_n) >= 2:
+                self.locked[key] = "polite" if p_n > c_n else "casual"
+
+        return out
+
+    def snapshot_hints(self) -> dict[str, str]:
+        """현재 화자별 고정/우세 어조 사전을 스레드 안전 스냅샷으로 반환합니다."""
+        out: dict[str, str] = {}
+        pref = self._normalized_pref()
+        if pref is not None:
+            out["_default"] = pref
+        for key in set(self.counts.keys()) | set(self.locked.keys()):
+            reg = self.get_register_hint(key if key != "_default" else "")
+            if reg:
+                out[key] = reg
+        return out

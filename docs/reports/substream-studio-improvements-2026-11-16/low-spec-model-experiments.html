@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SubStream Studio · 저사양 모델 실험</title>
+<style>
+:root{--ink:#1b3038;--muted:#53676e;--green:#087866;--lime:#dff2e9;--gold:#ad7422;--amber:#fff2dc;--line:#d7e2df;--bg:#f2f5f2;--paper:#fff;--red:#9a3f36}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 'Malgun Gothic',Arial,sans-serif;word-break:keep-all;overflow-wrap:anywhere}main{max-width:1180px;margin:auto;padding:28px 26px 72px}header{background:#17333b;color:#fff;border-radius:22px;padding:36px}header .eyebrow{color:#9ce5ce;letter-spacing:2px;font-size:12px}h1{font-size:clamp(30px,4vw,46px);line-height:1.35;margin:12px 0}header p{color:#d3e2e2;margin:0;max-width:900px}.meta{font-size:12px;color:#b1c8cb;margin-top:20px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}.metric,.card{border:1px solid var(--line);background:var(--paper);border-radius:14px;padding:18px}.metric b{display:block;font-size:28px;line-height:1.25;color:var(--green)}.metric span,.small{font-size:12px;color:var(--muted)}section{margin-top:38px}h2{font-size:24px;line-height:1.4;margin:0 0 14px}h3{font-size:18px;margin:0 0 8px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.tag{display:inline-block;border-radius:99px;padding:3px 10px;background:var(--lime);color:var(--green);font-size:12px;font-weight:bold}.tag.amber{background:var(--amber);color:var(--gold)}.tag.red{background:#f7e6e3;color:var(--red)}.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff}table{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}th,td{text-align:left;vertical-align:top;padding:12px 14px;border-bottom:1px solid var(--line)}th{background:#e3ece8}tr:last-child td{border-bottom:0}.note{background:#e4f0e9;border-left:4px solid var(--green);border-radius:0 12px 12px 0;margin:16px 0;padding:16px 20px}.note.amber{background:var(--amber);border-color:var(--gold)}.note.red{background:#f7e6e3;border-color:var(--red)}a{color:var(--green);text-underline-offset:3px}code{background:#e7ecea;padding:2px 5px;border-radius:4px;font-size:13px}details{background:#fff;border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:14px 18px}summary{font-weight:bold;cursor:pointer}ul,ol{padding-left:23px}li{margin:6px 0}.fail{color:var(--red);font-weight:bold}.ok{color:var(--green);font-weight:bold}.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}.source-list{font-size:13px}footer{border-top:1px solid var(--line);margin-top:40px;padding-top:16px;color:var(--muted);font-size:12px}@media(max-width:760px){main{padding:14px 12px 42px}header{padding:24px}.metrics{grid-template-columns:1fr 1fr}.grid,.cols{grid-template-columns:1fr}.metric,.card{padding:15px}h2{font-size:21px}.table-wrap{position:relative}.table-wrap:after{content:"표는 좌우로 밀어 전체 열 확인";display:block;padding:7px 12px;text-align:right;color:var(--muted);font-size:11px;border-top:1px solid var(--line);background:#f7faf8}}@media print{body{background:white}main{padding:0}header{background:white;color:var(--ink);border:2px solid var(--ink)}header p,.meta,.eyebrow{color:var(--muted)}details{display:block}.card,.metric,tr{break-inside:avoid}}
+</style>
+</head>
+<body><main>
+<header>
+  <div class="eyebrow">SUBSTREAM STUDIO · MODEL EXPERIMENT REPORT</div>
+  <h1>작은 모델, 실제로 빨라졌나?<br>다운로드·실측·적용 판단</h1>
+  <p>일반 4B의 품질 저하를 확인한 뒤, 자막 특화 Translate Gemma 4 Sub E2B와 일본어 스트리밍 Moonshine을 직접 내려받아 앱 경로와 CPU/GPU 조건에서 측정했습니다. 실험 결과와 코드 반영 상태를 분리해 기록합니다.</p>
+  <div class="meta">2026-11-16 · Windows · NVIDIA RTX 4080 16GB · 호스트 RAM 32GB · CPU 16 논리 프로세서</div>
+</header>
+<div class="metrics">
+  <div class="metric"><b>20 / 24</b><span>E2B 수동 의미 검수 · 현 코드 프롬프트</span></div>
+  <div class="metric"><b>9.71 줄/초</b><span>E2B · 앱 번역 helper · 3회 누적 평균</span></div>
+  <div class="metric"><b>~3.0 GB</b><span>E2B 실행 중 프로세스 트리 RSS 최고</span></div>
+  <div class="metric"><b>선택 가능</b><span>E2B를 번역 모델로 등록 · 기본값은 12B</span></div>
+</div>
+
+<section>
+  <h2>적용 판단</h2>
+  <div class="note"><strong>E2B는 선택형 저자원 번역 모델 후보로 적용할 가치가 있습니다.</strong> 같은 자막 helper 경로에서 Gemma 3 12B 대비 약 3배 빠르게 처리했고, 별도 배경 점유가 있는 GPU에서도 약 2.5GB 정도만 추가 사용한 것으로 관측됐습니다. 의미 검수는 20/24로 현재 12B의 21/24에 근접했습니다.</div>
+  <div class="grid">
+    <article class="card"><span class="tag">적용됨</span><h3>선택형 경량 번역 모델</h3><p>3.18GB GGUF를 플레이어·일괄 작업의 로컬 번역 모델 목록에 추가했습니다. 기존 12B를 기본값으로 유지하며, E2B를 선택한 경우에만 작은 모델에 맞는 실행 옵션을 적용합니다.</p></article>
+    <article class="card"><span class="tag amber">적용됨</span><h3>짧은 출력에서 생각 토큰 차단</h3><p>기본 llama.cpp 실행에서는 모델이 “Thinking Process”를 출력하거나 짧은 생성 한도를 소진했습니다. <code>--reasoning off</code>와 <code>--reasoning-budget 0</code>을 E2B 실행에만 지정하도록 반영했습니다.</p></article>
+    <article class="card"><span class="tag red">미확정</span><h3>전체 앱 최소 사양</h3><p>ASR·번역·TTS·영상 재생을 동시에 8GB급 또는 저사양 기기에서 검증하지 않았습니다. 이 결과로 최소 GPU나 시스템 RAM을 공표할 수 없습니다.</p></article>
+  </div>
+  <p class="small">현재 반영 상태: 모델 관리에서 E2B를 번역 LLM으로 분류하고, 플레이어·일괄 번역 선택 목록에서 선택할 수 있습니다. E2B 실행에 필요한 llama.cpp 옵션은 모델에만 적용하며 서버 기본값은 기존 Gemma 3 12B입니다. 평가 후 제거한 TranslateGemma 4B는 복구하지 않았습니다.</p>
+</section>
+
+<section>
+  <h2>동일 자막 묶음 비교</h2>
+  <p>자체 작성한 일본어 12개와 영어 12개, 총 24개 문장을 사용했습니다. 기존 4B/12B 결과는 같은 앱의 번역 helper에서 3회씩 실행한 기록입니다. E2B도 모델 캐시를 끄고 현재 앱 helper를 통해 3회 실행했습니다. 모델별 기존 프롬프트와 템플릿이 달라 결과는 동일한 테스트셋의 모델 적용성 비교이며, 완전히 통제된 블라인드 대회는 아닙니다.</p>
+  <div class="table-wrap"><table><thead><tr><th>모델</th><th>GGUF 크기</th><th>처리량</th><th>의미 검수</th><th>자원/결정</th></tr></thead><tbody>
+    <tr><td>TranslateGemma 4B<br><code>translategemma-4b-it</code></td><td>2.49 GB</td><td>1.96 줄/초<br>기존 앱 helper</td><td>13/24 · 54.2%</td><td>12B보다 느리고 일본어 출력에 영어·프롬프트 노출이 있어 앱에서 제거. 약 2.37 GB 회수. <strong>퇴출 상태 유지.</strong></td></tr>
+    <tr><td>Gemma 3 12B Q4<br><code>unsloth/gemma-3-12b-it</code></td><td>7.30 GB</td><td>3.08 줄/초<br>3회 측정 누적</td><td>21/24 · 87.5%</td><td>현재 기본 품질 경로. 전체 GPU 사용 최고 10.44 GB, 프로세스 트리 RSS 최고 11.81 GB. 코드 기본값 유지.</td></tr>
+    <tr><td>Translate Gemma 4 Sub E2B Q4_K_XL<br><code>17slever17/translate-gemma-4-sub-e2b-GGUF</code></td><td>3.184 GB</td><td><strong>9.71 줄/초</strong><br>3회 총 72개 처리</td><td><strong>20/24 · 83.3%</strong></td><td>12B와 동일한 3 병렬·1536 컨텍스트·4500MB fit-target 프로필로 실험. 프로세스 트리 RSS 최고 3.03 GB. 모델 카탈로그·선택기와 E2B 전용 추론 옵션을 현재 코드에 반영.</td></tr>
+  </tbody></table></div>
+  <div class="note amber"><strong>속도 비교:</strong> E2B 누적 처리량은 기존 12B의 약 3.1배, 퇴출한 4B의 약 5.0배였습니다. 24문장 3회 반복 중 언어별 중앙값 합산은 2.279초, 10.53줄/초였습니다. 12B의 3.08줄/초와 비교하면 짧은 자막 번역에서는 E2B가 유의미하게 빠릅니다. 속도는 실제 영상 재생 지연이나 TTS 완료 시간을 뜻하지 않습니다.</div>
+</section>
+
+<section>
+  <h2>자막 번역 품질에서 드러난 차이</h2>
+  <p>24개 결과를 핵심 의미·목표 언어 유지 기준으로 수동 검수했습니다. E2B는 12B보다 한 문장 적게 통과했습니다. 내용은 대체로 정확하지만 인물 직급·숫자·완곡한 표현에서 검수가 필요한 오류가 남습니다.</p>
+  <div class="table-wrap"><table><thead><tr><th>구간</th><th>E2B 결과</th><th>검수</th><th>판정 이유</th></tr></thead><tbody>
+    <tr><td>일본어 #5<br><code>課長</code></td><td>“부장님께는 내가 말할게.”</td><td class="fail">실패</td><td>원문은 과장급 직책인데 한 단계 높은 직급으로 바뀌었습니다.</td></tr>
+    <tr><td>영어 #2<br>무보수 대비</td><td>“내가 그걸 무료로 해줄 거라는 뜻은 아니었어.”</td><td class="fail">실패</td><td>“내가 맡겠다고 했다”는 첫 절을 누락해 대조 구조가 사라졌습니다.</td></tr>
+    <tr><td>영어 #7<br><code>sister</code></td><td>“네 여동생이 전화했어.”</td><td class="fail">실패</td><td>나이 정보가 없는 sister를 여동생으로 단정했습니다.</td></tr>
+    <tr><td>영어 #10<br>도착 시각</td><td>“내일 아홉 시까지는 못 할 것 같아.”</td><td class="fail">실패</td><td>원문의 8시를 9시로 바꾸고, “도착을 장담할 수 없다”는 양태도 약해졌습니다.</td></tr>
+    <tr><td>나머지 20개</td><td>부정, 시점, 요지와 한국어 목표 유지</td><td class="ok">통과</td><td>직역과 말투 차이는 있어도 표본의 핵심 전달 조건은 충족했습니다.</td></tr>
+  </tbody></table></div>
+  <p class="small">E2B의 20/24 검수는 사람이 작성한 기준에 따른 이진 판정으로, 번역 품질의 일반화된 점수는 아닙니다. 기존 12B의 21/24 검수와 모델 생성 결과는 <a href="quality-evaluation.json">기존 검수 기록</a> 및 <a href="benchmark-results.json">기존 속도 비교 자료</a>에서 확인할 수 있습니다.</p>
+</section>
+
+<section>
+  <h2>후속 반영: 앱 선택·실제 추론 확인</h2>
+  <div class="note"><strong>코드 반영과 실제 선택을 확인했습니다.</strong> 모델 관리 화면에서 E2B가 설치된 번역 LLM으로 표시되고 설정의 로컬 번역 모델 선택기에 나타났습니다. 브라우저에서 E2B를 선택했으며, 앱 서버 기본 모델은 계속 Gemma 3 12B입니다.</div>
+  <p>실행 중인 SubStream Studio의 <code>/api/youtube/chapters/translate</code>에 E2B 모델 ID를 지정해 캐시 미스 상태로 일본어 3줄을 실제 번역했습니다. 모델 파일은 Hugging Face 캐시에서 바로 읽었고 llama-server 로그에서 이 E2B GGUF, 슬롯 3개, 슬롯당 1536 컨텍스트로 기동된 것을 확인했습니다.</p>
+  <div class="table-wrap"><table><thead><tr><th>일본어 smoke 입력</th><th>실제 앱 출력</th><th>빠른 검수</th></tr></thead><tbody>
+    <tr><td>ほんの少しだけ確認したいことがあるんだけど、今いいかな？</td><td>아주 작은 걸 확인하고 싶은데, 지금 괜찮아?</td><td>요지는 전달되지만 “잠깐 확인”을 “작은 것 확인”으로 옮겨 표현이 어색함.</td></tr>
+    <tr><td>この数字が変わった理由、あとで一緒に調べてもらえる？</td><td>이 숫자가 왜 바뀌었는지 나중에 같이 알아봐 줄래?</td><td>의미와 부탁하는 말투가 자연스럽게 유지됨.</td></tr>
+    <tr><td>雨が降りそうだから、帰りに傘を買っておいて。</td><td>비가 올 것 같으니까, 돌아가면서 우산 하나 사 놔.</td><td>핵심 요청을 전달함. “돌아오는 길에”가 더 자연스러운 표현.</td></tr>
+  </tbody></table></div>
+  <p class="small">세 문장 모두 API에서 번역 결과를 반환했고 캐시 적중은 0건이었습니다. 이는 연결·모델 기동 smoke이지, 기존 24개 블라인드 품질 점수에 합산하지 않았습니다. 새 표본에서도 짧은 관용 표현의 자연스러움은 검수가 필요합니다. GPU 메모리 총량은 추론 중 4.13GB로 관측했으며, 전체 앱 최소 사양 판정으로 일반화하지 않습니다. 적용 후 전체 Python 267개 테스트와 공용 포트 규칙 4개 테스트도 통과했습니다.</p>
+</section>
+
+<section>
+  <h2>추론 설정이 성패를 바꿨습니다</h2>
+  <div class="table-wrap"><table><thead><tr><th>실행 조건</th><th>관측 결과</th><th>해석</th></tr></thead><tbody>
+    <tr><td>llama.cpp 기본 추론 설정</td><td>일부 응답에 영어 “Thinking Process”가 그대로 나오거나 128/288 출력 토큰을 채우고 종료. 앱 helper는 용량 초과 오류를 냈습니다.</td><td>짧은 자막보다 생각 과정에 생성 한도를 써서 번역 결과를 반환하지 못하는 경우가 있습니다.</td></tr>
+    <tr><td><code>--reasoning off</code><br><code>--reasoning-budget 0</code></td><td>실험 24개 3회 반복을 완료했고, 후속 코드 적용 뒤 실제 앱 번역 API에서도 E2B로 일본어 3줄을 번역했습니다.</td><td>E2B 전용 llama.cpp 인자로 앱에 반영했습니다. 12B는 기존 실행 옵션을 유지합니다.</td></tr>
+    <tr><td>모델 ID 판별</td><td>실험 파일 경로에서 <code>translategemma</code> 연속 문자열을 찾지 못해 일반 GGUF JSON 프롬프트를 사용했습니다. 후속 앱 smoke도 같은 프롬프트 경로로 완료했습니다.</td><td>모델 전용 문맥 포맷 없이도 출력은 생성됩니다. 전용 포맷 도입은 별도 품질 비교 후 결정할 수 있습니다.</td></tr>
+  </tbody></table></div>
+</section>
+
+<section>
+  <h2>저자원 결과: GPU 실행과 CPU 전용</h2>
+  <div class="cols">
+    <article class="card"><h3>GPU 번역</h3><ul><li>실제 실행 프로필: 3 병렬 그룹, 슬롯당 1536 컨텍스트, fit-target 4500MB.</li><li>실험 중 GPU 총 사용량은 최고 12.23GB였고 시작 시 다른 프로세스가 약 9.8GB를 이미 사용했습니다. 따라서 E2B의 관측 증가분은 약 2.5GB입니다.</li><li>이 배경 점유 때문에 12B 결과(배경 1.3GB에서 전체 10.44GB)와 절대 사용량을 직접 비교하면 안 됩니다.</li></ul><p class="small">RTX 4080에서 실행 성공은 확인했지만 4GB/8GB 카드에서 전체 앱을 돌린 검증은 아닙니다.</p></article>
+    <article class="card"><h3>CPU-only 번역</h3><ul><li>같은 앱 helper와 E2B 모델로 일본어·영어 24줄 1회: 28.665초, 0.837줄/초. CPU 측정은 모델 ID alias를 임시로 적용했고, 위 GPU 비교는 현재 ID 판별 그대로 실행했습니다.</li><li>측정 PC: 논리 프로세서 16개, RAM 32,480MB. 프로세스 트리 RSS 최고 2.83GB.</li><li>각 샘플을 3초 간격으로 둔 합성 타임라인 기준으로 번역 계산 시간은 음성 길이보다 짧았지만, ASR·TTS 동시 실행 및 최저 사양 CPU는 검증하지 않았습니다.</li></ul><p class="small">CPU만으로도 가능성이 보이나 지연 여유가 GPU보다 작습니다. 이 값을 저사양 CPU의 보장 사양으로 쓰지 않습니다.</p></article>
+  </div>
+  <div class="note amber"><strong>최소 사양은 아직 미확정입니다.</strong> 실제 앱은 faster-whisper large-v3, 번역기, CPU TTS, 영상 디코딩을 겹쳐 실행합니다. 이 모델 실험은 전체 감상 파이프라인·장시간 안정성·첫 음성 지연을 측정하지 않았습니다. 8GB GPU는 다음 PoC 목표로 남습니다.</div>
+</section>
+
+<section>
+  <h2>ASR 후보: Moonshine 일본어 Tiny/Small Streaming</h2>
+  <p>일본어 스트리밍 ASR Small(123M)과 Tiny(34M) 체크포인트를 별도 실험 venv에 다운로드했습니다. 기존 Supertonic-3 CPU 일본어 음성으로 만든 12문장, 총 42.84초를 인식해 기준 문장과 대조했습니다.</p>
+  <div class="table-wrap"><table><thead><tr><th>모델</th><th>우리 12개 합성 표본</th><th>CPU 자원·속도</th><th>판단</th></tr></thead><tbody>
+    <tr><td>Japanese Small Streaming · 123M</td><td>CER 4.07%<br>중앙값 0%</td><td>로드 0.568초 · RSS 최고 284MB · 42.84초 오디오를 1.593초에 처리<br>RTF 0.037</td><td>작은 CPU 메모리로 매우 빠른 ASR. 작은 합성 표본만으로 Whisper 대체를 결정하지 말고 실제 애니 음성으로 비교할 후보.</td></tr>
+    <tr><td>Japanese Tiny Streaming · 34M</td><td>CER 3.62%<br>중앙값 0%</td><td>로드 0.097초 · RSS 최고 155MB · 42.84초 오디오를 0.863초에 처리<br>RTF 0.020</td><td>이번 합성 표본에서는 Small보다 CER이 낮았지만 표본 효과일 수 있습니다. 공식 400클립 비교에서는 Tiny의 오류가 더 높습니다.</td></tr>
+  </tbody></table></div>
+  <p>공식 일본어 기준은 FLEURS + ReazonSpeech 400개 클립 매크로에서 Small CER 17.2%, Tiny CER 19.7%입니다. 공백 없는 문자 CER이며, 우리 TTS 합성 12문장 결과보다 실제 음성에 가까운 참고치지만 애니 성우·음악·효과음의 정확도를 보장하지 않습니다. 공식 표는 일본어 스트리밍 모델을 MIT로 표시합니다. 앱에는 아직 Moonshine 런타임이나 모델이 추가되지 않았습니다. <a href="https://github.com/moonshine-ai/moonshine/blob/main/docs/models/available-models.md">공식 모델 표</a> · <a href="https://github.com/moonshine-ai/moonshine/blob/main/docs/models/accuracy.md">공식 평가 방식</a></p>
+  <div class="note amber">다운로더 출력에는 Community 라이선스 경고가 나타났지만, 현재 공식 모델 표는 이 두 일본어 Streaming 체크포인트를 MIT로 표시합니다. 코드·모델 파일의 배포 조건은 실제 앱에 넣기 전에 배포 시점의 체크포인트별 라이선스와 함께 다시 확인해야 합니다. 한국어 Streaming 모델은 현재 공식 표에 없습니다.</div>
+</section>
+
+<section>
+  <h2>최신 기술과 오픈소스 적용 방향</h2>
+  <div class="table-wrap"><table><thead><tr><th>기술/프로젝트</th><th>우리 앱에 주는 아이디어</th><th>현 상태</th></tr></thead><tbody>
+    <tr><td><a href="https://huggingface.co/17slever17/translate-gemma-4-sub-e2b">Translate Gemma 4 Sub E2B</a></td><td>자막 번역용 fine-tune. 이전 원문·번역문, 화자, 말투, 용어집을 주도록 설계되어 대사 문맥과 가벼운 모델을 함께 노립니다. 제작자는 한국어를 Tier 2로 분류합니다.</td><td>GGUF 실험 완료, 앱 카탈로그·모델 선택 UI·전용 reasoning 옵션 반영. 제작자 Q4 자체 평가 점수는 현재 Gemma 3 12B 결과와 직접 비교하지 않았습니다.</td></tr>
+    <tr><td><a href="https://github.com/moonshine-ai/moonshine">Moonshine Voice</a></td><td>일본어 ASR를 CPU에서 스트리밍해 GPU를 번역에 남기는 분리 전략. 언어별 34M~123M 모델.</td><td>Small/Tiny 오프라인 합성 음성 실험 완료. 실제 원본 영상 스트리밍과 앱 연결은 미실행.</td></tr>
+    <tr><td><a href="https://ai.google.dev/gemma/docs/capabilities/audio">Gemma 4 E2B/E4B 오디오 번역</a></td><td>음성을 직접 텍스트 번역하는 경로가 ASR과 텍스트 번역 단계를 줄일 가능성. 더빙 음성 합성과 타임코드·부분 출력까지 해결해 주는 것은 아닙니다.</td><td>공식 기능 조사만 완료. 실제 모델 다운로드·지연·일본어→한국어 검증은 하지 않음.</td></tr>
+    <tr><td><a href="https://ai.google.dev/gemma/docs/mtp/overview">Gemma 4 MTP</a></td><td>추가 draft 모델이 토큰을 미리 제안하는 추론 가속 연구. 긴 생성에서 도움 될 수 있지만 짧은 자막에서 첫 결과/메모리를 재측정해야 합니다.</td><td>조사만 완료. 이 E2B GGUF 실험에 speculative decoding을 켜지 않았고 메모리 추가량도 측정하지 않음.</td></tr>
+    <tr><td><a href="https://github.com/17slever17/SubWave">SubWave</a></td><td>Translate Gemma 4 Sub를 사용한다고 모델 카드가 명시한 로컬 실시간 자막 번역 프로젝트. 이전 자막 문맥 제공과 화면 표시 흐름을 참고할 수 있습니다.</td><td>코드/아키텍처 비교 대상. SubWave와 같은 조건의 속도 비교는 하지 않음.</td></tr>
+  </tbody></table></div>
+  <p class="small">E2B는 유효 파라미터 숫자만 보고 저장 용량을 추정할 수 없습니다. 이 GGUF 파일은 3.184GB입니다. Qwen 3.5 일반 목적 소형 모델 등은 자막 특화 E2B 다음에 붙일 비교 기준으로 남깁니다. 이번 보고서에서는 추가 모델을 임의로 카탈로그에 넣지 않았습니다.</p>
+</section>
+
+<section>
+  <h2>코드 반영 여부와 다음 결정</h2>
+  <div class="table-wrap"><table><thead><tr><th>항목</th><th>상태</th><th>현재 사실</th></tr></thead><tbody>
+    <tr><td>기존 파일/캐시·자원 스케줄링 개선</td><td><span class="tag">이전 작업에서 코드 반영</span></td><td>파일 해시·문맥 캐시 키, 공유 리소스 레지스트리, 실시간 우선 큐 등. 자세한 내역은 <a href="implementation-report.html">구현 보고서</a>와 <a href="benchmark-comparison.html">기존 4B/12B 비교</a>에 있습니다.</td></tr>
+    <tr><td>TranslateGemma 4B</td><td><span class="tag red">다운로드 제거·앱 퇴출</span></td><td>품질·속도 표본 결과로 삭제 및 선택 차단. 이 보고서는 4B를 다시 추가하지 않습니다.</td></tr>
+    <tr><td>Translate Gemma 4 Sub E2B</td><td><span class="tag">모델 선택·실행 반영 / 실제 API smoke 통과</span></td><td>기존 캐시 모델을 번역 LLM으로 등록하고 플레이어·일괄 작업에서 선택할 수 있습니다. E2B 전용 reasoning 옵션과 회귀 테스트를 반영했으며 앱 API에서 3줄 번역을 확인했습니다. 실제 영상·장시간·저사양 검증은 남아 있습니다.</td></tr>
+    <tr><td>Moonshine Japanese Streaming</td><td><span class="tag amber">별도 venv 실험 / 앱 미반영</span></td><td>가벼운 CPU ASR 가능성은 확인. 실제 영상 오디오·시간 정렬·ASR 정확도 비교 전까지 faster-whisper 경로를 대체하지 않습니다.</td></tr>
+    <tr><td>최소 사양</td><td><span class="tag red">미확정</span></td><td>8GB급 GPU, 저사양 CPU, 전체 실시간 더빙의 장시간 검증이 필요합니다.</td></tr>
+  </tbody></table></div>
+  <ol>
+    <li>E2B의 짧은 번역 전용 추론 설정을 코드에 모델별로 연결하고, 앱 시작·모델 전환·동시 ASR에서 출력 한도 실패가 없는지 확인.</li>
+    <li>같은 실제 애니 3분 구간을 12B와 E2B에 블라인드로 보여 주고, 인명·숫자·부정·높임말을 별도 점수화.</li>
+    <li>Moonshine Small을 실제 일본어 원음과 whisper large-v3 / realtime_turbo에 대조. 부분 자막 첫 도착, CER, BGM·효과음 환경, CPU 점유를 함께 기록.</li>
+    <li>8GB GPU와 CPU 전용 목표에서 ASR + E2B + Supertonic TTS + 화면 재생을 30분 이상 실행. 그 전에는 최소 사양을 숫자로 확정하지 않음.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>재현 자료</h2>
+  <ul class="source-list">
+    <li>E2B 모델 파일: <code>apps/substream-studio/data/models/models--17slever17--translate-gemma-4-sub-e2b-GGUF/snapshots/dc7285667d34af7679d4d6b824d6565e7b69ec84/translate_gemma4_sub-E2B-Q4_K_XL.gguf</code> · SHA-256은 <a href="e2b-download-evidence.json">다운로드 증거</a> 참조.</li>
+    <li>앱 모델 helper 24개×3회 결과: <a href="e2b-app-prompt-cuda-stock-results.json">E2B CUDA 결과</a> · <a href="e2b-app-prompt-cpu-results.json">E2B CPU-only 결과</a>.</li>
+    <li>모델 카드 전용 프롬프트와 thought 출력 비교: <a href="e2b-native-prompt-results.json">기본 설정</a> · <a href="e2b-native-prompt-thinking-off-results.json">budget=0 단독</a> · <a href="e2b-native-prompt-reasoning-off-results.json">reasoning=off + budget=0</a>.</li>
+    <li>ASR 합성 음성 원본: <a href="moonshine-asr-results.json">Moonshine CER·속도·메모리 결과</a> · <a href="run_moonshine_asr_experiment.py">재현 스크립트</a> · <a href="asr-probe-manifest.json">오디오 표본 목록</a>.</li>
+    <li><a href="run_candidate_app_prompt_smoke.py">E2B 앱 helper 실험 스크립트</a> · <a href="run_native_prompt_candidate_benchmark.py">모델 카드 프롬프트 실험 스크립트</a> · <a href="benchmark-corpus.json">24문장 코퍼스</a>.</li>
+  </ul>
+  <div class="note amber">한계: 사용 PC 한 대에서 짧은 자체 코퍼스로 측정했습니다. 표본은 일본어·영어 중심이며 한국어 입력, 겹말, 배경 음악, 여러 성우, 실시간 네트워크 변동은 포함하지 않았습니다. 제작자 공개 점수는 실험 점수와 합산하지 않았습니다.</div>
+</section>
+<footer>SubStream Studio 로컬 조사 · 모델 상태, 수치, 미반영 항목을 분리 기록했습니다. 보고서의 권고는 전체 파이프라인 검증 결과에 따라 수정될 수 있습니다.</footer>
+</main></body></html>
