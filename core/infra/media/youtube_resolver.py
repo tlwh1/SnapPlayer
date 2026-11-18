@@ -1580,6 +1580,7 @@ class YouTubeResolver:
         source_lang: str = "ja",
         target_lang: str = "ko",
         allow_auto_captions: bool = True,
+        prefer_target_lang: bool = False,
     ):
         """캐시된 .info.json을 활용해 유튜브 공식 CC 또는 자동 자막을 내려받습니다."""
         from core.infra.subtitle.extractor import extract_youtube_subtitle_segments
@@ -1594,7 +1595,15 @@ class YouTubeResolver:
             source_lang=source_lang,
             target_lang=target_lang,
             allow_auto_captions=allow_auto_captions,
+            prefer_target_lang=prefer_target_lang,
         )
+
+    def inspect_subtitle_tracks(self, info_or_url: Any) -> dict[str, Any]:
+        """유튜브 영상의 공식 CC / 자동 생성 자막 보유 현황을 조회합니다."""
+        from core.infra.subtitle.extractor import inspect_youtube_subtitle_tracks
+
+        info = info_or_url if hasattr(info_or_url, "info_json_path") else self.resolve(str(info_or_url))
+        return inspect_youtube_subtitle_tracks(getattr(info, "info_json_path", None))
 
     def get_memory_cache_count(self) -> int:
         """메모리에 캐시된 유튜브 스트림 URL 해석 항목 수를 반환합니다."""

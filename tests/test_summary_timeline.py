@@ -296,14 +296,85 @@ def test_summary_api_endpoints_and_ui_elements(tmp_path: Path, monkeypatch) -> N
     assert client.post("/api/player/sessions/nonexistent/summary", json={}).status_code == 404
     assert client.post("/api/jobs/nonexistent/summary", json={}).status_code == 404
 
+    from core.domain.models import LiveSessionStatus
+
     # 모의 Live Session 엔드포인트 검증
     fake_session = SimpleNamespace(
         options=PipelineOptions(video_path=tmp_path / "live.mp4", translator_backend="passthrough"),
         duration_sec=90.0,
         detected_language="en",
+        status=LiveSessionStatus.COMPLETED,
         get_segments_sorted=lambda: _sample_segments(3),
     )
     monkeypatch.setattr(server.player_manager, "get_session", lambda sid: fake_session if sid == "s-1" else None)
     sess_resp = client.post("/api/player/sessions/s-1/summary", json={})
     assert sess_resp.status_code == 200
     assert sess_resp.json()["summary"]["segment_count"] == 3
+
+
+def test_fast_cc_summary_when_session_incomplete_and_option_off(tmp_path: Path, monkeypatch) -> None:
+    import server
+    from core.domain.models import AsrSegment, LiveSessionStatus
+    from core.infra.subtitle.extractor import ExtractedSubtitles, inspect_youtube_subtitle_tracks
+
+    info_json = tmp_path / "sample.info.json"
+    info_json.write_text(
+        json.dumps(
+            {
+                "language": "en",
+                "subtitles": {
+                    "en": [{"ext": "vtt", "url": "https://example.com/en.vtt"}],
+                    "en-ko": [{"ext": "vtt", "url": "https://example.com/en-ko.vtt"}],
+                },
+                "automatic_captions": {
+                    "en-orig": [{"ext": "json3", "url": "https://example.com/en.json3"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    meta = inspect_youtube_subtitle_tracks(info_json)
+    assert meta["has_official"] is True
+    assert meta["has_auto"] is True
+    assert meta["summary_ready"] is True
+    assert "en" in meta["official_langs"]
+
+    # prefer_existing_subtitles=False이고 ASR 세그먼트가 0개(진행 초반)여도 유튜브 자동/공식 CC로 즉시 전체 요약
+    incomplete_session = SimpleNamespace(
+        options=PipelineOptions(
+            video_path=tmp_path / "yt_live.mp4",
+            translator_backend="passthrough",
+            prefer_existing_subtitles=False,
+            source_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+        duration_sec=180.0,
+        detected_language="en",
+        status=LiveSessionStatus.STREAMING,
+        get_segments_sorted=lambda: [],
+    )
+    monkeypatch.setattr(
+        server.player_manager,
+        "get_session",
+        lambda sid: incomplete_session if sid == "s-cc" else None,
+    )
+    monkeypatch.setattr(
+        server.youtube_resolver,
+        "extract_existing_subtitles",
+        lambda url, **kw: ExtractedSubtitles(
+            segments=[
+                AsrSegment(index=1, start_sec=5.0, end_sec=15.0, text="First section about radial masks.", language="en"),
+                AsrSegment(index=2, start_sec=75.0, end_sec=90.0, text="Second section about HDR sunset.", language="en"),
+            ],
+            language="en",
+            source_label="유튜브 자동 CC (en/json3)",
+            is_auto=True,
+        ),
+    )
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    resp = client.post("/api/player/sessions/s-cc/summary", json={})
+    assert resp.status_code == 200
+    summary = resp.json()["summary"]
+    assert summary["summary_source"] == "youtube_auto_cc"
+    assert "유튜브 자동 CC" in summary["summary_source_label"]
+    assert len(summary["timeline"]) >= 1

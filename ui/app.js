@@ -82,6 +82,7 @@ const state = {
   ytHlsSourceUrl: "",
   ytHlsFatalRecovered: false,
   liveChapters: [],
+  liveYoutubeSubtitleInfo: null,
   livePlaylist: [],
   livePlaylistIndex: -1,
   liveNextUpTimer: null,
@@ -5279,6 +5280,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
     attachPairedAudioMeta(video, pairedAudio, hlsAttached ? null : mediaMeta);
     setupYouTubeQualityForMedia(videoPath, mediaMeta);
     setupChaptersForMedia(mediaMeta?.chapters || []);
+    state.liveYoutubeSubtitleInfo = mediaMeta?.subtitle_info || null;
     rebuildLiveTranscript([]);
     setBufferedAheadLabel(0);
     setLiveStatusBadge("idle");
@@ -5290,6 +5292,9 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   } else {
     if (mediaMeta?.duration_sec && !state.liveDurationSec) {
       state.liveDurationSec = Number(mediaMeta.duration_sec);
+    }
+    if (mediaMeta?.subtitle_info) {
+      state.liveYoutubeSubtitleInfo = mediaMeta.subtitle_info;
     }
     if (mediaMeta) {
       const hlsUrl = String(mediaMeta?.hls_url || "").trim();
@@ -6695,6 +6700,9 @@ async function startLiveSession(opts = {}) {
             chunkPercent: 100,
             message: msg.message || "",
           });
+          if (typeof liveSummaryCtrl?.maybePrefetchFastSummary === "function") {
+            liveSummaryCtrl.maybePrefetchFastSummary();
+          }
         } else if (
           msg.type === "status" &&
           ["cancelled", "failed"].includes(msg.status)
@@ -6715,6 +6723,9 @@ async function startLiveSession(opts = {}) {
             chunkPercent: 100,
             message: msg.message || "구간 자막 확보 완료",
           });
+          if (typeof liveSummaryCtrl?.maybePrefetchFastSummary === "function") {
+            liveSummaryCtrl.maybePrefetchFastSummary();
+          }
         } else if (msg.message) {
           setLiveWorkProgress({
             active: true,
@@ -11122,6 +11133,7 @@ function createSummaryController({
   getSegments,
   getMeta,
   getRequestTarget,
+  hasFastCcSource = () => false,
   onJumpToTime,
   onJumpToTranscript = null,
   onKeywordFilter = null,
@@ -11136,6 +11148,7 @@ function createSummaryController({
     currentTimelineIdx: -1,
     requestSeq: 0,
     lastCompletedSignature: "",
+    fastPrefetched: false,
 
     _setBadge(text, { loading = false, visible = true } = {}) {
       if (!badgeEl) return;
@@ -11175,7 +11188,7 @@ function createSummaryController({
 
       if (targetTab === "summary" && !ctrl.summary && !ctrl.loading) {
         const segs = getSegments() || [];
-        if (segs.length > 0) {
+        if (segs.length > 0 || hasFastCcSource()) {
           void ctrl.generate({ forceRefresh: false, quiet: false });
         } else {
           ctrl.render();
@@ -11192,7 +11205,8 @@ function createSummaryController({
       ctrl.activeKeyword = "";
       ctrl.currentTimelineIdx = -1;
       ctrl.lastCompletedSignature = "";
-      ctrl._setBadge("", { visible: false });
+      ctrl.fastPrefetched = false;
+      ctrl._setBadge(hasFastCcSource() ? "CC 가능" : "", { visible: hasFastCcSource() });
       if (ctrl.activeTab !== "primary") {
         ctrl.switchTab("primary");
       }
@@ -11201,8 +11215,18 @@ function createSummaryController({
 
     refreshEmptyState() {
       if (!ctrl.summary && !ctrl.loading) {
+        if (hasFastCcSource()) {
+          ctrl._setBadge("CC 가능", { loading: false, visible: true });
+        }
         ctrl.render();
       }
+    },
+
+    maybePrefetchFastSummary() {
+      if (ctrl.fastPrefetched || ctrl.summary || ctrl.loading) return;
+      if (!hasFastCcSource()) return;
+      ctrl.fastPrefetched = true;
+      void ctrl.generate({ forceRefresh: false, quiet: true });
     },
 
     onCompleted({ restoredFromSave = false } = {}) {
@@ -11210,6 +11234,14 @@ function createSummaryController({
       if (!segs.length) return;
       const sig = ctrl._buildSegSignature(segs);
       if (ctrl.summary && sig === ctrl.lastCompletedSignature) return;
+      if (
+        ctrl.summary &&
+        ctrl.summary.summary_source === "youtube_official_cc" &&
+        ctrl.summary.generator_mode === "ai"
+      ) {
+        ctrl.lastCompletedSignature = sig;
+        return;
+      }
       ctrl.lastCompletedSignature = sig;
       void ctrl.generate({ forceRefresh: false, quiet: true, restoredFromSave });
     },
@@ -11218,7 +11250,8 @@ function createSummaryController({
       const segs = (getSegments() || []).filter(
         (s) => String(s?.translated_text || s?.source_text || "").trim()
       );
-      if (!segs.length) {
+      const canUseCc = Boolean(hasFastCcSource());
+      if (!segs.length && !canUseCc) {
         if (!quiet) {
           showToast("요약할 자막 없음", "자막 또는 번역 문장이 생성된 뒤 다시 시도해 주세요.", true);
         }
@@ -11235,6 +11268,7 @@ function createSummaryController({
       const meta = getMeta ? getMeta() : {};
       const target = getRequestTarget ? getRequestTarget() : { url: "/api/summary/generate", includeSegments: true };
       const payload = {
+        video_path: meta.mediaIdentity || "",
         media_title: meta.mediaTitle || "",
         media_identity: meta.mediaIdentity || "",
         duration_sec: Number(meta.durationSec || 0),
@@ -11244,10 +11278,11 @@ function createSummaryController({
         translator_model: meta.translatorModel || null,
         llm_base_url: meta.llmBaseUrl || null,
         chapters: Array.isArray(meta.chapters) ? meta.chapters : [],
+        allow_cc_fallback: true,
         force_refresh: Boolean(forceRefresh),
         cache_only: false,
       };
-      if (target.includeSegments || forceRefresh) {
+      if ((target.includeSegments || forceRefresh) && segs.length) {
         payload.segments = segs.map((s, idx) => ({
           index: Number(s.index || idx + 1),
           start_sec: Number(s.start_sec || 0),
@@ -11363,6 +11398,7 @@ function createSummaryController({
       if (!ctrl.summary) {
         const segs = getSegments() || [];
         const hasSegs = segs.length > 0;
+        const fastCc = Boolean(hasFastCcSource());
         const errHtml = ctrl.error
           ? `<p class="summary-empty-desc" style="color:#fca5a5;">${escapeHtml(ctrl.error)}</p>`
           : "";
@@ -11370,14 +11406,20 @@ function createSummaryController({
           <div class="summary-empty-card">
             <div class="summary-empty-title">✨ 체계적 요약 타임라인</div>
             <p class="summary-empty-desc">${
-              hasSegs
+              fastCc && !hasSegs
+                ? "⚡ 유튜브 원문/자동 자막이 감지되었습니다. Whisper 번역 완료를 기다리지 않고 지금 바로 전체 타임라인을 한국어로 요약할 수 있습니다."
+                : fastCc && hasSegs
+                ? `⚡ 유튜브 원문/자동 자막으로 전체 타임라인을 즉시 요약할 수 있습니다 (현재 자막 ${segs.length}개 확보됨).`
+                : hasSegs
                 ? `현재 ${segs.length}개 자막이 확보되었습니다. 완료 시 자동 생성되며, 지금 바로 요약을 만들 수도 있습니다.`
                 : "자막화 또는 번역이 완료되면 영상 전체 개요, 핵심 키워드, 클릭 시 영상이 이동되는 타임라인 목차가 생성됩니다."
             }</p>
             ${errHtml}
             ${
-              hasSegs
-                ? `<button type="button" class="btn btn-primary btn-sm summary-generate-now-btn">✨ 지금 요약 타임라인 생성</button>`
+              hasSegs || fastCc
+                ? `<button type="button" class="btn btn-primary btn-sm summary-generate-now-btn">${
+                    fastCc ? "⚡ 원문/자동 자막으로 즉시 타임라인 요약" : "✨ 지금 요약 타임라인 생성"
+                  }</button>`
                 : ""
             }
           </div>
@@ -11390,6 +11432,10 @@ function createSummaryController({
 
       const s = ctrl.summary;
       const isAi = s.generator_mode === "ai";
+      const isFastCc = ["youtube_official_cc", "youtube_auto_cc", "local_subtitles"].includes(s.summary_source || "");
+      const sourceBadgeText = s.summary_source_label
+        ? `${isFastCc ? "⚡ " : ""}${s.summary_source_label}`
+        : "";
       const timeline = Array.isArray(s.timeline) ? s.timeline : [];
       const keywords = Array.isArray(s.keywords) ? s.keywords : [];
       const takeaways = Array.isArray(s.takeaways) ? s.takeaways : [];
@@ -11469,6 +11515,7 @@ function createSummaryController({
         <section class="summary-overview-card">
           <div class="summary-overview-badges">
             <span class="summary-cat-badge">${escapeHtml(s.category || "영상 요약")}</span>
+            ${sourceBadgeText ? `<span class="summary-source-pill${isFastCc ? " is-fast-cc" : ""}">${escapeHtml(sourceBadgeText)}</span>` : ""}
             <span class="summary-stat-badge">전체 ${escapeHtml(formatClock(s.duration_sec || 0))}</span>
             ${s.model_name && isAi ? `<span class="summary-stat-badge">${escapeHtml(String(s.model_name).split("/").pop())}</span>` : ""}
           </div>
@@ -11570,6 +11617,7 @@ liveSummaryCtrl = createSummaryController({
     }
     return { url: "/api/summary/generate", includeSegments: true };
   },
+  hasFastCcSource: () => Boolean(state.liveYoutubeSubtitleInfo?.summary_ready),
   onJumpToTime: (sec) => {
     const targetSec = Math.max(0, Number(sec || 0) + (state.liveSubtitleOffsetSec || 0));
     jumpLiveVideoTo(targetSec, true);

@@ -69,6 +69,7 @@ from core.domain.models import (
     SubtitleSegment,
 )
 from core.infra.asr.registry import AsrEngineRegistry
+from core.infra.asr.segment_coalescer import coalesce_if_fragmented
 from core.infra.dictionary.lookup_service import DictionaryLookupService
 from core.infra.dictionary.vocabulary_repo import SqliteVocabularyRepository
 from core.infra.local_access import LocalAccessMiddleware
@@ -639,6 +640,7 @@ class SummaryChapterHint(BaseModel):
 class VideoSummaryRequest(BaseModel):
     segments: Optional[list[SegmentEditItem]] = None
     chapters: list[SummaryChapterHint] = Field(default_factory=list)
+    video_path: str = ""
     media_title: str = ""
     media_identity: str = ""
     duration_sec: float = 0.0
@@ -648,6 +650,7 @@ class VideoSummaryRequest(BaseModel):
     translator_model: Optional[str] = None
     llm_base_url: Optional[str] = None
     llm_api_key: Optional[str] = None
+    allow_cc_fallback: bool = True
     force_refresh: bool = False
     cache_only: bool = False
 
@@ -1212,6 +1215,7 @@ def resolve_youtube_media(
         "recommended_hd_quality": recommended_hd_quality,
         "active_quality": active_quality,
         "chapters": list(getattr(info, "chapters", []) or []),
+        "subtitle_info": youtube_resolver.inspect_subtitle_tracks(info),
     }
 
 
@@ -2528,6 +2532,111 @@ def extract_glossary_endpoint(req: GlossaryExtractRequest) -> dict[str, Any]:
     }
 
 
+def _extracted_subtitles_to_summary_segments(
+    extracted: Any,
+    *,
+    target_lang: str,
+) -> tuple[list[SubtitleSegment], str, str]:
+    """추출된 유튜브/로컬 자막을 중간 번역 없이 직접 요약 가능한 SubtitleSegment 목록으로 변환합니다."""
+    if getattr(extracted, "already_translated", False) and getattr(extracted, "pretranslated_segments", None):
+        segs = list(extracted.pretranslated_segments)
+    else:
+        coalesced = coalesce_if_fragmented(
+            list(getattr(extracted, "segments", []) or []),
+            is_auto=bool(getattr(extracted, "is_auto", False)),
+        )
+        src_lang = str(getattr(extracted, "language", "") or "auto")
+        segs = [
+            SubtitleSegment(
+                index=idx,
+                start_sec=float(s.start_sec),
+                end_sec=float(s.end_sec),
+                source_text=str(s.text or ""),
+                translated_text="",
+                source_lang=src_lang,
+                target_lang=target_lang,
+            )
+            for idx, s in enumerate(coalesced, start=1)
+            if str(s.text or "").strip()
+        ]
+    label = str(getattr(extracted, "source_label", "") or "기존 자막")
+    is_auto = bool(getattr(extracted, "is_auto", False))
+    if "유튜브" in label:
+        src_kind = "youtube_auto_cc" if is_auto else "youtube_official_cc"
+    else:
+        src_kind = "local_subtitles"
+    return segs, src_kind, f"{label} 직접 요약"
+
+
+def _resolve_summary_segments_with_source(
+    *,
+    explicit_segments: Optional[list[SegmentEditItem]],
+    session_segments: list[SubtitleSegment],
+    is_completed: bool,
+    source_url: Optional[str],
+    video_path: Optional[Path],
+    source_lang: str,
+    target_lang: str,
+    allow_cc_fallback: bool,
+) -> tuple[list[SubtitleSegment], str, str]:
+    """완료 자막 우선 사용, 미완료 시 옵션 OFF 상태여도 유튜브 공식/자동 CC·내장 자막을 직접 요약 소스로 확보합니다."""
+    if explicit_segments:
+        return (
+            _edit_items_to_segments(explicit_segments, source_lang=source_lang, target_lang=target_lang),
+            "translated_subtitles",
+            "번역 자막 정밀 요약",
+        )
+    if is_completed and session_segments:
+        return session_segments, "translated_subtitles", "번역 자막 정밀 요약"
+
+    if allow_cc_fallback:
+        yt_target = (source_url or "").strip()
+        if not yt_target and video_path is not None and is_youtube_url(str(video_path)):
+            yt_target = str(video_path)
+        if yt_target:
+            try:
+                extracted_yt = youtube_resolver.extract_existing_subtitles(
+                    yt_target,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    allow_auto_captions=True,
+                    prefer_target_lang=True,
+                )
+                if extracted_yt is not None and extracted_yt.segments:
+                    segs, kind, label = _extracted_subtitles_to_summary_segments(
+                        extracted_yt, target_lang=target_lang
+                    )
+                    if segs:
+                        return segs, kind, label
+            except Exception as exc:
+                logger.debug("유튜브 빠른 요약용 CC 조회 생략: %s", exc)
+
+        if video_path is not None and video_path.is_file():
+            try:
+                extracted_local = extract_local_subtitle_segments(
+                    video_path,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    prefer_existing_subtitles=True,
+                )
+                if extracted_local is not None and extracted_local.segments:
+                    segs, kind, label = _extracted_subtitles_to_summary_segments(
+                        extracted_local, target_lang=target_lang
+                    )
+                    if segs:
+                        return segs, kind, label
+            except Exception as exc:
+                logger.debug("로컬 빠른 요약용 내장/외부 자막 조회 생략: %s", exc)
+
+    if session_segments:
+        return (
+            session_segments,
+            "partial_subtitles",
+            f"실시간 확보 구간({len(session_segments)}문장) 요약",
+        )
+    raise ValueError("요약할 자막 또는 유튜브 자막(CC)이 아직 없습니다. 첫 자막이 생성된 후 다시 시도해 주세요.")
+
+
 def _build_summary_response(
     *,
     segments: list[SubtitleSegment],
@@ -2541,6 +2650,8 @@ def _build_summary_response(
     llm_base_url: Optional[str],
     llm_api_key: Optional[str],
     chapters: list[dict[str, Any]],
+    summary_source: str,
+    summary_source_label: str,
     force_refresh: bool,
     cache_only: bool,
 ) -> dict[str, Any]:
@@ -2556,6 +2667,8 @@ def _build_summary_response(
         llm_base_url=llm_base_url,
         llm_api_key=llm_api_key,
         chapters=chapters,
+        summary_source=summary_source,
+        summary_source_label=summary_source_label,
         force_refresh=force_refresh,
         cache_only=cache_only,
     )
@@ -2571,33 +2684,12 @@ async def summarize_player_session(
     session_id: str,
     req: VideoSummaryRequest,
 ) -> dict[str, Any]:
-    """실시간 플레이어 세션의 완료된 자막/번역 결과를 바탕으로 체계적 요약 타임라인을 생성합니다."""
+    """실시간 플레이어 세션의 완료 자막 또는 유튜브 원문/자동 CC를 직접 요약해 타임라인을 생성합니다."""
     session = player_manager.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
 
     opts = session.options
-    segments = (
-        _edit_items_to_segments(
-            req.segments,
-            source_lang=opts.source_lang,
-            target_lang=opts.target_lang,
-        )
-        if req.segments
-        else session.get_segments_sorted()
-    )
-    if not segments:
-        raise HTTPException(status_code=400, detail="요약할 자막 또는 번역 결과가 아직 없습니다.")
-
-    media_title = (
-        (req.media_title or "").strip()
-        or str(opts.media_title or "").strip()
-        or opts.video_path.stem
-    )
-    media_identity = (
-        (req.media_identity or "").strip()
-        or str(opts.media_key or opts.source_url or opts.video_path).strip()
-    )
     eff_target_lang = (
         (req.target_lang or "").strip()
         or (
@@ -2607,6 +2699,31 @@ async def summarize_player_session(
             else opts.target_lang
         )
         or "ko"
+    )
+    is_completed = getattr(session, "status", None) == LiveSessionStatus.COMPLETED
+    try:
+        segments, summary_source, summary_source_label = await asyncio.to_thread(
+            _resolve_summary_segments_with_source,
+            explicit_segments=req.segments,
+            session_segments=session.get_segments_sorted(),
+            is_completed=is_completed,
+            source_url=opts.source_url,
+            video_path=opts.video_path,
+            source_lang=req.source_lang or opts.source_lang,
+            target_lang=eff_target_lang,
+            allow_cc_fallback=bool(req.allow_cc_fallback),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    media_title = (
+        (req.media_title or "").strip()
+        or str(opts.media_title or "").strip()
+        or opts.video_path.stem
+    )
+    media_identity = (
+        (req.media_identity or "").strip()
+        or str(opts.media_key or opts.source_url or opts.video_path).strip()
     )
     chapters = [ch.model_dump() for ch in req.chapters]
 
@@ -2624,6 +2741,8 @@ async def summarize_player_session(
             llm_base_url=req.llm_base_url if req.llm_base_url is not None else opts.llm_base_url,
             llm_api_key=req.llm_api_key if req.llm_api_key is not None else opts.llm_api_key,
             chapters=chapters,
+            summary_source=summary_source,
+            summary_source_label=summary_source_label,
             force_refresh=bool(req.force_refresh),
             cache_only=bool(req.cache_only),
         )
@@ -2638,24 +2757,29 @@ async def summarize_batch_job(
     job_id: str,
     req: VideoSummaryRequest,
 ) -> dict[str, Any]:
-    """일괄 자막 생성 작업의 자막 결과를 바탕으로 체계적 요약 타임라인을 생성합니다."""
+    """일괄 자막 생성 작업의 완료 자막 또는 유튜브 원문/자동 CC를 직접 요약해 타임라인을 생성합니다."""
     with JOBS_LOCK:
         job = JOBS.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
 
     opts = job.options
-    segments = (
-        _edit_items_to_segments(
-            req.segments,
-            source_lang=opts.source_lang,
-            target_lang=opts.target_lang,
+    eff_target_lang = req.target_lang or opts.target_lang
+    is_completed = job.stage == JobStage.COMPLETED
+    try:
+        segments, summary_source, summary_source_label = await asyncio.to_thread(
+            _resolve_summary_segments_with_source,
+            explicit_segments=req.segments,
+            session_segments=list(job.segments),
+            is_completed=is_completed,
+            source_url=opts.source_url,
+            video_path=job.video_path,
+            source_lang=req.source_lang or opts.source_lang,
+            target_lang=eff_target_lang,
+            allow_cc_fallback=bool(req.allow_cc_fallback),
         )
-        if req.segments
-        else list(job.segments)
-    )
-    if not segments:
-        raise HTTPException(status_code=400, detail="요약할 자막 또는 번역 결과가 아직 없습니다.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     media_title = (
         (req.media_title or "").strip()
@@ -2682,12 +2806,14 @@ async def summarize_batch_job(
             media_title=media_title,
             duration_sec=dur_sec,
             source_lang=req.source_lang or opts.source_lang,
-            target_lang=req.target_lang or opts.target_lang,
+            target_lang=eff_target_lang,
             translator_backend=req.translator_backend or opts.translator_backend,
             translator_model=req.translator_model if req.translator_model is not None else opts.translator_model,
             llm_base_url=req.llm_base_url if req.llm_base_url is not None else opts.llm_base_url,
             llm_api_key=req.llm_api_key if req.llm_api_key is not None else opts.llm_api_key,
             chapters=chapters,
+            summary_source=summary_source,
+            summary_source_label=summary_source_label,
             force_refresh=bool(req.force_refresh),
             cache_only=bool(req.cache_only),
         )
@@ -2699,21 +2825,35 @@ async def summarize_batch_job(
 
 @app.post("/api/summary/generate")
 async def generate_summary_from_segments(req: VideoSummaryRequest) -> dict[str, Any]:
-    """전달된 자막 세그먼트 목록을 바탕으로 체계적 요약 타임라인을 생성합니다."""
-    raw_segs = req.segments or []
-    if not raw_segs:
-        raise HTTPException(status_code=400, detail="요약할 자막 세그먼트가 비어 있습니다.")
-
+    """전달된 자막 세그먼트 또는 유튜브/로컬 영상 CC를 직접 요약해 타임라인을 생성합니다."""
     src_lang = req.source_lang or "auto"
     tgt_lang = req.target_lang or "ko"
-    segments = _edit_items_to_segments(raw_segs, source_lang=src_lang, target_lang=tgt_lang)
+    raw_path_str = (req.video_path or req.media_identity or "").strip()
+    source_url = raw_path_str if is_youtube_url(raw_path_str) else None
+    local_path = Path(raw_path_str).expanduser() if raw_path_str and not source_url else None
+
+    try:
+        segments, summary_source, summary_source_label = await asyncio.to_thread(
+            _resolve_summary_segments_with_source,
+            explicit_segments=req.segments,
+            session_segments=[],
+            is_completed=bool(req.segments),
+            source_url=source_url,
+            video_path=local_path,
+            source_lang=src_lang,
+            target_lang=tgt_lang,
+            allow_cc_fallback=bool(req.allow_cc_fallback),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     chapters = [ch.model_dump() for ch in req.chapters]
 
     try:
         return await asyncio.to_thread(
             _build_summary_response,
             segments=segments,
-            media_identity=req.media_identity or req.media_title or "custom-segments",
+            media_identity=req.media_identity or req.video_path or req.media_title or "custom-segments",
             media_title=req.media_title or "영상 요약 타임라인",
             duration_sec=float(req.duration_sec or 0.0),
             source_lang=src_lang,
@@ -2723,6 +2863,8 @@ async def generate_summary_from_segments(req: VideoSummaryRequest) -> dict[str, 
             llm_base_url=req.llm_base_url,
             llm_api_key=req.llm_api_key,
             chapters=chapters,
+            summary_source=summary_source,
+            summary_source_label=summary_source_label,
             force_refresh=bool(req.force_refresh),
             cache_only=bool(req.cache_only),
         )

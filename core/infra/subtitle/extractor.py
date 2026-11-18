@@ -1142,6 +1142,7 @@ def _pick_youtube_track_entry(
     source_lang: str,
     target_lang: str,
     video_language: str = "",
+    prefer_target_lang: bool = False,
 ) -> Optional[tuple[str, dict[str, Any]]]:
     """유튜브 subtitles / automatic_captions 딕셔너리에서 최적 자막 트랙을 선택합니다."""
     if not isinstance(track_map, dict) or not track_map:
@@ -1159,12 +1160,18 @@ def _pick_youtube_track_entry(
         key_base = normalize_lang_base(key_lower)
         # "en-ko" 같은 유튜브 자동번역 타겟 트랙 제외 ("orig" 포함 원어 트랙은 최우선)
         is_orig = 1 if ("orig" in key_lower) else 0
-        if target_base and key_base == target_base and expected_base != target_base:
+        is_auto_translated = "-" in key_lower and "orig" not in key_lower and key_base == target_base
+        if is_auto_translated:
             continue
-        if "-" in key_lower and expected_base and key_base != expected_base:
+        if target_base and key_base == target_base and expected_base != target_base:
+            if not prefer_target_lang:
+                continue
+        if "-" in key_lower and expected_base and key_base != expected_base and not (prefer_target_lang and key_base == target_base):
             continue
 
-        if expected_base:
+        if prefer_target_lang and target_base and key_base == target_base:
+            lang_score = 4
+        elif expected_base:
             if not _matches_lang(key_lower, expected_base):
                 continue
             lang_score = 3 if key_lower == expected_base else 2
@@ -1203,12 +1210,60 @@ def _download_subtitle_text(url: str, headers: Optional[dict[str, str]] = None, 
     return raw.decode("utf-8", errors="replace")
 
 
+def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str, Any]:
+    """캐시된 유튜브 `.info.json`에서 공식 CC / 자동 생성 자막 트랙 보유 여부를 즉시 조회합니다."""
+    empty = {
+        "has_official": False,
+        "has_auto": False,
+        "official_langs": [],
+        "auto_langs": [],
+        "summary_ready": False,
+    }
+    if info_json_path is None or not info_json_path.is_file():
+        return empty
+    try:
+        payload = json.loads(info_json_path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return empty
+
+    def _collect_langs(track_map: Any) -> list[str]:
+        if not isinstance(track_map, dict):
+            return []
+        langs: list[str] = []
+        seen: set[str] = set()
+        for k, fmts in track_map.items():
+            if not isinstance(fmts, list) or not fmts:
+                continue
+            key_low = str(k or "").strip().lower()
+            if not key_low or key_low == "live_chat":
+                continue
+            # 자동 번역 트랙("en-ko" 등) 제외
+            if "-" in key_low and "orig" not in key_low and not key_low.startswith(("zh-", "pt-", "en-")):
+                continue
+            base = normalize_lang_base(key_low) or key_low
+            if base not in seen:
+                seen.add(base)
+                langs.append(base)
+        return langs[:12]
+
+    official = _collect_langs(payload.get("subtitles"))
+    auto = _collect_langs(payload.get("automatic_captions"))
+    return {
+        "has_official": bool(official),
+        "has_auto": bool(auto),
+        "official_langs": official,
+        "auto_langs": auto,
+        "summary_ready": bool(official or auto),
+    }
+
+
 def extract_youtube_subtitle_segments(
     info_json_path: Path,
     *,
     source_lang: str = "ja",
     target_lang: str = "ko",
     allow_auto_captions: bool = True,
+    prefer_target_lang: bool = False,
 ) -> Optional[ExtractedSubtitles]:
     """캐시된 유튜브 .info.json 메타데이터에서 원어 CC 자막을 내려받아 파싱합니다."""
     if not info_json_path.is_file():
@@ -1228,6 +1283,7 @@ def extract_youtube_subtitle_segments(
         source_lang=source_lang,
         target_lang=target_lang,
         video_language=video_lang,
+        prefer_target_lang=prefer_target_lang,
     )
     is_auto = False
     if chosen is None and allow_auto_captions:
@@ -1236,6 +1292,7 @@ def extract_youtube_subtitle_segments(
             source_lang=source_lang,
             target_lang=target_lang,
             video_language=video_lang,
+            prefer_target_lang=False,
         )
         is_auto = chosen is not None
 

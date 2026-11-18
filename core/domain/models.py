@@ -374,6 +374,8 @@ class VideoSummaryResult:
     model_name: str = ""
     segment_count: int = 0
     duration_sec: float = 0.0
+    summary_source: str = "translated_subtitles"  # translated_subtitles | youtube_official_cc | youtube_auto_cc | local_subtitles | partial_subtitles
+    summary_source_label: str = ""
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def to_dict(self) -> dict[str, Any]:
@@ -391,6 +393,8 @@ class VideoSummaryResult:
             "model_name": self.model_name,
             "segment_count": int(self.segment_count),
             "duration_sec": round(max(0.0, float(self.duration_sec)), 3),
+            "summary_source": self.summary_source,
+            "summary_source_label": self.summary_source_label,
             "created_at": self.created_at,
         }
 
@@ -416,6 +420,8 @@ class VideoSummaryResult:
             model_name=str(data.get("model_name") or ""),
             segment_count=int(data.get("segment_count") or 0),
             duration_sec=max(0.0, float(data.get("duration_sec") or 0.0)),
+            summary_source=str(data.get("summary_source") or "translated_subtitles"),
+            summary_source_label=str(data.get("summary_source_label") or "").strip(),
             created_at=str(data.get("created_at") or datetime.now(timezone.utc).isoformat()),
         )
 

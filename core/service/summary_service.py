@@ -91,10 +91,13 @@ def compute_summary_key(
     media_identity: str,
     target_lang: str,
     segments: Sequence[SubtitleSegment],
+    summary_source: str = "translated_subtitles",
 ) -> str:
-    """미디어 식별자·목표 언어·자막 내용 기반 고유 요약 캐시 키를 생성합니다."""
+    """미디어 식별자·목표 언어·자막 출처·자막 내용 기반 고유 요약 캐시 키를 생성합니다."""
     hasher = hashlib.sha256()
-    hasher.update(b"summary-v1|")
+    hasher.update(b"summary-v2|")
+    hasher.update(str(summary_source or "translated_subtitles").strip().lower().encode("utf-8"))
+    hasher.update(b"|")
     hasher.update(str(media_identity or "").strip().lower().encode("utf-8"))
     hasher.update(b"|")
     hasher.update(str(target_lang or "ko").strip().lower().encode("utf-8"))
@@ -122,7 +125,8 @@ def format_summary_markdown(summary: VideoSummaryResult) -> str:
     heading = summary.title or "영상 요약 타임라인"
     lines.append(f"# {heading}")
     if summary.category:
-        lines.append(f"- 분류: {summary.category} | 길이: {format_timestamp_clock(summary.duration_sec)}")
+        src_note = f" | 출처: {summary.summary_source_label}" if summary.summary_source_label else ""
+        lines.append(f"- 분류: {summary.category} | 길이: {format_timestamp_clock(summary.duration_sec)}{src_note}")
     if summary.overview:
         lines.append("")
         lines.append("## 전체 개요")
@@ -324,6 +328,8 @@ def _build_extractive_summary(
     duration_sec: float,
     target_lang: str,
     chapters: Sequence[dict[str, Any]] = (),
+    summary_source: str = "translated_subtitles",
+    summary_source_label: str = "",
 ) -> VideoSummaryResult:
     """LLM 미사용(passthrough) 또는 추론 불가 환경에서 구간 기반 구조화 요약을 생성합니다."""
     valid_segs = [s for s in segments if _pick_segment_display_text(s)]
@@ -434,6 +440,8 @@ def _build_extractive_summary(
         model_name="structural-fallback",
         segment_count=len(valid_segs),
         duration_sec=eff_dur,
+        summary_source=summary_source,
+        summary_source_label=summary_source_label,
     )
 
 
@@ -624,6 +632,8 @@ class VideoSummaryService:
         chapters: Sequence[dict[str, Any]],
         model_name: str,
         summary_key: str,
+        summary_source: str = "translated_subtitles",
+        summary_source_label: str = "",
     ) -> VideoSummaryResult:
         lines = self._build_timestamped_lines(segments)
         eff_dur = max(duration_sec, segments[-1].end_sec if segments else 0.0)
@@ -637,7 +647,8 @@ class VideoSummaryService:
             chunks = self._split_lines_into_chunks(lines)
             map_notes: list[str] = []
             map_sys = (
-                f"You analyze one chronological segment of a video transcript and extract 1 to 3 key topic milestones in {tgt_lang_name}. "
+                f"You directly read a video transcript segment (which may be in any original source language such as English, Japanese, Chinese, or already translated) "
+                f"and extract 1 to 3 key topic milestones directly in natural {tgt_lang_name} without needing line-by-line translation. "
                 "For each milestone, output strictly one concise line in the format:\n"
                 "[MM:SS] Topic Title | 1-sentence summary with **key terms** bolded | bullet detail\n"
                 "Do not invent timestamps outside the provided lines. No markdown fences or extra commentary."
@@ -658,8 +669,9 @@ class VideoSummaryService:
 
         reduce_sys = (
             f"You are an expert video content analyst writing in natural {tgt_lang_name}. "
-            "Synthesize the timestamped transcript into a systematic, structured timeline summary like YouTube's AI summary, "
-            "but clearer and better organized.\n"
+            "The provided transcript may be in its original source language (e.g., English, Japanese, Chinese) or already translated. "
+            f"Directly understand the source transcript and synthesize it into a systematic, structured timeline summary in {tgt_lang_name} "
+            "(no intermediate line-by-line translation needed), clearer and better organized than YouTube's AI summary.\n"
             "Output ONLY a valid JSON object with this exact schema:\n"
             "{\n"
             '  "title": "concise main video topic title",\n'
@@ -733,6 +745,8 @@ class VideoSummaryService:
             model_name=model_name,
             segment_count=len(segments),
             duration_sec=eff_dur,
+            summary_source=summary_source,
+            summary_source_label=summary_source_label,
         )
 
     def get_cached_summary(
@@ -766,10 +780,12 @@ class VideoSummaryService:
         llm_base_url: Optional[str] = None,
         llm_api_key: Optional[str] = None,
         chapters: Sequence[dict[str, Any]] = (),
+        summary_source: str = "translated_subtitles",
+        summary_source_label: str = "",
         force_refresh: bool = False,
         cache_only: bool = False,
     ) -> dict[str, Any]:
-        """완료된 자막 세그먼트에서 체계적 요약 타임라인을 생성하거나 캐시에서 반환합니다."""
+        """완료된 자막 세그먼트(또는 유튜브 원문/자동 CC)에서 체계적 요약 타임라인을 생성하거나 캐시에서 반환합니다."""
         valid_segments = [s for s in segments if _pick_segment_display_text(s)]
         if not valid_segments:
             raise ValueError("요약할 자막 또는 번역 결과가 아직 없습니다.")
@@ -779,6 +795,7 @@ class VideoSummaryService:
             media_identity=media_identity or media_title or "session",
             target_lang=target_lang or "ko",
             segments=valid_segments,
+            summary_source=summary_source,
         )
 
         if not force_refresh and self._summary_repo is not None:
@@ -830,6 +847,8 @@ class VideoSummaryService:
                         chapters=chapters,
                         model_name=model_label,
                         summary_key=summary_key,
+                        summary_source=summary_source,
+                        summary_source_label=summary_source_label,
                     )
                 except Exception as exc:
                     fallback_reason = str(exc)
@@ -843,6 +862,8 @@ class VideoSummaryService:
                     duration_sec=eff_dur,
                     target_lang=target_lang,
                     chapters=chapters,
+                    summary_source=summary_source,
+                    summary_source_label=summary_source_label,
                 )
 
             if self._summary_repo is not None:
