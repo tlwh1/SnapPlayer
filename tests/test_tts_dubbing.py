@@ -733,7 +733,16 @@ def test_ko_tts_pronunciation_normalization_and_session_cache() -> None:
     )
     assert (
         normalize_tts_text("Nikon Z9 II는 8.3K 60fps와 35mm f/1.4 렌즈, USB-C, CFexpress를 지원합니다.")
-        == "니콘 지나인 투는 8.3케이 60프레임와 35미리 에프 1.4 렌즈, 유에스비 씨, 씨에프익스프레스를 지원합니다."
+        == "니콘 지나인 투는 8.3케이 60프레임과 35미리 에프 1.4 렌즈, 유에스비 씨, 씨에프익스프레스를 지원합니다."
+    )
+    # 발음 치환 후 받침 유무에 따른 한국어 조사 자동 보정 검증 (예: Z9가 -> 지나인이, Z9로 -> 지나인으로, HDR로 -> 에이치디알로)
+    assert (
+        normalize_tts_text("원래 Nikon Z9가 도착한 지 벌써 4년 정도 됐어요.")
+        == "원래 니콘 지나인이 도착한 지 벌써 4년 정도 됐어요."
+    )
+    assert (
+        normalize_tts_text("Z9는 Z9로 업그레이드되고, Z9 II가 등장하며 HDR으로 기록하고 $100이 필요합니다.")
+        == "지나인은 지나인으로 업그레이드되고, 지나인 투가 등장하며 에이치디알로 기록하고 100달러가 필요합니다."
     )
     assert (
         normalize_tts_text("Sony Alpha VII과 Canon Mark IV, X100VI, 24-70mm, 1/1000s, ISO 1600, 4K OLED HDR")

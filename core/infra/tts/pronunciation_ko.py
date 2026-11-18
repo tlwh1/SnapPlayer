@@ -221,6 +221,112 @@ _ROMAN_CONTEXT_RE = re.compile(
 _ASCII_WORD_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}([A-Za-z][A-Za-z0-9'\-]{{1,28}})(?=$|[\s.,?!~·/()가-힣])")
 _LATIN_EXTRACT_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9'\-]{1,28}\b")
 
+# 받침 유무에 따라 형태가 바뀌는 한국어 조사 (긴 형태 우선 매칭)
+_JOSA_SUFFIX_RE = re.compile(
+    r"^(이에요|예요|이라는|라는|이라고|라고|이라도|라도|이라서|라서|이라면|라면|이란|란|이라|라|이면|면|이며|며|이나|나|이랑|랑|으로|로|을|를|은|는|이|가|과|와)(?=$|[\s.,?!~·:;/()\[\]'\"”’])"
+)
+
+_JOSA_PAIR_TABLE: dict[str, tuple[str, str]] = {
+    # key -> (받침 있을 때, 받침 없을 때)
+    "이": ("이", "가"),
+    "가": ("이", "가"),
+    "을": ("을", "를"),
+    "를": ("을", "를"),
+    "은": ("은", "는"),
+    "는": ("은", "는"),
+    "과": ("과", "와"),
+    "와": ("과", "와"),
+    "이나": ("이나", "나"),
+    "나": ("이나", "나"),
+    "이랑": ("이랑", "랑"),
+    "랑": ("이랑", "랑"),
+    "이에요": ("이에요", "예요"),
+    "예요": ("이에요", "예요"),
+    "이라는": ("이라는", "라는"),
+    "라는": ("이라는", "라는"),
+    "이라고": ("이라고", "라고"),
+    "라고": ("이라고", "라고"),
+    "이라도": ("이라도", "라도"),
+    "라도": ("이라도", "라도"),
+    "이라서": ("이라서", "라서"),
+    "라서": ("이라서", "라서"),
+    "이라면": ("이라면", "라면"),
+    "라면": ("이라면", "라면"),
+    "이란": ("이란", "란"),
+    "란": ("이란", "란"),
+    "이라": ("이라", "라"),
+    "라": ("이라", "라"),
+    "이면": ("이면", "면"),
+    "면": ("이면", "면"),
+    "이며": ("이며", "며"),
+    "며": ("이며", "며"),
+}
+
+
+def detect_korean_batchim(stem: str) -> tuple[bool, bool]:
+    """문자열 마지막 음절의 한글 받침 여부와 ㄹ 받침 여부를 반환합니다: (has_batchim, is_rieul)."""
+    clean = str(stem or "").rstrip()
+    if not clean:
+        return False, False
+    last = clean[-1]
+    code = ord(last)
+    if 0xAC00 <= code <= 0xD7A3:
+        jong = (code - 0xAC00) % 28
+        return jong != 0, jong == 8
+    if last.isdigit():
+        if last in {"1", "7", "8"}:
+            return True, True  # 일, 칠, 팔 (ㄹ 받침)
+        if last in {"3", "6"}:
+            return True, False  # 삼, 육
+        if last == "0":
+            # 단독 0(영) 또는 10(십)/100(백)/1000(천)/10000(만) 등
+            return True, False
+        return False, False  # 2(이), 4(사), 5(오), 9(구)
+    return False, False
+
+
+def fix_korean_josa(stem: str, josa: str) -> str:
+    """치환된 한국어 발음(stem) 끝음절 받침에 맞게 조사(josa)를 자동 보정합니다."""
+    has_batchim, is_rieul = detect_korean_batchim(stem)
+    if josa in ("으로", "로"):
+        return "으로" if (has_batchim and not is_rieul) else "로"
+    pair = _JOSA_PAIR_TABLE.get(josa)
+    if pair is None:
+        return josa
+    return pair[0] if has_batchim else pair[1]
+
+
+def sub_with_korean_josa(
+    pattern: re.Pattern[str],
+    repl_fn: Callable[[re.Match[str]], str],
+    text: str,
+) -> str:
+    """패턴 치환 시 바로 뒤에 붙은 한국어 조사를 치환 결과의 받침에 맞춰 함께 보정합니다."""
+    if not text:
+        return ""
+    out_parts: list[str] = []
+    pos = 0
+    for m in pattern.finditer(text):
+        start, end = m.span()
+        if start < pos:
+            continue
+        out_parts.append(text[pos:start])
+        replaced = repl_fn(m)
+        out_parts.append(replaced)
+        pos = end
+        # 치환된 텍스트가 원본과 다르고 직후에 조사가 붙어 있으면 받침 기준 자동 보정
+        if replaced != m.group(0):
+            tail = text[pos:]
+            jm = _JOSA_SUFFIX_RE.match(tail)
+            if jm:
+                orig_josa = jm.group(1)
+                fixed_josa = fix_korean_josa(replaced, orig_josa)
+                out_parts.append(fixed_josa)
+                pos += len(orig_josa)
+    if pos < len(text):
+        out_parts.append(text[pos:])
+    return "".join(out_parts)
+
 _UNIT_KO_MAP: dict[str, str] = {
     "mm": "미리",
     "cm": "센티미터",
@@ -276,7 +382,7 @@ def _apply_custom_pronunciations(text: str, custom_map: Optional[Mapping[str, st
             rf"(?<![A-Za-z0-9]){re.escape(src)}(?=$|[\s.,?!~·:;/()\[\]가-힣])",
             re.IGNORECASE,
         )
-        out = pattern.sub(dst, out)
+        out = sub_with_korean_josa(pattern, lambda _m, d=dst: d, out)
     return out
 
 
@@ -285,29 +391,44 @@ def normalize_ko_tts_pronunciation(
     *,
     custom_pronunciations: Optional[Mapping[str, str]] = None,
 ) -> str:
-    """한국어 TTS 합성 직전 영문 모델명·로마 숫자·단위·약어를 자연스러운 구어체 한국어 발음으로 변환합니다."""
+    """한국어 TTS 합성 직전 영문 모델명·로마 숫자·단위·약어를 자연스러운 구어체 한국어 발음과 받침 조사로 변환합니다."""
     if not text:
         return ""
 
     out = _apply_custom_pronunciations(text, custom_pronunciations)
 
     # 1) 복합 표기 (USB-C, Wi-Fi, N-Log, H.264, 2D/3D/5G)
-    out = _USB_TYPE_RE.sub(lambda m: f"유에스비 {_ALPHA_KO_MAP.get(m.group(1).upper(), m.group(1))}", out)
-    out = _WIFI_RE.sub(lambda m: f"와이파이 {m.group(1)}".strip() if m.group(1) else "와이파이", out)
-    out = _LOG_PROFILE_RE.sub(
+    out = sub_with_korean_josa(
+        _USB_TYPE_RE,
+        lambda m: f"유에스비 {_ALPHA_KO_MAP.get(m.group(1).upper(), m.group(1))}",
+        out,
+    )
+    out = sub_with_korean_josa(
+        _WIFI_RE,
+        lambda m: f"와이파이 {m.group(1)}".strip() if m.group(1) else "와이파이",
+        out,
+    )
+    out = sub_with_korean_josa(
+        _LOG_PROFILE_RE,
         lambda m: f"{_ALPHA_KO_MAP.get(m.group(1).upper(), m.group(1))}로그{(' ' + m.group(2)) if m.group(2) else ''}",
         out,
     )
-    out = _CODEC_H26X_RE.sub(lambda m: "에이치 이육사" if m.group(1) == "264" else "에이치 이육오", out)
-    out = _DIM_G_RE.sub(
+    out = sub_with_korean_josa(
+        _CODEC_H26X_RE,
+        lambda m: "에이치 이육사" if m.group(1) == "264" else "에이치 이육오",
+        out,
+    )
+    out = sub_with_korean_josa(
+        _DIM_G_RE,
         lambda m: f"{_SINGLE_DIGIT_EN_MAP.get(m.group(1), m.group(1))}{'디' if m.group(2) == 'D' else '지'}",
         out,
     )
 
     # 2) 카메라·영상 단위 (셔터 분수, 조리개 f/1.4, 해상도 K/p, fps, 범위 단위)
-    out = _SHUTTER_FRAC_RE.sub(lambda m: f"{m.group(1)}분의 1초", out)
-    out = _APERTURE_RE.sub(lambda m: f"에프 {m.group(1)}", out)
-    out = _RESOLUTION_K_RE.sub(
+    out = sub_with_korean_josa(_SHUTTER_FRAC_RE, lambda m: f"{m.group(1)}분의 1초", out)
+    out = sub_with_korean_josa(_APERTURE_RE, lambda m: f"에프 {m.group(1)}", out)
+    out = sub_with_korean_josa(
+        _RESOLUTION_K_RE,
         lambda m: (
             f"{_SINGLE_DIGIT_EN_MAP[m.group(1)]}케이"
             if m.group(1) in _SINGLE_DIGIT_EN_MAP and m.group(1) in {"2", "4"}
@@ -315,9 +436,10 @@ def normalize_ko_tts_pronunciation(
         ),
         out,
     )
-    out = _RESOLUTION_P_RE.sub(lambda m: f"{m.group(1)}피", out)
-    out = _FPS_RE.sub(lambda m: f"{m.group(1)}프레임", out)
-    out = _RANGE_UNIT_RE.sub(
+    out = sub_with_korean_josa(_RESOLUTION_P_RE, lambda m: f"{m.group(1)}피", out)
+    out = sub_with_korean_josa(_FPS_RE, lambda m: f"{m.group(1)}프레임", out)
+    out = sub_with_korean_josa(
+        _RANGE_UNIT_RE,
         lambda m: (
             f"{m.group(1)}에서 {m.group(2)}"
             + (
@@ -328,21 +450,35 @@ def normalize_ko_tts_pronunciation(
         ),
         out,
     )
-    out = _UNIT_RE.sub(lambda m: f"{m.group(1)}{_UNIT_KO_MAP.get(m.group(2).lower(), m.group(2))}", out)
+    out = sub_with_korean_josa(
+        _UNIT_RE,
+        lambda m: f"{m.group(1)}{_UNIT_KO_MAP.get(m.group(2).lower(), m.group(2))}",
+        out,
+    )
 
     # 3) 모델명 + 붙은 로마숫자 (X100VI -> 엑스 100 식스) / 일반 모델명 (Z9 -> 지나인, A7R -> 에이세븐 알)
-    out = _MODEL_ROMAN_ATTACHED_RE.sub(
+    out = sub_with_korean_josa(
+        _MODEL_ROMAN_ATTACHED_RE,
         lambda m: f"{_format_model_code_ko(m.group(1), m.group(2))} {_ROMAN_NUMERAL_MAP.get(m.group(3), m.group(3))}",
         out,
     )
-    out = _MODEL_ALNUM_RE.sub(
+    out = sub_with_korean_josa(
+        _MODEL_ALNUM_RE,
         lambda m: _format_model_code_ko(m.group(1), m.group(2), m.group(3) or ""),
         out,
     )
 
     # 4) 로마 숫자 세대 표기 (Z9 II -> 지나인 투, Mark IV -> 마크 포)
-    out = _ROMAN_MULTI_RE.sub(lambda m: _ROMAN_NUMERAL_MAP.get(m.group(1), m.group(1)), out)
-    out = _ROMAN_CONTEXT_RE.sub(lambda m: f"{m.group(1)}{_ROMAN_NUMERAL_MAP.get(m.group(2), m.group(2))}", out)
+    out = sub_with_korean_josa(
+        _ROMAN_MULTI_RE,
+        lambda m: _ROMAN_NUMERAL_MAP.get(m.group(1), m.group(1)),
+        out,
+    )
+    out = sub_with_korean_josa(
+        _ROMAN_CONTEXT_RE,
+        lambda m: f"{m.group(1)}{_ROMAN_NUMERAL_MAP.get(m.group(2), m.group(2))}",
+        out,
+    )
 
     # 5) 대문자 약어 및 내장 브랜드·용어 사전 치환
     def _replace_word(match: re.Match[str]) -> str:
@@ -352,12 +488,12 @@ def normalize_ko_tts_pronunciation(
         low = word.lower()
         if low in _BRAND_TERM_KO_MAP:
             return _BRAND_TERM_KO_MAP[low]
-        # 2~4자 순수 대문자 약어 폴백 (예: B&H 제외, EV, AF 등)
+        # 2~4자 순수 대문자 약어 폴백 (예: EV, AF 등)
         if word.isupper() and 2 <= len(word) <= 4 and word.isalpha() and word not in {"IS", "IN", "ON", "AT", "TO", "OF", "OR", "BY", "IT", "WE", "HE", "NO", "OK"}:
             return " ".join(_ALPHA_KO_MAP.get(ch, ch) for ch in word) if len(word) == 2 and word in {"AI"} else "".join(_ALPHA_KO_MAP.get(ch, ch) for ch in word)
         return word
 
-    out = _ASCII_WORD_RE.sub(_replace_word, out)
+    out = sub_with_korean_josa(_ASCII_WORD_RE, _replace_word, out)
     return out
 
 

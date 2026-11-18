@@ -14,7 +14,10 @@ from typing import Any, Iterator, Mapping, Optional
 
 import numpy as np
 
-from core.infra.tts.pronunciation_ko import normalize_ko_tts_pronunciation
+from core.infra.tts.pronunciation_ko import (
+    normalize_ko_tts_pronunciation,
+    sub_with_korean_josa,
+)
 from core.infra.tts.registry import TtsEngineRegistry
 from core.infra.tts.time_stretch import wsola_time_stretch
 from core.logger import get_logger
@@ -66,11 +69,11 @@ def normalize_tts_text(
         text = _FOREIGN_WITH_KO_GLOSS_RE.sub(r"\2", text)
         text = _FOREIGN_PAREN_GLOSS_RE.sub("", text)
         text = re.sub(r"[()]", " ", text)
-        text = _PERCENT_RE.sub(r"\1퍼센트", text)
-        text = _DOLLAR_RE.sub(r"\1달러", text)
-        text = _EURO_RE.sub(r"\1유로", text)
-        text = _YEN_RE.sub(r"\1엔", text)
-        text = _VERSION_RE.sub(r"버전 \1", text)
+        text = sub_with_korean_josa(_PERCENT_RE, lambda m: f"{m.group(1)}퍼센트", text)
+        text = sub_with_korean_josa(_DOLLAR_RE, lambda m: f"{m.group(1)}달러", text)
+        text = sub_with_korean_josa(_EURO_RE, lambda m: f"{m.group(1)}유로", text)
+        text = sub_with_korean_josa(_YEN_RE, lambda m: f"{m.group(1)}엔", text)
+        text = sub_with_korean_josa(_VERSION_RE, lambda m: f"버전 {m.group(1)}", text)
         text = _VS_TOKEN_RE.sub("대", text)
         text = normalize_ko_tts_pronunciation(
             text,
