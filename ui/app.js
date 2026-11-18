@@ -967,6 +967,7 @@ function disableNativeTracks(video) {
 }
 
 const OVERLAY_LAYOUT_STORAGE_KEY = "substream.overlayLayout.v1";
+const OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY = "substream.overlayLayout.fullscreen.v1";
 const OVERLAY_DISPLAY_MODES = ["translated", "source", "both"];
 
 function loadSavedOverlayMode(storageKey) {
@@ -986,9 +987,9 @@ function saveOverlayMode(storageKey, mode) {
   }
 }
 
-function loadSavedOverlayLayout() {
+function loadSavedOverlayLayout(storageKey = OVERLAY_LAYOUT_STORAGE_KEY) {
   try {
-    const raw = window.localStorage.getItem(OVERLAY_LAYOUT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     const parsed = raw ? JSON.parse(raw) : null;
     if (!parsed || typeof parsed !== "object") return { bottomPct: null, scale: 1 };
     const bottomPct =
@@ -1006,9 +1007,9 @@ function loadSavedOverlayLayout() {
   }
 }
 
-function saveOverlayLayout(layout) {
+function saveOverlayLayout(layout, storageKey = OVERLAY_LAYOUT_STORAGE_KEY) {
   try {
-    window.localStorage.setItem(OVERLAY_LAYOUT_STORAGE_KEY, JSON.stringify(layout));
+    window.localStorage.setItem(storageKey, JSON.stringify(layout));
   } catch {
     // storage 비활성 환경 무시
   }
@@ -1158,7 +1159,8 @@ function createOverlayController(cfg) {
   let rafId = null;
   let fallbackTrack = null;
   let lastCueKey = "";
-  let layout = loadSavedOverlayLayout();
+  let normalLayout = loadSavedOverlayLayout(OVERLAY_LAYOUT_STORAGE_KEY);
+  let fullscreenLayout = loadSavedOverlayLayout(OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY);
   let displayMode = loadSavedOverlayMode(cfg.modeStorageKey);
   let hudEl = null;
   let hudHideTimer = null;
@@ -1211,12 +1213,25 @@ function createOverlayController(cfg) {
     return nextMode;
   }
 
+  function getActiveLayout() {
+    return isStageFullscreen() ? fullscreenLayout : normalLayout;
+  }
+
+  function saveActiveLayout() {
+    if (isStageFullscreen()) {
+      saveOverlayLayout(fullscreenLayout, OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY);
+    } else {
+      saveOverlayLayout(normalLayout, OVERLAY_LAYOUT_STORAGE_KEY);
+    }
+  }
+
   function applyLayout() {
     const o = cfg.overlayEl;
     if (!o) return;
-    o.style.setProperty("--sub-scale", String(layout.scale));
-    if (layout.bottomPct !== null) {
-      o.style.setProperty("--sub-bottom", `${layout.bottomPct.toFixed(1)}%`);
+    const active = getActiveLayout();
+    o.style.setProperty("--sub-scale", String(active.scale));
+    if (active.bottomPct !== null) {
+      o.style.setProperty("--sub-bottom", `${active.bottomPct.toFixed(1)}%`);
     } else {
       o.style.removeProperty("--sub-bottom");
     }
@@ -1261,30 +1276,38 @@ function createOverlayController(cfg) {
   }
 
   function formatLayoutHud() {
-    const posText = layout.bottomPct === null ? "기본 위치" : `하단 ${Math.round(layout.bottomPct)}%`;
-    return `자막 ${posText} · 크기 ${Math.round(layout.scale * 100)}% (Shift+R 초기화)`;
+    const active = getActiveLayout();
+    const prefix = isStageFullscreen() ? "전체화면 자막" : "자막";
+    const posText = active.bottomPct === null ? "기본 위치" : `하단 ${Math.round(active.bottomPct)}%`;
+    return `${prefix} ${posText} · 크기 ${Math.round(active.scale * 100)}% (Shift+R 초기화)`;
   }
 
   function nudgePosition(deltaPct) {
-    const base = layout.bottomPct !== null ? layout.bottomPct : measureCurrentBottomPct();
-    layout.bottomPct = Math.max(1.5, Math.min(82, Math.round((base + deltaPct) * 10) / 10));
+    const active = getActiveLayout();
+    const base = active.bottomPct !== null ? active.bottomPct : measureCurrentBottomPct();
+    active.bottomPct = Math.max(1.5, Math.min(82, Math.round((base + deltaPct) * 10) / 10));
     applyLayout();
-    saveOverlayLayout(layout);
+    saveActiveLayout();
     showHud(formatLayoutHud());
   }
 
   function adjustScale(deltaScale) {
-    layout.scale = Math.max(0.6, Math.min(2.0, Math.round((layout.scale + deltaScale) * 100) / 100));
+    const active = getActiveLayout();
+    active.scale = Math.max(0.6, Math.min(2.0, Math.round((active.scale + deltaScale) * 100) / 100));
     applyLayout();
-    saveOverlayLayout(layout);
+    saveActiveLayout();
     showHud(formatLayoutHud());
   }
 
   function resetLayout() {
-    layout = { bottomPct: null, scale: 1 };
+    if (isStageFullscreen()) {
+      fullscreenLayout = { bottomPct: null, scale: 1 };
+    } else {
+      normalLayout = { bottomPct: null, scale: 1 };
+    }
     applyLayout();
-    saveOverlayLayout(layout);
-    showHud("자막 위치 · 크기 기본값 복원");
+    saveActiveLayout();
+    showHud(isStageFullscreen() ? "전체화면 자막 위치 · 크기 기본값 복원" : "자막 위치 · 크기 기본값 복원");
   }
 
   function ensureFallbackTrack() {
@@ -1715,9 +1738,9 @@ function createOverlayController(cfg) {
     }
     if (cfg.sizeEl) {
       cfg.sizeEl.addEventListener("change", () => {
-        layout.scale = 1;
+        getActiveLayout().scale = 1;
         applyLayout();
-        saveOverlayLayout(layout);
+        saveActiveLayout();
         sync();
       });
     }
@@ -1737,7 +1760,8 @@ function createOverlayController(cfg) {
         const stageH = isFs
           ? Math.max(120, window.innerHeight)
           : Math.max(120, cfg.stageEl?.getBoundingClientRect().height || 360);
-        const startPct = layout.bottomPct !== null ? layout.bottomPct : measureCurrentBottomPct();
+        const active = getActiveLayout();
+        const startPct = active.bottomPct !== null ? active.bottomPct : measureCurrentBottomPct();
         dragState = {
           pointerId: e.pointerId,
           startX: e.clientX,
@@ -1758,7 +1782,7 @@ function createOverlayController(cfg) {
           dragState.moved = true;
           ov.classList.add("is-dragging");
         }
-        layout.bottomPct = Math.max(
+        getActiveLayout().bottomPct = Math.max(
           1.5,
           Math.min(82, Math.round((dragState.startPct + (dy / dragState.stageH) * 100) * 10) / 10)
         );
@@ -1775,7 +1799,7 @@ function createOverlayController(cfg) {
           // ignore
         }
         if (dragState.moved) {
-          saveOverlayLayout(layout);
+          saveActiveLayout();
           suppressNextClick = true;
         }
         dragState = null;
