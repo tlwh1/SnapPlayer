@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261118_4">
+  <link rel="stylesheet" href="/static/style.css?v=20261118_5">
 </head>
 <body>
   <div class="app-shell">
@@ -1376,14 +1376,16 @@
                 <div class="shortcut-item"><kbd>F</kbd><span>자막 포함 전체화면 전환</span></div>
                 <div class="shortcut-item"><kbd>T</kbd><span>와이드 모드(대본 패널 접기/펴기)</span></div>
                 <div class="shortcut-item"><kbd>C</kbd><span>영상 하단 자막 표시 토글</span></div>
-                <div class="shortcut-item"><kbd>B</kbd><span>오버레이 모드 순환 (번역 → 원문 → 원문+번역)</span></div>
+                <div class="shortcut-item"><kbd>B</kbd> / <kbd>자막 클릭</kbd><span>오버레이 모드 순환 (번역 → 원문 → 원문+번역)</span></div>
+                <div class="shortcut-item"><kbd>+</kbd>(<kbd>=</kbd>) / <kbd>-</kbd><span>영상 자막 글자 크기 키우기 / 줄이기</span></div>
                 <div class="shortcut-item"><kbd>M</kbd> / <kbd>↑</kbd> <kbd>↓</kbd><span>음소거 토글 / 음량 5% 조절</span></div>
-                <div class="shortcut-item"><kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> / <kbd>P</kbd><span>자막 위치 이동 / 작은 창(PiP)</span></div>
+                <div class="shortcut-item"><kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd><span>자막 위치 이동 · 위치/크기 초기화</span></div>
+                <div class="shortcut-item"><kbd>P</kbd><span>작은 창(PiP) 모드 전환</span></div>
                 <div class="shortcut-item"><kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd><span>쉐도잉 A 설정 / B 반복 / 해제</span></div>
                 <div class="shortcut-item"><kbd>,</kbd> / <kbd>R</kbd> / <kbd>.</kbd> / <kbd>U</kbd><span>이전 대사 / 다시듣기 / 다음 대사 / 문장 끝 일시정지</span></div>
                 <div class="shortcut-item"><kbd>Ctrl</kbd>+<kbd>,</kbd><span>환경 설정 팝업 열기</span></div>
                 <div class="shortcut-item"><kbd>?</kbd><span>단축키 안내 팝업 바로 열기</span></div>
-                <div class="shortcut-item"><kbd>자막 드래그</kbd> / <kbd>휠</kbd><span>자막 위치 이동 · 크기 조절 (더블클릭 초기화)</span></div>
+                <div class="shortcut-item"><kbd>자막 드래그</kbd> / <kbd>휠</kbd><span>자막 위치 이동 · 크기 조절 (Shift+더블클릭 초기화)</span></div>
                 <div class="shortcut-item"><kbd>드래그 &amp; 드롭</kbd><span>영상 화면에 파일 놓아 즉시 재생</span></div>
               </div>
             </div>
@@ -1650,7 +1652,7 @@
   <script src="/static/player-audio.js?v=20261118_1"></script>
   <script src="/static/auto-scroll-controller.js?v=20261118_2"></script>
   <script src="/static/tts-dubber.js?v=20261115_10"></script>
-  <script src="/static/overlay-speaker.js?v=20261115_1"></script>
-  <script src="/static/app.js?v=20261118_11"></script>
+  <script src="/static/overlay-speaker.js?v=20261118_1"></script>
+  <script src="/static/app.js?v=20261118_12"></script>
 </body>
 </html>

@@ -936,7 +936,7 @@ video::cue {
   max-width: 90%;
   width: max-content;
   pointer-events: auto;
-  cursor: grab;
+  cursor: pointer;
   user-select: none;
   touch-action: none;
   z-index: 6;

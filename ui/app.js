@@ -1042,6 +1042,36 @@ function shouldShowOverlaySpeakerPrefix(opts) {
   return hasMultipleSpeakers(opts?.segments || []);
 }
 
+function shouldShowTranscriptSpeakerBadge(opts) {
+  if (window.SubstreamOverlaySpeaker?.shouldShowTranscriptSpeakerBadge) {
+    return window.SubstreamOverlaySpeaker.shouldShowTranscriptSpeakerBadge(opts);
+  }
+  const {
+    diarizationEnabled = false,
+    ttsEnabled = false,
+    ttsEngine = "supertonic",
+    ttsVoiceId = "auto",
+  } = opts || {};
+  if (diarizationEnabled) return true;
+  if (!ttsEnabled) return false;
+  const eng = String(ttsEngine || "supertonic").trim().toLowerCase();
+  const voice = String(ttsVoiceId || "auto").trim().toLowerCase();
+  return eng === "qwen3_clone" || voice === "auto" || voice === "clone";
+}
+
+function isLiveSpeakerBadgeEnabled() {
+  const ttsChk = el("liveTtsEnabled");
+  const ttsEnabled = ttsChk
+    ? Boolean(ttsChk.checked)
+    : Boolean(typeof liveTtsDubber !== "undefined" && liveTtsDubber?.isEnabled?.());
+  return shouldShowTranscriptSpeakerBadge({
+    diarizationEnabled: Boolean(el("playerDiarization")?.checked ?? false),
+    ttsEnabled,
+    ttsEngine: String(el("liveTtsEngine")?.value || "supertonic"),
+    ttsVoiceId: String(el("liveTtsVoice")?.value || "auto"),
+  });
+}
+
 function speakerColorClass(speaker) {
   if (window.SubstreamOverlaySpeaker?.speakerColorClass) {
     return window.SubstreamOverlaySpeaker.speakerColorClass(speaker);
@@ -1161,10 +1191,19 @@ function createOverlayController(cfg) {
     return true;
   }
 
-  function cycleDisplayMode() {
+  const OVERLAY_MODE_LABELS = {
+    translated: "번역",
+    source: "원문",
+    both: "원문+번역",
+  };
+
+  function cycleDisplayMode({ showHudNotice = false } = {}) {
     const currentIndex = OVERLAY_DISPLAY_MODES.indexOf(displayMode);
     const nextMode = OVERLAY_DISPLAY_MODES[(currentIndex + 1) % OVERLAY_DISPLAY_MODES.length];
     setDisplayMode(nextMode);
+    if (showHudNotice) {
+      showHud(`자막 표시: ${OVERLAY_MODE_LABELS[nextMode] || nextMode}`);
+    }
     return nextMode;
   }
 
@@ -1219,7 +1258,7 @@ function createOverlayController(cfg) {
 
   function formatLayoutHud() {
     const posText = layout.bottomPct === null ? "기본 위치" : `하단 ${Math.round(layout.bottomPct)}%`;
-    return `자막 ${posText} · 크기 ${Math.round(layout.scale * 100)}% (더블클릭 초기화)`;
+    return `자막 ${posText} · 크기 ${Math.round(layout.scale * 100)}% (Shift+R 초기화)`;
   }
 
   function nudgePosition(deltaPct) {
@@ -1674,8 +1713,9 @@ function createOverlayController(cfg) {
     const ov = cfg.overlayEl;
     if (ov) {
       applyLayout();
-      ov.title = "드래그: 위치 이동 · 휠: 글자 크기 · 더블클릭: 초기화 (Shift+↑/↓, +/-)";
+      ov.title = "클릭: 번역/원문/원문+번역 전환 · 드래그: 위치 이동 · 휠: 글자 크기 · Shift+더블클릭/Shift+R: 초기화";
       let dragState = null;
+      let suppressNextClick = false;
 
       ov.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
@@ -1688,19 +1728,24 @@ function createOverlayController(cfg) {
         const startPct = layout.bottomPct !== null ? layout.bottomPct : measureCurrentBottomPct();
         dragState = {
           pointerId: e.pointerId,
+          startX: e.clientX,
           startY: e.clientY,
           startPct,
           stageH,
           moved: false,
         };
-        ov.classList.add("is-dragging");
         ov.setPointerCapture?.(e.pointerId);
       });
 
       ov.addEventListener("pointermove", (e) => {
         if (!dragState || e.pointerId !== dragState.pointerId) return;
+        const dx = e.clientX - dragState.startX;
         const dy = dragState.startY - e.clientY;
-        if (Math.abs(dy) > 2) dragState.moved = true;
+        if (!dragState.moved) {
+          if (Math.hypot(dx, dy) <= 4) return;
+          dragState.moved = true;
+          ov.classList.add("is-dragging");
+        }
         layout.bottomPct = Math.max(
           1.5,
           Math.min(82, Math.round((dragState.startPct + (dy / dragState.stageH) * 100) * 10) / 10)
@@ -1717,7 +1762,10 @@ function createOverlayController(cfg) {
         } catch {
           // ignore
         }
-        if (dragState.moved) saveOverlayLayout(layout);
+        if (dragState.moved) {
+          saveOverlayLayout(layout);
+          suppressNextClick = true;
+        }
         dragState = null;
       };
       ov.addEventListener("pointerup", endDrag);
@@ -1733,11 +1781,20 @@ function createOverlayController(cfg) {
         { passive: false }
       );
 
-      ov.addEventListener("click", (e) => e.stopPropagation());
+      ov.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (suppressNextClick) {
+          suppressNextClick = false;
+          return;
+        }
+        cycleDisplayMode({ showHudNotice: true });
+      });
       ov.addEventListener("dblclick", (e) => {
         e.stopPropagation();
         e.preventDefault();
-        resetLayout();
+        if (e.shiftKey) {
+          resetLayout();
+        }
       });
     }
 
@@ -5191,17 +5248,18 @@ function applyTranscriptSearchFilter() {
 function syncLiveSpeakerBadges() {
   const wrap = el("liveTranscriptWrap");
   if (!wrap) return;
-  const show = hasMultipleSpeakers(state.liveSegments);
+  const badgeEnabled = isLiveSpeakerBadgeEnabled();
+  const showMulti = badgeEnabled && hasMultipleSpeakers(state.liveSegments);
   state.liveSegments.forEach((item) => {
     const card = wrap.querySelector(`.transcript-card[data-index="${item.index}"]`);
     if (card) {
       applySpeakerBadge(
         card.querySelector(".transcript-card-meta"),
-        item.speaker,
-        show || Boolean(item.speaker),
-        item.speaker_gender,
-        item.voice_id,
-        true
+        badgeEnabled ? item.speaker : "",
+        showMulti,
+        badgeEnabled ? item.speaker_gender : "",
+        badgeEnabled ? item.voice_id : "",
+        badgeEnabled
       );
     }
   });
@@ -5763,13 +5821,14 @@ function upsertLiveTranscriptCard(seg) {
   }
 
   const effectiveSeg = state.liveSegments.find((s) => s.index === seg.index) || seg;
+  const badgeEnabled = isLiveSpeakerBadgeEnabled();
   applySpeakerBadge(
     card.querySelector(".transcript-card-meta"),
-    effectiveSeg.speaker,
-    hasMultiSpeakerNow || Boolean(effectiveSeg.speaker),
-    effectiveSeg.speaker_gender,
-    effectiveSeg.voice_id,
-    true
+    badgeEnabled ? effectiveSeg.speaker : "",
+    badgeEnabled && hasMultiSpeakerNow,
+    badgeEnabled ? effectiveSeg.speaker_gender : "",
+    badgeEnabled ? effectiveSeg.voice_id : "",
+    badgeEnabled
   );
   if (effectiveSeg.speaker && (effectiveSeg.voice_id || effectiveSeg.speaker_gender)) {
     let spkMetaChanged = false;
@@ -7394,6 +7453,7 @@ function setupLivePlayerControls() {
         ensureActiveSessionSpeakerAnalysis();
       }
       liveOverlayCtrl.sync();
+      syncLiveSpeakerBadges();
       syncSettingsTtsMirrors();
     };
 
@@ -7440,53 +7500,72 @@ function setupLivePlayerControls() {
         document.fullscreenElement === el("liveVideoStage") ||
         document.fullscreenElement === video ||
         Boolean(el("liveVideoStage")?.classList.contains("is-pseudo-fullscreen"));
-      if (state.mode !== "player" && !inStageFs) return;
+      if (state.mode !== "player" && state.mode !== "batch" && !inStageFs) return;
       if (e.ctrlKey || e.metaKey) return;
-      const tag = (document.activeElement?.tagName || "").toUpperCase();
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (!video.getAttribute("src")) return;
+      const activeEl = document.activeElement;
+      const tag = (activeEl?.tagName || "").toUpperCase();
+      const isStageVolInput = activeEl === el("liveStageVolume");
+      if (
+        !isStageVolInput &&
+        (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || activeEl?.isContentEditable)
+      ) {
+        return;
+      }
+
+      const activeOverlayCtrl =
+        state.mode === "batch" && !inStageFs
+          ? el("videoPreview")?.getAttribute("src")
+            ? batchOverlayCtrl
+            : null
+          : video.getAttribute("src")
+            ? liveOverlayCtrl
+            : null;
+      if (!activeOverlayCtrl) return;
 
       const key = (e.key || "").toLowerCase();
       if ((e.shiftKey || e.altKey) && e.code === "ArrowUp") {
+        if (isStageVolInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
-        liveOverlayCtrl.nudgePosition(2.5);
+        activeOverlayCtrl.nudgePosition(2.5);
         return;
       }
       if ((e.shiftKey || e.altKey) && e.code === "ArrowDown") {
+        if (isStageVolInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
-        liveOverlayCtrl.nudgePosition(-2.5);
+        activeOverlayCtrl.nudgePosition(-2.5);
         return;
       }
       if ((e.shiftKey || e.altKey) && (key === "r" || e.code === "KeyR")) {
+        if (isStageVolInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
-        liveOverlayCtrl.resetLayout();
+        activeOverlayCtrl.resetLayout();
         return;
       }
       if (
         e.key === "+" ||
         e.key === "=" ||
-        e.key === "]" ||
         e.code === "Equal" ||
         e.code === "NumpadAdd"
       ) {
+        if (isStageVolInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
-        liveOverlayCtrl.adjustScale(0.08);
+        activeOverlayCtrl.adjustScale(0.08);
         return;
       }
       if (
         e.key === "-" ||
         e.key === "_" ||
-        e.key === "[" ||
         e.code === "Minus" ||
         e.code === "NumpadSubtract"
       ) {
+        if (isStageVolInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
-        liveOverlayCtrl.adjustScale(-0.08);
+        activeOverlayCtrl.adjustScale(-0.08);
         return;
       }
     },
@@ -7600,7 +7679,7 @@ function setupLivePlayerControls() {
       } else if (key === "b" || code === "KeyB") {
         e.preventDefault();
         e.stopPropagation();
-        liveOverlayCtrl.cycleDisplayMode();
+        liveOverlayCtrl.cycleDisplayMode({ showHudNotice: true });
       } else if (e.key === "[" || code === "BracketLeft") {
         e.preventDefault();
         e.stopPropagation();
@@ -8075,6 +8154,8 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   updatePlayerPresetDescription();
   syncBufferModeSelection();
   onPlayerSettingChanged();
+  liveOverlayCtrl.sync();
+  syncLiveSpeakerBadges();
   showToast("플레이어 설정 초기화", "권장 기본값으로 복원했습니다.");
 });
 el("playerLookaheadSec").addEventListener("change", () => {
@@ -8095,6 +8176,7 @@ el("playerPreferHardsubOcr")?.addEventListener("change", () => onPlayerSettingCh
 el("playerDiarization")?.addEventListener("change", () => {
   onPlayerSettingChanged("full_asr");
   liveOverlayCtrl.sync();
+  syncLiveSpeakerBadges();
 });
 el("playerDiarizationMode")?.addEventListener("change", () => {
   onPlayerSettingChanged("retranslate_only");
