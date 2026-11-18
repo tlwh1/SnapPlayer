@@ -292,12 +292,13 @@ def run_console(*, restart: bool = False) -> int:
     if mode == "already_running":
         owner = _read_owner_manifest(state_root / "console_owner.json", port)
         if restart and owner and _request_restart(host, port, owner["token"]):
+            print("[재시작] 이미 실행 중인 SnapPlayer를 종료하고 최신 코드로 다시 시작합니다...", flush=True)
             return _wait_for_restart_owner(
                 host=host, port=port, old_server_pid=owner.get("server_pid"), owner_lock=owner_lock,
             )
         print("[안내] SnapPlayer가 이미 실행 중입니다. 기존 대시보드를 엽니다.", flush=True)
         if restart:
-            print("[안내] 이 인스턴스는 자동 재시작 토큰이 없어 기존 대시보드만 엽니다.", flush=True)
+            print("[안내] 수동 실행된 이전 서버(관리 토큰 없음)라 기존 대시보드만 엽니다.", flush=True)
         open_dashboard_url(f"http://{host}:{port}")
         return 0
 
@@ -330,5 +331,7 @@ if __name__ == "__main__":
     _configure_console_utf8()
     _print_banner()
     parser = argparse.ArgumentParser(description="SnapPlayer 콘솔 런처")
-    parser.add_argument("--restart", action="store_true", help="실행 중인 관리형 서버를 안전하게 재시작")
+    parser.add_argument("--restart", dest="restart", action="store_true", help="실행 중인 관리형 서버를 종료하고 최신 코드로 재시작")
+    parser.add_argument("--no-restart", dest="restart", action="store_false", help="이미 실행 중이면 재시작 없이 대시보드만 열기")
+    parser.set_defaults(restart=False)
     raise SystemExit(run_console(restart=parser.parse_args().restart))

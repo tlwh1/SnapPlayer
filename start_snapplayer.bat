@@ -14,7 +14,7 @@ if not exist ".venv\Scripts\python.exe" (
     exit /b 1
 )
 
-".venv\Scripts\python.exe" -u console_launcher.py %*
+".venv\Scripts\python.exe" -u console_launcher.py --restart %*
 
 if errorlevel 1 (
     echo.

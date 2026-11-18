@@ -115,7 +115,7 @@ SnapPlayer/
 └── data/                            # 로컬 모델, 런타임(llama_cpp, qwen_tts_venv), DB, 캐시
 ```
 
-- **안전 재시작 & 프로세스 정리**: `start_snapplayer.bat --restart` 실행 시 진행 중인 세션을 저장하고 안전 종료·교체하며, 콘솔 창(`X`)을 닫으면 Windows Job Object가 하위 서버·`llama-server`·`ffmpeg`를 함께 회수합니다.
+- **안전 재시작 & 프로세스 정리**: 콘솔이 열린 상태에서 [`start_snapplayer.bat`](./start_snapplayer.bat) 을 다시 실행하면 기존 서버 세션을 안전 저장·종료한 뒤 **최신 코드 기준으로 자동 재시작**하고 이전 콘솔 창을 닫습니다(재시작 없이 대시보드만 열려면 `start_snapplayer.bat --no-restart`). 콘솔 창(`X`)을 닫거나 `Ctrl+C`를 누르면 Windows Job Object가 하위 서버·`llama-server`·`ffmpeg`를 함께 회수합니다.
 - **테스트 환경변수**: 브라우저 자동 실행 억제는 `SNAPPLAYER_NO_BROWSER=1` (또는 `WEB_JONKU_NO_BROWSER=1`)을 지원합니다.
 
 ---
