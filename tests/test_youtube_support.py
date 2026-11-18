@@ -1038,3 +1038,21 @@ def test_youtube_chapters_translate_endpoint_and_custom_menu_ui(
     assert "renderChapterMenuList" in js
     sync_fn = js.split("function syncCurrentChapterUI", 1)[1].split("function scrollLiveCardToCenter", 1)[0]
     assert "renderChapterMenuList" not in sync_fn
+
+
+def test_resolve_yt_dlp_bin_prefers_local_runtime(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    fake_bin = tmp_path / "data" / "runtime" / "bin" / "yt-dlp.exe"
+    fake_bin.parent.mkdir(parents=True, exist_ok=True)
+    fake_bin.write_bytes(b"")
+
+    settings = SimpleNamespace(
+        base_dir=tmp_path,
+        yt_dlp_bin=None,
+        youtube_cache_dir=tmp_path / "yt_cache",
+        resolve_path=lambda p: tmp_path / p,
+    )
+    resolver = YouTubeResolver(settings)  # type: ignore[arg-type]
+    resolved = resolver.resolve_yt_dlp_bin()
+    assert Path(resolved) == fake_bin

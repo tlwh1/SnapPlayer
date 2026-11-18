@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -831,9 +832,16 @@ class YouTubeResolver:
                 return found
 
         base_dir = Path(getattr(self._settings, "base_dir", Path(__file__).resolve().parents[3]))
-        workspace_bin = base_dir.parent / "youtube-downloader" / "bin" / "yt-dlp.exe"
-        if workspace_bin.exists():
-            return str(workspace_bin)
+        local_candidates = (
+            base_dir / "data" / "runtime" / "bin" / "yt-dlp.exe",
+            base_dir / "data" / "runtime" / "yt-dlp.exe",
+            base_dir / "bin" / "yt-dlp.exe",
+            Path(sys.executable).resolve().parent / "yt-dlp.exe",
+            base_dir / ".venv" / "Scripts" / "yt-dlp.exe",
+        )
+        for cand_path in local_candidates:
+            if cand_path.is_file():
+                return str(cand_path)
 
         for candidate in ("yt-dlp", "yt-dlp.exe"):
             found = shutil.which(candidate)
@@ -841,7 +849,7 @@ class YouTubeResolver:
                 return found
 
         raise YouTubeResolveError(
-            "yt-dlp 실행 파일을 찾을 수 없습니다. (apps/youtube-downloader/bin/yt-dlp.exe 또는 PATH 확인 필요)"
+            "yt-dlp 실행 파일을 찾을 수 없습니다. (data/runtime/bin/yt-dlp.exe 또는 PATH 확인 필요)"
         )
 
     def resolve(self, raw_url: str, *, force_refresh: bool = False, allow_download_fallback: bool = True) -> YouTubeStreamInfo:
