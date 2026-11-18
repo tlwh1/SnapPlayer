@@ -1362,6 +1362,7 @@ function createOverlayController(cfg) {
       if (lastRenderKey !== "__hidden__") {
         lastRenderKey = "__hidden__";
         overlayEl?.classList.add("hidden");
+        overlayEl?.classList.remove("is-bilingual", "is-source-only");
         if (speakerEl) {
           speakerEl.textContent = "";
           speakerEl.className = "overlay-speaker hidden";
@@ -1382,6 +1383,7 @@ function createOverlayController(cfg) {
       if (lastRenderKey !== "__empty__") {
         lastRenderKey = "__empty__";
         overlayEl.classList.add("hidden");
+        overlayEl.classList.remove("is-bilingual", "is-source-only");
         if (speakerEl) {
           speakerEl.textContent = "";
           speakerEl.className = "overlay-speaker hidden";
@@ -1407,6 +1409,7 @@ function createOverlayController(cfg) {
       if (lastRenderKey !== "__empty__") {
         lastRenderKey = "__empty__";
         overlayEl.classList.add("hidden");
+        overlayEl.classList.remove("is-bilingual", "is-source-only");
         if (speakerEl) {
           speakerEl.textContent = "";
           speakerEl.className = "overlay-speaker hidden";
@@ -1450,6 +1453,8 @@ function createOverlayController(cfg) {
         srcEl.classList.add("hidden");
       }
 
+      overlayEl.classList.toggle("is-bilingual", Boolean(secondaryText));
+      overlayEl.classList.toggle("is-source-only", displayMode === "source");
       overlayEl.classList.remove("hidden");
       syncNativeFallbackTrack(seg, primaryText, secondaryText, true, spkPrefix);
       cfg.onActiveSegment(seg.index);
@@ -2229,6 +2234,39 @@ function syncKoreanForeignUiDisabledState() {
   }
 }
 
+const DEFAULT_SUBTITLE_TRANSLATED_COLOR = "#fde68a";
+
+function normalizeSubtitleHexColor(rawColor) {
+  const clean = String(rawColor || "").trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(clean) ? clean : DEFAULT_SUBTITLE_TRANSLATED_COLOR;
+}
+
+function applySubtitleColorSettings(colorHex = null, bilingualOnly = null) {
+  const resolvedColor = normalizeSubtitleHexColor(
+    colorHex ?? el("playerSubColorPicker")?.value ?? DEFAULT_SUBTITLE_TRANSLATED_COLOR
+  );
+  const isBilingualOnly =
+    bilingualOnly !== null
+      ? Boolean(bilingualOnly)
+      : Boolean(el("playerSubColorBilingualOnly")?.checked ?? true);
+
+  document.documentElement.style.setProperty("--overlay-tr-accent", resolvedColor);
+  document.documentElement.dataset.subColorScope = isBilingualOnly ? "bilingual" : "always";
+
+  if (el("playerSubColorPicker") && el("playerSubColorPicker").value.toLowerCase() !== resolvedColor) {
+    el("playerSubColorPicker").value = resolvedColor;
+  }
+  if (el("playerSubColorBilingualOnly")) {
+    el("playerSubColorBilingualOnly").checked = isBilingualOnly;
+  }
+  document.querySelectorAll(".sub-color-swatch[data-sub-color]").forEach((btn) => {
+    const swatchHex = normalizeSubtitleHexColor(btn.dataset.subColor);
+    const active = swatchHex === resolvedColor;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
 function savePlayerSettings() {
   try {
     const payload = {
@@ -2236,6 +2274,8 @@ function savePlayerSettings() {
       sourceLang: el("playerSourceLang")?.value || "auto",
       koreanForeignEnabled: Boolean(el("playerKoreanForeignEnabled")?.checked ?? false),
       koreanForeignLang: el("playerKoreanForeignLang")?.value || "en",
+      subTranslatedColor: normalizeSubtitleHexColor(el("playerSubColorPicker")?.value),
+      subColorBilingualOnly: Boolean(el("playerSubColorBilingualOnly")?.checked ?? true),
       autoLangPreset: Boolean(el("playerAutoLangPreset")?.checked ?? true),
       autoLangDefaultApplied: true,
       translatorBackend: el("playerTranslatorBackend")?.value || "llm_local",
@@ -2340,6 +2380,10 @@ function loadSavedPlayerSettings() {
       el("playerKoreanForeignLang").value = saved.koreanForeignLang;
     }
     syncKoreanForeignUiDisabledState();
+    applySubtitleColorSettings(
+      saved.subTranslatedColor || DEFAULT_SUBTITLE_TRANSLATED_COLOR,
+      typeof saved.subColorBilingualOnly === "boolean" ? saved.subColorBilingualOnly : true
+    );
     if (typeof saved.conciseDubbing === "boolean" && el("playerConciseDubbing")) {
       el("playerConciseDubbing").checked = saved.conciseDubbing;
     }
@@ -8288,6 +8332,7 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   if (el("playerKoreanForeignEnabled")) el("playerKoreanForeignEnabled").checked = false;
   if (el("playerKoreanForeignLang")) el("playerKoreanForeignLang").value = "en";
   syncKoreanForeignUiDisabledState();
+  applySubtitleColorSettings(DEFAULT_SUBTITLE_TRANSLATED_COLOR, true);
   if (el("playerConciseDubbing")) el("playerConciseDubbing").checked = false;
   if (el("playerGlossary")) el("playerGlossary").value = "";
   _settingsModalLastReapplyScope = "retranslate_only";
@@ -8349,6 +8394,21 @@ el("playerKoreanForeignLang")?.addEventListener("change", () => {
   onPlayerSettingChanged("retranslate_only");
 });
 el("playerConciseDubbing")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
+document.querySelectorAll(".sub-color-swatch[data-sub-color]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const chosen = normalizeSubtitleHexColor(btn.dataset.subColor);
+    applySubtitleColorSettings(chosen, null);
+    savePlayerSettings();
+  });
+});
+el("playerSubColorPicker")?.addEventListener("input", (e) => {
+  applySubtitleColorSettings(e.target?.value, null);
+  savePlayerSettings();
+});
+el("playerSubColorBilingualOnly")?.addEventListener("change", () => {
+  applySubtitleColorSettings(null, Boolean(el("playerSubColorBilingualOnly")?.checked ?? true));
+  savePlayerSettings();
+});
 
 function syncAbLoopUi() {
   const aBtn = el("liveLoopABtn");
@@ -10974,6 +11034,24 @@ el("savedVideosDeleteSelectedBtn")?.addEventListener("click", () => {
 
 updateTranslatorFields();
 updatePlayerTranslatorFields();
+applySubtitleColorSettings(
+  (() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(PLAYER_SETTINGS_STORAGE_KEY) || "{}");
+      return saved.subTranslatedColor || DEFAULT_SUBTITLE_TRANSLATED_COLOR;
+    } catch {
+      return DEFAULT_SUBTITLE_TRANSLATED_COLOR;
+    }
+  })(),
+  (() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(PLAYER_SETTINGS_STORAGE_KEY) || "{}");
+      return typeof saved.subColorBilingualOnly === "boolean" ? saved.subColorBilingualOnly : true;
+    } catch {
+      return true;
+    }
+  })()
+);
 loadSystemStatus();
 refreshVocabularyCount();
 refreshSystemCacheStats();

@@ -1127,5 +1127,90 @@ def test_merge_deduplicates_chunk_overlap_near_simultaneous_and_seam_echo(tmp_pa
             assert prev_s.end_sec <= next_s.start_sec + 1e-6
 
 
+def test_retranslate_only_skips_corrupted_spaceless_korean_states(tmp_path: Path) -> None:
+    """retranslate_only 시 구버전 무공백 한국어 저장 상태를 건너뛰고 정상 띄어쓰기 상태를 우선 선택한다."""
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+    from core.domain.models import SavedSessionState
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+    )
+    settings.ensure_directories()
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+    video_url = "https://www.youtube.com/watch?v=demo_ko_space"
+
+    clean_state = SavedSessionState(
+        state_key="clean-ko-key",
+        video_path=video_url,
+        duration_sec=60.0,
+        playback_sec=0.0,
+        detected_language="ko",
+        source_lang="auto",
+        target_lang="ko",
+        intervals=[(0.0, 60.0)],
+        segments=[
+            SubtitleSegment(1, 0.0, 2.0, "그래서 같은 속도로 뛰어도 심박수가 낮아져요", "그래서 같은 속도로 뛰어도 심박수가 낮아져요", "ko", "ko"),
+            SubtitleSegment(2, 2.0, 4.0, "그러면 구체적으로 어떻게 뛰어야 할까요", "그러면 구체적으로 어떻게 뛰어야 할까요", "ko", "ko"),
+            SubtitleSegment(3, 4.0, 6.0, "첫 번째는 아주 천천히 뛰는 슬로우 조깅이에요", "첫 번째는 아주 천천히 뛰는 슬로우 조깅이에요", "ko", "ko"),
+        ],
+        is_completed=True,
+    )
+    broken_state = SavedSessionState(
+        state_key="broken-ko-key",
+        video_path=video_url,
+        duration_sec=60.0,
+        playback_sec=0.0,
+        detected_language="ko",
+        source_lang="auto",
+        target_lang="ko",
+        intervals=[(0.0, 60.0)],
+        segments=[
+            SubtitleSegment(1, 0.0, 2.0, "그래서같은속도로뛰어도심박수가낮아져요", "그래서같은속도로뛰어도심박수가낮아져요", "ko", "ko"),
+            SubtitleSegment(2, 2.0, 4.0, "그러면구체적으로어떻게뛰어야할까요", "그러면구체적으로어떻게뛰어야할까요", "ko", "ko"),
+            SubtitleSegment(3, 4.0, 6.0, "첫번째는아주천천히뛰는슬로우조깅이에요", "첫번째는아주천천히뛰는슬로우조깅이에요", "ko", "ko"),
+        ],
+        is_completed=True,
+    )
+    repo.save(clean_state)
+    repo.save(broken_state)
+
+    mgr = LivePlayerManager(
+        settings,
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+        state_repo=repo,
+    )
+    opts = LivePlayerOptions(
+        video_path=tmp_path / "dummy.mp4",
+        source_url=video_url,
+        source_lang="auto",
+        target_lang="en",
+        korean_target_lang="en",
+        rerun_mode="retranslate_only",
+    )
+    extracted = mgr._build_retranslate_subtitles(opts)
+    assert extracted is not None
+    assert " " in extracted.segments[0].text
+    assert extracted.segments[0].text == "그래서 같은 속도로 뛰어도 심박수가 낮아져요"
+
+    # 정상 띄어쓰기 상태가 아예 없으면 create_session이 자동으로 full_asr로 승격해야 함
+    repo.delete("clean-ko-key")
+    opts_fallback = LivePlayerOptions(
+        video_path=tmp_path / "dummy.mp4",
+        source_url=video_url,
+        source_lang="auto",
+        target_lang="en",
+        korean_target_lang="en",
+        rerun_mode="retranslate_only",
+    )
+    sess = mgr.create_session(opts_fallback, auto_start=False)
+    assert sess.options.rerun_mode == "full_asr"
+    assert sess.options.ignore_saved_state is True
+    mgr.stop_session(sess.session_id)
+
+
 
 

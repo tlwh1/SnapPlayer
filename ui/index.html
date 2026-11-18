@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261118_5">
+  <link rel="stylesheet" href="/static/style.css?v=20261118_6">
 </head>
 <body>
   <div class="app-shell">
@@ -1105,6 +1105,56 @@
                 <p id="playerGlossaryHint" class="hint-text"></p>
               </div>
             </div>
+
+            <div class="settings-section-block">
+              <div class="settings-section-head">
+                <h3>4. 영상 자막 색상 · 가독성</h3>
+                <span class="counter-badge">즉시 적용</span>
+              </div>
+              <div id="settingsSubColorPreview" class="sub-color-preview-box" aria-live="polite">
+                <div class="sub-color-preview-tr">But most people make mistakes here. (상단 번역)</div>
+                <div class="sub-color-preview-src">그런데 대부분 여기서 실수를 많이 하는 게 (하단 원문)</div>
+              </div>
+              <div class="sub-color-swatches" role="group" aria-label="번역 자막 추천 색상 선택">
+                <button type="button" class="sub-color-swatch is-active" data-sub-color="#fde68a">
+                  <span class="sub-color-dot" style="background:#fde68a;"></span>
+                  <span>크림 옐로우 (추천)</span>
+                </button>
+                <button type="button" class="sub-color-swatch" data-sub-color="#fcd34d">
+                  <span class="sub-color-dot" style="background:#fcd34d;"></span>
+                  <span>소프트 골드</span>
+                </button>
+                <button type="button" class="sub-color-swatch" data-sub-color="#ffffff">
+                  <span class="sub-color-dot" style="background:#ffffff;"></span>
+                  <span>순백 화이트</span>
+                </button>
+                <button type="button" class="sub-color-swatch" data-sub-color="#a7f3d0">
+                  <span class="sub-color-dot" style="background:#a7f3d0;"></span>
+                  <span>소프트 민트</span>
+                </button>
+                <button type="button" class="sub-color-swatch" data-sub-color="#bae6fd">
+                  <span class="sub-color-dot" style="background:#bae6fd;"></span>
+                  <span>스카이 아이스</span>
+                </button>
+                <button type="button" class="sub-color-swatch" data-sub-color="#fed7aa">
+                  <span class="sub-color-dot" style="background:#fed7aa;"></span>
+                  <span>웜 피치</span>
+                </button>
+                <label class="sub-color-picker-chip" title="원하는 색상을 직접 선택합니다">
+                  <input id="playerSubColorPicker" type="color" value="#fde68a" aria-label="번역 자막 사용자 색상 선택">
+                  <span>직접 선택</span>
+                </label>
+              </div>
+              <div class="settings-switch-list" style="margin-top: 10px;">
+                <label class="settings-switch-row" title="끄면 번역만 단독으로 표시할 때도 선택한 자막 색상을 유지합니다">
+                  <div class="switch-copy">
+                    <span class="switch-title">원문+번역 동시 표시일 때만 색상 구분</span>
+                    <span class="switch-sub">켜면 2줄(번역+원문)에서 상단 번역만 강조 · 끄면 단일 번역 자막도 선택한 색상 유지</span>
+                  </div>
+                  <input id="playerSubColorBilingualOnly" type="checkbox" checked>
+                </label>
+              </div>
+            </div>
           </div>
 
           <!-- 탭 2: 더빙 · 화자 -->
@@ -1704,6 +1754,6 @@
   <script src="/static/auto-scroll-controller.js?v=20261118_2"></script>
   <script src="/static/tts-dubber.js?v=20261118_11"></script>
   <script src="/static/overlay-speaker.js?v=20261118_1"></script>
-  <script src="/static/app.js?v=20261118_14"></script>
+  <script src="/static/app.js?v=20261118_16"></script>
 </body>
 </html>

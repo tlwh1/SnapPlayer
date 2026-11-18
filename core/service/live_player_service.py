@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 from queue import Empty, Full, Queue
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Optional, Sequence, Union
 
 from config import ASR_PRESETS, AppSettings
 from core.domain.interfaces import (
@@ -103,6 +103,31 @@ from core.service.translation_helper import (
 
 
 logger = get_logger("substream.service.live_player")
+
+
+def _has_corrupted_spaceless_korean(
+    segments: Sequence[Any],
+    detected_lang: Optional[str] = None,
+) -> bool:
+    """이전 버전 버그로 한국어 띄어쓰기가 전면 소실되거나 \\ufffd가 남은 저장 자막인지 판별합니다."""
+    if not segments:
+        return False
+    lang_base = str(detected_lang or "").split("-")[0].strip().lower()
+    ko_texts: list[str] = []
+    for seg in segments:
+        raw = str(getattr(seg, "source_text", getattr(seg, "text", "")) or "").strip()
+        if not raw:
+            continue
+        if "\ufffd" in raw:
+            return True
+        if len(re.findall(r"[\uac00-\ud7af]", raw)) >= 8:
+            ko_texts.append(raw)
+    if lang_base and lang_base not in ("", "auto", "ko"):
+        return False
+    if len(ko_texts) < 3:
+        return False
+    no_space_cnt = sum(1 for t in ko_texts if " " not in t)
+    return (no_space_cnt / len(ko_texts)) >= 0.8
 
 
 @dataclass(frozen=True)
@@ -706,6 +731,24 @@ class LivePlayerSession:
                 restored_from_portable = True
 
         if effective_saved is None:
+            return
+
+        if (
+            not getattr(effective_saved, "has_user_edits", False)
+            and _has_corrupted_spaceless_korean(
+                effective_saved.segments,
+                effective_saved.detected_language,
+            )
+        ):
+            logger.info(
+                "띄어쓰기 누락 구버전 한국어 저장 상태를 감지해 폐기하고 새로 인식합니다 (%s)",
+                self.session_id,
+            )
+            if saved is not None and self._state_repo is not None and self._state_key:
+                try:
+                    self._state_repo.delete(self._state_key)
+                except Exception:
+                    pass
             return
 
         self.duration_sec = max(0.0, float(effective_saved.duration_sec))
@@ -1402,7 +1445,7 @@ class LivePlayerSession:
             playback_sec=float(self.playback_sec),
             detected_language=self.detected_language,
             source_lang=self.options.source_lang,
-            target_lang=self.options.target_lang,
+            target_lang=self._effective_target_lang(self.detected_language),
             intervals=intervals,
             segments=segments,
             is_completed=comp_flag,
@@ -4679,33 +4722,52 @@ class LivePlayerManager:
     def audio_extractor(self) -> AudioExtractorInterface:
         return self._audio
 
-    def _build_retranslate_subtitles(self, options: LivePlayerOptions) -> ExtractedSubtitles:
+    def _build_retranslate_subtitles(self, options: LivePlayerOptions) -> Optional[ExtractedSubtitles]:
         """기존 세션 또는 저장 상태에서 원문·타임라인·화자 정보를 추출해 번역만 재실행할 입력을 구성합니다."""
         source_segments: list[SubtitleSegment] = []
         detected_lang = options.source_lang if options.source_lang not in ("", "auto") else "auto"
         source_dur = float(options.media_duration_sec or 0.0)
+        had_corrupted_ko = False
 
         src_sid = str(getattr(options, "source_session_id", "") or "").strip()
         if src_sid:
             prev_session = self.get_session(src_sid)
             if prev_session is not None:
                 with prev_session._cond:
-                    source_segments = list(prev_session._segments)
-                    if prev_session.detected_language and prev_session.detected_language != "auto":
-                        detected_lang = prev_session.detected_language
-                    if source_dur <= 0 and prev_session.duration_sec > 0:
-                        source_dur = float(prev_session.duration_sec)
+                    cand_segs = list(prev_session._segments)
+                    cand_lang = prev_session.detected_language or detected_lang
+                    cand_dur = float(prev_session.duration_sec or 0.0)
+                if cand_segs:
+                    if _has_corrupted_spaceless_korean(cand_segs, cand_lang):
+                        had_corrupted_ko = True
+                    else:
+                        source_segments = cand_segs
+                        if cand_lang and cand_lang != "auto":
+                            detected_lang = cand_lang
+                        if source_dur <= 0 and cand_dur > 0:
+                            source_dur = cand_dur
 
         if not source_segments and self._state_repo is not None:
             lookup_key = options.source_url or str(options.video_path.resolve())
-            load_latest = getattr(self._state_repo, "load_latest_by_video", None)
-            saved = load_latest(lookup_key) if callable(load_latest) else None
-            if saved is not None and saved.segments:
+            load_cands = getattr(self._state_repo, "load_candidates_by_video", None)
+            if callable(load_cands):
+                cand_states = load_cands(lookup_key, limit=12)
+            else:
+                load_latest = getattr(self._state_repo, "load_latest_by_video", None)
+                single = load_latest(lookup_key) if callable(load_latest) else None
+                cand_states = [single] if single is not None else []
+            for saved in cand_states:
+                if not saved or not saved.segments:
+                    continue
+                if _has_corrupted_spaceless_korean(saved.segments, saved.detected_language):
+                    had_corrupted_ko = True
+                    continue
                 source_segments = list(saved.segments)
                 if saved.detected_language and saved.detected_language != "auto":
                     detected_lang = saved.detected_language
                 if source_dur <= 0 and saved.duration_sec > 0:
                     source_dur = float(saved.duration_sec)
+                break
 
         if not source_segments and not options.source_url and options.video_path.is_file():
             loaded_backup = load_substream_backup(
@@ -4714,13 +4776,18 @@ class LivePlayerManager:
             )
             if loaded_backup is not None and loaded_backup[0].segments:
                 saved_b = loaded_backup[0]
-                source_segments = list(saved_b.segments)
-                if saved_b.detected_language and saved_b.detected_language != "auto":
-                    detected_lang = saved_b.detected_language
-                if source_dur <= 0 and saved_b.duration_sec > 0:
-                    source_dur = float(saved_b.duration_sec)
+                if _has_corrupted_spaceless_korean(saved_b.segments, saved_b.detected_language):
+                    had_corrupted_ko = True
+                else:
+                    source_segments = list(saved_b.segments)
+                    if saved_b.detected_language and saved_b.detected_language != "auto":
+                        detected_lang = saved_b.detected_language
+                    if source_dur <= 0 and saved_b.duration_sec > 0:
+                        source_dur = float(saved_b.duration_sec)
 
         if not source_segments:
+            if had_corrupted_ko:
+                return None
             raise ValueError("번역만 재실행할 기존 원문 자막이 없습니다. 음성인식부터 다시 시작해 주세요.")
 
         if source_dur > 0 and options.media_duration_sec <= 0:
@@ -4757,6 +4824,13 @@ class LivePlayerManager:
         preloaded_retranslate: Optional[ExtractedSubtitles] = None
         if rerun_mode == "retranslate_only":
             preloaded_retranslate = self._build_retranslate_subtitles(options)
+            if preloaded_retranslate is None:
+                logger.info(
+                    "한국어 띄어쓰기가 누락된 구버전 원문만 존재하여 '음성인식부터 다시(full_asr)'로 자동 전환합니다."
+                )
+                options.rerun_mode = "full_asr"
+                options.ignore_saved_state = True
+                options.ignore_sidecar_subtitles = True
 
         session_id = uuid.uuid4().hex[:12]
         session = LivePlayerSession(

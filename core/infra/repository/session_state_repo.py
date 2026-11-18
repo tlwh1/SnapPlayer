@@ -225,11 +225,17 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 return decoded
         return None
 
-    def load_latest_by_video(self, video_path: str) -> Optional[SavedSessionState]:
-        """동일 영상 경로/URL의 가장 최근 저장 세션을 조회합니다 (완료된 세션 우선)."""
+    def load_candidates_by_video(
+        self,
+        video_path: str,
+        *,
+        limit: int = 12,
+    ) -> list[SavedSessionState]:
+        """동일 영상 경로/URL의 저장 세션 목록을 완료·최신 순으로 최대 `limit`건 조회합니다."""
         target = str(video_path or "").strip()
         if not target:
-            return None
+            return []
+        safe_limit = max(1, min(30, int(limit)))
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
@@ -237,15 +243,21 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 FROM session_states
                 WHERE lower(video_path) = lower(?)
                 ORDER BY is_completed DESC, updated_at DESC
-                LIMIT 10
+                LIMIT ?
                 """,
-                (target,),
+                (target, safe_limit),
             ).fetchall()
+        out: list[SavedSessionState] = []
         for row in rows:
             decoded = self._decode_row(str(row[0] or ""), row[1:])
             if decoded is not None and decoded.segments:
-                return decoded
-        return None
+                out.append(decoded)
+        return out
+
+    def load_latest_by_video(self, video_path: str) -> Optional[SavedSessionState]:
+        """동일 영상 경로/URL의 가장 최근 저장 세션을 조회합니다 (완료된 세션 우선)."""
+        candidates = self.load_candidates_by_video(video_path, limit=10)
+        return candidates[0] if candidates else None
 
     def save(self, state: SavedSessionState) -> int:
         """구간/세그먼트를 콤팩트 배열 + zlib 압축 BLOB으로 원자 저장합니다."""
