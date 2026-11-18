@@ -1,0 +1,317 @@
+"""SnapPlayer FastAPI 요청/응답 Pydantic 스키마 정의."""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from config import load_settings
+
+
+_DEFAULT_SETTINGS = load_settings()
+
+
+class SegmentEditItem(BaseModel):
+    index: int
+    start_sec: float
+    end_sec: float
+    source_text: str
+    translated_text: str
+    speaker: str = ""
+    speaker_gender: str = ""
+    voice_id: str = ""
+    speech_onset_sec: Optional[float] = None
+
+
+class SegmentFieldPatch(BaseModel):
+    index: int
+    speaker: Optional[str] = Field(default=None, max_length=24)
+    speaker_gender: Optional[str] = Field(default=None, max_length=16)
+    voice_id: Optional[str] = Field(default=None, max_length=24)
+    source_text: Optional[str] = None
+    translated_text: Optional[str] = None
+    start_sec: Optional[float] = Field(default=None, ge=0.0)
+    end_sec: Optional[float] = Field(default=None, ge=0.0)
+
+
+class LiveSegmentPatchRequest(BaseModel):
+    edits: list[SegmentFieldPatch] = Field(default_factory=list)
+    sync_sidecars: bool = False
+
+
+class CreateJobRequest(BaseModel):
+    video_path: str
+    save_next_to_video: bool = True
+    output_dir: Optional[str] = None
+    output_formats: list[str] = ["srt", "smi", "ass", "vtt", "json"]
+    asr_backend: str = "faster_whisper"
+    asr_preset: str = "accurate_v3"
+    asr_model: Optional[str] = None
+    source_lang: str = "auto"
+    target_lang: str = "ko"
+    korean_target_lang: str = "ko"
+    translator_backend: str = "llm_local"
+    translator_model: Optional[str] = None
+    llm_base_url: Optional[str] = None
+    llm_api_key: Optional[str] = None
+    bilingual: bool = False
+    apply_audio_filter: bool = True
+    enable_hallucination_filter: bool = True
+    enable_speaker_diarization: bool = False
+    speaker_diarization_mode: str = "gender_fixed"
+    max_line_chars: int = 22
+    use_translation_cache: bool = True
+    unload_asr_before_translate: bool = False
+    start_sec: Optional[float] = None
+    duration_sec: Optional[float] = None
+    glossary: str = ""
+    reflection_pass: bool = False
+    prefer_existing_subtitles: bool = False
+    prefer_hardsub_ocr: bool = False
+    mux_video: bool = False
+    mux_container: str = "auto"
+
+
+class MuxJobRequest(BaseModel):
+    container: str = "auto"
+    bilingual: bool = False
+    save_next_to_video: bool = True
+    segments: Optional[list[SegmentEditItem]] = None
+
+
+class ExpandBatchSourcesRequest(BaseModel):
+    sources: list[str] = []
+    recursive: bool = False
+    expand_playlists: bool = True
+    max_items: int = 100
+
+
+class BatchQueueItemInput(BaseModel):
+    source: str
+    title: str = ""
+    kind: str = ""
+    duration_sec: float = 0.0
+
+
+class CreateBatchQueueRequest(CreateJobRequest):
+    video_path: str = ""
+    items: list[BatchQueueItemInput] = []
+    sources: list[str] = []
+    recursive: bool = False
+    expand_playlists: bool = True
+
+
+class AppendBatchQueueRequest(BaseModel):
+    items: list[BatchQueueItemInput] = []
+    sources: list[str] = []
+    recursive: bool = False
+    expand_playlists: bool = True
+
+
+class ExportEditedRequest(BaseModel):
+    segments: list[SegmentEditItem]
+    formats: list[str] = ["srt", "smi", "ass", "vtt", "json"]
+    bilingual: bool = False
+    save_next_to_video: bool = True
+
+
+class ClearCacheRequest(BaseModel):
+    scope: Literal["state", "buffer", "translation", "all"] = "all"
+    include_downloaded_media: bool = True
+
+
+class DeleteSavedVideosRequest(BaseModel):
+    paths: list[str] = Field(default_factory=list)
+
+
+class CacheConfigUpdateRequest(BaseModel):
+    youtube_cache_max_mb: int = Field(default=1024, ge=0, le=102400)
+
+
+class CreatePlayerSessionRequest(BaseModel):
+    video_path: str
+    asr_backend: str = "faster_whisper"
+    asr_preset: str = "accurate_v3"
+    asr_model: Optional[str] = None
+    source_lang: str = "auto"
+    target_lang: str = "ko"
+    korean_target_lang: str = "ko"
+    translator_backend: str = "llm_local"
+    translator_model: Optional[str] = None
+    llm_base_url: Optional[str] = None
+    llm_api_key: Optional[str] = None
+    bilingual: bool = False
+    apply_audio_filter: bool = True
+    enable_hallucination_filter: bool = True
+    enable_speaker_diarization: bool = False
+    speaker_diarization_mode: str = "gender_fixed"
+    max_line_chars: int = 22
+    use_translation_cache: bool = True
+    start_sec: float = 0.0
+    buffer_mode: str = "lookahead_3m"
+    lookahead_sec: float = 180.0
+    first_chunk_sec: float = 18.0
+    chunk_sec: float = 30.0
+    batch_schedule: list[int] = [2, 4, 8]
+    use_saved_state: bool = True
+    ignore_saved_state: bool = False
+    rerun_mode: str = "none"
+    source_session_id: Optional[str] = None
+    ignore_sidecar_subtitles: bool = False
+    glossary: str = ""
+    reflection_pass: bool = False
+    preferred_register: str = "auto"
+    concise_dubbing: bool = False
+    prefer_existing_subtitles: bool = False
+    prefer_hardsub_ocr: bool = False
+    mux_video: bool = False
+    mux_container: str = "auto"
+
+
+class PlayerSeekRequest(BaseModel):
+    position_sec: float
+
+
+class PlayerHeartbeatRequest(BaseModel):
+    position_sec: float
+    paused: bool = False
+
+
+class GlossaryExtractRequest(BaseModel):
+    video_path: str = ""
+    session_id: str = ""
+    sample_text: str = ""
+    title: str = ""
+    source_lang: str = "auto"
+    target_lang: str = "ko"
+    korean_target_lang: str = "ko"
+    translator_backend: str = "llm_local"
+    translator_model: Optional[str] = None
+    llm_base_url: Optional[str] = None
+    llm_api_key: Optional[str] = None
+    existing_glossary: str = ""
+
+
+class SummaryChapterHint(BaseModel):
+    start_sec: float = 0.0
+    title: str = ""
+    translated_title: str = ""
+
+
+class VideoSummaryRequest(BaseModel):
+    segments: Optional[list[SegmentEditItem]] = None
+    chapters: list[SummaryChapterHint] = Field(default_factory=list)
+    video_path: str = ""
+    media_title: str = ""
+    media_identity: str = ""
+    duration_sec: float = 0.0
+    source_lang: Optional[str] = None
+    target_lang: Optional[str] = None
+    summary_lang_mode: Optional[str] = None  # fixed | output (미지정 시 기본 한국어 고정)
+    summary_fixed_lang: Optional[str] = None
+    translator_backend: Optional[str] = None
+    translator_model: Optional[str] = None
+    llm_base_url: Optional[str] = None
+    llm_api_key: Optional[str] = None
+    allow_cc_fallback: bool = True
+    interactive: bool = False
+    force_refresh: bool = False
+    cache_only: bool = False
+
+
+class PlayerExportRequest(BaseModel):
+    segments: Optional[list[SegmentEditItem]] = None
+    formats: list[str] = ["smi", "srt"]
+    bilingual: bool = False
+    save_next_to_video: bool = True
+    offset_sec: float = 0.0
+
+
+class ChapterTranslateRequest(BaseModel):
+    titles: list[str] = Field(default_factory=list, max_length=250)
+    source_lang: str = "auto"
+    target_lang: str = "ko"
+    korean_target_lang: str = "ko"
+    translator_backend: str = "llm_local"
+    translator_model: str = ""
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+
+
+class PlayerMuxRequest(BaseModel):
+    segments: Optional[list[SegmentEditItem]] = None
+    container: str = "auto"
+    bilingual: bool = False
+    save_next_to_video: bool = True
+    offset_sec: float = 0.0
+
+
+class ModelActionRequest(BaseModel):
+    model_id: str
+
+
+class ResolveLocalMediaItem(BaseModel):
+    filename: str
+    size: int = Field(ge=0)
+    sample_sha256: str = Field(min_length=64, max_length=64)
+    sample_bytes: int = Field(default=65536, ge=4096, le=1048576)
+    direct_path: Optional[str] = None
+
+
+class ResolveLocalMediaRequest(BaseModel):
+    items: list[ResolveLocalMediaItem] = Field(default_factory=list, max_length=64)
+    hint_paths: list[str] = Field(default_factory=list, max_length=64)
+
+
+class HardsubOcrRequest(BaseModel):
+    video_path: str
+    source_lang: str = "en"
+    coarse_step: int = 5
+    save_sidecar: bool = True
+
+
+class DictionaryUserEntryRequest(BaseModel):
+    word: str
+    meaning_ko: str
+    reading: str = ""
+
+
+class VocabularySaveRequest(BaseModel):
+    word: str
+    reading: str = ""
+    meaning_ko: str = ""
+    part_of_speech: str = ""
+    source_lang: str = "ja"
+    example_source: str = ""
+    example_translated: str = ""
+    media_path: str = ""
+    media_title: str = ""
+    timestamp_sec: float = 0.0
+    note: str = ""
+    entry_kind: str = "word"
+
+
+class VocabularyUpdateRequest(BaseModel):
+    meaning_ko: Optional[str] = None
+    reading: Optional[str] = None
+    note: Optional[str] = None
+    increment_review: bool = False
+
+
+class TtsSynthesizeRequest(BaseModel):
+    """실시간 자막 더빙 음성 합성 요청 모델."""
+
+    text: str = Field(..., min_length=1, max_length=1000)
+    engine: str = Field(default=_DEFAULT_SETTINGS.default_tts_engine)
+    voice_id: str = Field(default=_DEFAULT_SETTINGS.default_tts_voice)
+    lang: str = Field(default="ko")
+    speed: float = Field(default=_DEFAULT_SETTINGS.default_tts_speed, ge=0.7, le=1.6)
+    steps: int = Field(default=_DEFAULT_SETTINGS.default_tts_steps, ge=2, le=12)
+    max_duration_sec: Optional[float] = Field(default=None, ge=0.0, le=60.0)
+    session_id: Optional[str] = Field(default=None, max_length=128)
+    speaker: Optional[str] = Field(default=None, max_length=32)
+    speaker_gender: Optional[str] = Field(default=None, max_length=16)
+    segment_start_sec: Optional[float] = Field(default=None, ge=0.0)
+    segment_end_sec: Optional[float] = Field(default=None, ge=0.0)
+    instruct: Optional[str] = Field(default=None, max_length=160)

@@ -1,0 +1,659 @@
+"""로컬 미디어 해석·업로드·미리보기, 유튜브 스트림/HLS 프록시, 챕터 번역 및 하드섭 OCR 라우터."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import re
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, Response
+
+from api.schemas import (
+    ChapterTranslateRequest,
+    HardsubOcrRequest,
+    ResolveLocalMediaRequest,
+)
+from config import BASE_DIR
+from core.domain.models import PipelineOptions
+from core.infra.file_identity import find_identical_file, resolve_local_media_batch
+from core.infra.media.youtube_resolver import (
+    YouTubeResolveError,
+    is_youtube_url,
+    sanitize_media_title,
+)
+from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
+from core.infra.translation.terminology_ko import correct_korean_translation_calques
+from core.logger import get_logger
+from core.service.translation_helper import translation_cache_identity, translation_storage_key
+
+
+logger = get_logger("substream.server")
+router = APIRouter()
+
+_PREVIEW_ALLOWED_EXTS = {
+    ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".ts", ".m4v", ".webm", ".flv",
+    ".mpeg", ".mpg", ".m2ts", ".m4a", ".mp3", ".wav", ".ogg", ".aac", ".flac", ".opus",
+}
+
+_CHAPTER_KEEP_ACRONYMS = frozenset(
+    {"AI", "3D", "4K", "8K", "HD", "FHD", "UHD", "HDR", "RAW", "FPS", "ISO", "LED", "CPU", "GPU", "USB", "SNS", "UI", "UX"}
+)
+
+
+def _validate_preview_media_path(path: str) -> Path:
+    media_path = Path(path).resolve()
+    if not media_path.is_file():
+        raise HTTPException(status_code=404, detail="미디어 파일을 찾을 수 없습니다.")
+    if media_path.suffix.lower() not in _PREVIEW_ALLOWED_EXTS:
+        raise HTTPException(status_code=400, detail="지원되는 영상·오디오 파일만 미리 볼 수 있습니다.")
+    return media_path
+
+
+@dataclass
+class _ResolvedMediaInput:
+    """로컬 파일 또는 유튜브 URL 해석 결과 공통 모델."""
+
+    video_path: Path
+    source_url: Optional[str] = None
+    media_key: Optional[str] = None
+    media_title: Optional[str] = None
+    media_duration_sec: float = 0.0
+    audio_source_url: Optional[str] = None
+    video_id: Optional[str] = None
+    is_live: bool = False
+
+
+def _resolve_media_input(raw_path: str) -> _ResolvedMediaInput:
+    import server as srv
+
+    settings = srv.settings
+    yt = srv.youtube_resolver
+    raw = str(raw_path or "").strip().strip('"')
+    if is_youtube_url(raw):
+        try:
+            info = yt.resolve(raw)
+        except YouTubeResolveError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        yt.start_audio_prefetch(info)
+        safe_stem = sanitize_media_title(info.title, fallback=f"youtube_{info.video_id}")
+        local_audio = getattr(info, "local_audio_path", None)
+        resolved_audio_src = (
+            str(local_audio)
+            if (local_audio and Path(local_audio).exists())
+            else (info.audio_url or info.playback_url)
+        )
+        if info.local_fallback_path and not info.playback_url:
+            audio_src = resolved_audio_src if resolved_audio_src != str(info.local_fallback_path) else None
+            return _ResolvedMediaInput(
+                video_path=info.local_fallback_path,
+                source_url=info.webpage_url,
+                media_key=f"youtube:{info.video_id}",
+                media_title=info.title,
+                media_duration_sec=info.duration_sec,
+                audio_source_url=audio_src,
+                video_id=info.video_id,
+                is_live=info.is_live,
+            )
+
+        virtual_path = settings.resolve_path(settings.output_dir) / f"{safe_stem}.mp4"
+        return _ResolvedMediaInput(
+            video_path=virtual_path,
+            source_url=info.webpage_url,
+            media_key=f"youtube:{info.video_id}",
+            media_title=info.title,
+            media_duration_sec=info.duration_sec,
+            audio_source_url=resolved_audio_src,
+            video_id=info.video_id,
+            is_live=info.is_live,
+        )
+
+    video_path = Path(raw).resolve()
+    if not video_path.is_file():
+        raise HTTPException(status_code=400, detail=f"영상 파일을 찾을 수 없습니다: {video_path}")
+    return _ResolvedMediaInput(video_path=video_path)
+
+
+def _guess_chapter_source_lang(titles: list[str], configured: str) -> str:
+    cfg = (configured or "auto").strip().lower()
+    if cfg and cfg != "auto":
+        return cfg
+    joined = " ".join(titles)
+    if re.search(r"[\u3040-\u30ff]", joined):
+        return "ja"
+    if re.search(r"[\u4e00-\u9fff]", joined):
+        return "zh"
+    if re.search(r"[A-Za-z]", joined):
+        return "en"
+    return "en"
+
+
+def _normalize_chapter_title_for_llm(title: str) -> str:
+    clean = re.sub(r"\s+", " ", str(title or "")).strip()
+    if len(clean) >= 4 and clean.isupper():
+        return " ".join(
+            tok if tok in _CHAPTER_KEEP_ACRONYMS else (tok.capitalize() if tok.isalpha() and len(tok) >= 2 else tok)
+            for tok in clean.split(" ")
+        )
+    return clean
+
+
+async def _proxy_upstream_media(
+    request: Request,
+    *,
+    info: Any,
+    url_for_refresh: str,
+    cache_tag: str = "default",
+    select_url: Any,
+    select_headers: Any,
+    fallback_media_type: str = "video/mp4",
+    local_fallback: Any = None,
+) -> Response:
+    """HTML5 `<video>`/`<audio>` Range 시크, 선행 블록 병렬 프리패치, Keep-Alive 풀, 403/410 URL 갱신 프록시."""
+    import server as srv
+
+    vid = getattr(info, "video_id", "") or url_for_refresh
+    cache_key = f"{vid}:{cache_tag}"
+    return await srv.stream_proxy.proxy_media(
+        request,
+        cache_key=cache_key,
+        info=info,
+        select_url=select_url,
+        select_headers=select_headers,
+        refresh_info=lambda: srv.youtube_resolver.resolve(url_for_refresh, force_refresh=True),
+        fallback_media_type=fallback_media_type,
+        local_fallback=(lambda: local_fallback(url_for_refresh)) if local_fallback is not None else None,
+    )
+
+
+@router.post("/api/media/resolve-local")
+async def resolve_local_media(req: ResolveLocalMediaRequest) -> dict[str, Any]:
+    """드래그&드롭 파일의 앞·중간·끝 샘플 SHA-256으로 로컬 원본 경로를 복사 없이 즉시 찾아냅니다."""
+    import server as srv
+
+    if not req.items:
+        return {"results": []}
+    payload_items = [item.model_dump() for item in req.items]
+    hints = list(req.hint_paths)
+    try:
+        for item in srv.player_manager.list_recent_sessions(limit=24):
+            vp = item.get("video_path") if isinstance(item, dict) else getattr(item, "video_path", "")
+            if vp:
+                hints.append(str(vp))
+    except Exception:
+        pass
+
+    resolved_paths = await asyncio.to_thread(
+        resolve_local_media_batch,
+        payload_items,
+        hint_paths=hints,
+        workspace_dir=BASE_DIR,
+    )
+    out = []
+    for item, found in zip(req.items, resolved_paths):
+        safe_name = Path(item.filename or "video.mp4").name
+        out.append(
+            {
+                "found": found is not None,
+                "path": str(found) if found is not None else "",
+                "filename": found.name if found is not None else safe_name,
+            }
+        )
+    return {"results": out}
+
+
+@router.post("/api/media/upload")
+async def upload_video(file: UploadFile = File(...)) -> dict[str, Any]:
+    """드래그&드롭 업로드된 영상을 저장하되, downloads 등 로컬 폴더에 동일 원본이 있으면 원본 경로를 그대로 반환합니다."""
+    import server as srv
+
+    settings = srv.settings
+    upload_dir = settings.resolve_path(settings.temp_dir) / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(file.filename or "video.mp4").name
+    dest = upload_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+    digest = hashlib.sha256()
+    try:
+        with dest.open("wb") as fp:
+            while chunk := await file.read(1024 * 1024):
+                fp.write(chunk)
+                digest.update(chunk)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
+
+    try:
+        uploaded_size = dest.stat().st_size
+        workspace_downloads = BASE_DIR.parent.parent / "downloads"
+        candidate_dirs = [
+            workspace_downloads,
+            Path.home() / "Downloads",
+            Path.home() / "Videos",
+            Path.home() / "Desktop",
+        ]
+        identical = await asyncio.to_thread(
+            find_identical_file, candidate_dirs, safe_name, uploaded_size, digest.hexdigest(),
+        )
+        if identical is not None:
+            dest.unlink(missing_ok=True)
+            return {"path": str(identical), "filename": safe_name}
+    except Exception:
+        pass
+
+    return {"path": str(dest), "filename": safe_name}
+
+
+@router.get("/api/media/preview")
+def preview_media(
+    path: str = Query(...),
+    force_h264: bool = Query(default=False),
+) -> FileResponse:
+    """HTML5 미리보기 플레이어를 위한 로컬 미디어 파일 서빙(미지원 코덱 자동 호환 변환 포함)."""
+    import server as srv
+
+    media_path = _validate_preview_media_path(path)
+    resolved_path, mode = srv.preview_service.resolve_preview_file(media_path, force_h264=force_h264)
+    return FileResponse(
+        path=str(resolved_path),
+        media_type="video/mp4" if mode != "direct" else None,
+        headers={"X-Substream-Preview-Mode": mode},
+    )
+
+
+@router.post("/api/media/preview/prepare")
+def prepare_preview_media(
+    path: str = Query(...),
+    force_h264: bool = Query(default=False),
+) -> dict[str, Any]:
+    """대용량 미지원 코덱 영상의 호환 MP4 사전 변환을 백그라운드로 시작합니다."""
+    import server as srv
+
+    media_path = _validate_preview_media_path(path)
+    return srv.preview_service.start_prepare(media_path, force_h264=force_h264)
+
+
+@router.get("/api/media/preview/status")
+def preview_media_status(
+    path: str = Query(...),
+    force_h264: bool = Query(default=False),
+) -> dict[str, Any]:
+    """백그라운드 미리보기 호환 변환 진행 상태를 조회합니다."""
+    import server as srv
+
+    media_path = _validate_preview_media_path(path)
+    return srv.preview_service.get_prepare_status(media_path, force_h264=force_h264)
+
+
+@router.get("/api/media/youtube/resolve")
+def resolve_youtube_media(
+    url: str = Query(...),
+    quality: str = Query(default="auto"),
+) -> dict[str, Any]:
+    """유튜브 영상 URL에서 제목/길이/가용 화질 목록 및 실시간 프록시 재생 URL을 조회합니다."""
+    import server as srv
+
+    if not is_youtube_url(url):
+        raise HTTPException(status_code=400, detail="유효한 유튜브 영상 URL을 입력하세요.")
+    try:
+        info = srv.youtube_resolver.resolve(url)
+    except YouTubeResolveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    srv.youtube_resolver.start_audio_prefetch(info)
+    q_norm = str(quality or "auto").strip().lower()
+    matched_variant: Optional[dict[str, Any]] = None
+    if hasattr(info, "select_video_variant"):
+        _, _, matched_variant = info.select_video_variant(quality)
+
+    paired_audio = bool(getattr(info, "paired_audio", False))
+    explicit_quality = bool(q_norm not in {"", "auto", "default"} and matched_variant)
+    if explicit_quality and matched_variant is not None:
+        if not matched_variant.get("has_audio") and getattr(info, "audio_url", ""):
+            paired_audio = True
+        elif matched_variant.get("has_audio") and not getattr(info, "paired_audio", False):
+            paired_audio = False
+
+    stream_base_url = f"/api/media/youtube-stream?url={quote(info.webpage_url, safe='')}"
+    if info.local_fallback_path and not info.playback_url:
+        preview_url = f"/api/media/preview?path={quote(str(info.local_fallback_path), safe='')}"
+    elif explicit_quality and matched_variant is not None:
+        qid = str(matched_variant.get("id") or q_norm)
+        preview_url = f"{stream_base_url}&quality={quote(qid, safe='')}"
+    else:
+        preview_url = stream_base_url
+
+    audio_preview_url = (
+        f"/api/media/youtube-audio?url={quote(info.webpage_url, safe='')}"
+        if (paired_audio or bool(getattr(info, "audio_url", "")))
+        else None
+    )
+    hls_available = bool(hasattr(info, "has_hls") and info.has_hls())
+    hls_url = (
+        f"/api/media/youtube-hls/master.m3u8?url={quote(info.webpage_url, safe='')}"
+        if hls_available
+        else None
+    )
+    hls_qualities = info.public_hls_variants() if (hls_available and hasattr(info, "public_hls_variants")) else []
+    qualities = hls_qualities or (info.public_variants() if hasattr(info, "public_variants") else [])
+    default_quality = str(getattr(info, "default_quality", "") or "")
+    recommended_hd_quality = str(getattr(info, "recommended_hd_quality", "") or "")
+    active_quality = (
+        str((matched_variant or {}).get("id") or "")
+        or default_quality
+        or (str(qualities[-1]["id"]) if qualities else "")
+    )
+
+    return {
+        "video_id": info.video_id,
+        "webpage_url": info.webpage_url,
+        "title": info.title,
+        "duration_sec": info.duration_sec,
+        "thumbnail": info.thumbnail,
+        "uploader": info.uploader,
+        "is_live": info.is_live,
+        "preview_url": preview_url,
+        "stream_base_url": stream_base_url,
+        "hls_available": hls_available,
+        "hls_url": hls_url,
+        "paired_audio": paired_audio,
+        "audio_preview_url": audio_preview_url,
+        "qualities": qualities,
+        "default_quality": default_quality,
+        "recommended_hd_quality": recommended_hd_quality,
+        "active_quality": active_quality,
+        "chapters": list(getattr(info, "chapters", []) or []),
+        "subtitle_info": srv.youtube_resolver.inspect_subtitle_tracks(info),
+    }
+
+
+@router.post("/api/youtube/chapters/translate")
+async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, Any]:
+    """유튜브 영상 챕터 제목 목록을 현재 번역 엔진 및 캐시를 이용해 대상 언어로 번역합니다."""
+    import server as srv
+
+    raw_titles = [str(t or "").strip() for t in (req.titles or [])]
+    if not raw_titles:
+        return {"ok": True, "translated_titles": [], "translated_count": 0, "cache_hits": 0}
+
+    target_lang = (req.target_lang or "ko").strip().lower() or "ko"
+    effective_src = _guess_chapter_source_lang(raw_titles, req.source_lang)
+    options = PipelineOptions(
+        video_path=Path("youtube_chapters.mp4"),
+        source_lang=effective_src,
+        target_lang=target_lang,
+        translator_backend=req.translator_backend,
+        translator_model=req.translator_model or None,
+        llm_base_url=req.llm_base_url or None,
+        llm_api_key=req.llm_api_key or None,
+    )
+    cache_id = translation_cache_identity(options, srv.settings)
+    storage_key = f"{translation_storage_key(cache_id)}|chapter-v1"
+    cache_repo = getattr(srv.player_manager, "_cache", None)
+
+    results: list[str] = list(raw_titles)
+    missing_indices: list[int] = []
+    missing_inputs: list[str] = []
+    cache_hits = 0
+    chapter_ctx = " ".join(t for t in raw_titles if t)
+
+    for idx, title in enumerate(raw_titles):
+        if not title:
+            continue
+        if target_lang.startswith("ko") and re.search(r"[가-힣]", title):
+            continue
+        if cache_repo is not None:
+            cached = cache_repo.get(title, effective_src, target_lang, storage_key)
+            if cached:
+                cleaned_cached = sanitize_translated_subtitle_text(cached) or cached
+                cleaned_cached = correct_korean_translation_calques(
+                    title,
+                    cleaned_cached,
+                    source_lang=effective_src,
+                    target_lang=target_lang,
+                    batch_source_context=chapter_ctx,
+                )
+                results[idx] = cleaned_cached
+                cache_hits += 1
+                continue
+        missing_indices.append(idx)
+        missing_inputs.append(_normalize_chapter_title_for_llm(title))
+
+    translated_count = 0
+    if missing_inputs:
+        try:
+            translator = srv.player_manager._translator_registry.get_translator(options)
+            batch_out = await asyncio.to_thread(
+                translator.translate_batch,
+                missing_inputs,
+                source_lang=effective_src,
+                target_lang=target_lang,
+            )
+            for idx, tr_txt in zip(missing_indices, batch_out):
+                orig = raw_titles[idx]
+                cleaned = sanitize_translated_subtitle_text(tr_txt or "")
+                if cleaned:
+                    cleaned = correct_korean_translation_calques(
+                        orig,
+                        cleaned,
+                        source_lang=effective_src,
+                        target_lang=target_lang,
+                        batch_source_context=chapter_ctx,
+                    )
+                final_txt = cleaned or orig
+                results[idx] = final_txt
+                if final_txt != orig:
+                    translated_count += 1
+                if cache_repo is not None and cleaned:
+                    cache_repo.put(orig, cleaned, effective_src, target_lang, storage_key)
+        except Exception as exc:
+            logger.debug("유튜브 챕터 번역 생략(원문 유지): %s", exc)
+
+    return {
+        "ok": True,
+        "translated_titles": results,
+        "translated_count": translated_count,
+        "cache_hits": cache_hits,
+    }
+
+
+@router.get("/api/media/youtube-stream-stats")
+async def get_youtube_stream_stats(
+    url: str = Query(...),
+    quality: str = Query(default="auto"),
+) -> dict[str, Any]:
+    """현재 스트리밍 중인 유튜브 화질의 서버 실측 다운로드 속도·선행 캐시 통계를 반환합니다."""
+    import server as srv
+
+    if not is_youtube_url(url):
+        raise HTTPException(status_code=400, detail="유효한 유튜브 영상 URL을 입력하세요.")
+    try:
+        info = await asyncio.to_thread(srv.youtube_resolver.resolve, url)
+    except YouTubeResolveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    q_norm = str(quality or "auto").strip().lower() or "auto"
+    cache_tag = q_norm
+    if hasattr(info, "select_video_variant"):
+        _, _, picked = info.select_video_variant(quality)
+        if isinstance(picked, dict) and picked.get("id"):
+            cache_tag = str(picked["id"]).lower()
+    cache_key = f"{info.video_id}:{cache_tag}"
+    stats = srv.stream_proxy.get_stream_stats(cache_key)
+    stats["quality"] = cache_tag
+    return stats
+
+
+@router.get("/api/media/youtube-audio")
+async def stream_youtube_audio(request: Request, url: str = Query(...)) -> Response:
+    """원어 유튜브 오디오 트랙을 로컬 캐시 hit 시 즉시 서빙하고, 수신 중에는 Keep-Alive·Range 캐시 프록시합니다."""
+    import server as srv
+
+    if not is_youtube_url(url):
+        raise HTTPException(status_code=400, detail="유효한 유튜브 영상 URL을 입력하세요.")
+    try:
+        info = await asyncio.to_thread(srv.youtube_resolver.resolve, url)
+    except YouTubeResolveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    cached_path = await asyncio.to_thread(srv.youtube_resolver.try_get_cached_audio, url)
+    if cached_path is not None and cached_path.is_file():
+        media_type = "audio/mp4" if cached_path.suffix.lower() == ".m4a" else "audio/webm"
+        return FileResponse(path=str(cached_path), media_type=media_type)
+
+    srv.youtube_resolver.start_audio_prefetch(info)
+    fallback_type = "audio/mp4" if (info.audio_ext or "m4a").lower() == "m4a" else "audio/webm"
+    return await _proxy_upstream_media(
+        request,
+        info=info,
+        url_for_refresh=url,
+        cache_tag="__audio__",
+        select_url=lambda si: si.audio_url or si.playback_url,
+        select_headers=lambda si: getattr(si, "audio_headers", None) or si.http_headers,
+        fallback_media_type=fallback_type,
+        local_fallback=srv.youtube_resolver.ensure_local_audio,
+    )
+
+
+@router.get("/api/media/youtube-stream")
+async def stream_youtube_media(
+    request: Request,
+    url: str = Query(...),
+    quality: str = Query(default="auto"),
+) -> Response:
+    """HTML5 `<video>` Range 시크, 선행 블록 병렬 캐시 및 선택 화질 전환을 지원하는 유튜브 스트림 프록시."""
+    import server as srv
+
+    if not is_youtube_url(url):
+        raise HTTPException(status_code=400, detail="유효한 유튜브 영상 URL을 입력하세요.")
+    try:
+        info = await asyncio.to_thread(srv.youtube_resolver.resolve, url)
+    except YouTubeResolveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    q_norm = str(quality or "auto").strip().lower()
+    if info.local_fallback_path and q_norm in {"", "auto", "default"}:
+        if not info.local_fallback_path.is_file():
+            raise HTTPException(status_code=404, detail="캐시된 유튜브 영상 파일을 찾을 수 없습니다.")
+        return FileResponse(path=str(info.local_fallback_path))
+
+    def _select_url(si: Any) -> str:
+        if hasattr(si, "select_video_variant"):
+            return si.select_video_variant(quality)[0]
+        return si.playback_url
+
+    def _select_headers(si: Any) -> dict[str, str]:
+        if hasattr(si, "select_video_variant"):
+            return si.select_video_variant(quality)[1]
+        return getattr(si, "playback_headers", None) or si.http_headers
+
+    fallback_mime = "video/mp4"
+    cache_tag = q_norm or "auto"
+    if hasattr(info, "select_video_variant"):
+        _, _, picked = info.select_video_variant(quality)
+        if isinstance(picked, dict):
+            if picked.get("id"):
+                cache_tag = str(picked["id"]).lower()
+            if str(picked.get("ext") or "").lower() == "webm":
+                fallback_mime = "video/webm"
+
+    return await _proxy_upstream_media(
+        request,
+        info=info,
+        url_for_refresh=url,
+        cache_tag=cache_tag,
+        select_url=_select_url,
+        select_headers=_select_headers,
+        fallback_media_type=fallback_mime,
+        local_fallback=srv.youtube_resolver.ensure_local_playback,
+    )
+
+
+@router.get("/api/media/youtube-hls/master.m3u8")
+async def proxy_youtube_hls_master(url: str = Query(..., min_length=8)):
+    """유튜브 HLS 적응형 마스터 매니페스트(.m3u8)를 원어 오디오 고정 후 서빙합니다."""
+    import server as srv
+
+    if not is_youtube_url(url):
+        raise HTTPException(status_code=400, detail="유효한 유튜브 URL이 아닙니다.")
+    try:
+        info = await asyncio.to_thread(srv.youtube_resolver.resolve, url)
+        return await srv.hls_proxy.serve_master_manifest(info)
+    except HTTPException as exc:
+        if exc.status_code in {403, 410}:
+            refreshed = await asyncio.to_thread(srv.youtube_resolver.resolve, url, force_refresh=True)
+            return await srv.hls_proxy.serve_master_manifest(refreshed)
+        raise
+    except YouTubeResolveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/media/youtube-hls/playlist")
+async def proxy_youtube_hls_playlist(
+    vid: str = Query(..., min_length=4, max_length=32),
+    tid: str = Query(..., min_length=8, max_length=64),
+):
+    """유튜브 HLS 미디어 플레이리스트의 세그먼트 URL을 로컬 프록시로 치환해 서빙합니다."""
+    import server as srv
+
+    return await srv.hls_proxy.serve_media_playlist(video_id=vid, token=tid)
+
+
+@router.get("/api/media/youtube-hls/segment")
+async def proxy_youtube_hls_segment(
+    request: Request,
+    vid: str = Query(..., min_length=4, max_length=32),
+    tid: str = Query(..., min_length=8, max_length=64),
+):
+    """유튜브 HLS 미디어 세그먼트를 Keep-Alive 연결 풀로 스트리밍합니다."""
+    import server as srv
+
+    return await srv.hls_proxy.serve_segment(request, video_id=vid, token=tid)
+
+
+@router.post("/api/subtitles/hardsub-ocr")
+def extract_video_hardsub_ocr(req: HardsubOcrRequest) -> dict[str, Any]:
+    """영상 화면에 박힌 자체 하드섭(영자막 등)을 30fps RapidOCR로 추출해 원어 .smi 사이드카로 저장합니다."""
+    import server as srv
+    from core.infra.subtitle.hardsub_ocr import (
+        extract_hardsub_subtitle_segments,
+        format_timestamp_sec,
+        write_source_sidecar_files,
+    )
+
+    vpath = Path(req.video_path).expanduser().resolve()
+    if not vpath.is_file():
+        raise HTTPException(status_code=404, detail=f"영상 파일을 찾을 수 없습니다: {vpath}")
+
+    extracted = extract_hardsub_subtitle_segments(
+        vpath,
+        source_lang=req.source_lang,
+        coarse_step=max(1, int(req.coarse_step or 5)),
+        ffmpeg_bin=srv.settings.ffmpeg_bin,
+        save_sidecar=req.save_sidecar,
+    )
+    if extracted is None or not extracted.segments:
+        raise HTTPException(status_code=422, detail="영상에서 하드섭 자막을 감지하지 못했습니다.")
+
+    saved_files = (
+        write_source_sidecar_files(vpath, extracted.segments, lang=extracted.language)
+        if req.save_sidecar
+        else {}
+    )
+    return {
+        "ok": True,
+        "video_path": str(vpath),
+        "language": extracted.language,
+        "source_label": extracted.source_label,
+        "count": len(extracted.segments),
+        "saved_files": {k: str(v) for k, v in saved_files.items()},
+        "lines": [
+            f"{format_timestamp_sec(seg.start_sec)}\t{seg.text}"
+            for seg in extracted.segments
+        ],
+    }

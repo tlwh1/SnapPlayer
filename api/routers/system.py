@@ -1,0 +1,290 @@
+"""시스템 상태·관리 재시작·정적 UI·디스크 캐시·OS 파일 대화상자 라우터."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import os
+import shutil
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, Response
+
+from api.schemas import (
+    CacheConfigUpdateRequest,
+    ClearCacheRequest,
+    DeleteSavedVideosRequest,
+)
+from config import ASR_PRESETS, BASE_DIR, LANGUAGE_MAP, RECOMMENDED_ASR_PRESET_BY_LANG
+from core.runtime_env import get_gpu_status
+
+
+router = APIRouter()
+
+
+def _pick_videos_via_dialog(*, multiple: bool = False) -> list[str]:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    filetypes = [
+        ("Video Files", "*.mp4 *.mkv *.avi *.mov *.wmv *.ts *.m4v *.webm *.flv *.m4a *.mp3 *.wav"),
+        ("All Files", "*.*"),
+    ]
+    if multiple:
+        selected = filedialog.askopenfilenames(
+            title="일괄 큐에 추가할 영상 파일들 선택 (다중 선택 가능)",
+            filetypes=filetypes,
+        )
+        paths = [str(p) for p in selected] if selected else []
+    else:
+        single = filedialog.askopenfilename(
+            title="자막을 생성할 일본어/외국어 영상 선택",
+            filetypes=filetypes,
+        )
+        paths = [single] if single else []
+    root.destroy()
+    return paths
+
+
+def _pick_folder_via_dialog() -> str:
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    selected = filedialog.askdirectory(title="영상 파일이 들어있는 폴더 선택")
+    root.destroy()
+    return selected or ""
+
+
+def _read_clipboard_text() -> str:
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        text = str(root.clipboard_get() or "")
+    except Exception:
+        text = ""
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
+    return text
+
+
+@router.get("/api/health")
+def health_check() -> dict[str, Any]:
+    """포트 충돌 방지 및 중복 실행 감지용 헬스체크 엔드포인트."""
+    import server as srv
+
+    return {
+        "ok": True,
+        "app": "snapplayer",
+        "port": srv.ACTIVE_PORT,
+        "pid": os.getpid(),
+    }
+
+
+@router.post("/api/admin/restart", status_code=202)
+def request_console_restart(request: Request) -> dict[str, Any]:
+    """Request a graceful restart from the console that owns this server."""
+    import server as srv
+
+    expected_token = os.environ.get("SNAPPLAYER_RESTART_TOKEN") or os.environ.get("SUBSTREAM_RESTART_TOKEN", "")
+    if not expected_token:
+        raise HTTPException(status_code=404, detail="Console restart is unavailable.")
+    provided_token = request.headers.get("X-Substream-Restart-Token", "")
+    if not hmac.compare_digest(provided_token, expected_token):
+        raise HTTPException(status_code=403, detail="Invalid restart token.")
+    if srv.ACTIVE_UVICORN_SERVER is None:
+        raise HTTPException(status_code=503, detail="Server is still starting.")
+    srv._RESTART_REQUESTED.set()
+    srv._notify_all_sse_shutdown()
+    srv._schedule_restart_failsafe_exit(timeout_sec=6.0)
+    srv.ACTIVE_UVICORN_SERVER.should_exit = True
+    return {"ok": True, "restarting": True}
+
+
+@router.get("/favicon.ico")
+def favicon() -> Response:
+    """브라우저 기본 favicon 요청 404 로그 방지."""
+    return Response(status_code=204)
+
+
+@router.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    import server as srv
+
+    index_file = srv.UI_DIR / "index.html"
+    if not index_file.exists():
+        return HTMLResponse("<h1>SnapPlayer UI 파일을 찾을 수 없습니다.</h1>", status_code=404)
+    return HTMLResponse(
+        index_file.read_text(encoding="utf-8"),
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
+
+
+@router.get("/api/system/status")
+def system_status() -> dict[str, Any]:
+    import server as srv
+
+    settings = srv.settings
+    gpu = get_gpu_status()
+    sample_file = BASE_DIR / "data" / "samples" / "test_200GANA_3min.mp4"
+    return {
+        "gpu": {
+            "cuda_available": gpu.cuda_available,
+            "device_name": gpu.device_name,
+            "total_vram_mb": gpu.total_vram_mb,
+            "free_vram_mb": gpu.free_vram_mb,
+            "used_vram_mb": gpu.used_vram_mb,
+            "torch_version": gpu.torch_version,
+            "ctranslate2_cuda_count": gpu.ctranslate2_cuda_count,
+        },
+        "ffmpeg_available": shutil.which(settings.ffmpeg_bin) is not None,
+        "whisperjav_cli_available": srv.asr_probe_registry.is_whisperjav_cli_available(),
+        "sample_video_path": str(sample_file) if sample_file.is_file() else "",
+        "presets": ASR_PRESETS,
+        "recommended_preset_by_lang": RECOMMENDED_ASR_PRESET_BY_LANG,
+        "languages": LANGUAGE_MAP,
+        "translation_resources": srv.shared_translator_registry.scheduler.snapshot(),
+        "defaults": {
+            "asr_backend": settings.default_asr_backend,
+            "asr_preset": settings.default_asr_preset,
+            "source_lang": settings.default_source_lang,
+            "target_lang": settings.default_target_lang,
+            "translator": settings.default_translator,
+            "local_llm_model": settings.default_local_llm_model,
+            "llm_base_url": settings.llm_base_url,
+            "llm_model": settings.llm_model,
+            "output_dir": str(settings.resolve_path(settings.output_dir)),
+            "lookahead_sec": settings.live_default_lookahead_sec,
+            "first_chunk_sec": settings.live_first_chunk_sec,
+            "chunk_sec": settings.live_chunk_sec,
+            "batch_schedule": settings.live_adaptive_batch_schedule,
+        },
+    }
+
+
+@router.get("/api/system/cache")
+def get_system_cache_stats() -> dict[str, Any]:
+    """저장된 작업 상태·번역 캐시·선행 스트림/미디어 버퍼 점유 현황을 반환합니다."""
+    import server as srv
+
+    return srv.storage_cache_service.get_stats()
+
+
+@router.get("/api/system/saved-videos")
+def list_saved_videos(limit: int = Query(200, ge=1, le=500)) -> dict[str, Any]:
+    """저장된 영상 목록과 현재 디스크 캐시 통계를 함께 반환합니다."""
+    import server as srv
+
+    return {
+        "ok": True,
+        "items": srv.player_manager.list_saved_videos(limit=limit),
+        "stats": srv.storage_cache_service.get_stats(),
+    }
+
+
+@router.post("/api/system/saved-videos/delete")
+def delete_saved_videos(req: DeleteSavedVideosRequest) -> dict[str, Any]:
+    """선택한 영상들의 저장된 자막·진행 작업 상태를 개별 또는 일괄 삭제합니다."""
+    import server as srv
+
+    deleted_count = 0
+    deleted_paths: list[str] = []
+    seen: set[str] = set()
+    for raw_path in req.paths:
+        clean = str(raw_path or "").strip()
+        low = clean.lower()
+        if not clean or low in seen:
+            continue
+        seen.add(low)
+        removed = int(srv.player_manager.delete_recent_session(video_path=clean) or 0)
+        deleted_count += removed
+        if removed > 0:
+            deleted_paths.append(clean)
+    return {
+        "ok": True,
+        "deleted_count": deleted_count,
+        "deleted_paths": deleted_paths,
+        "items": srv.player_manager.list_saved_videos(limit=200),
+        "stats": srv.storage_cache_service.get_stats(),
+    }
+
+
+@router.post("/api/system/cache/clear")
+def clear_system_cache(req: ClearCacheRequest) -> dict[str, Any]:
+    """요청한 범위(`state` / `buffer` / `translation` / `all`)의 상태와 버퍼를 초기화합니다."""
+    import server as srv
+
+    try:
+        return srv.storage_cache_service.clear(
+            req.scope,
+            include_downloaded_media=req.include_downloaded_media,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/system/cache/config")
+def update_system_cache_config(req: CacheConfigUpdateRequest) -> dict[str, Any]:
+    """유튜브 디스크 캐시 자동 상한(MB, 0=무제한)을 수정하고 초과 캐시를 즉시 정리합니다."""
+    import server as srv
+
+    try:
+        return srv.storage_cache_service.update_youtube_cache_limit(req.youtube_cache_max_mb)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/system/clipboard")
+async def read_system_clipboard() -> dict[str, Any]:
+    """로컬 시스템 클립보드의 텍스트를 읽어 원클릭 URL 붙여넣기 폴백을 제공합니다."""
+    import server as srv
+
+    text = await asyncio.to_thread(srv._read_clipboard_text)
+    return {"ok": True, "text": text.strip()}
+
+
+@router.post("/api/system/browse-video")
+async def browse_video() -> dict[str, Any]:
+    """Windows 기본 파일 탐색기 대화상자를 열어 대용량 로컬 영상 경로를 선택합니다."""
+    import server as srv
+
+    paths = await asyncio.to_thread(srv._pick_videos_via_dialog, multiple=False)
+    if not paths:
+        return {"cancelled": True, "path": ""}
+    return {"cancelled": False, "path": paths[0]}
+
+
+@router.post("/api/system/browse-videos")
+async def browse_videos() -> dict[str, Any]:
+    """Windows 탐색기에서 여러 영상 파일을 한 번에 선택합니다."""
+    import server as srv
+
+    paths = await asyncio.to_thread(srv._pick_videos_via_dialog, multiple=True)
+    if not paths:
+        return {"cancelled": True, "paths": []}
+    return {"cancelled": False, "paths": paths}
+
+
+@router.post("/api/system/browse-folder")
+async def browse_folder() -> dict[str, Any]:
+    """Windows 탐색기에서 일괄 처리할 로컬 폴더를 선택합니다."""
+    import server as srv
+
+    selected = await asyncio.to_thread(srv._pick_folder_via_dialog)
+    if not selected:
+        return {"cancelled": True, "path": ""}
+    return {"cancelled": False, "path": selected}
