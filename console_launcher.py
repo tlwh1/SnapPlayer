@@ -19,6 +19,59 @@ from core.infra.port_helper import open_dashboard_url, probe_app_health, resolve
 
 
 BASE_DIR = Path(__file__).resolve().parent
+_CONSOLE_CTRL_HANDLER = None
+
+
+def _configure_console_utf8() -> None:
+    """Windows 콘솔 창에서 한글 로그가 깨지지 않도록 UTF-8 입출력을 설정합니다."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=False)
+            kernel.SetConsoleOutputCP(65001)
+            kernel.SetConsoleCP(65001)
+            kernel.SetConsoleTitleW("SnapPlayer - AI 자막 · 더빙 서버 콘솔")
+        except Exception:
+            pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+def _register_console_close_handler() -> None:
+    """콘솔 X 버튼(CTRL_CLOSE_EVENT) 또는 Ctrl+C 시 하위 프로세스 Job을 즉시 종료합니다."""
+    global _CONSOLE_CTRL_HANDLER
+    if sys.platform != "win32" or _CONSOLE_CTRL_HANDLER is not None:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        handler_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+
+        def _on_ctrl(ctrl_type: int) -> bool:
+            if ctrl_type in (0, 1, 2, 5, 6):  # CTRL_C, CTRL_BREAK, CTRL_CLOSE, LOGOFF, SHUTDOWN
+                close_process_job()
+                if ctrl_type == 2:
+                    return False
+            return False
+
+        cb = handler_type(_on_ctrl)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=False)
+        if kernel.SetConsoleCtrlHandler(cb, True):
+            _CONSOLE_CTRL_HANDLER = cb
+    except Exception:
+        pass
+
+
+def _print_banner() -> None:
+    print("========================================================", flush=True)
+    print("           SnapPlayer AI 자막 · 더빙 서버 콘솔", flush=True)
+    print("========================================================", flush=True)
 
 
 class ConsoleOwnerLock:
@@ -119,8 +172,9 @@ def _run_owned_server(host: str, port: int, owner_lock: ConsoleOwnerLock) -> int
         # 브라우저 프로세스는 서버 종료 시 함께 종료되는 Job 외부에서 실행해야 함
         child_env["SNAPPLAYER_NO_BROWSER"] = "1"
         child_env["WEB_JONKU_NO_BROWSER"] = "1"
-        print("[INFO] This console owns the server and all processing workers.", flush=True)
-        print("[INFO] Ctrl+C: save and stop. Closing this window: stop all owned processes.", flush=True)
+        _register_console_close_handler()
+        print("[안내] 이 콘솔 창이 서버와 모든 AI 작업(음성인식·번역·더빙)을 함께 관리합니다.", flush=True)
+        print("[안내] 종료하려면 Ctrl+C를 누르거나 콘솔 창(X)을 닫으세요. 하위 프로세스도 전부 종료됩니다.", flush=True)
         process = start_owned_process(
             [sys.executable, "-u", str(BASE_DIR / "server.py")], cwd=BASE_DIR, env=child_env,
         )
@@ -134,7 +188,7 @@ def _run_owned_server(host: str, port: int, owner_lock: ConsoleOwnerLock) -> int
                         if health and health.get("app") in ("snapplayer", "substream-studio") and health.get("pid") == state["pid"]:
                             owner["server_pid"] = state["pid"]
                             _write_json_atomic(owner_path, owner)
-                            print(f"[READY] {state['url']} | Server PID {state['pid']}", flush=True)
+                            print(f"[준비 완료] {state['url']} | 서버 PID: {state['pid']} (대시보드를 엽니다)", flush=True)
                             open_dashboard_url(state["url"])
                             dashboard_opened = True
                     except (OSError, ValueError, KeyError):
@@ -149,11 +203,11 @@ def _run_owned_server(host: str, port: int, owner_lock: ConsoleOwnerLock) -> int
                 open_dashboard_url(f"http://{host}:{port}")
             return code
         except KeyboardInterrupt:
-            print("\n[INFO] Stopping SnapPlayer...", flush=True)
+            print("\n[안내] SnapPlayer 서버를 안전하게 종료합니다...", flush=True)
             try:
                 process.wait(timeout=8)
             except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                print("[INFO] Finishing remaining owned processes.", flush=True)
+                print("[안내] 남은 AI 작업 프로세스를 강제 정리합니다...", flush=True)
             return 0
         finally:
             close_process_job()
@@ -162,7 +216,7 @@ def _run_owned_server(host: str, port: int, owner_lock: ConsoleOwnerLock) -> int
             process.wait(timeout=5)
             if hasattr(process, "close"):
                 process.close()
-            print("[INFO] Server and processing workers have stopped.", flush=True)
+            print("[종료 완료] 서버와 모든 하위 AI 작업 프로세스가 정리되었습니다.", flush=True)
             current_owner = _read_owner_manifest(owner_path, port)
             if current_owner and current_owner.get("launcher_pid") == launcher_pid:
                 owner_path.unlink(missing_ok=True)
@@ -174,11 +228,11 @@ def _wait_for_restart_owner(
 ) -> int:
     deadline = time.monotonic() + 45.0
     url = f"http://{host}:{port}"
-    print("[INFO] Restart requested. Waiting for the old console and server to close...", flush=True)
+    print("[안내] 재시작 요청을 전송했습니다. 기존 콘솔과 서버 종료를 기다리는 중...", flush=True)
     while time.monotonic() < deadline:
         health = probe_app_health(port, host=host, timeout=0.15)
         if health and old_server_pid is not None and health.get("pid") != old_server_pid:
-            print("[INFO] Another launcher completed the restart.", flush=True)
+            print("[안내] 다른 콘솔 런처가 재시작을 완료했습니다.", flush=True)
             open_dashboard_url(f"http://{host}:{health.get('port', port)}")
             return 0
         if owner_lock.acquire():
@@ -190,14 +244,14 @@ def _wait_for_restart_owner(
                     owner_lock.release()
                     time.sleep(0.2)
                     continue
-                print("[INFO] The restarted server is already ready.", flush=True)
+                print("[안내] 재시작된 서버가 이미 준비되었습니다.", flush=True)
                 open_dashboard_url(f"http://{host}:{next_port}")
                 owner_lock.release()
                 return 0
             return _run_owned_server(host, next_port, owner_lock)
         time.sleep(0.2)
-    print("[ERROR] Timed out waiting for the old console to release the server.", flush=True)
-    print("[INFO] The existing dashboard is still available.", flush=True)
+    print("[오류] 기존 콘솔의 종료 대기가 시간 초과되었습니다.", flush=True)
+    print("[안내] 기존 대시보드 창은 계속 사용할 수 있습니다.", flush=True)
     open_dashboard_url(url)
     return 1
 
@@ -221,10 +275,10 @@ def run_console(*, restart: bool = False) -> int:
             "snapplayer", host=host, preferred_port=preferred_port,
         )
         if mode == "already_running":
-            print("[INFO] SnapPlayer is already running. Opening its dashboard.", flush=True)
+            print("[안내] SnapPlayer가 이미 실행 중입니다. 기존 대시보드를 엽니다.", flush=True)
             print(
-                "[INFO] This older or unmanaged server cannot be restarted automatically. "
-                "Close its original console once, then launch this BAT again.",
+                "[안내] 수동 실행된 이전 서버라 자동 재시작할 수 없습니다. "
+                "기존 콘솔 창을 한 번 닫은 뒤 배치 파일을 다시 실행하세요.",
                 flush=True,
             )
             open_dashboard_url(f"http://{host}:{port}")
@@ -241,9 +295,9 @@ def run_console(*, restart: bool = False) -> int:
             return _wait_for_restart_owner(
                 host=host, port=port, old_server_pid=owner.get("server_pid"), owner_lock=owner_lock,
             )
-        print("[INFO] SnapPlayer is already running. Opening its dashboard.", flush=True)
+        print("[안내] SnapPlayer가 이미 실행 중입니다. 기존 대시보드를 엽니다.", flush=True)
         if restart:
-            print("[INFO] Automatic restart is unavailable for this older or unmanaged instance.", flush=True)
+            print("[안내] 이 인스턴스는 자동 재시작 토큰이 없어 기존 대시보드만 엽니다.", flush=True)
         open_dashboard_url(f"http://{host}:{port}")
         return 0
 
@@ -255,24 +309,26 @@ def run_console(*, restart: bool = False) -> int:
                 "snapplayer", host=host, preferred_port=preferred_port,
             )
             if mode == "already_running":
-                print("[INFO] SnapPlayer is starting in the original console.", flush=True)
+                print("[안내] 기존 콘솔에서 SnapPlayer가 시작되었습니다. 대시보드를 엽니다.", flush=True)
                 open_dashboard_url(f"http://{host}:{port}")
                 owner_lock.release()
                 return 0
             return _run_owned_server(host, port, owner_lock)
         current = probe_app_health(port, host=host, timeout=0.15)
         if current:
-            print("[INFO] SnapPlayer is starting in the original console.", flush=True)
+            print("[안내] 기존 콘솔에서 SnapPlayer가 시작 중입니다. 대시보드를 엽니다.", flush=True)
             open_dashboard_url(f"http://{host}:{current.get('port', port)}")
             return 0
         time.sleep(0.2)
-    print("[ERROR] Timed out waiting for the original console to start.", flush=True)
+    print("[오류] 기존 콘솔 시작 대기 시간이 초과되었습니다.", flush=True)
     return 1
 
 
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="SnapPlayer console launcher")
-    parser.add_argument("--restart", action="store_true", help="Explicitly restart a managed running server")
+    _configure_console_utf8()
+    _print_banner()
+    parser = argparse.ArgumentParser(description="SnapPlayer 콘솔 런처")
+    parser.add_argument("--restart", action="store_true", help="실행 중인 관리형 서버를 안전하게 재시작")
     raise SystemExit(run_console(restart=parser.parse_args().restart))
