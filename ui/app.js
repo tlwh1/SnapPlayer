@@ -107,8 +107,55 @@ function loadPlayerWideMode() {
   }
 }
 
+function syncWideModeSubtitleScale() {
+  const overlay = el("liveSubtitleOverlay");
+  const stage = el("liveVideoStage");
+  if (!overlay) return;
+  if (!state.playerWideMode || !stage) {
+    overlay.style.setProperty("--wide-sub-scale", "1");
+    return;
+  }
+
+  const stageRect = stage.getBoundingClientRect();
+  if (!stageRect.width || !stageRect.height) {
+    overlay.style.setProperty("--wide-sub-scale", "1");
+    return;
+  }
+
+  // 기본 보기(사이드바 420px + 간격 10px) 대비 실제 영상 프레임 확대 비율 산출
+  const grid = el("playerGrid");
+  const gridRect = grid?.getBoundingClientRect();
+  const baseStageW = state.normalStageSize?.width
+    ? state.normalStageSize.width
+    : window.innerWidth <= 1120
+      ? stageRect.width
+      : Math.max(320, (gridRect?.width || stageRect.width) - 430);
+  const baseStageH = state.normalStageSize?.height
+    ? state.normalStageSize.height
+    : baseStageW / (16 / 9);
+
+  const videoEl = el("liveVideo");
+  const aspect =
+    videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
+      ? videoEl.videoWidth / videoEl.videoHeight
+      : 16 / 9;
+
+  const baseRenderW = Math.min(baseStageW, baseStageH * aspect);
+  const wideRenderW = Math.min(stageRect.width, stageRect.height * aspect);
+  const ratio = baseRenderW > 0 ? wideRenderW / baseRenderW : 1;
+  const clamped = Math.max(1, Math.min(2.0, Number(ratio.toFixed(3)) || 1));
+  overlay.style.setProperty("--wide-sub-scale", String(clamped));
+}
+
 function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {}) {
   const isWide = Boolean(enabled);
+  const stage = el("liveVideoStage");
+  if (!state.playerWideMode && isWide && stage) {
+    const r = stage.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      state.normalStageSize = { width: r.width, height: r.height };
+    }
+  }
   state.playerWideMode = isWide;
 
   const grid = el("playerGrid");
@@ -128,6 +175,10 @@ function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {})
     hudWideBtn.setAttribute("aria-label", wideLabel);
   }
 
+  window.requestAnimationFrame(() => {
+    syncWideModeSubtitleScale();
+  });
+
   if (persist) {
     try {
       window.localStorage.setItem(PLAYER_WIDE_MODE_STORAGE_KEY, isWide ? "1" : "0");
@@ -144,6 +195,18 @@ function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {})
     });
   }
 }
+
+window.addEventListener("resize", () => {
+  if (!state.playerWideMode) {
+    const stage = el("liveVideoStage");
+    const r = stage?.getBoundingClientRect();
+    if (r && r.width > 0 && r.height > 0) {
+      state.normalStageSize = { width: r.width, height: r.height };
+    }
+  }
+  syncWideModeSubtitleScale();
+});
+el("liveVideo")?.addEventListener("loadedmetadata", syncWideModeSubtitleScale);
 
 function togglePlayerWideMode() {
   setPlayerWideMode(!state.playerWideMode, { persist: true, focusScroll: true });
