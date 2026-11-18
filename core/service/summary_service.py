@@ -29,7 +29,7 @@ from core.infra.translation.prompt_utils import (
     resolve_llm_language_name,
 )
 from core.infra.translation.registry import TranslatorRegistry
-from core.infra.translation.scheduling import BACKGROUND, BATCH
+from core.infra.translation.scheduling import BACKGROUND, LIVE
 from core.logger import get_logger
 
 logger = get_logger("substream.service.summary")
@@ -206,6 +206,31 @@ def _strip_json_fences(raw: str) -> str:
     return cleaned
 
 
+def _recover_truncated_json(raw: str) -> Optional[dict[str, Any]]:
+    """출력 한도 등으로 닫히지 못한 JSON에서 완료된 타임라인 객체까지 안전하게 복구합니다."""
+    start = raw.find("{")
+    if start < 0:
+        return None
+    frag = raw[start:]
+    # 마지막으로 온전하게 닫힌 타임라인 항목(`}`) 위치까지 잘라 배열/루트 닫기 시도
+    tl_idx = frag.find('"timeline"')
+    if tl_idx >= 0:
+        arr_start = frag.find("[", tl_idx)
+        if arr_start >= 0:
+            last_obj_end = frag.rfind("}")
+            while last_obj_end > arr_start:
+                candidate = frag[: last_obj_end + 1].rstrip(", \r\n\t") + "]}"
+                candidate = re.sub(r",(\s*[}\]])", r"\1", candidate)
+                try:
+                    parsed = json.loads(candidate)
+                    if isinstance(parsed, dict) and parsed.get("timeline"):
+                        return parsed
+                except json.JSONDecodeError:
+                    pass
+                last_obj_end = frag.rfind("}", 0, last_obj_end)
+    return None
+
+
 def _parse_json_object(raw: str) -> Optional[dict[str, Any]]:
     cleaned = _strip_json_fences(raw)
     if not cleaned:
@@ -222,7 +247,7 @@ def _parse_json_object(raw: str) -> Optional[dict[str, Any]]:
                     return parsed
             except json.JSONDecodeError:
                 continue
-    return None
+    return _recover_truncated_json(cleaned)
 
 
 def _clean_list_str(raw: Any, *, limit: int = 8) -> list[str]:
@@ -489,6 +514,10 @@ def _pick_informative_line(texts: Sequence[str], *, fallback_idx: int = 0) -> st
     return best
 
 
+def _norm_dedup_key(text: str) -> str:
+    return re.sub(r"[\s.,?!'\"“”‘’…·—–~:;()\[\]]+", "", str(text or "")).strip().lower()
+
+
 def _build_extractive_summary(
     segments: Sequence[SubtitleSegment],
     *,
@@ -561,26 +590,49 @@ def _build_extractive_summary(
     keywords = _extract_top_keywords(all_texts, limit=6)
 
     for idx, (b_start, b_end, preset_title, grp) in enumerate(buckets, start=1):
-        grp_texts = [_pick_segment_display_text(s) for s in grp]
-        lead = _pick_informative_line(grp_texts, fallback_idx=0)
+        # 구간 내 중복/유사 문장 제거
+        deduped_texts: list[str] = []
+        seen_keys: set[str] = set()
+        for seg_item in grp:
+            txt = _pick_segment_display_text(seg_item)
+            dk = _norm_dedup_key(txt)
+            if not dk or dk in seen_keys:
+                continue
+            seen_keys.add(dk)
+            deduped_texts.append(txt)
+        if not deduped_texts:
+            deduped_texts = [_pick_segment_display_text(s) for s in grp]
+
+        lead = _pick_informative_line(deduped_texts, fallback_idx=0)
+        lead_key = _norm_dedup_key(lead)
         sec_title = preset_title or (lead[:42] + ("..." if len(lead) > 42 else ""))
+
+        other_texts = [t for t in deduped_texts if _norm_dedup_key(t) != lead_key]
         summary_body = lead
-        if len(grp_texts) >= 2:
-            second = _pick_informative_line([t for t in grp_texts if t != lead], fallback_idx=0)
-            if second and len(summary_body) < 100:
+        used_keys = {lead_key}
+        if other_texts and len(summary_body) < 95:
+            second = _pick_informative_line(other_texts, fallback_idx=0)
+            sec_key = _norm_dedup_key(second)
+            if second and sec_key not in used_keys:
                 summary_body = f"{lead} {second}"
+                used_keys.add(sec_key)
         if len(summary_body) > 165:
             summary_body = summary_body[:162].rstrip() + "..."
+
         points: list[str] = []
-        remaining = [t for t in grp_texts if t not in summary_body and len(t.strip()) >= 14]
+        remaining = [t for t in deduped_texts if _norm_dedup_key(t) not in used_keys and len(t.strip()) >= 14]
         if remaining:
             pt1 = _pick_informative_line(remaining, fallback_idx=len(remaining) // 2)
-            if pt1:
+            pt1_key = _norm_dedup_key(pt1)
+            if pt1 and pt1_key not in used_keys:
                 points.append(pt1[:110] + ("..." if len(pt1) > 110 else ""))
-        if len(remaining) >= 3:
-            pt2 = _pick_informative_line([t for t in remaining if t != points[0]], fallback_idx=len(remaining) - 1)
-            if pt2:
-                points.append(pt2[:110] + ("..." if len(pt2) > 110 else ""))
+                used_keys.add(pt1_key)
+        if len(remaining) >= 2:
+            rem2 = [t for t in remaining if _norm_dedup_key(t) not in used_keys]
+            if rem2:
+                pt2 = _pick_informative_line(rem2, fallback_idx=len(rem2) - 1)
+                if pt2 and _norm_dedup_key(pt2) not in used_keys:
+                    points.append(pt2[:110] + ("..." if len(pt2) > 110 else ""))
         timeline.append(
             TimelineSummaryItem(
                 index=idx,
@@ -884,35 +936,34 @@ class VideoSummaryService:
         tgt_lang_name = resolve_llm_language_name(target_lang, LANGUAGE_MAP, default="Korean")
         chap_hint = self._format_chapters_hint(chapters)
 
-        chap_trimmed = _fit_lines_to_token_budget(chap_hint.splitlines(), 90) if chap_hint else ""
-        header_tokens = 35 + (_estimate_tokens(chap_trimmed) if chap_trimmed else 0)
-        content_budget = max(260, 500 - header_tokens)
+        chap_trimmed = _fit_lines_to_token_budget(chap_hint.splitlines(), 75) if chap_hint else ""
+        header_tokens = 30 + (_estimate_tokens(chap_trimmed) if chap_trimmed else 0)
+        content_budget = max(240, 410 - header_tokens)
         fitted_context = self._build_chronological_digest(
             lines,
             token_budget=content_budget,
-            target_anchors=20,
+            target_anchors=14,
         )
 
         cat_examples = (
             "튜토리얼|강의|리뷰|인터뷰|정보|대화"
             if _normalize_target_lang_base(target_lang) == "ko"
-            else f"short category label in {tgt_lang_name} (e.g. Tutorial, Lecture, Review, Interview)"
+            else f"short label in {tgt_lang_name}"
         )
         reduce_sys = (
-            f"Write a systematic timeline summary in natural {tgt_lang_name} from the timestamped transcript/notes "
-            "(if the source is in another language, understand it directly and output strictly in "
-            f"{tgt_lang_name}). Output ONLY valid JSON:\n"
+            f"Summarize the timestamped transcript directly in natural {tgt_lang_name} as structured JSON. "
+            "Output ONLY valid JSON:\n"
             "{\n"
-            '  "title": "concise main topic",\n'
+            '  "title": "main topic title",\n'
             f'  "category": "{cat_examples}",\n'
-            '  "overview": "2-sentence overview (**bold** key concepts)",\n'
+            '  "overview": "concise 2-sentence overview (**bold** key terms)",\n'
             '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
             '  "timeline": [\n'
-            '    {"start_time": "M:SS", "title": "subtopic title", "summary": "1-2 clear sentences (**bold** key terms)", "key_points": ["detail"]}\n'
+            '    {"start_time": "M:SS", "title": "subtopic title", "summary": "1 crisp sentence (**bold** key terms)", "key_points": ["short bullet"]}\n'
             "  ],\n"
-            '  "takeaways": ["key insight 1", "key insight 2"]\n'
+            '  "takeaways": ["insight 1", "insight 2"]\n'
             "}\n"
-            "Create 4-8 chronological subtopics covering the whole video evenly using ONLY provided timestamps. Output JSON only."
+            "Create 4-6 chronological subtopics covering start to end evenly using ONLY provided timestamps. Keep each field concise."
         )
 
         user_parts = [
@@ -927,7 +978,7 @@ class VideoSummaryService:
             translator,
             reduce_sys,
             user_prompt,
-            max_tokens=660,
+            max_tokens=860,
             work_priority=work_priority,
         )
         parsed = _parse_json_object(raw_out)
@@ -1087,7 +1138,7 @@ class VideoSummaryService:
                         summary_key=summary_key,
                         summary_source=summary_source,
                         summary_source_label=summary_source_label,
-                        work_priority=BATCH if interactive else BACKGROUND,
+                        work_priority=LIVE if interactive else BACKGROUND,
                     )
                 except Exception as exc:
                     fallback_reason = str(exc)

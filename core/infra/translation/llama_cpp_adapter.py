@@ -481,6 +481,7 @@ class LlamaCppTranslator(TranslatorInterface):
         max_tokens: int,
         response_format: Optional[dict[str, Any]] = None,
         cache_prompt: bool = True,
+        allow_length_finish: bool = False,
     ) -> str:
         payload: dict[str, Any] = {
             "model": self._model_name,
@@ -509,7 +510,11 @@ class LlamaCppTranslator(TranslatorInterface):
                 tokens.raise_for_status()
                 prompt_tokens = len(tokens.json()["tokens"])
                 ctx_limit = max(512, int(self._active_ctx_per_slot or self._ctx_per_slot))
-                if prompt_tokens + max_tokens + 32 > ctx_limit:
+                available_out = ctx_limit - prompt_tokens - 32
+                if allow_length_finish and available_out >= 320:
+                    eff_max_tokens = min(max_tokens, available_out)
+                    payload["max_tokens"] = eff_max_tokens
+                elif prompt_tokens + max_tokens + 32 > ctx_limit:
                     raise _TranslationCapacityError(
                         f"번역 문맥 분할 필요: 입력 {prompt_tokens} + 출력 {max_tokens} > {ctx_limit} 토큰"
                     )
@@ -528,7 +533,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
                     raise TranslationResponseError("번역 서버가 유효한 응답을 반환하지 않았습니다.")
                 choice = choices[0]
-                if choice.get("finish_reason") == "length":
+                if choice.get("finish_reason") == "length" and not allow_length_finish:
                     raise _TranslationOutputLimitError("번역 출력 토큰 한도에 도달했습니다.")
                 message = choice.get("message")
                 content = message.get("content") if isinstance(message, dict) else None
@@ -961,13 +966,18 @@ class LlamaCppTranslator(TranslatorInterface):
         user_prompt: str,
         *,
         max_tokens: int = 384,
+        allow_length_finish: bool = True,
     ) -> str:
-        """용어집 추출 등 보조 작업을 위해 단일 채팅 추론을 실행합니다."""
+        """용어집 추출·요약 등 보조 작업을 위해 단일 채팅 추론을 실행합니다."""
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
-        return self._chat_complete(messages, max_tokens=max_tokens)
+        return self._chat_complete(
+            messages,
+            max_tokens=max_tokens,
+            allow_length_finish=allow_length_finish,
+        )
 
     def translate_batch(
         self,

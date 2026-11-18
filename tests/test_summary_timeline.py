@@ -459,6 +459,19 @@ def test_map_reduce_stays_within_1536_token_slot_budget_and_translates_fallback(
     assert noswap_res["summary"]["generator_mode"] == "extractive"
     assert noswap_res["summary"]["timeline"][0]["title"].startswith("[KO:ko]")
 
+    # 잘린 JSON 복구 검증
+    from core.service.summary_service import _parse_json_object
+
+    truncated = (
+        '{"title":"Nikon Z9 II 루머","category":"리뷰","overview":"주요 **업그레이드** 정리",'
+        '"keywords":["니콘","Z9 II"],"timeline":[{"start_time":"0:01","title":"자동 초점 개선",'
+        '"summary":"차세대 AF 탑재","key_points":["피사체 인식"]},{"start_time":"1:30","title":"절단된 항목"'
+    )
+    recovered = _parse_json_object(truncated)
+    assert recovered is not None
+    assert recovered["title"] == "Nikon Z9 II 루머"
+    assert len(recovered["timeline"]) == 1
+
     # AI JSON 실패 시에도 폴백 요약이 목표 언어(target_lang)로 번역되는지 검증
     broken_stub = _CtxEnforcingTranslator(error=RuntimeError("model busy"))
     svc_fb = VideoSummaryService(
@@ -478,3 +491,20 @@ def test_map_reduce_stays_within_1536_token_slot_budget_and_translates_fallback(
     assert fb_summary["target_lang"] == "ja"
     assert fb_summary["timeline"][0]["title"].startswith("[KO:ja]")
     assert "区間構成要約" in fb_summary["category"]
+
+    # 중복 문장 제거 검증: 동일/유사 문장이 여러 번 들어 있어도 불릿·본문에 중복 노출되지 않아야 함
+    dup_segs = [
+        SubtitleSegment(index=1, start_sec=0.0, end_sec=5.0, source_text="A new autofocus system is coming soon.", translated_text="새로운 자동 초점 시스템이 곧 탑재됩니다."),
+        SubtitleSegment(index=2, start_sec=6.0, end_sec=11.0, source_text="A new autofocus system is coming soon!", translated_text="새로운 자동 초점 시스템이 곧 탑재됩니다!"),
+        SubtitleSegment(index=3, start_sec=12.0, end_sec=18.0, source_text="It supports 120 frames per second burst shooting.", translated_text="초당 120프레임 고속 연사를 지원합니다."),
+        SubtitleSegment(index=4, start_sec=19.0, end_sec=25.0, source_text="Dual card slots use CFexpress Type B.", translated_text="듀얼 슬롯은 CFexpress Type B를 사용합니다."),
+    ]
+    dedup_res = svc_fb.generate_summary(
+        segments=dup_segs,
+        media_identity="dedup.mp4",
+        media_title="Dedup Test",
+        duration_sec=30.0,
+        target_lang="ko",
+    )
+    first_item = dedup_res["summary"]["timeline"][0]
+    assert first_item["summary"].count("새로운 자동 초점 시스템") <= 1
