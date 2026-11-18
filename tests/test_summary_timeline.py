@@ -508,3 +508,63 @@ def test_map_reduce_stays_within_1536_token_slot_budget_and_translates_fallback(
     )
     first_item = dedup_res["summary"]["timeline"][0]
     assert first_item["summary"].count("새로운 자동 초점 시스템") <= 1
+
+
+def test_summary_language_mode_fixed_default_ko_and_output_follow(tmp_path: Path, monkeypatch) -> None:
+    import server
+    from core.domain.models import LiveSessionStatus
+    from core.service.summary_service import _pick_segment_display_text
+
+    # 1) 한국어→영어 출력 세그먼트라도 요약 목표가 한국어('ko')면 원문(한국어)을 직접 사용해야 함
+    ko_en_seg = SubtitleSegment(
+        index=1,
+        start_sec=0.0,
+        end_sec=4.0,
+        source_text="안녕하세요, 오늘 카메라 리뷰를 시작합니다.",
+        translated_text="Hello, let's start the camera review today.",
+        source_lang="ko",
+        target_lang="en",
+    )
+    assert _pick_segment_display_text(ko_en_seg, target_lang="ko") == "안녕하세요, 오늘 카메라 리뷰를 시작합니다."
+    assert _pick_segment_display_text(ko_en_seg, target_lang="en") == "Hello, let's start the camera review today."
+
+    # 2) 세션의 출력 언어가 영어(korean_target_lang='en')여도 기본 요약 언어는 한국어 고정('ko'),
+    #    summary_lang_mode='output' 지정 시에만 출력 언어('en')를 따름
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    assert 'id="playerSummaryLangMode"' in index_resp.text
+    assert 'id="playerSummaryFixedLang"' in index_resp.text
+
+    fake_session = SimpleNamespace(
+        options=PipelineOptions(
+            video_path=tmp_path / "ko_vid.mp4",
+            translator_backend="passthrough",
+            source_lang="ko",
+            target_lang="en",
+            korean_target_lang="en",
+        ),
+        duration_sec=40.0,
+        detected_language="ko",
+        status=LiveSessionStatus.COMPLETED,
+        get_segments_sorted=lambda: [ko_en_seg],
+    )
+    monkeypatch.setattr(server.player_manager, "get_session", lambda sid: fake_session if sid == "s-lang" else None)
+
+    resp_default = client.post("/api/player/sessions/s-lang/summary", json={})
+    assert resp_default.status_code == 200
+    assert resp_default.json()["summary"]["target_lang"] == "ko"
+
+    resp_output = client.post(
+        "/api/player/sessions/s-lang/summary",
+        json={"summary_lang_mode": "output"},
+    )
+    assert resp_output.status_code == 200
+    assert resp_output.json()["summary"]["target_lang"] == "en"
+
+    resp_fixed_ja = client.post(
+        "/api/player/sessions/s-lang/summary",
+        json={"summary_lang_mode": "fixed", "summary_fixed_lang": "ja"},
+    )
+    assert resp_fixed_ja.status_code == 200
+    assert resp_fixed_ja.json()["summary"]["target_lang"] == "ja"

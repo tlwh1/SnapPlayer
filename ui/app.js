@@ -2227,6 +2227,67 @@ function syncKoreanForeignUiDisabledState() {
   }
 }
 
+function getSummaryLanguageConfig() {
+  const modeRaw = String(el("playerSummaryLangMode")?.value || "fixed").trim().toLowerCase();
+  const mode = modeRaw === "output" ? "output" : "fixed";
+  const fixedRaw = String(el("playerSummaryFixedLang")?.value || "ko").split("-")[0].trim().toLowerCase();
+  return {
+    mode,
+    fixedLang: fixedRaw || "ko",
+  };
+}
+
+function resolveSummaryTargetLang(outputTargetLang = "ko") {
+  const { mode, fixedLang } = getSummaryLanguageConfig();
+  if (mode === "output") {
+    return String(outputTargetLang || "ko").split("-")[0].trim().toLowerCase() || "ko";
+  }
+  return fixedLang || "ko";
+}
+
+function syncSummaryLangUiDisabledState() {
+  const fixedSel = el("playerSummaryFixedLang");
+  if (fixedSel) {
+    fixedSel.disabled = getSummaryLanguageConfig().mode === "output";
+  }
+}
+
+function buildSummaryLangSelectHtml(outputTargetLang = "ko") {
+  const { mode, fixedLang } = getSummaryLanguageConfig();
+  const currentVal = mode === "output" ? "output" : `fixed:${fixedLang}`;
+  const outCode = String(outputTargetLang || "ko").split("-")[0].trim().toLowerCase() || "ko";
+  const opts = [
+    { value: "fixed:ko", label: "요약: 한국어 고정" },
+    { value: "fixed:en", label: "요약: 영어 고정 (en)" },
+    { value: "fixed:ja", label: "요약: 일본어 고정 (ja)" },
+    { value: "fixed:zh", label: "요약: 중국어 고정 (zh)" },
+    { value: "fixed:es", label: "요약: 스페인어 고정 (es)" },
+    { value: "fixed:fr", label: "요약: 프랑스어 고정 (fr)" },
+    { value: "fixed:de", label: "요약: 독일어 고정 (de)" },
+    { value: "output", label: `요약: 출력언어 (${outCode})` },
+  ];
+  const optHtml = opts
+    .map(
+      (o) =>
+        `<option value="${escapeHtml(o.value)}"${o.value === currentVal ? " selected" : ""}>${escapeHtml(o.label)}</option>`
+    )
+    .join("");
+  return `<select class="summary-lang-select" aria-label="요약 정리 언어 설정" title="특정 언어 고정 또는 자막 출력 언어 선택">${optHtml}</select>`;
+}
+
+function applySummaryToolbarSelectChange(selectedValue) {
+  const val = String(selectedValue || "fixed:ko");
+  if (val === "output") {
+    if (el("playerSummaryLangMode")) el("playerSummaryLangMode").value = "output";
+  } else if (val.startsWith("fixed:")) {
+    const langCode = val.slice("fixed:".length) || "ko";
+    if (el("playerSummaryLangMode")) el("playerSummaryLangMode").value = "fixed";
+    if (el("playerSummaryFixedLang")) el("playerSummaryFixedLang").value = langCode;
+  }
+  syncSummaryLangUiDisabledState();
+  savePlayerSettings();
+}
+
 const DEFAULT_SUBTITLE_TRANSLATED_COLOR = "#fde68a";
 
 function normalizeSubtitleHexColor(rawColor) {
@@ -2285,6 +2346,8 @@ function savePlayerSettings() {
       speakerDiarizationMode: el("playerDiarizationMode")?.value || "gender_fixed",
       preferredRegister: el("playerPreferredRegister")?.value || "auto",
       conciseDubbing: Boolean(el("playerConciseDubbing")?.checked ?? false),
+      summaryLangMode: getSummaryLanguageConfig().mode,
+      summaryFixedLang: getSummaryLanguageConfig().fixedLang,
     };
     window.localStorage.setItem(PLAYER_SETTINGS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -2373,6 +2436,13 @@ function loadSavedPlayerSettings() {
       el("playerKoreanForeignLang").value = saved.koreanForeignLang;
     }
     syncKoreanForeignUiDisabledState();
+    if (el("playerSummaryLangMode")) {
+      el("playerSummaryLangMode").value = saved.summaryLangMode === "output" ? "output" : "fixed";
+    }
+    if (el("playerSummaryFixedLang")) {
+      el("playerSummaryFixedLang").value = saved.summaryFixedLang || "ko";
+    }
+    syncSummaryLangUiDisabledState();
     applySubtitleColorSettings(
       saved.subTranslatedColor || DEFAULT_SUBTITLE_TRANSLATED_COLOR,
       typeof saved.subColorBilingualOnly === "boolean" ? saved.subColorBilingualOnly : true
@@ -8354,6 +8424,9 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   if (el("playerKoreanForeignEnabled")) el("playerKoreanForeignEnabled").checked = false;
   if (el("playerKoreanForeignLang")) el("playerKoreanForeignLang").value = "en";
   syncKoreanForeignUiDisabledState();
+  if (el("playerSummaryLangMode")) el("playerSummaryLangMode").value = "fixed";
+  if (el("playerSummaryFixedLang")) el("playerSummaryFixedLang").value = "ko";
+  syncSummaryLangUiDisabledState();
   applySubtitleColorSettings(DEFAULT_SUBTITLE_TRANSLATED_COLOR, true);
   if (el("playerConciseDubbing")) el("playerConciseDubbing").checked = false;
   if (el("playerGlossary")) el("playerGlossary").value = "";
@@ -8415,6 +8488,26 @@ el("playerKoreanForeignLang")?.addEventListener("change", () => {
   }
   onPlayerSettingChanged("retranslate_only");
 });
+const _onSummaryLangSettingChanged = () => {
+  syncSummaryLangUiDisabledState();
+  savePlayerSettings();
+  if (typeof liveSummaryCtrl !== "undefined" && liveSummaryCtrl) {
+    if (liveSummaryCtrl.summary || liveSummaryCtrl.activeTab === "summary") {
+      void liveSummaryCtrl.generate({ forceRefresh: false, quiet: liveSummaryCtrl.activeTab !== "summary" });
+    } else {
+      liveSummaryCtrl.render();
+    }
+  }
+  if (typeof batchSummaryCtrl !== "undefined" && batchSummaryCtrl) {
+    if (batchSummaryCtrl.summary || batchSummaryCtrl.activeTab === "summary") {
+      void batchSummaryCtrl.generate({ forceRefresh: false, quiet: batchSummaryCtrl.activeTab !== "summary" });
+    } else {
+      batchSummaryCtrl.render();
+    }
+  }
+};
+el("playerSummaryLangMode")?.addEventListener("change", _onSummaryLangSettingChanged);
+el("playerSummaryFixedLang")?.addEventListener("change", _onSummaryLangSettingChanged);
 el("playerConciseDubbing")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 document.querySelectorAll(".sub-color-swatch[data-sub-color]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -11324,6 +11417,8 @@ function createSummaryController({
         duration_sec: Number(meta.durationSec || 0),
         source_lang: meta.sourceLang || "auto",
         target_lang: meta.targetLang || "ko",
+        summary_lang_mode: meta.summaryLangMode || "fixed",
+        summary_fixed_lang: meta.summaryFixedLang || "ko",
         translator_backend: meta.translatorBackend || "llm_local",
         translator_model: meta.translatorModel || null,
         llm_base_url: meta.llmBaseUrl || null,
@@ -11456,6 +11551,8 @@ function createSummaryController({
         const segs = getSegments() || [];
         const hasSegs = segs.length > 0;
         const fastCc = Boolean(hasFastCcSource());
+        const metaInfo = getMeta ? getMeta() : {};
+        const langSelectHtml = buildSummaryLangSelectHtml(metaInfo.outputTargetLang || "ko");
         const errHtml = ctrl.error
           ? `<p class="summary-empty-desc" style="color:#fca5a5;">${escapeHtml(ctrl.error)}</p>`
           : "";
@@ -11464,7 +11561,7 @@ function createSummaryController({
             <div class="summary-empty-title">✨ 체계적 요약 타임라인</div>
             <p class="summary-empty-desc">${
               fastCc && !hasSegs
-                ? "⚡ 유튜브 원문/자동 자막이 감지되었습니다. Whisper 번역 완료를 기다리지 않고 지금 바로 전체 타임라인을 한국어로 요약할 수 있습니다."
+                ? "⚡ 유튜브 원문/자동 자막이 감지되었습니다. Whisper 번역 완료를 기다리지 않고 지금 바로 전체 타임라인을 요약할 수 있습니다."
                 : fastCc && hasSegs
                 ? `⚡ 유튜브 원문/자동 자막으로 전체 타임라인을 즉시 요약할 수 있습니다 (현재 자막 ${segs.length}개 확보됨).`
                 : hasSegs
@@ -11472,15 +11569,26 @@ function createSummaryController({
                 : "자막화 또는 번역이 완료되면 영상 전체 개요, 핵심 키워드, 클릭 시 영상이 이동되는 타임라인 목차가 생성됩니다."
             }</p>
             ${errHtml}
-            ${
-              hasSegs || fastCc
-                ? `<button type="button" class="btn btn-primary btn-sm summary-generate-now-btn">${
-                    fastCc ? "⚡ 원문/자동 자막으로 즉시 타임라인 요약" : "✨ 지금 요약 타임라인 생성"
-                  }</button>`
-                : ""
-            }
+            <div class="summary-toolbar-actions" style="justify-content:center;margin-top:6px;">
+              ${langSelectHtml}
+              ${
+                hasSegs || fastCc
+                  ? `<button type="button" class="btn btn-primary btn-sm summary-generate-now-btn">${
+                      fastCc ? "⚡ 원문/자동 자막으로 즉시 타임라인 요약" : "✨ 지금 요약 타임라인 생성"
+                    }</button>`
+                  : ""
+              }
+            </div>
           </div>
         `;
+        summaryWrapEl.querySelector(".summary-lang-select")?.addEventListener("change", (ev) => {
+          applySummaryToolbarSelectChange(ev.target?.value);
+          if (hasSegs || fastCc) {
+            void ctrl.generate({ forceRefresh: false, quiet: false });
+          } else {
+            ctrl.render();
+          }
+        });
         summaryWrapEl.querySelector(".summary-generate-now-btn")?.addEventListener("click", () => {
           void ctrl.generate({ forceRefresh: false, quiet: false });
         });
@@ -11556,6 +11664,8 @@ function createSummaryController({
         `
         : "";
 
+      const metaInfo = getMeta ? getMeta() : {};
+      const langSelectHtml = buildSummaryLangSelectHtml(metaInfo.outputTargetLang || "ko");
       const elapsedBadge = ctrl.lastCached
         ? " · 캐시 즉시"
         : ctrl.lastElapsedSec !== null
@@ -11570,6 +11680,7 @@ function createSummaryController({
             <span>${timeline.length}개 구간 · ${Number(s.segment_count || 0)}문장${escapeHtml(elapsedBadge)}</span>
           </div>
           <div class="summary-toolbar-actions">
+            ${langSelectHtml}
             <button type="button" class="btn btn-secondary btn-xs summary-refresh-btn" ${ctrl.loading ? "disabled" : ""} title="현재 자막 기준으로 요약 타임라인 다시 생성">${ctrl.loading ? "생성 중..." : "↻ 재생성"}</button>
             <button type="button" class="btn btn-secondary btn-xs summary-copy-btn" title="마크다운 형식으로 클립보드 복사">📋 복사</button>
             <button type="button" class="btn btn-secondary btn-xs summary-download-btn" title=".md 파일로 저장">⬇ .md</button>
@@ -11600,6 +11711,10 @@ function createSummaryController({
         ${takeawaysHtml}
       `;
 
+      summaryWrapEl.querySelector(".summary-lang-select")?.addEventListener("change", (ev) => {
+        applySummaryToolbarSelectChange(ev.target?.value);
+        void ctrl.generate({ forceRefresh: false, quiet: false });
+      });
       summaryWrapEl.querySelector(".summary-refresh-btn")?.addEventListener("click", () => {
         void ctrl.generate({ forceRefresh: true, quiet: false });
       });
@@ -11662,12 +11777,17 @@ liveSummaryCtrl = createSummaryController({
         ? el("playerLlmModel")?.value?.trim() || null
         : null;
     const srcLang = el("playerSourceLang")?.value || "auto";
+    const outputLang = resolvePlayerTargetLangForSource(state.liveDetectedLanguage || srcLang);
+    const sumCfg = getSummaryLanguageConfig();
     return {
       mediaTitle: state.liveMediaTitle || (state.liveVideoPath || "").split(/[\\/]/).pop() || "",
       mediaIdentity: state.liveVideoPath || "",
       durationSec: Number(state.liveDurationSec || el("liveVideo")?.duration || 0),
       sourceLang: state.liveDetectedLanguage || srcLang,
-      targetLang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || srcLang),
+      outputTargetLang: outputLang,
+      targetLang: resolveSummaryTargetLang(outputLang),
+      summaryLangMode: sumCfg.mode,
+      summaryFixedLang: sumCfg.fixedLang,
       translatorBackend: translator,
       translatorModel,
       llmBaseUrl: el("playerLlmBaseUrl")?.value?.trim() || "",
@@ -11711,12 +11831,17 @@ batchSummaryCtrl = createSummaryController({
         : null;
     const srcLang = el("sourceLang")?.value || "auto";
     const koTgt = el("batchKoreanTargetLang")?.value || "ko";
+    const outputLang = srcLang === "ko" ? koTgt : "ko";
+    const sumCfg = getSummaryLanguageConfig();
     return {
       mediaTitle: (state.activeVideoPath || "").split(/[\\/]/).pop() || "",
       mediaIdentity: state.activeVideoPath || "",
       durationSec: Number(el("videoPreview")?.duration || 0),
       sourceLang: srcLang,
-      targetLang: srcLang === "ko" ? koTgt : "ko",
+      outputTargetLang: outputLang,
+      targetLang: resolveSummaryTargetLang(outputLang),
+      summaryLangMode: sumCfg.mode,
+      summaryFixedLang: sumCfg.fixedLang,
       translatorBackend: translator,
       translatorModel,
       llmBaseUrl: el("llmBaseUrl")?.value?.trim() || "",

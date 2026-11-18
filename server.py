@@ -666,6 +666,8 @@ class VideoSummaryRequest(BaseModel):
     duration_sec: float = 0.0
     source_lang: Optional[str] = None
     target_lang: Optional[str] = None
+    summary_lang_mode: Optional[str] = None  # fixed | output (미지정 시 기본 한국어 고정)
+    summary_fixed_lang: Optional[str] = None
     translator_backend: Optional[str] = None
     translator_model: Optional[str] = None
     llm_base_url: Optional[str] = None
@@ -2677,6 +2679,22 @@ def _resolve_summary_segments_with_source(
     raise ValueError("요약할 자막 또는 유튜브 자막(CC)이 아직 없습니다. 첫 자막이 생성된 후 다시 시도해 주세요.")
 
 
+def _resolve_summary_target_lang(req: VideoSummaryRequest, *, output_target_lang: str) -> str:
+    """요약 목표 언어를 결정합니다 (기본값: 한국어 고정 'ko', 'output' 모드 시 자막 출력 언어 사용)."""
+    mode = str(req.summary_lang_mode or "").strip().lower()
+    if mode == "output":
+        explicit = str(req.target_lang or "").strip().lower()
+        return explicit or str(output_target_lang or "ko").strip().lower() or "ko"
+    if mode == "fixed":
+        fixed = str(req.summary_fixed_lang or "").strip().lower()
+        explicit = str(req.target_lang or "").strip().lower()
+        return fixed or explicit or "ko"
+    explicit = str(req.target_lang or "").strip().lower()
+    if explicit:
+        return explicit
+    return str(req.summary_fixed_lang or "ko").strip().lower() or "ko"
+
+
 def _build_summary_response(
     *,
     segments: list[SubtitleSegment],
@@ -2734,16 +2752,13 @@ async def summarize_player_session(
         raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
 
     opts = session.options
-    eff_target_lang = (
-        (req.target_lang or "").strip()
-        or (
-            opts.korean_target_lang
-            if str(getattr(session, "detected_language", "") or opts.source_lang).lower().startswith("ko")
-            and getattr(opts, "korean_target_lang", "ko")
-            else opts.target_lang
-        )
-        or "ko"
-    )
+    session_output_lang = (
+        opts.korean_target_lang
+        if str(getattr(session, "detected_language", "") or opts.source_lang).lower().startswith("ko")
+        and getattr(opts, "korean_target_lang", "ko")
+        else opts.target_lang
+    ) or "ko"
+    eff_target_lang = _resolve_summary_target_lang(req, output_target_lang=session_output_lang)
     is_completed = getattr(session, "status", None) == LiveSessionStatus.COMPLETED
     is_live_streaming = getattr(session, "status", None) in (
         LiveSessionStatus.LOADING,
@@ -2815,7 +2830,12 @@ async def summarize_batch_job(
         raise HTTPException(status_code=404, detail="작업을 찾을 수 없습니다.")
 
     opts = job.options
-    eff_target_lang = req.target_lang or opts.target_lang
+    job_output_lang = (
+        opts.korean_target_lang
+        if str(opts.source_lang or "").lower().startswith("ko") and getattr(opts, "korean_target_lang", "ko")
+        else opts.target_lang
+    ) or "ko"
+    eff_target_lang = _resolve_summary_target_lang(req, output_target_lang=job_output_lang)
     is_completed = job.stage == JobStage.COMPLETED
     try:
         segments, summary_source, summary_source_label = await asyncio.to_thread(
@@ -2880,7 +2900,7 @@ async def summarize_batch_job(
 async def generate_summary_from_segments(req: VideoSummaryRequest) -> dict[str, Any]:
     """전달된 자막 세그먼트 또는 유튜브/로컬 영상 CC를 직접 요약해 타임라인을 생성합니다."""
     src_lang = req.source_lang or "auto"
-    tgt_lang = req.target_lang or "ko"
+    tgt_lang = _resolve_summary_target_lang(req, output_target_lang="ko")
     raw_path_str = (req.video_path or req.media_identity or "").strip()
     source_url = raw_path_str if is_youtube_url(raw_path_str) else None
     local_path = Path(raw_path_str).expanduser() if raw_path_str and not source_url else None

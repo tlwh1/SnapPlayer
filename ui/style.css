@@ -5339,7 +5339,25 @@ button.speaker-badge:hover,
 .summary-toolbar-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
+}
+
+.summary-lang-select {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.92);
+  color: var(--text);
+  border: 1px solid rgba(71, 85, 105, 0.85);
+  cursor: pointer;
+}
+
+.summary-lang-select:focus {
+  outline: none;
+  border-color: rgba(59, 130, 246, 0.8);
 }
 
 .summary-overview-card {

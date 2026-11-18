@@ -152,7 +152,7 @@ def compute_summary_key(
     hasher.update(str(target_lang or "ko").strip().lower().encode("utf-8"))
     hasher.update(b"|")
     for seg in segments:
-        txt = _pick_segment_display_text(seg)
+        txt = _pick_segment_display_text(seg, target_lang=target_lang)
         if not txt:
             continue
         line = f"{round(float(seg.start_sec or 0.0), 1)}:{txt}\n"
@@ -160,12 +160,24 @@ def compute_summary_key(
     return hasher.hexdigest()
 
 
-def _pick_segment_display_text(seg: SubtitleSegment) -> str:
-    """번역문이 있으면 우선 사용하고, 미완료 플레이스홀더나 공백이면 원문을 반환합니다."""
+def _pick_segment_display_text(seg: SubtitleSegment, target_lang: Optional[str] = None) -> str:
+    """요약 목표 언어와 원어/번역어 일치 여부를 고려해 가장 직접적인 자막 텍스트를 선택합니다."""
+    src = str(getattr(seg, "source_text", "") or "").strip()
     tr = str(getattr(seg, "translated_text", "") or "").strip()
-    if tr and tr != "(번역 대기 중...)":
-        return tr
-    return str(getattr(seg, "source_text", "") or "").strip()
+    valid_tr = tr if tr and tr != "(번역 대기 중...)" else ""
+
+    if target_lang:
+        tgt_base = str(target_lang or "").split("-")[0].strip().lower()
+        seg_src_base = str(getattr(seg, "source_lang", "") or "").split("-")[0].strip().lower()
+        seg_tgt_base = str(getattr(seg, "target_lang", "") or "").split("-")[0].strip().lower()
+        # 요약 목표 언어가 원어와 같고 번역문이 다른 언어일 때는 원문을 직접 요약 (예: 한→영 시청 중 한국어 고정 요약)
+        if tgt_base and seg_src_base and seg_src_base != "auto" and tgt_base == seg_src_base and src:
+            if not seg_tgt_base or seg_tgt_base != tgt_base or not valid_tr:
+                return src
+
+    if valid_tr:
+        return valid_tr
+    return src
 
 
 def format_summary_markdown(summary: VideoSummaryResult) -> str:
@@ -398,9 +410,9 @@ def _normalize_target_lang_base(target_lang: str) -> str:
     return base or "ko"
 
 
-def _infer_segments_lang_base(segments: Sequence[SubtitleSegment]) -> str:
+def _infer_segments_lang_base(segments: Sequence[SubtitleSegment], target_lang: Optional[str] = None) -> str:
     """세그먼트 텍스트 분포를 바탕으로 주요 언어를 추정합니다."""
-    sample = " ".join(_pick_segment_display_text(s) for s in list(segments)[:15])
+    sample = " ".join(_pick_segment_display_text(s, target_lang=target_lang) for s in list(segments)[:15])
     if not sample.strip():
         return "auto"
     hangul = len(re.findall(r"[가-힣]", sample))
@@ -532,7 +544,7 @@ def _build_extractive_summary(
 ) -> VideoSummaryResult:
     """LLM 추론 불가 또는 폴백 시에도 목표 언어(target_lang)로 번역된 구간 요약을 생성합니다."""
     tpl = _localize_extractive_templates(target_lang)
-    valid_segs = [s for s in segments if _pick_segment_display_text(s)]
+    valid_segs = [s for s in segments if _pick_segment_display_text(s, target_lang=target_lang)]
     eff_dur = max(duration_sec, valid_segs[-1].end_sec if valid_segs else 0.0)
     clean_title = (media_title or "").strip() or tpl["default_title"]
 
@@ -586,7 +598,7 @@ def _build_extractive_summary(
             buckets.append((start_s, end_s, "", grp))
 
     timeline: list[TimelineSummaryItem] = []
-    all_texts = [_pick_segment_display_text(s) for s in valid_segs]
+    all_texts = [_pick_segment_display_text(s, target_lang=target_lang) for s in valid_segs]
     keywords = _extract_top_keywords(all_texts, limit=6)
 
     for idx, (b_start, b_end, preset_title, grp) in enumerate(buckets, start=1):
@@ -594,14 +606,14 @@ def _build_extractive_summary(
         deduped_texts: list[str] = []
         seen_keys: set[str] = set()
         for seg_item in grp:
-            txt = _pick_segment_display_text(seg_item)
+            txt = _pick_segment_display_text(seg_item, target_lang=target_lang)
             dk = _norm_dedup_key(txt)
             if not dk or dk in seen_keys:
                 continue
             seen_keys.add(dk)
             deduped_texts.append(txt)
         if not deduped_texts:
-            deduped_texts = [_pick_segment_display_text(s) for s in grp]
+            deduped_texts = [_pick_segment_display_text(s, target_lang=target_lang) for s in grp]
 
         lead = _pick_informative_line(deduped_texts, fallback_idx=0)
         lead_key = _norm_dedup_key(lead)
@@ -647,7 +659,7 @@ def _build_extractive_summary(
     first_line = all_texts[0][:65] + ("..." if len(all_texts[0]) > 65 else "")
     last_line = all_texts[-1][:90] + ("..." if len(all_texts[-1]) > 90 else "")
 
-    inferred_src = _infer_segments_lang_base(valid_segs)
+    inferred_src = _infer_segments_lang_base(valid_segs, target_lang=target_lang)
     tgt_base = _normalize_target_lang_base(target_lang)
     if translator is not None and inferred_src != tgt_base:
         batch_texts: list[str] = [first_line]
@@ -816,10 +828,14 @@ class VideoSummaryService:
         return active_translator, active_label, active_translator
 
     @staticmethod
-    def _build_timestamped_lines(segments: Sequence[SubtitleSegment]) -> list[tuple[float, str]]:
+    def _build_timestamped_lines(
+        segments: Sequence[SubtitleSegment],
+        *,
+        target_lang: Optional[str] = None,
+    ) -> list[tuple[float, str]]:
         lines: list[tuple[float, str]] = []
         for seg in segments:
-            text = _pick_segment_display_text(seg)
+            text = _pick_segment_display_text(seg, target_lang=target_lang)
             if not text:
                 continue
             compact = re.sub(r"\s+", " ", text).strip()
@@ -931,7 +947,7 @@ class VideoSummaryService:
         summary_source_label: str = "",
         work_priority: int = BACKGROUND,
     ) -> VideoSummaryResult:
-        lines = self._build_timestamped_lines(segments)
+        lines = self._build_timestamped_lines(segments, target_lang=target_lang)
         eff_dur = max(duration_sec, segments[-1].end_sec if segments else 0.0)
         tgt_lang_name = resolve_llm_language_name(target_lang, LANGUAGE_MAP, default="Korean")
         chap_hint = self._format_chapters_hint(chapters)
@@ -1074,7 +1090,7 @@ class VideoSummaryService:
         cache_only: bool = False,
     ) -> dict[str, Any]:
         """완료된 자막 세그먼트(또는 유튜브 원문/자동 CC)에서 체계적 요약 타임라인을 생성하거나 캐시에서 반환합니다."""
-        valid_segments = [s for s in segments if _pick_segment_display_text(s)]
+        valid_segments = [s for s in segments if _pick_segment_display_text(s, target_lang=target_lang)]
         if not valid_segments:
             raise ValueError("요약할 자막 또는 번역 결과가 아직 없습니다.")
 
