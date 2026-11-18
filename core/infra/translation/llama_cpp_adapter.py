@@ -179,7 +179,7 @@ class LlamaCppTranslator(TranslatorInterface):
         self._loaded_key: Optional[tuple[str, str]] = None
         self._json_schema_supported: bool = True
         self._state_lock = threading.RLock()
-        self._translate_lock = threading.Lock()
+        self._translate_lock = threading.RLock()
 
         with _ACTIVE_PROCS_LOCK:
             _ACTIVE_PROCS.append(self)

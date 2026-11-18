@@ -24,6 +24,8 @@ class TranslationScheduler:
     def __init__(self) -> None:
         self._cond = threading.Condition()
         self._active = False
+        self._owner_tid: Optional[int] = None
+        self._depth = 0
         self._waiting: list[tuple[int, int]] = []
         self._sequence = 0
         self._completed = 0
@@ -31,6 +33,19 @@ class TranslationScheduler:
 
     @contextmanager
     def acquire(self, priority: int = BATCH, cancel_check: Optional[Callable[[], bool]] = None):
+        tid = threading.get_ident()
+        with self._cond:
+            reentrant = bool(self._active and self._owner_tid == tid)
+            if reentrant:
+                self._depth += 1
+        if reentrant:
+            try:
+                yield
+            finally:
+                with self._cond:
+                    self._depth = max(1, self._depth - 1)
+            return
+
         started = time.monotonic()
         with self._cond:
             ticket = (int(priority), self._sequence)
@@ -46,6 +61,8 @@ class TranslationScheduler:
                     if not self._active and min(self._waiting) == ticket:
                         self._waiting.remove(ticket)
                         self._active = True
+                        self._owner_tid = tid
+                        self._depth = 1
                         self._wait_ms += (time.monotonic() - started) * 1000
                         break
                     self._cond.wait(timeout=0.1)
@@ -59,9 +76,13 @@ class TranslationScheduler:
             yield
         finally:
             with self._cond:
-                self._active = False
-                self._completed += 1
-                self._cond.notify_all()
+                self._depth -= 1
+                if self._depth <= 0:
+                    self._depth = 0
+                    self._owner_tid = None
+                    self._active = False
+                    self._completed += 1
+                    self._cond.notify_all()
 
     def snapshot(self) -> dict[str, Any]:
         with self._cond:
@@ -101,6 +122,10 @@ class ScheduledTranslator(TranslatorInterface):
     def refine_batch(self, texts, drafts, **kwargs):
         kwargs.setdefault("work_priority", BACKGROUND)
         return self._run("refine_batch", texts, drafts, **kwargs)
+
+    def condense_for_dubbing_batch(self, items, **kwargs):
+        kwargs.setdefault("work_priority", LIVE)
+        return self._run("condense_for_dubbing_batch", items, **kwargs)
 
     def complete_chat(self, system_prompt, user_prompt, *, max_tokens=384):
         return self._run("complete_chat", system_prompt, user_prompt,

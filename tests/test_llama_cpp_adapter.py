@@ -629,3 +629,50 @@ def test_llama_cpp_condense_for_dubbing_batch_json_and_fallback(monkeypatch: Any
     )
     assert out == ["여기 풍경 끝내주네!"]
     assert "Target <= 11 spoken syllables" in seen_prompts[0]
+
+
+def test_scheduled_e2b_concise_dubbing_does_not_deadlock_on_group_callback(tmp_path: Path, monkeypatch: Any) -> None:
+    import json
+    from core.domain.models import AsrSegment
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+    from core.infra.translation.scheduling import ScheduledTranslator, TranslationScheduler
+    from core.service.translation_helper import translate_chunk_with_cache
+
+    delegate = LlamaCppTranslator(group_size=1, parallel_groups=3)
+    scheduler = TranslationScheduler()
+    scheduled = ScheduledTranslator(delegate, scheduler, lambda: None)
+    cache = SqliteTranslationCache(tmp_path / "e2b_deadlock_guard.db")
+
+    monkeypatch.setattr(delegate, "_ensure_started", lambda: (None, "http://test"))
+
+    def fake_chat(messages, *, max_tokens, response_format=None, cache_prompt=False):
+        sys_txt = messages[0]["content"]
+        if "voice-dubbing script adapter" in sys_txt:
+            return json.dumps({"translations": [{"id": 1, "text": "여기 진짜 끝내줘!"}]}, ensure_ascii=False)
+        return json.dumps(
+            {"translations": [{"id": 1, "text": "여기는 바깥 풍경이 정말 말도 안 되게 멋지네요."}]},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(delegate, "_chat_complete", fake_chat)
+
+    segs = [
+        AsrSegment(1, 0.0, 2.0, "Hello everyone welcome to TED.", language="en"),
+        AsrSegment(2, 2.2, 4.2, "Let us talk about AI today.", language="en"),
+    ]
+    emitted: list[str] = []
+    out = translate_chunk_with_cache(
+        segs,
+        scheduled,
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="e2b-reentrant",
+        use_cache=True,
+        context_before=[],
+        concise_dubbing=True,
+        on_partial_translated=lambda subs: emitted.extend(s.translated_text for s in subs),
+    )
+    assert [s.translated_text for s in out] == ["여기 진짜 끝내줘!", "여기 진짜 끝내줘!"]
+    assert emitted == ["여기 진짜 끝내줘!", "여기 진짜 끝내줘!"]
+    assert scheduler.snapshot()["active"] is False
