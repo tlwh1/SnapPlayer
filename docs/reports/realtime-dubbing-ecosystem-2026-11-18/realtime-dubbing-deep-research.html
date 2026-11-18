@@ -1,0 +1,956 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>실시간 영상 번역·AI 더빙 생태계 심층 조사 및 SnapPlayer 기술 벤치마크 (2026.11)</title>
+<style>
+  :root {
+    --ink: #142229;
+    --muted: #4b5e67;
+    --accent: #0f62fe;
+    --accent-teal: #0b6b61;
+    --accent-soft: #eaf1ff;
+    --teal-soft: #e6f4f1;
+    --warn: #9a4414;
+    --warn-soft: #fdf2e9;
+    --purple: #5b3cc4;
+    --purple-soft: #f2eeff;
+    --line: #d4dee3;
+    --paper: #f5f7f9;
+    --white: #ffffff;
+    --code-bg: #111c24;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 1.25rem; scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15.5px/1.72 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', system-ui, -apple-system, sans-serif;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: Consolas, 'SFMono-Regular', monospace;
+    font-size: 0.89em;
+    background: #e9eff4;
+    padding: 0.12em 0.35em;
+    border-radius: 4px;
+    color: #0e3252;
+  }
+  .wrap { width: min(1280px, calc(100% - 48px)); margin: 0 auto; }
+
+  /* Hero */
+  .hero {
+    background: linear-gradient(135deg, #0d1f2d 0%, #102d3a 55%, #0c3d3e 100%);
+    color: #f4f9fb;
+    border-bottom: 4px solid #2dd4bf;
+    padding: 3rem 0 2.6rem;
+  }
+  .hero .eyebrow {
+    display: inline-block;
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #7dd3fc;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(125, 211, 252, 0.32);
+    padding: 0.22rem 0.65rem;
+    border-radius: 999px;
+    margin-bottom: 0.85rem;
+  }
+  .hero h1 {
+    font-size: clamp(1.85rem, 3.8vw, 3.1rem);
+    line-height: 1.18;
+    letter-spacing: -0.04em;
+    margin: 0 0 0.85rem;
+    max-width: 24ch;
+  }
+  .hero .lead {
+    font-size: clamp(1rem, 1.7vw, 1.15rem);
+    color: #cfe4ea;
+    max-width: 72ch;
+    margin: 0;
+  }
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.9rem;
+    margin-top: 1.75rem;
+  }
+  .kpi {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 10px;
+    padding: 0.9rem 1rem;
+  }
+  .kpi .label { font-size: 0.8rem; color: #a7cdd6; margin-bottom: 0.25rem; }
+  .kpi .val { font-size: 1.32rem; font-weight: 800; color: #ffffff; letter-spacing: -0.02em; }
+  .kpi .sub { font-size: 0.78rem; color: #bae6fd; margin-top: 0.18rem; }
+
+  /* Layout */
+  .layout {
+    display: grid;
+    grid-template-columns: 205px minmax(0, 1fr);
+    gap: 2.4rem;
+    align-items: start;
+    padding: 2rem 0 4rem;
+  }
+  nav.toc {
+    position: sticky;
+    top: 1.25rem;
+    background: var(--white);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1rem 1.05rem;
+  }
+  nav.toc strong {
+    display: block;
+    font-size: 0.85rem;
+    color: var(--ink);
+    margin-bottom: 0.55rem;
+    padding-bottom: 0.45rem;
+    border-bottom: 1px solid var(--line);
+  }
+  nav.toc a {
+    display: block;
+    padding: 0.3rem 0.4rem;
+    margin: 0.12rem 0;
+    border-radius: 6px;
+    font-size: 0.87rem;
+    color: var(--muted);
+  }
+  nav.toc a:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+
+  main { min-width: 0; }
+  section + section {
+    margin-top: 2.6rem;
+    padding-top: 2.2rem;
+    border-top: 1px solid var(--line);
+  }
+  h2 {
+    font-size: clamp(1.45rem, 2.5vw, 1.95rem);
+    line-height: 1.26;
+    letter-spacing: -0.03em;
+    margin: 0 0 0.75rem;
+  }
+  h3 { font-size: 1.1rem; line-height: 1.38; margin: 1.2rem 0 0.45rem; }
+  p { margin: 0.45rem 0 0.85rem; }
+  ul, ol { padding-left: 1.3rem; margin: 0.4rem 0 0.9rem; }
+  li + li { margin-top: 0.36rem; }
+
+  /* Cards & Callouts */
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin: 1rem 0; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin: 1rem 0; }
+  .card {
+    background: var(--white);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.1rem 1.2rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+  .card h3 { margin-top: 0; }
+  .card p:last-child, .card ul:last-child { margin-bottom: 0; }
+  .callout {
+    background: var(--teal-soft);
+    border: 1px solid #b6dfd7;
+    border-left: 4px solid var(--accent-teal);
+    border-radius: 10px;
+    padding: 1rem 1.2rem;
+    margin: 1rem 0;
+  }
+  .callout.warn {
+    background: var(--warn-soft);
+    border-color: #eed0b8;
+    border-left-color: var(--warn);
+  }
+  .callout.info {
+    background: var(--accent-soft);
+    border-color: #c5d9ff;
+    border-left-color: var(--accent);
+  }
+
+  /* Badges */
+  .badge {
+    display: inline-block;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    vertical-align: middle;
+    margin-right: 0.25rem;
+  }
+  .b-blue { background: var(--accent-soft); color: #0a46b8; border: 1px solid #c5d9ff; }
+  .b-teal { background: var(--teal-soft); color: var(--accent-teal); border: 1px solid #b6dfd7; }
+  .b-warn { background: var(--warn-soft); color: var(--warn); border: 1px solid #eed0b8; }
+  .b-purple { background: var(--purple-soft); color: var(--purple); border: 1px solid #d9ccff; }
+  .b-gray { background: #edf1f4; color: #3d4d56; border: 1px solid #d5dfe5; }
+
+  /* Filter Toolbar & Tables */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0.9rem 0;
+  }
+  .filter-btn {
+    border: 1px solid var(--line);
+    background: var(--white);
+    color: var(--ink);
+    padding: 0.36rem 0.8rem;
+    border-radius: 999px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .filter-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .filter-btn.is-active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .search-input {
+    margin-left: auto;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.38rem 0.9rem;
+    font-size: 0.86rem;
+    min-width: 220px;
+    background: var(--white);
+  }
+
+  .scroll {
+    overflow-x: auto;
+    background: var(--white);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    margin: 0.9rem 0;
+  }
+  table { width: 100%; border-collapse: collapse; min-width: 780px; text-align: left; }
+  th, td { padding: 0.72rem 0.85rem; border-top: 1px solid var(--line); vertical-align: top; font-size: 0.89rem; }
+  thead th {
+    background: #eef3f7;
+    border-top: none;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #20333e;
+  }
+  tbody tr:hover { background: #f8fbfd; }
+  tbody tr.is-highlight { background: #f0f9f7; }
+  tbody tr.hidden-row { display: none; }
+
+  /* Diagrams */
+  .diagram-box {
+    background: var(--white);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.15rem;
+    margin: 1rem 0;
+    overflow-x: auto;
+  }
+  .diagram-caption {
+    font-size: 0.84rem;
+    color: var(--muted);
+    margin-top: 0.55rem;
+    text-align: center;
+  }
+
+  /* Timeline / Paper cards */
+  .paper-list { display: grid; gap: 0.85rem; margin: 1rem 0; }
+  .paper-card {
+    background: var(--white);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--purple);
+    border-radius: 10px;
+    padding: 1rem 1.15rem;
+  }
+  .paper-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.4rem;
+    align-items: baseline;
+    margin-bottom: 0.4rem;
+  }
+  .paper-title { font-weight: 800; font-size: 1.02rem; color: var(--ink); }
+  .paper-meta { font-size: 0.82rem; color: var(--muted); }
+
+  details {
+    background: var(--white);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.65rem 0.95rem;
+    margin: 0.75rem 0;
+  }
+  summary { cursor: pointer; font-weight: 700; color: var(--accent-teal); }
+
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 1.4rem 0 2.4rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  @media (max-width: 960px) {
+    .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .layout { display: block; }
+    nav.toc { position: static; margin-bottom: 1.5rem; display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; }
+    nav.toc strong { flex-basis: 100%; }
+    .grid-3 { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .wrap { width: calc(100% - 24px); }
+    .kpi-row, .grid-2 { grid-template-columns: 1fr; }
+    .search-input { margin-left: 0; width: 100%; }
+  }
+  @media print {
+    body { background: #fff; font-size: 10pt; }
+    .hero { background: #fff; color: #000; border-bottom: 2px solid #000; padding: 1rem 0; }
+    .hero .lead, .kpi .label, .kpi .sub { color: #333; }
+    .kpi { border-color: #aaa; }
+    .kpi .val { color: #000; }
+    nav.toc, .toolbar { display: none; }
+    .layout { display: block; padding-top: 1rem; }
+    .card, .paper-card, tr { break-inside: avoid; }
+    .scroll { overflow: visible; }
+    table { min-width: 0; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Deep Technical Benchmark · 2026.11.18</span>
+    <h1>실시간 영상 번역·AI 더빙 생태계 심층 조사 및 SnapPlayer 비교 분석</h1>
+    <p class="lead">
+      상용 실시간 스트리밍 더빙 서비스, GitHub 핵심 오픈소스, 그리고 2023~2026년 최신 동시통역(S2ST)·등시간(Isochronous) 더빙 논문을 전수 비교하여
+      현재 <strong>SnapPlayer</strong>의 기술적 포지션과 다음 고도화 전략을 도출했습니다.
+    </p>
+    <div class="kpi-row">
+      <div class="kpi">
+        <div class="label">조사 범위</div>
+        <div class="val">상용 8 · OSS 11 · 논문 10</div>
+        <div class="sub">브라우저·데스크톱·연구 SOTA 전수</div>
+      </div>
+      <div class="kpi">
+        <div class="label">SnapPlayer 핵심 포지션</div>
+        <div class="val">로컬 선행 버퍼 + 이중 TTS</div>
+        <div class="sub">GPU/CPU 이종 하이브리드 무과금</div>
+      </div>
+      <div class="kpi">
+        <div class="label">최신 논문 패러다임</div>
+        <div class="val">Decoder-Only · RL</div>
+        <div class="sub">Hibiki-Zero (ICML '26) · Qwen3-Omni</div>
+      </div>
+      <div class="kpi">
+        <div class="label">최우선 개선 레버</div>
+        <div class="val">보컬 분리 · 길이 제어 번역</div>
+        <div class="sub">Demucs 더킹 + 음절 예산 프롬프트</div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="wrap layout">
+  <nav class="toc" aria-label="보고서 목차">
+    <strong>목차 (Sections)</strong>
+    <a href="#summary">1. 총평 및 포지셔닝 맵</a>
+    <a href="#snapplayer">2. SnapPlayer 현행 구조</a>
+    <a href="#commercial">3. 유사·진보 상용 앱</a>
+    <a href="#opensource">4. GitHub 오픈소스 비교</a>
+    <a href="#matrix">5. 통합 비교 매트릭스</a>
+    <a href="#papers">6. 핵심 논문·SOTA 계보</a>
+    <a href="#roadmap">7. SnapPlayer 고도화 제언</a>
+    <a href="#sources">8. 참고 출처 링크</a>
+  </nav>
+
+  <main>
+    <!-- 1. Summary & Positioning -->
+    <section id="summary">
+      <h2>1. 총평 및 시장·기술 포지셔닝 맵</h2>
+      <p>
+        실시간 영상 번역·더빙 생태계는 크게 <strong>① 라이브 스트림 직결형(저지연 브라우저 확장·화상회의)</strong>,
+        <strong>② 오프라인 스튜디오 렌더링형(고품질 보이스 클로닝·립싱크)</strong>,
+        <strong>③ 차세대 단일 엔드투엔드(Native Audio-to-Audio) 연구 모델</strong>로 재편되고 있습니다.
+      </p>
+      <div class="callout">
+        <strong>핵심 진단:</strong>
+        <strong>SnapPlayer</strong>는 로컬 실행 기반이면서도 “단순 배치 파일 변환기”가 아니라, <strong>실시간 선행 버퍼(<code>lookahead_3m</code>) + 즉시 시크 재스케줄링 + CPU/GPU 하이브리드 더빙(Supertonic-3 / Qwen3-TTS) + 30fps 하드섭 OCR + 단어장 학습</strong>을 결합한 매우 희소한 <strong>“로컬 AI 스트리밍 미디어 스튜디오”</strong> 포지션에 있습니다.
+      </div>
+
+      <div class="diagram-box" role="img" aria-label="실시간 영상 번역 및 더빙 생태계 4분면 포지셔닝 맵">
+        <svg viewBox="0 0 860 440" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" style="font-family:'Malgun Gothic',sans-serif;">
+          <rect x="0" y="0" width="860" height="440" rx="10" fill="#fbfdfe"/>
+          <!-- Quadrants -->
+          <rect x="70" y="35" width="375" height="175" fill="#eef9f6" opacity="0.8"/>
+          <rect x="445" y="35" width="375" height="175" fill="#f3f7ff" opacity="0.8"/>
+          <rect x="70" y="210" width="375" height="175" fill="#fffaf3" opacity="0.8"/>
+          <rect x="445" y="210" width="375" height="175" fill="#f7f8fa" opacity="0.8"/>
+
+          <!-- Axes -->
+          <line x1="445" y1="25" x2="445" y2="395" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>
+          <line x1="60" y1="210" x2="830" y2="210" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>
+
+          <!-- Axis Labels -->
+          <text x="445" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="#0b6b61">▲ 완전 로컬 · 프라이버시 · API 무과금</text>
+          <text x="445" y="420" text-anchor="middle" font-size="12" font-weight="700" fill="#64748b">▼ 클라우드 SaaS · 종량 과금 / 서버 추론</text>
+          <text x="74" y="202" font-size="11.5" font-weight="700" fill="#475569">◀ 오프라인 배치 / 비동기 고품질</text>
+          <text x="822" y="202" text-anchor="end" font-size="11.5" font-weight="700" fill="#0f62fe">실시간 스트리밍 · 초저지연 ▶</text>
+
+          <!-- Points: Local + Streaming (Top Right) -->
+          <circle cx="645" cy="86" r="11" fill="#0f62fe" stroke="#fff" stroke-width="2.5"/>
+          <text x="645" y="68" text-anchor="middle" font-size="13" font-weight="800" fill="#0f62fe">★ SnapPlayer (현재 앱)</text>
+          <text x="645" y="112" text-anchor="middle" font-size="10.5" fill="#1e3a8a">3분 선행버퍼 · 이중TTS · 하드섭OCR</text>
+
+          <circle cx="725" cy="145" r="7" fill="#0b6b61"/>
+          <text x="725" y="133" text-anchor="middle" font-size="11" font-weight="700" fill="#0b6b61">anpc849/real-time-video-subs</text>
+
+          <circle cx="775" cy="95" r="7" fill="#7c3aed"/>
+          <text x="765" y="82" text-anchor="middle" font-size="11" font-weight="700" fill="#5b3cc4">Hibiki / Hibiki-Zero</text>
+
+          <circle cx="690" cy="180" r="6.5" fill="#0b6b61"/>
+          <text x="690" y="196" text-anchor="middle" font-size="10.5" fill="#334155">parlIAmo / WhisperLive</text>
+
+          <!-- Points: Local + Batch (Top Left) -->
+          <circle cx="215" cy="95" r="7.5" fill="#0b6b61"/>
+          <text x="215" y="81" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">VideoLingo / pyVideoTrans</text>
+
+          <circle cx="170" cy="150" r="6.5" fill="#0b6b61"/>
+          <text x="170" y="168" text-anchor="middle" font-size="11" fill="#334155">SoniTranslate / YouDub-webui</text>
+
+          <circle cx="315" cy="128" r="6.5" fill="#0b6b61"/>
+          <text x="315" y="116" text-anchor="middle" font-size="11" fill="#334155">OpenCreator (KrillinAI)</text>
+
+          <!-- Points: Cloud + Streaming (Bottom Right) -->
+          <circle cx="770" cy="260" r="8" fill="#d97706"/>
+          <text x="752" y="246" text-anchor="middle" font-size="11.5" font-weight="700" fill="#9a4414">Gemini Live / DeepL Voice</text>
+
+          <circle cx="685" cy="300" r="7.5" fill="#d97706"/>
+          <text x="685" y="286" text-anchor="middle" font-size="11.5" font-weight="700" fill="#9a4414">Tellus AI / EarDub / Yandex VOT</text>
+
+          <circle cx="620" cy="345" r="7" fill="#d97706"/>
+          <text x="620" y="362" text-anchor="middle" font-size="11" fill="#7c2d12">YouTube Auto-Dub (Expressive)</text>
+
+          <circle cx="765" cy="338" r="7" fill="#d97706"/>
+          <text x="760" y="355" text-anchor="middle" font-size="11" fill="#7c2d12">HeyGen LiveAvatar / ElevenLabs RT</text>
+
+          <!-- Points: Cloud + Batch (Bottom Left) -->
+          <circle cx="205" cy="295" r="8" fill="#64748b"/>
+          <text x="205" y="281" text-anchor="middle" font-size="11.5" font-weight="700" fill="#334155">Rask AI Dubbing 2.0</text>
+
+          <circle cx="240" cy="340" r="7.5" fill="#64748b"/>
+          <text x="240" y="358" text-anchor="middle" font-size="11" fill="#475569">ElevenLabs Dubbing v2</text>
+        </svg>
+        <div class="diagram-caption">그림 1. 실시간성(지연시간) vs 실행 주권(완전 로컬 vs 클라우드) 기준 생태계 포지셔닝 맵</div>
+      </div>
+    </section>
+
+    <!-- 2. SnapPlayer Current Architecture -->
+    <section id="snapplayer">
+      <h2>2. SnapPlayer 현행 아키텍처 기준점</h2>
+      <p>
+        비교 기준이 되는 현재 <code>SnapPlayer</code>(<code>README.md</code> 확인 기준)의 핵심 설계 특징은 다음과 같습니다.
+      </p>
+      <div class="grid-3">
+        <article class="card">
+          <span class="badge b-blue">입력 · 스트리밍</span>
+          <h3>다중 입력 &amp; 선행 버퍼</h3>
+          <p>로컬 파일(MP4 B-프레임 보정·206 고속 시크), YouTube <code>hls.js</code> 적응형 스트리밍(360p~2160p), 30fps RapidOCR 하드섭 추출을 모두 통합하며 <strong>3분 선행 버퍼(<code>lookahead_3m</code>)</strong>와 시크 우선 큐를 운영합니다.</p>
+        </article>
+        <article class="card">
+          <span class="badge b-teal">인식 · 번역 엔진</span>
+          <h3>이종 하이브리드 로컬 AI</h3>
+          <p><code>faster-whisper</code>(Large-v3 / Distil / Kotoba) 및 <code>Qwen3-ASR</code>로 인식한 뒤, <code>llama.cpp</code> CUDA로 <strong>Gemma-3 12B</strong>(4줄 문맥) 또는 <strong>TranslateGemma E2B</strong>(1줄 고속)를 구동해 한국어 말투(해요체/반말)와 용어집을 반영합니다.</p>
+        </article>
+        <article class="card">
+          <span class="badge b-purple">더빙 · 화자 분석</span>
+          <h3>이중 TTS &amp; 등시간 배속</h3>
+          <p><code>Supertonic-3</code>(CPU ONNX, 44.1kHz)와 격리 워커 <code>Qwen3-TTS 0.6B</code>(CustomVoice / 원음 클론)를 지원하며, <code>w2v2</code>+<code>CAM++</code> 512차원 클러스터링, Auto-Ducking, 최대 <code>1.58x</code> 배속 및 발화 잠금(Subtitle Lock)을 제공합니다.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 3. Commercial / Consumer Apps -->
+    <section id="commercial">
+      <h2>3. 유사·진보 상용 앱 및 브라우저 확장 분석</h2>
+      <p>
+        소비자가 실제로 설치하거나 웹에서 바로 사용하는 실시간 영상 번역·더빙 상용 제품들은 <strong>“클라우드 저지연 스트리밍”</strong>과 <strong>“표현력/립싱크 전이”</strong>에서 강한 모습을 보입니다.
+      </p>
+      <div class="grid-2">
+        <article class="card">
+          <span class="badge b-warn">플랫폼 네이티브</span>
+          <h3>YouTube Auto-Dubbing &amp; Expressive Speech</h3>
+          <ul>
+            <li><strong>현황:</strong> 27개 언어 이상 지원. 최근 도입된 <strong>Expressive Speech</strong>가 원화자의 음높이·리듬·감정 에너지를 번역 음성에 직접 투영합니다.</li>
+            <li><strong>선행 기술:</strong> 일부 영상 대상 화면 입술 움직임 보정(<strong>Lip-sync 파일럿</strong>) 및 라이브 스트리머용 <strong>실시간 라이브 자동 더빙</strong> 발표.</li>
+            <li><strong>한계 vs SnapPlayer:</strong> 크리에이터가 허용한 공개 YouTube 영상에만 수동적으로 작동하며, 로컬 영상·미지원 채널·자막 교정·단어장·말투 통일은 불가능합니다.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="badge b-warn">브라우저 원조</span>
+          <h3>Yandex Browser 실시간 영상 번역 (VOT)</h3>
+          <ul>
+            <li><strong>특징:</strong> 스트리밍 영상(YouTube, Vimeo 등) 재생 시 서버에서 음성을 인식·번역하고 원화자 성별을 감지해 원음 볼륨을 낮추며(Ducking) 더빙을 겹쳐 들려줍니다.</li>
+            <li><strong>지연 특성:</strong> 초기 수 초 분석 후 원화자 템포에 맞춰 보이스오버를 동기화합니다.</li>
+            <li><strong>한계 vs SnapPlayer:</strong> 지원 언어 쌍(러시아어·영어 등 중심)이 제한적이고 한국어 구어체/문맥 품질이 낮으며 클라우드 서버 종속적입니다.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="badge b-blue">브라우저 확장</span>
+          <h3>Tellus AI &amp; EarDub / VidDub</h3>
+          <ul>
+            <li><strong>Tellus AI:</strong> <em>Ultra Stream Engine</em> 기반으로 라이브 자막 ~2.5초, AI 음성 더빙 ~4~11초 지연을 표방하며 <em>Voice Replica</em>(피치/톤 모사)와 자막 기반 <em>History-Chat</em>을 제공합니다.</li>
+            <li><strong>EarDub / VidDub:</strong> Chrome/Edge/Firefox에서 YouTube·Udemy·Coursera·Bilibili를 실시간 더빙(초기 로딩 7~11초 후 실시간 추종)하며 Auto-Ducking 및 경량/LLM 모드 전환을 제공합니다.</li>
+            <li><strong>한계 vs SnapPlayer:</strong> 모두 클라우드 유료 구독 모델(분당 과금)이며, 로컬 파일·하드섭 OCR·오프라인 실행·원문 단어 학습 기능이 없습니다.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="badge b-gray">초저지연 API · 회의 · 스튜디오</span>
+          <h3>ElevenLabs · HeyGen · Rask AI · MirrorCaption</h3>
+          <ul>
+            <li><strong>ElevenLabs (Flash v2.5 / Realtime):</strong> 모델 추론 지연 ~75~100ms, 실서비스 TTFB ~255ms의 양방향 WebSocket 스트리밍 TTS와 90+ 언어 <em>Dubbing v2</em>(Speech-to-Speech) 제공.</li>
+            <li><strong>HeyGen LiveAvatar:</strong> LLM과 실시간 립싱크 아바타 영상을 결합해 대화형 저지연 비디오 스트림 구현.</li>
+            <li><strong>Rask AI Dubbing 2.0:</strong> 57개 언어 보이스 클로닝·다화자 분리·정밀 립싱크를 제공하나 비동기 배치 렌더링 중심.</li>
+            <li><strong>MirrorCaption / DeepL Voice:</strong> 봇 주입 없이 브라우저 WebRTC/회의 화면을 가로채 단어 단위 스트리밍 번역·음성 출력.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- 4. Open-source Ecosystem -->
+    <section id="opensource">
+      <h2>4. GitHub 오픈소스 프로젝트 심층 비교</h2>
+      <p>
+        오픈소스 진영은 <strong>① 브라우저/라이브 스트리밍 직결형</strong>, <strong>② 로컬 영상 현지화 배치 스위트</strong>, <strong>③ 차세대 엔드투엔드 모델 공식 저장소</strong> 세 갈래로 발전하고 있습니다.
+      </p>
+
+      <div class="grid-2">
+        <article class="card">
+          <span class="badge b-teal">웹 스트리밍 더빙 · 가장 유사</span>
+          <h3><code>anpc849/real-time-video-subs</code></h3>
+          <p>YouTube·TikTok·Bilibili·Coursera 웹 영상을 대상으로 Chromium 확장 + FastAPI 서버를 통해 준실시간 더빙/자막을 제공하는 프로젝트입니다.</p>
+          <ul>
+            <li><strong>파이프라인:</strong> 오디오 캡처 → <strong>Demucs 보컬/배경음 분리</strong> → <code>faster-whisper</code> → 메모리 유지형 LLM 문맥 번역 → VieNeu-TTS / Edge-TTS.</li>
+            <li><strong>SnapPlayer와의 차이:</strong> Demucs 보컬 분리를 통해 배경음악을 온전히 살리는 점이 강점이나, SnapPlayer처럼 3분 선행 버퍼, 시크 우선 재스케줄링, CPU/GPU 이중 TTS, 30fps 하드섭 OCR, 로컬 MP4 고속 시크는 갖추지 않았습니다.</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <span class="badge b-teal">유저스크립트 · Yandex 브리지</span>
+          <h3><code>ilyhalight/voice-over-translation</code></h3>
+          <p>Yandex 브라우저의 실시간 영상 번역 기능을 Chrome·Firefox·Edge 등 일반 브라우저에서 쓰도록 구현한 유명 오픈소스 유저스크립트입니다.</p>
+          <ul>
+            <li><strong>특징:</strong> 스마트 볼륨 더킹, 적응형 자막, <code>.srt/.vtt</code> 내보내기 지원.</li>
+            <li><strong>한계:</strong> 자체 로컬 AI 추론이 아닌 외부 번역 백엔드 프록시에 의존하며 언어 쌍 제약이 큽니다.</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <span class="badge b-blue">스트리밍 ASR · 노트북 S2ST</span>
+          <h3><code>WhisperLive</code> &amp; <code>parlIAmo-live-translation</code></h3>
+          <ul>
+            <li><strong><code>collabora/WhisperLive</code>:</strong> Whisper를 진정한 스트리밍(슬라이딩 윈도우 + TensorRT/OpenVINO/Faster-Whisper)으로 구동하는 사실상 표준 백본 서버.</li>
+            <li><strong><code>dedeha39/parlIAmo-live-translation</code>:</strong> 노트북 1대에서 Silero-VAD + Whisper + NLLB-200 + Kokoro-TTS + RVC/Seed-VC 음성 복제를 묶은 오프라인 실시간 음성-음성 번역기.</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <span class="badge b-gray">비실시간 고품질 더빙 스위트</span>
+          <h3><code>VideoLingo</code> · <code>pyVideoTrans</code> · <code>SoniTranslate</code> · <code>OpenCreator</code></h3>
+          <ul>
+            <li><strong><code>Huanshere/VideoLingo</code>:</strong> WhisperX 단어 단위 정렬 + LLM 3단계 번역 + GPT-SoVITS 보이스 클로닝(자막 품질 최상, 실시간 시청 불가).</li>
+            <li><strong><code>jianchang512/pyvideotrans</code>:</strong> GUI/CLI 기반, F5-TTS/CosyVoice/Edge-TTS 등 다종 클로닝·다화자 지원(배치 전용).</li>
+            <li><strong><code>R3gm/SoniTranslate</code> / <code>Softcatala/open-dubbing</code> / <code>YouDub-webui</code>:</strong> Pyannote 화자 분리, Demucs 배경 분리, Coqui/MMS/Edge TTS를 결합한 배치 렌더링 파이프라인.</li>
+            <li><strong><code>krillinai/OpenCreator</code>:</strong> 구 KrillinAI에서 크리에이터용 LLM 에이전트 통합 현지화·편집 워크스페이스로 확장.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- 5. Interactive Comparison Matrix -->
+    <section id="matrix">
+      <h2>5. SnapPlayer vs 주요 앱·오픈소스 통합 비교 매트릭스</h2>
+      <p>아래 필터 버튼이나 검색창으로 관심 대상만 추려 비교할 수 있습니다.</p>
+
+      <div class="toolbar" role="region" aria-label="비교표 필터">
+        <button type="button" class="filter-btn is-active" data-cat="all">전체 (11)</button>
+        <button type="button" class="filter-btn" data-cat="commercial">상용 앱·확장</button>
+        <button type="button" class="filter-btn" data-cat="oss-stream">오픈소스(실시간)</button>
+        <button type="button" class="filter-btn" data-cat="oss-batch">오픈소스(배치)</button>
+        <button type="button" class="filter-btn" data-cat="e2e">차세대 E2E 모델</button>
+        <input type="search" id="matrixSearch" class="search-input" placeholder="이름·기술 검색 (예: Demucs, 클론, 12Hz)...">
+      </div>
+
+      <div class="scroll" role="region" aria-label="비교 매트릭스 표" tabindex="0">
+        <table id="compareTable">
+          <thead>
+            <tr>
+              <th>서비스 / 프로젝트</th>
+              <th>분류</th>
+              <th>실행 형태 · 과금</th>
+              <th>지연 / 동기화 방식</th>
+              <th>음성 합성 · 클로닝</th>
+              <th>화자분리 · 배경음 처리</th>
+              <th>SnapPlayer 대비 강점 / 약점</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="is-highlight" data-cat="all commercial oss-stream oss-batch e2e">
+              <td><strong>SnapPlayer (현재 앱)</strong></td>
+              <td><span class="badge b-blue">기준 앱</span></td>
+              <td>완전 로컬 PC<br>(무과금 · 오프라인)</td>
+              <td>3분 선행 버퍼 + 시크 우선 재스케줄링 + 최대 1.58x 등시간 배속</td>
+              <td>Supertonic-3(CPU) + Qwen3-TTS(GPU, Custom/원음 클론)</td>
+              <td>512D CAM++ 화자 클러스터링 + 3단계 성별 판별 + Auto-Ducking</td>
+              <td><strong>강점:</strong> 로컬·YouTube·하드섭 OCR·자막교정·단어장 올인원<br><strong>과제:</strong> 보컬/BGM 분리(Demucs) 부재, LLM 길이예산 미적용</td>
+            </tr>
+            <tr data-cat="commercial">
+              <td><strong>YouTube Auto-Dubbing</strong></td>
+              <td><span class="badge b-warn">상용 플랫폼</span></td>
+              <td>클라우드 무료<br>(YouTube 내장)</td>
+              <td>업로드 사전 생성 + 라이브 스트리밍 더빙 확장 중</td>
+              <td>Expressive Speech (원화자 억양·감정 전이) + 립싱크 파일럿</td>
+              <td>원본 BGM 보존 믹싱 (서버 트랙 분리)</td>
+              <td><strong>강점:</strong> 원음 감정 보존·무설치<br><strong>약점:</strong> 크리에이터 미허용 영상/로컬 파일 불가, 자막·단어장 없음</td>
+            </tr>
+            <tr data-cat="commercial">
+              <td><strong>Tellus AI / EarDub</strong></td>
+              <td><span class="badge b-warn">상용 확장</span></td>
+              <td>클라우드 SaaS<br>(월 구독/종량제)</td>
+              <td>자막 ~2.5초 / 음성 시작 4~11초 후 실시간 추종</td>
+              <td>Voice Replica / 스트리밍 TTS</td>
+              <td>Auto-Ducking 지원</td>
+              <td><strong>강점:</strong> 웹페이지 즉시 오버레이<br><strong>약점:</strong> API 과금, 로컬 영상/고정밀 12B 번역/하드섭 OCR 불가</td>
+            </tr>
+            <tr data-cat="commercial">
+              <td><strong>Yandex Browser / VOT</strong></td>
+              <td><span class="badge b-warn">브라우저</span></td>
+              <td>클라우드 프록시<br>(무료)</td>
+              <td>스트리밍 구간 서버 분석 후 실시간 보이스오버</td>
+              <td>성별 감지 기반 신경망 TTS</td>
+              <td>성별 판별 + 볼륨 더킹</td>
+              <td><strong>강점:</strong> 간편한 웹 영상 더빙<br><strong>약점:</strong> 한국어 품질·지원 언어 제한, 로컬 파일·편집 불가</td>
+            </tr>
+            <tr data-cat="commercial">
+              <td><strong>ElevenLabs / Rask AI</strong></td>
+              <td><span class="badge b-warn">상용 스튜디오</span></td>
+              <td>클라우드 API/웹<br>(고단가 종량제)</td>
+              <td>EL Flash ~255ms TTFB / Rask 비동기 배치 렌더링</td>
+              <td>초고품질 다국어 보이스 클로닝 + 립싱크(Rask 2.0)</td>
+              <td>다화자 분리 + 스템 분리</td>
+              <td><strong>강점:</strong> 방송급 음색·립싱크<br><strong>약점:</strong> 실시간 로컬 플레이어 용도 부적합, 비용 매우 높음</td>
+            </tr>
+            <tr data-cat="oss-stream">
+              <td><strong>real-time-video-subs</strong><br><code>anpc849</code></td>
+              <td><span class="badge b-teal">OSS 실시간</span></td>
+              <td>로컬/서버 하이브리드<br>(Chromium + FastAPI)</td>
+              <td>스트림 청크 단위 실시간 파이프라인</td>
+              <td>VieNeu-TTS / Edge-TTS</td>
+              <td><strong>Demucs 보컬 분리</strong> (BGM 온전 유지)</td>
+              <td><strong>강점:</strong> Demucs 실시간 BGM 보존<br><strong>약점:</strong> 선행 버퍼·하드섭 OCR·이중 TTS·로컬 시크 최적화 부재</td>
+            </tr>
+            <tr data-cat="oss-stream">
+              <td><strong>WhisperLive + TTS 조합</strong><br><code>collabora</code></td>
+              <td><span class="badge b-teal">OSS 백본</span></td>
+              <td>로컬 GPU / Docker</td>
+              <td>슬라이딩 윈도우 실시간 증분 전사</td>
+              <td>별도 TTS 결합 필요</td>
+              <td>VAD 기반 분할</td>
+              <td><strong>강점:</strong> 라이브 방송/마이크 입력 초저지연<br><strong>약점:</strong> 완제품 플레이어·번역·더빙 스케줄러 직접 구축 필요</td>
+            </tr>
+            <tr data-cat="oss-stream">
+              <td><strong>parlIAmo-live-translation</strong><br><code>dedeha39</code></td>
+              <td><span class="badge b-teal">OSS S2ST</span></td>
+              <td>완전 로컬 노트북</td>
+              <td>Silero-VAD 발화 단위 실시간 변환</td>
+              <td>Kokoro-TTS + RVC / Seed-VC 음성 복제</td>
+              <td>단일 화자 대화 위주</td>
+              <td><strong>강점:</strong> 경량 오프라인 실시간 음성 복제<br><strong>약점:</strong> 영상 플레이어·선행 버퍼·자막 DB/편집 부재</td>
+            </tr>
+            <tr data-cat="oss-batch">
+              <td><strong>VideoLingo / pyVideoTrans</strong></td>
+              <td><span class="badge b-gray">OSS 배치</span></td>
+              <td>완전 로컬 PC</td>
+              <td>전체 영상 사전 처리 후 결과물 렌더링(비실시간)</td>
+              <td>GPT-SoVITS / F5-TTS / CosyVoice</td>
+              <td>Demucs / UVR5 + Pyannote 화자분리</td>
+              <td><strong>강점:</strong> 단어 정렬·클론 품질 최상<br><strong>약점:</strong> 다 보려면 끝날 때까지 대기 (실시간 시청·시크 불가)</td>
+            </tr>
+            <tr data-cat="e2e">
+              <td><strong>Hibiki / Hibiki-Zero</strong><br><code>kyutai-labs</code></td>
+              <td><span class="badge b-purple">SOTA 논문/OSS</span></td>
+              <td>로컬 가중치 (1B/2B)</td>
+              <td>12.5Hz 연속 프레임 동시통역 (Wait-k/GRPO 정책)</td>
+              <td>원화자 음색 보존 직접 오디오 토큰 생성</td>
+              <td>오디오 스트림 직접 처리</td>
+              <td><strong>강점:</strong> 1B~2B로 온디바이스 초저지연 S2ST<br><strong>약점:</strong> 현재 지원 언어 쌍(주로 영-불 등) 제한, 한국어·자막편집 부족</td>
+            </tr>
+            <tr data-cat="e2e">
+              <td><strong>Qwen3-Omni / Gemini Live</strong></td>
+              <td><span class="badge b-purple">차세대 Omni</span></td>
+              <td>로컬(Qwen) / 클라우드(Gemini)</td>
+              <td>~97~211ms 첫 패킷(Qwen3-TTS 12Hz) / 연속 스트리밍</td>
+              <td>3초 제로샷 크로스링구얼 클로닝 · 운율 전이</td>
+              <td>Thinker-Talker / Native Audio-to-Audio</td>
+              <td><strong>강점:</strong> ASR→MT→TTS 직렬 지연 제거<br><strong>과제:</strong> 한국어 장시간 영상의 자막 정밀 타임코드·용어집 통제는 캐스케이드가 여전히 유리</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 6. Academic Papers & SOTA Architecture -->
+    <section id="papers">
+      <h2>6. 핵심 학술 논문 및 SOTA 아키텍처 계보 (2023~2026)</h2>
+      <p>
+        학계에서는 전통적인 <strong>직렬 캐스케이드(<code>ASR → MT → TTS</code>)</strong>의 누적 지연·오류 전파와
+        더빙 시 번역문이 길어져 말이 빨라지는 <strong>비등시간성(Non-Isochrony)</strong> 문제를 해결하기 위해 네 단계의 아키텍처 혁신이 이루어졌습니다.
+      </p>
+
+      <div class="diagram-box" role="img" aria-label="실시간 음성 번역 및 더빙 아키텍처 진화도">
+        <svg viewBox="0 0 860 220" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" style="font-family:'Malgun Gothic',sans-serif;">
+          <rect x="0" y="0" width="860" height="220" rx="10" fill="#fbfdfe"/>
+          <!-- Gen 1 -->
+          <rect x="18" y="32" width="185" height="155" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="110" y="54" text-anchor="middle" font-size="11.5" font-weight="800" fill="#334155">1세대: 캐스케이드 + 선행버퍼</text>
+          <text x="110" y="74" text-anchor="middle" font-size="10.5" fill="#0f62fe" font-weight="700">(현재 SnapPlayer · VideoLingo)</text>
+          <rect x="34" y="90" width="153" height="24" rx="4" fill="#eef2ff"/><text x="110" y="106" text-anchor="middle" font-size="10" fill="#1e3a8a">ASR (Whisper / Qwen3)</text>
+          <rect x="34" y="120" width="153" height="24" rx="4" fill="#e6f4f1"/><text x="110" y="136" text-anchor="middle" font-size="10" fill="#0b6b61">LLM 문맥 번역 + 용어집</text>
+          <rect x="34" y="150" width="153" height="24" rx="4" fill="#f2eeff"/><text x="110" y="166" text-anchor="middle" font-size="10" fill="#5b3cc4">TTS + 1.58x 배속 보정</text>
+
+          <path d="M208 110 L226 110" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+          <!-- Gen 2 -->
+          <rect x="232" y="32" width="185" height="155" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+          <text x="324" y="54" text-anchor="middle" font-size="11.5" font-weight="800" fill="#334155">2세대: 단조 어텐션 S2ST</text>
+          <text x="324" y="74" text-anchor="middle" font-size="10.5" fill="#64748b">(SeamlessStreaming · StreamSpeech)</text>
+          <rect x="248" y="92" width="153" height="36" rx="4" fill="#f1f5f9"/><text x="324" y="114" text-anchor="middle" font-size="10" fill="#334155">EMMA / 멀티태스크 인코더</text>
+          <rect x="248" y="136" width="153" height="36" rx="4" fill="#fef3c7"/><text x="324" y="158" text-anchor="middle" font-size="10" fill="#92400e">문장 종료 전 부분 음성 출력</text>
+
+          <path d="M422 110 L440 110" stroke="#64748b" stroke-width="2"/>
+          <!-- Gen 3 -->
+          <rect x="446" y="32" width="190" height="155" rx="8" fill="#ffffff" stroke="#c4b5fd"/>
+          <text x="541" y="54" text-anchor="middle" font-size="11.5" font-weight="800" fill="#5b3cc4">3세대: 등시간·지시어 더빙</text>
+          <text x="541" y="74" text-anchor="middle" font-size="10.5" fill="#6d28d9">(TransVIP · DubWise · InstructDubber)</text>
+          <rect x="462" y="92" width="158" height="36" rx="4" fill="#f2eeff"/><text x="541" y="114" text-anchor="middle" font-size="10" fill="#5b3cc4">발화 길이·휴지(Isochrony) 제어</text>
+          <rect x="462" y="136" width="158" height="36" rx="4" fill="#e6f4f1"/><text x="541" y="158" text-anchor="middle" font-size="10" fill="#0b6b61">화자 음색 + 영상 감정 정렬</text>
+
+          <path d="M641 110 L659 110" stroke="#64748b" stroke-width="2"/>
+          <!-- Gen 4 -->
+          <rect x="665" y="32" width="177" height="155" rx="8" fill="#ffffff" stroke="#60a5fa"/>
+          <text x="753" y="54" text-anchor="middle" font-size="11.5" font-weight="800" fill="#0f62fe">4세대: 멀티스트림 · RL</text>
+          <text x="753" y="74" text-anchor="middle" font-size="10.5" fill="#0f62fe">(Hibiki-Zero · Qwen3-Omni)</text>
+          <rect x="680" y="92" width="147" height="36" rx="4" fill="#eaf1ff"/><text x="753" y="114" text-anchor="middle" font-size="10" fill="#0a46b8">12.5Hz 오디오/텍스트 병렬</text>
+          <rect x="680" y="136" width="147" height="36" rx="4" fill="#ecfdf5"/><text x="753" y="158" text-anchor="middle" font-size="10" fill="#065f46">GRPO RL 지연·정확도 최적화</text>
+        </svg>
+        <div class="diagram-caption">그림 2. 실시간 음성 번역·더빙 시스템의 4세대 아키텍처 진화</div>
+      </div>
+
+      <div class="paper-list">
+        <article class="paper-card">
+          <div class="paper-head">
+            <span class="paper-title">1. Hibiki &amp; Hibiki-Zero (Kyutai, ICML 2025 / ICML 2026 Oral)</span>
+            <span class="paper-meta"><code>arXiv:2602.11072</code> · Labiausse, Défossez, Zeghidour 외</span>
+          </div>
+          <p>
+            <strong>핵심 기법:</strong> <em>Moshi</em> 기반의 Decoder-Only 멀티스트림 모델(1B/2B)로, 12.5Hz 고정 프레임에서 입력 오디오와 출력 텍스트·오디오 토큰을 동기 생성합니다.
+            특히 <strong>Hibiki-Zero(2026)</strong>는 단어 정렬 데이터 없이 문장 단위 사전학습 + <strong>GRPO(Group Relative Policy Optimization) 강화학습</strong>만으로 번역 정확도와 지연시간의 균형(Policy)을 스스로 학습합니다.
+          </p>
+          <p><strong>시사점:</strong> 향후 GPU VRAM 4~6GB급에서도 “완전 동시통역”이 가능함을 입증. 단, 현재는 언어 쌍이 제한적이고 자막 교정/용어집 제어는 여전히 LLM 캐스케이드가 우위입니다.</p>
+        </article>
+
+        <article class="paper-card">
+          <div class="paper-head">
+            <span class="paper-title">2. TransVIP: Speech-to-Speech Translation with Voice &amp; Isochrony Preservation (NeurIPS 2024)</span>
+            <span class="paper-meta"><code>arXiv:2405.17809</code> · Microsoft (Chenyang Le, Yao Qian 외)</span>
+          </div>
+          <p>
+            <strong>핵심 기법:</strong> 더빙에서 가장 어색한 “음색 붕괴”와 “발화 타이밍 불일치(비등시간성)”를 해결하기 위해 화자 음색 인코더와 <strong>등시간성(Isochrony) 보존 인코더</strong>를 분리 결합해, 원문의 말 빠르기·쉼표를 유지한 채 목표 언어로 발화합니다.
+          </p>
+          <p><strong>시사점:</strong> SnapPlayer의 후처리 시간압축(<code>1.58x</code> 타임스트레치)에 의존하는 구조에서, <strong>번역·합성 단계에서 미리 발화 리듬과 휴지를 맞추는 방향</strong>의 이론적 근거입니다.</p>
+        </article>
+
+        <article class="paper-card">
+          <div class="paper-head">
+            <span class="paper-title">3. DubWise (INTERSPEECH 2024) &amp; InstructDubber (AAAI, 2025)</span>
+            <span class="paper-meta"><code>arXiv:2406.08802</code> (DubWise) · <code>arXiv:2512.17154</code> (InstructDubber)</span>
+          </div>
+          <p>
+            <strong>핵심 기법:</strong> <strong>DubWise</strong>는 영상 길이 단서를 멀티모달 LLM 기반 TTS의 <strong>Duration Control</strong>에 직접 연결합니다. <strong>InstructDubber</strong>는 영상 내 화자의 표정·말속도·감정 상태를 MLLM이 명시적 지시어(Instruction Prompt)로 변환해 제로샷 더빙 정렬 품질을 끌어올립니다.
+          </p>
+          <p><strong>시사점:</strong> 현재 SnapPlayer가 사용하는 <code>Qwen3-TTS</code>와 <code>Gemma-3</code>에 <strong>“구간 길이(초) 기반 음절 예산 제약”</strong>과 <strong>“말투·속도 지시어”</strong>를 붙이면 기존 모델 교체 없이도 급가속 현상을 대폭 줄일 수 있습니다.</p>
+        </article>
+
+        <article class="paper-card">
+          <div class="paper-head">
+            <span class="paper-title">4. StyleDubber (ACL 2024) &amp; DiFlowDubber</span>
+            <span class="paper-meta"><code>arXiv:2402.12636</code> · Gaoxiang Cong 외</span>
+          </div>
+          <p>
+            <strong>핵심 기법:</strong> 기존 영상 더빙 모델이 비디오 프레임 경계에 맞춰 음성을 자르다 음소 발음이 뭉개지는 문제를 해결하기 위해, <strong>음소(Phoneme) 단위 스타일 어댑터</strong>와 <strong>발화 전역 스타일 학습</strong>, 음소 기반 립 정렬을 도입했습니다.
+          </p>
+        </article>
+
+        <article class="paper-card">
+          <div class="paper-head">
+            <span class="paper-title">5. SeamlessStreaming (Meta, 2023) · StreamSpeech (ACL 2024) · SimulTron (Google, 2024)</span>
+            <span class="paper-meta"><code>arXiv:2406.03049</code> (StreamSpeech) · <code>arXiv:2406.02133</code> (SimulTron)</span>
+          </div>
+          <p>
+            <strong>핵심 기법:</strong> <em>SeamlessStreaming</em>은 EMMA 단조 어텐션으로 문장이 끝나기 전에 번역을 시작하며, <em>StreamSpeech</em>는 ASR·ST·S2ST·TTS를 단일 모델 멀티태스크로 통합(후속 <em>Stream-Omni</em>로 확장)했습니다. <em>SimulTron</em>은 온디바이스 동시 S2ST 경량화를 실증했습니다.
+          </p>
+        </article>
+
+        <article class="paper-card">
+          <div class="paper-head">
+            <span class="paper-title">6. Qwen2.5-Omni / Qwen3-Omni &amp; Qwen3-TTS · Gemini Live Translate (2025~2026)</span>
+            <span class="paper-meta">Alibaba Qwen Team (Apache 2.0) · Google DeepMind</span>
+          </div>
+          <p>
+            <strong>핵심 기법:</strong> Qwen Omni 계열은 <strong>Thinker(LLM 추론)-Talker(이중 트랙 음성 디코더)</strong> 구조와 시간 정렬 위치 인코딩(<strong>TMRoPE</strong>)을 채택했고, <strong>Qwen3-TTS-12Hz</strong>(12.5Hz 16-layer 멀티코드북 + Causal ConvNet)는 <strong>첫 패킷 지연 ~97ms</strong>와 3초 샘플 기반 크로스링구얼 보이스 클로닝을 달성했습니다. <em>Gemini Live Translate</em>는 별도 전사 텍스트 없이 <strong>Native Audio-to-Audio</strong> 연속 스트리밍으로 억양·음색을 전이합니다.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 7. Actionable Roadmap for SnapPlayer -->
+    <section id="roadmap">
+      <h2>7. SnapPlayer 적용 우선순위 및 고도화 제언</h2>
+      <p>
+        선행 연구와 선진 오픈소스(<code>anpc849</code>, <code>WhisperLive</code>, <code>TransVIP</code>, <code>DubWise</code>, <code>Qwen3-TTS</code>) 중
+        <strong>SnapPlayer의 기존 장점을 해치지 않으면서 체감 품질을 가장 크게 끌어올릴 5가지 개선 항목</strong>입니다.
+      </p>
+
+      <div class="scroll" role="region" aria-label="고도화 로드맵" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              <th>우선순위</th>
+              <th>도입 기술 / 레퍼런스</th>
+              <th>현재 SnapPlayer 한계</th>
+              <th>구체적 적용 방안</th>
+              <th>기대 효과 &amp; 구현 난이도</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="badge b-warn">P0 (즉시)</span></td>
+              <td><strong>길이 예산 기반 LLM 번역</strong><br>(<em>DubWise / TransVIP</em> 개념)</td>
+              <td><code>concise_dubbing</code>이 추임새는 줄이지만, 원 발화 시간 대비 번역 길이를 정량 제어하지 않아 <code>1.58x</code> 급가속 발생</td>
+              <td><code>duration_sec</code>(예: 2.4초) × 한국어 적정 음절률(초당 ~5음절)을 계산해 “최대 N음절 이내 구어체” 제약을 번역 프롬프트에 동적 주입</td>
+              <td>더빙 급가속·대사 밀림 대폭 감소<br><strong>난이도: 낮음</strong> (프롬프트·후처리)</td>
+            </tr>
+            <tr>
+              <td><span class="badge b-blue">P1 (단기)</span></td>
+              <td><strong>실시간 경량 보컬 분리 더킹</strong><br>(<em>anpc849/real-time-video-subs</em>)</td>
+              <td>Auto-Ducking이 영상 오디오 전체(배경음악+효과음+원어음성)를 일괄 15%로 줄임</td>
+              <td>선택 옵션으로 경량 Demucs/MDX 또는 WebAudio 중심대역 감쇠(Voice Suppression)를 적용해 BGM/효과음은 유지하고 원어 발화만 선택 감쇠</td>
+              <td>영화·다큐·유튜브 몰입감 극대화<br><strong>난이도: 중간</strong> (청크 오디오 캐시)</td>
+            </tr>
+            <tr>
+              <td><span class="badge b-blue">P1 (단기)</span></td>
+              <td><strong>Qwen3-TTS 스트리밍 청크 출력</strong><br>(<em>Qwen3-TTS 12Hz</em> / ElevenLabs 패턴)</td>
+              <td>문장 전체 WAV 합성이 끝날 때까지 재생 대기 → 시크 직후나 긴 문장에서 첫 음절 지연</td>
+              <td><code>qwen_tts_venv</code> 워커에서 문장 단위 완성 대기 대신 스트리밍 청크(PCM/WAV chunk) 반환 또는 쉼표 단위 조기 분할 합성</td>
+              <td>시크 후 첫 더빙 응답 속도 체감 향상<br><strong>난이도: 중간</strong></td>
+            </tr>
+            <tr>
+              <td><span class="badge b-teal">P2 (중기)</span></td>
+              <td><strong>네이티브 증분 스트리밍 ASR</strong><br>(<em>WhisperLive / Moonshine Streaming</em>)</td>
+              <td>고정/VAD 청크 완료 후 전사되어 실시간 라이브 방송(Twitch/YouTube Live) 대응 한계</td>
+              <td>라이브 스트림 입력 시 LocalAgreement/슬라이딩 윈도우 기반 증분 ASR 어댑터를 추가해 1~2초 내 중간 자막 출력</td>
+              <td>VOD 외 실시간 생방송 시청까지 확장<br><strong>난이도: 높음</strong></td>
+            </tr>
+            <tr>
+              <td><span class="badge b-purple">P3 (장기)</span></td>
+              <td><strong>운율·감정 지시어 및 로컬 립싱크 옵션</strong><br>(<em>InstructDubber / StyleDubber</em>)</td>
+              <td>화자 성별·기본 음색은 구분되나 긴박함/속삭임/감정 강도 반영이 제한적</td>
+              <td>오디오 에너지·피치 변화율(또는 LLM 문맥 태그)을 추출해 <code>Qwen3-TTS</code> Instruct 프롬프트(차분함/긴박함 등)로 전달</td>
+              <td>단조로운 AI 낭독감 탈피<br><strong>난이도: 중간~높음</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <details>
+        <summary>왜 당장 Hibiki / Gemini Live 같은 단일 E2E 모델로 통째로 바꾸지 않는 것이 좋은가?</summary>
+        <ul>
+          <li><strong>한국어 어조·고유명사 통제력:</strong> <code>Gemma-3 12B</code> + 용어집 + 말투(해요체/반말) 고정 + 사용자 실시간 자막 교정·저장 DB는 단일 오디오 E2E 모델(Hibiki 등)에서 아직 정밀하게 통제하기 어렵습니다.</li>
+          <li><strong>오류 격리 및 수정 가능성:</strong> SnapPlayer처럼 중간 자막 피드를 노출하고 사용자가 즉시 한 줄을 고치면 DB·SRT·TTS 재합성까지 한 번에 반영되는 구조는 <strong>어학 학습 및 정확한 정보 시청</strong>에서 E2E 블랙박스 대비 압도적 강점입니다.</li>
+          <li><strong>권장 전략:</strong> 현재의 <strong>선행 버퍼 캐스케이드 골격</strong>을 유지하되, 학계의 <strong>길이 제어 번역(DubWise)</strong> + <strong>보컬 분리(Demucs)</strong> + <strong>스트리밍 TTS(Qwen3-TTS 12Hz)</strong>를 모듈 단위로 흡수하는 것이 가장 현실적이고 강력한 진화 경로입니다.</li>
+        </ul>
+      </details>
+    </section>
+
+    <!-- 8. Sources -->
+    <section id="sources">
+      <h2>8. 참고 출처 및 아카이브</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>상용 서비스 · 브라우저 확장</h3>
+          <ul>
+            <li><a href="https://blog.youtube/" target="_blank" rel="noopener">YouTube Official Blog — Auto-Dubbing &amp; Expressive Speech</a></li>
+            <li><a href="https://tellusai.app/" target="_blank" rel="noopener">Tellus AI — Ultra Stream Live Translation Extension</a></li>
+            <li><a href="https://eardub.com/" target="_blank" rel="noopener">EarDub — Real-Time AI Video Dubbing</a></li>
+            <li><a href="https://mirrorcaption.com/" target="_blank" rel="noopener">MirrorCaption — Real-Time Meeting Subtitles &amp; Voice</a></li>
+            <li><a href="https://elevenlabs.io/" target="_blank" rel="noopener">ElevenLabs — Flash v2.5 Realtime &amp; Dubbing v2</a></li>
+            <li><a href="https://www.rask.ai/" target="_blank" rel="noopener">Rask AI — Dubbing 2.0 &amp; Lip-Sync</a></li>
+            <li><a href="https://www.heygen.com/" target="_blank" rel="noopener">HeyGen — LiveAvatar Real-Time Interactive Video</a></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>오픈소스 저장소 · 학술 논문</h3>
+          <ul>
+            <li><a href="https://github.com/anpc849/real-time-video-subs" target="_blank" rel="noopener">GitHub: anpc849/real-time-video-subs</a></li>
+            <li><a href="https://github.com/ilyhalight/voice-over-translation" target="_blank" rel="noopener">GitHub: ilyhalight/voice-over-translation (VOT)</a></li>
+            <li><a href="https://github.com/collabora/WhisperLive" target="_blank" rel="noopener">GitHub: collabora/WhisperLive</a></li>
+            <li><a href="https://github.com/dedeha39/parlIAmo-live-translation" target="_blank" rel="noopener">GitHub: dedeha39/parlIAmo-live-translation</a></li>
+            <li><a href="https://github.com/Huanshere/VideoLingo" target="_blank" rel="noopener">GitHub: Huanshere/VideoLingo</a> / <a href="https://github.com/jianchang512/pyvideotrans" target="_blank" rel="noopener">pyVideoTrans</a> / <a href="https://github.com/R3gm/SoniTranslate" target="_blank" rel="noopener">SoniTranslate</a></li>
+            <li><a href="https://github.com/kyutai-labs/hibiki" target="_blank" rel="noopener">GitHub: kyutai-labs/hibiki</a> · <a href="https://arxiv.org/abs/2602.11072" target="_blank" rel="noopener">Hibiki-Zero (arXiv:2602.11072)</a></li>
+            <li><a href="https://github.com/facebookresearch/seamless_communication" target="_blank" rel="noopener">GitHub: facebookresearch/seamless_communication</a> · <a href="https://arxiv.org/abs/2406.03049" target="_blank" rel="noopener">StreamSpeech (arXiv:2406.03049)</a></li>
+            <li><a href="https://arxiv.org/abs/2405.17809" target="_blank" rel="noopener">TransVIP (arXiv:2405.17809)</a> · <a href="https://arxiv.org/abs/2406.08802" target="_blank" rel="noopener">DubWise (arXiv:2406.08802)</a> · <a href="https://arxiv.org/abs/2512.17154" target="_blank" rel="noopener">InstructDubber (arXiv:2512.17154)</a></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    SnapPlayer 기술 생태계 벤치마크 보고서 · 작성일 2026-11-18 · 기준 문서: <code>README.md</code> 및 공개 논문/저장소 조사
+  </div>
+</footer>
+
+<script>
+  (function () {
+    const btns = Array.from(document.querySelectorAll(".filter-btn"));
+    const search = document.getElementById("matrixSearch");
+    const rows = Array.from(document.querySelectorAll("#compareTable tbody tr"));
+    let activeCat = "all";
+
+    function applyFilter() {
+      const q = (search?.value || "").trim().toLowerCase();
+      rows.forEach((tr) => {
+        const cats = (tr.dataset.cat || "").split(/\s+/);
+        const catMatch = activeCat === "all" || cats.includes(activeCat);
+        const textMatch = !q || (tr.textContent || "").toLowerCase().includes(q);
+        tr.classList.toggle("hidden-row", !(catMatch && textMatch));
+      });
+    }
+
+    btns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeCat = btn.dataset.cat || "all";
+        btns.forEach((b) => b.classList.toggle("is-active", b === btn));
+        applyFilter();
+      });
+    });
+    search?.addEventListener("input", applyFilter);
+  })();
+</script>
+</body>
+</html>
