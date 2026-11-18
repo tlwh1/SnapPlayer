@@ -89,6 +89,7 @@ from core.infra.subtitle.writers import get_subtitle_writer
 from core.infra.repository.summary_repo import SqliteSummaryRepository
 from core.infra.translation.glossary_extractor import extract_glossary_with_translator
 from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
+from core.infra.tts.pronunciation_ko import SessionPronunciationResolver
 from core.infra.tts.registry import TtsEngineRegistry
 from core.logger import get_logger
 from core.infra.translation.registry import TranslatorRegistry
@@ -112,7 +113,7 @@ from core.service.pipeline_service import JobCancelledError, PipelineService
 from core.service.storage_cache_service import StorageCacheService
 from core.service.summary_service import VideoSummaryService, format_summary_markdown
 from core.service.translation_helper import translation_cache_identity, translation_storage_key
-from core.service.tts_dubbing_service import TtsDubbingService
+from core.service.tts_dubbing_service import TtsDubbingService, normalize_tts_text
 
 
 logger = get_logger("substream.server")
@@ -205,6 +206,24 @@ tts_registry = TtsEngineRegistry(settings)
 tts_dubbing_service = TtsDubbingService(
     tts_registry,
     max_cache_bytes=settings.tts_cache_max_bytes,
+)
+
+
+def _resolve_pronunciation_translator(live_opts: Any) -> Any:
+    p_opts = PipelineOptions(
+        video_path=getattr(live_opts, "video_path", Path("pronunciation.mp4")),
+        source_lang=getattr(live_opts, "source_lang", "auto"),
+        target_lang=getattr(live_opts, "target_lang", "ko"),
+        translator_backend=getattr(live_opts, "translator_backend", "llm_local"),
+        translator_model=getattr(live_opts, "translator_model", None),
+        llm_base_url=getattr(live_opts, "llm_base_url", None),
+        llm_api_key=getattr(live_opts, "llm_api_key", None),
+    )
+    return shared_translator_registry.get_translator(p_opts)
+
+
+tts_pronunciation_resolver = SessionPronunciationResolver(
+    translator_getter=_resolve_pronunciation_translator,
 )
 
 
@@ -2106,6 +2125,8 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         session = player_manager.create_session(options)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if req.glossary:
+        tts_pronunciation_resolver.seed_session(session.session_id, req.glossary)
     return {
         "session_id": session.session_id,
         "buffer_mode": options.buffer_mode,
@@ -2177,6 +2198,7 @@ def stop_player_session(session_id: str) -> dict[str, Any]:
     ok = player_manager.stop_session(session_id)
     if not ok:
         raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
+    tts_pronunciation_resolver.clear_session(session_id)
     return {"stopped": True, "session_id": session_id}
 
 
@@ -3207,14 +3229,26 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
     ref_text = ""
     ref_cache_key = ""
 
-    if clean_engine == "qwen3_clone" and req.session_id:
-        sess = player_manager.get_session(req.session_id)
-        if sess is not None:
-            ref_info = await asyncio.to_thread(_resolve_session_speaker_ref, sess, req)
-            if ref_info is not None:
-                ref_audio_path = str(ref_info.get("path") or "") or None
-                ref_text = str(ref_info.get("text") or "")
-                ref_cache_key = str(ref_info.get("cache_key") or ref_audio_path or "")
+    sess = player_manager.get_session(req.session_id) if req.session_id else None
+    custom_pronunciations = tts_pronunciation_resolver.get_session_map(req.session_id)
+    if (req.lang or "ko").strip().lower().startswith("ko") and sess is not None:
+        preview_norm = normalize_tts_text(
+            req.text,
+            lang=req.lang,
+            custom_pronunciations=custom_pronunciations,
+        )
+        tts_pronunciation_resolver.maybe_enqueue_unknown_tokens(
+            req.session_id,
+            preview_norm,
+            session=sess,
+        )
+
+    if clean_engine == "qwen3_clone" and sess is not None:
+        ref_info = await asyncio.to_thread(_resolve_session_speaker_ref, sess, req)
+        if ref_info is not None:
+            ref_audio_path = str(ref_info.get("path") or "") or None
+            ref_text = str(ref_info.get("text") or "")
+            ref_cache_key = str(ref_info.get("cache_key") or ref_audio_path or "")
 
     try:
         if clean_engine in ("qwen3", "qwen3_clone"):
@@ -3239,6 +3273,7 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
                     ref_cache_key=ref_cache_key,
                     speaker_gender=req.speaker_gender or "",
                     instruct=req.instruct,
+                    custom_pronunciations=custom_pronunciations,
                 )
         else:
             await asyncio.to_thread(_ensure_gpu_headroom_for_tts, clean_engine)
@@ -3256,6 +3291,7 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
                 ref_cache_key=ref_cache_key,
                 speaker_gender=req.speaker_gender or "",
                 instruct=req.instruct,
+                custom_pronunciations=custom_pronunciations,
             )
     except HTTPException:
         raise

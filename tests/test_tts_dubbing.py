@@ -717,3 +717,63 @@ def test_speaker_cluster_local_scene_continuity_over_soft_bgm_and_adjacent_merge
     assert r_s1["duration"] >= 5.5
     assert r_s1["cache_key"] == r_s2["cache_key"] == r_s3["cache_key"] == r_s4["cache_key"]
     assert len(sess._speaker_cluster_refs["S1"]) == 2
+
+
+def test_ko_tts_pronunciation_normalization_and_session_cache() -> None:
+    import time
+    from types import SimpleNamespace
+    from core.infra.tts.pronunciation_ko import (
+        SessionPronunciationResolver,
+        extract_unhandled_latin_tokens,
+    )
+
+    assert (
+        normalize_tts_text("새로운 소문이 나올 때마다 니콘 Z9 II의 인기는 더욱 커지고 있어요.")
+        == "새로운 소문이 나올 때마다 니콘 지나인 투의 인기는 더욱 커지고 있어요."
+    )
+    assert (
+        normalize_tts_text("Nikon Z9 II는 8.3K 60fps와 35mm f/1.4 렌즈, USB-C, CFexpress를 지원합니다.")
+        == "니콘 지나인 투는 8.3케이 60프레임와 35미리 에프 1.4 렌즈, 유에스비 씨, 씨에프익스프레스를 지원합니다."
+    )
+    assert (
+        normalize_tts_text("Sony Alpha VII과 Canon Mark IV, X100VI, 24-70mm, 1/1000s, ISO 1600, 4K OLED HDR")
+        == "소니 알파 세븐과 캐논 마크 포, 엑스 100 식스, 24에서 70미리, 1000분의 1초, 아이에스오 1600, 포케이 올레드 에이치디알"
+    )
+    # 1인칭 영어 대명사 I는 문맥상 모델명 뒤가 아니면 원형 유지
+    assert normalize_tts_text("I love photography") == "I love photography"
+
+    # 사용자 용어집 시드 + 비동기 고유명사 발음 보강 테스트
+    calls: list[list[str]] = []
+
+    class _StubPronTranslator:
+        def complete_chat(self, sys_prompt: str, user_prompt: str, *, max_tokens: int = 160) -> str:
+            lines = [ln.strip() for ln in user_prompt.splitlines() if ln.strip()]
+            calls.append(lines)
+            return "\n".join(f"{tok}=샤인블룸" if tok == "Shainblum" else f"{tok}=보익트랜더" for tok in lines)
+
+    resolver = SessionPronunciationResolver(translator_getter=lambda opts: _StubPronTranslator())
+    resolver.seed_session("s-pron", "Z9 II=지나인 투\nVoigtlander=보익트랜더|보익트랜더\nKenji=켄지 (반말)")
+    seeded = resolver.get_session_map("s-pron")
+    assert seeded["Z9 II"] == "지나인 투"
+    assert seeded["Kenji"] == "켄지"
+
+    norm = normalize_tts_text("Shainblum 작가가 찍은 풍경입니다.", custom_pronunciations=seeded)
+    unknown = extract_unhandled_latin_tokens(norm)
+    assert "Shainblum" in unknown
+
+    fake_sess = SimpleNamespace(
+        options=SimpleNamespace(translator_backend="llm_local", translator_model="unsloth/gemma-3-12b-it-GGUF")
+    )
+    resolver.maybe_enqueue_unknown_tokens("s-pron", norm, session=fake_sess)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and "Shainblum" not in resolver.get_session_map("s-pron"):
+        time.sleep(0.02)
+
+    updated = resolver.get_session_map("s-pron")
+    assert updated.get("Shainblum") == "샤인블룸"
+    assert (
+        normalize_tts_text("Shainblum 작가가 찍은 풍경입니다.", custom_pronunciations=updated)
+        == "샤인블룸 작가가 찍은 풍경입니다."
+    )
+    resolver.clear_session("s-pron")
+    assert resolver.get_session_map("s-pron") == {}

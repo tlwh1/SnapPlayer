@@ -10,10 +10,11 @@ import wave
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Mapping, Optional
 
 import numpy as np
 
+from core.infra.tts.pronunciation_ko import normalize_ko_tts_pronunciation
 from core.infra.tts.registry import TtsEngineRegistry
 from core.infra.tts.time_stretch import wsola_time_stretch
 from core.logger import get_logger
@@ -47,8 +48,13 @@ _DECORATIVE_TTS_SYMBOL_RE = re.compile(r"(?:>{2,}|<{2,}|[▶▷♪♫★☆※�
 _MAX_TTS_CHARS = 280
 
 
-def normalize_tts_text(raw_text: str, lang: str = "ko") -> str:
-    """화면 자막 텍스트를 TTS 엔진이 오류 없이 낭독하도록 문자·기본 구두점(. , ? !) 중심으로 정제합니다."""
+def normalize_tts_text(
+    raw_text: str,
+    lang: str = "ko",
+    *,
+    custom_pronunciations: Optional[Mapping[str, str]] = None,
+) -> str:
+    """화면 자막 텍스트를 TTS 엔진이 오류 없이 낭독하도록 문자·발음·기본 구두점(. , ? !) 중심으로 정제합니다."""
     text = str(raw_text or "").replace("\r\n", " ").replace("\n", " ").strip()
     if not text:
         return ""
@@ -66,6 +72,10 @@ def normalize_tts_text(raw_text: str, lang: str = "ko") -> str:
         text = _YEN_RE.sub(r"\1엔", text)
         text = _VERSION_RE.sub(r"버전 \1", text)
         text = _VS_TOKEN_RE.sub("대", text)
+        text = normalize_ko_tts_pronunciation(
+            text,
+            custom_pronunciations=custom_pronunciations,
+        )
     text = re.sub(r"\s*\.{3,}\s*|…+", ", ", text)
     text = re.sub(r"\s*→\s*", "에서 ", text)
     # TTS 발화 안정성을 위해 글자·공백·문장부호(. , ? !) 외 특수문자·괄호·단독 자모 ㅡ 제거
@@ -309,10 +319,15 @@ class TtsDubbingService:
         ref_cache_key: str = "",
         speaker_gender: str = "",
         instruct: Optional[str] = None,
+        custom_pronunciations: Optional[Mapping[str, str]] = None,
     ) -> Optional[TtsClipResult]:
         """텍스트를 더빙용 WAV 클립으로 합성합니다. 비언어/빈 자막이면 None을 반환합니다."""
         clean_lang = (lang or "ko").strip().lower()[:2] or "ko"
-        clean_text = normalize_tts_text(text, lang=clean_lang)
+        clean_text = normalize_tts_text(
+            text,
+            lang=clean_lang,
+            custom_pronunciations=custom_pronunciations,
+        )
         if not clean_text:
             return None
 
