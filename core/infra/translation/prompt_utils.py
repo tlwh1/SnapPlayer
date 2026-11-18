@@ -8,6 +8,8 @@ import json
 import re
 from typing import Any, Optional
 
+from core.infra.translation.terminology_ko import format_terminology_hints_block
+
 
 _NUMBERED_LINE_RE = re.compile(r"^\s*(\d+)[.):]\s*(.+)$")
 
@@ -295,7 +297,7 @@ def _language_pair_style_rule(
             f"{reg_clause}"
             "preserve EVERY nuance, modifier, imagery, and clause detail faithfully — NEVER flatten colorful lines into generic short remarks like '정말 좋아요/멋져요', "
             "avoid stiff literal pronouns ('당신', '그것', '그들은') or translationese ('~하는 것입니다', '~되어지다'), "
-            "translate common English technical/ordinary nouns (e.g., subtitle->자막, pipeline->파이프라인, contraction->축약형) naturally into Korean while preserving idiomatic photo/tech loanwords (e.g., 10-stop filter->10스탑 필터, blue hour->블루아워; keep standard acronyms like GPU/AI/API/UI or proper names), "
+            "translate common English technical/ordinary nouns (e.g., subtitle->자막, pipeline->파이프라인, contraction->축약형) naturally into Korean while preserving idiomatic photo/tech loanwords (e.g., 10-stop filter->10스탑 필터, blue hour->블루아워, leaf shutter->리프 셔터 [NEVER literal '잎 셔터'], open gate->오픈 게이트 [NEVER '열린 문'], burst shooting->연사 촬영 [NEVER '사격']; keep standard acronyms like GPU/AI/API/UI or proper names), "
             "and keep bracketed sound cues wrapped in square brackets (e.g., [음악], [박수]) so TTS skips them."
             f"{pacing_rule}"
         )
@@ -383,12 +385,14 @@ def build_numbered_translation_messages(
     )
     ctx_txt = format_readonly_context_block(context_before)
     glossary_block = f"[Glossary / Proper Nouns]\n{norm_glossary}\n\n" if norm_glossary else ""
+    term_block = format_terminology_hints_block(lines, source_lang=src_name, target_lang=tgt_name, existing_glossary=norm_glossary)
     hints_block = format_cue_hints_block(line_hints, len(lines), target_lang=tgt_name)
     numbered = "\n".join(f"{i + 1}. {line.strip()}" for i, line in enumerate(lines))
     user_content = (
         f"{system_rules}\n\n"
         f"{glossary_block}"
         f"[Previous Context]\n{ctx_txt}\n\n"
+        f"{term_block}"
         f"{hints_block}"
         f"[Lines to translate ({len(lines)})]\n{numbered}\n\n"
         f"Output ONLY lines 1..{len(lines)} in natural spoken {tgt_name}:"
@@ -410,6 +414,7 @@ def build_numbered_reflection_messages(
     norm_glossary = normalize_glossary(glossary)
     glossary_block = f"[Glossary / Proper Nouns]\n{norm_glossary}\n\n" if norm_glossary else ""
     ctx_txt = format_readonly_context_block(context_before)
+    term_block = format_terminology_hints_block(source_lines, source_lang=src_name, target_lang=tgt_name, existing_glossary=norm_glossary)
     hints_block = format_cue_hints_block(line_hints, len(source_lines), target_lang=tgt_name)
     pairs = "\n".join(
         f"{i + 1}. SRC: {src.strip()} | DRAFT: {dft.strip()}"
@@ -437,6 +442,7 @@ def build_numbered_reflection_messages(
         f"{rules}\n\n"
         f"{glossary_block}"
         f"[Previous Context]\n{ctx_txt}\n\n"
+        f"{term_block}"
         f"{hints_block}"
         f"[Pairs to review ({len(source_lines)})]\n{pairs}\n\n"
         f"Output ONLY refined lines 1..{len(source_lines)} in natural spoken {tgt_name}:"
@@ -842,10 +848,12 @@ def build_json_translation_messages(
         concise_dubbing=_hinted_concise_mode(line_hints),
     )
     ctx_txt = format_readonly_context_block(context_before)
+    term_block = format_terminology_hints_block(lines, source_lang=src_name, target_lang=tgt_name, existing_glossary=glossary)
     hints_block = format_cue_hints_block(line_hints, len(lines), target_lang=tgt_name)
     numbered_in = "\n".join(f"{i}. {line}" for i, line in enumerate(lines, start=1))
     user_msg = (
         f"[Previous Context - do NOT translate]\n{ctx_txt}\n\n"
+        f"{term_block}"
         f"{hints_block}"
         f"[Lines to translate ({len(lines)})]\n{numbered_in}\n\n"
         f'Return valid JSON `{{"translations": [{{"id": 1, "text": "..."}}, ...]}}` mapping ids 1..{len(lines)} strictly 1:1 in brisk spoken {tgt_name} without merging lines.'
@@ -917,6 +925,7 @@ def build_json_reflection_messages(
         f"{glossary_block}"
     )
     ctx_txt = format_readonly_context_block(context_before)
+    term_block = format_terminology_hints_block(source_lines, source_lang=src_name, target_lang=tgt_name, existing_glossary=norm_glossary)
     hints_block = format_cue_hints_block(line_hints, len(source_lines), target_lang=tgt_name)
     pairs = "\n".join(
         f"{i}. SRC: {src} | DRAFT: {draft}"
@@ -924,6 +933,7 @@ def build_json_reflection_messages(
     )
     user_msg = (
         f"[Previous Context]\n{ctx_txt}\n\n"
+        f"{term_block}"
         f"{hints_block}"
         f"[Pairs to review ({len(source_lines)})]\n{pairs}\n\n"
         f'Return valid JSON `{{"translations": [{{"id": 1, "text": "..."}}, ...]}}` mapping ids 1..{len(source_lines)} strictly 1:1 in refined spoken {tgt_name}.'
@@ -949,6 +959,12 @@ def build_translategemma_translation_messages(
     """Google TranslateGemma 공식 템플릿 규격 + 구어체 자막 압축·문맥·어조 가이드를 따르는 번역 메시지를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
     glossary_note = f" Glossary terms: {norm_glossary}." if norm_glossary else ""
+    term_block = format_terminology_hints_block(
+        lines,
+        source_lang=src_code or src_name,
+        target_lang=tgt_code or tgt_name,
+        existing_glossary=norm_glossary,
+    )
     hints_block = format_cue_hints_block(line_hints, len(lines), target_lang=tgt_name)
     is_ko_tgt = _is_korean_target(tgt_code) or _is_korean_target(tgt_name)
     reg_mode = _hinted_register_mode(line_hints)
@@ -969,9 +985,14 @@ def build_translategemma_translation_messages(
         if _hinted_concise_mode(line_hints)
         else ""
     )
+    domain_note = (
+        " Use established Korean domain/tech loanwords rather than literal word-for-word calques (e.g., leaf shutter->리프 셔터 NOT 잎 셔터, open gate->오픈 게이트 NOT 열린 문)."
+        if is_ko_tgt
+        else ""
+    )
     spoken_note = (
         f" Use brisk, natural spoken {tgt_name} suitable for short video subtitles and voice dubbing "
-        f"(avoid stiff translationese or literal pronouns).{reg_note}{dub_note}"
+        f"(avoid stiff translationese or literal pronouns).{reg_note}{dub_note}{domain_note}"
     )
     ctx_items: list[str] = []
     for raw_c in (context_before or [])[-3:]:
@@ -1005,19 +1026,20 @@ def build_translategemma_translation_messages(
         body = (
             f'Produce ONLY a valid JSON object `{{"translations": [{{"id": 1, "text": "..."}}, ...]}}` '
             f"mapping ids 1..{len(lines)} strictly 1:1 in natural spoken {tgt_name} (never merge adjacent lines) "
-            f"without additional commentary.\n{ctx_block}{hints_block}Please translate the following {src_name} lines into {tgt_name}:\n\n\n{numbered_in}"
+            f"without additional commentary.\n{ctx_block}{term_block}{hints_block}Please translate the following {src_name} lines into {tgt_name}:\n\n\n{numbered_in}"
         )
     elif len(lines) == 1:
         single_hint = f"\n{hints_block.strip()}" if hints_block else ""
+        single_term = f"\n{term_block.strip()}" if term_block else ""
         single_ctx = f"\n{ctx_block.strip()}" if ctx_block else ""
         body = (
-            f"Produce only the {tgt_name} translation, without any additional explanations or commentary.{single_ctx}{single_hint} "
+            f"Produce only the {tgt_name} translation, without any additional explanations or commentary.{single_ctx}{single_term}{single_hint} "
             f"Please translate the following {src_name} text into {tgt_name}:\n\n\n{lines[0]}"
         )
     else:
         numbered_in = "\n".join(f"{i}. {line}" for i, line in enumerate(lines, start=1))
         body = (
-            f"Produce ONLY numbered {tgt_name} lines `1. ...`..`{len(lines)}. ...` with no commentary.\n{ctx_block}{hints_block}"
+            f"Produce ONLY numbered {tgt_name} lines `1. ...`..`{len(lines)}. ...` with no commentary.\n{ctx_block}{term_block}{hints_block}"
             f"Please translate the following {src_name} lines into {tgt_name}:\n\n\n{numbered_in}"
         )
     return [{"role": "user", "content": header + body}]

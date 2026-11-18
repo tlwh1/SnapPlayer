@@ -30,6 +30,7 @@ from core.infra.translation.prompt_utils import (
 )
 from core.infra.translation.register_consistency import SpeakerRegisterTracker
 from core.infra.translation.scheduling import LIVE, WorkCancelled
+from core.infra.translation.terminology_ko import correct_korean_translation_calques
 
 
 logger = get_logger("substream.translation.recovery")
@@ -373,6 +374,20 @@ def translate_chunk_with_cache(
     emitted_lock = threading.Lock()
     register_lock = threading.Lock()
     emitted_indices: set[int] = set()
+    batch_src_context = " ".join(s.text for s in asr_chunk if getattr(s, "text", ""))
+
+    def _apply_calque_fix(indices: list[int], texts: list[str]) -> list[str]:
+        return [
+            correct_korean_translation_calques(
+                asr_chunk[c_idx].text,
+                txt,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                batch_source_context=batch_src_context,
+                custom_glossary=norm_glossary,
+            )
+            for c_idx, txt in zip(indices, texts)
+        ]
 
     def _harmonize_indices(indices: list[int], texts: list[str]) -> list[str]:
         if register_tracker is None or not indices:
@@ -388,6 +403,28 @@ def translate_chunk_with_cache(
                 target_lang=target_lang,
                 context_before=context_before,
             )
+
+    def _finalize_group_texts(indices: list[int], raw_texts: list[str]) -> list[str]:
+        finalized = _apply_calque_fix(
+            indices,
+            [sanitize_translated_subtitle_text(t) or t for t in _harmonize_indices(indices, raw_texts)],
+        )
+        if concise_dubbing:
+            condensed = _condense_overbudget_translations(
+                [asr_chunk[i] for i in indices],
+                finalized,
+                [all_hints[i] for i in indices],
+                translator,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                glossary=norm_glossary,
+                cancel_check=cancel_check,
+            )
+            finalized = _apply_calque_fix(
+                indices,
+                [sanitize_translated_subtitle_text(t) or t for t in _harmonize_indices(indices, condensed)],
+            )
+        return finalized
 
     def _seg_tier(idx: int) -> str:
         if defer_cache_write and idx in hit_indices:
@@ -443,6 +480,14 @@ def translate_chunk_with_cache(
             if cached is not None:
                 sanitized_cached = sanitize_translated_subtitle_text(cached)
                 if sanitized_cached:
+                    sanitized_cached = correct_korean_translation_calques(
+                        seg.text,
+                        sanitized_cached,
+                        source_lang=source_lang,
+                        target_lang=target_lang,
+                        batch_source_context=batch_src_context,
+                        custom_glossary=norm_glossary,
+                    )
                     if sanitized_cached != cached:
                         cache_repo.put(seg.text, sanitized_cached, source_lang, target_lang, storage_keys[idx])
                     translated_map[idx] = sanitized_cached
@@ -481,25 +526,7 @@ def translate_chunk_with_cache(
                 return
             grp_c_indices = [p[0] for p in valid_pairs]
             grp_raw_texts = [p[1] for p in valid_pairs]
-            grp_harm_texts = [
-                sanitize_translated_subtitle_text(t) or t
-                for t in _harmonize_indices(grp_c_indices, grp_raw_texts)
-            ]
-            if concise_dubbing:
-                grp_harm_texts = _condense_overbudget_translations(
-                    [asr_chunk[i] for i in grp_c_indices],
-                    grp_harm_texts,
-                    [all_hints[i] for i in grp_c_indices],
-                    translator,
-                    source_lang=source_lang,
-                    target_lang=target_lang,
-                    glossary=norm_glossary,
-                    cancel_check=cancel_check,
-                )
-                grp_harm_texts = [
-                    sanitize_translated_subtitle_text(t) or t
-                    for t in _harmonize_indices(grp_c_indices, grp_harm_texts)
-                ]
+            grp_harm_texts = _finalize_group_texts(grp_c_indices, grp_raw_texts)
             for c_idx, cleaned_tgt in zip(grp_c_indices, grp_harm_texts):
                 src_text = asr_chunk[c_idx].text
                 translated_map[c_idx] = cleaned_tgt
@@ -588,25 +615,7 @@ def translate_chunk_with_cache(
         pending_tail = [p for p in raw_tail_pairs if p[0] not in translated_map or reflection_pass]
         if pending_tail:
             p_indices = [p[0] for p in pending_tail]
-            p_harm = [
-                sanitize_translated_subtitle_text(t) or t
-                for t in _harmonize_indices(p_indices, [p[1] for p in pending_tail])
-            ]
-            if concise_dubbing:
-                p_harm = _condense_overbudget_translations(
-                    [asr_chunk[i] for i in p_indices],
-                    p_harm,
-                    [all_hints[i] for i in p_indices],
-                    translator,
-                    source_lang=source_lang,
-                    target_lang=target_lang,
-                    glossary=norm_glossary,
-                    cancel_check=cancel_check,
-                )
-                p_harm = [
-                    sanitize_translated_subtitle_text(t) or t
-                    for t in _harmonize_indices(p_indices, p_harm)
-                ]
+            p_harm = _finalize_group_texts(p_indices, [p[1] for p in pending_tail])
             for idx, cleaned_tgt in zip(p_indices, p_harm):
                 translated_map[idx] = cleaned_tgt
                 if use_cache and not defer_cache_write and cleaned_tgt:

@@ -89,6 +89,7 @@ from core.infra.subtitle.writers import get_subtitle_writer
 from core.infra.repository.summary_repo import SqliteSummaryRepository
 from core.infra.translation.glossary_extractor import extract_glossary_with_translator
 from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
+from core.infra.translation.terminology_ko import correct_korean_translation_calques
 from core.infra.tts.pronunciation_ko import SessionPronunciationResolver
 from core.infra.tts.registry import TtsEngineRegistry
 from core.logger import get_logger
@@ -1294,6 +1295,7 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
     missing_indices: list[int] = []
     missing_inputs: list[str] = []
     cache_hits = 0
+    chapter_ctx = " ".join(t for t in raw_titles if t)
 
     for idx, title in enumerate(raw_titles):
         if not title:
@@ -1304,6 +1306,13 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
             cached = cache_repo.get(title, effective_src, target_lang, storage_key)
             if cached:
                 cleaned_cached = sanitize_translated_subtitle_text(cached) or cached
+                cleaned_cached = correct_korean_translation_calques(
+                    title,
+                    cleaned_cached,
+                    source_lang=effective_src,
+                    target_lang=target_lang,
+                    batch_source_context=chapter_ctx,
+                )
                 results[idx] = cleaned_cached
                 cache_hits += 1
                 continue
@@ -1323,6 +1332,14 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
             for idx, tr_txt in zip(missing_indices, batch_out):
                 orig = raw_titles[idx]
                 cleaned = sanitize_translated_subtitle_text(tr_txt or "")
+                if cleaned:
+                    cleaned = correct_korean_translation_calques(
+                        orig,
+                        cleaned,
+                        source_lang=effective_src,
+                        target_lang=target_lang,
+                        batch_source_context=chapter_ctx,
+                    )
                 final_txt = cleaned or orig
                 results[idx] = final_txt
                 if final_txt != orig:

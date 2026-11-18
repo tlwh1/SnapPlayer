@@ -20,6 +20,7 @@ from core.infra.translation.prompt_utils import (
     sanitize_translated_subtitle_text,
     clean_translation_response,
 )
+from core.infra.translation.terminology_ko import format_terminology_hints_block
 from core.logger import get_logger
 
 
@@ -132,10 +133,17 @@ class OpenAICompatTranslator(TranslatorInterface):
             if ctx_lines:
                 context_block = f"[직전 대사 문맥 (번역 출력에 포함하지 말 것)]\n{ctx_lines}\n\n"
         hints_block = format_cue_hints_block(line_hints, len(texts), target_lang=tgt_name)
+        term_block = format_terminology_hints_block(
+            texts,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            existing_glossary=norm_glossary,
+        )
 
         user_prompt = (
             f"{glossary_block}"
             f"{context_block}"
+            f"{term_block}"
             f"{hints_block}"
             f"[번역할 대사 목록 ({len(texts)}개)]\n"
             f"{json.dumps(texts, ensure_ascii=False)}"

@@ -1,0 +1,581 @@
+"""영→한 도메인 전문용어(외래어·관용표현) 자동 힌트 주입 및 직역 오역 교정 엔진.
+
+경량·중형 로컬 번역 모델(E2B / 4B / 12B / TranslateGemma 등)이
+'leaf shutter -> 잎 셔터', 'open gate -> 열린 문', 'hot shoe -> 뜨거운 신발'처럼
+단어 대 단어 직역(calque)을 생성하는 현상을 2단계로 방지·교정합니다:
+
+1. Tier 1 (프롬프트 힌트 자동 주입):
+   현재 번역 배치 원문에 등장하는 도메인 용어만 O(1) 수준으로 추출해
+   유저 메시지(KV Prefix Cache 비파괴 영역)에 용어 가이드를 주입합니다.
+2. Tier 2 (이중언어 직역 후처리 + 조사 자동 보정):
+   원문(source_text)과 번역문(translated_text)에 각각 원어 용어와 직역 오역 패턴이
+   동시에 존재할 때만 결정적으로 표준 한국어 용어로 치환하고, 뒤따르는 한국어 조사를
+   어말 종성에 맞춰 자동 교정합니다.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+from typing import Iterable, Optional
+
+from core.infra.korean_josa import sub_with_korean_josa
+
+
+@dataclass(frozen=True)
+class TerminologyRule:
+    """도메인 용어 힌트 및 이중언어 직역 교정 규칙."""
+
+    term: str
+    preferred_ko: str
+    src_pattern: re.Pattern[str]
+    calque_pattern: Optional[re.Pattern[str]] = None
+    src_context_pattern: Optional[re.Pattern[str]] = None
+    negative_src_context_pattern: Optional[re.Pattern[str]] = None
+    prompt_note: str = ""
+
+
+_CAMERA_CTX_RE = re.compile(
+    r"\b(?:camera|cameras|lens|lenses|shutter|shutters|sensor|sensors|fps|raw|iso|"
+    r"autofocus|af|nikon|canon|sony|fuji|fujifilm|leica|hasselblad|lumix|panasonic|"
+    r"olympus|pentax|exposure|aperture|frame|shooting|shoot|video|cinema|photo|photography)\b",
+    re.IGNORECASE,
+)
+_WEAPON_CTX_RE = re.compile(
+    r"\b(?:gun|guns|rifle|rifles|pistol|bullet|bullets|ammo|weapon|weapons|military|sniper|archery|target practice)\b",
+    re.IGNORECASE,
+)
+_TECH_CTX_RE = re.compile(
+    r"\b(?:pc|computer|windows|mac|macos|linux|cpu|gpu|ram|ssd|app|software|"
+    r"game|gaming|monitor|display|screen|code|coding|bug|crash|error|system|device|model)\b",
+    re.IGNORECASE,
+)
+
+
+def _rule(
+    term: str,
+    preferred_ko: str,
+    src_regex: str,
+    calque_regex: Optional[str] = None,
+    *,
+    src_context_pattern: Optional[re.Pattern[str]] = None,
+    negative_src_context_pattern: Optional[re.Pattern[str]] = None,
+    prompt_note: str = "",
+) -> TerminologyRule:
+    return TerminologyRule(
+        term=term,
+        preferred_ko=preferred_ko,
+        src_pattern=re.compile(src_regex, re.IGNORECASE),
+        calque_pattern=re.compile(calque_regex) if calque_regex else None,
+        src_context_pattern=src_context_pattern,
+        negative_src_context_pattern=negative_src_context_pattern,
+        prompt_note=prompt_note,
+    )
+
+
+_BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
+    # ── 카메라 · 사진 · 영상 제작 ──
+    _rule(
+        "leaf shutter",
+        "리프 셔터",
+        r"\bleaf[\s-]?shutters?\b",
+        r"(?:나뭇)?잎\s*셔터",
+        prompt_note="NOT 잎 셔터",
+    ),
+    _rule(
+        "rolling shutter",
+        "롤링 셔터",
+        r"\brolling[\s-]?shutters?\b",
+        r"(?:굴러가는|구르는|회전하는|말리는)\s*셔터",
+        prompt_note="NOT 구르는 셔터",
+    ),
+    _rule(
+        "global shutter",
+        "글로벌 셔터",
+        r"\bglobal[\s-]?shutters?\b",
+        r"(?:전역|세계적|전\s*세계)\s*셔터",
+        prompt_note="NOT 전역 셔터",
+    ),
+    _rule(
+        "focal plane shutter",
+        "포컬 플레인 셔터",
+        r"\bfocal[\s-]?plane[\s-]?shutters?\b",
+        r"초점\s*(?:평)?면\s*셔터",
+    ),
+    _rule(
+        "open gate",
+        "오픈 게이트",
+        r"\bopen[\s-]?gate\b",
+        r"(?:열린|개방형)\s*(?:문|게이트)",
+        prompt_note="NOT 열린 문",
+    ),
+    _rule(
+        "hot shoe",
+        "핫슈",
+        r"\bhot[\s-]?shoes?\b",
+        r"(?:뜨거운|더운)\s*신발",
+        prompt_note="NOT 뜨거운 신발",
+    ),
+    _rule(
+        "cold shoe",
+        "콜드슈",
+        r"\bcold[\s-]?shoes?\b",
+        r"(?:차가운|추운)\s*신발",
+        prompt_note="NOT 차가운 신발",
+    ),
+    _rule(
+        "bayonet mount",
+        "바요넷 마운트",
+        r"\bbayonet[\s-]?mounts?\b",
+        r"총검\s*마운트",
+    ),
+    _rule(
+        "full frame",
+        "풀프레임",
+        r"\bfull[\s-]?frame\b",
+        r"(?:전체|완전한|꽉\s*찬)\s*프레임",
+        prompt_note="NOT 전체 프레임",
+    ),
+    _rule(
+        "medium format",
+        "중형 포맷",
+        r"\bmedium[\s-]?format\b",
+        r"(?:중간|보통)\s*(?:형식|포맷)",
+        prompt_note="NOT 중간 형식",
+    ),
+    _rule(
+        "large format",
+        "대형 포맷",
+        r"\blarge[\s-]?format\b",
+        r"큰\s*형식",
+    ),
+    _rule(
+        "crop sensor",
+        "크롭 센서",
+        r"\bcrop[\s-]?sensors?\b",
+        r"(?:자르기|작물|수확)\s*센서",
+    ),
+    _rule(
+        "crop factor",
+        "크롭 팩터",
+        r"\bcrop[\s-]?factors?\b",
+        r"(?:자르기|작물|수확)\s*(?:계수|요소|인자|배율)",
+    ),
+    _rule(
+        "crop mode",
+        "크롭 모드",
+        r"\bcrop[\s-]?mode\b",
+        r"(?:자르기|작물|수확)\s*모드",
+    ),
+    _rule(
+        "prime lens",
+        "단렌즈",
+        r"\bprime\s+lens(?:es)?\b",
+        r"(?:소수|으뜸)\s*렌즈",
+        prompt_note="단렌즈 or 프라임 렌즈",
+    ),
+    _rule(
+        "kit lens",
+        "번들 렌즈",
+        r"\bkit\s+lens(?:es)?\b",
+        r"도구(?:\s*상자)?\s*렌즈",
+    ),
+    _rule(
+        "fisheye",
+        "어안 렌즈",
+        r"\bfish[\s-]?eye(?:\s+lens(?:es)?)?\b",
+        r"물고기\s*눈(?:\s*렌즈)?",
+    ),
+    _rule(
+        "tilt-shift",
+        "틸트 시프트",
+        r"\btilt[\s-]?shift\b",
+        r"기울기[\s-]?(?:이동|전환|변환)",
+    ),
+    _rule(
+        "depth of field",
+        "피사계 심도",
+        r"\bdepth\s+of\s+field\b",
+        r"(?:들판|필드|분야|현장)의\s*깊이",
+    ),
+    _rule(
+        "dynamic range",
+        "다이나믹 레인지",
+        r"\bdynamic\s+range\b",
+        r"(?:동적|역동적)\s*범위",
+    ),
+    _rule(
+        "white balance",
+        "화이트 밸런스",
+        r"\bwhite\s+balance\b",
+        r"(?:하얀|흰색|백색)\s*(?:균형|밸런스)",
+    ),
+    _rule(
+        "color science",
+        "컬러 사이언스",
+        r"\bcolor\s+science\b",
+        r"(?:색상|색채|색|컬러)\s*과학",
+    ),
+    _rule(
+        "color grading",
+        "컬러 그레이딩",
+        r"\bcolor\s+grad(?:e|ing)\b",
+        r"(?:색상|색채)\s*(?:등급|채점)",
+    ),
+    _rule(
+        "focus breathing",
+        "포커스 브리딩",
+        r"\bfocus\s+breathing\b",
+        r"초점\s*(?:호흡|숨쉬기)",
+    ),
+    _rule(
+        "focus peaking",
+        "포커스 피킹",
+        r"\bfocus\s+peaking\b",
+        r"초점\s*엿보기",
+    ),
+    _rule(
+        "focus hunting",
+        "포커스 헌팅",
+        r"\bfocus\s+hunting\b",
+        r"초점\s*사냥",
+    ),
+    _rule(
+        "weather sealing",
+        "방진방적",
+        r"\bweather[\s-]?seal(?:ed|ing)\b",
+        r"(?:날씨|기상)\s*(?:밀봉|차단|실링)",
+    ),
+    _rule(
+        "lens flare",
+        "렌즈 플레어",
+        r"\blens\s+flares?\b",
+        r"렌즈\s*(?:불꽃|섬광|신호탄)",
+    ),
+    _rule(
+        "dual native ISO",
+        "듀얼 네이티브 ISO",
+        r"\bdual\s+native\s+iso\b",
+        r"이중\s*(?:원주민|토착|고유)\s*ISO",
+    ),
+    _rule(
+        "zebra pattern",
+        "지브라 패턴",
+        r"\bzebra\s+patterns?\b",
+        r"얼룩말\s*패턴",
+    ),
+    _rule(
+        "false color",
+        "폴스 컬러",
+        r"\bfalse\s+color\b",
+        r"(?:거짓|가짜)\s*(?:색상|컬러)",
+    ),
+    _rule(
+        "readout speed",
+        "리드아웃 속도",
+        r"\bread[\s-]?out\s+speeds?\b",
+        r"(?:읽기|낭독)\s*속도",
+        src_context_pattern=_CAMERA_CTX_RE,
+    ),
+    _rule(
+        "mirrorless",
+        "미러리스",
+        r"\bmirror[\s-]?less\b",
+        r"거울(?:이)?\s*없는",
+    ),
+    _rule(
+        "viewfinder",
+        "뷰파인더",
+        r"\bview[\s-]?finders?\b",
+        r"(?:보기|전망)\s*찾기",
+    ),
+    _rule(
+        "rangefinder",
+        "레인지파인더",
+        r"\brange[\s-]?finders?\b",
+        r"거리\s*측정기",
+        src_context_pattern=_CAMERA_CTX_RE,
+    ),
+    _rule(
+        "burst shooting",
+        "연사 촬영",
+        r"\bburst\s+shooting\b",
+        r"(?:폭발|버스트)\s*사격",
+        negative_src_context_pattern=_WEAPON_CTX_RE,
+    ),
+    _rule(
+        "fast/continuous shooting",
+        "연사 촬영",
+        r"\b(?:fast|rapid|continuous|high[\s-]?speed)\s+shooting\b",
+        r"(?:빠른|고속|연속)\s*사격",
+        src_context_pattern=_CAMERA_CTX_RE,
+        negative_src_context_pattern=_WEAPON_CTX_RE,
+    ),
+    _rule(
+        "shooting",
+        "촬영",
+        r"\b(?:shooting|shoot)\b",
+        r"(?<![가-힣])사격",
+        src_context_pattern=_CAMERA_CTX_RE,
+        negative_src_context_pattern=_WEAPON_CTX_RE,
+        prompt_note="NOT 사격 (camera context)",
+    ),
+    _rule(
+        "form factor",
+        "폼 팩터",
+        r"\bform\s+factors?\b",
+        r"(?:형태|형식|양식)\s*(?:요소|요인|인자)",
+    ),
+    _rule(
+        "flagship",
+        "플래그십",
+        r"\bflagship\b",
+        r"(?:주력선|기함)",
+        src_context_pattern=re.compile(r"\b(?:camera|phone|smartphone|device|model|body|sensor|tech|series|nikon|sony|canon|apple|samsung)\b", re.IGNORECASE),
+    ),
+    # ── IT · AI · 소프트웨어 · 게임 ──
+    _rule(
+        "dark mode",
+        "다크 모드",
+        r"\bdark\s+mode\b",
+        r"(?:어두운|어둠|암흑)\s*모드",
+    ),
+    _rule(
+        "light mode",
+        "라이트 모드",
+        r"\blight\s+mode\b",
+        r"(?:밝은|빛)\s*모드",
+        src_context_pattern=_TECH_CTX_RE,
+    ),
+    _rule(
+        "open source",
+        "오픈소스",
+        r"\bopen[\s-]?source\b",
+        r"(?:열린|개방된)\s*(?:출처|원천|소스)",
+    ),
+    _rule(
+        "pull request",
+        "풀 리퀘스트",
+        r"\bpull\s+requests?\b",
+        r"(?:당기기|끌어오기)\s*요청",
+    ),
+    _rule(
+        "dead pixel",
+        "데드 픽셀",
+        r"\bdead\s+pixels?\b",
+        r"(?:죽은|사망한)\s*픽셀",
+    ),
+    _rule(
+        "hot pixel",
+        "핫 픽셀",
+        r"\bhot\s+pixels?\b",
+        r"(?:뜨거운|더운)\s*픽셀",
+    ),
+    _rule(
+        "ray tracing",
+        "레이 트레이싱",
+        r"\bray[\s-]?tracing\b",
+        r"(?:광선|빛줄기)\s*추적",
+    ),
+    _rule(
+        "refresh rate",
+        "주사율",
+        r"\brefresh\s+rates?\b",
+        r"(?:새로\s*고침|갱신)\s*(?:속도|비율|율)",
+    ),
+    _rule(
+        "motherboard",
+        "메인보드",
+        r"\bmother[\s-]?boards?\b",
+        r"(?:어머니|엄마|모체)\s*보드",
+    ),
+    _rule(
+        "overclocking",
+        "오버클럭",
+        r"\bover[\s-]?clock(?:ing|ed|s)?\b",
+        r"(?:과도한|초과)\s*시계|과클럭",
+    ),
+    _rule(
+        "blue screen",
+        "블루스크린",
+        r"\bblue\s+screens?\b",
+        r"파란\s*화면",
+        src_context_pattern=_TECH_CTX_RE,
+    ),
+    _rule(
+        "frame drop",
+        "프레임 드랍",
+        r"\bframe[\s-]?drops?\b",
+        r"프레임\s*(?:낙하|떨어짐|하락)",
+    ),
+    _rule(
+        "easter egg",
+        "이스터 에그",
+        r"\beaster\s+eggs?\b",
+        r"부활절\s*(?:달걀|계란)",
+        src_context_pattern=_TECH_CTX_RE,
+    ),
+    _rule(
+        "B-roll",
+        "B롤",
+        r"\bb[\s-]?rolls?\b",
+        r"B[\s-]?(?:빵|두루마리|롤빵)",
+    ),
+    _rule(
+        "noise canceling",
+        "노이즈 캔슬링",
+        r"\bnoise[\s-]?cancell?(?:ing|ation)\b",
+        r"소음\s*(?:취소|해지)",
+    ),
+)
+
+
+def is_korean_target_lang(target_lang: Optional[str]) -> bool:
+    clean = str(target_lang or "ko").strip().lower()
+    return clean in ("ko", "kor", "korean", "한국어") or clean.startswith("ko-")
+
+
+def is_english_or_auto_source(source_lang: Optional[str]) -> bool:
+    clean = str(source_lang or "").strip().lower()
+    return (
+        not clean
+        or clean == "auto"
+        or clean == "the source language"
+        or clean in ("en", "eng", "english", "영어")
+        or clean.startswith("en-")
+    )
+
+
+def extract_custom_glossary_keys(glossary: Optional[str]) -> set[str]:
+    """사용자 용어집(`원어=번역`)에서 소문자 키 집합을 추출합니다."""
+    keys: set[str] = set()
+    for raw_line in str(glossary or "").replace("\r\n", "\n").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "=" in line:
+            key = line.split("=", 1)[0].strip().lower()
+        elif ":" in line:
+            key = line.split(":", 1)[0].strip().lower()
+        else:
+            key = line.lower()
+        if key:
+            keys.add(key)
+    return keys
+
+
+def _is_overridden_by_glossary(rule: TerminologyRule, custom_keys: set[str]) -> bool:
+    if not custom_keys:
+        return False
+    term_low = rule.term.lower()
+    if term_low in custom_keys:
+        return True
+    return any(rule.src_pattern.search(k) is not None for k in custom_keys)
+
+
+def _rule_context_matches(rule: TerminologyRule, combined_source: str) -> bool:
+    if rule.negative_src_context_pattern is not None and rule.negative_src_context_pattern.search(combined_source):
+        return False
+    if rule.src_context_pattern is not None and not rule.src_context_pattern.search(combined_source):
+        return False
+    return True
+
+
+def extract_matching_terminology_hints(
+    lines: Iterable[str],
+    *,
+    source_lang: Optional[str] = "en",
+    target_lang: Optional[str] = "ko",
+    existing_glossary: Optional[str] = None,
+    max_entries: int = 12,
+) -> list[str]:
+    """현재 배치 원문에 등장한 도메인 용어만 골라 프롬프트용 힌트(`term=ko`) 목록을 반환합니다."""
+    if not is_korean_target_lang(target_lang) or not is_english_or_auto_source(source_lang):
+        return []
+    line_list = [str(x or "").strip() for x in lines if str(x or "").strip()]
+    if not line_list:
+        return []
+    combined_source = " ".join(line_list)
+    custom_keys = extract_custom_glossary_keys(existing_glossary)
+
+    hints: list[str] = []
+    seen_terms: set[str] = set()
+    for rule in _BUILTIN_EN_KO_RULES:
+        if rule.term in seen_terms:
+            continue
+        if _is_overridden_by_glossary(rule, custom_keys):
+            continue
+        if not rule.src_pattern.search(combined_source):
+            continue
+        if not _rule_context_matches(rule, combined_source):
+            continue
+        seen_terms.add(rule.term)
+        note_suffix = f" ({rule.prompt_note})" if rule.prompt_note else ""
+        hints.append(f"{rule.term}={rule.preferred_ko}{note_suffix}")
+        if len(hints) >= max_entries:
+            break
+    return hints
+
+
+def format_terminology_hints_block(
+    lines: Iterable[str],
+    *,
+    source_lang: Optional[str] = "en",
+    target_lang: Optional[str] = "ko",
+    existing_glossary: Optional[str] = None,
+    max_entries: int = 12,
+) -> str:
+    """KV Prefix Cache를 깨지 않고 유저 프롬프트에 삽입할 도메인 용어 힌트 블록을 생성합니다."""
+    hints = extract_matching_terminology_hints(
+        lines,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        existing_glossary=existing_glossary,
+        max_entries=max_entries,
+    )
+    if not hints:
+        return ""
+    rows = "\n".join(f"- {entry}" for entry in hints)
+    return (
+        "[Domain Terminology Hints - use these natural Korean terms, NEVER literal calques]\n"
+        f"{rows}\n\n"
+    )
+
+
+def correct_korean_translation_calques(
+    source_text: str,
+    translated_text: str,
+    *,
+    source_lang: Optional[str] = "en",
+    target_lang: Optional[str] = "ko",
+    batch_source_context: str = "",
+    custom_glossary: Optional[str] = None,
+) -> str:
+    """원문과 한국어 번역문 양쪽을 대조해 명백한 직역 오역만 교정하고 조사도 자동 보정합니다."""
+    src = str(source_text or "").strip()
+    tgt = str(translated_text or "").strip()
+    if not src or not tgt:
+        return tgt
+    if not is_korean_target_lang(target_lang) or not is_english_or_auto_source(source_lang):
+        return tgt
+
+    combined_ctx = f"{batch_source_context} {src}".strip() if batch_source_context else src
+    custom_keys = extract_custom_glossary_keys(custom_glossary)
+
+    fixed = tgt
+    for rule in _BUILTIN_EN_KO_RULES:
+        if rule.calque_pattern is None:
+            continue
+        if _is_overridden_by_glossary(rule, custom_keys):
+            continue
+        if not rule.src_pattern.search(src):
+            continue
+        if not _rule_context_matches(rule, combined_ctx):
+            continue
+        if rule.calque_pattern.search(fixed):
+            fixed = sub_with_korean_josa(
+                rule.calque_pattern,
+                lambda _m, rep=rule.preferred_ko: rep,
+                fixed,
+            )
+    return fixed
