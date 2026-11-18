@@ -1212,5 +1212,119 @@ def test_retranslate_only_skips_corrupted_spaceless_korean_states(tmp_path: Path
     mgr.stop_session(sess.session_id)
 
 
+def test_switch_video_persists_partial_progress_and_resumes_from_uncovered_gap(tmp_path: Path) -> None:
+    """처리 도중 다른 영상으로 전환했다가 다시 불러올 때 이전 구간 이어하기 및 개별 리스트 미완료 표시 검증."""
+    from core.domain.models import LiveSessionStatus, SavedSessionState
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository, build_live_state_key
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+    )
+    settings.ensure_directories()
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+
+    vid_a = tmp_path / "video_a.mp4"
+    vid_b = tmp_path / "video_b.mp4"
+    vid_a.write_bytes(b"video-a")
+    vid_b.write_bytes(b"video-b")
+
+    # 이전 다른 옵션으로 완료된 구버전 레코드가 있더라도 최신 작업이 미완료면 '미완료'로 판정되어야 함
+    repo.save(
+        SavedSessionState(
+            state_key="old-completed-version-a",
+            video_path=str(vid_a.resolve()),
+            duration_sec=1000.0,
+            playback_sec=990.0,
+            detected_language="en",
+            source_lang="en",
+            target_lang="ko",
+            intervals=[(0.0, 1000.0)],
+            segments=[SubtitleSegment(1, 0.0, 3.0, "old", "구버전", "en", "ko")],
+            is_completed=True,
+            media_title="Video A",
+        )
+    )
+
+    mgr = LivePlayerManager(
+        settings,
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+        state_repo=repo,
+    )
+    opts_a = LivePlayerOptions(
+        video_path=vid_a,
+        source_lang="en",
+        target_lang="ko",
+        buffer_mode="full",
+        media_title="Video A",
+    )
+    sess_a = mgr.create_session(opts_a, auto_start=False)
+    sess_a.duration_sec = 1000.0
+    sess_a.playback_sec = 130.0  # 시청률 13%
+    sess_a.detected_language = "en"
+    sess_a.status = LiveSessionStatus.STREAMING
+    sess_a._intervals.add(0.0, 500.0)  # 실제 자막 처리율 50% (00:00~08:20)
+    sess_a._segments = [
+        SubtitleSegment(1, 5.0, 9.0, "Hello world", "안녕 세상아", "en", "ko"),
+        SubtitleSegment(2, 492.0, 498.0, "Halfway done", "절반 진행됐어요", "en", "ko"),
+    ]
+
+    # 다른 영상 B를 열면 기존 활성 세션 A가 안전 중지·저장됨
+    opts_b = LivePlayerOptions(
+        video_path=vid_b,
+        source_lang="en",
+        target_lang="ko",
+        buffer_mode="full",
+        media_title="Video B",
+    )
+    sess_b = mgr.create_session(opts_b, auto_start=False)
+    sess_b.duration_sec = 100.0
+    sess_b.playback_sec = 10.0
+    sess_b.status = LiveSessionStatus.STREAMING
+    sess_b._intervals.add(0.0, 30.0)
+    sess_b._segments = [SubtitleSegment(1, 1.0, 4.0, "Video B", "영상 B", "en", "ko")]
+    sess_b._persist_state(is_completed=False)
+
+    saved_items = mgr.list_saved_videos()
+    item_a = next(it for it in saved_items if it["video_path"] == str(vid_a.resolve()))
+    assert item_a["is_completed"] is False
+    assert item_a["has_completed_version"] is True
+    assert item_a["state_count"] == 2
+    assert item_a["covered_sec"] == 500.0
+    assert item_a["covered_pct"] == 50.0
+    assert item_a["progress_pct"] == 50.0  # 시청률 13%가 아닌 자막 처리율 50%
+    assert item_a["watch_pct"] == 13.0
+
+    item_b = next(it for it in saved_items if it["video_path"] == str(vid_b.resolve()))
+    assert item_b["is_active_processing"] is True
+    assert item_b["covered_pct"] == 30.0
+
+    # 다시 영상 A를 불러오면 기존 세그먼트·시청위치·구간이 복원되고 500초(미처리 구간)부터 이어서 계획됨
+    resumed_a = mgr.create_session(
+        LivePlayerOptions(
+            video_path=vid_a,
+            source_lang="en",
+            target_lang="ko",
+            buffer_mode="full",
+            media_title="Video A",
+        ),
+        auto_start=False,
+    )
+    assert resumed_a._state_key == build_live_state_key(opts_a, settings)
+    assert resumed_a.restored_from_save is True
+    assert resumed_a.playback_sec == 130.0
+    assert len(resumed_a._segments) == 2
+    assert resumed_a.status != LiveSessionStatus.COMPLETED
+    with resumed_a._cond:
+        next_plan = resumed_a._plan_next_chunk_locked()
+    assert next_plan is not None
+    assert next_plan.chunk_start >= 500.0
+    mgr.stop_session(resumed_a.session_id)
+
+
+
 
 

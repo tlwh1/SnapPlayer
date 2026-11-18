@@ -653,6 +653,7 @@ class LivePlayerSession:
         self._speaker_ref_lock = threading.Lock()
         self._backup_revision: int = 0
         self._last_saved_backup_sig: Optional[tuple[Any, ...]] = None
+        self._last_persist_monotonic: float = 0.0
         self.backup_file_path: Optional[Path] = None
         self._restore_saved_state()
 
@@ -752,6 +753,12 @@ class LivePlayerSession:
             return
 
         self.duration_sec = max(0.0, float(effective_saved.duration_sec))
+        saved_pb = max(0.0, float(getattr(effective_saved, "playback_sec", 0.0) or 0.0))
+        if float(self.options.start_sec or 0.0) <= 0.0 and saved_pb > 0.0:
+            if self.duration_sec > 0.0 and saved_pb >= max(0.0, self.duration_sec - 2.0) and self.duration_sec >= 15.0:
+                self.playback_sec = 0.0
+            else:
+                self.playback_sec = min(saved_pb, max(0.0, self.duration_sec - 0.5)) if self.duration_sec > 0.0 else saved_pb
         if effective_saved.detected_language:
             self.detected_language = effective_saved.detected_language
             if self._locked_source_lang is None and effective_saved.detected_language not in ("", "auto"):
@@ -1521,11 +1528,20 @@ class LivePlayerSession:
         if self._state_repo is not None and self._state_key:
             try:
                 comp_bytes = self._state_repo.save(snapshot)
+                self._last_persist_monotonic = time.monotonic()
                 with self._cond:
                     self.saved_compressed_bytes = int(comp_bytes)
             except Exception as exc:
                 logger.warning("작업 상태 자동 저장 실패 (%s): %s", self.session_id, exc)
         self._export_portable_backup(snapshot=snapshot)
+
+    def _maybe_persist_incremental(self, *, min_interval_sec: float = 4.0) -> None:
+        """장편 청크/기존자막 처리 중 중간 진행률(구간·세그먼트)을 주기적으로 체크포인트 저장합니다."""
+        if not self._persistence_enabled or self.stop_flag:
+            return
+        if (time.monotonic() - float(self._last_persist_monotonic or 0.0)) < float(min_interval_sec):
+            return
+        self._persist_state(is_completed=False)
 
     def _build_speaker_clusterer(self) -> OnlineSpeakerClusterer:
         cache_dir = None
@@ -3605,6 +3621,7 @@ class LivePlayerSession:
                             "gpu_total_vram_mb": gpu.total_vram_mb,
                         }
                     )
+            self._maybe_persist_incremental(min_interval_sec=4.0)
 
     def _resolve_live_compute_type(self) -> str:
         """16GB급 GPU에서 Qwen3 GPU 더빙 공존 시 Faster-Whisper int8_float16으로 VRAM을 절약합니다."""
@@ -4004,6 +4021,8 @@ class LivePlayerSession:
         finally:
             self._stop_tier2_worker(wait=True)
             self._prefetcher.clear()
+            if self.stop_flag and self._persistence_enabled:
+                self._persist_state()
             with self._cond:
                 self._close_subscribers_locked()
             shutil.rmtree(
@@ -4419,6 +4438,8 @@ class LivePlayerSession:
                     if advance_scheduler and not batch_advanced:
                         self._batch_scheduler.advance()
                         batch_advanced = True
+
+                self._maybe_persist_incremental(min_interval_sec=4.0)
 
                 if tier2_async and draft_subs_for_tier2:
                     self._enqueue_tier2(
@@ -5011,19 +5032,109 @@ class LivePlayerManager:
         clear_fn = getattr(self._cache, "clear_all", None)
         return int(clear_fn()) if callable(clear_fn) else 0
 
+    def _collect_live_session_overlays(self) -> dict[str, dict[str, Any]]:
+        """현재 메모리에 올라온 활성/최근 세션의 실시간 처리율 스냅샷을 영상 경로 기준으로 반환합니다."""
+        with self._lock:
+            sessions = list(self._sessions.values())
+        overlays: dict[str, dict[str, Any]] = {}
+        for sess in sessions:
+            try:
+                vp = sess.options.source_url or str(sess.options.video_path.resolve())
+            except Exception:
+                vp = sess.options.source_url or str(sess.options.video_path)
+            norm_key = str(vp or "").strip().lower()
+            if not norm_key:
+                continue
+            with sess._cond:
+                dur = max(0.0, float(sess.duration_sec or 0.0))
+                pb = max(0.0, float(sess.playback_sec or 0.0))
+                is_comp = sess.status == LiveSessionStatus.COMPLETED or (
+                    dur > 0.0 and sess._intervals.covered_span_in_range(0.0, dur) >= dur - 0.5
+                )
+                cov_sec = round(
+                    dur if is_comp else (sess._intervals.covered_span_in_range(0.0, dur) if dur > 0.0 else 0.0),
+                    2,
+                )
+                cov_pct = 100.0 if is_comp else (round(min(100.0, (cov_sec / dur) * 100.0), 1) if dur > 0.0 else 0.0)
+                is_active_proc = (
+                    not sess.stop_flag
+                    and sess.status in (LiveSessionStatus.LOADING, LiveSessionStatus.STREAMING, LiveSessionStatus.SEEKING)
+                )
+                seg_cnt = len(sess._segments)
+                det_lang = str(sess.detected_language or "")
+                media_title = str(sess.options.media_title or "").strip()
+                saved_bytes = int(sess.saved_compressed_bytes or 0)
+                cur_status = sess.status.value
+            if is_comp or cov_sec > 0.0 or seg_cnt > 0 or is_active_proc:
+                overlays[norm_key] = {
+                    "state_key": sess._state_key,
+                    "video_path": vp,
+                    "title": media_title,
+                    "is_youtube": norm_key.startswith(("http://", "https://")),
+                    "duration_sec": round(dur, 2),
+                    "playback_sec": round(pb, 2),
+                    "watch_pct": round(min(100.0, (pb / dur) * 100.0), 1) if dur > 0.0 else 0.0,
+                    "covered_sec": cov_sec,
+                    "covered_pct": cov_pct,
+                    "progress_pct": cov_pct,
+                    "segment_count": seg_cnt,
+                    "is_completed": bool(is_comp),
+                    "is_active_processing": bool(is_active_proc),
+                    "active_status": cur_status,
+                    "detected_language": det_lang,
+                    "total_compressed_bytes": saved_bytes,
+                }
+        return overlays
+
     def list_recent_sessions(self, limit: int = 12) -> list[dict[str, Any]]:
         """저장된 최근 시청/자막화 영상 목록을 반환합니다."""
         list_fn = getattr(self._state_repo, "list_recent", None)
-        if not callable(list_fn):
-            return []
-        return list(list_fn(limit=limit))
+        items = list(list_fn(limit=limit)) if callable(list_fn) else []
+        overlays = self._collect_live_session_overlays()
+        if overlays:
+            for item in items:
+                norm_key = str(item.get("video_path") or "").strip().lower()
+                ov = overlays.get(norm_key)
+                if ov:
+                    item.update(
+                        {
+                            "duration_sec": ov["duration_sec"] or item.get("duration_sec", 0.0),
+                            "playback_sec": ov["playback_sec"],
+                            "covered_sec": ov["covered_sec"],
+                            "covered_pct": ov["covered_pct"],
+                            "segment_count": max(int(item.get("segment_count") or 0), ov["segment_count"]),
+                            "is_completed": ov["is_completed"],
+                            "is_active_processing": ov["is_active_processing"],
+                        }
+                    )
+        return items
 
     def list_saved_videos(self, limit: int = 200) -> list[dict[str, Any]]:
-        """저장된 전체 영상 및 작업 상태 그룹 목록을 반환합니다."""
+        """저장된 전체 영상 및 작업 상태 그룹 목록을 반환합니다(실시간 활성 세션 상태 포함)."""
         list_fn = getattr(self._state_repo, "list_saved_videos", None)
-        if callable(list_fn):
-            return list(list_fn(limit=limit))
-        return self.list_recent_sessions(limit=limit)
+        items = list(list_fn(limit=limit)) if callable(list_fn) else self.list_recent_sessions(limit=limit)
+        overlays = self._collect_live_session_overlays()
+        if not overlays:
+            return items
+        seen: set[str] = set()
+        for item in items:
+            norm_key = str(item.get("video_path") or "").strip().lower()
+            seen.add(norm_key)
+            ov = overlays.get(norm_key)
+            if ov:
+                item["duration_sec"] = ov["duration_sec"] or item.get("duration_sec", 0.0)
+                item["playback_sec"] = ov["playback_sec"]
+                item["watch_pct"] = ov["watch_pct"]
+                item["covered_sec"] = ov["covered_sec"]
+                item["covered_pct"] = ov["covered_pct"]
+                item["progress_pct"] = ov["covered_pct"]
+                item["segment_count"] = max(int(item.get("segment_count") or 0), ov["segment_count"])
+                item["is_completed"] = ov["is_completed"]
+                item["is_active_processing"] = ov["is_active_processing"]
+                item["active_status"] = ov["active_status"]
+                if ov["title"] and not item.get("title"):
+                    item["title"] = ov["title"]
+        return items
 
     def delete_recent_session(
         self,

@@ -24,6 +24,49 @@ from core.infra.translation.prompt_utils import glossary_digest
 from core.infra.subtitle.source_profile import build_subtitle_input_profile
 
 
+def _compute_covered_stats(
+    raw_intervals: Any,
+    duration_sec: float,
+    is_completed: bool,
+) -> tuple[float, float]:
+    """직렬화된 구간 목록(iv)을 병합해 실제 자막 처리 길이(초)와 완료율(%)을 계산합니다."""
+    dur = max(0.0, float(duration_sec or 0.0))
+    if is_completed and dur > 0.0:
+        return round(dur, 2), 100.0
+    parsed: list[tuple[float, float]] = []
+    for iv in (raw_intervals or []):
+        if not isinstance(iv, (list, tuple)) or len(iv) < 2:
+            continue
+        try:
+            s = max(0.0, float(iv[0]))
+            e = float(iv[1])
+        except (TypeError, ValueError):
+            continue
+        if dur > 0.0:
+            e = min(dur, e)
+        if e > s:
+            parsed.append((s, e))
+    if not parsed:
+        return 0.0, (100.0 if is_completed else 0.0)
+    parsed.sort(key=lambda item: item[0])
+    merged_span = 0.0
+    cur_s, cur_e = parsed[0]
+    for s, e in parsed[1:]:
+        if s <= cur_e + 0.05:
+            if e > cur_e:
+                cur_e = e
+        else:
+            merged_span += cur_e - cur_s
+            cur_s, cur_e = s, e
+    merged_span += cur_e - cur_s
+    if dur > 0.0:
+        merged_span = min(dur, merged_span)
+        pct = round(min(100.0, (merged_span / dur) * 100.0), 1)
+    else:
+        pct = 100.0 if is_completed else 0.0
+    return round(merged_span, 2), pct
+
+
 def build_live_state_key(options: LivePlayerOptions, settings: Optional[AppSettings] = None) -> str:
     """영상 파일 메타데이터(경로·크기·수정시각)와 ASR/번역 모델 조합으로 고유 키를 생성합니다.
 
@@ -375,22 +418,28 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
 
             playback_sec = 0.0
             media_title = ""
+            raw_iv: Any = None
             try:
                 data = json.loads(zlib.decompress(bytes(payload_blob)).decode("utf-8"))
                 playback_sec = float(data.get("p", 0.0) or 0.0)
                 media_title = str(data.get("t") or "").strip()
+                raw_iv = data.get("iv")
             except Exception:
                 pass
 
             is_yt = raw_path.lower().startswith(("http://", "https://"))
+            dur_val = round(float(duration_sec or 0.0), 2)
+            cov_sec, cov_pct = _compute_covered_stats(raw_iv, dur_val, bool(is_completed))
             results.append(
                 {
                     "state_key": str(state_key),
                     "video_path": raw_path,
                     "title": media_title,
                     "is_youtube": is_yt,
-                    "duration_sec": round(float(duration_sec or 0.0), 2),
+                    "duration_sec": dur_val,
                     "playback_sec": round(playback_sec, 2),
+                    "covered_sec": cov_sec,
+                    "covered_pct": cov_pct,
                     "segment_count": int(seg_count or 0),
                     "is_completed": bool(is_completed),
                     "updated_at": str(updated_at or ""),
@@ -440,16 +489,19 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             media_title = ""
             detected_lang = ""
             has_user_edits = False
+            raw_iv: Any = None
             try:
                 data = json.loads(zlib.decompress(bytes(payload_blob)).decode("utf-8"))
                 playback_sec = float(data.get("p", 0.0) or 0.0)
                 media_title = str(data.get("t") or "").strip()
                 detected_lang = str(data.get("lang") or data.get("sl") or "").strip()
                 has_user_edits = bool(data.get("ue", False))
+                raw_iv = data.get("iv")
             except Exception:
                 pass
 
             c_bytes = int(comp_bytes or len(payload_blob or b""))
+            row_completed = bool(is_completed)
             existing = grouped.get(norm_key)
             if existing is None:
                 if len(order) >= max_items:
@@ -457,7 +509,9 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 is_yt = raw_path.lower().startswith(("http://", "https://"))
                 dur = round(float(duration_sec or 0.0), 2)
                 pb = round(playback_sec, 2)
-                progress_pct = round(min(100.0, (pb / dur) * 100.0), 1) if dur > 0 else 0.0
+                cov_sec, cov_pct = _compute_covered_stats(raw_iv, dur, row_completed)
+                watch_pct = round(min(100.0, (pb / dur) * 100.0), 1) if dur > 0 else 0.0
+                # 진행률(%)은 시청 위치가 아닌 실제 자막 처리 완료율 기준으로 제공
                 grouped[norm_key] = {
                     "state_key": str(state_key),
                     "video_path": raw_path,
@@ -465,9 +519,14 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                     "is_youtube": is_yt,
                     "duration_sec": dur,
                     "playback_sec": pb,
-                    "progress_pct": progress_pct,
+                    "watch_pct": watch_pct,
+                    "covered_sec": cov_sec,
+                    "covered_pct": cov_pct,
+                    "progress_pct": cov_pct,
                     "segment_count": int(seg_count or 0),
-                    "is_completed": bool(is_completed),
+                    "is_completed": row_completed,
+                    "has_completed_version": row_completed,
+                    "completed_state_count": 1 if row_completed else 0,
                     "detected_language": detected_lang,
                     "has_user_edits": has_user_edits,
                     "state_count": 1,
@@ -480,8 +539,9 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 existing["total_compressed_bytes"] += c_bytes
                 if not existing["title"] and media_title:
                     existing["title"] = media_title
-                if is_completed:
-                    existing["is_completed"] = True
+                if row_completed:
+                    existing["has_completed_version"] = True
+                    existing["completed_state_count"] += 1
                 if has_user_edits:
                     existing["has_user_edits"] = True
 

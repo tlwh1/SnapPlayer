@@ -585,6 +585,8 @@ function mergeRecentEntries(filterText = "") {
       is_youtube: isYt,
       duration_sec: Number(item.duration_sec || 0),
       playback_sec: Number(item.playback_sec || 0),
+      covered_sec: Number(item.covered_sec || 0),
+      covered_pct: Number(item.covered_pct ?? item.progress_pct ?? 0),
       segment_count: Number(item.segment_count || 0),
       is_completed: Boolean(item.is_completed),
       has_server_state: true,
@@ -623,10 +625,16 @@ function formatRecentSubMeta(entry) {
   const parts = [];
   if (entry.is_completed) {
     parts.push("완료");
-  } else if (entry.playback_sec > 3 && entry.duration_sec > 0) {
-    parts.push(`이어보기 ${formatClock(entry.playback_sec)} / ${formatClock(entry.duration_sec)}`);
-  } else if (entry.duration_sec > 0) {
-    parts.push(formatClock(entry.duration_sec));
+  } else {
+    const covPct = Math.round(Number(entry.covered_pct || 0));
+    if (entry.has_server_state && (entry.segment_count > 0 || covPct > 0)) {
+      parts.push(`미완료 ${covPct}%`);
+    }
+    if (entry.playback_sec > 3 && entry.duration_sec > 0) {
+      parts.push(`이어보기 ${formatClock(entry.playback_sec)} / ${formatClock(entry.duration_sec)}`);
+    } else if (entry.duration_sec > 0) {
+      parts.push(formatClock(entry.duration_sec));
+    }
   }
   if (entry.segment_count > 0) {
     parts.push(`${entry.segment_count}자막`);
@@ -6716,8 +6724,12 @@ async function startLiveSession(opts = {}) {
             msg.saved_bytes > 0
               ? ` (${Math.max(1, Math.round(Number(msg.saved_bytes) / 1024))}KB)`
               : "";
+          const covNote =
+            msg.buffer_percent !== undefined && Number(msg.buffer_percent) > 0
+              ? ` · ${Math.round(Number(msg.buffer_percent))}% 처리됨`
+              : "";
           el("liveStatusMessage").textContent =
-            `저장된 진행 상태 복원${kb} — 미완료 구간 이어서 작업 중...`;
+            `저장된 진행 상태 복원${kb}${covNote} — 미완료 구간 이어서 작업 중...`;
         }
         if (msg.buffer_percent !== undefined) {
           const isReady = msg.status === "paused_lookahead";
@@ -10906,11 +10918,17 @@ function renderSavedVideosList() {
   if (!listEl) return;
   const visible = _getFilteredSavedVideos();
   const allItems = savedVideosCtrl.items || [];
+  const incompleteCount = allItems.filter((it) => !it.is_completed).length;
+  const incompleteFilterBtn = document.querySelector('#savedVideosModal [data-saved-filter="incomplete"]');
+  if (incompleteFilterBtn) {
+    incompleteFilterBtn.textContent = incompleteCount > 0 ? `미완료 (${incompleteCount})` : "미완료";
+  }
   const summaryLine = el("savedVideosSummaryLine");
   if (summaryLine) {
     const totalStates = allItems.reduce((acc, it) => acc + Number(it.state_count || 1), 0);
     const totalBytes = allItems.reduce((acc, it) => acc + Number(it.total_compressed_bytes || 0), 0);
-    summaryLine.textContent = `영상 ${allItems.length}개 · 저장 작업 ${totalStates}건 (${formatCompactBytes(totalBytes)})`;
+    const incNote = incompleteCount > 0 ? ` (미완료 ${incompleteCount}개)` : " (모두 완료)";
+    summaryLine.textContent = `영상 ${allItems.length}개${incNote} · 저장 작업 ${totalStates}건 (${formatCompactBytes(totalBytes)})`;
   }
 
   _syncSavedSelectionUI(visible);
@@ -10956,9 +10974,22 @@ function renderSavedVideosList() {
     kindBadge.textContent = item.is_youtube ? "YouTube" : "로컬";
     titleRow.appendChild(kindBadge);
 
+    const covPct = Math.round(Number(item.covered_pct ?? item.progress_pct ?? 0));
     const statusBadge = document.createElement("span");
-    statusBadge.className = `saved-mini-pill ${item.is_completed ? "ok" : "warn"}`;
-    statusBadge.textContent = item.is_completed ? "완료" : `진행 ${Math.round(Number(item.progress_pct || 0))}%`;
+    if (item.is_active_processing) {
+      statusBadge.className = "saved-mini-pill";
+      statusBadge.style.borderColor = "rgba(56, 189, 248, 0.5)";
+      statusBadge.style.color = "#7dd3fc";
+      statusBadge.textContent = `처리 중 · 자막 ${covPct}%`;
+      statusBadge.title = "현재 실시간 자막화·번역을 진행 중입니다.";
+    } else if (item.is_completed) {
+      statusBadge.className = "saved-mini-pill ok";
+      statusBadge.textContent = "완료";
+    } else {
+      statusBadge.className = "saved-mini-pill warn";
+      statusBadge.textContent = `미완료 · 자막 ${covPct}%`;
+      statusBadge.title = "전체 영상 자막이 아직 완료되지 않았습니다. '이어서 처리'를 누르면 남은 구간부터 이어서 작업합니다.";
+    }
     titleRow.appendChild(statusBadge);
 
     if (Number(item.state_count || 1) > 1) {
@@ -10967,6 +10998,14 @@ function renderSavedVideosList() {
       verBadge.textContent = `${item.state_count}버전`;
       verBadge.title = "다른 번역 모델·옵션으로 저장된 작업 기록 개수";
       titleRow.appendChild(verBadge);
+    }
+
+    if (!item.is_completed && item.has_completed_version) {
+      const compVerBadge = document.createElement("span");
+      compVerBadge.className = "saved-mini-pill ok";
+      compVerBadge.textContent = "이전 완료본 있음";
+      compVerBadge.title = "현재 설정 작업은 미완료 상태이지만, 다른 옵션/모델로 완료된 이전 버전이 있습니다.";
+      titleRow.appendChild(compVerBadge);
     }
 
     if (currentPath && item.video_path.toLowerCase() === currentPath) {
@@ -10985,7 +11024,15 @@ function renderSavedVideosList() {
 
     const metaEl = document.createElement("div");
     metaEl.className = "saved-video-meta";
-    const durText = item.duration_sec > 0 ? `${formatClock(item.playback_sec || 0)} / ${formatClock(item.duration_sec)}` : "재생시간 미상";
+    const durVal = Number(item.duration_sec || 0);
+    const covSec = Number(item.covered_sec || 0);
+    const pbSec = Number(item.playback_sec || 0);
+    let durText = "재생시간 미상";
+    if (durVal > 0) {
+      durText = !item.is_completed
+        ? `자막처리 ${formatClock(covSec)}/${formatClock(durVal)} · 시청 ${formatClock(pbSec)}`
+        : `시청 ${formatClock(pbSec)} / ${formatClock(durVal)}`;
+    }
     const dateText = _formatIsoShort(item.updated_at);
     metaEl.textContent = `자막 ${Number(item.segment_count || 0)}줄 · ${durText} · ${formatCompactBytes(item.total_compressed_bytes || 0)}${dateText ? ` · ${dateText}` : ""}`;
     info.appendChild(metaEl);
@@ -11002,8 +11049,10 @@ function renderSavedVideosList() {
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.className = "btn btn-primary btn-xs";
-    openBtn.textContent = "▶ 열기";
-    openBtn.title = "저장된 자막으로 바로 이어보기";
+    openBtn.textContent = !item.is_completed && !item.is_active_processing ? "▶ 이어서 처리" : "▶ 열기";
+    openBtn.title = !item.is_completed
+      ? "저장된 자막을 불러오고 미처리 구간부터 이어서 처리합니다"
+      : "저장된 자막으로 바로 이어보기";
     openBtn.addEventListener("click", () => {
       closeSavedVideosModal();
       closeSettingsModal();
