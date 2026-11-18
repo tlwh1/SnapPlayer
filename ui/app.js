@@ -1397,9 +1397,12 @@ function createOverlayController(cfg) {
     const primaryText = displayMode === "source"
       ? sourceText || translatedText
       : translatedText || sourceText;
-    const secondaryText = displayMode === "both" && sourceText && sourceText !== primaryText
-      ? sourceText
-      : "";
+    const isSameNormalized =
+      normalizeComparableSubtitleText(sourceText) === normalizeComparableSubtitleText(primaryText);
+    const secondaryText =
+      displayMode === "both" && sourceText && !isSameNormalized
+        ? sourceText
+        : "";
     if (!primaryText) {
       if (lastRenderKey !== "__empty__") {
         lastRenderKey = "__empty__";
@@ -2190,9 +2193,39 @@ function updatePlayerSettingSummary() {
     } else if (backend === "openai_compat") {
       modelShort = "외부 LLM";
     }
-    const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어" };
+function normalizeComparableSubtitleText(text) {
+  return String(text || "").replace(/\s+/g, " ").trim();
+}
+
+function getEffectiveKoreanTargetLang() {
+  const enabled = Boolean(el("playerKoreanForeignEnabled")?.checked);
+  if (!enabled) return "ko";
+  return String(el("playerKoreanForeignLang")?.value || "en").split("-")[0].trim().toLowerCase() || "en";
+}
+
+function resolvePlayerTargetLangForSource(srcLang) {
+  const baseSrc = String(srcLang || "").split("-")[0].trim().toLowerCase();
+  if (baseSrc === "ko") {
+    return getEffectiveKoreanTargetLang();
+  }
+  return "ko";
+}
+
+function syncKoreanForeignUiDisabledState() {
+  const sel = el("playerKoreanForeignLang");
+  if (sel) {
+    sel.disabled = !Boolean(el("playerKoreanForeignEnabled")?.checked);
+  }
+}
+
+    const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
     const srcShort = langShortMap[langCode] || langCode;
-    quickChipText.textContent = `${modelShort} · ${srcShort} · ${regLabel}`;
+    const effKoTgt = getEffectiveKoreanTargetLang();
+    const koOutBadge =
+      effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
+        ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
+        : "";
+    quickChipText.textContent = `${modelShort} · ${srcShort}${koOutBadge} · ${regLabel}`;
   }
 }
 
@@ -2201,6 +2234,8 @@ function savePlayerSettings() {
     const payload = {
       asrPreset: el("playerAsrPreset")?.value || "",
       sourceLang: el("playerSourceLang")?.value || "auto",
+      koreanForeignEnabled: Boolean(el("playerKoreanForeignEnabled")?.checked ?? false),
+      koreanForeignLang: el("playerKoreanForeignLang")?.value || "en",
       autoLangPreset: Boolean(el("playerAutoLangPreset")?.checked ?? true),
       autoLangDefaultApplied: true,
       translatorBackend: el("playerTranslatorBackend")?.value || "llm_local",
@@ -2298,6 +2333,13 @@ function loadSavedPlayerSettings() {
     if (saved.preferredRegister && el("playerPreferredRegister")) {
       el("playerPreferredRegister").value = saved.preferredRegister;
     }
+    if (typeof saved.koreanForeignEnabled === "boolean" && el("playerKoreanForeignEnabled")) {
+      el("playerKoreanForeignEnabled").checked = saved.koreanForeignEnabled;
+    }
+    if (saved.koreanForeignLang && el("playerKoreanForeignLang")) {
+      el("playerKoreanForeignLang").value = saved.koreanForeignLang;
+    }
+    syncKoreanForeignUiDisabledState();
     if (typeof saved.conciseDubbing === "boolean" && el("playerConciseDubbing")) {
       el("playerConciseDubbing").checked = saved.conciseDubbing;
     }
@@ -2646,14 +2688,17 @@ function buildBatchJobPayload(videoPath, formats) {
       ? el("llmModel").value.trim()
       : null;
 
+  const batchSourceLang = el("sourceLang").value;
+  const batchKoTgt = el("batchKoreanTargetLang")?.value || "ko";
   return {
     video_path: videoPath,
     save_next_to_video: el("saveNextToVideo").checked,
     output_formats: formats,
     asr_backend: el("asrBackend").value,
     asr_preset: el("asrPreset").value,
-    source_lang: el("sourceLang").value,
-    target_lang: "ko",
+    source_lang: batchSourceLang,
+    target_lang: batchSourceLang === "ko" ? batchKoTgt : "ko",
+    korean_target_lang: batchKoTgt,
     translator_backend: translator,
     translator_model: translatorModel,
     llm_base_url: el("llmBaseUrl").value.trim(),
@@ -3469,17 +3514,23 @@ function renderChapterMenuList(activeIdx = 0) {
 async function translateLiveChaptersAsync(token) {
   const chapters = Array.isArray(state.liveChapters) ? state.liveChapters : [];
   if (!chapters.length) return;
+  const activeSrcLang = state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto";
+  const targetLang = resolvePlayerTargetLangForSource(activeSrcLang);
   const needsTranslate = chapters.some((ch) => {
     const t = String(ch.title || "").trim();
-    return t && !/[가-힣]/.test(t);
+    if (!t) return false;
+    if (targetLang === "ko") return !/[가-힣]/.test(t);
+    return /[가-힣\u3040-\u30ff\u4e00-\u9fff]/.test(t);
   });
   const badge = el("liveChapterTranslateState");
   if (!needsTranslate) {
     if (badge) badge.classList.add("hidden");
     return;
   }
+  const tgtLabelMap = { ko: "한국어", en: "영어", ja: "일본어", zh: "중국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
+  const tgtLabel = tgtLabelMap[targetLang] || targetLang.toUpperCase();
   if (badge) {
-    badge.textContent = "한국어 번역 중...";
+    badge.textContent = `${tgtLabel} 번역 중...`;
     badge.classList.remove("hidden");
   }
   try {
@@ -3494,7 +3545,7 @@ async function translateLiveChaptersAsync(token) {
       body: JSON.stringify({
         titles: chapters.map((ch) => String(ch.title || "")),
         source_lang: el("playerSourceLang")?.value || "auto",
-        target_lang: "ko",
+        target_lang: targetLang,
         translator_backend: translator,
         translator_model: translatorModel,
         llm_base_url: el("playerLlmBaseUrl")?.value.trim() || "",
@@ -4022,13 +4073,20 @@ function ensureActiveSessionSpeakerAnalysis(forceEnable = false) {
     .catch(() => {});
 }
 
-function syncLiveTtsForSourceLang(langCode) {
+function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
   const baseLang = String(langCode || "").split("-")[0].trim().toLowerCase();
   const ttsChk = el("liveTtsEnabled");
   const ttsSubBox = el("liveTtsSubControls");
+  const effTarget =
+    baseLang === "ko"
+      ? String(effectiveTargetOverride || getEffectiveKoreanTargetLang()).split("-")[0].trim().toLowerCase() || "ko"
+      : "ko";
+  if (typeof liveTtsDubber !== "undefined" && liveTtsDubber) {
+    liveTtsDubber.updateConfig({ lang: effTarget });
+  }
   if (!ttsChk) return;
 
-  if (baseLang === "ko") {
+  if (baseLang === "ko" && effTarget === "ko") {
     if (ttsChk.checked && !state.liveTtsManualKoreanOverride) {
       state.liveTtsAutoPausedForKorean = true;
       ttsChk.checked = false;
@@ -4042,18 +4100,23 @@ function syncLiveTtsForSourceLang(langCode) {
       syncSettingsTtsMirrors();
       showToast(
         "한국어 영상 감지",
-        "원음 보호를 위해 AI 더빙을 일시 중지했습니다. 필요하면 더빙 스위치를 다시 켤 수 있습니다."
+        "원음 보호를 위해 AI 더빙을 일시 중지했습니다. 타국어(영어 등) 더빙을 원하면 설정에서 켤 수 있습니다."
       );
     }
     return;
   }
 
-  if (baseLang && baseLang !== "auto" && state.liveTtsAutoPausedForKorean) {
+  const wantsForeignKoDubbing = baseLang === "ko" && effTarget !== "ko";
+  if (
+    ((baseLang && baseLang !== "auto") && state.liveTtsAutoPausedForKorean) ||
+    (wantsForeignKoDubbing && state.liveTtsAutoPausedForKorean)
+  ) {
     state.liveTtsAutoPausedForKorean = false;
     ttsChk.checked = true;
     if (ttsSubBox) ttsSubBox.classList.remove("hidden");
     const dubber = ensureTtsDubber();
     if (dubber) {
+      dubber.updateConfig({ lang: effTarget });
       dubber.setEnabled(true);
       syncTtsTickTimer();
       if (isAutoTtsRequested()) {
@@ -4089,6 +4152,7 @@ function ensureTtsDubber() {
     enabled: false, // 페이지 최초 로드는 항상 대기 후 사용자/초기화 시 활성화
     engine: prefs.engine,
     voiceId: prefs.voiceId,
+    lang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto"),
     speed: prefs.speed,
     duckLevel: prefs.duckLevel,
     onStatus: renderTtsStatusBadge,
@@ -5903,7 +5967,11 @@ function upsertLiveTranscriptCard(seg) {
     const srcEl = card.querySelector(".transcript-src");
     const rawSrc = String(effectiveSeg.source_text || "").trim();
     const rawTr = String(effectiveSeg.translated_text || "").trim();
-    const isSameText = Boolean(rawSrc && rawTr && rawSrc === rawTr);
+    const isSameText = Boolean(
+      rawSrc &&
+        rawTr &&
+        normalizeComparableSubtitleText(rawSrc) === normalizeComparableSubtitleText(rawTr)
+    );
     if (srcEl) {
       srcEl.classList.toggle("hidden", isSameText);
     }
@@ -6378,7 +6446,8 @@ async function startLiveSession(opts = {}) {
         asr_backend: state.presets?.[el("playerAsrPreset").value]?.backend || "faster_whisper",
         asr_preset: el("playerAsrPreset").value,
         source_lang: el("playerSourceLang").value,
-        target_lang: "ko",
+        target_lang: resolvePlayerTargetLangForSource(el("playerSourceLang").value),
+        korean_target_lang: getEffectiveKoreanTargetLang(),
         translator_backend: translator,
         translator_model: translatorModel,
         llm_base_url: el("playerLlmBaseUrl").value.trim(),
@@ -6478,7 +6547,7 @@ async function startLiveSession(opts = {}) {
       if (msg.type === "session_snapshot") {
         if (msg.detected_language && msg.detected_language !== "auto") {
           state.liveDetectedLanguage = msg.detected_language;
-          syncLiveTtsForSourceLang(msg.detected_language);
+          syncLiveTtsForSourceLang(msg.detected_language, msg.effective_target_lang || null);
           updatePlayerSettingSummary();
         }
         if (Array.isArray(msg.segments) && msg.segments.length) {
@@ -6653,12 +6722,14 @@ async function startLiveSession(opts = {}) {
         const detLang = String(msg.detected_language).trim().toLowerCase();
         if (detLang && detLang !== "auto") {
           state.liveDetectedLanguage = detLang;
-          syncLiveTtsForSourceLang(detLang);
+          syncLiveTtsForSourceLang(detLang, msg.effective_target_lang || null);
           updatePlayerSettingSummary();
-          const langKoMap = { ja: "일본어", en: "영어", zh: "중국어", ko: "한국어" };
+          const langKoMap = { ja: "일본어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
           const detLabel = langKoMap[detLang] || detLang.toUpperCase();
           if (el("liveStatusMessage")) {
-            el("liveStatusMessage").textContent = `원어 자동 인식 완료: ${detLabel} (${detLang}) — 세션 고정`;
+            const effTgt = String(msg.effective_target_lang || resolvePlayerTargetLangForSource(detLang)).toLowerCase();
+            const tgtSuffix = detLang === "ko" && effTgt !== "ko" ? ` → ${langKoMap[effTgt] || effTgt.toUpperCase()} 번역·더빙` : "";
+            el("liveStatusMessage").textContent = `원어 자동 인식 완료: ${detLabel} (${detLang})${tgtSuffix} — 세션 고정`;
           }
         }
       } else if (msg.type === "error") {
@@ -8214,6 +8285,9 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   if (el("playerDiarization")) el("playerDiarization").checked = false;
   if (el("playerDiarizationMode")) el("playerDiarizationMode").value = "gender_fixed";
   if (el("playerPreferredRegister")) el("playerPreferredRegister").value = "auto";
+  if (el("playerKoreanForeignEnabled")) el("playerKoreanForeignEnabled").checked = false;
+  if (el("playerKoreanForeignLang")) el("playerKoreanForeignLang").value = "en";
+  syncKoreanForeignUiDisabledState();
   if (el("playerConciseDubbing")) el("playerConciseDubbing").checked = false;
   if (el("playerGlossary")) el("playerGlossary").value = "";
   _settingsModalLastReapplyScope = "retranslate_only";
@@ -8251,6 +8325,29 @@ el("playerDiarizationMode")?.addEventListener("change", () => {
   ensureActiveSessionSpeakerAnalysis(false);
 });
 el("playerPreferredRegister")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
+el("playerKoreanForeignEnabled")?.addEventListener("change", () => {
+  syncKoreanForeignUiDisabledState();
+  const dubber = ensureTtsDubber();
+  if (dubber) {
+    dubber.updateConfig({
+      lang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto"),
+    });
+  }
+  if (el("playerKoreanForeignEnabled")?.checked && el("liveTtsEnabled") && !el("liveTtsEnabled").checked) {
+    el("liveTtsEnabled").checked = true;
+    el("liveTtsEnabled").dispatchEvent(new Event("change"));
+  }
+  onPlayerSettingChanged("retranslate_only");
+});
+el("playerKoreanForeignLang")?.addEventListener("change", () => {
+  const dubber = ensureTtsDubber();
+  if (dubber) {
+    dubber.updateConfig({
+      lang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto"),
+    });
+  }
+  onPlayerSettingChanged("retranslate_only");
+});
 el("playerConciseDubbing")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 
 function syncAbLoopUi() {
@@ -8621,6 +8718,13 @@ function openReprocessModal(explicitPath = "", opts = {}) {
   if (el("reprocessPreferredRegister") && el("playerPreferredRegister")) {
     el("reprocessPreferredRegister").value = el("playerPreferredRegister").value;
   }
+  if (el("reprocessKoreanForeignEnabled") && el("playerKoreanForeignEnabled")) {
+    el("reprocessKoreanForeignEnabled").checked = Boolean(el("playerKoreanForeignEnabled").checked);
+  }
+  if (el("reprocessKoreanForeignLang") && el("playerKoreanForeignLang")) {
+    el("reprocessKoreanForeignLang").value = el("playerKoreanForeignLang").value || "en";
+    el("reprocessKoreanForeignLang").disabled = !Boolean(el("reprocessKoreanForeignEnabled")?.checked);
+  }
   if (el("reprocessGlossary") && el("playerGlossary")) {
     el("reprocessGlossary").value = el("playerGlossary").value;
   }
@@ -8676,6 +8780,11 @@ document.querySelectorAll("[data-reprocess-profile]").forEach((btn) => {
     }
   });
 });
+el("reprocessKoreanForeignEnabled")?.addEventListener("change", () => {
+  if (el("reprocessKoreanForeignLang")) {
+    el("reprocessKoreanForeignLang").disabled = !Boolean(el("reprocessKoreanForeignEnabled")?.checked);
+  }
+});
 el("reprocessSourceLang")?.addEventListener("change", () => {
   const autoEnabled = el("playerAutoLangPreset")?.checked ?? true;
   const lang = el("reprocessSourceLang")?.value || "auto";
@@ -8711,6 +8820,17 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
   }
   if (el("reprocessPreferredRegister") && el("playerPreferredRegister")) {
     el("playerPreferredRegister").value = el("reprocessPreferredRegister").value;
+  }
+  if (el("reprocessKoreanForeignEnabled") && el("playerKoreanForeignEnabled")) {
+    el("playerKoreanForeignEnabled").checked = Boolean(el("reprocessKoreanForeignEnabled").checked);
+  }
+  if (el("reprocessKoreanForeignLang") && el("playerKoreanForeignLang")) {
+    el("playerKoreanForeignLang").value = el("reprocessKoreanForeignLang").value || "en";
+    syncKoreanForeignUiDisabledState();
+  }
+  if (el("playerKoreanForeignEnabled")?.checked && el("liveTtsEnabled") && !el("liveTtsEnabled").checked) {
+    el("liveTtsEnabled").checked = true;
+    el("liveTtsEnabled").dispatchEvent(new Event("change"));
   }
   if (el("reprocessGlossary") && el("playerGlossary")) {
     el("playerGlossary").value = el("reprocessGlossary").value;

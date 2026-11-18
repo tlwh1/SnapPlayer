@@ -503,14 +503,22 @@ def _is_non_speech_tag(token: str) -> bool:
     return bool(clean and _NON_SPEECH_STAGE_RE.fullmatch(clean))
 
 
+def _clean_asr_word_text(raw: Any) -> str:
+    """ASR 단어 토큰에서 UTF-8 깨짐 대체 문자(\\ufffd)와 그 직전의 잘못된 선행 공백을 정화합니다."""
+    text = str(raw or "")
+    # UTF-8 다중바이트 분리 직전 공백(예: " \ufffd박수는")은 어절 경계가 아니므로 함께 제거
+    text = re.sub(r"^\s+\ufffd+", "", text)
+    return text.replace("\ufffd", "")
+
+
 def _extract_word_fields(w: Any) -> tuple[str, float, float, float]:
     """`AsrWord` 및 `faster-whisper` Word 객체를 `(raw_text, start, end, prob)`로 정규화합니다."""
     if hasattr(w, "text"):
-        txt = str(getattr(w, "text", "") or "").replace("\ufffd", "")
+        txt = _clean_asr_word_text(getattr(w, "text", ""))
         st = float(getattr(w, "start_sec", 0.0) or 0.0)
         ed = float(getattr(w, "end_sec", st) or st)
     else:
-        txt = str(getattr(w, "word", "") or "").replace("\ufffd", "")
+        txt = _clean_asr_word_text(getattr(w, "word", ""))
         st = float(getattr(w, "start", 0.0) or 0.0)
         ed = float(getattr(w, "end", st) or st)
     prob = float(getattr(w, "probability", 1.0) or 1.0)

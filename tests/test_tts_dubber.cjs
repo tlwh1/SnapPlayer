@@ -1246,3 +1246,77 @@ test("tts-dubber: 재생 중 일시정지 후 다시 재생 시 현재 자막을
     globalThis.fetch = origFetch;
   }
 });
+
+test("tts-dubber: seg.target_lang 및 updateConfig({ lang })에 따라 TTS 요청 언어와 캐시 키를 동적으로 전환한다", async () => {
+  const dubberMod = require("../ui/tts-dubber.js");
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+
+  const sentPayloads = [];
+  globalThis.AudioContext = class FakeAudioContext {
+    constructor() {
+      this.currentTime = 0;
+      this.state = "running";
+      this.destination = {};
+    }
+    resume() { return Promise.resolve(); }
+    createGain() {
+      return { gain: { value: 1, setTargetAtTime() {} }, connect() {} };
+    }
+    createBufferSource() {
+      return { buffer: null, playbackRate: { value: 1 }, connect() {}, start() {}, stop() {}, onended: null };
+    }
+    decodeAudioData() {
+      return Promise.resolve({ duration: 1.0 });
+    }
+  };
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    sentPayloads.push(JSON.parse(String(init?.body || "{}")));
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "1.0" },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const segs = [
+      {
+        index: 1,
+        start_sec: 1.0,
+        end_sec: 3.0,
+        source_text: "꾸준히 뛰면 심박수가 낮아집니다.",
+        translated_text: "If you run steadily, your heart rate drops.",
+        target_lang: "en",
+      },
+    ];
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      engine: "supertonic",
+      voiceId: "F1",
+      lang: "ko",
+    });
+    dubber.setEnabled(true);
+    dubber.tick();
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(sentPayloads.length, 1);
+    assert.equal(sentPayloads[0].lang, "en");
+
+    dubber.updateConfig({ lang: "ja" });
+    await dubber.playTestSample();
+    assert.equal(sentPayloads.length, 2);
+    assert.equal(sentPayloads[1].lang, "ja");
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});

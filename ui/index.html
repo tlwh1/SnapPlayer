@@ -669,6 +669,19 @@
         <p id="presetDesc" class="hint-text" style="margin-top: -6px; margin-bottom: 10px;"></p>
 
         <div class="field-group">
+          <label for="batchKoreanTargetLang">한국어 영상일 때 출력 언어</label>
+          <select id="batchKoreanTargetLang">
+            <option value="ko" selected>한국어 그대로 보기 (원어 자막만 추출 · 기본)</option>
+            <option value="en">영어 (en · 한국어→영어 번역)</option>
+            <option value="ja">일본어 (ja · 한국어→일본어 번역)</option>
+            <option value="zh">중국어 (zh · 한국어→중국어 번역)</option>
+            <option value="es">스페인어 (es)</option>
+            <option value="fr">프랑스어 (fr)</option>
+            <option value="de">독일어 (de)</option>
+          </select>
+        </div>
+
+        <div class="field-group">
           <label for="asrBackend">음성 인식(ASR) 엔진</label>
           <select id="asrBackend">
             <option value="faster_whisper">faster-whisper + Silero VAD (내장 GPU · 권장)</option>
@@ -1012,6 +1025,25 @@
                   </div>
                   <span class="lang-profile-sub">Distil-Large-v3 · 영어 장편 고속 처리</span>
                 </button>
+              </div>
+              <div class="settings-switch-list" style="margin-top: 10px;">
+                <label class="settings-switch-row" title="한국어 영상을 시청할 때 자막과 AI 더빙을 타국어로 번역해 들을지 선택합니다 (끄면 한국어 자막만 표시·원음 유지)">
+                  <div class="switch-copy">
+                    <span class="switch-title">한국어 영상 → 타국어로 번역 · AI 더빙 듣기</span>
+                    <span class="switch-sub">끄면 한국어 자막만 보기(원음 유지), 켜면 선택한 타국어(기본: 영어)로 자막·더빙 출력</span>
+                  </div>
+                  <div style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
+                    <select id="playerKoreanForeignLang" style="min-width:128px;" aria-label="한국어 영상 출력 타국어">
+                      <option value="en" selected>영어 (en · 기본)</option>
+                      <option value="ja">일본어 (ja)</option>
+                      <option value="zh">중국어 (zh)</option>
+                      <option value="es">스페인어 (es)</option>
+                      <option value="fr">프랑스어 (fr)</option>
+                      <option value="de">독일어 (de)</option>
+                    </select>
+                    <input id="playerKoreanForeignEnabled" type="checkbox">
+                  </div>
+                </label>
               </div>
             </div>
 
@@ -1556,6 +1588,23 @@
               <option value="casual">반말 고정 (~어 / ~야 / ~지)</option>
             </select>
           </div>
+          <div class="field-group">
+            <label for="reprocessKoreanForeignLang">한국어 영상 출력 방식</label>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <label class="toggle" style="margin:0;white-space:nowrap;">
+                <input id="reprocessKoreanForeignEnabled" type="checkbox">
+                <span>타국어 듣기</span>
+              </label>
+              <select id="reprocessKoreanForeignLang" style="flex:1;">
+                <option value="en" selected>영어 (en · 기본)</option>
+                <option value="ja">일본어 (ja)</option>
+                <option value="zh">중국어 (zh)</option>
+                <option value="es">스페인어 (es)</option>
+                <option value="fr">프랑스어 (fr)</option>
+                <option value="de">독일어 (de)</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <div class="field-group">
@@ -1653,8 +1702,8 @@
   <script src="/static/vendor/hls.min.js?v=1.7.4"></script>
   <script src="/static/player-audio.js?v=20261118_1"></script>
   <script src="/static/auto-scroll-controller.js?v=20261118_2"></script>
-  <script src="/static/tts-dubber.js?v=20261115_10"></script>
+  <script src="/static/tts-dubber.js?v=20261118_11"></script>
   <script src="/static/overlay-speaker.js?v=20261118_1"></script>
-  <script src="/static/app.js?v=20261118_13"></script>
+  <script src="/static/app.js?v=20261118_14"></script>
 </body>
 </html>

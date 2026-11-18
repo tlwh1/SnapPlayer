@@ -125,8 +125,9 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
             # installed CUDA runtime). Keep only Kotoba's native-aligner guard.
             use_word_ts = "kotoba" not in model_name.lower() and bool(preset.get("word_timestamps", False))
             halluc_thresh = None if not use_word_ts else preset.get("hallucination_silence_threshold")
+            initial_prompt = self._build_asr_initial_prompt(options)
 
-            transcribe_kwargs = {
+            transcribe_kwargs: dict[str, Any] = {
                 "language": lang_arg,
                 "task": "transcribe",
                 "beam_size": int(preset.get("beam_size", 5)),
@@ -142,6 +143,8 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                 "word_timestamps": use_word_ts,
                 "without_timestamps": False,
             }
+            if initial_prompt:
+                transcribe_kwargs["initial_prompt"] = initial_prompt
 
             audio_input = self._load_audio_input(audio_path)
             req_batch = max(1, int(getattr(options, "asr_batch_size", 1) or 1))
@@ -375,9 +378,40 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
         return None, 0.0
 
     @staticmethod
+    def _build_asr_initial_prompt(options: PipelineOptions) -> Optional[str]:
+        """영상 제목·용어집에서 동음이의어·고유명사 오인식을 줄이는 짧은 Whisper 힌트 프롬프트를 생성합니다."""
+        explicit = str(getattr(options, "asr_initial_prompt", "") or "").strip()
+        if explicit:
+            return explicit[:180]
+        parts: list[str] = []
+        title = re.sub(r"[\[\]()#|【】]+", " ", str(getattr(options, "media_title", "") or "")).strip()
+        title = re.sub(r"\s+", " ", title)
+        if title:
+            parts.append(title[:90])
+        raw_glossary = str(getattr(options, "glossary", "") or "").strip()
+        if raw_glossary:
+            terms: list[str] = []
+            for row in raw_glossary.splitlines():
+                clean = row.strip()
+                if not clean or clean.startswith("#"):
+                    continue
+                left = clean.split("=", 1)[0].strip() if "=" in clean else clean
+                left = re.sub(r"\s*\([^)]*\)\s*$", "", left).strip()
+                if left and left not in terms:
+                    terms.append(left)
+                if len(terms) >= 8:
+                    break
+            if terms:
+                parts.append(", ".join(terms))
+        joined = ", ".join(p for p in parts if p).strip()
+        if not joined:
+            return None
+        return joined[:160]
+
+    @staticmethod
     def _aligned_words(words: list[object], *, offset_sec: float = 0.0) -> list[AsrWord]:
         return [AsrWord(
-            text=str(getattr(word, "word", "")).replace("\ufffd", ""),
+            text=re.sub(r"^\s+\ufffd+", "", str(getattr(word, "word", "") or "")).replace("\ufffd", ""),
             start_sec=round(float(getattr(word, "start", 0.0)) + offset_sec, 3),
             end_sec=round(float(getattr(word, "end", 0.0)) + offset_sec, 3),
             probability=getattr(word, "probability", None),

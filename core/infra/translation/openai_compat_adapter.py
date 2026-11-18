@@ -131,7 +131,7 @@ class OpenAICompatTranslator(TranslatorInterface):
             ctx_lines = "\n".join(f"- {c}" for c in context_before[-3:] if c.strip())
             if ctx_lines:
                 context_block = f"[직전 대사 문맥 (번역 출력에 포함하지 말 것)]\n{ctx_lines}\n\n"
-        hints_block = format_cue_hints_block(line_hints, len(texts))
+        hints_block = format_cue_hints_block(line_hints, len(texts), target_lang=tgt_name)
 
         user_prompt = (
             f"{glossary_block}"
@@ -198,7 +198,7 @@ class OpenAICompatTranslator(TranslatorInterface):
             ctx_lines = "\n".join(f"- {c}" for c in context_before[-3:] if c.strip())
             if ctx_lines:
                 context_block = f"[직전 대사 문맥 (참고용)]\n{ctx_lines}\n\n"
-        hints_block = format_cue_hints_block(line_hints, len(texts))
+        hints_block = format_cue_hints_block(line_hints, len(texts), target_lang=tgt_name)
 
         pairs = [
             {"source": src, "draft": dft}

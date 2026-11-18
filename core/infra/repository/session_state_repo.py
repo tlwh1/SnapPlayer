@@ -56,6 +56,11 @@ def build_live_state_key(options: LivePlayerOptions, settings: Optional[AppSetti
         "asr_model": options.asr_model or preset.get("model") or effective_settings.default_asr_model,
         "source_lang": options.source_lang,
         "target_lang": options.target_lang,
+        **(
+            {"korean_target_lang": str(getattr(options, "korean_target_lang", "ko") or "ko").strip().lower()}
+            if str(getattr(options, "korean_target_lang", "ko") or "ko").strip().lower() not in ("", "ko")
+            else {}
+        ),
         "translator_backend": options.translator_backend,
         "translator_model": options.translator_model or (
             effective_settings.llm_model if remote_llm else effective_settings.default_local_llm_model

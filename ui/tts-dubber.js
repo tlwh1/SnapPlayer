@@ -2,6 +2,15 @@
   "use strict";
 
   const DEFAULT_TEST_TEXT = "안녕하세요, 실시간 한국어 더빙 테스트 목소리입니다.";
+  const DEFAULT_TEST_TEXT_BY_LANG = {
+    ko: "안녕하세요, 실시간 한국어 더빙 테스트 목소리입니다.",
+    en: "Hello, this is a real-time English AI dubbing test voice.",
+    ja: "こんにちは、リアルタイム日本語AI吹き替えのテスト音声です。",
+    zh: "你好，这是实时中文AI配音测试语音。",
+    es: "Hola, esta es una prueba de doblaje con inteligencia artificial en español.",
+    fr: "Bonjour, ceci est un test de doublage vocal en français.",
+    de: "Hallo, dies ist ein Test für die deutsche KI-Synchronisation.",
+  };
   const PRE_SCHEDULE_SEC = 0.095;
   const NO_CLIP_LATE_TOLERANCE_SEC = 0.12;
 
@@ -142,13 +151,18 @@
     return String(speakerGender || "").trim().toLowerCase() === "male" ? "♂" : "♀";
   }
 
-  function buildClipKey(seg, voiceId, speed, maxDurationSec, engine = "supertonic") {
+  function normalizeTtsLang(rawLang) {
+    return String(rawLang || "ko").split("-")[0].trim().toLowerCase() || "ko";
+  }
+
+  function buildClipKey(seg, voiceId, speed, maxDurationSec, engine = "supertonic", targetLang = "ko") {
     const txt = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
     const spd = Number(speed || 1.08).toFixed(2);
     const cap = Number(maxDurationSec || 0).toFixed(2);
     const eng = normalizeEngineId(engine);
+    const lng = normalizeTtsLang(seg?.target_lang || targetLang || "ko");
     const spk = eng === "qwen3_clone" ? `:${String(seg?.speaker || "S1").trim().toUpperCase() || "S1"}` : "";
-    return `${eng}|${voiceId || "F1"}${spk}|${spd}|${cap}|${txt}`;
+    return `${lng}|${eng}|${voiceId || "F1"}${spk}|${spd}|${cap}|${txt}`;
   }
 
   function isValidConcreteVoiceId(voiceId, engine = "supertonic") {
@@ -257,7 +271,7 @@
     let duckLevel = Number(options.duckLevel ?? 0.15);
     let ttsVolume = Number(options.ttsVolume ?? 1.0);
     let engine = normalizeEngineId(options.engine || "supertonic");
-    let lang = String(options.lang || "ko");
+    let lang = normalizeTtsLang(options.lang || "ko");
 
     let audioCtx = null;
     let videoGain = null;
@@ -601,7 +615,8 @@
       return warmupPromise;
     }
 
-    async function fetchAndDecodeClip(text, resolvedVoiceId, maxDurationSec, clipKey, seg = null) {
+    async function fetchAndDecodeClip(text, resolvedVoiceId, maxDurationSec, clipKey, seg = null, segLangOverride = null) {
+      const reqLang = normalizeTtsLang(segLangOverride || seg?.target_lang || lang);
       if (bufferCache.has(clipKey) || inflight.has(clipKey)) return;
       if ((failedClips.get(clipKey) || 0) > Date.now()) return;
       if (Date.now() < synthCooldownUntil) return;
@@ -642,7 +657,7 @@
             text,
             engine,
             voice_id: resolvedVoiceId,
-            lang,
+            lang: reqLang,
             speed,
             max_duration_sec: maxDurationSec > 0 ? maxDurationSec : null,
             session_id: sid || null,
@@ -726,14 +741,15 @@
         if (!text) continue;
         const cap = computeSlotMaxDuration(segments, idx, offsetSec);
         const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
-        const clipKey = buildClipKey(seg, segVoice, speed, cap, engine);
+        const segLang = normalizeTtsLang(seg?.target_lang || lang);
+        const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang);
         if (bufferCache.has(clipKey) || inflight.has(clipKey)) continue;
         if ((failedClips.get(clipKey) || 0) > nowMs) continue;
         if (gpuMode && pos + 1 < indices.length) {
           const sEnd = Math.max(getSegmentSyncStart(seg, offsetSec) + 0.4, Number(seg?.end_sec || 0) + offsetSec);
           if (sEnd < Number(currentTime || 0) + 0.45) continue;
         }
-        void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg);
+        void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang);
       }
     }
 
@@ -952,7 +968,7 @@
           const curSeg = segments[idx];
           const curCap = computeSlotMaxDuration(segments, idx, offsetSec);
           const curVoice = resolveSegmentVoiceId(curSeg, voiceId, speakerVoiceOverrides, engine);
-          const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, curCap, engine)}`;
+          const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, curCap, engine, lang)}`;
           const lookStart = getSegmentSyncStart(segments[lookIdx], offsetSec);
           if (triggeredKeys.has(curKey) && lookStart - t >= 0 && lookStart - t <= PRE_SCHEDULE_SEC) {
             idx = lookIdx;
@@ -967,7 +983,8 @@
 
       let cap = computeSlotMaxDuration(segments, idx, offsetSec);
       let segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
-      let clipKey = buildClipKey(seg, segVoice, speed, cap, engine);
+      let segLang = normalizeTtsLang(seg?.target_lang || lang);
+      let clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang);
       let segUid = seg?.index !== undefined ? seg.index : idx;
       let segKey = `${segUid}:${clipKey}`;
       const videoRate = Math.max(0.5, Math.min(2.0, Number(video.playbackRate || 1)));
@@ -1015,7 +1032,7 @@
           }
           if (!bufferCache.has(clipKey)) {
             if (!inflight.has(clipKey)) {
-              void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg);
+              void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang);
             }
             return;
           }
@@ -1046,7 +1063,7 @@
 
       if (!bufferCache.has(clipKey)) {
         if (!inflight.has(clipKey)) {
-          void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg);
+          void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang);
         }
         if (gpuMode && !activeSource && idx > 0) {
           const readyPrevIdx = findReadyRecentGpuSegment(segments, t, offsetSec, idx - 1);
@@ -1056,7 +1073,8 @@
             text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
             cap = computeSlotMaxDuration(segments, idx, offsetSec);
             segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
-            clipKey = buildClipKey(seg, segVoice, speed, cap, engine);
+            segLang = normalizeTtsLang(seg?.target_lang || lang);
+            clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang);
             segUid = seg?.index !== undefined ? seg.index : idx;
             segKey = `${segUid}:${clipKey}`;
             segStart = getSegmentSyncStart(seg, offsetSec);
@@ -1146,7 +1164,7 @@
           if (!text) continue;
           const cap = computeSlotMaxDuration(segments, idx, offsetSec);
           const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
-          wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine));
+          wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine, lang));
         }
       }
       // 현재·예정 세그먼트 키와 일치하는 inflight 요청은 취소하지 않고 구식 성우/과거 키만 중단
@@ -1209,6 +1227,13 @@
         speed = Math.max(0.75, Math.min(1.55, Number(next.speed) || 1.08));
         voiceOrSpeedChanged = true;
       }
+      if (next.lang !== undefined) {
+        const nextLang = normalizeTtsLang(next.lang);
+        if (nextLang !== lang) {
+          lang = nextLang;
+          voiceOrSpeedChanged = true;
+        }
+      }
       if (next.duckLevel !== undefined) {
         duckLevel = Math.max(0, Math.min(1, Number(next.duckLevel)));
         applyGainTargets(false);
@@ -1239,7 +1264,11 @@
       applyGainTargets(true);
     }
 
-    async function playTestSample(sampleText = DEFAULT_TEST_TEXT) {
+    async function playTestSample(sampleText = null) {
+      const resolvedSample =
+        sampleText && String(sampleText).trim()
+          ? String(sampleText)
+          : DEFAULT_TEST_TEXT_BY_LANG[normalizeTtsLang(lang)] || DEFAULT_TEST_TEXT;
       synthCooldownUntil = 0;
       const ctx = ensureAudioGraph(true);
       if (ctx && ctx.state === "suspended") {
@@ -1270,7 +1299,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: sampleText,
+          text: resolvedSample,
           engine,
           voice_id: testVoice,
           lang,

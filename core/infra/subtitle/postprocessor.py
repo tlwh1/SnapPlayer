@@ -144,10 +144,12 @@ def filter_asr_segments(
     return filtered
 
 
-def wrap_korean_subtitle(text: str, max_line_chars: int = 22) -> str:
-    """한국어 자막을 최대 글자 수에 맞춰 균형 잡힌 2줄(필요 시 다중 줄)로 분할합니다."""
+def wrap_korean_subtitle(text: str, max_line_chars: int = 22, *, target_lang: str = "ko") -> str:
+    """목표 언어 문자 폭에 맞춰 자막을 균형 잡힌 2줄(필요 시 다중 줄)로 분할합니다."""
     cleaned = sanitize_translated_subtitle_text(re.sub(r"\s+", " ", text or "").strip())
-    if max_line_chars <= 0 or len(cleaned) <= max_line_chars:
+    tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
+    eff_max = max_line_chars if tgt_base in ("ko", "ja", "zh", "yue") else max(int(max_line_chars), 40)
+    if max_line_chars <= 0 or len(cleaned) <= eff_max:
         return cleaned
 
     words = cleaned.split(" ")
@@ -157,7 +159,7 @@ def wrap_korean_subtitle(text: str, max_line_chars: int = 22) -> str:
         return f"{cleaned[:mid]}\n{cleaned[mid:]}"
 
     # 2줄로 균형 있게 분할할 수 있는 경우 최적 공백 위치 선택
-    if len(cleaned) <= max_line_chars * 2 + 4:
+    if len(cleaned) <= eff_max * 2 + 4:
         best_split = -1
         best_score = float("inf")
         running = ""
@@ -165,7 +167,7 @@ def wrap_korean_subtitle(text: str, max_line_chars: int = 22) -> str:
             running = f"{running} {word}".strip()
             left = running
             right = " ".join(words[idx + 1 :])
-            if len(left) <= max_line_chars + 3 and len(right) <= max_line_chars + 3:
+            if len(left) <= eff_max + 3 and len(right) <= eff_max + 3:
                 score = abs(len(left) - len(right))
                 if score < best_score:
                     best_score = score
@@ -180,7 +182,7 @@ def wrap_korean_subtitle(text: str, max_line_chars: int = 22) -> str:
     current = ""
     for word in words:
         candidate = f"{current} {word}".strip()
-        if len(candidate) <= max_line_chars or not current:
+        if len(candidate) <= eff_max or not current:
             current = candidate
         else:
             lines.append(current)
@@ -218,7 +220,11 @@ def postprocess_subtitle_segments(
             if end > next_start and next_start > start + 0.25:
                 end = next_start - 0.02
 
-        wrapped_ko = wrap_korean_subtitle(seg.translated_text, max_line_chars=max_line_chars)
+        wrapped_ko = wrap_korean_subtitle(
+            seg.translated_text,
+            max_line_chars=max_line_chars,
+            target_lang=seg.target_lang,
+        )
         result.append(
             SubtitleSegment(
                 index=len(result) + 1,

@@ -188,18 +188,26 @@ def build_asr_line_hints(
     return hints
 
 
+def _is_korean_target(target_name_or_code: Optional[str]) -> bool:
+    clean = str(target_name_or_code or "ko").strip().lower()
+    return clean in ("ko", "kor", "korean", "한국어") or clean.startswith("ko-")
+
+
 def format_cue_hints_block(
     line_hints: Optional[list[dict[str, Any]]],
     expected_count: int,
     *,
     header: Optional[str] = None,
+    target_lang: str = "Korean",
 ) -> str:
     """각 줄의 발화 길이·목표 글자 수·화자·어조 정보를 보조 힌트 블록으로 포맷합니다."""
     if not line_hints or len(line_hints) != expected_count:
         return ""
     is_concise = _hinted_concise_mode(line_hints)
+    is_ko = _is_korean_target(target_lang)
+    tgt_label = "Korean" if is_ko else str(target_lang or "target language").strip()
     resolved_header = header or (
-        "[Cue Timing & Speaker Hints (Dubbing Concise Mode) - keep Korean spoken phrasing crisp within `<= N chars` / spoken syllable budget so AI dubbing fits naturally without rushing; keep core meaning, NEVER copy tags]"
+        f"[Cue Timing & Speaker Hints (Dubbing Concise Mode) - keep {tgt_label} spoken phrasing crisp within `<= N chars` / spoken syllable budget so AI dubbing fits naturally without rushing; keep core meaning, NEVER copy tags]"
         if is_concise
         else "[Cue Timing & Speaker Hints - pacing guide only; NEVER cut source meaning/nuance to shrink chars, and NEVER copy tags into output]"
     )
@@ -221,10 +229,13 @@ def format_cue_hints_block(
         if spk and has_speaker:
             parts.append(f"Speaker {spk}")
         reg = str(h.get("register") or "").strip().lower()
-        if reg == "polite":
-            parts.append("Register: polite (~해요/~예요체 필수 유지)")
-        elif reg == "casual":
-            parts.append("Register: casual (자연스러운 반말 ~어/~야 유지)")
+        if is_ko:
+            if reg == "polite":
+                parts.append("Register: polite (~해요/~예요체 필수 유지)")
+            elif reg == "casual":
+                parts.append("Register: casual (자연스러운 반말 ~어/~야 유지)")
+        elif reg in ("polite", "casual"):
+            parts.append(f"Tone: {reg}")
         if parts:
             rows.append(f"#{idx}: " + ", ".join(parts))
     if not rows:
@@ -256,16 +267,17 @@ def _language_pair_style_rule(
     register_mode: str = "auto",
     concise_dubbing: bool = False,
 ) -> str:
-    """원본 언어(일본어·영어 등) 특성에 맞춘 고정 시스템 규칙 보조 문구 (Prefix Cache 안전)."""
+    """원본/목표 언어 쌍 특성에 맞춘 고정 시스템 규칙 보조 문구 (Prefix Cache 안전)."""
     src_l = src_name.strip().lower()
     tgt_l = tgt_name.strip().lower()
+    is_ko_tgt = _is_korean_target(tgt_name)
     dub_clause = (
         " [Dubbing Conciseness ON]: Trim redundant spoken fillers/hedges ('sort of', 'kind of', 'you know', 'I have found', 'what I thought I'd do is') "
-        "and phrase briskly within [Cue Timing & Speaker Hints] `<= N chars` so Korean voice dubbing fits the original speech window cleanly without rushing, while keeping core meaning intact."
+        f"and phrase briskly within [Cue Timing & Speaker Hints] `<= N chars` so {tgt_name} voice dubbing fits the original speech window cleanly without rushing, while keeping core meaning intact."
         if concise_dubbing
         else ""
     )
-    if src_l == "english" and tgt_l == "korean":
+    if src_l == "english" and is_ko_tgt:
         reg_clause = (
             "use natural polite speech (~해요/~예요체) consistently for EVERY sentence — NEVER use 반말 (~어/~야/~지/~네) or stiff ~습니다; "
             if register_mode == "polite"
@@ -292,6 +304,19 @@ def _language_pair_style_rule(
             " Translate spoken Japanese dialogue into lively, idiomatic Korean (구어체) matching speaker relationships and casual/polite nuances "
             "(prefer natural casual 반말 ~어/~야 when the Japanese original is plain/monologue, and ~해요/~예요 when the original uses です/ます or polite speech); "
             "preserve every nuance and emotion faithfully and connect incomplete trailing clauses (~けど, ~から, ~って) smoothly across adjacent lines without dropping details."
+            f"{dub_clause}"
+        )
+    if not _is_korean_target(tgt_name):
+        if src_l == "korean":
+            return (
+                f" Translate spoken Korean dialogue into crisp, natural, idiomatic spoken {tgt_name}: "
+                "smoothly restore implied subjects/pronouns omitted in Korean speech from [Previous Context], "
+                "translate Korean idioms, endings, and discourse markers naturally without stiff literalism, "
+                "and keep bracketed sound cues wrapped in square brackets (e.g., [Music], [Applause])."
+                f"{dub_clause}"
+            )
+        return (
+            f" Prefer vivid, natural spoken {tgt_name} dialogue phrasing over stiff literal prose, without sacrificing original nuance."
             f"{dub_clause}"
         )
     return (
@@ -322,17 +347,35 @@ def build_numbered_translation_messages(
         register_mode=_hinted_register_mode(line_hints),
         concise_dubbing=_hinted_concise_mode(line_hints),
     )
+    is_ko_tgt = _is_korean_target(tgt_name)
+    register_rule = (
+        "preserving strictly consistent speaker speech register (polite 존댓말 vs casual 반말 — NEVER alternate randomly mid-monologue or mid-batch; match any `Register:` hint and Korean endings in [Previous Context])."
+        if is_ko_tgt
+        else f"preserving consistent conversational tone, point of view, and tense with [Previous Context]."
+    )
+    script_example = (
+        "except widely accepted acronyms (e.g., GPU, AI, CPU) or brand names.\n"
+        if is_ko_tgt
+        else "leaving NO untranslated source-script characters (e.g. Hangul/kana/hanzi unless target script uses them) except brand names/acronyms.\n"
+    )
+    unit_rule = (
+        "4. Preserve exact numbers, quantities, and time units accurately (e.g., 何分 -> 몇 분, 20分 -> 20분/이십 분).\n"
+        if is_ko_tgt
+        else f"4. Preserve exact numbers, quantities, dates, and units accurately in {tgt_name}.\n"
+    )
     system_rules = (
         f"You are an expert {src_name}-to-{tgt_name} video subtitle translator specializing in spoken dialogue.\n"
         "Rules:\n"
-        f"1. Translate every line faithfully into brisk, natural spoken {tgt_name} subtitles (구어체), "
-        "preserving strictly consistent speaker speech register (polite 존댓말 vs casual 반말 — NEVER alternate randomly mid-monologue or mid-batch; match any `Register:` hint and Korean endings in [Previous Context])."
+        f"1. Translate every line faithfully into brisk, natural spoken {tgt_name} subtitles"
+        f"{' (구어체)' if is_ko_tgt else ''}, "
+        f"{register_rule}"
         f"{pair_rule}\n"
         f"2. Keep foreign place/ward names and personal names phonetically in {tgt_name}; "
         f"NEVER replace them with {tgt_name}-native cities or districts.\n"
         f"3. Translate interjections, slang, and idioms naturally into pure {tgt_name}; "
-        "NEVER leave source-language words/scripts (kana/kanji, Chinese Hanzi, or untranslated foreign common nouns) except widely accepted acronyms (e.g., GPU, AI, CPU) or brand names.\n"
-        "4. Preserve exact numbers, quantities, and time units accurately (e.g., 何分 -> 몇 분, 20分 -> 20분/이십 분).\n"
+        "NEVER leave source-language words/scripts (kana/kanji, Chinese Hanzi, Hangul if non-Korean target, or untranslated foreign common nouns) "
+        f"{script_example}"
+        f"{unit_rule}"
         f"5. Output ONLY numbered lines matching the input count (`1. ...`, `2. ...`, ...) with plain subtitle text."
         "\n6. Keep each numbered line aligned 1:1 with its input cue without skipping or repeating words across adjacent lines; "
         "use [Previous Context] only as read-only reference, never translate it."
@@ -340,7 +383,7 @@ def build_numbered_translation_messages(
     )
     ctx_txt = format_readonly_context_block(context_before)
     glossary_block = f"[Glossary / Proper Nouns]\n{norm_glossary}\n\n" if norm_glossary else ""
-    hints_block = format_cue_hints_block(line_hints, len(lines))
+    hints_block = format_cue_hints_block(line_hints, len(lines), target_lang=tgt_name)
     numbered = "\n".join(f"{i + 1}. {line.strip()}" for i, line in enumerate(lines))
     user_content = (
         f"{system_rules}\n\n"
@@ -367,19 +410,25 @@ def build_numbered_reflection_messages(
     norm_glossary = normalize_glossary(glossary)
     glossary_block = f"[Glossary / Proper Nouns]\n{norm_glossary}\n\n" if norm_glossary else ""
     ctx_txt = format_readonly_context_block(context_before)
-    hints_block = format_cue_hints_block(line_hints, len(source_lines))
+    hints_block = format_cue_hints_block(line_hints, len(source_lines), target_lang=tgt_name)
     pairs = "\n".join(
         f"{i + 1}. SRC: {src.strip()} | DRAFT: {dft.strip()}"
         for i, (src, dft) in enumerate(zip(source_lines, draft_lines))
+    )
+    is_ko_tgt = _is_korean_target(tgt_name)
+    tone_rule = (
+        "2. Unify speaker tone strictly (default to natural casual 반말 ~어/~야/~지/~네 unless `Register: polite` or polite context clearly applies) matching Speaker hints, [Previous Context], and neighboring lines.\n"
+        if is_ko_tgt
+        else f"2. Keep speaker tone, tense, and point of view consistent with Speaker hints, [Previous Context], and neighboring lines in natural {tgt_name}.\n"
     )
     rules = (
         f"You are a senior {src_name}-to-{tgt_name} subtitle editor performing a Reflection review pass for fidelity and naturalness.\n"
         "Compare each SRC and DRAFT pair and output a faithful, vivid, conversational subtitle translation.\n"
         "Rules:\n"
-        f"1. Audit DRAFT against SRC for dropped nuances, missing modifiers/clauses, weakened imagery, or mistranslations (e.g., flattening rich descriptions into vague remarks, or literal mistakes like '10-stop'->'10단계'), and RESTORE full original nuance into natural spoken {tgt_name} (구어체). "
+        f"1. Audit DRAFT against SRC for dropped nuances, missing modifiers/clauses, weakened imagery, or mistranslations, and RESTORE full original nuance into natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}. "
         "NEVER cut source details or over-summarize to chase a smaller char count.\n"
-        "2. Unify speaker tone strictly (default to natural casual 반말 ~어/~야/~지/~네 unless `Register: polite` or polite context clearly applies) matching Speaker hints, [Previous Context], and neighboring lines.\n"
-        f"3. Enforce [Glossary / Proper Nouns] strictly if provided; eliminate ALL stray kana, kanji, or foreign Chinese Hanzi characters so only natural {tgt_name} remains.\n"
+        f"{tone_rule}"
+        f"3. Enforce [Glossary / Proper Nouns] strictly if provided; eliminate ALL stray untranslated source characters so only natural {tgt_name} remains.\n"
         f"4. Output ONLY numbered lines `1. ...`..`{len(source_lines)}. ...` matching the exact input count with plain text (no angle brackets)."
         "\n5. CRITICAL: Judge each line strictly from its own SRC — NEVER borrow numbers, facts, or words from other lines in the batch, "
         "and never merge, split, or add notes."
@@ -752,12 +801,23 @@ def _build_static_translation_system_prefix(
         register_mode=register_mode,
         concise_dubbing=concise_dubbing,
     )
+    is_ko_tgt = _is_korean_target(tgt_name)
+    rule2 = (
+        "2. Keep each speaker's speech register (polite 존댓말 vs casual 반말) strictly locked across the entire batch: match any `Register:` hint in [Cue Timing & Speaker Hints] and any Korean endings in [Previous Context], and NEVER mix 반말 and 해요체 for the same speaker.\n"
+        if is_ko_tgt
+        else f"2. Keep each speaker's tone, tense, and pronouns consistent with [Cue Timing & Speaker Hints] and [Previous Context] in {tgt_name}.\n"
+    )
+    rule3 = (
+        f"3. Write ALL output strictly in natural {tgt_name}; convert numbers/dates cleanly (use Arabic digits + Korean units when clear) and NEVER leave source kanji, kana, Chinese Hanzi, or untranslated foreign common nouns (only keep standard acronyms like GPU/AI/API or brand names); NEVER add parenthetical original-language glosses like '퀸지(quinzee)' or '단어(word)'.\n"
+        if is_ko_tgt
+        else f"3. Write ALL output strictly in natural {tgt_name}; translate numbers/dates cleanly into {tgt_name} and NEVER leave untranslated source-language words/scripts (only keep standard acronyms like GPU/AI/API or proper brand names); NEVER add parenthetical original-language glosses.\n"
+    )
     return (
         f"You are a professional subtitle translator converting spoken {src_name} dialogue into natural, colloquial {tgt_name}.\n"
         "Translation Rules:\n"
         f"1. Translate ONLY the target lines smoothly into natural conversational {tgt_name} subtitles.{pair_rule}\n"
-        "2. Keep each speaker's speech register (polite 존댓말 vs casual 반말) strictly locked across the entire batch: match any `Register:` hint in [Cue Timing & Speaker Hints] and any Korean endings in [Previous Context], and NEVER mix 반말 and 해요체 for the same speaker.\n"
-        f"3. Write ALL output strictly in natural {tgt_name}; convert numbers/dates cleanly (use Arabic digits + Korean units when clear) and NEVER leave source kanji, kana, Chinese Hanzi, or untranslated foreign common nouns (only keep standard acronyms like GPU/AI/API or brand names); NEVER add parenthetical original-language glosses like '퀸지(quinzee)' or '단어(word)'.\n"
+        f"{rule2}"
+        f"{rule3}"
         "4. Preserve exact 1:1 cue boundaries: NEVER translate, repeat, or shift any line from [Previous Context - do NOT translate]; output `id=1` MUST translate line `1.` under [Lines to translate], `id=2` MUST translate line `2.`, and if source line `id=k` is an incomplete clause or half-sentence, translate ONLY what is inside line `id=k` and NEVER pull, merge, or borrow words from `id=k+1` or `id=k-1`.\n"
         '5. Return a JSON object matching `{"translations": [{"id": 1, "text": "..."}, ...]}` with one object per input `id` and no notes or angle brackets.'
         f"{glossary_block}"
@@ -782,7 +842,7 @@ def build_json_translation_messages(
         concise_dubbing=_hinted_concise_mode(line_hints),
     )
     ctx_txt = format_readonly_context_block(context_before)
-    hints_block = format_cue_hints_block(line_hints, len(lines))
+    hints_block = format_cue_hints_block(line_hints, len(lines), target_lang=tgt_name)
     numbered_in = "\n".join(f"{i}. {line}" for i, line in enumerate(lines, start=1))
     user_msg = (
         f"[Previous Context - do NOT translate]\n{ctx_txt}\n\n"
@@ -796,7 +856,16 @@ def build_json_translation_messages(
     ]
 
 
-def _reflection_register_rule(line_hints: Optional[list[dict[str, Any]]]) -> str:
+def _reflection_register_rule(
+    line_hints: Optional[list[dict[str, Any]]],
+    *,
+    tgt_name: str = "Korean",
+) -> str:
+    if not _is_korean_target(tgt_name):
+        return (
+            f"2. Keep speaker tone, tense, and point of view consistent across lines in natural {tgt_name}, "
+            "matching [Previous Context] and any Tone hints.\n"
+        )
     reg_mode = _hinted_register_mode(line_hints)
     if reg_mode == "polite":
         return (
@@ -828,25 +897,27 @@ def build_json_reflection_messages(
     """Prefix Caching + JSON Schema 강제 2단계 Reflection 구어체·길이 검수 메시지를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
     glossary_block = f"\n\n[Glossary / Proper Nouns]\n{norm_glossary}" if norm_glossary else ""
-    reg_rule = _reflection_register_rule(line_hints)
+    is_ko_tgt = _is_korean_target(tgt_name)
+    reg_rule = _reflection_register_rule(line_hints, tgt_name=tgt_name)
     is_concise = _hinted_concise_mode(line_hints)
+    stiff_note = " Replace stiff translationese ('~것입니다', '~되어지다')." if is_ko_tgt else ""
     fidelity_rule = (
-        f"1. Audit DRAFT against SRC carefully: preserve core meaning, facts, and speaker intent into brisk, natural spoken {tgt_name} (구어체), while trimming redundant fillers and keeping lines within the [Cue Timing & Speaker Hints] dubbing char/spoken budget so voice dubbing never rushes. Replace stiff translationese ('~것입니다', '~되어지다').\n"
+        f"1. Audit DRAFT against SRC carefully: preserve core meaning, facts, and speaker intent into brisk, natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}, while trimming redundant fillers and keeping lines within the [Cue Timing & Speaker Hints] dubbing char/spoken budget so voice dubbing never rushes.{stiff_note}\n"
         if is_concise
-        else f"1. Audit DRAFT against SRC carefully: if DRAFT omitted any nuance, modifier, imagery, contrast, or key detail from SRC, flattened vivid expression into a generic summary (e.g. '정말 멋져요'), or mistranslated a term (e.g. '10-stop filter'->'10단계 필터'), RESTORE the full original meaning and nuance cleanly into vivid natural spoken {tgt_name} (구어체). Replace stiff translationese ('~것입니다', '~되어지다'), and NEVER sacrifice source meaning or nuance to force a shorter line.\n"
+        else f"1. Audit DRAFT against SRC carefully: if DRAFT omitted any nuance, modifier, imagery, contrast, or key detail from SRC, flattened vivid expression into a generic summary, or mistranslated a term, RESTORE the full original meaning and nuance cleanly into vivid natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}.{stiff_note} NEVER sacrifice source meaning or nuance to force a shorter line.\n"
     )
     sys_msg = (
         f"You are a senior {src_name}-to-{tgt_name} subtitle editor performing a second-pass spoken-dialogue fidelity review.\n"
         f"{fidelity_rule}"
         f"{reg_rule}"
-        f"3. Enforce [Glossary] if provided; eliminate ALL stray kana, kanji, foreign Hanzi characters, or untranslated foreign common nouns (keep only standard acronyms like GPU/AI or proper names); remove any parenthetical original-language glosses like '퀸지(quinzee)' or '단어(word)'.\n"
+        f"3. Enforce [Glossary] if provided; eliminate ALL stray untranslated source characters (keep only standard acronyms like GPU/AI or proper names); remove any parenthetical original-language glosses.\n"
         "4. Judge each line strictly from its own SRC — NEVER repeat [Previous Context] and NEVER borrow words or pull clauses from neighboring lines; if DRAFT merged the next line into id=k, split it back so every id matches its own SRC 1:1.\n"
         "5. Output ONLY ONE final choice per id (NEVER write alternatives like '(or ...)' and NEVER emit double punctuation like '?.').\n"
         '6. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering every input id strictly 1:1.'
         f"{glossary_block}"
     )
     ctx_txt = format_readonly_context_block(context_before)
-    hints_block = format_cue_hints_block(line_hints, len(source_lines))
+    hints_block = format_cue_hints_block(line_hints, len(source_lines), target_lang=tgt_name)
     pairs = "\n".join(
         f"{i}. SRC: {src} | DRAFT: {draft}"
         for i, (src, draft) in enumerate(zip(source_lines, draft_lines), start=1)
@@ -878,17 +949,21 @@ def build_translategemma_translation_messages(
     """Google TranslateGemma 공식 템플릿 규격 + 구어체 자막 압축·문맥·어조 가이드를 따르는 번역 메시지를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
     glossary_note = f" Glossary terms: {norm_glossary}." if norm_glossary else ""
-    hints_block = format_cue_hints_block(line_hints, len(lines))
+    hints_block = format_cue_hints_block(line_hints, len(lines), target_lang=tgt_name)
+    is_ko_tgt = _is_korean_target(tgt_code) or _is_korean_target(tgt_name)
     reg_mode = _hinted_register_mode(line_hints)
-    reg_note = (
-        " Keep EVERY sentence in natural polite spoken Korean (~해요/~예요체 consistently; NEVER use 반말 or stiff narrative ~다)."
-        if reg_mode == "polite"
-        else (
-            " Keep EVERY sentence in natural conversational casual Korean (구어체 반말 ~어/~야/~지; NEVER use stiff written narrative ~다 endings like ~했다/~았다)."
-            if reg_mode == "casual"
-            else " Keep tense, pronouns, and spoken Korean register (~해요 or conversational ~어/~야, avoiding stiff written narrative ~다) consistent with [Previous Context]."
+    if is_ko_tgt:
+        reg_note = (
+            " Keep EVERY sentence in natural polite spoken Korean (~해요/~예요체 consistently; NEVER use 반말 or stiff narrative ~다)."
+            if reg_mode == "polite"
+            else (
+                " Keep EVERY sentence in natural conversational casual Korean (구어체 반말 ~어/~야/~지; NEVER use stiff written narrative ~다 endings like ~했다/~았다)."
+                if reg_mode == "casual"
+                else " Keep tense, pronouns, and spoken Korean register (~해요 or conversational ~어/~야, avoiding stiff written narrative ~다) consistent with [Previous Context]."
+            )
         )
-    )
+    else:
+        reg_note = f" Keep tense, pronouns, and conversational tone in {tgt_name} consistent with [Previous Context]."
     dub_note = (
         " Trim redundant spoken fillers and keep the output concise within the `<= N chars` hint so voice dubbing fits comfortably."
         if _hinted_concise_mode(line_hints)
@@ -903,15 +978,18 @@ def build_translategemma_translation_messages(
         c = str(raw_c or "").strip()
         if not c:
             continue
-        # TranslateGemma(2B)에 이전 원문 영문/일문을 그대로 넣으면 재번역/줄밀림이 생길 수 있으므로 확정된 한국어 문맥만 전달
+        # TranslateGemma(2B)에 이전 원문을 그대로 넣으면 재번역/줄밀림이 생길 수 있으므로 확정된 목표어 문맥만 전달
         if "=>" in c:
-            ko_part = c.split("=>", 1)[-1].strip()
-            if ko_part:
-                ctx_items.append(ko_part)
-        elif re.search(r"[\uac00-\ud7af]", c):
+            tgt_part = c.split("=>", 1)[-1].strip()
+            if tgt_part:
+                ctx_items.append(tgt_part)
+        elif is_ko_tgt and re.search(r"[\uac00-\ud7af]", c):
             ctx_items.append(c)
+        elif (not is_ko_tgt) and (not re.search(r"[\uac00-\ud7af\u3040-\u30ff]", c)):
+            ctx_items.append(c)
+    ctx_label = "Korean" if is_ko_tgt else tgt_name
     ctx_block = (
-        f"[Previous Korean Context - READ-ONLY for tense/register continuity; NEVER translate or repeat]\n"
+        f"[Previous {ctx_label} Context - READ-ONLY for tense/register continuity; NEVER translate or repeat]\n"
         + "\n".join(f"- {c}" for c in ctx_items)
         + "\n\n"
         if ctx_items
@@ -975,13 +1053,19 @@ def build_json_dubbing_condense_messages(
     """발화 시간 예산을 초과한 더빙 번역문을 음절 예산 이내의 간결한 구어체로 압축하는 JSON 메시지를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
     glossary_block = f"\n\n[Glossary / Proper Nouns]\n{norm_glossary}" if norm_glossary else ""
+    is_ko_tgt = _is_korean_target(tgt_name)
+    reg_rule = (
+        "2. Strictly preserve the speaker's register (`Register: polite` -> ~해요/~예요, `Register: casual` -> 자연스러운 반말 ~어/~야, or match DRAFT's register if unspecified).\n"
+        if is_ko_tgt
+        else f"2. Strictly preserve the speaker's conversational tone and tense in {tgt_name}.\n"
+    )
     sys_msg = (
         f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
         "The DRAFT translations below are too long to be spoken naturally within each video slot (`Slot Xs`), which would force fast-forward audio.\n"
-        "Rewrite EACH DRAFT into crisp, idiomatic spoken Korean (구어체) that fits comfortably within its `Target <= N spoken syllables` budget:\n"
+        f"Rewrite EACH DRAFT into crisp, idiomatic spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} that fits comfortably within its `Target <= N spoken syllables` budget:\n"
         "1. Keep the core meaning, key facts, and exact numbers from SRC intact, while cutting filler words, redundant modifiers, and wordy connective phrases.\n"
-        "2. Strictly preserve the speaker's register (`Register: polite` -> ~해요/~예요, `Register: casual` -> 자연스러운 반말 ~어/~야, or match DRAFT's register if unspecified).\n"
-        "3. Never cut a sentence off mid-thought, never leave untranslated foreign common words, and strictly preserve [Glossary] terms.\n"
+        f"{reg_rule}"
+        "3. Never cut a sentence off mid-thought, never leave untranslated source common words, and strictly preserve [Glossary] terms.\n"
         '4. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering ids 1..'
         f"{len(items)} strictly 1:1."
         f"{glossary_block}"
@@ -1008,10 +1092,12 @@ def build_numbered_dubbing_condense_messages(
     norm_glossary = normalize_glossary(glossary)
     glossary_block = f"[Glossary / Proper Nouns]\n{norm_glossary}\n\n" if norm_glossary else ""
     rows_txt = _format_dubbing_condense_rows(items)
+    is_ko_tgt = _is_korean_target(tgt_name)
+    reg_clause = " and speaker register (~해요 vs 반말)" if is_ko_tgt else ""
     user_msg = (
         f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
-        "Rewrite each DRAFT into crisp, natural spoken Korean (구어체) within its `Target <= N spoken syllables` budget.\n"
-        "Keep core meaning, numbers, [Glossary] terms, and speaker register (~해요 vs 반말), trimming only redundant fillers and wordy phrasing.\n"
+        f"Rewrite each DRAFT into crisp, natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} within its `Target <= N spoken syllables` budget.\n"
+        f"Keep core meaning, numbers, [Glossary] terms{reg_clause}, trimming only redundant fillers and wordy phrasing.\n"
         f"Output ONLY numbered lines `1. ...`..`{len(items)}. ...` with plain text.\n\n"
         f"{glossary_block}"
         f"[Over-budget lines ({len(items)})]\n{rows_txt}\n\n"

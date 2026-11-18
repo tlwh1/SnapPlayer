@@ -361,6 +361,9 @@ LANGUAGE_MAP: dict[str, dict[str, str]] = {
     "en": {"name": "영어", "llm_name": "English"},
     "zh": {"name": "중국어", "llm_name": "Chinese"},
     "ko": {"name": "한국어", "llm_name": "Korean"},
+    "es": {"name": "스페인어", "llm_name": "Spanish"},
+    "fr": {"name": "프랑스어", "llm_name": "French"},
+    "de": {"name": "독일어", "llm_name": "German"},
     "auto": {"name": "자동 감지", "llm_name": "the source language"},
 }
 

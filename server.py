@@ -399,6 +399,7 @@ class CreateJobRequest(BaseModel):
     asr_model: Optional[str] = None
     source_lang: str = "auto"
     target_lang: str = "ko"
+    korean_target_lang: str = "ko"
     translator_backend: str = "llm_local"
     translator_model: Optional[str] = None
     llm_base_url: Optional[str] = None
@@ -512,6 +513,7 @@ class CreatePlayerSessionRequest(BaseModel):
     asr_model: Optional[str] = None
     source_lang: str = "auto"
     target_lang: str = "ko"
+    korean_target_lang: str = "ko"
     translator_backend: str = "llm_local"
     translator_model: Optional[str] = None
     llm_base_url: Optional[str] = None
@@ -596,6 +598,7 @@ class GlossaryExtractRequest(BaseModel):
     title: str = ""
     source_lang: str = "auto"
     target_lang: str = "ko"
+    korean_target_lang: str = "ko"
     translator_backend: str = "llm_local"
     translator_model: Optional[str] = None
     llm_base_url: Optional[str] = None
@@ -615,6 +618,7 @@ class ChapterTranslateRequest(BaseModel):
     titles: list[str] = Field(default_factory=list, max_length=250)
     source_lang: str = "auto"
     target_lang: str = "ko"
+    korean_target_lang: str = "ko"
     translator_backend: str = "llm_local"
     translator_model: str = ""
     llm_base_url: str = ""
@@ -1575,6 +1579,7 @@ def _create_registered_job(req: CreateJobRequest) -> tuple[JobState, Path]:
         asr_model=req.asr_model or None,
         source_lang=req.source_lang,
         target_lang=req.target_lang,
+        korean_target_lang=req.korean_target_lang,
         translator_backend=req.translator_backend,
         translator_model=req.translator_model or None,
         llm_base_url=req.llm_base_url or None,
@@ -2006,6 +2011,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         asr_model=req.asr_model or None,
         source_lang=req.source_lang,
         target_lang=req.target_lang,
+        korean_target_lang=req.korean_target_lang,
         translator_backend=req.translator_backend,
         translator_model=req.translator_model or None,
         llm_base_url=req.llm_base_url or None,
@@ -2445,6 +2451,7 @@ def extract_glossary_endpoint(req: GlossaryExtractRequest) -> dict[str, Any]:
         video_path=Path(raw_video) if raw_video else Path("sample.mp4"),
         source_lang=req.source_lang,
         target_lang=req.target_lang,
+        korean_target_lang=req.korean_target_lang,
         translator_backend=req.translator_backend,
         translator_model=req.translator_model or None,
         llm_base_url=req.llm_base_url or None,

@@ -273,3 +273,78 @@ def test_korean_source_video_bypasses_llm_translation_safely(tmp_path) -> None:
     # 일본어 가나가 포함된 오감지(ko) 청크는 패스스루하지 않음
     false_ko_segs = [AsrSegment(1, 0.0, 2.0, "今日はいい天気ですね。", language="ko")]
     assert is_same_language_passthrough("ko", "ko", false_ko_segs) is False
+
+
+def test_korean_to_foreign_target_translation_prompts_and_wrapping(tmp_path) -> None:
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+    from core.infra.subtitle.postprocessor import wrap_korean_subtitle
+    from core.infra.translation.prompt_utils import (
+        build_json_translation_messages,
+        build_translategemma_translation_messages,
+    )
+    from core.service.translation_helper import resolve_effective_target_lang
+
+    # 한국어 원어 영상에서 타국어 옵션(기본 영어) 적용 여부 검증
+    assert resolve_effective_target_lang("ko", "ko", "ko") == "ko"
+    assert resolve_effective_target_lang("ko", "ko", "en") == "en"
+    assert resolve_effective_target_lang("ja", "ko", "en") == "ko"
+
+    # 비한국어(en) 목표 프롬프트에는 한국어 전용 반말/해요체 강제 문구가 섞이지 않아야 함
+    ko_en_msgs = build_json_translation_messages(
+        ["어떤 심장내과 의사분이 이렇게 말씀하시더라구요."],
+        src_name="Korean",
+        tgt_name="English",
+        context_before=["심장 이야기를 해볼게요 => Let's talk about the heart."],
+        line_hints=[{"sec": 2.4, "max_chars": 34, "speaker": "S1", "register": "polite"}],
+    )
+    joined_ko_en = ko_en_msgs[0]["content"] + ko_en_msgs[1]["content"]
+    assert "English" in joined_ko_en
+    assert "해요체" not in joined_ko_en
+    assert "반말" not in joined_ko_en
+
+    tg_msgs = build_translategemma_translation_messages(
+        ["조금만 뛰어도 심박수가 올라가요."],
+        src_name="Korean",
+        src_code="ko",
+        tgt_name="English",
+        tgt_code="en",
+        context_before=["심박수 이야기 => Let's talk about heart rate."],
+    )
+    assert "Let's talk about heart rate." in tg_msgs[0]["content"]
+    assert "해요" not in tg_msgs[0]["content"]
+
+    # 영어 자막 줄바꿈은 한국어 폭(22자)이 아닌 영문 40자 기준을 사용해 불필요하게 찢지 않음
+    wrapped_en = wrap_korean_subtitle(
+        "Once you keep running steadily, your heart rate drops.",
+        max_line_chars=22,
+        target_lang="en",
+    )
+    assert len(wrapped_en.splitlines()) <= 2
+
+    # ko -> en 번역 호출 및 무대 태그 영문 변환 확인
+    cache = SqliteTranslationCache(tmp_path / "ko_en.db")
+    captured_targets: list[str] = []
+
+    class DummyKoEnTranslator:
+        def translate_batch(self, texts, *, source_lang, target_lang, **kwargs):
+            captured_targets.append(target_lang)
+            return ["My heart rate rises easily even with light jogging."]
+
+    segs = [
+        AsrSegment(1, 0.0, 2.5, "조금만 뛰어도 심박수가 올라가요.", language="ko"),
+        AsrSegment(2, 2.6, 3.2, "[음악]", language="ko"),
+    ]
+    out = translate_chunk_with_cache(
+        segs,
+        DummyKoEnTranslator(),
+        cache,
+        source_lang="ko",
+        target_lang="en",
+        model_cache_key="ko-en-test",
+        use_cache=True,
+        context_before=[],
+    )
+    assert captured_targets == ["en"]
+    assert out[0].translated_text == "My heart rate rises easily even with light jogging."
+    assert out[0].target_lang == "en"
+    assert out[1].translated_text == "[Music]"

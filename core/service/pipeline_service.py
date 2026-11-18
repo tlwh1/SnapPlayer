@@ -56,7 +56,11 @@ from core.infra.translation.register_consistency import (
     format_bilingual_context_entry,
 )
 from core.infra.translation.registry import TranslatorRegistry
-from core.service.translation_helper import translate_chunk_with_cache, translation_cache_identity
+from core.service.translation_helper import (
+    resolve_effective_target_lang,
+    translate_chunk_with_cache,
+    translation_cache_identity,
+)
 from core.infra.translation.scheduling import BATCH
 from core.logger import get_logger
 from core.runtime_env import get_gpu_status
@@ -271,7 +275,11 @@ class PipelineService:
                 chunk,
                 translator,
                 source_lang=detected_language,
-                target_lang=options.target_lang,
+                target_lang=resolve_effective_target_lang(
+                    detected_language,
+                    options.target_lang,
+                    getattr(options, "korean_target_lang", "ko"),
+                ),
                 model_cache_key=translator_model_key,
                 use_cache=options.use_translation_cache,
                 context_before=context_history,
@@ -581,7 +589,11 @@ class PipelineService:
                                 coalesced_batch,
                                 translator,
                                 source_lang=detected_lang_holder[0],
-                                target_lang=options.target_lang,
+                                target_lang=resolve_effective_target_lang(
+                                    detected_lang_holder[0],
+                                    options.target_lang,
+                                    getattr(options, "korean_target_lang", "ko"),
+                                ),
                                 model_cache_key=translator_model_key,
                                 use_cache=options.use_translation_cache,
                                 context_before=context_history,
@@ -615,7 +627,11 @@ class PipelineService:
                         coalesced_tail,
                         translator,
                         source_lang=detected_lang_holder[0],
-                        target_lang=options.target_lang,
+                        target_lang=resolve_effective_target_lang(
+                            detected_lang_holder[0],
+                            options.target_lang,
+                            getattr(options, "korean_target_lang", "ko"),
+                        ),
                         model_cache_key=translator_model_key,
                         use_cache=options.use_translation_cache,
                         context_before=context_history,
@@ -738,7 +754,11 @@ class PipelineService:
                         playback_sec=0.0,
                         detected_language=detected_lang_holder[0],
                         source_lang=options.source_lang,
-                        target_lang=options.target_lang,
+                        target_lang=resolve_effective_target_lang(
+                            detected_lang_holder[0],
+                            options.target_lang,
+                            getattr(options, "korean_target_lang", "ko"),
+                        ),
                         intervals=[(0.0, float(media_info.duration_sec or 0.0))],
                         segments=final_segments,
                         is_completed=True,

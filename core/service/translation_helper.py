@@ -106,6 +106,39 @@ _PURE_STAGE_CUE_KO: dict[str, str] = {
     "환호": "[환호]",
     "노래": "[노래]",
 }
+_PURE_STAGE_CUE_EN: dict[str, str] = {
+    "음악": "[Music]",
+    "박수": "[Applause]",
+    "웃음": "[Laughter]",
+    "환호": "[Cheering]",
+    "노래": "[Singing]",
+    "무음": "[Silence]",
+    "효과음": "[Sound Effect]",
+    "music": "[Music]",
+    "applause": "[Applause]",
+    "laughter": "[Laughter]",
+    "cheering": "[Cheering]",
+    "singing": "[Singing]",
+    "silence": "[Silence]",
+    "sound": "[Sound Effect]",
+    "sfx": "[SFX]",
+}
+
+
+def resolve_effective_target_lang(
+    source_lang: Optional[str],
+    configured_target_lang: Optional[str] = "ko",
+    korean_target_lang: Optional[str] = "ko",
+) -> str:
+    """원어(또는 감지 언어)가 한국어일 때 한국어 전용 출력 언어 설정을 반영한 최종 목표 언어를 결정합니다."""
+    src_base = (source_lang or "").split("-")[0].strip().lower()
+    cfg_tgt = (configured_target_lang or "ko").strip().lower() or "ko"
+    ko_tgt = (korean_target_lang or "ko").strip().lower() or "ko"
+    if src_base == "ko":
+        if cfg_tgt.split("-")[0] != "ko":
+            return cfg_tgt
+        return ko_tgt
+    return cfg_tgt
 
 
 def is_same_language_passthrough(
@@ -136,13 +169,16 @@ def is_same_language_passthrough(
 
 
 def _translate_pure_stage_cue(text: str, target_lang: str) -> Optional[str]:
-    """단독 무대/음향 지시 태그([music] 등)는 괄호를 유지해 자막 표기·TTS 무음 스킵을 보장합니다."""
+    """단독 무대/음향 지시 태그([music], [음악] 등)는 괄호를 유지해 자막 표기·TTS 무음 스킵을 보장합니다."""
     matched = _PURE_STAGE_CUE_RE.match((text or "").strip())
     if not matched:
         return None
     inner = matched.group(1).strip().lower()
-    if (target_lang or "").strip().lower().startswith("ko") and inner in _PURE_STAGE_CUE_KO:
+    tgt_low = (target_lang or "").strip().lower()
+    if tgt_low.startswith("ko") and inner in _PURE_STAGE_CUE_KO:
         return _PURE_STAGE_CUE_KO[inner]
+    if tgt_low.startswith("en") and inner in _PURE_STAGE_CUE_EN:
+        return _PURE_STAGE_CUE_EN[inner]
     return f"[{matched.group(1).strip()}]"
 
 
@@ -368,7 +404,7 @@ def translate_chunk_with_cache(
                     continue
                 seg = asr_chunk[c_idx]
                 txt = translated_map.get(c_idx, seg.text)
-                wrapped = wrap_korean_subtitle(txt, max_line_chars=max_line_chars)
+                wrapped = wrap_korean_subtitle(txt, max_line_chars=max_line_chars, target_lang=target_lang)
                 if len(wrapped.splitlines()) > 2 and len(seg.words) > 1:
                     # 3줄 이상 분할 대상 세그먼트는 하위 재분할 완료 후 방출
                     continue
@@ -579,7 +615,7 @@ def translate_chunk_with_cache(
     out: list[SubtitleSegment] = []
     for idx, seg in enumerate(asr_chunk):
         translated_text = translated_map[idx]
-        if len(wrap_korean_subtitle(translated_text, max_line_chars).splitlines()) > 2 and len(seg.words) > 1:
+        if len(wrap_korean_subtitle(translated_text, max_line_chars, target_lang=target_lang).splitlines()) > 2 and len(seg.words) > 1:
             # 한국어/영어 글자 수 비율로 임의 분할하지 않고 실제 단어 경계에서 더 짧은 원문 구절로 재번역합니다.
             words = seg.words
             middle = len(words) // 2

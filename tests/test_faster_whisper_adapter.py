@@ -388,3 +388,16 @@ def test_word_splitter_preserves_abbreviations_and_absorbs_short_orphan_tail() -
     assert chunks_tail is not None
     assert len(chunks_tail) == 1
     assert chunks_tail[0][2].endswith("last night")
+
+
+def test_build_asr_initial_prompt_uses_title_and_glossary(tmp_path) -> None:
+    opts = PipelineOptions(
+        video_path=tmp_path / "sample.mp4",
+        media_title="[건강] 심박수 낮추는 러닝 핵심 가이드",
+        glossary="심박수=심박수\nVO2Max=최대산소섭취량",
+    )
+    prompt = FasterWhisperAsrAdapter._build_asr_initial_prompt(opts)
+    assert prompt is not None
+    assert "심박수 낮추는 러닝 핵심 가이드" in prompt
+    assert "VO2Max" in prompt
+    assert len(prompt) <= 160

@@ -143,6 +143,7 @@ class PipelineOptions:
     asr_model: Optional[str] = None
     source_lang: str = "ja"
     target_lang: str = "ko"
+    korean_target_lang: str = "ko"  # 원어가 한국어(ko)일 때 사용할 출력 언어 (ko=그대로 보기, en=영어 등)
     translator_backend: str = "llm_local"  # llm_local | openai_compat | passthrough
     translator_model: Optional[str] = None
     llm_base_url: Optional[str] = None
@@ -174,6 +175,7 @@ class PipelineOptions:
     media_title: Optional[str] = None
     media_duration_sec: float = 0.0
     audio_source_url: Optional[str] = None
+    asr_initial_prompt: str = ""
     subtitle_extractor: Optional[Callable[[], Any]] = field(
         default=None,
         repr=False,
@@ -249,6 +251,7 @@ class LivePlayerOptions:
     asr_model: Optional[str] = None
     source_lang: str = "ja"
     target_lang: str = "ko"
+    korean_target_lang: str = "ko"  # 원어가 한국어(ko)일 때 사용할 출력 언어 (ko=그대로 보기, en=영어 등)
     translator_backend: str = "llm_local"
     translator_model: Optional[str] = None
     llm_base_url: Optional[str] = None
@@ -285,6 +288,7 @@ class LivePlayerOptions:
     media_title: Optional[str] = None
     media_duration_sec: float = 0.0
     audio_source_url: Optional[str] = None
+    asr_initial_prompt: str = ""
     subtitle_extractor: Optional[Callable[[], Any]] = field(
         default=None,
         repr=False,

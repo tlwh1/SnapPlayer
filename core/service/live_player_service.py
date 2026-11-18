@@ -96,6 +96,7 @@ from core.runtime_env import (
 from core.service.translation_helper import (
     _supports_kwarg,
     is_same_language_passthrough,
+    resolve_effective_target_lang,
     translate_chunk_with_cache,
     translation_cache_identity,
 )
@@ -630,6 +631,15 @@ class LivePlayerSession:
         self.backup_file_path: Optional[Path] = None
         self._restore_saved_state()
 
+    def _effective_target_lang(self, source_lang_hint: Optional[str] = None) -> str:
+        """원어(또는 감지 언어)가 한국어일 때 korean_target_lang을 반영한 최종 목표 언어를 반환합니다."""
+        src = source_lang_hint or self.detected_language or self.options.source_lang
+        return resolve_effective_target_lang(
+            src,
+            self.options.target_lang,
+            getattr(self.options, "korean_target_lang", "ko"),
+        )
+
     def _restore_saved_state(self) -> None:
         """저장된 DB 작업 상태 또는 영상 폴더의 `.substream.json` 백업을 자동 복원합니다."""
         rerun_mode = str(getattr(self.options, "rerun_mode", "none") or "none").strip().lower()
@@ -676,7 +686,7 @@ class LivePlayerSession:
                     sidecar_check = extract_sidecar_subtitle_segments(
                         self.options.video_path,
                         source_lang=self.options.source_lang,
-                        target_lang=self.options.target_lang,
+                        target_lang=self._effective_target_lang(self.detected_language),
                     )
                     if sidecar_check is not None and sidecar_check.already_translated:
                         return
@@ -763,7 +773,7 @@ class LivePlayerSession:
                 [s.source_text for s in self._segments],
                 [s.translated_text for s in self._segments],
                 source_lang=self.detected_language,
-                target_lang=self.options.target_lang,
+                target_lang=self._effective_target_lang(self.detected_language),
             )
             self._context_history = [
                 c
@@ -2296,7 +2306,7 @@ class LivePlayerSession:
                             [u.source_text],
                             [u.translated_text],
                             source_lang=self.detected_language,
-                            target_lang=self.options.target_lang,
+                            target_lang=self._effective_target_lang(self.detected_language),
                         )
 
             for u in updated_segments:
@@ -2380,6 +2390,7 @@ class LivePlayerSession:
             ),
             "segments": [s.to_dict() for s in self._segments],
             "detected_language": self.detected_language,
+            "effective_target_lang": self._effective_target_lang(),
             "restored_from_save": self.restored_from_save,
             "saved_bytes": self.saved_compressed_bytes,
             "gpu_used_vram_mb": gpu.used_vram_mb,
@@ -2857,6 +2868,7 @@ class LivePlayerSession:
                         cleaned = wrap_korean_subtitle(
                             (raw_ref or orig_sub.translated_text or orig_sub.source_text).strip(),
                             max_line_chars=self.options.max_line_chars,
+                            target_lang=tgt_lang,
                         )
                         if not cleaned:
                             continue
@@ -3057,7 +3069,7 @@ class LivePlayerSession:
                 extracted = extract_local_subtitle_segments(
                     video_path,
                     source_lang=self.options.source_lang,
-                    target_lang=self.options.target_lang,
+                    target_lang=self._effective_target_lang(self.detected_language),
                     prefer_existing_subtitles=self.options.prefer_existing_subtitles,
                     prefer_hardsub_ocr=bool(getattr(self.options, "prefer_hardsub_ocr", False)),
                     ignore_sidecar=ignore_sidecar,
@@ -3070,7 +3082,7 @@ class LivePlayerSession:
             return None
         if extracted is None or not extracted.segments:
             return None
-        if extracted.already_translated and extracted.pretranslated_segments:
+        if extracted.already_translated and extracted.pretranslated_segments and self._effective_target_lang(extracted.language).split("-")[0] == "ko":
             return extracted
         coalesced = coalesce_if_fragmented(extracted.segments, is_auto=bool(extracted.is_auto))
         if len(coalesced) != len(extracted.segments):
@@ -3108,7 +3120,7 @@ class LivePlayerSession:
             if self.duration_sec <= 0.1:
                 self.duration_sec = max(0.1, float(self.options.media_duration_sec or 0.0), last_cue_end)
 
-        if extracted.already_translated and extracted.pretranslated_segments:
+        if extracted.already_translated and extracted.pretranslated_segments and self._effective_target_lang(extracted.language).split("-")[0] == "ko":
             pre_list = list(extracted.pretranslated_segments)
             total_pre = len(pre_list)
             self._emit_work_progress(
@@ -3482,7 +3494,7 @@ class LivePlayerSession:
                 translator,
                 self._cache,
                 source_lang=self.detected_language,
-                target_lang=self.options.target_lang,
+                target_lang=self._effective_target_lang(self.detected_language),
                 model_cache_key=model_cache_key,
                 use_cache=self.options.use_translation_cache,
                 context_before=context_copy,
@@ -3493,10 +3505,12 @@ class LivePlayerSession:
                 concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                 cancel_check=lambda: self._is_stale(epoch_gen),
             )
+            eff_tgt_ext = self._effective_target_lang(self.detected_language)
             for sub in translated:
                 sub.translated_text = wrap_korean_subtitle(
                     sub.translated_text,
                     max_line_chars=self.options.max_line_chars,
+                    target_lang=eff_tgt_ext,
                 )
 
             gpu = get_gpu_status()
@@ -3607,7 +3621,7 @@ class LivePlayerSession:
                             asr_preset=self.options.asr_preset,
                             asr_model=self.options.asr_model,
                             source_lang=self.options.source_lang,
-                            target_lang=self.options.target_lang,
+                            target_lang=self._effective_target_lang(self.detected_language),
                             translator_backend=self.options.translator_backend,
                             translator_model=self.options.translator_model,
                             llm_base_url=self.options.llm_base_url,
@@ -3674,7 +3688,7 @@ class LivePlayerSession:
                     asr_preset=self.options.asr_preset,
                     asr_model=self.options.asr_model,
                     source_lang=self.options.source_lang,
-                    target_lang=self.options.target_lang,
+                    target_lang=self._effective_target_lang(self.detected_language),
                     translator_backend=self.options.translator_backend,
                     translator_model=self.options.translator_model,
                     llm_base_url=self.options.llm_base_url,
@@ -3687,7 +3701,8 @@ class LivePlayerSession:
             # 첫 청크 오디오 추출/ASR과 동시에 로컬 LLM(llama-server)을 백그라운드 사전 기동하여 초기 지연 단축
             # 단, 명시적 동일 언어(예: 한국어 영상 → 한국어 자막)는 번역을 건너뛰므로 LLM 기동을 생략
             warmup_fn = getattr(translator, "warmup", None)
-            same_explicit_lang = is_same_language_passthrough(self.options.source_lang, self.options.target_lang)
+            eff_explicit_tgt = self._effective_target_lang(self.options.source_lang)
+            same_explicit_lang = is_same_language_passthrough(self.options.source_lang, eff_explicit_tgt)
             if (
                 not same_explicit_lang
                 and callable(warmup_fn)
@@ -4068,7 +4083,7 @@ class LivePlayerSession:
                 asr_preset=self.options.asr_preset,
                 asr_model=self.options.asr_model,
                 source_lang=effective_source_lang,
-                target_lang=self.options.target_lang,
+                target_lang=self._effective_target_lang(self.detected_language),
                 translator_backend=self.options.translator_backend,
                 translator_model=self.options.translator_model,
                 device=self.options.device,
@@ -4079,6 +4094,9 @@ class LivePlayerSession:
                 max_line_chars=self.options.max_line_chars,
                 use_translation_cache=self.options.use_translation_cache,
                 asr_batch_size=bulk_asr_batch,
+                glossary=self.options.glossary,
+                media_title=self.options.media_title,
+                asr_initial_prompt=getattr(self.options, "asr_initial_prompt", ""),
             )
 
             def on_lang(lang: str, prob: float) -> None:
@@ -4101,6 +4119,7 @@ class LivePlayerSession:
                                 {
                                     "type": "language_detected",
                                     "detected_language": clean_lang,
+                                    "effective_target_lang": self._effective_target_lang(clean_lang),
                                     "probability": round(float(prob or 0.0), 3),
                                     "locked": True,
                                 }
@@ -4235,10 +4254,11 @@ class LivePlayerSession:
                     batch_label=batch_label,
                 )
 
+                eff_tgt = self._effective_target_lang(self.detected_language)
                 tier2_async = (
                     bool(self.options.reflection_pass)
                     and getattr(translator, "translator_id", "") != "passthrough"
-                    and not is_same_language_passthrough(self.detected_language, self.options.target_lang, batch_segs)
+                    and not is_same_language_passthrough(self.detected_language, eff_tgt, batch_segs)
                     and callable(getattr(translator, "refine_batch", None))
                 )
                 draft_subs_for_tier2: list[SubtitleSegment] = []
@@ -4253,6 +4273,7 @@ class LivePlayerSession:
                         sub.translated_text = wrap_korean_subtitle(
                             sub.translated_text,
                             max_line_chars=self.options.max_line_chars,
+                            target_lang=eff_tgt,
                         )
                     seg_max_end = min(float(plan.chunk_end), max(float(s.end_sec) for s in partial_subs))
                     if is_final_tail:
@@ -4322,7 +4343,7 @@ class LivePlayerSession:
                     translator,
                     self._cache,
                     source_lang=self.detected_language,
-                    target_lang=self.options.target_lang,
+                    target_lang=self._effective_target_lang(self.detected_language),
                     model_cache_key=model_cache_key,
                     use_cache=self.options.use_translation_cache,
                     context_before=context_copy,
@@ -4364,7 +4385,7 @@ class LivePlayerSession:
                         translator,
                         model_cache_key,
                         self.detected_language,
-                        self.options.target_lang,
+                        eff_tgt,
                     )
 
             def flush_batch(flush_reason: str = "end_of_chunk") -> None:

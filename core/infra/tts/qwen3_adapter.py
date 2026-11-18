@@ -49,6 +49,15 @@ _LANG_MAP: dict[str, str] = {
     "zh": "Chinese",
     "zho": "Chinese",
     "chinese": "Chinese",
+    "es": "Spanish",
+    "spa": "Spanish",
+    "spanish": "Spanish",
+    "fr": "French",
+    "fra": "French",
+    "french": "French",
+    "de": "German",
+    "deu": "German",
+    "german": "German",
     "auto": "Auto",
 }
 
@@ -65,6 +74,12 @@ def _map_qwen_language(lang: str) -> str:
         return "Japanese"
     if clean.startswith("zh"):
         return "Chinese"
+    if clean.startswith("es"):
+        return "Spanish"
+    if clean.startswith("fr"):
+        return "French"
+    if clean.startswith("de"):
+        return "German"
     return "Korean"
 
 

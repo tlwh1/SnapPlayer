@@ -635,3 +635,13 @@ def test_korean_word_subword_spaces_preserved_and_ufffd_stripped():
     assert cues[0][2] == "어떤 심박수는 저절로 낮아진다"
     assert "\ufffd" not in cues[0][2]
     assert all("\ufffd" not in w.text for w in cues[0][4])
+
+    # UTF-8 깨짐 직전 잘못된 선행 공백(" \ufffd박수는")이 어절 분리로 남지 않아야 한다.
+    words_leading = [
+        AsrWord(start_sec=3.00, end_sec=3.30, text=" 심", probability=0.90),
+        AsrWord(start_sec=3.30, end_sec=3.65, text=" \ufffd박수는", probability=0.91),
+        AsrWord(start_sec=3.65, end_sec=4.00, text=" 낮아진다", probability=0.95),
+    ]
+    cues_leading = split_words_to_cues(words_leading, lang="ko")
+    assert len(cues_leading) == 1
+    assert cues_leading[0][2] == "심박수는 낮아진다"
