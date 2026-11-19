@@ -186,6 +186,7 @@ class LivePlayerSession:
         self._last_planned_end: Optional[float] = None
         self._force_single_stream_asr: bool = False
         self._consecutive_translation_failures: int = 0
+        self._has_successful_translation: bool = False
         self._speaker_coord = LiveSpeakerCoordinator(
             self,
             embedder_getter=lambda: get_shared_speaker_embedder(),
@@ -232,11 +233,13 @@ class LivePlayerSession:
         with self._cond:
             self._consecutive_translation_failures += 1
             failure_streak = self._consecutive_translation_failures
+            has_prior_ok = self._has_successful_translation
             pct = self._compute_lookahead_percent_locked()
-        if failure_streak >= 3:
+        if not has_prior_ok or failure_streak >= 3:
             logger.error(
-                "실시간 세션 %s 연속 %d회 번역 응답 실패로 중단: %s",
+                "실시간 세션 %s 번역 응답 실패로 중단(선행 성공=%s, 연속 %d회): %s",
                 self.session_id,
+                has_prior_ok,
                 failure_streak,
                 exc,
             )
@@ -1957,16 +1960,19 @@ class LivePlayerSession:
                 )
                 with self._cond:
                     self._consecutive_translation_failures = 0
+                    self._has_successful_translation = True
             except TranslationResponseError as tr_exc:
                 if self._is_stale(epoch_gen):
                     continue
+                b_start = min(float(getattr(s, "start_sec", 0.0) or 0.0) for s in batch_segs)
+                b_end = max(float(getattr(s, "end_sec", 0.0) or 0.0) for s in batch_segs)
                 translated = self._recover_translation_batch_error(
                     batch_segs,
                     tr_exc,
                     source_lang=self.detected_language,
                     target_lang=eff_tgt_ext,
-                    chunk_start=win_start,
-                    chunk_end=win_end,
+                    chunk_start=b_start,
+                    chunk_end=b_end,
                 )
             for sub in translated:
                 sub.translated_text = wrap_korean_subtitle(
@@ -2848,6 +2854,7 @@ class LivePlayerSession:
                     )
                     with self._cond:
                         self._consecutive_translation_failures = 0
+                        self._has_successful_translation = True
                 except TranslationResponseError as tr_exc:
                     if self._is_stale(plan.epoch_gen):
                         return

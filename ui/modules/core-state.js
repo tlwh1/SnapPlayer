@@ -1,6 +1,6 @@
-// UI 전역 상태 · DOM 헬퍼 · 공용 포맷 유틸리티
+// UI 전역 상태(Pub/Sub 스토어 백킹) · DOM 헬퍼 · 공용 포맷 유틸리티
 
-const state = {
+const appStore = window.SubstreamStore.createStore({
   mode: "player",
   presets: {},
   recommendedPresetByLang: {
@@ -101,7 +101,8 @@ const state = {
     pausedForSegIndex: null,
     seekGuardUntil: 0,
   },
-};
+});
+const state = appStore.state;
 
 const el = (id) => document.getElementById(id);
 let liveSummaryCtrl = null;

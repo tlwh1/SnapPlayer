@@ -80,6 +80,7 @@ function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {})
   window.requestAnimationFrame(() => {
     syncWideModeSubtitleScale();
   });
+  appStore?.emit?.("layout", { wideMode: isWide });
 
   if (persist) {
     try {
@@ -108,6 +109,18 @@ window.addEventListener("resize", () => {
   }
   syncWideModeSubtitleScale();
 });
+
+if (typeof appStore !== "undefined" && appStore) {
+  appStore.subscribe("layout", () => {
+    window.requestAnimationFrame(() => {
+      syncWideModeSubtitleScale();
+    });
+  });
+  appStore.subscribe("segments", () => {
+    syncPlayerExportButtons({ disabled: state.liveSegments.length === 0 });
+    liveOverlayCtrl?.sync?.();
+  });
+}
 el("liveVideo")?.addEventListener("loadedmetadata", syncWideModeSubtitleScale);
 
 function togglePlayerWideMode() {
@@ -4599,6 +4612,8 @@ function upsertLiveTranscriptCard(seg) {
       idxBadge.textContent = `#${effectiveSeg.index} · 다듬는 중`;
     } else if (tier === "refined") {
       idxBadge.textContent = `#${effectiveSeg.index} · 검수됨`;
+    } else if (tier === "fallback") {
+      idxBadge.textContent = `#${effectiveSeg.index} · 원문폴백`;
     } else {
       idxBadge.textContent = `#${effectiveSeg.index}`;
     }
@@ -4613,7 +4628,11 @@ function upsertLiveTranscriptCard(seg) {
     card.classList.remove("is-search-hidden");
     syncLiveCountPill(null);
   }
-  syncPlayerExportButtons({ disabled: state.liveSegments.length === 0 });
+  if (typeof appStore !== "undefined" && appStore) {
+    appStore.emit("segments", { segIndex: effectiveSeg.index, tier });
+  } else {
+    syncPlayerExportButtons({ disabled: state.liveSegments.length === 0 });
+  }
 }
 
 function _livePhaseRank(phase) {

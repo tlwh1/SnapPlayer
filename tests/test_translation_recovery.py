@@ -261,6 +261,18 @@ def test_live_session_translation_circuit_breaker_isolates_transient_chunk_failu
         state_repo=None,
     )
     segs = [AsrSegment(1, 0.0, 2.0, "Hello world", language="en")]
+    # 첫 배치부터 실패하면 정상 에러로 중단되어야 함
+    with pytest.raises(TranslationResponseError):
+        session._recover_translation_batch_error(
+            segs,
+            TranslationResponseError("initial failure"),
+            source_lang="en",
+            target_lang="ko",
+        )
+
+    # 최소 1회 정상 번역 성공 이후에는 일시적 청크 오류(연속 2회까지)를 원문 폴백으로 격리함
+    session._consecutive_translation_failures = 0
+    session._has_successful_translation = True
     fb1 = session._recover_translation_batch_error(
         segs,
         TranslationResponseError("transient fail 1"),
