@@ -773,3 +773,46 @@ def test_clipboard_paste_start_and_tts_ducking_options(monkeypatch) -> None:
         assert f'data-tts-preset="{preset_key}"' in html
     assert "TTS_MIXER_PRESETS" in js
     assert "TTS_MIXER_DEFAULT_VOLUME = 1.3" in js
+
+
+def test_subtitle_source_probe_upload_and_ui_contract(tmp_path: Path) -> None:
+    """자막 출처 조회/파일 업로드 대체 API 및 우측 피드 UI 계약 검증."""
+    video = tmp_path / "sample_show.mp4"
+    video.write_bytes(b"video-bytes")
+    sub = tmp_path / "sample_show.srt"
+    sub.write_text("1\n00:00:01,000 --> 00:00:03,000\n테스트 자막\n", encoding="utf-8")
+
+    probe_res = client.get(f"/api/player/subtitle-sources?video_path={video}")
+    assert probe_res.status_code == 200
+    pdata = probe_res.json()
+    assert pdata["is_local_file"] is True
+    assert any(item["filename"] == "sample_show.srt" for item in pdata["sidecars"])
+
+    up_ok = client.post(
+        "/api/player/upload-subtitle",
+        files={"file": ("override.srt", b"1\n00:00:01,000 --> 00:00:02,000\nHello\n", "text/plain")},
+    )
+    assert up_ok.status_code == 200
+    assert up_ok.json()["filename"] == "override.srt"
+    assert Path(up_ok.json()["path"]).is_file()
+
+    up_bad = client.post(
+        "/api/player/upload-subtitle",
+        files={"file": ("malware.exe", b"MZ", "application/octet-stream")},
+    )
+    assert up_bad.status_code == 400
+
+    ui_dir = Path(__file__).resolve().parent.parent / "ui"
+    html = (ui_dir / "index.html").read_text(encoding="utf-8")
+    js = (ui_dir / "app.js").read_text(encoding="utf-8")
+    for elem_id in (
+        'id="liveSourceSwitchBtn"',
+        'id="liveSourcePopover"',
+        'id="liveRevertSourceBtn"',
+        'id="liveSubDropOverlay"',
+        'id="liveCustomSubFileInput"',
+    ):
+        assert elem_id in html
+    assert "async function replaceLiveSubtitleWithFile(" in js
+    assert "sourceOverride" in js
+

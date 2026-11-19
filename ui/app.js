@@ -4985,6 +4985,14 @@ function markLiveSessionCompleted(msg = {}) {
     chunkPercent: 100,
     message: "",
   });
+  if (msg.subtitle_source_label || msg.subtitle_source_kind) {
+    updateLiveSubtitleSourceBar({
+      kind: msg.subtitle_source_kind || state.liveSubtitleSourceKind || "",
+      label: msg.subtitle_source_label || state.liveSubtitleSourceLabel || "",
+      restoredFromSave: Boolean(msg.restored_from_save),
+    });
+  }
+  void refreshLivePreviousSourceButton();
   renderBufferMap();
 }
 
@@ -4996,10 +5004,18 @@ function syncPlayerReprocessBtn() {
 }
 
 async function startLiveSession(opts = {}) {
+  const sourceOverride = opts.sourceOverride || "";
   const rerunMode = opts.rerunMode || "none";
-  const ignoreSavedState = Boolean(opts.ignoreSavedState || rerunMode === "full_asr" || rerunMode === "retranslate_only");
-  const forceHardsubOcr = Boolean(opts.forceHardsubOcr);
-  const ignoreSidecarSubtitles = Boolean(opts.ignoreSidecarSubtitles);
+  const ignoreSavedState = Boolean(
+    opts.ignoreSavedState ||
+      rerunMode === "full_asr" ||
+      rerunMode === "retranslate_only" ||
+      Boolean(sourceOverride)
+  );
+  const forceHardsubOcr = Boolean(opts.forceHardsubOcr || sourceOverride === "hardsub_ocr");
+  const ignoreSidecarSubtitles = Boolean(
+    opts.ignoreSidecarSubtitles || sourceOverride === "asr"
+  );
   const useTranslationCache =
     typeof opts.useTranslationCache === "boolean" ? opts.useTranslationCache : true;
   if (state.liveStarting || state.liveResolving) return;
@@ -5069,17 +5085,57 @@ async function startLiveSession(opts = {}) {
 
     state.liveDetectedLanguage = null;
     state.liveTtsManualKoreanOverride = false;
+    updateLiveSubtitleSourceBar({
+      kind: sourceOverride || "",
+      label:
+        sourceOverride === "asr"
+          ? "AI 음성인식 준비 중..."
+          : sourceOverride === "hardsub_ocr"
+          ? "화면 하드섭 OCR 추출 준비 중..."
+          : sourceOverride === "custom_file" || sourceOverride === "sidecar"
+          ? `자막 파일 로드 중 (${opts.customSubtitleName || "외부 자막"})`
+          : sourceOverride === "embedded"
+          ? "영상 내장 자막 추출 중..."
+          : sourceOverride === "restore_prev"
+          ? "직전 자막 소스 복원 중..."
+          : "자막 소스 확인 중...",
+      restoredFromSave: false,
+    });
     syncLiveTtsForSourceLang(el("playerSourceLang")?.value || "auto");
     updatePlayerSettingSummary();
     el("playerStartBtn").disabled = true;
     el("playerStopBtn").disabled = false;
     setLiveStatusBadge("loading");
     el("liveStatusMessage").textContent =
-      rerunMode === "retranslate_only"
+      sourceOverride === "custom_file" || sourceOverride === "sidecar"
+        ? `선택한 자막 파일(${opts.customSubtitleName || "외부 자막"})로 자막 대체 중...`
+        : sourceOverride === "restore_prev"
+        ? "직전 자막 소스로 즉시 복원 중..."
+        : rerunMode === "retranslate_only"
         ? "기존 원문·타임라인 유지 · 새 설정으로 번역만 다시 실행 중..."
         : ignoreSavedState
         ? "저장 상태 무시 · 처음부터 GPU 실시간 자막 생성 시작 중..."
         : "저장 상태 확인 및 GPU 실시간 자막 준비 중...";
+
+    // 전역 설정(playerPreferSubtitles 등)을 변경하지 않고 현재 세션 요청 페이로드에만 소스 오버라이드 반영
+    const effPreferExisting =
+      sourceOverride === "asr"
+        ? false
+        : sourceOverride === "hardsub_ocr" ||
+          sourceOverride === "sidecar" ||
+          sourceOverride === "custom_file" ||
+          sourceOverride === "embedded"
+        ? true
+        : forceHardsubOcr || Boolean(el("playerPreferSubtitles")?.checked ?? false);
+    const effPreferHardsub =
+      sourceOverride === "asr" ||
+      sourceOverride === "sidecar" ||
+      sourceOverride === "custom_file" ||
+      sourceOverride === "embedded"
+        ? false
+        : forceHardsubOcr || Boolean(el("playerPreferHardsubOcr")?.checked ?? false);
+    const effHardsubBand =
+      opts.hardsubBand || el("playerHardsubBand")?.value || "auto";
     setLiveWorkProgress({
       active: true,
       phase: "probe",
@@ -5120,11 +5176,16 @@ async function startLiveSession(opts = {}) {
         reflection_pass: Boolean(el("playerReflectionPass")?.checked ?? false),
         preferred_register: el("playerPreferredRegister")?.value || "auto",
         concise_dubbing: Boolean(el("playerConciseDubbing")?.checked ?? false),
-        prefer_existing_subtitles:
-          forceHardsubOcr || Boolean(el("playerPreferSubtitles")?.checked ?? false),
-        prefer_hardsub_ocr:
-          forceHardsubOcr || Boolean(el("playerPreferHardsubOcr")?.checked ?? false),
-        hardsub_band: el("playerHardsubBand")?.value || "auto",
+        prefer_existing_subtitles: effPreferExisting,
+        prefer_hardsub_ocr: effPreferHardsub,
+        hardsub_band: effHardsubBand,
+        custom_subtitle_path: opts.customSubtitlePath || null,
+        custom_subtitle_name: opts.customSubtitleName || "",
+        embedded_stream_index:
+          opts.embeddedStreamIndex !== undefined && opts.embeddedStreamIndex !== null
+            ? Number(opts.embeddedStreamIndex)
+            : null,
+        restore_previous_source: Boolean(opts.restorePreviousSource || sourceOverride === "restore_prev"),
         enable_speaker_diarization: Boolean(el("playerDiarization")?.checked ?? false) || isAutoTtsRequested(),
         speaker_diarization_mode: el("playerDiarizationMode")?.value || "gender_fixed",
       }),
@@ -5136,6 +5197,14 @@ async function startLiveSession(opts = {}) {
     state.liveModelDirty = false;
     state.liveExportSessionId = data.session_id;
     state.liveCompleted = data.status === "completed";
+    if (data.subtitle_source_label || data.subtitle_source_kind) {
+      updateLiveSubtitleSourceBar({
+        kind: data.subtitle_source_kind || "",
+        label: data.subtitle_source_label || "",
+        restoredFromSave: Boolean(data.restored_from_save),
+      });
+    }
+    void refreshLivePreviousSourceButton();
 
     const applyResumeAtSec = (resumeSec, totalDur, autoPlayAfterSeek = false) => {
       if (pendingResumeApplied) return false;
@@ -5202,6 +5271,13 @@ async function startLiveSession(opts = {}) {
       }
 
       if (msg.type === "session_snapshot") {
+        if (msg.subtitle_source_label || msg.subtitle_source_kind) {
+          updateLiveSubtitleSourceBar({
+            kind: msg.subtitle_source_kind || "",
+            label: msg.subtitle_source_label || "",
+            restoredFromSave: Boolean(msg.restored_from_save),
+          });
+        }
         if (msg.detected_language && msg.detected_language !== "auto") {
           state.liveDetectedLanguage = msg.detected_language;
           syncLiveTtsForSourceLang(msg.detected_language, msg.effective_target_lang || null);
@@ -5257,6 +5333,13 @@ async function startLiveSession(opts = {}) {
         }
         renderBufferMap();
       } else if (msg.type === "work_progress") {
+        if (msg.subtitle_source_label || msg.subtitle_source_kind) {
+          updateLiveSubtitleSourceBar({
+            kind: msg.subtitle_source_kind || "",
+            label: msg.subtitle_source_label || "",
+            restoredFromSave: state.liveRestoredFromSave,
+          });
+        }
         if (msg.status) setLiveStatusBadge(msg.status);
         if (msg.message) el("liveStatusMessage").textContent = msg.message;
         if (
@@ -5280,6 +5363,13 @@ async function startLiveSession(opts = {}) {
           message: msg.message || "",
         });
       } else if (msg.type === "status" || msg.type === "buffer_progress") {
+        if (msg.subtitle_source_label || msg.subtitle_source_kind) {
+          updateLiveSubtitleSourceBar({
+            kind: msg.subtitle_source_kind || "",
+            label: msg.subtitle_source_label || "",
+            restoredFromSave: state.liveRestoredFromSave,
+          });
+        }
         if (msg.status) setLiveStatusBadge(msg.status);
         if (msg.message) el("liveStatusMessage").textContent = msg.message;
         if (msg.buffered_ahead_sec !== undefined) {
@@ -8018,12 +8108,344 @@ function closeAllToolbarDropdowns(exceptMenuId = "") {
     ["playerMoreMenuBtn", "playerMoreMenu"],
     ["playerExportMenuBtn", "playerExportMenu"],
     ["playerQuickProfileBtn", "playerQuickProfilePopover"],
+    ["liveSourceSwitchBtn", "liveSourcePopover"],
   ].forEach(([btnId, menuId]) => {
     if (exceptMenuId && menuId === exceptMenuId) return;
     el(menuId)?.classList.add("hidden");
     el(btnId)?.setAttribute("aria-expanded", "false");
   });
 }
+
+function getSourceIconForKind(kind) {
+  switch (String(kind || "").trim().toLowerCase()) {
+    case "asr":
+      return "🎤";
+    case "sidecar":
+    case "existing":
+      return "📄";
+    case "uploaded_subtitle":
+    case "custom_file":
+      return "📂";
+    case "embedded":
+      return "📦";
+    case "hardsub_ocr":
+      return "🎞";
+    case "youtube":
+      return "🌐";
+    case "saved":
+    case "restore_prev":
+      return "💾";
+    default:
+      return "💬";
+  }
+}
+
+function updateLiveSubtitleSourceBar({ kind = "", label = "", restoredFromSave = false } = {}) {
+  state.liveSubtitleSourceKind = String(kind || "").trim();
+  state.liveSubtitleSourceLabel = String(label || "").trim();
+  state.liveRestoredFromSave = Boolean(restoredFromSave);
+
+  const btn = el("liveSourceSwitchBtn");
+  const iconEl = el("liveSourceBadgeIcon");
+  const textEl = el("liveSourceBadgeText");
+  const restoredEl = el("liveSourceRestoredTag");
+  const activeBox = el("liveSourceActiveBox");
+
+  const displayText = state.liveSubtitleSourceLabel || "대기 중";
+  const icon = getSourceIconForKind(state.liveSubtitleSourceKind);
+
+  if (btn) {
+    btn.dataset.sourceKind = state.liveSubtitleSourceKind || "idle";
+  }
+  if (iconEl) iconEl.textContent = icon;
+  if (textEl) textEl.textContent = displayText;
+  if (restoredEl) restoredEl.classList.toggle("hidden", !state.liveRestoredFromSave);
+  if (activeBox) {
+    activeBox.textContent = `현재 출처: ${icon} ${displayText}${state.liveRestoredFromSave ? " (저장본 복원)" : ""}`;
+  }
+}
+
+async function fetchLiveSubtitleSourcesPayload() {
+  const videoPath = (el("playerVideoPath")?.value || state.liveVideoPath || "").trim();
+  const sid = String(state.liveSessionId || "").trim();
+  if (!videoPath && !sid) return null;
+  const params = new URLSearchParams();
+  if (videoPath) params.set("video_path", videoPath);
+  if (sid) params.set("session_id", sid);
+  try {
+    const res = await fetch(`/api/player/subtitle-sources?${params.toString()}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+async function refreshLivePreviousSourceButton() {
+  const revertBtn = el("liveRevertSourceBtn");
+  if (!revertBtn) return;
+  const data = await fetchLiveSubtitleSourcesPayload();
+  const prev = data?.previous_source;
+  if (prev && prev.available) {
+    state.liveHasPreviousSource = true;
+    revertBtn.classList.remove("hidden");
+    revertBtn.title = `직전 소스로 복원: ${prev.source_label || "이전 자막"} (${prev.segment_count || 0}문장)`;
+  } else {
+    state.liveHasPreviousSource = false;
+    revertBtn.classList.add("hidden");
+  }
+}
+
+function closeLiveSourcePopover() {
+  el("liveSourcePopover")?.classList.add("hidden");
+  el("liveSourceSwitchBtn")?.setAttribute("aria-expanded", "false");
+}
+
+function renderLiveSourcePopoverCandidates(data) {
+  const box = el("liveSourceCandidates");
+  if (!box) return;
+  box.innerHTML = "";
+
+  const videoPath = (el("playerVideoPath")?.value || state.liveVideoPath || "").trim();
+  if (!videoPath) {
+    const emptyMsg = document.createElement("div");
+    emptyMsg.className = "source-active-box";
+    emptyMsg.textContent = "먼저 영상 파일을 열면 사용 가능한 자막 소스를 탐색합니다.";
+    box.appendChild(emptyMsg);
+    return;
+  }
+
+  const addCandBtn = (titleText, tagText, onClick) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "source-cand-btn";
+    const main = document.createElement("span");
+    main.className = "source-cand-main";
+    main.textContent = titleText;
+    const tag = document.createElement("span");
+    tag.className = "source-cand-tag";
+    tag.textContent = tagText;
+    b.appendChild(main);
+    b.appendChild(tag);
+    b.addEventListener("click", () => {
+      closeLiveSourcePopover();
+      onClick();
+    });
+    box.appendChild(b);
+  };
+
+  if (data?.previous_source?.available) {
+    const p = data.previous_source;
+    addCandBtn(
+      `↩ 직전 소스로 즉시 복원 (${p.source_label || "이전 자막"})`,
+      `${p.segment_count || 0}문장`,
+      () => {
+        void startLiveSession({
+          sourceOverride: "restore_prev",
+          restorePreviousSource: true,
+          ignoreSavedState: true,
+        });
+      }
+    );
+  }
+
+  const asrName = el("playerAsrPreset")?.selectedOptions?.[0]?.textContent || el("playerAsrPreset")?.value || "ASR";
+  addCandBtn(`🎤 AI 음성인식으로 새로 따기 (${asrName})`, "음성 ASR", () => {
+    void startLiveSession({
+      sourceOverride: "asr",
+      ignoreSavedState: true,
+      ignoreSidecarSubtitles: true,
+    });
+  });
+
+  const sidecars = Array.isArray(data?.sidecars) ? data.sidecars : [];
+  sidecars.forEach((sc) => {
+    const sizeKb = sc.size_bytes > 0 ? `${Math.max(1, Math.round(sc.size_bytes / 1024))}KB` : sc.ext || "SUB";
+    addCandBtn(
+      `📄 ${sc.filename}`,
+      sc.stem_match ? `폴더 자막 · ${sizeKb}` : sizeKb,
+      () => {
+        void startLiveSession({
+          sourceOverride: "sidecar",
+          customSubtitlePath: sc.path,
+          customSubtitleName: sc.filename,
+          ignoreSavedState: true,
+        });
+      }
+    );
+  });
+
+  const embedded = Array.isArray(data?.embedded_streams) ? data.embedded_streams : [];
+  embedded.forEach((tr) => {
+    const trDesc = tr.title ? ` · ${tr.title}` : "";
+    addCandBtn(
+      `📦 영상 내장 자막 #${tr.stream_index} [${tr.language}]${trDesc}`,
+      tr.codec || "트랙",
+      () => {
+        void startLiveSession({
+          sourceOverride: "embedded",
+          embeddedStreamIndex: tr.stream_index,
+          ignoreSavedState: true,
+        });
+      }
+    );
+  });
+
+  if (data?.active_source?.label) {
+    updateLiveSubtitleSourceBar({
+      kind: data.active_source.kind || state.liveSubtitleSourceKind,
+      label: data.active_source.label || state.liveSubtitleSourceLabel,
+      restoredFromSave: Boolean(data.active_source.restored_from_save),
+    });
+  }
+}
+
+async function replaceLiveSubtitleWithFile(file) {
+  if (!file) return;
+  const videoPath = (el("playerVideoPath")?.value || state.liveVideoPath || "").trim();
+  if (!videoPath) {
+    showToast("영상을 먼저 선택해 주세요", "자막 파일만 단독으로 열 수는 없습니다.", true);
+    return;
+  }
+  const name = String(file.name || "").trim();
+  if (!/\.(smi|sami|srt|vtt|ass|ssa)$/i.test(name)) {
+    showToast("지원하지 않는 자막 형식입니다", ".smi, .srt, .vtt, .ass 파일만 사용할 수 있습니다.", true);
+    return;
+  }
+
+  closeLiveSourcePopover();
+  const formData = new FormData();
+  formData.append("file", file);
+  try {
+    const res = await fetch("/api/player/upload-subtitle", {
+      method: "POST",
+      body: formData,
+    });
+    const uploaded = await res.json();
+    if (!res.ok) {
+      throw new Error(uploaded.detail || "자막 파일 업로드 실패");
+    }
+    showToast("자막 파일 대체 시작", `${uploaded.filename} 기준으로 자막을 다시 구성합니다.`);
+    await startLiveSession({
+      sourceOverride: "custom_file",
+      customSubtitlePath: uploaded.path,
+      customSubtitleName: uploaded.filename,
+      ignoreSavedState: true,
+    });
+  } catch (err) {
+    showToast("자막 파일 적용 실패", err?.message || "파일 처리 오류", true);
+  }
+}
+
+el("liveSourceSwitchBtn")?.addEventListener("click", async (evt) => {
+  evt.stopPropagation();
+  const pop = el("liveSourcePopover");
+  const btn = el("liveSourceSwitchBtn");
+  if (!pop || !btn) return;
+  const opening = pop.classList.contains("hidden");
+  closeAllToolbarDropdowns(opening ? "liveSourcePopover" : "");
+  if (!opening) return;
+
+  pop.classList.remove("hidden");
+  btn.setAttribute("aria-expanded", "true");
+  const box = el("liveSourceCandidates");
+  if (box) {
+    box.innerHTML = '<div class="source-active-box">사용 가능한 자막 소스 조회 중...</div>';
+  }
+  if (el("liveSourceOcrBand") && el("playerHardsubBand")) {
+    el("liveSourceOcrBand").value = el("playerHardsubBand").value || "auto";
+  }
+  const data = await fetchLiveSubtitleSourcesPayload();
+  if (!pop.classList.contains("hidden")) {
+    renderLiveSourcePopoverCandidates(data);
+  }
+});
+
+el("liveSourceRunOcrBtn")?.addEventListener("click", () => {
+  const pathVal = (el("playerVideoPath")?.value || state.liveVideoPath || "").trim();
+  if (!pathVal) {
+    showToast("영상을 먼저 선택해 주세요", "", true);
+    return;
+  }
+  const bandVal = el("liveSourceOcrBand")?.value || el("playerHardsubBand")?.value || "auto";
+  closeLiveSourcePopover();
+  showToast(
+    "화면 하드섭 OCR 추출 시작",
+    `영상 화면 자막(${bandVal})을 8-워커 RapidOCR로 추출합니다. (전역 설정 유지)`
+  );
+  void startLiveSession({
+    sourceOverride: "hardsub_ocr",
+    forceHardsubOcr: true,
+    hardsubBand: bandVal,
+    ignoreSavedState: true,
+  });
+});
+
+el("liveSourcePickFileBtn")?.addEventListener("click", () => {
+  el("liveCustomSubFileInput")?.click();
+});
+
+el("liveCustomSubFileInput")?.addEventListener("change", (evt) => {
+  const file = evt.target?.files?.[0];
+  if (evt.target) evt.target.value = "";
+  if (file) {
+    void replaceLiveSubtitleWithFile(file);
+  }
+});
+
+el("liveRevertSourceBtn")?.addEventListener("click", () => {
+  void startLiveSession({
+    sourceOverride: "restore_prev",
+    restorePreviousSource: true,
+    ignoreSavedState: true,
+  });
+});
+
+(() => {
+  const panel = el("playerTranscriptPanel");
+  const dropOverlay = el("liveSubDropOverlay");
+  if (!panel || !dropOverlay) return;
+  let dragDepth = 0;
+
+  const hasSubtitleOrFileDrag = (evt) => {
+    const types = Array.from(evt.dataTransfer?.types || []);
+    return types.includes("Files");
+  };
+
+  panel.addEventListener("dragenter", (evt) => {
+    if (!hasSubtitleOrFileDrag(evt)) return;
+    evt.preventDefault();
+    dragDepth += 1;
+    dropOverlay.classList.remove("hidden");
+  });
+
+  panel.addEventListener("dragover", (evt) => {
+    if (!hasSubtitleOrFileDrag(evt)) return;
+    evt.preventDefault();
+    if (evt.dataTransfer) evt.dataTransfer.dropEffect = "copy";
+    dropOverlay.classList.remove("hidden");
+  });
+
+  panel.addEventListener("dragleave", (evt) => {
+    if (!hasSubtitleOrFileDrag(evt)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      dropOverlay.classList.add("hidden");
+    }
+  });
+
+  panel.addEventListener("drop", (evt) => {
+    dragDepth = 0;
+    dropOverlay.classList.add("hidden");
+    const file = evt.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (/\.(smi|sami|srt|vtt|ass|ssa)$/i.test(String(file.name || ""))) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      void replaceLiveSubtitleWithFile(file);
+    }
+  });
+})();
 
 function bindToolbarDropdown(btnId, menuId) {
   const btn = el(btnId);
@@ -8049,7 +8471,7 @@ bindToolbarDropdown("playerMoreMenuBtn", "playerMoreMenu");
 bindToolbarDropdown("playerExportMenuBtn", "playerExportMenu");
 bindToolbarDropdown("playerQuickProfileBtn", "playerQuickProfilePopover");
 document.addEventListener("click", (evt) => {
-  if (!evt.target.closest?.(".toolbar-popover-wrap")) {
+  if (!evt.target.closest?.(".toolbar-popover-wrap") && !evt.target.closest?.("#liveSourcePopoverWrap")) {
     closeAllToolbarDropdowns();
   }
 });

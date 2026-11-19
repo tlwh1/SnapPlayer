@@ -187,6 +187,8 @@ def save_substream_backup(
             "source_lang": str(state.source_lang or "auto"),
             "target_lang": str(state.target_lang or "ko"),
             "title": str(state.media_title or "").strip(),
+            "subtitle_source_kind": str(getattr(state, "subtitle_source_kind", "") or "").strip(),
+            "subtitle_source_label": str(getattr(state, "subtitle_source_label", "") or "").strip(),
         },
         "options": {
             "glossary": str(glossary or "").strip(),
@@ -362,5 +364,7 @@ def load_substream_backup(
         updated_at=str(raw.get("updated_at") or ""),
         media_title=title_val,
         has_user_edits=has_edits,
+        subtitle_source_kind=str(media.get("subtitle_source_kind") or "").strip(),
+        subtitle_source_label=str(media.get("subtitle_source_label") or "").strip(),
     )
     return state, edited_indices

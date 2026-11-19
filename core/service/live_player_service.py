@@ -60,6 +60,7 @@ from core.infra.subtitle.extractor import (
     extract_embedded_subtitle_segments,
     extract_local_subtitle_segments,
     extract_sidecar_subtitle_segments,
+    parse_subtitle_file_to_extracted,
 )
 from core.infra.subtitle.postprocessor import (
     is_hallucinated_text,
@@ -133,6 +134,23 @@ from core.service.translation_helper import (
 logger = get_logger("substream.service.live_player")
 
 
+def _infer_subtitle_source_kind(source_label: str, *, explicit_custom: bool = False) -> str:
+    lbl = str(source_label or "")
+    if explicit_custom or "자막 파일" in lbl:
+        return "uploaded_subtitle"
+    if "하드섭" in lbl or "OCR" in lbl:
+        return "hardsub_ocr"
+    if "유튜브" in lbl:
+        return "youtube"
+    if "내장 자막" in lbl:
+        return "embedded"
+    if "외부" in lbl or "사이드카" in lbl:
+        return "sidecar"
+    if "음성인식" in lbl:
+        return "asr"
+    return "existing"
+
+
 class LivePlayerSession:
     """단일 영상의 실시간 스트리밍·선행 버퍼링·스킵 선점 워커 세션."""
 
@@ -147,6 +165,9 @@ class LivePlayerSession:
         cache_repo: TranslationCacheRepositoryInterface,
         state_repo: Optional[SessionStateRepositoryInterface] = None,
         preloaded_retranslate_subtitles: Optional[ExtractedSubtitles] = None,
+        preloaded_source_kind: str = "",
+        preloaded_source_label: str = "",
+        preloaded_restore_state: Optional[SavedSessionState] = None,
     ) -> None:
         self.session_id = session_id
         self.options = options
@@ -175,6 +196,8 @@ class LivePlayerSession:
         self.restored_from_save: bool = False
         self.saved_compressed_bytes: int = 0
         self._preloaded_completed: bool = False
+        self.subtitle_source_kind: str = str(preloaded_source_kind or "").strip()
+        self.subtitle_source_label: str = str(preloaded_source_label or "").strip()
 
         self._intervals = IntervalTracker()
         self._batch_scheduler = AdaptiveBatchScheduler(options.batch_schedule)
@@ -219,7 +242,37 @@ class LivePlayerSession:
         self._last_saved_backup_sig: Optional[tuple[Any, ...]] = None
         self._last_persist_monotonic: float = 0.0
         self.backup_file_path: Optional[Path] = None
-        self._restore_saved_state()
+        if preloaded_restore_state is not None:
+            self._apply_restored_snapshot_in_memory(preloaded_restore_state)
+        else:
+            self._restore_saved_state()
+
+    def _apply_restored_snapshot_in_memory(self, snap: SavedSessionState) -> None:
+        """소스 전환 전 보관해 둔 직전 작업본을 재추론 없이 즉시 복원합니다."""
+        with self._cond:
+            self.duration_sec = max(0.1, float(snap.duration_sec or self.duration_sec or 0.1))
+            if snap.detected_language:
+                self.detected_language = snap.detected_language
+                if self._locked_source_lang is None and snap.detected_language not in ("", "auto"):
+                    self._locked_source_lang = snap.detected_language
+            for iv_s, iv_e in snap.intervals or []:
+                self._intervals.add(iv_s, iv_e)
+            if not snap.intervals and self.duration_sec > 0 and snap.segments:
+                self._intervals.add(0.0, self.duration_sec)
+            self._segments = []
+            self._next_seg_id = 1
+            self._merge_and_collect_new_locked(list(snap.segments or []))
+            if self._segments:
+                self._next_seg_id = max(int(s.index) for s in self._segments) + 1
+            self.subtitle_source_kind = str(getattr(snap, "subtitle_source_kind", "") or "").strip() or "saved"
+            self.subtitle_source_label = (
+                str(getattr(snap, "subtitle_source_label", "") or "").strip()
+                or "직전 자막 복원"
+            )
+            self.restored_from_save = True
+            self._preloaded_completed = True
+            self.status = LiveSessionStatus.COMPLETED
+        self._persist_state(is_completed=True)
 
     def _recover_translation_batch_error(
         self,
@@ -939,6 +992,8 @@ class LivePlayerSession:
             "detected_language": self.detected_language,
             "effective_target_lang": self._effective_target_lang(),
             "restored_from_save": self.restored_from_save,
+            "subtitle_source_kind": self.subtitle_source_kind,
+            "subtitle_source_label": self.subtitle_source_label,
             "saved_bytes": self.saved_compressed_bytes,
             "gpu_used_vram_mb": gpu.used_vram_mb,
             "gpu_total_vram_mb": gpu.total_vram_mb,
@@ -1403,6 +1458,8 @@ class LivePlayerSession:
                     "asr_detected": asr_detected,
                     "batch_target": batch_target if batch_target is not None else cur_policy.target_count,
                     "batch_label": batch_label or cur_policy.label,
+                    "subtitle_source_kind": self.subtitle_source_kind,
+                    "subtitle_source_label": self.subtitle_source_label,
                     "buffer_mode": "full" if self._is_full_mode else "lookahead_3m",
                     "buffered_ahead_sec": round(self._intervals.buffered_ahead(self.playback_sec), 2),
                     "lookahead_sec": self.options.lookahead_sec,
@@ -1438,6 +1495,8 @@ class LivePlayerSession:
                     ),
                     "batch_target": self._batch_scheduler.current_target(),
                     "segment_count": len(self._segments),
+                    "subtitle_source_kind": self.subtitle_source_kind,
+                    "subtitle_source_label": self.subtitle_source_label,
                     "gpu_used_vram_mb": gpu.used_vram_mb,
                     "gpu_total_vram_mb": gpu.total_vram_mb,
                 }
@@ -1496,7 +1555,31 @@ class LivePlayerSession:
     def _try_extract_existing_subtitles(self, video_path: Path) -> Optional[ExtractedSubtitles]:
         """기존 자막 우선 옵션, 외부 SMI/한국어 자막, 또는 하드섭 OCR 옵션 시 추출합니다."""
         if self._retranslate_subtitles is not None:
+            if not self.subtitle_source_label:
+                self.subtitle_source_label = self._retranslate_subtitles.source_label
+            if not self.subtitle_source_kind:
+                self.subtitle_source_kind = _infer_subtitle_source_kind(self.subtitle_source_label)
             return self._retranslate_subtitles
+
+        custom_path = getattr(self.options, "custom_subtitle_path", None)
+        if custom_path is not None:
+            cpath = Path(custom_path)
+            cname = str(getattr(self.options, "custom_subtitle_name", "") or cpath.name).strip()
+            extracted_custom = parse_subtitle_file_to_extracted(
+                cpath,
+                display_name=cname,
+                source_lang=self.options.source_lang,
+                target_lang=self._effective_target_lang(self.detected_language),
+            )
+            if extracted_custom is None or not extracted_custom.segments:
+                raise RuntimeError(f"선택한 자막 파일({cname})에서 유효한 자막 문장을 읽지 못했습니다.")
+            with self._cond:
+                self.subtitle_source_kind = (
+                    "uploaded_subtitle" if getattr(self.options, "custom_subtitle_name", "") else "sidecar"
+                )
+                self.subtitle_source_label = extracted_custom.source_label
+            return extracted_custom
+
         ignore_sidecar = bool(
             getattr(self.options, "ignore_sidecar_subtitles", False)
             or (
@@ -1529,12 +1612,16 @@ class LivePlayerSession:
                     ffmpeg_bin=self._settings.ffmpeg_bin,
                     ffprobe_bin=self._settings.ffprobe_bin,
                     ocr_progress_callback=_ocr_progress,
+                    embedded_stream_index=getattr(self.options, "embedded_stream_index", None),
                 )
         except Exception as exc:
             logger.warning("실시간 플레이어 기존 자막 추출 실패(ASR 폴백): %s", exc)
             return None
         if extracted is None or not extracted.segments:
             return None
+        with self._cond:
+            self.subtitle_source_kind = _infer_subtitle_source_kind(extracted.source_label)
+            self.subtitle_source_label = extracted.source_label
         if extracted.already_translated and extracted.pretranslated_segments and self._effective_target_lang(extracted.language).split("-")[0] == "ko":
             return extracted
         coalesced = coalesce_if_fragmented(extracted.segments, is_auto=bool(extracted.is_auto))
@@ -1656,6 +1743,8 @@ class LivePlayerSession:
                         "covered_intervals": self._intervals.to_list(),
                         "batch_target": 0,
                         "batch_label": "전체 완료",
+                        "subtitle_source_kind": self.subtitle_source_kind,
+                        "subtitle_source_label": self.subtitle_source_label,
                         "saved_bytes": self.saved_compressed_bytes,
                         "segment_count": len(self._segments),
                         "gpu_used_vram_mb": gpu.used_vram_mb,
@@ -2252,6 +2341,10 @@ class LivePlayerSession:
             )
 
             preset = ASR_PRESETS.get(self.options.asr_preset, ASR_PRESETS["accurate_v3"])
+            preset_label = str(preset.get("label") or self.options.asr_preset or "ASR").strip()
+            with self._cond:
+                self.subtitle_source_kind = "asr"
+                self.subtitle_source_label = f"음성인식 ({preset_label})"
             audio_filter = preset.get("audio_filter") if self.options.apply_audio_filter else None
             model_cache_key = translation_cache_identity(self.options, self._settings)
             temp_dir = self._settings.resolve_path(self._settings.temp_dir) / f"live_{self.session_id}"
@@ -2309,6 +2402,8 @@ class LivePlayerSession:
                                 "covered_intervals": self._intervals.to_list(),
                                 "batch_target": cur_policy.target_count,
                                 "batch_label": "전체 완료",
+                                "subtitle_source_kind": self.subtitle_source_kind,
+                                "subtitle_source_label": self.subtitle_source_label,
                                 "saved_bytes": self.saved_compressed_bytes,
                                 "segment_count": len(self._segments),
                                 "gpu_used_vram_mb": gpu.used_vram_mb,

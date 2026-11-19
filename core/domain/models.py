@@ -285,6 +285,10 @@ class LivePlayerOptions:
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"
+    custom_subtitle_path: Optional[Path] = None
+    custom_subtitle_name: str = ""
+    embedded_stream_index: Optional[int] = None
+    restore_previous_source: bool = False
     source_url: Optional[str] = None
     media_key: Optional[str] = None
     media_title: Optional[str] = None
@@ -323,6 +327,8 @@ class SavedSessionState:
     updated_at: str = ""
     media_title: Optional[str] = None
     has_user_edits: bool = False
+    subtitle_source_kind: str = ""
+    subtitle_source_label: str = ""
 
 
 @dataclass

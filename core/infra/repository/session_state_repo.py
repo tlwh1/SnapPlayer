@@ -219,6 +219,8 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             updated_at=str(updated_at or ""),
             media_title=str(data.get("t") or "").strip() or None,
             has_user_edits=bool(data.get("ue", False)),
+            subtitle_source_kind=str(data.get("sk") or "").strip(),
+            subtitle_source_label=str(data.get("slb") or "").strip(),
         )
 
     def load(self, state_key: str) -> Optional[SavedSessionState]:
@@ -356,6 +358,10 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             compact["t"] = str(state.media_title).strip()
         if getattr(state, "has_user_edits", False):
             compact["ue"] = True
+        if getattr(state, "subtitle_source_kind", ""):
+            compact["sk"] = str(state.subtitle_source_kind).strip()
+        if getattr(state, "subtitle_source_label", ""):
+            compact["slb"] = str(state.subtitle_source_label).strip()
         encoded = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         compressed = zlib.compress(encoded, level=6)
         now_iso = datetime.now(timezone.utc).isoformat()

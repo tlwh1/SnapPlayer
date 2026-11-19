@@ -1356,6 +1356,123 @@ def test_switch_video_persists_partial_progress_and_resumes_from_uncovered_gap(t
     mgr.stop_session(resumed_a.session_id)
 
 
+def test_subtitle_provenance_switch_and_restore_previous_source(tmp_path: Path) -> None:
+    """자막 출처 저장/복원, 외부 자막 파일 대체 및 직전 소스로의 즉시 복원을 검증."""
+    from core.domain.models import LiveSessionStatus
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+    from core.infra.subtitle.extractor import (
+        parse_subtitle_file_to_extracted,
+        probe_available_subtitle_sources,
+    )
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+    )
+    settings.ensure_directories()
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+
+    vid = tmp_path / "ep01.mp4"
+    vid.write_bytes(b"fake-video")
+    sidecar_smi = tmp_path / "ep01.smi"
+    sidecar_smi.write_text(
+        "<SAMI><BODY>"
+        "<SYNC Start=1000><P Class=KRCC>외부 스마일 자막 첫 줄</P>"
+        "<SYNC Start=3500><P Class=KRCC>외부 스마일 자막 둘째 줄</P>"
+        "<SYNC Start=5000><P Class=KRCC>&nbsp;</P>"
+        "</BODY></SAMI>",
+        encoding="utf-8",
+    )
+    extra_srt = tmp_path / "other_sub.srt"
+    extra_srt.write_text("1\n00:00:01,000 --> 00:00:02,500\n안녕하세요\n", encoding="utf-8")
+
+    probed = probe_available_subtitle_sources(vid)
+    assert probed["is_local_file"] is True
+    assert probed["sidecars"][0]["filename"] == "ep01.smi"
+    assert probed["sidecars"][0]["stem_match"] is True
+    assert any(s["filename"] == "other_sub.srt" for s in probed["sidecars"])
+
+    parsed = parse_subtitle_file_to_extracted(sidecar_smi, display_name="ep01.smi", target_lang="ko")
+    assert parsed is not None
+    assert parsed.already_translated is True
+    assert len(parsed.pretranslated_segments or []) == 2
+
+    mgr = LivePlayerManager(
+        settings,
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+        state_repo=repo,
+    )
+    # 1) 초기 음성인식(ASR) 세션 상태 생성 및 저장 (출처 메타데이터 포함)
+    sess_asr = mgr.create_session(
+        LivePlayerOptions(video_path=vid, source_lang="ja", target_lang="ko"),
+        auto_start=False,
+    )
+    sess_asr.duration_sec = 60.0
+    sess_asr.detected_language = "ja"
+    sess_asr.subtitle_source_kind = "asr"
+    sess_asr.subtitle_source_label = "음성인식 (Whisper Large-v3)"
+    sess_asr.status = LiveSessionStatus.COMPLETED
+    sess_asr._intervals.add(0.0, 60.0)
+    sess_asr._segments = [
+        SubtitleSegment(1, 1.0, 3.0, "こんにちは", "음성인식 첫 줄", "ja", "ko"),
+    ]
+    sess_asr._persist_state(is_completed=True)
+
+    # DB 복원 시 출처(subtitle_source_kind/label) 유지 확인
+    reopened = mgr.create_session(
+        LivePlayerOptions(video_path=vid, source_lang="ja", target_lang="ko"),
+        auto_start=False,
+    )
+    assert reopened.restored_from_save is True
+    assert reopened.subtitle_source_kind == "asr"
+    assert reopened.subtitle_source_label == "음성인식 (Whisper Large-v3)"
+
+    # 2) 외부 .smi 파일로 교체 실행 시 기존 ASR 작업본이 previous_source에 백업되어야 함
+    sess_sub = mgr.create_session(
+        LivePlayerOptions(
+            video_path=vid,
+            source_lang="ja",
+            target_lang="ko",
+            ignore_saved_state=True,
+            prefer_existing_subtitles=True,
+            custom_subtitle_path=sidecar_smi,
+            custom_subtitle_name="custom_upload.smi",
+            source_session_id=reopened.session_id,
+        ),
+        auto_start=False,
+    )
+    extracted = sess_sub._try_extract_existing_subtitles(vid)
+    assert extracted is not None
+    assert sess_sub.subtitle_source_kind == "uploaded_subtitle"
+    assert "custom_upload.smi" in sess_sub.subtitle_source_label
+
+    prev_info = mgr.get_previous_source_info(video_path=vid)
+    assert prev_info is not None
+    assert prev_info["source_kind"] == "asr"
+    assert prev_info["segment_count"] == 1
+
+    # 3) 직전 소스로 즉시 복원 시 재인식 없이 기존 ASR 세그먼트·출처가 복원됨
+    restored_prev = mgr.create_session(
+        LivePlayerOptions(
+            video_path=vid,
+            source_lang="ja",
+            target_lang="ko",
+            ignore_saved_state=True,
+            restore_previous_source=True,
+        ),
+        auto_start=False,
+    )
+    assert restored_prev.status == LiveSessionStatus.COMPLETED
+    assert restored_prev.subtitle_source_kind == "asr"
+    assert restored_prev.subtitle_source_label == "음성인식 (Whisper Large-v3)"
+    assert restored_prev.get_segments_sorted()[0].translated_text == "음성인식 첫 줄"
+    mgr.stop_session(restored_prev.session_id)
+
+
+
 
 
 

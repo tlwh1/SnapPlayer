@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 from config import AppSettings
 from core.domain.interfaces import (
@@ -77,6 +77,7 @@ class LivePlayerManager:
         self._session_cls = session_cls
         self._lock = threading.Lock()
         self._sessions: dict[str, "LivePlayerSession"] = {}
+        self._previous_source_snapshots: dict[str, dict[str, Any]] = {}
 
     @property
     def audio_extractor(self) -> AudioExtractorInterface:
@@ -185,11 +186,59 @@ class LivePlayerManager:
             already_translated=False,
         )
 
+    @staticmethod
+    def _media_identity_key(source_url: Optional[str], video_path: Path) -> str:
+        if source_url:
+            return f"url:{str(source_url).strip()}"
+        try:
+            return f"file:{str(video_path.resolve()).lower()}"
+        except OSError:
+            return f"file:{str(video_path).lower()}"
+
+    def get_previous_source_info(self, *, source_url: Optional[str] = None, video_path: Union[Path, str] = "") -> Optional[dict[str, Any]]:
+        key = self._media_identity_key(source_url, Path(video_path))
+        with self._lock:
+            entry = self._previous_source_snapshots.get(key)
+        if not entry:
+            return None
+        snap = entry["state"]
+        return {
+            "available": True,
+            "source_kind": snap.subtitle_source_kind or "saved",
+            "source_label": snap.subtitle_source_label or "직전 자막",
+            "segment_count": len(snap.segments or []),
+        }
+
     def create_session(self, options: LivePlayerOptions, *, auto_start: bool = True) -> "LivePlayerSession":
         """새 실시간 플레이어 세션을 생성합니다. 단일 GPU 보호를 위해 기존 활성 세션을 종료합니다."""
+        media_id_key = self._media_identity_key(options.source_url, options.video_path)
+        restore_prev = bool(getattr(options, "restore_previous_source", False))
         rerun_mode = str(getattr(options, "rerun_mode", "none") or "none").strip().lower()
         preloaded_retranslate: Optional[ExtractedSubtitles] = None
-        if rerun_mode == "retranslate_only":
+        preloaded_source_kind = ""
+        preloaded_source_label = ""
+        preloaded_restore_state = None
+
+        if restore_prev:
+            with self._lock:
+                entry = self._previous_source_snapshots.get(media_id_key)
+                if entry is not None:
+                    preloaded_restore_state = entry["state"]
+            if preloaded_restore_state is None:
+                raise ValueError("복원할 직전 자막 소스 기록이 없습니다.")
+        elif rerun_mode == "retranslate_only":
+            src_sid = str(getattr(options, "source_session_id", "") or "").strip()
+            if src_sid:
+                prev_s = self.get_session(src_sid)
+                if prev_s is not None:
+                    preloaded_source_kind = str(getattr(prev_s, "subtitle_source_kind", "") or "").strip()
+                    preloaded_source_label = str(getattr(prev_s, "subtitle_source_label", "") or "").strip()
+            if not preloaded_source_label and self._state_repo is not None:
+                lookup_key = options.source_url or str(options.video_path.resolve())
+                saved_latest = getattr(self._state_repo, "load_latest_by_video", lambda _k: None)(lookup_key)
+                if saved_latest is not None:
+                    preloaded_source_kind = str(getattr(saved_latest, "subtitle_source_kind", "") or "").strip()
+                    preloaded_source_label = str(getattr(saved_latest, "subtitle_source_label", "") or "").strip()
             preloaded_retranslate = self._build_retranslate_subtitles(options)
             if preloaded_retranslate is None:
                 logger.info(
@@ -198,6 +247,45 @@ class LivePlayerManager:
                 options.rerun_mode = "full_asr"
                 options.ignore_saved_state = True
                 options.ignore_sidecar_subtitles = True
+                preloaded_source_kind = ""
+                preloaded_source_label = ""
+
+        # 소스 교체를 시작하기 전에 같은 영상의 기존 세션 자막을 1단계 백업해 두어 즉시 원복 가능하게 유지
+        if not restore_prev and rerun_mode != "retranslate_only" and (
+            options.ignore_saved_state
+            or options.custom_subtitle_path is not None
+            or options.prefer_hardsub_ocr
+            or options.ignore_sidecar_subtitles
+            or options.embedded_stream_index is not None
+        ):
+            src_sid = str(getattr(options, "source_session_id", "") or "").strip()
+            candidate_sess = self.get_session(src_sid) if src_sid else None
+            if candidate_sess is None:
+                with self._lock:
+                    for sess in reversed(list(self._sessions.values())):
+                        if self._media_identity_key(sess.options.source_url, sess.options.video_path) == media_id_key:
+                            candidate_sess = sess
+                            break
+            if candidate_sess is not None:
+                with candidate_sess._cond:
+                    has_segs = len(candidate_sess._segments) > 0
+                    snap_state = (
+                        candidate_sess._build_saved_state_locked()
+                        if has_segs and hasattr(candidate_sess, "_build_saved_state_locked")
+                        else None
+                    )
+                if snap_state is not None and snap_state.segments:
+                    with self._lock:
+                        self._previous_source_snapshots[media_id_key] = {
+                            "state": snap_state,
+                            "saved_at": time.monotonic(),
+                        }
+                        if len(self._previous_source_snapshots) > 8:
+                            oldest_key = min(
+                                self._previous_source_snapshots,
+                                key=lambda k: self._previous_source_snapshots[k]["saved_at"],
+                            )
+                            self._previous_source_snapshots.pop(oldest_key, None)
 
         session_id = uuid.uuid4().hex[:12]
         session_cls = self._resolve_session_cls()
@@ -211,6 +299,9 @@ class LivePlayerManager:
             cache_repo=self._cache,
             state_repo=self._state_repo,
             preloaded_retranslate_subtitles=preloaded_retranslate,
+            preloaded_source_kind=preloaded_source_kind,
+            preloaded_source_label=preloaded_source_label,
+            preloaded_restore_state=preloaded_restore_state,
         )
         with self._lock:
             for existing in self._sessions.values():

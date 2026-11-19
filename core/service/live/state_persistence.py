@@ -209,6 +209,11 @@ class LiveStatePersistence:
                 if c
             ]
         s.restored_from_save = True
+        s.subtitle_source_kind = str(getattr(effective_saved, "subtitle_source_kind", "") or "").strip() or "saved"
+        s.subtitle_source_label = (
+            str(getattr(effective_saved, "subtitle_source_label", "") or "").strip()
+            or "저장된 자막 (출처 미기록)"
+        )
         s._has_user_edits = bool(
             getattr(effective_saved, "has_user_edits", False) or s._user_edited_indices
         )
@@ -258,6 +263,8 @@ class LiveStatePersistence:
             is_completed=comp_flag,
             media_title=s.options.media_title,
             has_user_edits=bool(s._has_user_edits),
+            subtitle_source_kind=str(getattr(s, "subtitle_source_kind", "") or "").strip(),
+            subtitle_source_label=str(getattr(s, "subtitle_source_label", "") or "").strip(),
         )
 
     def export_portable_backup(

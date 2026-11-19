@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
 from api.schemas import (
@@ -22,6 +23,10 @@ from api.schemas import (
 from config import resolve_asr_backend
 from core.domain.models import LivePlayerOptions, SubtitleSegment
 from core.infra.media.youtube_resolver import YouTubeResolveError
+from core.infra.subtitle.extractor import (
+    SUPPORTED_SUBTITLE_EXTENSIONS,
+    probe_available_subtitle_sources,
+)
 from core.infra.subtitle.writers import get_subtitle_writer
 
 
@@ -141,6 +146,16 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
                 target_lang=req.target_lang,
             )
 
+    custom_sub_path: Optional[Path] = None
+    if req.custom_subtitle_path:
+        cand_sub = Path(req.custom_subtitle_path)
+        if not cand_sub.is_file() or cand_sub.suffix.lower() not in SUPPORTED_SUBTITLE_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail="선택한 자막 파일을 찾을 수 없거나 지원하지 않는 형식(.smi/.srt/.vtt/.ass)입니다.",
+            )
+        custom_sub_path = cand_sub.resolve()
+
     options = LivePlayerOptions(
         video_path=video_path,
         asr_backend=resolve_asr_backend(req.asr_backend, req.asr_preset),
@@ -179,6 +194,10 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         prefer_existing_subtitles=req.prefer_existing_subtitles,
         prefer_hardsub_ocr=req.prefer_hardsub_ocr,
         hardsub_band=req.hardsub_band,
+        custom_subtitle_path=custom_sub_path,
+        custom_subtitle_name=str(req.custom_subtitle_name or "").strip(),
+        embedded_stream_index=req.embedded_stream_index,
+        restore_previous_source=bool(req.restore_previous_source),
         source_url=resolved.source_url,
         media_key=resolved.media_key,
         media_title=resolved.media_title,
@@ -203,6 +222,8 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         "chunk_sec": options.chunk_sec,
         "batch_schedule": options.batch_schedule,
         "restored_from_save": session.restored_from_save,
+        "subtitle_source_kind": session.subtitle_source_kind,
+        "subtitle_source_label": session.subtitle_source_label,
         "position_sec": round(float(getattr(session, "playback_sec", 0.0) or 0.0), 2),
         "status": session.status.value,
         "saved_bytes": session.saved_compressed_bytes,
@@ -432,3 +453,95 @@ async def download_player_muxed_video(
         filename=muxed_path.name,
         media_type="application/octet-stream",
     )
+
+
+@router.get("/api/player/subtitle-sources")
+async def list_player_subtitle_sources(
+    video_path: str = Query(default=""),
+    session_id: Optional[str] = Query(default=None),
+) -> dict[str, Any]:
+    """현재 영상에서 교체·선택 가능한 자막 소스 후보(폴더 파일·내장 트랙·직전 작업본)를 조회합니다."""
+    import server as srv
+
+    pm = srv.player_manager
+    active_sess = pm.get_session(session_id) if session_id else None
+    raw_path = str(video_path or "").strip()
+    source_url: Optional[str] = None
+    target_path: Optional[Path] = None
+    if active_sess is not None:
+        source_url = active_sess.options.source_url
+        target_path = active_sess.options.video_path
+    elif raw_path:
+        try:
+            resolved = srv._resolve_media_input(raw_path)
+            source_url = resolved.source_url
+            target_path = resolved.video_path
+        except Exception:
+            target_path = Path(raw_path)
+
+    if target_path is None:
+        return {
+            "is_local_file": False,
+            "sidecars": [],
+            "embedded_streams": [],
+            "previous_source": None,
+            "active_source": None,
+        }
+
+    probed = (
+        await asyncio.to_thread(
+            probe_available_subtitle_sources,
+            target_path,
+            ffprobe_bin=srv.settings.ffprobe_bin,
+        )
+        if (not source_url and target_path.is_file())
+        else {"is_local_file": False, "sidecars": [], "embedded_streams": []}
+    )
+    prev_info = pm.get_previous_source_info(source_url=source_url, video_path=target_path)
+    active_source = (
+        {
+            "kind": getattr(active_sess, "subtitle_source_kind", "") or "",
+            "label": getattr(active_sess, "subtitle_source_label", "") or "",
+            "restored_from_save": bool(getattr(active_sess, "restored_from_save", False)),
+            "segment_count": len(getattr(active_sess, "_segments", []) or []),
+        }
+        if active_sess is not None
+        else None
+    )
+    return {
+        **probed,
+        "previous_source": prev_info,
+        "active_source": active_source,
+    }
+
+
+@router.post("/api/player/upload-subtitle")
+async def upload_player_subtitle_file(file: UploadFile = File(...)) -> dict[str, Any]:
+    """브라우저에서 선택/드롭한 외부 자막 파일(.smi/.srt/.vtt/.ass)을 세션 대체용으로 임시 저장합니다."""
+    import server as srv
+
+    orig_name = Path(file.filename or "subtitle.srt").name
+    ext = Path(orig_name).suffix.lower()
+    if ext not in SUPPORTED_SUBTITLE_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="지원하지 않는 자막 형식입니다 (.smi, .sami, .srt, .vtt, .ass, .ssa 만 가능).",
+        )
+
+    max_bytes = 10 * 1024 * 1024
+    raw = await file.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise HTTPException(status_code=413, detail="자막 파일 크기가 너무 큽니다 (최대 10MB).")
+    if not raw.strip():
+        raise HTTPException(status_code=400, detail="빈 자막 파일입니다.")
+
+    upload_dir = srv.settings.resolve_path(srv.settings.temp_dir) / "uploaded_subs"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    saved_path = upload_dir / f"{uuid.uuid4().hex[:12]}{ext}"
+    saved_path.write_bytes(raw)
+    return {
+        "ok": True,
+        "path": str(saved_path.resolve()),
+        "filename": orig_name,
+        "size_bytes": len(raw),
+    }

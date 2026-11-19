@@ -167,6 +167,10 @@ class CreatePlayerSessionRequest(BaseModel):
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"
+    custom_subtitle_path: Optional[str] = None
+    custom_subtitle_name: str = ""
+    embedded_stream_index: Optional[int] = None
+    restore_previous_source: bool = False
     mux_video: bool = False
     mux_container: str = "auto"
 

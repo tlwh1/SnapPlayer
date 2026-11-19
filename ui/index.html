@@ -546,6 +546,65 @@
                 <button id="liveSaveEditsBtn" type="button" class="btn btn-secondary btn-xs live-save-btn hidden" disabled title="교정한 화자·자막을 영구 DB와 기존 .SMI/.SRT 파일에 즉시 저장 (Ctrl+S)">교정 저장</button>
               </div>
             </div>
+            <div id="liveSubtitleSourceBar" class="subtitle-source-bar">
+              <div id="liveSourcePopoverWrap" class="source-popover-wrap">
+                <button
+                  id="liveSourceSwitchBtn"
+                  type="button"
+                  class="source-badge-btn"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  title="현재 자막의 추출 출처입니다. 클릭하면 음성인식 · 기존 자막 파일 · 화면 하드섭 OCR로 즉시 교체할 수 있습니다."
+                >
+                  <span id="liveSourceBadgeIcon" class="source-badge-icon">💬</span>
+                  <span class="source-badge-prefix">출처</span>
+                  <span id="liveSourceBadgeText" class="source-badge-text">대기 중</span>
+                  <span id="liveSourceRestoredTag" class="source-restored-tag hidden">복원</span>
+                  <span class="source-badge-caret">▾ 교체</span>
+                </button>
+                <div id="liveSourcePopover" class="source-popover hidden" role="dialog" aria-label="자막 출처 확인 및 교체">
+                  <div class="source-popover-head">
+                    <strong>자막 소스 확인 · 교체</strong>
+                    <small>이 영상 세션에만 적용됩니다 (전역 설정 유지)</small>
+                  </div>
+                  <div id="liveSourceActiveBox" class="source-active-box">현재 출처: 대기 중</div>
+                  <div id="liveSourceCandidates" class="source-candidates-list"></div>
+                  <div class="source-ocr-inline">
+                    <button id="liveSourceRunOcrBtn" type="button" class="btn btn-secondary btn-xs source-cand-btn">
+                      <span>🎞 화면 하드섭 OCR로 다시 따기</span>
+                    </button>
+                    <select id="liveSourceOcrBand" class="overlay-size-select source-ocr-band-select" title="하드섭 OCR 영역">
+                      <option value="auto" selected>영역: 자동</option>
+                      <option value="bottom_line">아랫줄</option>
+                      <option value="bottom_full">하단 전체</option>
+                      <option value="upper_line">윗줄</option>
+                    </select>
+                  </div>
+                  <div class="source-popover-footer">
+                    <button id="liveSourcePickFileBtn" type="button" class="btn btn-primary btn-xs" style="width:100%;">
+                      📂 다른 자막 파일(.smi · .srt · .vtt · .ass)로 대체
+                    </button>
+                    <input id="liveCustomSubFileInput" type="file" accept=".smi,.sami,.srt,.vtt,.ass,.ssa" class="hidden">
+                    <div class="source-drop-hint">💡 자막 파일을 이 패널 위로 끌어다 놓아도 바로 교체됩니다.</div>
+                  </div>
+                </div>
+              </div>
+              <button
+                id="liveRevertSourceBtn"
+                type="button"
+                class="btn btn-secondary btn-xs source-revert-btn hidden"
+                title="방금 전 자막 소스 작업본으로 재인식 없이 즉시 되돌리기"
+              >
+                ↩ 직전 소스로
+              </button>
+            </div>
+          </div>
+          <div id="liveSubDropOverlay" class="sub-drop-overlay hidden" aria-hidden="true">
+            <div class="sub-drop-card">
+              <div class="sub-drop-icon">📄</div>
+              <strong>자막 파일을 놓아 현재 영상 자막 대체하기</strong>
+              <span>.smi · .srt · .vtt · .ass 파일 지원 (기존 설정 변경 없음)</span>
+            </div>
           </div>
           <div id="liveSearchBar" class="live-search-bar hidden">
             <input id="liveSearchInput" type="text" placeholder="자막 검색 (한국어/원문)..." autocomplete="off">

@@ -42,6 +42,10 @@ _TEXT_SUBTITLE_CODECS: frozenset[str] = frozenset(
     }
 )
 
+SUPPORTED_SUBTITLE_EXTENSIONS: frozenset[str] = frozenset(
+    {".smi", ".sami", ".srt", ".vtt", ".ass", ".ssa"}
+)
+
 _LANG_ALIASES: dict[str, tuple[str, ...]] = {
     "ja": ("ja", "jpn", "japanese", "jp", "jpcc", "jacc"),
     "en": ("en", "eng", "english", "us", "encc", "uscc"),
@@ -665,6 +669,7 @@ def extract_embedded_subtitle_segments(
     ffmpeg_bin: str = "ffmpeg",
     ffprobe_bin: str = "ffprobe",
     allow_target_lang: bool = False,
+    stream_index: Optional[int] = None,
 ) -> Optional[ExtractedSubtitles]:
     """로컬 영상 파일(MKV/MP4 등)에 내장된 텍스트 자막 트랙을 추출합니다."""
     media_str = str(media_path)
@@ -699,12 +704,23 @@ def extract_embedded_subtitle_segments(
         return None
 
     streams = data.get("streams") or []
-    chosen = _select_embedded_subtitle_stream(
-        streams,
-        source_lang=source_lang,
-        target_lang=target_lang,
-        allow_target_lang=allow_target_lang,
-    )
+    if stream_index is not None:
+        chosen = next(
+            (
+                st
+                for st in streams
+                if st.get("index") == int(stream_index)
+                and str(st.get("codec_name") or "").strip().lower() in _TEXT_SUBTITLE_CODECS
+            ),
+            None,
+        )
+    else:
+        chosen = _select_embedded_subtitle_stream(
+            streams,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            allow_target_lang=allow_target_lang,
+        )
     if chosen is None:
         return None
 
@@ -1092,6 +1108,7 @@ def extract_local_subtitle_segments(
     ffmpeg_bin: str = "ffmpeg",
     ffprobe_bin: str = "ffprobe",
     ocr_progress_callback: Optional[Callable[[float, str], None]] = None,
+    embedded_stream_index: Optional[int] = None,
 ) -> Optional[ExtractedSubtitles]:
     """로컬 영상의 외부 자막(.smi/.srt/.vtt), 내장 자막, 또는 화면 하드섭(OCR) 자막을 통합 조회합니다.
 
@@ -1102,6 +1119,17 @@ def extract_local_subtitle_segments(
     - prefer_existing_subtitles=True 이면 컨테이너 내장 자막(한국어 포함)까지 탐색합니다.
     - prefer_hardsub_ocr=True 이면 영상 화면에 박힌 자체 하드섭(일·영·중)을 병렬 RapidOCR로 추출합니다.
     """
+    if embedded_stream_index is not None:
+        return extract_embedded_subtitle_segments(
+            media_path,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            ffmpeg_bin=ffmpeg_bin,
+            ffprobe_bin=ffprobe_bin,
+            allow_target_lang=True,
+            stream_index=embedded_stream_index,
+        )
+
     if prefer_hardsub_ocr:
         from core.infra.subtitle.hardsub_ocr import extract_hardsub_subtitle_segments
 
@@ -1327,3 +1355,160 @@ def extract_youtube_subtitle_segments(
         source_label=f"{kind_label} ({detected_lang}/{ext})",
         is_auto=is_auto,
     )
+
+
+def parse_subtitle_file_to_extracted(
+    subtitle_path: Union[Path, str],
+    *,
+    display_name: str = "",
+    source_lang: str = "auto",
+    target_lang: str = "ko",
+) -> Optional[ExtractedSubtitles]:
+    """사용자가 직접 지정하거나 업로드한 단일 자막 파일(.smi/.srt/.vtt/.ass)을 파싱합니다."""
+    spath = Path(subtitle_path)
+    if not spath.is_file():
+        return None
+    ext = spath.suffix.lower()
+    if ext not in SUPPORTED_SUBTITLE_EXTENSIONS:
+        return None
+
+    name_label = str(display_name or spath.name).strip() or spath.name
+    raw_text = _read_subtitle_file_text(spath)
+    if not raw_text.strip():
+        return None
+
+    target_base = normalize_lang_base(target_lang) or "ko"
+    expected_src = normalize_lang_base(source_lang) if source_lang not in {"", "auto"} else ""
+
+    if ext in {".smi", ".sami"}:
+        return parse_smi_subtitles(
+            raw_text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            source_label=f"자막 파일 ({name_label})",
+        )
+
+    detected = _detect_text_language(raw_text[:2500], default=expected_src or "ja")
+    segs = parse_subtitle_text_to_asr_segments(raw_text, language=detected)
+    if not segs:
+        return None
+    if detected == target_base:
+        asr_segs, pre_subs = _pair_source_and_target_segments(segs, None)
+        return ExtractedSubtitles(
+            segments=asr_segs,
+            language=target_base,
+            source_label=f"자막 파일 ({name_label})",
+            is_auto=False,
+            already_translated=True,
+            pretranslated_segments=pre_subs,
+            available_languages=(target_base,),
+        )
+    return ExtractedSubtitles(
+        segments=segs,
+        language=detected,
+        source_label=f"자막 파일 ({name_label})",
+        is_auto=False,
+        already_translated=False,
+        available_languages=(detected,),
+    )
+
+
+def probe_available_subtitle_sources(
+    media_path: Union[Path, str],
+    *,
+    ffprobe_bin: str = "ffprobe",
+    max_sidecars: int = 12,
+) -> dict[str, Any]:
+    """로컬 영상에 대해 같은 폴더 내 자막 파일(.smi/.srt 등)과 내장 자막 트랙 후보를 조회합니다."""
+    vpath = Path(media_path)
+    if not vpath.is_file():
+        return {"is_local_file": False, "sidecars": [], "embedded_streams": []}
+
+    stem_lower = vpath.stem.lower()
+    m_up = _UPLOAD_PREFIX_RE.match(vpath.stem)
+    alt_stem_lower = m_up.group(1).lower() if m_up and m_up.group(1) else ""
+
+    sidecar_rows: list[tuple[int, str, dict[str, Any]]] = []
+    try:
+        for entry in vpath.parent.iterdir():
+            if not entry.is_file():
+                continue
+            ext = entry.suffix.lower()
+            if ext not in SUPPORTED_SUBTITLE_EXTENSIONS:
+                continue
+            name_low = entry.name.lower()
+            stem_match = name_low.startswith(stem_lower + ".") or (
+                bool(alt_stem_lower) and name_low.startswith(alt_stem_lower + ".")
+            )
+            try:
+                size_b = int(entry.stat().st_size)
+            except OSError:
+                size_b = 0
+            sidecar_rows.append(
+                (
+                    0 if stem_match else 1,
+                    name_low,
+                    {
+                        "path": str(entry.resolve()),
+                        "filename": entry.name,
+                        "ext": ext.lstrip(".").upper(),
+                        "stem_match": stem_match,
+                        "size_bytes": size_b,
+                    },
+                )
+            )
+    except OSError:
+        pass
+
+    sidecar_rows.sort(key=lambda item: (item[0], item[1]))
+    sidecars = [row[2] for row in sidecar_rows[: max(1, int(max_sidecars))]]
+
+    embedded_streams: list[dict[str, Any]] = []
+    try:
+        probe_proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_streams",
+                "-select_streams",
+                "s",
+                str(vpath),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3.0,
+            check=False,
+        )
+        if probe_proc.returncode == 0:
+            streams = json.loads(probe_proc.stdout or "{}").get("streams") or []
+            for st in streams:
+                codec = str(st.get("codec_name") or "").strip().lower()
+                if codec not in _TEXT_SUBTITLE_CODECS:
+                    continue
+                idx = st.get("index")
+                if idx is None:
+                    continue
+                tags = st.get("tags") or {}
+                raw_lang = tags.get("language") or tags.get("LANGUAGE") or ""
+                title = str(tags.get("title") or "").strip()
+                embedded_streams.append(
+                    {
+                        "stream_index": int(idx),
+                        "language": normalize_lang_base(raw_lang) or raw_lang or "und",
+                        "codec": codec,
+                        "title": title,
+                    }
+                )
+    except Exception:
+        pass
+
+    return {
+        "is_local_file": True,
+        "sidecars": sidecars,
+        "embedded_streams": embedded_streams,
+    }
