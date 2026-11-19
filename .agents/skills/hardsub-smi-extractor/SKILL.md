@@ -29,20 +29,22 @@ description: 영상 자체에 박혀 있는 하드섭(영자막 등)을 30fps Ra
 
 에이전트가 특정 세계관(예: 해리포터 등)에 맞춰 대사를 직접 정밀 번역해야 할 때는 아래 2단계 스크립트를 실행합니다.
 
-### Step 1: 30fps 하드섭 영문 자막 및 타임스탬프 추출
+### Step 1: 30fps 하드섭 원어 자막 및 타임스탬프 추출
 ```powershell
-.\.venv\Scripts\python.exe .\.agents\skills\hardsub-smi-extractor\scripts\hardsub_ocr.py "<영상_절대_경로>"
+.\.venv\Scripts\python.exe .\.agents\skills\hardsub-smi-extractor\scripts\hardsub_ocr.py "<영상_절대_경로>" --lang en
+# 일본어 하드섭 추출 시:
+.\.venv\Scripts\python.exe .\.agents\skills\hardsub-smi-extractor\scripts\hardsub_ocr.py "<영상_절대_경로>" --lang ja
 ```
 - 임시 작업 산출물:
-  - `<stem>.en.txt` (`HH:MM:SS.mmm\tTEXT`)
+  - `<stem>.<lang>.txt` (`HH:MM:SS.mmm\tTEXT`)
   - `<stem>.cues.json`
 
 ### Step 2: 작품 세계관 맞춤 한국어 번역 후 통합 SMI 생성 (중간 파일 자동 정리)
-`<stem>.en.txt`의 각 줄을 작품/캐릭터 말투에 맞게 한국어로 번역하여 `ko_lines.txt`로 저장한 뒤 실행합니다:
+`<stem>.<lang>.txt`의 각 줄을 작품/캐릭터 말투에 맞게 한국어로 번역하여 `ko_lines.txt`로 저장한 뒤 실행합니다:
 ```powershell
 .\.venv\Scripts\python.exe .\.agents\skills\hardsub-smi-extractor\scripts\build_smi_pack.py `
   --video "<영상_절대_경로>" `
   --ko-file "<한국어_번역_파일_경로>"
 ```
 - 최종 산출물 (영상과 동일한 폴더, `^[0-9a-f]{8}_` 업로드 접두사가 있으면 원본 파일명 포함):
-  - `<stem>.smi` (`.KRCC` 한국어 + `.ENCC` 영어 다국어 통합 SAMI 1종; Step 1 중간 파일 자동 정리)
+  - `<stem>.smi` (`.KRCC` 한국어 + `.ENCC`/`.JPCC` 원어 다국어 통합 SAMI 1종; Step 1 중간 파일 자동 정리)
