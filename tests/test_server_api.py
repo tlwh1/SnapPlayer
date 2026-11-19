@@ -720,6 +720,11 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
     assert ".cp-hud" in css
     assert ".live-video-stage.is-empty:hover .cp-hud" in css
     assert ".buffer-panel.is-completed .live-work-head" in css
+    assert "liveBufferedPill" not in html
+    assert "liveWorkElapsed" not in html
+    assert "GPU 음성인식" not in html
+    assert "Gemma-3 번역" not in html
+    assert "syncBufferHoverTooltip" in js
     assert ".is-fullscreen-active .ico-fs-enter" in css
 
     assert "function setupCustomPlayerHud(" in js

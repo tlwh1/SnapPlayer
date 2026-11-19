@@ -344,41 +344,29 @@
           </div>
 
           <div id="liveWorkProgressWrap" class="buffer-panel is-idle">
-            <div class="buffer-status-row">
-              <span id="liveStatusPill" class="stage-badge status-badge">
-                <span class="status-signal-dot" aria-hidden="true"></span>
-                <span id="liveStatusText">대기 중</span>
-              </span>
-              <span id="liveStatusMessage" class="progress-msg">영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.</span>
-              <div class="buffer-stat-pills">
-                <span id="liveWorkElapsed" class="pill live-elapsed-pill">
-                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
-                  <span id="liveWorkElapsedText">대기 0.0초</span>
-                </span>
-                <span id="liveBufferedPill" class="pill live-buffered-pill" title="현재 재생 위치 기준 확보된 선행 자막 길이">
-                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                  <span id="liveBufferedPillText">+0초 확보</span>
-                </span>
-              </div>
-            </div>
-
             <div class="live-work-head">
-              <div id="liveWorkSteps" class="live-steps">
-                <span class="live-step" data-step="extract">
-                  <span class="step-label">1. 오디오 추출</span>
-                  <span class="step-state-icon" aria-hidden="true"></span>
+              <div class="live-head-main">
+                <span id="liveStatusPill" class="stage-badge status-badge">
+                  <span class="status-signal-dot" aria-hidden="true"></span>
+                  <span id="liveStatusText">대기 중</span>
                 </span>
-                <span class="live-step" data-step="asr">
-                  <span class="step-label">2. GPU 음성인식</span>
-                  <span class="step-state-icon" aria-hidden="true"></span>
-                </span>
-                <span class="live-step" data-step="translate">
-                  <span class="step-label">3. Gemma-3 번역</span>
-                  <span class="step-state-icon" aria-hidden="true"></span>
-                </span>
+                <div id="liveWorkSteps" class="live-steps" aria-label="자막 생성 단계">
+                  <span class="live-step" data-step="extract">
+                    <span class="step-label">오디오 추출</span>
+                    <span class="step-state-icon" aria-hidden="true"></span>
+                  </span>
+                  <span class="live-step" data-step="asr">
+                    <span class="step-label">음성인식</span>
+                    <span class="step-state-icon" aria-hidden="true"></span>
+                  </span>
+                  <span class="live-step" data-step="translate">
+                    <span class="step-label">번역</span>
+                    <span class="step-state-icon" aria-hidden="true"></span>
+                  </span>
+                </div>
+                <span id="liveStatusMessage" class="progress-msg" title="영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.">영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.</span>
               </div>
-              <div class="live-work-meta">
-                <span id="liveWorkLabel" class="live-work-label">목표 선행 버퍼 (3분)</span>
+              <div id="liveWorkMetaBox" class="live-work-meta" title="진행 상태 (호버 시 경과 · 선행 버퍼 상세 표시)">
                 <span id="liveWorkPercent" class="percent-num">0%</span>
               </div>
             </div>

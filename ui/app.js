@@ -184,19 +184,34 @@ function setLiveStatusBadge(rawStatus) {
   }
 }
 
+function syncBufferHoverTooltip() {
+  const rounded = Math.max(0, Math.round(Number(state.liveBufferedAheadSec || 0)));
+  const bufferedText = formatBufferedSpan(rounded);
+  const active = Boolean(state.liveWorkActive);
+  const elapsedSec =
+    active && state.liveWorkStartedAt > 0
+      ? ((performance.now() - state.liveWorkStartedAt) / 1000).toFixed(1)
+      : "0.0";
+  const targetLabel =
+    state.liveBufferMode === "full"
+      ? "전체 자동 자막화"
+      : state.liveDurationSec > 0 && state.liveDurationSec <= (state.liveLookaheadSec || 180)
+      ? "전체 구간"
+      : `선행 목표 ${Math.max(1, Math.round((state.liveLookaheadSec || 180) / 60))}분`;
+  const summaryTip = `${targetLabel} · ${bufferedText}${active ? ` · 경과 ${elapsedSec}초` : ""}`;
+  const timelineEl = el("bufferTimeline");
+  if (timelineEl) {
+    timelineEl.title = `${summaryTip} (클릭한 위치로 즉시 스킵 및 자막 우선 분석)`;
+  }
+  const metaEl = el("liveWorkMetaBox");
+  if (metaEl) {
+    metaEl.title = summaryTip;
+  }
+}
+
 function setBufferedAheadLabel(sec) {
-  const rounded = Math.max(0, Math.round(Number(sec) || 0));
-  const textEl = el("liveBufferedPillText");
-  const pillEl = el("liveBufferedPill");
-  const label = formatBufferedSpan(rounded);
-  if (textEl) {
-    textEl.textContent = label;
-  } else if (pillEl) {
-    pillEl.textContent = label;
-  }
-  if (pillEl) {
-    pillEl.title = `현재 재생 위치 기준 +${rounded.toLocaleString()}초 확보`;
-  }
+  state.liveBufferedAheadSec = Math.max(0, Math.round(Number(sec) || 0));
+  syncBufferHoverTooltip();
 }
 
 function showToast(title, body = "", isError = false) {
@@ -4664,27 +4679,12 @@ function syncLiveWorkUI() {
   const active = Boolean(state.liveWorkActive);
   const ready = !active && state.liveWorkPhase === "ready";
   const pct = Math.max(0, Math.min(100, Math.round(state.liveWorkPercent || 0)));
-  const chunkPct = Math.max(
-    0,
-    Math.min(100, Math.round(state.liveWorkChunkPercent || pct || 0))
-  );
-  const elapsedSec =
-    active && state.liveWorkStartedAt > 0
-      ? ((performance.now() - state.liveWorkStartedAt) / 1000).toFixed(1)
-      : "0.0";
 
-  const elapsedEl = el("liveWorkElapsed");
-  const elapsedTextEl = el("liveWorkElapsedText");
-  const elapsedLabel = active
-    ? `경과 ${elapsedSec}초`
-    : ready
-    ? "버퍼 확보"
-    : "대기 0.0초";
-  if (elapsedTextEl) {
-    elapsedTextEl.textContent = elapsedLabel;
-  } else if (elapsedEl) {
-    elapsedEl.textContent = elapsedLabel;
+  const msgEl = el("liveStatusMessage");
+  if (msgEl) {
+    msgEl.title = msgEl.textContent || "";
   }
+  syncBufferHoverTooltip();
 
   const wrapEl = el("liveWorkProgressWrap");
   if (wrapEl) {
@@ -4692,19 +4692,8 @@ function syncLiveWorkUI() {
     wrapEl.classList.toggle("is-working", active);
     wrapEl.classList.toggle("is-ready", ready);
     wrapEl.classList.toggle("is-idle", !active && !ready);
-    const labelEl = el("liveWorkLabel");
-    if (labelEl) {
-      if (state.liveBufferMode === "full") {
-        labelEl.textContent = "전체 영상 스마트 자막화";
-      } else {
-        const lookaheadMin = Math.max(1, Math.round((state.liveLookaheadSec || 180) / 60));
-        labelEl.textContent =
-          state.liveDurationSec > 0 && state.liveDurationSec <= (state.liveLookaheadSec || 180)
-            ? "전체 구간 버퍼"
-            : `목표 선행 버퍼 (${lookaheadMin}분)`;
-      }
-    }
-    el("liveWorkPercent").textContent = `${pct}%`;
+    const pctEl = el("liveWorkPercent");
+    if (pctEl) pctEl.textContent = `${pct}%`;
     const workFillEl = el("liveWorkFill");
     if (workFillEl) {
       workFillEl.style.width = `${pct}%`;
@@ -4729,9 +4718,9 @@ function syncLiveWorkUI() {
             </div>
             <div class="live-waiting-msg"></div>
             <div class="live-steps live-waiting-steps">
-              <span class="live-step" data-step="extract">1. 오디오 추출</span>
-              <span class="live-step" data-step="asr">2. GPU 음성인식</span>
-              <span class="live-step" data-step="translate">3. Gemma-3 번역</span>
+              <span class="live-step" data-step="extract">오디오 추출</span>
+              <span class="live-step" data-step="asr">음성인식</span>
+              <span class="live-step" data-step="translate">번역</span>
             </div>
             <div class="progress-track">
               <div class="progress-fill live-work-fill live-waiting-fill" style="width: 0%;"></div>

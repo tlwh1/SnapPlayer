@@ -2479,7 +2479,13 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   padding: 6px 10px 7px;
 }
 
-.buffer-panel.is-completed .live-work-head,
+.buffer-panel.is-completed .live-work-head {
+  margin-bottom: 4px;
+}
+
+.buffer-panel.is-idle .live-steps,
+.buffer-panel.is-completed .live-steps,
+.buffer-panel.is-completed .live-work-meta,
 .buffer-panel.is-completed .buffer-legend {
   display: none;
 }
@@ -2488,13 +2494,22 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   margin: 4px 0 1px;
 }
 
-.buffer-status-row {
+.live-head-main {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  margin-bottom: 5px;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.live-head-main .progress-msg {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
+  color: #cbd5e1;
 }
 
 .status-badge {
@@ -3086,25 +3101,22 @@ button.speaker-badge:hover,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: 10px;
+  margin-bottom: 5px;
 }
 
 .live-work-meta {
   display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.live-work-label {
-  font-size: 12px;
-  color: #94a3b8;
+  flex-shrink: 0;
+  cursor: default;
 }
 
 .live-work-meta .percent-num {
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 800;
   color: #38bdf8;
   letter-spacing: -0.02em;
