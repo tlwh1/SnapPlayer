@@ -8017,6 +8017,87 @@ document.addEventListener("drop", (e) => {
     void liveZone.__handleDropTransfer(e.dataTransfer);
   }
 });
+async function resetWorkspaceToInitial() {
+  if (state.mode !== "player" && el("tabPlayerBtn")) {
+    el("tabPlayerBtn").click();
+  }
+  await stopLiveSession(true);
+  stopYouTubeAdaptiveMonitor();
+  destroyLiveHlsPlayer();
+  clearTimeout(state.liveNextUpTimer);
+  state.liveNextUpTimer = null;
+  clearSwapSnapshot(true);
+  liveTtsDubber?.resetMedia?.();
+
+  const video = el("liveVideo");
+  const pairedAudio = el("livePairedAudio");
+  if (video) {
+    try {
+      video.pause();
+    } catch {
+      // ignore
+    }
+    if (video.hasAttribute("src")) {
+      video.removeAttribute("src");
+      video.load();
+    }
+  }
+  if (pairedAudio) {
+    try {
+      pairedAudio.pause();
+    } catch {
+      // ignore
+    }
+    if (pairedAudio.hasAttribute("src")) {
+      pairedAudio.removeAttribute("src");
+      pairedAudio.load();
+    }
+  }
+
+  state.livePreviewPrepToken = (state.livePreviewPrepToken || 0) + 1;
+  state.livePendingPreviewPlay = false;
+  state.livePairedAudioActive = false;
+  state.liveVideoPath = "";
+  state.liveMediaTitle = "";
+  state.liveDurationSec = 0;
+  state.liveExportSessionId = null;
+  state.liveIntervals = [];
+  state.liveDetectedLanguage = null;
+  state.liveYoutubeSubtitleInfo = null;
+  state.livePlaylist = [];
+  state.livePlaylistIndex = -1;
+  state.liveSubtitleOffsetSec = 0;
+
+  if (el("playerVideoPath")) {
+    el("playerVideoPath").value = "";
+  }
+  syncPlayerPathDisplay();
+  setupYouTubeQualityForMedia("", null);
+  setupChaptersForMedia([]);
+  syncPlaylistBarUI();
+  rebuildLiveTranscript([]);
+  setBufferedAheadLabel(0);
+  setLiveStatusBadge("idle");
+  syncLiveStageEmptyState();
+  syncPlayerExportButtons({ disabled: true, ready: false });
+  syncPlayerReprocessBtn();
+  renderBufferMap();
+  setLiveWorkProgress({
+    active: false,
+    phase: "idle",
+    percent: 0,
+    chunkPercent: 0,
+    message: "",
+  });
+  if (el("liveStatusMessage")) {
+    el("liveStatusMessage").textContent = "영상을 열어 실시간 자막을 시작하세요.";
+  }
+}
+
+el("brandResetBtn")?.addEventListener("click", () => {
+  void resetWorkspaceToInitial();
+});
+
 liveOverlayCtrl.bindEvents();
 setupLivePlayerControls();
 syncLiveStageEmptyState();

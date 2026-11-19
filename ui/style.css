@@ -78,6 +78,44 @@ body {
   gap: 9px;
 }
 
+.brand-reset-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 4px 8px;
+  margin: -4px -8px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.brand-reset-btn:hover {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+.brand-reset-btn:active {
+  transform: scale(0.99);
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.brand-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
 .logo-badge {
   width: 28px;
   height: 28px;
@@ -1199,6 +1237,82 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   align-items: center;
   flex-wrap: wrap;
   gap: 5px 8px;
+}
+
+.preview-toolbar-live {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.preview-row-view,
+.preview-row-studio {
+  justify-content: space-between;
+  padding: 6px 9px;
+  gap: 5px 8px;
+}
+
+.preview-row-studio {
+  border-top: 1px solid rgba(51, 65, 85, 0.55);
+  background: rgba(6, 10, 18, 0.34);
+}
+
+.preview-row-cluster,
+.study-ctrl-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  min-width: 0;
+}
+
+.preview-row-view-end {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+.preview-row-view-end .chapter-control-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.preview-row-view-end #liveChapterBtn {
+  max-width: min(260px, 100%);
+}
+
+.study-ctrl-bar .shadowing-ctrl-group .btn-xs,
+.study-ctrl-bar .ab-loop-group .btn-xs {
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+.tts-engine-select {
+  max-width: 122px;
+  text-overflow: ellipsis;
+}
+
+.tts-voice-select {
+  max-width: 106px;
+  text-overflow: ellipsis;
+}
+
+.tts-speed-select {
+  min-width: 58px;
+}
+
+.tts-test-btn {
+  padding: 3px 7px !important;
+  font-size: 11px !important;
+}
+
+@media (max-width: 980px) {
+  .preview-row-view-end {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  .sub-size-slider {
+    width: 64px;
+  }
 }
 
 .overlay-mode-switch {

@@ -263,7 +263,7 @@ function syncYouTubeQualityUI(switchingLabel = "") {
     badge.textContent = `${switchingLabel} 버퍼링…`;
     badge.classList.remove("hidden", "is-hd");
     badge.classList.add("is-switching");
-  } else if (activeId) {
+  } else if (activeId && state.ytQualityPref === "auto") {
     badge.textContent = activeVar?.label || activeId;
     badge.classList.remove("hidden", "is-switching");
     badge.classList.toggle("is-hd", Number(activeVar?.height || 0) >= 720);
