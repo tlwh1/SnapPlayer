@@ -892,6 +892,39 @@ select:focus {
   user-select: none;
 }
 
+.cp-stage-mixer-btn {
+  width: auto;
+  height: 24px;
+  padding: 0 6px;
+  gap: 3px;
+  border-radius: 999px;
+  color: #93c5fd;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.cp-stage-mixer-btn:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(125, 211, 252, 0.55);
+  color: #e0f2fe;
+}
+
+.cp-stage-mixer-btn[aria-expanded="true"] {
+  background: rgba(37, 99, 235, 0.45);
+  border-color: rgba(96, 165, 250, 0.78);
+  color: #f8fafc;
+}
+
+.cp-stage-mixer-btn.hidden {
+  display: none;
+}
+
+.cp-stage-mixer-caret {
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0.85;
+}
+
 .cp-volume-osd {
   position: absolute;
   top: 18px;
@@ -6373,21 +6406,12 @@ button.speaker-badge:hover,
   color: #94a3b8;
 }
 
-.cp-tts-mixer-btn {
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
-}
-
-.cp-tts-mixer-btn[aria-expanded="true"] {
-  background: rgba(37, 99, 235, 0.45);
-  border-color: rgba(96, 165, 250, 0.78);
-  color: #f8fafc;
-}
-
 .tts-mixer-popover {
   position: fixed;
   z-index: 1260;
   width: min(334px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   background: rgba(13, 20, 34, 0.97);
   border: 1px solid rgba(71, 85, 105, 0.75);
   border-radius: 13px;
@@ -6531,6 +6555,11 @@ button.speaker-badge:hover,
   flex-shrink: 0;
 }
 
+.tts-channel-dot.is-master {
+  background: #f8fafc;
+  box-shadow: 0 0 8px rgba(248, 250, 252, 0.55);
+}
+
 .tts-channel-dot.is-dub {
   background: #38bdf8;
   box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
@@ -6564,6 +6593,12 @@ button.speaker-badge:hover,
   border: 1px solid rgba(56, 189, 248, 0.35);
   border-radius: 999px;
   padding: 1px 8px;
+}
+
+.tts-channel-val.is-master {
+  color: #f1f5f9;
+  background: rgba(148, 163, 184, 0.18);
+  border-color: rgba(148, 163, 184, 0.42);
 }
 
 .tts-channel-val.is-orig {
@@ -6609,6 +6644,10 @@ button.speaker-badge:hover,
   cursor: pointer;
   position: relative;
   z-index: 2;
+}
+
+.tts-mixer-range.is-master {
+  --range-fill: #e2e8f0;
 }
 
 .tts-mixer-range.is-dub {

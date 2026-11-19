@@ -299,11 +299,22 @@
                         aria-label="음량 조절"
                       />
                       <span id="liveStageVolumePct" class="cp-vol-pct">100%</span>
+                      <button
+                        id="liveStageMixerBtn"
+                        type="button"
+                        class="stage-inline-btn cp-btn cp-stage-mixer-btn hidden"
+                        title="통합 오디오 믹서 (메인 · AI 더빙 · 더빙 중 원음)"
+                        aria-label="통합 오디오 믹서 열기"
+                        aria-haspopup="dialog"
+                        aria-expanded="false"
+                      >
+                        <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                        <span class="cp-stage-mixer-caret" aria-hidden="true">▾</span>
+                      </button>
                     </div>
                     <span id="liveHudTime" class="cp-time">00:00 / 00:00</span>
                   </div>
                   <div class="cp-controls-right">
-                    <button id="liveHudTtsMixerBtn" type="button" class="cp-btn cp-pill-btn cp-tts-mixer-btn hidden" title="더빙 · 원음 실시간 음량 믹서" aria-haspopup="dialog" aria-expanded="false">더빙 130%</button>
                     <button id="liveHudCaptionBtn" type="button" class="cp-btn cp-pill-btn is-active" title="영상 자막 켜기/끄기 (단축키 C)" aria-pressed="true">CC</button>
                     <button id="liveHudSpeedBtn" type="button" class="cp-btn cp-pill-btn" title="재생 배속 순환">1.0x</button>
                     <button id="livePipBtn" type="button" class="cp-btn hidden" title="작은 창(PiP) 모드 (단축키 P)" aria-label="작은 창 모드">
@@ -1023,11 +1034,11 @@
     <div id="liveChapterMenuList" class="chapter-popover-list"></div>
   </div>
 
-  <div id="liveTtsMixerPopover" class="tts-mixer-popover hidden" role="dialog" aria-label="AI 더빙 오디오 믹서">
+  <div id="liveTtsMixerPopover" class="tts-mixer-popover hidden" role="dialog" aria-label="통합 오디오 믹서">
     <div class="tts-mixer-head">
       <div class="tts-mixer-title-wrap">
         <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-        <span class="tts-mixer-title">더빙 · 원음 실시간 믹서</span>
+        <span class="tts-mixer-title">통합 오디오 믹서</span>
       </div>
       <div class="tts-mixer-head-actions">
         <button id="liveTtsMixerResetBtn" type="button" class="tts-mixer-mini-btn" title="추천 밸런스(더빙 130% · 원음 15%)로 되돌리기">초기화</button>
@@ -1041,6 +1052,18 @@
       <button type="button" class="tts-preset-chip" data-tts-preset="study" title="더빙 100% · 원음 65% (어학 리스닝 보조)">리스닝</button>
     </div>
     <div class="tts-mixer-channels">
+      <div class="tts-mixer-channel is-master">
+        <div class="tts-channel-top">
+          <span class="tts-channel-label">
+            <span class="tts-channel-dot is-master"></span>
+            전체 (메인) 음량
+          </span>
+          <span id="liveMasterVolumeVal" class="tts-channel-val is-master">100%</span>
+        </div>
+        <div class="tts-slider-wrap">
+          <input id="liveMasterVolumeRange" type="range" class="tts-mixer-range is-master" min="0" max="100" step="1" value="100" aria-label="전체 메인 음량 (0~100%)">
+        </div>
+      </div>
       <div class="tts-mixer-channel">
         <div class="tts-channel-top">
           <span class="tts-channel-label">

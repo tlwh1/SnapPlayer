@@ -5644,6 +5644,32 @@ function syncMuteButtonUI() {
   if (stageVolPct) {
     stageVolPct.textContent = `${Math.max(0, Math.min(100, volPct))}%`;
   }
+  const masterRange = el("liveMasterVolumeRange");
+  const masterVal = el("liveMasterVolumeVal");
+  const clampedPct = Math.max(0, Math.min(100, volPct));
+  if (masterRange) {
+    if (document.activeElement !== masterRange) {
+      masterRange.value = String(clampedPct);
+    }
+    masterRange.style.setProperty("--pct", `${clampedPct}%`);
+  }
+  if (masterVal) {
+    masterVal.textContent = muted || clampedPct === 0 ? "0% · 음소거" : `${clampedPct}%`;
+  }
+}
+
+function applyLiveMasterVolumePct(rawPct, { showOsd = false } = {}) {
+  const video = el("liveVideo");
+  if (!video) return;
+  const pct = Math.max(0, Math.min(100, Math.round(Number(rawPct) || 0)));
+  video.volume = pct / 100;
+  video.muted = pct === 0;
+  savePlayerAudio(video.muted, video.volume);
+  syncPairedAudioNow(!video.paused);
+  syncMuteButtonUI();
+  if (showOsd) {
+    showLiveVolumeOsd(pct, video.muted);
+  }
 }
 
 function adjustLiveVolume(delta) {
@@ -5790,14 +5816,26 @@ function setupCustomPlayerHud(video) {
     }
   };
 
+  const isMixerPopoverOpen = () => {
+    const pop = el("liveTtsMixerPopover");
+    return Boolean(pop && !pop.classList.contains("hidden"));
+  };
+
   const scheduleHudHide = () => {
     clearTimeout(hudIdleTimer);
-    if (video.paused || video.ended || isHoveringHud || scrubbing || stage.classList.contains("is-empty")) {
+    if (
+      video.paused ||
+      video.ended ||
+      isHoveringHud ||
+      scrubbing ||
+      isMixerPopoverOpen() ||
+      stage.classList.contains("is-empty")
+    ) {
       stage.classList.remove("is-hud-hidden");
       return;
     }
     hudIdleTimer = setTimeout(() => {
-      if (!video.paused && !video.ended && !isHoveringHud && !scrubbing) {
+      if (!video.paused && !video.ended && !isHoveringHud && !scrubbing && !isMixerPopoverOpen()) {
         stage.classList.add("is-hud-hidden");
       }
     }, 2200);
@@ -6156,16 +6194,7 @@ function setupLivePlayerControls() {
   });
   const stageVolEl = el("liveStageVolume");
   if (stageVolEl) {
-    const applyStageVolume = () => {
-      const pct = Math.max(0, Math.min(100, Number(stageVolEl.value || 0)));
-      const nextVol = pct / 100;
-      video.volume = nextVol;
-      video.muted = pct === 0;
-      savePlayerAudio(video.muted, video.volume);
-      syncPairedAudioNow(!video.paused);
-      syncMuteButtonUI();
-      showLiveVolumeOsd(pct, video.muted);
-    };
+    const applyStageVolume = () => applyLiveMasterVolumePct(stageVolEl.value, { showOsd: true });
     stageVolEl.addEventListener("input", applyStageVolume);
     stageVolEl.addEventListener("change", () => {
       applyStageVolume();
@@ -6324,12 +6353,12 @@ function setupLivePlayerControls() {
       if (readout) {
         readout.textContent = `더빙 ${dubPct}% · 원음 ${duckPct}%`;
       }
-      const hudMixerBtn = el("liveHudTtsMixerBtn");
-      if (hudMixerBtn) {
+      const stageMixerBtn = el("liveStageMixerBtn");
+      if (stageMixerBtn) {
         const ttsOn = Boolean(ttsChk.checked);
-        hudMixerBtn.classList.toggle("hidden", !ttsOn);
-        hudMixerBtn.textContent = `더빙 ${dubPct}% · 원음 ${duckPct}%`;
+        stageMixerBtn.classList.toggle("hidden", !ttsOn);
       }
+      syncMuteButtonUI();
 
       [
         ["liveTtsVolumeRange", "liveTtsVolumeVal", "liveTtsVolumeBoostTag"],
@@ -6462,8 +6491,9 @@ function setupLivePlayerControls() {
         }
       }
       el("liveTtsMixerBtn")?.setAttribute("aria-expanded", "false");
-      el("liveHudTtsMixerBtn")?.setAttribute("aria-expanded", "false");
+      el("liveStageMixerBtn")?.setAttribute("aria-expanded", "false");
       activeMixerAnchor = null;
+      window.__wakeCustomPlayerHud?.();
     };
 
     const toggleTtsMixerPopover = (anchorBtn) => {
@@ -6478,17 +6508,18 @@ function setupLivePlayerControls() {
       syncTtsMixerUI();
       pop.classList.remove("hidden");
       el("liveTtsMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveTtsMixerBtn")));
-      el("liveHudTtsMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveHudTtsMixerBtn")));
+      el("liveStageMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveStageMixerBtn")));
       positionTtsMixerPopover();
+      window.__wakeCustomPlayerHud?.();
     };
 
     el("liveTtsMixerBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       toggleTtsMixerPopover(el("liveTtsMixerBtn"));
     });
-    el("liveHudTtsMixerBtn")?.addEventListener("click", (e) => {
+    el("liveStageMixerBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      toggleTtsMixerPopover(el("liveHudTtsMixerBtn"));
+      toggleTtsMixerPopover(el("liveStageMixerBtn"));
     });
     el("liveTtsMixerResetBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -6502,7 +6533,7 @@ function setupLivePlayerControls() {
       ttsTestBtn?.click();
     });
 
-    const bindMixerRange = (rangeId, onPct) => {
+    const bindMixerRange = (rangeId, onPct, wheelStep = null) => {
       const r = el(rangeId);
       if (!r) return;
       r.addEventListener("input", () => onPct(Number(r.value) / 100));
@@ -6510,7 +6541,7 @@ function setupLivePlayerControls() {
         "wheel",
         (e) => {
           e.preventDefault();
-          const step = Number(r.step || 5);
+          const step = Number(wheelStep || r.step || 5);
           const minV = Number(r.min || 0);
           const maxV = Number(r.max || 100);
           const dir = e.deltaY < 0 ? 1 : -1;
@@ -6522,6 +6553,7 @@ function setupLivePlayerControls() {
       );
     };
 
+    bindMixerRange("liveMasterVolumeRange", (v) => applyLiveMasterVolumePct(v * 100), 5);
     bindMixerRange("liveTtsVolumeRange", (v) => applyTtsMixerLevels({ nextVolume: v }));
     bindMixerRange("liveTtsDuckingRange", (d) => applyTtsMixerLevels({ nextDuck: d }));
     bindMixerRange("settingsTtsVolumeRange", (v) => applyTtsMixerLevels({ nextVolume: v }));
@@ -6542,7 +6574,7 @@ function setupLivePlayerControls() {
       if (
         pop.contains(evt.target) ||
         evt.target.closest?.("#liveTtsMixerBtn") ||
-        evt.target.closest?.("#liveHudTtsMixerBtn")
+        evt.target.closest?.("#liveStageMixerBtn")
       ) {
         return;
       }
