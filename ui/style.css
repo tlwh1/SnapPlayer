@@ -2967,6 +2967,9 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   flex-direction: column;
   height: 100%;
   min-height: 460px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .auto-scroll-status {
@@ -3021,6 +3024,8 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   align-items: stretch;
   gap: 7px;
   margin-bottom: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .feed-header-top {
@@ -3069,27 +3074,37 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
 
 .player-transcript-panel {
   position: relative;
+  min-width: 0;
 }
 
 .subtitle-source-bar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   padding-top: 2px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .source-popover-wrap {
-  position: relative;
+  position: static;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .source-badge-btn {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  width: fit-content;
   max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 8px;
@@ -3098,6 +3113,10 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   font-size: 11.5px;
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
+}
+
+.source-badge-icon {
+  flex-shrink: 0;
 }
 
 .source-badge-btn:hover {
@@ -3126,6 +3145,8 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
 }
 
 .source-badge-text {
+  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3163,7 +3184,10 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  width: min(370px, calc(100vw - 36px));
+  right: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   background: #0f172a;
   border: 1px solid #334155;
   border-radius: 12px;
@@ -3215,6 +3239,10 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   text-align: left !important;
   padding: 7px 10px !important;
   background: #162033 !important;
@@ -3250,13 +3278,25 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .source-ocr-inline .source-cand-btn {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.source-ocr-inline .source-cand-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .source-ocr-band-select {
+  flex-shrink: 0;
+  max-width: 112px;
   height: 30px;
   font-size: 11.5px;
 }
@@ -5819,6 +5859,7 @@ button.speaker-badge:hover,
 }
 
 .player-transcript-panel.is-summary-tab #liveTranscriptActionsRow,
+.player-transcript-panel.is-summary-tab #liveSubtitleSourceBar,
 .player-transcript-panel.is-summary-tab #liveSearchBar,
 .player-transcript-panel.is-summary-tab #liveTranscriptWrap,
 .player-transcript-panel.is-summary-tab #liveAutoScrollResumeBtn {
@@ -5846,6 +5887,7 @@ button.speaker-badge:hover,
 
 @media (max-width: 1120px) {
   .player-transcript-panel.is-summary-tab #liveTranscriptActionsRow,
+.player-transcript-panel.is-summary-tab #liveSubtitleSourceBar,
 .player-transcript-panel.is-summary-tab #liveSearchBar,
 .player-transcript-panel.is-summary-tab #liveTranscriptWrap,
 .player-transcript-panel.is-summary-tab #liveAutoScrollResumeBtn {
