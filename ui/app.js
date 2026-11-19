@@ -1103,6 +1103,23 @@ function createOverlayController(cfg) {
     }
   }
 
+  function syncSizeUi() {
+    const sizeCtrl = cfg.sizeCtrl;
+    if (!sizeCtrl) return;
+    const active = getActiveLayout();
+    const pct = Math.max(60, Math.min(200, Math.round((Number(active.scale) || 1) * 100)));
+    if (sizeCtrl.sliderEl && Number(sizeCtrl.sliderEl.value) !== pct) {
+      sizeCtrl.sliderEl.value = String(pct);
+    }
+    if (sizeCtrl.pctBtnEl) {
+      sizeCtrl.pctBtnEl.textContent = `${pct}%`;
+      sizeCtrl.pctBtnEl.classList.toggle("is-custom", pct !== 100);
+    }
+    if (sizeCtrl.wrapEl) {
+      sizeCtrl.wrapEl.classList.toggle("is-fullscreen-scope", isStageFullscreen());
+    }
+  }
+
   function applyLayout() {
     const o = cfg.overlayEl;
     if (!o) return;
@@ -1113,6 +1130,7 @@ function createOverlayController(cfg) {
     } else {
       o.style.removeProperty("--sub-bottom");
     }
+    syncSizeUi();
   }
 
   function showHud(text) {
@@ -1169,12 +1187,21 @@ function createOverlayController(cfg) {
     showHud(formatLayoutHud());
   }
 
-  function adjustScale(deltaScale) {
+  function setScale(nextScale, { showFeedback = true } = {}) {
     const active = getActiveLayout();
-    active.scale = Math.max(0.6, Math.min(2.0, Math.round((active.scale + deltaScale) * 100) / 100));
+    const num = Number(nextScale);
+    if (!Number.isFinite(num)) return;
+    active.scale = Math.max(0.6, Math.min(2.0, Math.round(num * 100) / 100));
     applyLayout();
     saveActiveLayout();
-    showHud(formatLayoutHud());
+    if (showFeedback) {
+      showHud(formatLayoutHud());
+    }
+  }
+
+  function adjustScale(deltaScale) {
+    const active = getActiveLayout();
+    setScale((Number(active.scale) || 1) + Number(deltaScale || 0), { showFeedback: true });
   }
 
   function resetLayout() {
@@ -1260,7 +1287,7 @@ function createOverlayController(cfg) {
   }
 
   function sync() {
-    const { videoEl, overlayEl, koEl, srcEl, speakerEl, enabledEl, sizeEl } = cfg;
+    const { videoEl, overlayEl, koEl, srcEl, speakerEl, enabledEl } = cfg;
     if (!overlayEl || !videoEl || !enabledEl.checked || !cfg.isVisible()) {
       if (lastRenderKey !== "__hidden__") {
         lastRenderKey = "__hidden__";
@@ -1276,7 +1303,7 @@ function createOverlayController(cfg) {
       return;
     }
 
-    const sizeVal = (sizeEl && sizeEl.value) || "md";
+    const sizeVal = "md";
     const timeOffsetSec = cfg.getTimeOffsetSec ? Number(cfg.getTimeOffsetSec() || 0) : 0;
     const effectiveTime = Math.max(0, Number(videoEl.currentTime || 0) - timeOffsetSec);
     const segmentsList = cfg.getSegments();
@@ -1615,13 +1642,14 @@ function createOverlayController(cfg) {
       });
       syncModeButtons();
     }
-    if (cfg.sizeEl) {
-      cfg.sizeEl.addEventListener("change", () => {
-        getActiveLayout().scale = 1;
-        applyLayout();
-        saveActiveLayout();
-        sync();
+    const sizeCtrl = cfg.sizeCtrl;
+    if (sizeCtrl) {
+      sizeCtrl.sliderEl?.addEventListener("input", (e) => {
+        setScale(Number(e.target?.value || 100) / 100, { showFeedback: true });
       });
+      sizeCtrl.downBtnEl?.addEventListener("click", () => adjustScale(-0.05));
+      sizeCtrl.upBtnEl?.addEventListener("click", () => adjustScale(0.05));
+      sizeCtrl.pctBtnEl?.addEventListener("click", () => setScale(1.0, { showFeedback: true }));
     }
 
     const ov = cfg.overlayEl;
@@ -1760,8 +1788,10 @@ function createOverlayController(cfg) {
     bindEvents,
     toggleFullscreen,
     nudgePosition,
+    setScale,
     adjustScale,
     resetLayout,
+    showHud,
     cycleDisplayMode,
     getDisplayMode: () => displayMode,
   };
@@ -2460,7 +2490,13 @@ const batchOverlayCtrl = createOverlayController({
   enabledEl: el("overlayEnabled"),
   modeButtonsEl: el("overlayMode"),
   modeStorageKey: "substream.overlayMode.preview.v1",
-  sizeEl: el("overlaySize"),
+  sizeCtrl: {
+    wrapEl: el("batchSubSizeCtrl"),
+    sliderEl: el("batchSubSizeSlider"),
+    pctBtnEl: el("batchSubSizePctBtn"),
+    downBtnEl: el("batchSubSizeDownBtn"),
+    upBtnEl: el("batchSubSizeUpBtn"),
+  },
   fullscreenBtnEl: el("fullscreenStageBtn"),
   getSegments: () => state.segments,
   isVisible: () => !el("previewBox").classList.contains("hidden"),
@@ -3022,7 +3058,13 @@ const liveOverlayCtrl = createOverlayController({
   enabledEl: el("liveOverlayEnabled"),
   modeButtonsEl: el("liveOverlayMode"),
   modeStorageKey: "substream.overlayMode.player.v1",
-  sizeEl: el("liveOverlaySize"),
+  sizeCtrl: {
+    wrapEl: el("liveSubSizeCtrl"),
+    sliderEl: el("liveSubSizeSlider"),
+    pctBtnEl: el("liveSubSizePctBtn"),
+    downBtnEl: el("liveSubSizeDownBtn"),
+    upBtnEl: el("liveSubSizeUpBtn"),
+  },
   inlineFullscreenBtnEl: el("liveInlineFullscreenBtn"),
   customHud: true,
   onSyncState: () => window.__syncCustomHudControls?.(),
@@ -3553,42 +3595,6 @@ function clearSwapSnapshot(immediate = false) {
   }
 }
 
-function setLiveSubtitleOffset(nextOffsetSec, { silent = false } = {}) {
-  const clamped = Math.max(-30, Math.min(30, Math.round((Number(nextOffsetSec) || 0) * 10) / 10));
-  state.liveSubtitleOffsetSec = Object.is(clamped, -0) ? 0 : clamped;
-  const resetBtn = el("liveSyncResetBtn");
-  if (resetBtn) {
-    const sign = state.liveSubtitleOffsetSec > 0 ? "+" : "";
-    resetBtn.textContent = `${sign}${state.liveSubtitleOffsetSec.toFixed(1)}s`;
-    resetBtn.classList.toggle("is-shifted", Math.abs(state.liveSubtitleOffsetSec) >= 0.05);
-  }
-  refreshLiveTranscriptTimestamps();
-  liveOverlayCtrl.sync();
-  if (!silent) {
-    const msg =
-      state.liveSubtitleOffsetSec === 0
-        ? "자막 싱크가 0.0초(기본값)로 초기화되었습니다."
-        : `자막 싱크 오프셋: ${state.liveSubtitleOffsetSec > 0 ? "+" : ""}${state.liveSubtitleOffsetSec.toFixed(1)}초`;
-    showToast("자막 싱크 조정", msg);
-  }
-}
-
-function refreshLiveTranscriptTimestamps() {
-  const wrap = el("liveTranscriptWrap");
-  if (!wrap) return;
-  const off = state.liveSubtitleOffsetSec || 0;
-  wrap.querySelectorAll(".transcript-card").forEach((card) => {
-    const startBase = Number(card.dataset.startSec || 0);
-    const endBase = Number(card.dataset.endSec || startBase + 1);
-    const span = card.querySelector(".time-btn span");
-    if (span) {
-      const s = Math.max(0, startBase + off);
-      const e = Math.max(s + 0.2, endBase + off);
-      span.textContent = `${formatClock(s)} → ${formatClock(e)}`;
-    }
-  });
-}
-
 function isMultiSourceOrPlaylistInput(rawText) {
   const text = String(rawText || "").trim();
   if (!text) return false;
@@ -3797,7 +3803,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
     state.liveNextUpTimer = null;
     clearSwapSnapshot(true);
     liveTtsDubber?.resetMedia();
-    setLiveSubtitleOffset(0, { silent: true });
+    state.liveSubtitleOffsetSec = 0;
     video.pause();
     video.dataset.h264FallbackApplied = "";
     video.dataset.ytAutoFallbackApplied = "";
@@ -6134,16 +6140,6 @@ function setupLivePlayerControls() {
   });
   window.addEventListener("resize", positionChapterMenu);
 
-  document.querySelectorAll(".sync-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const delta = Number(btn.dataset.syncDelta || 0);
-      setLiveSubtitleOffset((state.liveSubtitleOffsetSec || 0) + delta);
-    });
-  });
-  el("liveSyncResetBtn")?.addEventListener("click", () => {
-    setLiveSubtitleOffset(0);
-  });
-
   el("livePrevEpBtn")?.addEventListener("click", () => {
     if (state.livePlaylistIndex > 0) playPlaylistIndex(state.livePlaylistIndex - 1);
   });
@@ -6493,6 +6489,25 @@ function setupLivePlayerControls() {
     });
   }
 
+  const isEditableInputFocused = (activeEl, { allowDropdownBlur = false, keyCode = "" } = {}) => {
+    if (!activeEl) return false;
+    const tag = (activeEl.tagName || "").toUpperCase();
+    if (activeEl.isContentEditable || tag === "TEXTAREA") return true;
+    if (tag === "INPUT") {
+      const inputType = String(activeEl.type || "text").toLowerCase();
+      return !["range", "checkbox", "radio", "button", "submit"].includes(inputType);
+    }
+    if (tag === "SELECT") {
+      const dropdownNavKeys = new Set(["Space", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Escape", "Tab"]);
+      if (allowDropdownBlur && !dropdownNavKeys.has(keyCode)) {
+        activeEl.blur();
+        return false;
+      }
+      return true;
+    }
+    return false;
+  };
+
   document.addEventListener(
     "keydown",
     (e) => {
@@ -6503,12 +6518,9 @@ function setupLivePlayerControls() {
       if (state.mode !== "player" && state.mode !== "batch" && !inStageFs) return;
       if (e.ctrlKey || e.metaKey) return;
       const activeEl = document.activeElement;
-      const tag = (activeEl?.tagName || "").toUpperCase();
-      const isStageVolInput = activeEl === el("liveStageVolume");
-      if (
-        !isStageVolInput &&
-        (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || activeEl?.isContentEditable)
-      ) {
+      const isSliderInput = (activeEl?.tagName || "").toUpperCase() === "INPUT" && String(activeEl.type || "").toLowerCase() === "range";
+      const code = e.code || "";
+      if (isEditableInputFocused(activeEl, { allowDropdownBlur: true, keyCode: code })) {
         return;
       }
 
@@ -6523,22 +6535,22 @@ function setupLivePlayerControls() {
       if (!activeOverlayCtrl) return;
 
       const key = (e.key || "").toLowerCase();
-      if ((e.shiftKey || e.altKey) && e.code === "ArrowUp") {
-        if (isStageVolInput) activeEl.blur();
+      if ((e.shiftKey || e.altKey) && code === "ArrowUp") {
+        if (isSliderInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
         activeOverlayCtrl.nudgePosition(2.5);
         return;
       }
-      if ((e.shiftKey || e.altKey) && e.code === "ArrowDown") {
-        if (isStageVolInput) activeEl.blur();
+      if ((e.shiftKey || e.altKey) && code === "ArrowDown") {
+        if (isSliderInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
         activeOverlayCtrl.nudgePosition(-2.5);
         return;
       }
-      if ((e.shiftKey || e.altKey) && (key === "r" || e.code === "KeyR")) {
-        if (isStageVolInput) activeEl.blur();
+      if ((e.shiftKey || e.altKey) && (key === "r" || code === "KeyR")) {
+        if (isSliderInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
         activeOverlayCtrl.resetLayout();
@@ -6547,25 +6559,25 @@ function setupLivePlayerControls() {
       if (
         e.key === "+" ||
         e.key === "=" ||
-        e.code === "Equal" ||
-        e.code === "NumpadAdd"
+        code === "Equal" ||
+        code === "NumpadAdd"
       ) {
-        if (isStageVolInput) activeEl.blur();
+        if (isSliderInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
-        activeOverlayCtrl.adjustScale(0.08);
+        activeOverlayCtrl.adjustScale(0.05);
         return;
       }
       if (
         e.key === "-" ||
         e.key === "_" ||
-        e.code === "Minus" ||
-        e.code === "NumpadSubtract"
+        code === "Minus" ||
+        code === "NumpadSubtract"
       ) {
-        if (isStageVolInput) activeEl.blur();
+        if (isSliderInput) activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
-        activeOverlayCtrl.adjustScale(-0.08);
+        activeOverlayCtrl.adjustScale(-0.05);
         return;
       }
     },
@@ -6581,17 +6593,13 @@ function setupLivePlayerControls() {
         Boolean(el("liveVideoStage")?.classList.contains("is-pseudo-fullscreen"));
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const activeEl = document.activeElement;
-      const tag = (activeEl?.tagName || "").toUpperCase();
-      const isStageVolInput = activeEl === el("liveStageVolume");
-      if (
-        !isStageVolInput &&
-        (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || activeEl?.isContentEditable)
-      ) {
+      const isSliderInput = (activeEl?.tagName || "").toUpperCase() === "INPUT" && String(activeEl.type || "").toLowerCase() === "range";
+      const code = e.code || "";
+      if (isEditableInputFocused(activeEl, { allowDropdownBlur: true, keyCode: code })) {
         return;
       }
 
       const key = (e.key || "").toLowerCase();
-      const code = e.code || "";
 
       // 일괄 처리 미리보기 플레이어에서도 ↑/↓ 키 볼륨 조절 지원
       if (state.mode === "batch" && !inStageFs && !e.shiftKey) {
@@ -6610,7 +6618,7 @@ function setupLivePlayerControls() {
       }
 
       if (state.mode !== "player" && !inStageFs) return;
-      if (isStageVolInput) activeEl.blur();
+      if (isSliderInput) activeEl.blur();
 
       if ((key === "t" || code === "KeyT") && !inStageFs) {
         e.preventDefault();
@@ -6680,25 +6688,25 @@ function setupLivePlayerControls() {
         e.preventDefault();
         e.stopPropagation();
         liveOverlayCtrl.cycleDisplayMode({ showHudNotice: true });
-      } else if (e.key === "[" || code === "BracketLeft") {
+      } else if (e.key === "[" || e.key === "{" || code === "BracketLeft") {
         e.preventDefault();
         e.stopPropagation();
         setAbPointA();
-      } else if (e.key === "]" || code === "BracketRight") {
+      } else if (e.key === "]" || e.key === "}" || code === "BracketRight") {
         e.preventDefault();
         e.stopPropagation();
         setAbPointB();
-      } else if (e.key === "\\" || code === "Backslash") {
+      } else if (e.key === "\\" || e.key === "|" || code === "Backslash") {
         if (state.abLoop?.a !== null || state.abLoop?.b !== null) {
           e.preventDefault();
           e.stopPropagation();
           clearAbLoop();
         }
-      } else if (e.key === "," || code === "Comma") {
+      } else if (e.key === "," || e.key === "<" || code === "Comma" || code === "PageUp") {
         e.preventDefault();
         e.stopPropagation();
         jumpToRelativeSegment(-1);
-      } else if (e.key === "." || code === "Period") {
+      } else if (e.key === "." || e.key === ">" || code === "Period" || code === "PageDown") {
         e.preventDefault();
         e.stopPropagation();
         jumpToRelativeSegment(1);
@@ -7281,6 +7289,7 @@ function setAbPointA(customSec = null) {
     state.abLoop.b = null;
   }
   syncAbLoopUi();
+  liveOverlayCtrl?.showHud?.(`구간 시작 A: ${formatClock(state.abLoop.a)}`);
 }
 
 function setAbPointB(customSec = null) {
@@ -7297,6 +7306,7 @@ function setAbPointB(customSec = null) {
   }
   state.abLoop.b = bVal;
   syncAbLoopUi();
+  liveOverlayCtrl?.showHud?.(`구간 반복: ${formatClock(state.abLoop.a)} ↔ ${formatClock(state.abLoop.b)}`);
   if (video && state.abLoop.a !== null && (video.currentTime || 0) >= state.abLoop.b) {
     video.currentTime = state.abLoop.a;
     syncPairedAudioNow(!video.paused, true);
@@ -7306,6 +7316,7 @@ function setAbPointB(customSec = null) {
 function clearAbLoop() {
   state.abLoop = { a: null, b: null };
   syncAbLoopUi();
+  liveOverlayCtrl?.showHud?.("A-B 구간 반복 해제");
 }
 
 async function runAutoGlossaryExtract(targetMode) {
@@ -8189,6 +8200,7 @@ function replayCurrentSegment() {
   state.shadowing.seekGuardUntil = performance.now() + 260;
   jumpLiveVideoTo(Math.max(0, Number(target.start_sec || 0) + off), true);
   syncShadowingBadge(target);
+  liveOverlayCtrl?.showHud?.(`↻ 현재 대사 #${target.index}`);
 }
 
 function jumpToRelativeSegment(delta) {
@@ -8221,6 +8233,7 @@ function jumpToRelativeSegment(delta) {
   state.shadowing.seekGuardUntil = performance.now() + 260;
   jumpLiveVideoTo(Math.max(0, Number(target.start_sec || 0) + off), true);
   syncShadowingBadge(target);
+  liveOverlayCtrl?.showHud?.(`${delta < 0 ? "◀ 이전" : "다음 ▶"} 대사 #${target.index}`);
 }
 
 function tickShadowing() {

@@ -416,14 +416,13 @@
                 <button type="button" class="overlay-mode-btn" data-overlay-mode="source" aria-pressed="false" title="원문 자막만 표시">원문</button>
                 <button type="button" class="overlay-mode-btn" data-overlay-mode="both" aria-pressed="false" title="원문과 번역 함께 표시">원문+번역</button>
               </div>
-              <label class="overlay-size-label">
-                크기
-                <select id="liveOverlaySize" class="overlay-size-select">
-                  <option value="sm">작게</option>
-                  <option value="md" selected>보통</option>
-                  <option value="lg">크게</option>
-                </select>
-              </label>
+              <div id="liveSubSizeCtrl" class="sub-size-ctrl" role="group" aria-label="영상 자막 글자 크기 조절 (일반/전체화면 독립)">
+                <span class="sub-size-label">자막 크기</span>
+                <button id="liveSubSizeDownBtn" type="button" class="sub-size-step-btn" title="자막 글자 작게 (단축키 -)">A-</button>
+                <input id="liveSubSizeSlider" type="range" class="sub-size-slider" min="60" max="200" step="5" value="100" aria-label="영상 자막 크기 퍼센트">
+                <button id="liveSubSizePctBtn" type="button" class="sub-size-pct-btn" title="클릭 시 현재 화면 크기 100% 초기화 (단축키 Shift+R)">100%</button>
+                <button id="liveSubSizeUpBtn" type="button" class="sub-size-step-btn" title="자막 글자 크게 (단축키 =/+)">A+</button>
+              </div>
               <label id="liveQualityWrap" class="overlay-size-label quality-control-wrap hidden" title="스트리밍 여유 시 자동 고화질 승격 또는 수동 화질 고정">
                 화질
                 <select id="liveQualitySelect" class="overlay-size-select">
@@ -437,14 +436,6 @@
                   <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
                   <span class="chapter-btn-caret" aria-hidden="true">▾</span>
                 </button>
-              </div>
-              <div id="liveSyncGroup" class="sync-offset-group" role="group" aria-label="전역 자막 싱크 미세 조정">
-                <span class="sync-label">싱크</span>
-                <button type="button" class="btn btn-secondary btn-xs sync-btn" data-sync-delta="-0.5" title="자막 0.5초 앞당기기">-0.5</button>
-                <button type="button" class="btn btn-secondary btn-xs sync-btn" data-sync-delta="-0.1" title="자막 0.1초 앞당기기">-0.1</button>
-                <button id="liveSyncResetBtn" type="button" class="btn btn-secondary btn-xs sync-readout" title="클릭 시 싱크 오프셋 0.0초로 초기화">0.0s</button>
-                <button type="button" class="btn btn-secondary btn-xs sync-btn" data-sync-delta="0.1" title="자막 0.1초 늦추기">+0.1</button>
-                <button type="button" class="btn btn-secondary btn-xs sync-btn" data-sync-delta="0.5" title="자막 0.5초 늦추기">+0.5</button>
               </div>
               <div class="ab-loop-group" role="group" aria-label="A-B 쉐도잉 구간 반복">
                 <button id="liveLoopABtn" type="button" class="btn btn-secondary btn-xs" title="반복 시작점 A 지정 (단축키 [)">A</button>
@@ -846,14 +837,13 @@
                 <button type="button" class="overlay-mode-btn" data-overlay-mode="source" aria-pressed="false" title="원문 자막만 표시">원문</button>
                 <button type="button" class="overlay-mode-btn" data-overlay-mode="both" aria-pressed="false" title="원문과 번역 함께 표시">원문+번역</button>
               </div>
-              <label class="overlay-size-label">
-                크기
-                <select id="overlaySize" class="overlay-size-select">
-                  <option value="sm">작게</option>
-                  <option value="md" selected>보통</option>
-                  <option value="lg">크게</option>
-                </select>
-              </label>
+              <div id="batchSubSizeCtrl" class="sub-size-ctrl" role="group" aria-label="미리보기 자막 글자 크기 조절">
+                <span class="sub-size-label">자막 크기</span>
+                <button id="batchSubSizeDownBtn" type="button" class="sub-size-step-btn" title="자막 글자 작게 (단축키 -)">A-</button>
+                <input id="batchSubSizeSlider" type="range" class="sub-size-slider" min="60" max="200" step="5" value="100" aria-label="미리보기 자막 크기 퍼센트">
+                <button id="batchSubSizePctBtn" type="button" class="sub-size-pct-btn" title="클릭 시 100% 초기화 (단축키 Shift+R)">100%</button>
+                <button id="batchSubSizeUpBtn" type="button" class="sub-size-step-btn" title="자막 글자 크게 (단축키 =/+)">A+</button>
+              </div>
             </div>
             <button id="fullscreenStageBtn" type="button" class="btn btn-secondary btn-xs">자막 포함 전체화면</button>
           </div>
@@ -1585,12 +1575,12 @@
                 <div class="shortcut-item"><kbd>T</kbd><span>와이드 모드(대본 패널 접기/펴기)</span></div>
                 <div class="shortcut-item"><kbd>C</kbd><span>영상 하단 자막 표시 토글</span></div>
                 <div class="shortcut-item"><kbd>B</kbd> / <kbd>자막 클릭</kbd><span>오버레이 모드 순환 (번역 → 원문 → 원문+번역)</span></div>
-                <div class="shortcut-item"><kbd>+</kbd>(<kbd>=</kbd>) / <kbd>-</kbd><span>영상 자막 글자 크기 키우기 / 줄이기</span></div>
+                <div class="shortcut-item"><kbd>+</kbd>(<kbd>=</kbd>) / <kbd>-</kbd><span>자막 글자 크기 ±5% 조절 (일반·전체화면 분리 저장)</span></div>
                 <div class="shortcut-item"><kbd>M</kbd> / <kbd>↑</kbd> <kbd>↓</kbd><span>음소거 토글 / 음량 5% 조절</span></div>
-                <div class="shortcut-item"><kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd><span>자막 위치 이동 · 위치/크기 초기화</span></div>
+                <div class="shortcut-item"><kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd><span>자막 위치 이동 · 크기/위치 100% 초기화</span></div>
                 <div class="shortcut-item"><kbd>P</kbd><span>작은 창(PiP) 모드 전환</span></div>
-                <div class="shortcut-item"><kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd><span>쉐도잉 A 설정 / B 반복 / 해제</span></div>
-                <div class="shortcut-item"><kbd>,</kbd> / <kbd>R</kbd> / <kbd>.</kbd> / <kbd>U</kbd><span>이전 대사 / 다시듣기 / 다음 대사 / 문장 끝 일시정지</span></div>
+                <div class="shortcut-item"><kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd><span>구간 반복 A 지정 / B 반복 시작 / 해제</span></div>
+                <div class="shortcut-item"><kbd>,</kbd>(<kbd>PgUp</kbd>) / <kbd>.</kbd>(<kbd>PgDn</kbd>) / <kbd>R</kbd> / <kbd>U</kbd><span>이전 대사 / 다음 대사 / 다시듣기 / 끝 정지</span></div>
                 <div class="shortcut-item"><kbd>Ctrl</kbd>+<kbd>,</kbd><span>환경 설정 팝업 열기</span></div>
                 <div class="shortcut-item"><kbd>?</kbd><span>단축키 안내 팝업 바로 열기</span></div>
                 <div class="shortcut-item"><kbd>자막 드래그</kbd> / <kbd>휠</kbd><span>자막 위치 이동 · 크기 조절 (Shift+더블클릭 초기화)</span></div>

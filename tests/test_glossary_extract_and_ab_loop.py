@@ -146,3 +146,38 @@ def test_ui_exposes_ab_loop_auto_glossary_and_prefer_subtitles() -> None:
     assert "setAbPointB" in js
     assert "BracketLeft" in js
     assert "prefer_existing_subtitles" in js
+
+
+def test_subtitle_size_slider_fullscreen_split_and_sync_ui_removed() -> None:
+    html = (ROOT_DIR / "ui" / "index.html").read_text(encoding="utf-8")
+    js = (ROOT_DIR / "ui" / "app.js").read_text(encoding="utf-8")
+
+    # 싱크 조절 UI 및 3단계 크기 셀렉트 제거 확인
+    assert "liveSyncGroup" not in html
+    assert "liveSyncResetBtn" not in html
+    assert "liveOverlaySize" not in html
+    assert 'id="overlaySize"' not in html
+
+    # 세밀 슬라이더 + A-/100%/A+ UI 및 일반/전체화면 분리 저장 검증
+    for elem_id in (
+        "liveSubSizeCtrl",
+        "liveSubSizeDownBtn",
+        "liveSubSizeSlider",
+        "liveSubSizePctBtn",
+        "liveSubSizeUpBtn",
+        "batchSubSizeCtrl",
+        "batchSubSizeSlider",
+    ):
+        assert elem_id in html, f"UI HTML에 {elem_id} 누락"
+
+    assert "function syncSizeUi()" in js
+    assert "function setScale(" in js
+    assert "OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY" in js
+    assert 'code === "BracketLeft"' in js
+    assert 'code === "BracketRight"' in js
+    assert 'code === "Comma"' in js
+    assert 'code === "Period"' in js
+    assert 'code === "PageUp"' in js
+    assert 'code === "PageDown"' in js
+    assert 'code === "Equal"' in js
+    assert 'code === "Minus"' in js
