@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261118_8">
+  <link rel="stylesheet" href="/static/style.css?v=20261119_1">
 </head>
 <body>
   <div class="app-shell">
@@ -494,7 +494,20 @@
                     <span class="tts-mixer-caret" aria-hidden="true">▾</span>
                   </button>
                   <button id="liveTtsTestBtn" type="button" class="btn btn-secondary btn-xs tts-test-btn" title="선택한 성우 목소리 샘플 미리듣기">테스트</button>
-                  <span id="liveTtsStatusBadge" class="quality-badge">대기</span>
+                  <span
+                    id="liveTtsStatusBadge"
+                    class="tts-status-indicator"
+                    data-phase="idle"
+                    role="status"
+                    aria-live="polite"
+                    aria-label="더빙 대기"
+                    title="더빙 대기"
+                  >
+                    <span class="tts-status-dot" aria-hidden="true"></span>
+                    <span class="tts-status-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="tts-status-spinner" aria-hidden="true"></span>
+                    <span class="tts-status-err-mark" aria-hidden="true">!</span>
+                  </span>
                 </div>
               </div>
             </div>
@@ -1863,7 +1876,7 @@
 
   <script src="/static/vendor/hls.min.js?v=1.7.4"></script>
   <script src="/static/player-audio.js?v=20261118_1"></script>
-  <script src="/static/auto-scroll-controller.js?v=20261118_2"></script>
+  <script src="/static/auto-scroll-controller.js?v=20261119_1"></script>
   <script src="/static/tts-dubber.js?v=20261118_13"></script>
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
@@ -1873,7 +1886,7 @@
   <script src="/static/modules/model-manager.js?v=20261119_1"></script>
   <script src="/static/modules/dict-and-vocab.js?v=20261119_1"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261119_1"></script>
-  <script src="/static/modules/summary-modal.js?v=20261119_1"></script>
-  <script src="/static/app.js?v=20261119_1"></script>
+  <script src="/static/modules/summary-modal.js?v=20261119_2"></script>
+  <script src="/static/app.js?v=20261119_2"></script>
 </body>
 </html>

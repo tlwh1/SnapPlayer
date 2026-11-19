@@ -3011,6 +3011,7 @@ function scrollToCurrentLiveCue() {
 const liveAutoScrollCtrl = window.SubstreamAutoScroll.createAutoScrollController({
   resumeDelayMs: 5000,
   programmaticGuardMs: 1400,
+  requireManualIntent: true,
   initialEnabled: Boolean(el("liveAutoScroll")?.checked ?? true),
   onStateChange: syncAutoScrollStatusUi,
   onResume: () => {
@@ -3456,11 +3457,16 @@ function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
 function renderTtsStatusBadge(statusObj) {
   const badge = el("liveTtsStatusBadge");
   if (!badge || !statusObj) return;
-  badge.textContent = statusObj.text || "대기";
-  badge.title = statusObj.detail || "";
-  badge.classList.toggle("is-hd", statusObj.phase === "speaking" || statusObj.phase === "ready");
-  badge.classList.toggle("is-switching", statusObj.phase === "loading" || statusObj.phase === "synth");
-  badge.classList.toggle("is-error", statusObj.phase === "error");
+  const phase = String(statusObj.phase || "idle");
+  const text = String(statusObj.text || "대기").trim();
+  const detail = String(statusObj.detail || "").trim();
+  const tooltip = detail ? `${text} — ${detail}` : text;
+  if (badge.dataset) badge.dataset.phase = phase;
+  badge.title = tooltip;
+  badge.setAttribute("aria-label", tooltip);
+  badge.classList.toggle("is-hd", phase === "speaking" || phase === "ready");
+  badge.classList.toggle("is-switching", phase === "loading" || phase === "synth");
+  badge.classList.toggle("is-error", phase === "error");
 }
 
 function ensureTtsDubber() {
@@ -7847,13 +7853,111 @@ el("liveAutoScrollResumeBtn")?.addEventListener("click", (e) => {
 (() => {
   const wrap = el("liveTranscriptWrap");
   if (!wrap) return;
-  const canScrollFeed = () => wrap.scrollHeight > wrap.clientHeight + 4;
+  const canScrollFeed = () => wrap.clientHeight > 0 && wrap.scrollHeight > wrap.clientHeight + 4;
   const triggerManualPause = () => {
     _programmaticScrollState.active = false;
-    if (canScrollFeed()) liveAutoScrollCtrl.notifyManualScroll();
+    if (canScrollFeed()) {
+      liveAutoScrollCtrl.armManualIntent(500);
+      liveAutoScrollCtrl.notifyManualScroll();
+    }
   };
-  wrap.addEventListener("wheel", triggerManualPause, { passive: true });
+  const isPointerOnScrollbar = (e) => {
+    if (!e) return false;
+    if (e.button === 1) return true;
+    if (e.target !== wrap) return false;
+    const rect = wrap.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+    const hasVerticalBar = wrap.scrollHeight > wrap.clientHeight + 1;
+    const hasHorizontalBar = wrap.scrollWidth > wrap.clientWidth + 1;
+    const onVerticalBar = hasVerticalBar && e.clientX >= rect.left + (wrap.clientLeft || 0) + wrap.clientWidth - 2;
+    const onHorizontalBar = hasHorizontalBar && e.clientY >= rect.top + (wrap.clientTop || 0) + wrap.clientHeight - 2;
+    return onVerticalBar || onHorizontalBar;
+  };
+
+  let scrollbarDragHeld = false;
+  const releaseScrollbarDrag = () => {
+    if (!scrollbarDragHeld) return;
+    scrollbarDragHeld = false;
+    liveAutoScrollCtrl.releaseManualIntent(250);
+  };
+
+  wrap.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.ctrlKey) return;
+      if (Math.abs(Number(e.deltaY || 0)) < 0.5 && Math.abs(Number(e.deltaX || 0)) < 0.5) return;
+      triggerManualPause();
+    },
+    { passive: true }
+  );
   wrap.addEventListener("touchmove", triggerManualPause, { passive: true });
+  wrap.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!canScrollFeed() || !isPointerOnScrollbar(e)) return;
+      _programmaticScrollState.active = false;
+      scrollbarDragHeld = true;
+      liveAutoScrollCtrl.armManualIntent(1200, { hold: true });
+    },
+    { passive: true }
+  );
+  window.addEventListener?.(
+    "pointermove",
+    (e) => {
+      if (!scrollbarDragHeld) return;
+      if ((e.buttons & 1) === 0 && (e.buttons & 4) === 0) {
+        scrollbarDragHeld = false;
+        liveAutoScrollCtrl.releaseManualIntent(150);
+      } else {
+        liveAutoScrollCtrl.armManualIntent(1200, { hold: true });
+      }
+    },
+    { passive: true }
+  );
+  window.addEventListener?.("pointerup", releaseScrollbarDrag, { passive: true });
+  window.addEventListener?.("pointercancel", releaseScrollbarDrag, { passive: true });
+  window.addEventListener?.("blur", releaseScrollbarDrag);
+
+  const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+  wrap.addEventListener(
+    "keydown",
+    (e) => {
+      if (!SCROLL_KEYS.has(e.key)) return;
+      const tag = String(e.target?.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+      if (!canScrollFeed()) return;
+      _programmaticScrollState.active = false;
+      liveAutoScrollCtrl.armManualIntent(450);
+    },
+    { passive: true }
+  );
+
+  // 창 크기 조정, 패널 크기 변경, 브라우저 탭 전환으로 인한 비의도적 scroll 이벤트 차단
+  if (typeof ResizeObserver === "function") {
+    let lastW = wrap.clientWidth;
+    let lastH = wrap.clientHeight;
+    const ro = new ResizeObserver(() => {
+      const nextW = wrap.clientWidth;
+      const nextH = wrap.clientHeight;
+      if (nextW === lastW && nextH === lastH) return;
+      lastW = nextW;
+      lastH = nextH;
+      liveAutoScrollCtrl.suppressScrollDetection(650);
+    });
+    ro.observe(wrap);
+  }
+  window.addEventListener?.("resize", () => {
+    liveAutoScrollCtrl.suppressScrollDetection(650);
+  });
+  document.addEventListener?.("visibilitychange", () => {
+    liveAutoScrollCtrl.suppressScrollDetection(800);
+    if (!document.hidden && isLiveAutoScrollReady()) {
+      window.requestAnimationFrame?.(() => {
+        if (isLiveAutoScrollReady()) scrollToCurrentLiveCue();
+      });
+    }
+  });
+
   wrap.addEventListener("scrollend", () => {
     if (_programmaticScrollState.active) {
       _programmaticScrollState.active = false;
@@ -8454,6 +8558,14 @@ liveSummaryCtrl = createSummaryController({
   onJumpToTranscript: (sec) => {
     const targetSec = Math.max(0, Number(sec || 0) + (state.liveSubtitleOffsetSec || 0));
     scrollLiveTranscriptToTime(targetSec, { highlight: true });
+  },
+  onTabChange: (tabName) => {
+    liveAutoScrollCtrl.suppressScrollDetection(700);
+    if (tabName === "primary" && isLiveAutoScrollReady()) {
+      window.requestAnimationFrame?.(() => {
+        if (isLiveAutoScrollReady()) scrollToCurrentLiveCue();
+      });
+    }
   },
 });
 

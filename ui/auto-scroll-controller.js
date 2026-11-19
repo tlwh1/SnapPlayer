@@ -8,6 +8,8 @@
   function createAutoScrollController(options = {}) {
     const resumeDelayMs = Math.max(1000, Number(options.resumeDelayMs || 5000));
     const programmaticGuardMs = Math.max(150, Number(options.programmaticGuardMs || 600));
+    const requireManualIntent = Boolean(options.requireManualIntent);
+    const manualIntentHoldTimeoutMs = Math.max(800, Number(options.manualIntentHoldTimeoutMs || 4000));
     const nowFn = typeof options.now === "function" ? options.now : () => Date.now();
     const setTimer = typeof options.setTimeout === "function" ? options.setTimeout : (fn, ms) => globalThis.setTimeout(fn, ms);
     const clearTimer = typeof options.clearTimeout === "function" ? options.clearTimeout : (id) => globalThis.clearTimeout(id);
@@ -20,6 +22,9 @@
     let paused = false;
     let resumeAtMs = 0;
     let programmaticUntilMs = 0;
+    let manualIntentUntilMs = 0;
+    let manualIntentHold = false;
+    let suppressUntilMs = 0;
     let resumeTimerId = null;
     let countdownTimerId = null;
     let flashTimerId = null;
@@ -81,11 +86,53 @@
       return nowFn() < programmaticUntilMs;
     }
 
+    function isWithinScrollSuppression() {
+      return nowFn() < suppressUntilMs;
+    }
+
+    function isManualIntentActive() {
+      return nowFn() < manualIntentUntilMs;
+    }
+
+    function armManualIntent(durationMs = 800, { hold = false } = {}) {
+      if (!enabled) return false;
+      const dur = Math.max(100, Number(durationMs || 800));
+      const candidateUntil = nowFn() + dur;
+      if (candidateUntil > manualIntentUntilMs) {
+        manualIntentUntilMs = candidateUntil;
+      }
+      if (hold) {
+        manualIntentHold = true;
+      }
+      // 명시적 사용자 스크롤 입력은 수동 배치 억제 상태를 즉시 해제
+      suppressUntilMs = 0;
+      return true;
+    }
+
+    function releaseManualIntent(tailMs = 250) {
+      manualIntentHold = false;
+      const tail = Math.max(0, Number(tailMs || 0));
+      manualIntentUntilMs = tail > 0 ? nowFn() + tail : 0;
+    }
+
+    function suppressScrollDetection(durationMs = 600) {
+      const dur = Math.max(0, Number(durationMs || 0));
+      const candidateUntil = nowFn() + dur;
+      if (candidateUntil > suppressUntilMs) {
+        suppressUntilMs = candidateUntil;
+      }
+      if (!manualIntentHold) {
+        manualIntentUntilMs = 0;
+      }
+    }
+
     function resumeNow({ showNotice = true, triggerScroll = true } = {}) {
       const wasPaused = paused;
       _clearTimers();
       paused = false;
       resumeAtMs = 0;
+      manualIntentHold = false;
+      manualIntentUntilMs = 0;
       markProgrammaticScroll(Math.max(programmaticGuardMs, 1500));
       if (wasPaused && showNotice && enabled) {
         resumeNoticeVisible = true;
@@ -105,6 +152,7 @@
     function notifyManualScroll() {
       if (!enabled) return false;
       programmaticUntilMs = 0;
+      suppressUntilMs = 0;
       _clearFlashTimer();
       resumeNoticeVisible = false;
       paused = true;
@@ -127,7 +175,15 @@
 
     function handleScrollEvent() {
       if (!enabled) return false;
+      if (isWithinScrollSuppression()) return false;
       if (isWithinProgrammaticGuard()) return false;
+      if (requireManualIntent && !isManualIntentActive()) return false;
+      if (manualIntentHold) {
+        const nextHoldUntil = nowFn() + manualIntentHoldTimeoutMs;
+        if (nextHoldUntil > manualIntentUntilMs) {
+          manualIntentUntilMs = nextHoldUntil;
+        }
+      }
       return notifyManualScroll();
     }
 
@@ -137,6 +193,9 @@
       _clearFlashTimer();
       paused = false;
       resumeAtMs = 0;
+      manualIntentHold = false;
+      manualIntentUntilMs = 0;
+      suppressUntilMs = 0;
       resumeNoticeVisible = false;
       _emit();
       if (enabled) {
@@ -150,6 +209,9 @@
       paused = false;
       resumeAtMs = 0;
       programmaticUntilMs = 0;
+      manualIntentHold = false;
+      manualIntentUntilMs = 0;
+      suppressUntilMs = 0;
       resumeNoticeVisible = false;
       _emit();
     }
@@ -160,6 +222,11 @@
       markProgrammaticScroll,
       clearProgrammaticScroll,
       isWithinProgrammaticGuard,
+      isWithinScrollSuppression,
+      isManualIntentActive,
+      armManualIntent,
+      releaseManualIntent,
+      suppressScrollDetection,
       notifyManualScroll,
       handleScrollEvent,
       resumeNow,

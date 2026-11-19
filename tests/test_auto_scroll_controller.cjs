@@ -169,3 +169,50 @@ test('resumeNow protects long smooth-scroll tail frames and wheel cancels guard 
   assert.equal(ctrl.handleScrollEvent(), true);
   assert.equal(ctrl.getSnapshot().paused, true);
 });
+
+test('requireManualIntent ignores layout/resize/tab-switch scroll events and only pauses on intentional user scroll', () => {
+  const clock = makeFakeClock();
+  const ctrl = createAutoScrollController({
+    resumeDelayMs: 5000,
+    programmaticGuardMs: 600,
+    requireManualIntent: true,
+    manualIntentHoldTimeoutMs: 1200,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+  });
+
+  // 1) 의도적 입력(휠/스크롤바/터치/키보드) 없이 발생한 scroll 이벤트(리사이즈·탭전환·스크롤 앵커링)는 무시됨
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.canAutoScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, false);
+
+  // 2) 스크롤바 드래그 시작(hold: true) 후 scroll 발생 시 수동 스크롤 모드 진입
+  assert.equal(ctrl.armManualIntent(800, { hold: true }), true);
+  clock.advance(100);
+  assert.equal(ctrl.handleScrollEvent(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+
+  // 드래그를 놓은 뒤 tailMs(250ms)가 지나면 의도 상태가 자동 해제됨
+  ctrl.releaseManualIntent(250);
+  clock.advance(300);
+  assert.equal(ctrl.isManualIntentActive(), false);
+
+  // 5초 뒤 자동 복귀 후, 다시 의도 없는 scroll 이벤트가 와도 수동 알림이 뜨지 않음
+  clock.advance(5000);
+  assert.equal(ctrl.canAutoScroll(), true);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.getSnapshot().paused, false);
+
+  // 3) 키보드/트랙 클릭 의도(450ms) 중 레이아웃 리사이즈 억제가 걸리면 일시 차단됨
+  ctrl.armManualIntent(450);
+  ctrl.suppressScrollDetection(650);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.getSnapshot().paused, false);
+
+  // 반면 직접 휠/터치(notifyManualScroll)는 레이아웃 억제 중에도 즉시 수동 전환됨
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+});

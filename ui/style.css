@@ -1491,6 +1491,148 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   display: none !important;
 }
 
+/* AI 더빙 상태 인디케이터: 문구 길이 변화로 인한 툴바 가로폭 흔들림을 원천 차단하는 고정폭 위젯 */
+.tts-status-indicator {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  height: 24px;
+  flex: 0 0 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  color: #94a3b8;
+  cursor: help;
+  user-select: none;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.tts-status-indicator > span {
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.tts-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tts-status-eq {
+  gap: 2px;
+  height: 12px;
+  align-items: flex-end !important;
+}
+
+.tts-status-eq i {
+  display: block;
+  width: 2.5px;
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
+  transform-origin: bottom center;
+  animation: ttsEqBounce 0.78s ease-in-out infinite;
+}
+
+.tts-status-eq i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.tts-status-eq i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+.tts-status-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(251, 191, 36, 0.28);
+  border-top-color: #fbbf24;
+  animation: ttsStatusSpin 0.8s linear infinite;
+}
+
+.tts-status-err-mark {
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.tts-status-indicator[data-phase="idle"] .tts-status-dot {
+  display: inline-flex;
+  opacity: 0.55;
+}
+
+.tts-status-indicator[data-phase="ready"] {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+}
+
+.tts-status-indicator[data-phase="ready"] .tts-status-dot {
+  display: inline-flex;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.tts-status-indicator[data-phase="loading"],
+.tts-status-indicator[data-phase="synth"] {
+  border-color: rgba(245, 158, 11, 0.48);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+}
+
+.tts-status-indicator[data-phase="loading"] .tts-status-spinner,
+.tts-status-indicator[data-phase="synth"] .tts-status-spinner {
+  display: inline-flex;
+}
+
+.tts-status-indicator[data-phase="speaking"] {
+  border-color: rgba(16, 185, 129, 0.58);
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+
+.tts-status-indicator[data-phase="speaking"] .tts-status-eq {
+  display: inline-flex;
+}
+
+.tts-status-indicator[data-phase="error"] {
+  border-color: rgba(239, 68, 68, 0.58);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+.tts-status-indicator[data-phase="error"] .tts-status-err-mark {
+  display: inline-flex;
+}
+
+@keyframes ttsEqBounce {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes ttsStatusSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tts-status-eq i,
+  .tts-status-spinner {
+    animation: none;
+  }
+}
+
 .btn-xs {
   padding: 5px 10px;
   font-size: 12px;
@@ -5870,6 +6012,7 @@ button.speaker-badge:hover,
 .tts-mixer-readout {
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: #93c5fd;
   padding: 1px 6px;
   border-radius: 999px;

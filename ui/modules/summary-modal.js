@@ -52,6 +52,7 @@ function createSummaryController({
   onJumpToTime,
   onJumpToTranscript = null,
   onKeywordFilter = null,
+  onTabChange = null,
 }) {
   const ctrl = {
     activeTab: "primary",
@@ -148,6 +149,13 @@ function createSummaryController({
       }
       if (summaryWrapEl) {
         summaryWrapEl.classList.toggle("hidden", targetTab !== "summary");
+      }
+      if (typeof onTabChange === "function") {
+        try {
+          onTabChange(targetTab);
+        } catch {
+          // 탭 전환 후크 예외로 UI 전환이 중단되지 않도록 보호
+        }
       }
 
       if (targetTab === "summary" && !ctrl.summary && !ctrl.loading) {
