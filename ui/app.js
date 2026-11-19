@@ -184,14 +184,18 @@ function setLiveStatusBadge(rawStatus) {
   }
 }
 
+function getLiveWorkElapsedSec() {
+  if (!state.liveWorkActive || !(state.liveWorkStartedAt > 0)) {
+    return "0.0";
+  }
+  return ((performance.now() - state.liveWorkStartedAt) / 1000).toFixed(1);
+}
+
 function syncBufferHoverTooltip() {
   const rounded = Math.max(0, Math.round(Number(state.liveBufferedAheadSec || 0)));
   const bufferedText = formatBufferedSpan(rounded);
   const active = Boolean(state.liveWorkActive);
-  const elapsedSec =
-    active && state.liveWorkStartedAt > 0
-      ? ((performance.now() - state.liveWorkStartedAt) / 1000).toFixed(1)
-      : "0.0";
+  const elapsedSec = getLiveWorkElapsedSec();
   const targetLabel =
     state.liveBufferMode === "full"
       ? "전체 자동 자막화"
@@ -4679,6 +4683,11 @@ function syncLiveWorkUI() {
   const active = Boolean(state.liveWorkActive);
   const ready = !active && state.liveWorkPhase === "ready";
   const pct = Math.max(0, Math.min(100, Math.round(state.liveWorkPercent || 0)));
+  const chunkPct = Math.max(
+    0,
+    Math.min(100, Math.round(state.liveWorkChunkPercent || pct || 0))
+  );
+  const elapsedSec = getLiveWorkElapsedSec();
 
   const msgEl = el("liveStatusMessage");
   if (msgEl) {
@@ -5010,53 +5019,53 @@ async function startLiveSession(opts = {}) {
   let pendingResumeApplied = false;
 
   state.liveStarting = true;
-  recordRecentVideo(videoPath);
-  syncPlayerReprocessBtn();
-  await stopLiveSession(true);
-  const pathChanged = attachLiveVideo(videoPath, mediaMeta);
-  rebuildLiveTranscript([]);
-  state.liveIntervals = [];
-  syncBufferModeSelection();
-
-  const video = el("liveVideo");
-  const startPos = pathChanged ? 0 : Number(video.currentTime || 0);
-
-  const translator = el("playerTranslatorBackend").value;
-  const translatorModel =
-    translator === "llm_local"
-      ? state.localLlmModel || null
-      : translator === "openai_compat"
-      ? el("playerLlmModel").value.trim()
-      : null;
-
-  state.liveDetectedLanguage = null;
-  state.liveTtsManualKoreanOverride = false;
-  syncLiveTtsForSourceLang(el("playerSourceLang")?.value || "auto");
-  updatePlayerSettingSummary();
-  el("playerStartBtn").disabled = true;
-  el("playerStopBtn").disabled = false;
-  setLiveStatusBadge("loading");
-  el("liveStatusMessage").textContent =
-    rerunMode === "retranslate_only"
-      ? "기존 원문·타임라인 유지 · 새 설정으로 번역만 다시 실행 중..."
-      : ignoreSavedState
-      ? "저장 상태 무시 · 처음부터 GPU 실시간 자막 생성 시작 중..."
-      : "저장 상태 확인 및 GPU 실시간 자막 준비 중...";
-  setLiveWorkProgress({
-    active: true,
-    phase: "probe",
-    percent: 1,
-    chunkPercent: 6,
-    message:
-      rerunMode === "retranslate_only"
-        ? "기존 원문 로드 및 번역 모델 준비 중..."
-        : ignoreSavedState
-        ? "저장 상태 초기화 후 영상 오디오 트랙 확인 중..."
-        : "세션 초기화 및 저장된 작업 상태 확인 중...",
-    resetClock: true,
-  });
-
   try {
+    recordRecentVideo(videoPath);
+    syncPlayerReprocessBtn();
+    await stopLiveSession(true);
+    const pathChanged = attachLiveVideo(videoPath, mediaMeta);
+    rebuildLiveTranscript([]);
+    state.liveIntervals = [];
+    syncBufferModeSelection();
+
+    const video = el("liveVideo");
+    const startPos = pathChanged ? 0 : Number(video.currentTime || 0);
+
+    const translator = el("playerTranslatorBackend").value;
+    const translatorModel =
+      translator === "llm_local"
+        ? state.localLlmModel || null
+        : translator === "openai_compat"
+        ? el("playerLlmModel").value.trim()
+        : null;
+
+    state.liveDetectedLanguage = null;
+    state.liveTtsManualKoreanOverride = false;
+    syncLiveTtsForSourceLang(el("playerSourceLang")?.value || "auto");
+    updatePlayerSettingSummary();
+    el("playerStartBtn").disabled = true;
+    el("playerStopBtn").disabled = false;
+    setLiveStatusBadge("loading");
+    el("liveStatusMessage").textContent =
+      rerunMode === "retranslate_only"
+        ? "기존 원문·타임라인 유지 · 새 설정으로 번역만 다시 실행 중..."
+        : ignoreSavedState
+        ? "저장 상태 무시 · 처음부터 GPU 실시간 자막 생성 시작 중..."
+        : "저장 상태 확인 및 GPU 실시간 자막 준비 중...";
+    setLiveWorkProgress({
+      active: true,
+      phase: "probe",
+      percent: 1,
+      chunkPercent: 6,
+      message:
+        rerunMode === "retranslate_only"
+          ? "기존 원문 로드 및 번역 모델 준비 중..."
+          : ignoreSavedState
+          ? "저장 상태 초기화 후 영상 오디오 트랙 확인 중..."
+          : "세션 초기화 및 저장된 작업 상태 확인 중...",
+      resetClock: true,
+    });
+
     const res = await fetch("/api/player/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

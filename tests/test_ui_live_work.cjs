@@ -1,0 +1,333 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function makeMockElement(id = "") {
+  const classes = new Set();
+  const childrenBySelector = new Map();
+  const elem = {
+    id,
+    value: "",
+    checked: false,
+    disabled: false,
+    textContent: "",
+    title: "",
+    src: "",
+    readyState: 1,
+    currentTime: 0,
+    paused: true,
+    style: { width: "", setProperty() {}, removeProperty() {} },
+    dataset: {},
+    classList: {
+      add(...names) { names.forEach((n) => classes.add(n)); },
+      remove(...names) { names.forEach((n) => classes.delete(n)); },
+      toggle(name, force) {
+        if (force === undefined) {
+          if (classes.has(name)) classes.delete(name);
+          else classes.add(name);
+        } else if (force) {
+          classes.add(name);
+        } else {
+          classes.delete(name);
+        }
+        return classes.has(name);
+      },
+      contains(name) { return classes.has(name); },
+    },
+    _classes: classes,
+    set _innerHTML(v) { this.__html = v; },
+    get innerHTML() { return this.__html || ""; },
+    set innerHTML(val) {
+      this.__html = String(val || "");
+      childrenBySelector.clear();
+      if (id === "liveTranscriptWrap" && this.__html.includes("live-waiting-card")) {
+        const card = makeMockElement("liveWaitingCard");
+        const elapsedEl = makeMockElement("liveWaitingElapsed");
+        const msgEl = makeMockElement("liveWaitingMsg");
+        const fillEl = makeMockElement("liveWaitingFill");
+        const stepsEl = makeMockElement("liveWaitingSteps");
+        const stepNodes = ["extract", "asr", "translate"].map((step) => {
+          const n = makeMockElement(`step-${step}`);
+          n.dataset.step = step;
+          return n;
+        });
+        stepsEl.querySelectorAll = () => stepNodes;
+        card.querySelector = (sel) => {
+          if (sel === ".live-waiting-elapsed") return elapsedEl;
+          if (sel === ".live-waiting-msg") return msgEl;
+          if (sel === ".live-waiting-fill") return fillEl;
+          if (sel === ".live-waiting-steps") return stepsEl;
+          return null;
+        };
+        card.querySelectorAll = () => [];
+        childrenBySelector.set(".live-waiting-card", card);
+      } else if (id === "liveTranscriptWrap" && this.__html.includes("empty-transcript")) {
+        childrenBySelector.set(".empty-transcript", makeMockElement("emptyTranscript"));
+      }
+    },
+    querySelector(sel) { return childrenBySelector.get(sel) || null; },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+    removeEventListener() {},
+    appendChild() {},
+    replaceChildren() {},
+    insertBefore() {},
+    focus() {},
+    blur() {},
+    select() {},
+    setAttribute() {},
+    removeAttribute() {},
+    getAttribute() { return ""; },
+    getBoundingClientRect() { return { width: 800, height: 450, left: 0, top: 0, right: 800, bottom: 450 }; },
+    closest() { return null; },
+    play: async () => {},
+    pause() {},
+    load() {},
+  };
+  return elem;
+}
+
+function bootUiRuntime({ fetchImpl } = {}) {
+  const elements = new Map();
+  const getOrCreateEl = (id) => {
+    if (!elements.has(id)) elements.set(id, makeMockElement(id));
+    return elements.get(id);
+  };
+  for (const presetId of [
+    "playerUseSavedState",
+    "playerVideoPath",
+    "playerSourceLang",
+    "playerTranslatorBackend",
+    "playerAsrPreset",
+    "playerLlmBaseUrl",
+    "playerLlmModel",
+    "liveVideo",
+    "playerStartBtn",
+    "playerStopBtn",
+    "liveStatusPill",
+    "liveStatusText",
+    "liveStatusMessage",
+    "liveWorkProgressWrap",
+    "liveWorkMetaBox",
+    "liveWorkPercent",
+    "liveWorkFill",
+    "bufferFallbackFill",
+    "bufferTimeline",
+    "liveWorkSteps",
+    "liveTranscriptWrap",
+    "liveCountPill",
+  ]) {
+    getOrCreateEl(presetId);
+  }
+  getOrCreateEl("playerUseSavedState").checked = true;
+  getOrCreateEl("playerSourceLang").value = "auto";
+  getOrCreateEl("playerTranslatorBackend").value = "llm_local";
+  getOrCreateEl("playerAsrPreset").value = "accurate_v3";
+
+  let nowMs = 1000;
+  const timers = new Set();
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval(fn) {
+      const id = timers.size + 1;
+      timers.add(id);
+      return id;
+    },
+    clearInterval(id) {
+      timers.delete(id);
+    },
+    Math,
+    Date,
+    JSON,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Map,
+    Set,
+    RegExp,
+    Error,
+    Promise,
+    URL,
+    URLSearchParams,
+    encodeURIComponent,
+    decodeURIComponent,
+    performance: {
+      now: () => nowMs,
+      setNow(v) { nowMs = v; },
+    },
+    navigator: {},
+    fetch: fetchImpl || (async () => ({ ok: true, json: async () => ({}) })),
+    EventSource: function () {
+      return { close() {}, addEventListener() {} };
+    },
+    Intl: { Segmenter: undefined },
+    document: {
+      getElementById: (id) => getOrCreateEl(id),
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener: () => {},
+      createElement: (tag) => makeMockElement(tag),
+      createDocumentFragment: () => makeMockElement("fragment"),
+      activeElement: null,
+      fullscreenElement: null,
+      webkitFullscreenElement: null,
+      documentElement: makeMockElement("html"),
+    },
+    ResizeObserver: function () { return { observe() {} }; },
+    AudioContext: function () {
+      return {
+        state: "suspended",
+        createGain: () => ({ gain: { value: 1 }, connect() {} }),
+        destination: {},
+      };
+    },
+    CustomEvent: function () {},
+    localStorage: { getItem: () => null, setItem() {} },
+    location: { href: "http://localhost/", origin: "http://localhost", pathname: "/", search: "" },
+    history: { state: {}, replaceState() {} },
+    requestAnimationFrame: () => 0,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.window.addEventListener = () => {};
+
+  const ctx = vm.createContext(sandbox);
+  const files = [
+    "ui/player-audio.js",
+    "ui/auto-scroll-controller.js",
+    "ui/tts-dubber.js",
+    "ui/overlay-speaker.js",
+    "ui/modules/store.js",
+    "ui/modules/core-state.js",
+    "ui/modules/youtube-player.js",
+    "ui/modules/batch-studio.js",
+    "ui/modules/model-manager.js",
+    "ui/modules/dict-and-vocab.js",
+    "ui/modules/saved-and-cache.js",
+    "ui/modules/summary-modal.js",
+    "ui/app.js",
+  ];
+  const rootDir = path.join(__dirname, "..");
+  for (const rel of files) {
+    vm.runInContext(fs.readFileSync(path.join(rootDir, rel), "utf8"), ctx, { filename: rel });
+  }
+  vm.runInContext("window.__testState = state;", ctx);
+  return { ctx, state: ctx.__testState, elements, timers };
+}
+
+test("setLiveWorkProgress and syncLiveWorkUI render elapsedSec/chunkPct and hover tooltips without ReferenceError", () => {
+  const { ctx, state, elements, timers } = bootUiRuntime();
+  state.liveSegments = [];
+  state.liveLookaheadSec = 180;
+  state.liveDurationSec = 884;
+  state.liveBufferMode = "lookahead";
+
+  ctx.setLiveStatusBadge("loading");
+  elements.get("liveStatusMessage").textContent = "저장 상태 확인 및 GPU 실시간 자막 준비 중...";
+
+  ctx.setLiveWorkProgress({
+    active: true,
+    phase: "asr",
+    percent: 12,
+    chunkPercent: 34,
+    message: "음성 인식 중...",
+    resetClock: true,
+  });
+
+  // 2.5초 경과 후 재갱신
+  ctx.performance.setNow(3500);
+  ctx.setBufferedAheadLabel(42);
+  ctx.syncLiveWorkUI();
+
+  const card = elements.get("liveTranscriptWrap").querySelector(".live-waiting-card");
+  assert.ok(card, "live-waiting-card should be created when active with 0 segments");
+  assert.equal(card.querySelector(".live-waiting-elapsed").textContent, "경과 2.5초");
+  assert.equal(card.querySelector(".live-waiting-msg").textContent, "음성 인식 중...");
+  assert.equal(card.querySelector(".live-waiting-fill").style.width, "34%");
+
+  assert.equal(elements.get("liveWorkPercent").textContent, "12%");
+  assert.equal(elements.get("liveWorkFill").style.width, "12%");
+  assert.match(elements.get("liveWorkMetaBox").title, /선행 목표 3분/);
+  assert.match(elements.get("liveWorkMetaBox").title, /42초 확보/);
+  assert.match(elements.get("liveWorkMetaBox").title, /경과 2\.5초/);
+  assert.match(elements.get("bufferTimeline").title, /42초 확보/);
+  assert.ok(timers.size >= 1, "active timer should be scheduled");
+
+  ctx.markLiveSessionCompleted({ buffer_percent: 100, message: "완료" });
+  assert.equal(elements.get("liveWorkProgressWrap").classList.contains("is-completed"), true);
+  assert.equal(elements.get("liveWorkProgressWrap").classList.contains("is-ready"), true);
+  assert.equal(timers.size, 0, "timer should be cleared after completion");
+});
+
+test("startLiveSession reaches POST /api/player/sessions cleanly and always resets state.liveStarting", async () => {
+  const fetchCalls = [];
+  const { ctx, state, elements } = bootUiRuntime({
+    fetchImpl: async (url, init) => {
+      fetchCalls.push({ url, method: init?.method || "GET", body: init?.body || "" });
+      return {
+        ok: true,
+        json: async () => ({
+          session_id: "sess_test_1",
+          status: "loading",
+          duration_sec: 884,
+          restored_from_save: false,
+        }),
+      };
+    },
+  });
+
+  state.localLlmModel = "translate_gemma4_sub-E2B-Q4_K_XL.gguf";
+  ctx.attachLiveVideo = () => true;
+  ctx.syncPairedAudioNow = () => {};
+  ctx.renderBufferMap = () => {};
+  ctx.scrollLiveTranscriptToTime = () => {};
+  ctx.syncPlayerSettingTabs = () => {};
+  ctx.updatePlayerSettingSummary = () => {};
+  elements.get("playerVideoPath").value = "https://www.youtube.com/watch?v=ZmAApzHc8Mo&t=148s";
+
+  await ctx.startLiveSession({
+    mediaMeta: {
+      video_id: "ZmAApzHc8Mo",
+      webpage_url: "https://www.youtube.com/watch?v=ZmAApzHc8Mo",
+      stream_url: "/api/youtube/media/ZmAApzHc8Mo",
+      title: "Tamron 35-150mm",
+      duration_sec: 884,
+      chapters: [],
+    },
+  });
+
+  const postCall = fetchCalls.find((c) => c.url === "/api/player/sessions" && c.method === "POST");
+  assert.ok(postCall, "POST /api/player/sessions must be invoked after setLiveWorkProgress");
+  assert.equal(state.liveSessionId, "sess_test_1");
+  assert.equal(state.liveStarting, false);
+});
+
+test("startLiveSession resets state.liveStarting even if pre-fetch setup throws", async () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  state.localLlmModel = "translate_gemma4_sub-E2B-Q4_K_XL.gguf";
+  let alertCalled = false;
+  ctx.showAppAlert = async () => { alertCalled = true; };
+  ctx.attachLiveVideo = () => { throw new Error("simulated pre-fetch failure"); };
+  ctx.syncPlayerSettingTabs = () => {};
+  elements.get("playerVideoPath").value = "https://www.youtube.com/watch?v=ZmAApzHc8Mo&t=148s";
+
+  await ctx.startLiveSession({
+    mediaMeta: {
+      video_id: "ZmAApzHc8Mo",
+      webpage_url: "https://www.youtube.com/watch?v=ZmAApzHc8Mo",
+      stream_url: "/api/youtube/media/ZmAApzHc8Mo",
+      title: "Tamron 35-150mm",
+      duration_sec: 884,
+      chapters: [],
+    },
+  });
+
+  assert.equal(alertCalled, true);
+  assert.equal(state.liveStarting, false);
+});
