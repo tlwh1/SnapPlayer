@@ -167,7 +167,8 @@ class PipelineOptions:
     preferred_register: str = "auto"  # auto | polite | casual
     concise_dubbing: bool = False  # True 시 TTS/더빙 슬롯에 맞춰 추임새를 정리한 간결 구어체로 번역
     prefer_existing_subtitles: bool = False  # True 시 유튜브 CC/로컬 내장 텍스트 자막 우선 사용(ASR 생략)
-    prefer_hardsub_ocr: bool = False  # True 시 영상 화면에 박힌 자체 하드섭(영자막 등)을 30fps OCR로 추출 후 번역
+    prefer_hardsub_ocr: bool = False  # True 시 영상 화면에 박힌 자체 하드섭(일·영·중 자막)을 병렬 OCR로 추출 후 번역
+    hardsub_band: str = "auto"  # auto | bottom_line | bottom_full | upper_line
     mux_video: bool = False  # True 시 생성된 자막을 원본 영상과 무손실(-c:v copy -c:a copy) 병합
     mux_container: str = "auto"  # auto | mp4 | mkv
     source_url: Optional[str] = None
@@ -283,6 +284,7 @@ class LivePlayerOptions:
     concise_dubbing: bool = False
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
+    hardsub_band: str = "auto"
     source_url: Optional[str] = None
     media_key: Optional[str] = None
     media_title: Optional[str] = None

@@ -69,6 +69,7 @@ class CreateJobRequest(BaseModel):
     reflection_pass: bool = False
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
+    hardsub_band: str = "auto"
     mux_video: bool = False
     mux_container: str = "auto"
 
@@ -165,6 +166,7 @@ class CreatePlayerSessionRequest(BaseModel):
     concise_dubbing: bool = False
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
+    hardsub_band: str = "auto"
     mux_video: bool = False
     mux_container: str = "auto"
 
@@ -266,7 +268,8 @@ class ResolveLocalMediaRequest(BaseModel):
 
 class HardsubOcrRequest(BaseModel):
     video_path: str
-    source_lang: str = "en"
+    source_lang: str = "auto"
+    hardsub_band: str = "auto"
     coarse_step: int = 5
     save_sidecar: bool = True
 

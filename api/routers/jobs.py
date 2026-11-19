@@ -211,6 +211,7 @@ def _create_registered_job(req: CreateJobRequest) -> tuple[Any, Path]:
         reflection_pass=req.reflection_pass,
         prefer_existing_subtitles=req.prefer_existing_subtitles,
         prefer_hardsub_ocr=req.prefer_hardsub_ocr,
+        hardsub_band=req.hardsub_band,
         mux_video=req.mux_video,
         mux_container=req.mux_container,
         source_url=resolved.source_url,

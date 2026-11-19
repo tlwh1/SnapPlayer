@@ -1087,6 +1087,7 @@ def extract_local_subtitle_segments(
     target_lang: str = "ko",
     prefer_existing_subtitles: bool = True,
     prefer_hardsub_ocr: bool = False,
+    hardsub_band: str = "auto",
     ignore_sidecar: bool = False,
     ffmpeg_bin: str = "ffmpeg",
     ffprobe_bin: str = "ffprobe",
@@ -1099,7 +1100,7 @@ def extract_local_subtitle_segments(
       * 한국어(.ko.smi 등)가 있으면 번역 없이(already_translated=True) 즉시 출력합니다.
       * 외국어(.en.smi 등)만 있고 한국어가 없으면 ASR만 생략하고 즉시 한국어 번역 처리를 수행합니다.
     - prefer_existing_subtitles=True 이면 컨테이너 내장 자막(한국어 포함)까지 탐색합니다.
-    - prefer_hardsub_ocr=True 이면 영상 화면에 박힌 자체 하드섭(영자막 등)을 30fps RapidOCR로 추출합니다.
+    - prefer_hardsub_ocr=True 이면 영상 화면에 박힌 자체 하드섭(일·영·중)을 병렬 RapidOCR로 추출합니다.
     """
     if prefer_hardsub_ocr:
         from core.infra.subtitle.hardsub_ocr import extract_hardsub_subtitle_segments
@@ -1107,6 +1108,7 @@ def extract_local_subtitle_segments(
         return extract_hardsub_subtitle_segments(
             media_path,
             source_lang=source_lang,
+            hardsub_band=hardsub_band,
             ffmpeg_bin=ffmpeg_bin,
             save_sidecar=True,
             progress_callback=ocr_progress_callback,

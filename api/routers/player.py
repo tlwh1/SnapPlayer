@@ -178,6 +178,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         concise_dubbing=req.concise_dubbing,
         prefer_existing_subtitles=req.prefer_existing_subtitles,
         prefer_hardsub_ocr=req.prefer_hardsub_ocr,
+        hardsub_band=req.hardsub_band,
         source_url=resolved.source_url,
         media_key=resolved.media_key,
         media_title=resolved.media_title,

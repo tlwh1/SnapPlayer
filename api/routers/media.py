@@ -633,6 +633,7 @@ def extract_video_hardsub_ocr(req: HardsubOcrRequest) -> dict[str, Any]:
     extracted = extract_hardsub_subtitle_segments(
         vpath,
         source_lang=req.source_lang,
+        hardsub_band=req.hardsub_band,
         coarse_step=max(1, int(req.coarse_step or 5)),
         ffmpeg_bin=srv.settings.ffmpeg_bin,
         save_sidecar=req.save_sidecar,

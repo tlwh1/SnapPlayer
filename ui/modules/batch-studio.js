@@ -20,6 +20,13 @@ function updateTranslatorFields() {
   el("batchLocalModelBox")?.classList.toggle("hidden", mode !== "llm_local");
 }
 
+function updateBatchHardsubBandRow() {
+  const checked = Boolean(el("batchPreferHardsubOcr")?.checked);
+  el("batchHardsubBandRow")?.classList.toggle("hidden", !checked);
+}
+el("batchPreferHardsubOcr")?.addEventListener("change", updateBatchHardsubBandRow);
+updateBatchHardsubBandRow();
+
 function renderLocalModelOptions() {
   const models = (state.modelsData?.models || []).filter((m) => m.category === "llm");
   const entries = [...models];
@@ -254,6 +261,7 @@ function buildBatchJobPayload(videoPath, formats) {
     reflection_pass: Boolean(el("batchReflectionPass")?.checked ?? false),
     prefer_existing_subtitles: Boolean(el("batchPreferSubtitles")?.checked ?? false),
     prefer_hardsub_ocr: Boolean(el("batchPreferHardsubOcr")?.checked ?? false),
+    hardsub_band: el("batchHardsubBand")?.value || "auto",
     mux_video: Boolean(el("muxVideoCheck")?.checked ?? false),
     mux_container: el("muxContainerSelect")?.value || "auto",
   };

@@ -751,10 +751,20 @@
           </label>
         </div>
         <div class="toggle-row" style="margin-top: 6px;">
-          <label class="toggle" title="영상 자체에 박혀 있는 하드섭(영자막 등)을 30fps RapidOCR로 텍스트 추출하여 번역하고 같은 폴더에 한/영 .SMI 및 .TXT를 각각 생성합니다">
+          <label class="toggle" title="영상 자체에 박혀 있는 하드섭(일어·영어·중국어)을 8-워커 병렬 RapidOCR로 고속 추출해 번역하고 같은 폴더에 .SMI 등을 생성합니다">
             <input id="batchPreferHardsubOcr" type="checkbox">
-            <span>영상 자체 하드섭(OCR) 추출 · 번역 (화면 영자막 → 한/영 SMI·TXT 생성)</span>
+            <span>영상 자체 하드섭(OCR) 고속 추출 · 번역 (8워커 병렬 · 일/영/중 → .SMI 생성)</span>
           </label>
+        </div>
+        <div id="batchHardsubBandRow" class="field-group hidden" style="margin-top: 6px; padding-left: 22px;">
+          <label for="batchHardsubBand">하드섭 자막 화면 위치</label>
+          <select id="batchHardsubBand">
+            <option value="auto" selected>자동 감지 (단일/이중 자막·언어 자동 구분 · 권장)</option>
+            <option value="bottom_line">최하단 1줄만 (중/일 2단 자막 중 아랫줄 등)</option>
+            <option value="bottom_full">하단 전체 (표준 1~2줄 자막)</option>
+            <option value="upper_line">하단 윗줄 (2단 자막 중 윗줄)</option>
+          </select>
+          <p class="hint-text">원문만 초고속 추출하려면 위 '한국어 번역 엔진'에서 '번역 안 함'을 선택하세요.</p>
         </div>
 
         <details class="advanced-box">
@@ -1397,10 +1407,19 @@
                 <label class="source-priority-card">
                   <input type="radio" name="playerSourcePriority" value="hardsub_ocr">
                   <div class="source-priority-copy">
-                    <strong>🎞 화면 하드섭(OCR) 추출 우선 (30fps RapidOCR)</strong>
-                    <span>영상 화면 자체에 박힌 영자막 등을 30fps OCR로 정밀 추출해 번역하고, 같은 폴더에 한/영 .SMI·.TXT를 자동 생성합니다.</span>
+                    <strong>🎞 화면 하드섭(OCR) 고속 추출 우선 (8-워커 병렬 RapidOCR)</strong>
+                    <span>영상 화면 자체에 박힌 일본어·영어·중국어 자막을 8-워커 병렬 OCR로 추출해 번역하고, 같은 폴더에 통합 .SMI를 자동 생성합니다.</span>
                   </div>
                 </label>
+              </div>
+              <div class="field-group" style="margin-top: 10px;">
+                <label for="playerHardsubBand">하드섭 자막 화면 위치</label>
+                <select id="playerHardsubBand">
+                  <option value="auto" selected>자동 감지 (단일/이중 자막·언어 자동 구분 · 권장)</option>
+                  <option value="bottom_line">최하단 1줄만 (중/일 2단 자막 중 아랫줄 등)</option>
+                  <option value="bottom_full">하단 전체 (표준 1~2줄 자막)</option>
+                  <option value="upper_line">하단 윗줄 (2단 자막 중 윗줄)</option>
+                </select>
               </div>
               <input id="playerPreferSubtitles" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
               <input id="playerPreferHardsubOcr" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">

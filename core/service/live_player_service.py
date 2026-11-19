@@ -1524,6 +1524,7 @@ class LivePlayerSession:
                     target_lang=self._effective_target_lang(self.detected_language),
                     prefer_existing_subtitles=self.options.prefer_existing_subtitles,
                     prefer_hardsub_ocr=bool(getattr(self.options, "prefer_hardsub_ocr", False)),
+                    hardsub_band=str(getattr(self.options, "hardsub_band", "auto") or "auto"),
                     ignore_sidecar=ignore_sidecar,
                     ffmpeg_bin=self._settings.ffmpeg_bin,
                     ffprobe_bin=self._settings.ffprobe_bin,

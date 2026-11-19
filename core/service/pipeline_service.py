@@ -190,6 +190,7 @@ class PipelineService:
                     target_lang=options.target_lang,
                     prefer_existing_subtitles=options.prefer_existing_subtitles,
                     prefer_hardsub_ocr=bool(getattr(options, "prefer_hardsub_ocr", False)),
+                    hardsub_band=str(getattr(options, "hardsub_band", "auto") or "auto"),
                     ffmpeg_bin=self._settings.ffmpeg_bin,
                     ffprobe_bin=self._settings.ffprobe_bin,
                     ocr_progress_callback=_ocr_cb,
@@ -738,6 +739,12 @@ class PipelineService:
                 title=stem,
             )
             output_files[clean_fmt] = target_path
+
+        if "하드섭 OCR" in subtitle_source_label and "smi" in output_files:
+            src_code = (detected_lang_holder[0] or "en").strip().lower()
+            for tmp_stem in {stem, options.video_path.stem}:
+                tmp_sidecar = options.video_path.resolve().parent / f"{tmp_stem}.{src_code}.smi"
+                tmp_sidecar.unlink(missing_ok=True)
 
         if final_segments:
             try:

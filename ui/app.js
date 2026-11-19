@@ -2301,6 +2301,7 @@ function savePlayerSettings() {
       reflectionPass: Boolean(el("playerReflectionPass")?.checked ?? false),
       preferSubtitles: Boolean(el("playerPreferSubtitles")?.checked ?? false),
       preferHardsubOcr: Boolean(el("playerPreferHardsubOcr")?.checked ?? false),
+      hardsubBand: el("playerHardsubBand")?.value || "auto",
       speakerDiarization: Boolean(el("playerDiarization")?.checked ?? false),
       speakerDiarizationMode: el("playerDiarizationMode")?.value || "gender_fixed",
       preferredRegister: el("playerPreferredRegister")?.value || "auto",
@@ -2378,6 +2379,9 @@ function loadSavedPlayerSettings() {
     }
     if (typeof saved.preferHardsubOcr === "boolean" && el("playerPreferHardsubOcr")) {
       el("playerPreferHardsubOcr").checked = saved.preferHardsubOcr;
+    }
+    if (saved.hardsubBand && el("playerHardsubBand")) {
+      el("playerHardsubBand").value = saved.hardsubBand;
     }
     if (typeof saved.speakerDiarization === "boolean" && el("playerDiarization")) {
       el("playerDiarization").checked = saved.speakerDiarization;
@@ -5113,6 +5117,7 @@ async function startLiveSession(opts = {}) {
           forceHardsubOcr || Boolean(el("playerPreferSubtitles")?.checked ?? false),
         prefer_hardsub_ocr:
           forceHardsubOcr || Boolean(el("playerPreferHardsubOcr")?.checked ?? false),
+        hardsub_band: el("playerHardsubBand")?.value || "auto",
         enable_speaker_diarization: Boolean(el("playerDiarization")?.checked ?? false) || isAutoTtsRequested(),
         speaker_diarization_mode: el("playerDiarizationMode")?.value || "gender_fixed",
       }),
@@ -7198,6 +7203,7 @@ el("playerGlossary")?.addEventListener("change", () => onPlayerSettingChanged("r
 el("playerReflectionPass")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 el("playerPreferSubtitles")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
 el("playerPreferHardsubOcr")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
+el("playerHardsubBand")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
 el("playerDiarization")?.addEventListener("change", () => {
   onPlayerSettingChanged("full_asr");
   liveOverlayCtrl.sync();
