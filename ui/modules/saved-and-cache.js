@@ -94,9 +94,72 @@ async function applyYoutubeCacheLimit() {
   }
 }
 
+async function refreshYoutubeAuthConfig() {
+  const badge = el("ytAuthStatusBadge");
+  try {
+    const res = await fetch("/api/system/youtube-auth");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (el("ytCookieMode") && data.mode) el("ytCookieMode").value = data.mode;
+    if (el("ytCookieBrowser") && data.browser) el("ytCookieBrowser").value = data.browser;
+    if (badge) {
+      badge.textContent = data.has_cookies_file
+        ? `cookies.txt 등록됨 (${formatCompactBytes(data.cookies_file_bytes || 0)})`
+        : data.mode === "browser"
+        ? `${data.browser || "firefox"} 브라우저 연동`
+        : data.mode === "none"
+        ? "쿠키 미사용"
+        : "자동 감지 (cookies.txt 미등록)";
+    }
+    if (el("ytCookiesPathHint") && data.cookies_path) {
+      el("ytCookiesPathHint").textContent =
+        `저장 위치: ${data.cookies_path} · Chrome/Edge 사용자는 확장(Get cookies.txt LOCALLY)으로 내보낸 cookies.txt 등록 시 브라우저 종료 없이 19금 영상 재생 가능`;
+    }
+  } catch {
+    // 무시
+  }
+}
+
+async function saveYoutubeAuthConfig({ cookiesContent = null, clearCookiesFile = false } = {}) {
+  const mode = el("ytCookieMode")?.value || "auto";
+  const browser = el("ytCookieBrowser")?.value || "firefox";
+  const pasted = cookiesContent !== null ? cookiesContent : (el("ytCookiesPaste")?.value || "").trim();
+  const saveBtn = el("ytCookiesSaveBtn");
+  if (saveBtn) saveBtn.disabled = true;
+  try {
+    const res = await fetch("/api/system/youtube-auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode,
+        browser,
+        cookies_content: pasted || null,
+        clear_cookies_file: Boolean(clearCookiesFile),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "유튜브 인증 설정 저장 실패");
+    if (el("ytCookiesPaste") && (pasted || clearCookiesFile)) {
+      el("ytCookiesPaste").value = "";
+    }
+    await refreshYoutubeAuthConfig();
+    showToast(
+      clearCookiesFile ? "유튜브 쿠키 삭제됨" : "유튜브 인증 설정 저장됨",
+      data.has_cookies_file
+        ? "등록된 cookies.txt로 19금·로그인 영상을 로드합니다."
+        : `방식: ${data.mode} (${data.browser})`
+    );
+  } catch (err) {
+    showToast("유튜브 인증 설정 오류", err.message || "저장 중 오류가 발생했습니다.", true);
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
 async function refreshSystemCacheStats() {
   const summaryEl = el("cacheStatsSummary");
   if (!summaryEl) return;
+  refreshYoutubeAuthConfig();
   try {
     const res = await fetch("/api/system/cache");
     if (!res.ok) return;
@@ -208,6 +271,22 @@ el("youtubeCacheLimitGb")?.addEventListener("keydown", (e) => {
 el("clearSavedStatesBtn")?.addEventListener("click", () => runSystemCacheClear("state"));
 el("clearBuffersBtn")?.addEventListener("click", () => runSystemCacheClear("buffer"));
 el("clearAllCacheBtn")?.addEventListener("click", () => runSystemCacheClear("all"));
+el("ytCookiesPickBtn")?.addEventListener("click", () => el("ytCookiesFileInput")?.click());
+el("ytCookiesFileInput")?.addEventListener("change", async (e) => {
+  const file = e.target?.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    if (el("ytCookieMode") && el("ytCookieMode").value === "none") {
+      el("ytCookieMode").value = "auto";
+    }
+    await saveYoutubeAuthConfig({ cookiesContent: text });
+  } finally {
+    e.target.value = "";
+  }
+});
+el("ytCookiesSaveBtn")?.addEventListener("click", () => saveYoutubeAuthConfig());
+el("ytCookiesClearBtn")?.addEventListener("click", () => saveYoutubeAuthConfig({ clearCookiesFile: true }));
 
 // ============================================================================
 // 저장된 영상 · 자막 작업 개별 관리 모달 (#savedVideosModal)

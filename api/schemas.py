@@ -318,3 +318,13 @@ class TtsSynthesizeRequest(BaseModel):
     segment_start_sec: Optional[float] = Field(default=None, ge=0.0)
     segment_end_sec: Optional[float] = Field(default=None, ge=0.0)
     instruct: Optional[str] = Field(default=None, max_length=160)
+
+
+class YoutubeAuthConfigUpdateRequest(BaseModel):
+    """유튜브 19금(연령 제한)·로그인 쿠키 인증 설정 요청 모델."""
+
+    mode: Literal["auto", "file", "browser", "none"] = "auto"
+    browser: str = "firefox"
+    cookies_path: str = ""
+    cookies_content: Optional[str] = None
+    clear_cookies_file: bool = False

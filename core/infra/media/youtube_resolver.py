@@ -57,6 +57,7 @@ class YouTubeResolver:
         self._prune_lock = threading.Lock()
         self._access_lock = threading.Lock()
         self._last_access_ts: Dict[str, float] = {}
+        self._video_cookie_args: Dict[str, list[str]] = {}
 
     def _touch_cache_file(self, path: Optional[Path]) -> None:
         """FileResponse ETag(st_mtime)를 변경하지 않고 LRU 접근 시각만 갱신합니다."""
@@ -536,6 +537,81 @@ class YouTubeResolver:
         args.append(info.webpage_url)
         return args, False
 
+    def _resolve_cookies_file(self) -> Optional[Path]:
+        """설정된 cookies.txt 경로가 실제로 존재하고 비어있지 않으면 반환합니다."""
+        raw = getattr(self._settings, "youtube_cookies_path", None)
+        if not raw:
+            return None
+        path = Path(raw)
+        resolve_fn = getattr(self._settings, "resolve_path", None)
+        resolved = resolve_fn(path) if callable(resolve_fn) else path
+        if resolved.is_file() and resolved.stat().st_size > 0:
+            return resolved
+        return None
+
+    @staticmethod
+    def _is_youtube_auth_error(err_text: str) -> bool:
+        low = (err_text or "").lower()
+        return any(
+            tok in low
+            for tok in (
+                "sign in to confirm your age",
+                "confirm your age",
+                "sign in to confirm you",
+                "use --cookies",
+                "cookies-from-browser",
+                "login_required",
+                "members-only",
+                "this video is private",
+            )
+        )
+
+    def _active_cookie_args(self, video_id: str = "") -> list[str]:
+        """현재 설정 및 영상별 성공 이력을 바탕으로 기본 yt-dlp 쿠키 인자를 구성합니다."""
+        if video_id:
+            with self._guard:
+                cached = self._video_cookie_args.get(video_id)
+                if cached is not None:
+                    return list(cached)
+
+        mode = str(getattr(self._settings, "youtube_cookie_mode", "auto") or "auto").strip().lower()
+        browser = str(getattr(self._settings, "youtube_cookie_browser", "firefox") or "firefox").strip().lower()
+        cookies_file = self._resolve_cookies_file()
+
+        if mode == "none":
+            return []
+        if mode == "file":
+            return ["--cookies", str(cookies_file)] if cookies_file is not None else []
+        if mode == "browser":
+            return ["--cookies-from-browser", browser] if browser else []
+        # auto: cookies.txt가 이미 등록되어 있으면 우선 사용, 아니면 무인증으로 먼저 빠르게 시도
+        if cookies_file is not None:
+            return ["--cookies", str(cookies_file)]
+        return []
+
+    def _build_cookie_retry_candidates(self, primary_args: list[str]) -> list[list[str]]:
+        """연령 제한/인증 오류 발생 시 시도할 쿠키 폴백 후보 목록을 반환합니다."""
+        mode = str(getattr(self._settings, "youtube_cookie_mode", "auto") or "auto").strip().lower()
+        if mode == "none":
+            return []
+
+        candidates: list[list[str]] = []
+        cookies_file = self._resolve_cookies_file()
+        if cookies_file is not None:
+            candidates.append(["--cookies", str(cookies_file)])
+
+        if mode in ("auto", "browser"):
+            pref_browser = str(getattr(self._settings, "youtube_cookie_browser", "firefox") or "firefox").strip().lower()
+            browsers = [pref_browser] if mode == "browser" else [pref_browser, "firefox", "edge", "chrome", "brave"]
+            seen_b: set[str] = set()
+            for br in browsers:
+                if not br or br in seen_b:
+                    continue
+                seen_b.add(br)
+                candidates.append(["--cookies-from-browser", br])
+
+        return [c for c in candidates if c != primary_args]
+
     def _run_yt_dlp_audio_download(
         self,
         info: YouTubeStreamInfo,
@@ -547,10 +623,12 @@ class YouTubeResolver:
     ) -> tuple[bool, Optional[subprocess.CompletedProcess[str]]]:
         """캐시된 info.json 우선 실행 후 실패 시 원본 URL로 1회 폴백하여 오디오를 수신합니다."""
         yt_dlp_bin = self.resolve_yt_dlp_bin()
+        cookie_args = self._active_cookie_args(info.video_id)
         last_proc: Optional[subprocess.CompletedProcess[str]] = None
         for prefer_json in (True, False):
             source_args, used_json = self._build_yt_dlp_source_args(info, prefer_info_json=prefer_json)
-            cmd = [yt_dlp_bin, "--no-warnings", "--no-playlist", *base_args, "-o", str(out_path), *source_args]
+            extra_cookie = [] if used_json else cookie_args
+            cmd = [yt_dlp_bin, "--no-warnings", "--no-playlist", *extra_cookie, *base_args, "-o", str(out_path), *source_args]
             try:
                 proc = subprocess.run(
                     cmd,
@@ -771,29 +849,57 @@ class YouTubeResolver:
 
     def _exec_yt_dlp_json(self, extra_args: list[str], target_url: str, *, timeout_sec: int = 40) -> Dict[str, Any]:
         yt_dlp_bin = self.resolve_yt_dlp_bin()
-        cmd = [yt_dlp_bin, "--no-warnings", *extra_args]
-        if shutil.which("node"):
-            cmd.extend(["--js-runtimes", "node"])
-        cmd.append(target_url)
+        vid = extract_youtube_video_id(target_url) or ""
+        primary_cookies = self._active_cookie_args(vid)
 
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout_sec,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise YouTubeResolveError("유튜브 영상 정보 조회 시간이 초과되었습니다.") from exc
-        except OSError as exc:
-            raise YouTubeResolveError(f"yt-dlp 실행 실패: {exc}") from exc
+        def _invoke(cookie_args: list[str]) -> subprocess.CompletedProcess[str]:
+            cmd = [yt_dlp_bin, "--no-warnings", *cookie_args, *extra_args]
+            if shutil.which("node"):
+                cmd.extend(["--js-runtimes", "node"])
+            cmd.append(target_url)
+            try:
+                return subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout_sec,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise YouTubeResolveError("유튜브 영상 정보 조회 시간이 초과되었습니다.") from exc
+            except OSError as exc:
+                raise YouTubeResolveError(f"yt-dlp 실행 실패: {exc}") from exc
+
+        proc = _invoke(primary_cookies)
+        used_cookies = list(primary_cookies)
+        if proc.returncode != 0:
+            err_detail = (proc.stderr or proc.stdout or "").strip()
+            if self._is_youtube_auth_error(err_detail):
+                for retry_cookies in self._build_cookie_retry_candidates(primary_cookies):
+                    retry_proc = _invoke(retry_cookies)
+                    if retry_proc.returncode == 0:
+                        proc = retry_proc
+                        used_cookies = list(retry_cookies)
+                        break
+                    retry_err = (retry_proc.stderr or retry_proc.stdout or "").strip()
+                    if retry_err and not any(b in retry_err.lower() for b in ("could not copy", "cookie", "dpapi")):
+                        err_detail = retry_err
 
         if proc.returncode != 0:
             err_detail = (proc.stderr or proc.stdout or "").strip()
+            if self._is_youtube_auth_error(err_detail):
+                raise YouTubeResolveError(
+                    "연령 제한(19금) 또는 로그인이 필요한 유튜브 영상입니다. "
+                    "설정(Ctrl+, → 버퍼·저장소 → 유튜브 로그인 쿠키)에서 cookies.txt 파일을 등록하거나 "
+                    "Firefox 로그인 쿠키를 선택해 주세요. (실행 중인 Chrome/Edge는 쿠키 DB 잠금으로 직접 읽기가 제한될 수 있습니다)"
+                )
             last_line = err_detail.splitlines()[-1] if err_detail else "알 수 없는 오류"
             raise YouTubeResolveError(f"유튜브 스트림 조회 실패: {last_line}")
+
+        if vid and used_cookies:
+            with self._guard:
+                self._video_cookie_args[vid] = used_cookies
 
         try:
             return json.loads(proc.stdout)
@@ -866,10 +972,12 @@ class YouTubeResolver:
         direct = "bv[height<=1080][vcodec^=avc1]"
         audio = audio_format_id or "ba[ext=m4a]"
         formats = f"{hls}/{direct}" if video_only else f"{hls}+{audio}/{direct}+{audio}/b[ext=mp4]/b"
+        cookie_args = self._active_cookie_args(video_id)
         cmd = [
             yt_dlp_bin,
             "--no-warnings",
             "--no-playlist",
+            *cookie_args,
             "--check-formats",
             "--socket-timeout",
             "15",
@@ -1044,4 +1152,5 @@ class YouTubeResolver:
             count = len(self._cache)
             self._cache.clear()
             self._prefetching_ids.clear()
+            self._video_cookie_args.clear()
             return count

@@ -1056,3 +1056,122 @@ def test_resolve_yt_dlp_bin_prefers_local_runtime(tmp_path: Path) -> None:
     resolver = YouTubeResolver(settings)  # type: ignore[arg-type]
     resolved = resolver.resolve_yt_dlp_bin()
     assert Path(resolved) == fake_bin
+
+
+def test_youtube_age_restriction_auto_retries_browser_and_uses_cookies_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from core.infra.media.youtube_resolver import YouTubeResolveError
+
+    cookies_file = tmp_path / "yt_cookies.txt"
+    settings = AppSettings(
+        youtube_cache_dir=tmp_path / "yt_cache",
+        youtube_cookie_mode="auto",
+        youtube_cookie_browser="firefox",
+        youtube_cookies_path=cookies_file,
+    )
+    resolver = YouTubeResolver(settings)
+    monkeypatch.setattr(resolver, "resolve_yt_dlp_bin", lambda: "yt-dlp")
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(list(cmd))
+        if "--cookies-from-browser" in cmd and "firefox" in cmd:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"id": "tJbzMqJGH4k", "title": "Age Restricted Demo"}),
+                stderr="",
+            )
+        if "--cookies" in cmd:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"id": "tJbzMqJGH4k", "title": "Cookies File Demo"}),
+                stderr="",
+            )
+        return SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="ERROR: [youtube] tJbzMqJGH4k: Sign in to confirm your age.",
+        )
+
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", fake_run)
+
+    # 1) cookies.txt 미존재 시 무인증 시도 -> 연령 제한 감지 후 firefox 쿠키 자동 재시도 성공
+    payload = resolver._run_yt_dlp_json("https://www.youtube.com/watch?v=tJbzMqJGH4k")
+    assert payload["title"] == "Age Restricted Demo"
+    assert len(calls) == 2
+    assert "--cookies-from-browser" not in calls[0]
+    assert "--cookies-from-browser" in calls[1]
+    # 성공한 쿠키 인자가 이후 다운로드에도 재사용되어야 함
+    assert resolver._active_cookie_args("tJbzMqJGH4k") == ["--cookies-from-browser", "firefox"]
+
+    # 2) cookies.txt 등록 시 즉시 --cookies <path> 우선 사용
+    calls.clear()
+    resolver.clear_memory_cache()
+    cookies_file.write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n", encoding="utf-8")
+    payload2 = resolver._run_yt_dlp_json("https://www.youtube.com/watch?v=tJbzMqJGH4k")
+    assert payload2["title"] == "Cookies File Demo"
+    assert len(calls) == 1
+    assert "--cookies" in calls[0]
+
+    # 3) 모든 재시도 실패 시 한국어 안내 메시지 반환
+    resolver.clear_memory_cache()
+    cookies_file.unlink(missing_ok=True)
+    monkeypatch.setattr(
+        "core.infra.media.youtube_resolver.subprocess.run",
+        lambda *_a, **_kw: SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="ERROR: [youtube] tJbzMqJGH4k: Sign in to confirm your age.",
+        ),
+    )
+    with pytest.raises(YouTubeResolveError, match="연령 제한\\(19금\\)"):
+        resolver._run_yt_dlp_json("https://www.youtube.com/watch?v=tJbzMqJGH4k")
+
+
+def test_youtube_auth_api_endpoints_save_and_clear_cookies(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cookies_target = tmp_path / "youtube_cookies.txt"
+    prefs_target = tmp_path / "runtime_prefs.json"
+    monkeypatch.setattr(server.settings, "youtube_cookies_path", cookies_target)
+    monkeypatch.setattr(server.settings, "runtime_prefs_path", prefs_target)
+    monkeypatch.setattr(server.settings, "youtube_cookie_mode", "auto")
+    monkeypatch.setattr(server.settings, "youtube_cookie_browser", "firefox")
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+
+    bad = client.post(
+        "/api/system/youtube-auth",
+        json={"mode": "file", "browser": "chrome", "cookies_content": "not a cookie"},
+    )
+    assert bad.status_code == 400
+
+    ok = client.post(
+        "/api/system/youtube-auth",
+        json={
+            "mode": "file",
+            "browser": "chrome",
+            "cookies_content": "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\txyz\n",
+        },
+    )
+    assert ok.status_code == 200
+    data = ok.json()
+    assert data["mode"] == "file"
+    assert data["browser"] == "chrome"
+    assert data["has_cookies_file"] is True
+    assert cookies_target.is_file()
+
+    # GET 응답에는 쿠키 원문 내용이 노출되지 않아야 함
+    got = client.get("/api/system/youtube-auth").json()
+    assert got["has_cookies_file"] is True
+    assert "xyz" not in json.dumps(got)
+
+    cleared = client.post(
+        "/api/system/youtube-auth",
+        json={"mode": "auto", "browser": "firefox", "clear_cookies_file": True},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["has_cookies_file"] is False
+    assert not cookies_target.exists()

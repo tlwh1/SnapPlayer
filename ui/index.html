@@ -1520,6 +1520,46 @@
                 </div>
               </div>
             </div>
+
+            <div class="settings-section-block">
+              <div class="settings-section-head">
+                <h3>유튜브 19금(연령 제한) · 로그인 쿠키 인증</h3>
+                <span id="ytAuthStatusBadge" class="counter-badge">확인 중...</span>
+              </div>
+              <div class="two-col">
+                <div class="field-group">
+                  <label for="ytCookieMode">쿠키 인증 방식</label>
+                  <select id="ytCookieMode">
+                    <option value="auto" selected>자동 감지 (cookies.txt 우선 · 실패 시 브라우저 재시도)</option>
+                    <option value="file">cookies.txt 파일 사용 (Chrome/Edge 권장)</option>
+                    <option value="browser">브라우저 쿠키 직접 읽기 (Firefox 권장)</option>
+                    <option value="none">사용 안 함</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="ytCookieBrowser">직접 읽을 브라우저 (브라우저/자동 모드)</label>
+                  <select id="ytCookieBrowser">
+                    <option value="firefox" selected>Firefox (실행 중 읽기 가능 · 권장)</option>
+                    <option value="edge">Microsoft Edge (종료 시 권장)</option>
+                    <option value="chrome">Google Chrome (종료 시 권장)</option>
+                    <option value="brave">Brave</option>
+                    <option value="whale">Naver Whale</option>
+                    <option value="opera">Opera</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="ytCookiesPaste">cookies.txt 등록 (파일 선택 또는 Netscape 쿠키 텍스트 붙여넣기)</label>
+                <div class="settings-head-btn-row" style="margin-bottom: 6px;">
+                  <input id="ytCookiesFileInput" type="file" accept=".txt,text/plain" class="sr-only" tabindex="-1">
+                  <button id="ytCookiesPickBtn" type="button" class="btn btn-secondary btn-xs">📂 cookies.txt 파일 불러오기</button>
+                  <button id="ytCookiesSaveBtn" type="button" class="btn btn-primary btn-xs">인증 설정 저장</button>
+                  <button id="ytCookiesClearBtn" type="button" class="btn btn-secondary btn-xs">등록 쿠키 삭제</button>
+                </div>
+                <textarea id="ytCookiesPaste" class="glossary-textarea" rows="2" placeholder="선택: Netscape HTTP Cookie File 내용을 붙여넣거나 위 'cookies.txt 파일 불러오기'를 누르세요"></textarea>
+                <p id="ytCookiesPathHint" class="hint-text">Chrome/Edge 사용자는 확장 프로그램(Get cookies.txt LOCALLY 등)으로 내보낸 cookies.txt를 한 번 등록하면 브라우저를 끄지 않고도 19금 영상을 바로 재생할 수 있습니다.</p>
+              </div>
+            </div>
           </div>
 
           <!-- 탭 5: 고급 엔진 -->

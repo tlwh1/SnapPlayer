@@ -90,6 +90,9 @@ class AppSettings(BaseSettings):
     stream_proxy_prefetch_blocks: int = Field(default=3, ge=0, le=8)
     stream_proxy_prefetch_concurrency: int = Field(default=2, ge=1, le=4)
     youtube_cache_max_mb: int = Field(default=1024, ge=0, le=102400)  # 기본 1GB (0=무제한)
+    youtube_cookie_mode: str = Field(default="auto")  # auto | file | browser | none
+    youtube_cookie_browser: str = Field(default="firefox")  # firefox | chrome | edge | brave | whale | opera
+    youtube_cookies_path: Path = Field(default=BASE_DIR / "data" / "youtube_cookies.txt")
 
     # 실시간 AI 더빙(TTS) 및 화자 성별/음색 자동 매칭 설정
     default_tts_engine: str = Field(default="supertonic")
@@ -388,6 +391,16 @@ def apply_runtime_prefs(settings: AppSettings) -> None:
                 settings.youtube_cache_max_mb = val
         except (TypeError, ValueError):
             pass
+    if isinstance(raw.get("youtube_cookie_mode"), str):
+        cmode = raw["youtube_cookie_mode"].strip().lower()
+        if cmode in {"auto", "file", "browser", "none"}:
+            settings.youtube_cookie_mode = cmode
+    if isinstance(raw.get("youtube_cookie_browser"), str):
+        cbrowser = raw["youtube_cookie_browser"].strip().lower()
+        if cbrowser in {"firefox", "chrome", "edge", "brave", "whale", "opera"}:
+            settings.youtube_cookie_browser = cbrowser
+    if isinstance(raw.get("youtube_cookies_path"), str) and raw["youtube_cookies_path"].strip():
+        settings.youtube_cookies_path = Path(raw["youtube_cookies_path"].strip())
 
 
 def save_runtime_prefs(settings: AppSettings, updates: dict[str, Any]) -> Path:

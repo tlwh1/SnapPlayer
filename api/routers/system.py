@@ -6,6 +6,7 @@ import asyncio
 import hmac
 import os
 import shutil
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -15,7 +16,9 @@ from api.schemas import (
     CacheConfigUpdateRequest,
     ClearCacheRequest,
     DeleteSavedVideosRequest,
+    YoutubeAuthConfigUpdateRequest,
 )
+from config import save_runtime_prefs
 from config import ASR_PRESETS, BASE_DIR, LANGUAGE_MAP, RECOMMENDED_ASR_PRESET_BY_LANG
 from core.runtime_env import get_gpu_status
 
@@ -246,6 +249,76 @@ def update_system_cache_config(req: CacheConfigUpdateRequest) -> dict[str, Any]:
         return srv.storage_cache_service.update_youtube_cache_limit(req.youtube_cache_max_mb)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+_SUPPORTED_COOKIE_BROWSERS = ("firefox", "chrome", "edge", "brave", "whale", "opera")
+
+
+def _build_youtube_auth_snapshot(settings: Any) -> dict[str, Any]:
+    raw_path = getattr(settings, "youtube_cookies_path", Path("data/youtube_cookies.txt"))
+    resolved = settings.resolve_path(raw_path)
+    has_file = resolved.is_file() and resolved.stat().st_size > 0
+    return {
+        "ok": True,
+        "mode": getattr(settings, "youtube_cookie_mode", "auto"),
+        "browser": getattr(settings, "youtube_cookie_browser", "firefox"),
+        "cookies_path": str(resolved),
+        "has_cookies_file": has_file,
+        "cookies_file_bytes": resolved.stat().st_size if has_file else 0,
+        "supported_browsers": list(_SUPPORTED_COOKIE_BROWSERS),
+    }
+
+
+@router.get("/api/system/youtube-auth")
+def get_youtube_auth_config() -> dict[str, Any]:
+    """현재 유튜브 연령 제한(19금)·로그인 쿠키 설정 상태를 조회합니다(쿠키 원문 미노출)."""
+    import server as srv
+
+    return _build_youtube_auth_snapshot(srv.settings)
+
+
+@router.post("/api/system/youtube-auth")
+def update_youtube_auth_config(req: YoutubeAuthConfigUpdateRequest) -> dict[str, Any]:
+    """유튜브 로그인 쿠키 방식/브라우저/cookies.txt를 저장하고 해석기 캐시를 갱신합니다."""
+    import server as srv
+
+    browser = (req.browser or "firefox").strip().lower()
+    if browser not in _SUPPORTED_COOKIE_BROWSERS:
+        raise HTTPException(status_code=400, detail=f"지원하지 않는 브라우저입니다: {browser}")
+
+    raw_path = (req.cookies_path or "").strip()
+    target_path = (
+        Path(raw_path).expanduser()
+        if raw_path
+        else getattr(srv.settings, "youtube_cookies_path", Path("data/youtube_cookies.txt"))
+    )
+    resolved_path = srv.settings.resolve_path(target_path)
+
+    if req.clear_cookies_file:
+        resolved_path.unlink(missing_ok=True)
+    elif req.cookies_content is not None and req.cookies_content.strip():
+        content = req.cookies_content.strip()
+        if ".youtube.com" not in content and "google.com" not in content and "# Netscape HTTP Cookie File" not in content:
+            raise HTTPException(
+                status_code=400,
+                detail="유효한 Netscape cookies.txt 형식이 아닙니다. 유튜브 도메인 쿠키가 포함되어야 합니다.",
+            )
+        resolved_path.parent.mkdir(parents=True, exist_ok=True)
+        resolved_path.write_text(content + "\n", encoding="utf-8")
+
+    srv.settings.youtube_cookie_mode = req.mode
+    srv.settings.youtube_cookie_browser = browser
+    srv.settings.youtube_cookies_path = resolved_path
+    save_runtime_prefs(
+        srv.settings,
+        {
+            "youtube_cookie_mode": req.mode,
+            "youtube_cookie_browser": browser,
+            "youtube_cookies_path": str(resolved_path),
+        },
+    )
+    srv.youtube_resolver.clear_memory_cache()
+    return _build_youtube_auth_snapshot(srv.settings)
 
 
 @router.get("/api/system/clipboard")
