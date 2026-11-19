@@ -58,14 +58,20 @@ EN_CONTRACTION_PREFIXES = ("'t", "'s", "'re", "'ve", "'ll", "'d", "'m", "n't")
 
 CONTINUATION_PREFIXES = JA_CONTINUATION_PREFIXES + EN_CONTRACTION_PREFIXES
 
-# 영문 구절 끝에서 홀로 끊기면 문맥이 파손되는 관사·전치사·조동사
+# 영문 구절 끝에서 홀로 끊기면 문맥이 파손되는 관사·전치사·조동사·부사
 EN_DANGLING_TAIL_WORDS = frozenset({
     "a", "an", "the", "my", "your", "his", "her", "our", "their", "its",
     "this", "that", "these", "those", "to", "of", "in", "on", "at", "for",
-    "with", "by", "from", "as", "is", "are", "was", "were", "be", "been",
+    "with", "by", "from", "as", "into", "onto", "upon", "through", "without",
+    "about", "around", "against", "between", "among", "before", "after",
+    "is", "are", "was", "were", "be", "been", "being",
+    "am", "can", "will", "would", "could", "should", "may", "might", "must",
+    "have", "has", "had",
     "do", "does", "did", "don't", "doesn't", "didn't", "can't", "won't",
     "wouldn't", "couldn't", "shouldn't", "isn't", "aren't", "wasn't", "weren't",
-    "and", "or", "but", "so", "if", "when", "while", "because", "although",
+    "not", "no", "never", "really", "just", "very", "quite", "still", "already", "almost",
+    "both", "either", "neither", "than", "who", "whom", "whose", "which",
+    "and", "or", "but", "so", "if", "when", "while", "because", "although", "unless", "until", "since",
 })
 
 NON_SENTENCE_ABBREVS = (

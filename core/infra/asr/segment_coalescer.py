@@ -95,9 +95,33 @@ def _weighted_logprob(prev: AsrSegment, cur: AsrSegment) -> Optional[float]:
     return round((p_lp * p_w + c_lp * c_w) / (p_w + c_w), 4)
 
 
+_EN_CONT_STARTERS = (
+    "and ", "or ", "but ", "nor ", "yet ", "so ",
+    "because ", "that ", "which ", "who ", "whom ", "whose ",
+    "while ", "unless ", "until ",
+)
+
+
+def _strip_adjacent_phrase_overlap(p_txt: str, c_txt: str) -> str:
+    """두 인접 비CJK 발화 경계에서 2~5단어가 그대로 중복될 때 뒤 조각의 선두 중복 구를 제거합니다."""
+    p_words = p_txt.split()
+    c_words = c_txt.split()
+    if len(p_words) < 2 or len(c_words) < 3:
+        return c_txt
+    max_k = min(5, len(p_words), len(c_words) - 1)
+    for k in range(max_k, 1, -1):
+        tail_norm = [w.strip(".,!?;:\"'").lower() for w in p_words[-k:]]
+        head_norm = [w.strip(".,!?;:\"'").lower() for w in c_words[:k]]
+        if tail_norm == head_norm and all(tail_norm):
+            return " ".join(c_words[k:]).strip()
+    return c_txt
+
+
 def _merge_two_segments(prev: AsrSegment, cur: AsrSegment, *, spaceless: bool) -> AsrSegment:
     p_txt = (prev.text or "").strip()
     c_txt = (cur.text or "").strip()
+    if not spaceless:
+        c_txt = _strip_adjacent_phrase_overlap(p_txt, c_txt)
     joined_text = f"{p_txt}{c_txt}" if (spaceless and not p_txt.endswith((" ", ",", ".", "!", "?", "…"))) else f"{p_txt} {c_txt}".strip()
 
     combined_words: list[AsrWord] = list(prev.words or []) + list(cur.words or [])
@@ -141,9 +165,6 @@ def _should_coalesce_pair(
         return False
 
     new_span = float(cur.end_sec) - float(prev.start_sec)
-    if new_span > max_duration_sec:
-        return False
-
     # 화자 분리/성별 추론이 활성화된 경우 서로 다른 화자는 절대 합치지 않음
     if prev.speaker_gender and cur.speaker_gender and prev.speaker_gender != cur.speaker_gender:
         return False
@@ -163,13 +184,29 @@ def _should_coalesce_pair(
     spaceless = is_spaceless_cjk(lang_hint, combined_text)
     max_chars = max_cjk_chars if is_cjk else max_latin_chars
     sep_len = 0 if spaceless else 1
-    combined_len = len(p_txt) + sep_len + len(c_txt)
-    if combined_len > max_chars:
-        return False
+    c_dedup_txt = _strip_adjacent_phrase_overlap(p_txt, c_txt) if not spaceless else c_txt
+    c_dedup_len = len(c_dedup_txt)
+    has_edge_overlap = (not spaceless) and (c_dedup_txt != c_txt)
+    combined_len = len(p_txt) + sep_len + c_dedup_len
 
     prev_dur = max(0.0, float(prev.end_sec) - float(prev.start_sec))
     cur_dur = max(0.0, float(cur.end_sec) - float(cur.start_sec))
     prev_done = ends_with_sentence_punct(p_txt)
+
+    p_tokens = p_txt.rstrip(".,!?;:\"' ").split()
+    last_token = p_tokens[-1].lower() if p_tokens else ""
+    dangling_en = (not is_cjk) and (last_token in EN_DANGLING_TAIL_WORDS or p_txt.endswith((",", ";", ":")))
+    c_low = c_txt.lower()
+    starts_conj_or_rel = (
+        not is_cjk
+        and not prev_done
+        and (c_low.startswith(_EN_CONT_STARTERS) or p_txt.endswith(","))
+    )
+    grammatical_cont = (not prev_done) and (dangling_en or starts_conj_or_rel or has_edge_overlap)
+    eff_max_chars = max(max_chars, 124) if (not is_cjk and (grammatical_cont or (not prev_done and gap <= 0.08))) else max_chars
+    eff_max_dur = max(max_duration_sec, 8.2) if (not is_cjk and grammatical_cont) else max_duration_sec
+    if new_span > eff_max_dur or combined_len > eff_max_chars:
+        return False
 
     # 비CJK 미완결 절 직후 소문자 꼬리 파편(<=3단어, <=1.25s: 'will tell.', 'is really handy.', 'about it.')은 짧은 호흡 간격(<=1.1s)까지 결합
     is_en_tail_fragment = (
@@ -180,15 +217,14 @@ def _should_coalesce_pair(
         and len(c_txt.split()) <= 3
         and c_txt[0].islower()
     )
-    if gap > max_gap_sec and not is_en_tail_fragment:
+    eff_gap_limit = max(max_gap_sec, 0.65) if starts_conj_or_rel else max_gap_sec
+    if gap > eff_gap_limit and not is_en_tail_fragment:
         return False
 
-    # 일본어 조사·접속어미로 시작하거나 영문 미완결 단어(관사·전치사·접속사)로 끝난 경우
+    # 일본어 조사·접속어미로 시작하거나 영문 미완결 단어(관사·전치사·접속사·조동사·관계사)로 끝난 경우
     if spaceless and c_txt.startswith(JA_CONTINUATION_PREFIXES):
         return True
-    last_token = p_txt.rstrip(".,!?;:\"' ").split()[-1].lower() if " " in p_txt else ""
-    dangling_en = (not is_cjk) and (last_token in EN_DANGLING_TAIL_WORDS or p_txt.endswith((",", ";", ":")))
-    if dangling_en:
+    if dangling_en or starts_conj_or_rel or has_edge_overlap:
         return True
 
     if is_en_tail_fragment:

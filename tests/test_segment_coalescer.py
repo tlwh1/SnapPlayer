@@ -280,3 +280,17 @@ def test_coalesce_preserves_korean_spacing_while_keeping_japanese_spaceless() ->
     ja_out = coalesce_asr_segments(ja_segs)
     assert len(ja_out) == 1
     assert ja_out[0].text == "今日は本当にいい天気ですね"
+
+
+def test_coalesce_merges_english_incomplete_clauses_and_strips_edge_overlap() -> None:
+    """'don't really | understand', 'between A | and B' 같은 미완결 절을 병합하고 경계 중복 구절을 제거해야 한다."""
+    segs = [
+        AsrSegment(index=1, start_sec=52.4, end_sec=56.7, text="these comments come from people who don't really", language="en"),
+        AsrSegment(index=2, start_sec=56.7, end_sec=59.9, text="understand what photography can be.", language="en"),
+        AsrSegment(index=3, start_sec=61.0, end_sec=64.0, text="there's also a small subset of comments", language="en"),
+        AsrSegment(index=4, start_sec=64.05, end_sec=67.5, text="subset of comments that falls in this category.", language="en"),
+    ]
+    out = coalesce_asr_segments(segs)
+    assert len(out) == 2
+    assert out[0].text == "these comments come from people who don't really understand what photography can be."
+    assert out[1].text == "there's also a small subset of comments that falls in this category."

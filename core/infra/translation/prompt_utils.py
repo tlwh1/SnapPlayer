@@ -986,7 +986,10 @@ def build_translategemma_translation_messages(
         else ""
     )
     domain_note = (
-        " Use established Korean domain/tech loanwords rather than literal word-for-word calques (e.g., leaf shutter->리프 셔터 NOT 잎 셔터, open gate->오픈 게이트 NOT 열린 문)."
+        " Use established Korean domain/tech loanwords rather than literal word-for-word calques "
+        "(e.g., leaf shutter->리프 셔터 NOT 잎 셔터, open gate->오픈 게이트 NOT 열린 문; "
+        "in photography context 'film'->필름 NOT 영화, 'exposure'->노출). "
+        "NEVER insert placeholder '~' characters inside sentences (such as '결코 ~는 아니에요')."
         if is_ko_tgt
         else ""
     )

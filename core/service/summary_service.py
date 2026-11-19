@@ -289,11 +289,11 @@ class VideoSummaryService:
 
         chap_trimmed = _fit_lines_to_token_budget(chap_hint.splitlines(), 75) if chap_hint else ""
         header_tokens = 30 + (_estimate_tokens(chap_trimmed) if chap_trimmed else 0)
-        content_budget = max(240, 410 - header_tokens)
+        content_budget = max(440, 560 - header_tokens)
         fitted_context = self._build_chronological_digest(
             lines,
             token_budget=content_budget,
-            target_anchors=14,
+            target_anchors=26,
         )
 
         cat_examples = (
@@ -314,7 +314,8 @@ class VideoSummaryService:
             "  ],\n"
             '  "takeaways": ["insight 1", "insight 2"]\n'
             "}\n"
-            "Create 4-6 chronological subtopics covering start to end evenly using ONLY provided timestamps. Keep each field concise."
+            "Create 4-6 chronological subtopics covering start to end evenly using ONLY provided timestamps. "
+            "Reflect the speaker's actual stance (distinguish claims the speaker criticizes from what they endorse). Keep each field concise."
         )
 
         user_parts = [
@@ -329,7 +330,7 @@ class VideoSummaryService:
             translator,
             reduce_sys,
             user_prompt,
-            max_tokens=860,
+            max_tokens=720,
             work_priority=work_priority,
         )
         parsed = _parse_json_object(raw_out)

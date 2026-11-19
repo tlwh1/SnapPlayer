@@ -41,8 +41,10 @@ from core.infra.asr.segment_coalescer import (
 from core.infra.asr.speaker_diarizer import OnlineSpeakerClusterer
 from core.infra.asr.speaker_gender_classifier import get_shared_speaker_embedder
 from core.infra.asr.vad_segmenter import (
+    EN_DANGLING_TAIL_WORDS,
     compute_chunk_speech_profile,
     detect_speech_onset_in_profile,
+    ends_with_sentence_punct,
     load_wav_mono_16k,
     snap_chunk_wav_to_tail_silence,
 )
@@ -2914,10 +2916,20 @@ class LivePlayerSession:
                         is_backfill=plan.is_backfill,
                     )
                 carry_orphan = None
+                tail_seg = pending_batch[-1]
+                tail_txt = (getattr(tail_seg, "text", "") or "").strip()
+                tail_tokens = tail_txt.rstrip(".,!?;:\"' ").split() if tail_txt else []
+                tail_dangling = bool(
+                    flush_reason in ("count", "chars")
+                    and len(tail_txt) <= 65
+                    and tail_tokens
+                    and not ends_with_sentence_punct(tail_txt)
+                    and tail_tokens[-1].lower() in EN_DANGLING_TAIL_WORDS
+                )
                 if (
                     flush_reason != "end_of_chunk"
                     and len(pending_batch) >= 2
-                    and is_stitch_orphan_segment(pending_batch[-1])
+                    and (is_stitch_orphan_segment(tail_seg) or tail_dangling)
                 ):
                     carry_orphan = pending_batch.pop()
                 batch_used = len(pending_batch)
