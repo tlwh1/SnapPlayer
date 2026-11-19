@@ -124,14 +124,65 @@ class ConsoleOwnerLock:
             handle.close()
 
 
-def _read_owner_manifest(path: Path, port: int) -> dict | None:
+def _read_owner_manifest(path: Path, port: int | None = None) -> dict | None:
     try:
         owner = json.loads(path.read_text(encoding="utf-8"))
-        if owner.get("port") == port and owner.get("token") and owner.get("launcher_pid"):
+        if (port is None or owner.get("port") == port) and owner.get("launcher_pid"):
             return owner
     except (OSError, ValueError, AttributeError):
         pass
     return None
+
+
+def _restart_sentinel_path(state_root: Path, launcher_pid: int) -> Path:
+    return state_root / f"console_restart_{int(launcher_pid)}.flag"
+
+
+def _write_restart_sentinel(state_root: Path, launcher_pid: int | None) -> None:
+    if not launcher_pid or int(launcher_pid) <= 0:
+        return
+    try:
+        state_root.mkdir(parents=True, exist_ok=True)
+        _restart_sentinel_path(state_root, int(launcher_pid)).write_text("1", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _consume_restart_sentinel(state_root: Path, launcher_pid: int) -> bool:
+    flag = _restart_sentinel_path(state_root, int(launcher_pid))
+    if not flag.is_file():
+        return False
+    try:
+        flag.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return True
+
+
+def _terminate_pid_tree(pid: int | None) -> None:
+    """지정 PID와 하위 프로세스 트리를 OS 레벨에서 안전 종료합니다(자기 자신/부모 콘솔 제외)."""
+    if not pid:
+        return
+    target = int(pid)
+    self_pid = os.getpid()
+    parent_pid = os.getppid() if hasattr(os, "getppid") else None
+    if target <= 0 or target == self_pid or (parent_pid and target == parent_pid):
+        return
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(target)],
+                capture_output=True,
+                check=False,
+                timeout=5.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        else:
+            import signal
+
+            os.kill(target, signal.SIGTERM)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _request_restart(host: str, port: int, token: str) -> bool:
@@ -198,6 +249,9 @@ def _run_owned_server(host: str, port: int, owner_lock: ConsoleOwnerLock) -> int
                 except subprocess.TimeoutExpired:
                     pass
             code = process.wait()
+            if _consume_restart_sentinel(state_root, launcher_pid):
+                print("[안내] 새 콘솔 요청으로 기존 서버를 인계하고 이 콘솔을 종료합니다.", flush=True)
+                return 0
             if code == 0 and not dashboard_opened and not state_file.exists():
                 # 다른 런처가 시작 경합에서 먼저 실행된 경우
                 open_dashboard_url(f"http://{host}:{port}")
@@ -213,7 +267,10 @@ def _run_owned_server(host: str, port: int, owner_lock: ConsoleOwnerLock) -> int
             close_process_job()
             if sys.platform != "win32" and process.poll() is None:
                 process.terminate()
-            process.wait(timeout=5)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
             if hasattr(process, "close"):
                 process.close()
             print("[종료 완료] 서버와 모든 하위 AI 작업 프로세스가 정리되었습니다.", flush=True)
@@ -224,32 +281,71 @@ def _run_owned_server(host: str, port: int, owner_lock: ConsoleOwnerLock) -> int
 
 
 def _wait_for_restart_owner(
-    *, host: str, port: int, old_server_pid: int | None, owner_lock: ConsoleOwnerLock,
+    *,
+    host: str,
+    port: int,
+    old_server_pid: int | None,
+    owner_lock: ConsoleOwnerLock,
+    old_launcher_pid: int | None = None,
+    state_root: Path | None = None,
+    grace_sec: float = 5.0,
 ) -> int:
-    deadline = time.monotonic() + 45.0
+    deadline = time.monotonic() + 30.0
+    force_after = time.monotonic() + max(0.0, float(grace_sec))
+    last_force_at = -1e9
     url = f"http://{host}:{port}"
-    print("[안내] 재시작 요청을 전송했습니다. 기존 콘솔과 서버 종료를 기다리는 중...", flush=True)
+    eff_state_root = state_root or (BASE_DIR / "data" / "tmp")
+    owner_path = eff_state_root / "console_owner.json"
+    print("[안내] 기존 콘솔·서버 종료를 기다린 후 현재 창에서 새로 시작합니다...", flush=True)
+
     while time.monotonic() < deadline:
-        health = probe_app_health(port, host=host, timeout=0.15)
-        if health and old_server_pid is not None and health.get("pid") != old_server_pid:
-            print("[안내] 다른 콘솔 런처가 재시작을 완료했습니다.", flush=True)
-            open_dashboard_url(f"http://{host}:{health.get('port', port)}")
-            return 0
+        now = time.monotonic()
+        health = probe_app_health(port, host=host, timeout=0.2)
         if owner_lock.acquire():
             mode, next_port = resolve_server_port(
                 "snapplayer", host=host, preferred_port=port,
             )
             if mode == "already_running":
-                if health and health.get("pid") == old_server_pid:
-                    owner_lock.release()
-                    time.sleep(0.2)
-                    continue
-                print("[안내] 재시작된 서버가 이미 준비되었습니다.", flush=True)
-                open_dashboard_url(f"http://{host}:{next_port}")
+                # 락은 회수했으나 기존 서버 소켓이 아직 내려가는 중이면 직접 종료시켜 현재 창이 반드시 인계받는다
+                live_health = health or probe_app_health(next_port, host=host, timeout=0.35)
+                live_pid = (live_health or {}).get("pid") or old_server_pid
                 owner_lock.release()
-                return 0
+                if now >= force_after and (now - last_force_at) >= 2.0:
+                    print("[안내] 기존 서버 종료 지연으로 프로세스를 직접 정리합니다...", flush=True)
+                    _write_restart_sentinel(eff_state_root, old_launcher_pid)
+                    _terminate_pid_tree(live_pid)
+                    last_force_at = time.monotonic()
+                time.sleep(0.2)
+                continue
             return _run_owned_server(host, next_port, owner_lock)
+
+        # 다른 제3의 새 런처가 이미 재시작을 완료해 락과 새 server_pid를 잡은 경우에만 양보
+        current_owner = _read_owner_manifest(owner_path)
+        current_launcher = (current_owner or {}).get("launcher_pid")
+        current_server = (current_owner or {}).get("server_pid")
+        if (
+            health
+            and current_launcher
+            and current_launcher != old_launcher_pid
+            and current_launcher != os.getpid()
+            and current_server is not None
+            and health.get("pid") == current_server
+            and health.get("pid") != old_server_pid
+        ):
+            print("[안내] 다른 신규 콘솔 런처가 이미 재시작을 완료했습니다.", flush=True)
+            open_dashboard_url(f"http://{host}:{health.get('port', port)}")
+            return 0
+
+        if now >= force_after and (now - last_force_at) >= 2.0:
+            print("[안내] 기존 콘솔 응답 지연으로 이전 콘솔·서버를 직접 정리합니다...", flush=True)
+            _write_restart_sentinel(eff_state_root, old_launcher_pid)
+            live_pid = (health or {}).get("pid") or old_server_pid
+            _terminate_pid_tree(live_pid)
+            if old_launcher_pid and old_launcher_pid != os.getpid():
+                _terminate_pid_tree(old_launcher_pid)
+            last_force_at = time.monotonic()
         time.sleep(0.2)
+
     print("[오류] 기존 콘솔의 종료 대기가 시간 초과되었습니다.", flush=True)
     print("[안내] 기존 대시보드 창은 계속 사용할 수 있습니다.", flush=True)
     open_dashboard_url(url)
@@ -269,12 +365,33 @@ def run_console(*, restart: bool = False) -> int:
     state_root = BASE_DIR / "data" / "tmp"
     state_root.mkdir(parents=True, exist_ok=True)
     owner_lock = ConsoleOwnerLock(state_root / "console_owner.lock")
+    owner_path = state_root / "console_owner.json"
 
     if owner_lock.acquire():
         mode, port = resolve_server_port(
             "snapplayer", host=host, preferred_port=preferred_port,
         )
         if mode == "already_running":
+            if restart:
+                owner = _read_owner_manifest(owner_path, port)
+                health = probe_app_health(port, host=host, timeout=0.35)
+                old_server_pid = (health or {}).get("pid") or (owner or {}).get("server_pid")
+                old_launcher_pid = (owner or {}).get("launcher_pid")
+                print("[재시작] 기존 실행 중인 서버를 종료하고 현재 콘솔에서 새로 시작합니다...", flush=True)
+                requested = bool(owner and owner.get("token") and _request_restart(host, port, owner["token"]))
+                owner_lock.release()
+                if not requested:
+                    _write_restart_sentinel(state_root, old_launcher_pid)
+                    _terminate_pid_tree(old_server_pid)
+                return _wait_for_restart_owner(
+                    host=host,
+                    port=port,
+                    old_server_pid=old_server_pid,
+                    old_launcher_pid=old_launcher_pid,
+                    owner_lock=owner_lock,
+                    state_root=state_root,
+                    grace_sec=5.0 if requested else 0.5,
+                )
             print("[안내] SnapPlayer가 이미 실행 중입니다. 기존 대시보드를 엽니다.", flush=True)
             print(
                 "[안내] 수동 실행된 이전 서버라 자동 재시작할 수 없습니다. "
@@ -290,19 +407,41 @@ def run_console(*, restart: bool = False) -> int:
         "snapplayer", host=host, preferred_port=preferred_port,
     )
     if mode == "already_running":
-        owner = _read_owner_manifest(state_root / "console_owner.json", port)
-        if restart and owner and _request_restart(host, port, owner["token"]):
-            print("[재시작] 이미 실행 중인 SnapPlayer를 종료하고 최신 코드로 다시 시작합니다...", flush=True)
+        owner = _read_owner_manifest(owner_path, port) or _read_owner_manifest(owner_path)
+        health = probe_app_health(port, host=host, timeout=0.35)
+        old_server_pid = (health or {}).get("pid") or (owner or {}).get("server_pid")
+        old_launcher_pid = (owner or {}).get("launcher_pid")
+        if restart:
+            requested = bool(owner and owner.get("token") and _request_restart(host, port, owner["token"]))
+            if requested:
+                print("[재시작] 이미 실행 중인 SnapPlayer를 종료하고 최신 코드로 다시 시작합니다...", flush=True)
+            else:
+                print("[재시작] 기존 서버 응답 지연/관리 토큰 부재로 이전 실행을 직접 종료하고 새로 시작합니다...", flush=True)
+                _write_restart_sentinel(state_root, old_launcher_pid)
+                _terminate_pid_tree(old_server_pid)
+                _terminate_pid_tree(old_launcher_pid)
             return _wait_for_restart_owner(
-                host=host, port=port, old_server_pid=owner.get("server_pid"), owner_lock=owner_lock,
+                host=host,
+                port=port,
+                old_server_pid=old_server_pid,
+                old_launcher_pid=old_launcher_pid,
+                owner_lock=owner_lock,
+                state_root=state_root,
+                grace_sec=5.0 if requested else 0.5,
             )
         print("[안내] SnapPlayer가 이미 실행 중입니다. 기존 대시보드를 엽니다.", flush=True)
-        if restart:
-            print("[안내] 수동 실행된 이전 서버(관리 토큰 없음)라 기존 대시보드만 엽니다.", flush=True)
         open_dashboard_url(f"http://{host}:{port}")
         return 0
 
-    # 기존 소유 콘솔이 잠금을 먼저 잡았으나 아직 포트를 바인딩하기 전인 경우 대기
+    # 기존 소유 콘솔이 잠금을 먼저 잡았으나 아직 포트를 바인딩하기 전인 경우
+    if restart:
+        owner = _read_owner_manifest(owner_path)
+        if owner and owner.get("launcher_pid") and owner.get("launcher_pid") != os.getpid():
+            print("[재시작] 시작 대기 중인 이전 콘솔을 정리하고 현재 창에서 새로 시작합니다...", flush=True)
+            _write_restart_sentinel(state_root, owner.get("launcher_pid"))
+            _terminate_pid_tree(owner.get("server_pid"))
+            _terminate_pid_tree(owner.get("launcher_pid"))
+
     deadline = time.monotonic() + 20.0
     while time.monotonic() < deadline:
         if owner_lock.acquire():
@@ -310,13 +449,19 @@ def run_console(*, restart: bool = False) -> int:
                 "snapplayer", host=host, preferred_port=preferred_port,
             )
             if mode == "already_running":
+                if restart:
+                    health = probe_app_health(port, host=host, timeout=0.35)
+                    owner_lock.release()
+                    _terminate_pid_tree((health or {}).get("pid"))
+                    time.sleep(0.2)
+                    continue
                 print("[안내] 기존 콘솔에서 SnapPlayer가 시작되었습니다. 대시보드를 엽니다.", flush=True)
                 open_dashboard_url(f"http://{host}:{port}")
                 owner_lock.release()
                 return 0
             return _run_owned_server(host, port, owner_lock)
         current = probe_app_health(port, host=host, timeout=0.15)
-        if current:
+        if current and not restart:
             print("[안내] 기존 콘솔에서 SnapPlayer가 시작 중입니다. 대시보드를 엽니다.", flush=True)
             open_dashboard_url(f"http://{host}:{current.get('port', port)}")
             return 0

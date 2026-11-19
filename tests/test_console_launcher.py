@@ -161,3 +161,82 @@ def test_sse_iter_queue_unblocks_immediately_on_server_shutdown() -> None:
     assert len(items) == 1
     assert '"ok": true' in items[0]
     assert cleaned is True
+
+
+def test_restart_does_not_exit_new_console_when_http_restart_fails_or_lock_races(tmp_path, monkeypatch):
+    owner_dir = tmp_path / 'data' / 'tmp'
+    owner_dir.mkdir(parents=True)
+    (owner_dir / 'console_owner.json').write_text(json.dumps({
+        'launcher_pid': 777,
+        'server_pid': 888,
+        'port': 4900,
+        'token': 'old-token',
+    }), encoding='utf-8')
+
+    killed: list[int | None] = []
+    started: list[tuple[str, int]] = []
+
+    class FakeLock:
+        def __init__(self, _path):
+            self.calls = 0
+
+        def acquire(self):
+            self.calls += 1
+            # 첫 확인은 기존 런처(777) 보유, 이후 락 해제
+            return self.calls >= 2
+
+        def release(self):
+            pass
+
+    resolve_seq = iter([
+        ('already_running', 4900),
+        ('already_running', 4900),  # 락은 회수됐지만 소켓 종료 중인 레이스 상황
+        ('bind', 4900),
+    ])
+    monkeypatch.setattr(launcher, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(launcher, 'ConsoleOwnerLock', FakeLock)
+    monkeypatch.setattr(launcher, 'load_settings', lambda: SimpleNamespace(substream_host='127.0.0.1', substream_port=4900))
+    monkeypatch.setattr(launcher, 'resolve_server_port', lambda *a, **kw: next(resolve_seq, ('bind', 4900)))
+    monkeypatch.setattr(launcher, 'probe_app_health', lambda *a, **kw: None)
+    monkeypatch.setattr(launcher, '_request_restart', lambda *a, **kw: False)
+    monkeypatch.setattr(launcher, '_terminate_pid_tree', lambda pid: killed.append(pid))
+    monkeypatch.setattr(launcher.time, 'sleep', lambda _s: None)
+    monkeypatch.setattr(launcher, '_run_owned_server', lambda host, port, lock: started.append((host, port)) or 0)
+
+    rc = launcher.run_console(restart=True)
+    assert rc == 0
+    assert started == [('127.0.0.1', 4900)]
+    assert 888 in killed and 777 in killed
+    assert launcher._restart_sentinel_path(owner_dir, 777).is_file()
+
+
+def test_restart_from_unlocked_orphan_server_takes_over_current_console(tmp_path, monkeypatch):
+    killed: list[int | None] = []
+    started: list[int] = []
+
+    class FreeLock:
+        def __init__(self, _path):
+            pass
+
+        def acquire(self):
+            return True
+
+        def release(self):
+            pass
+
+    resolve_seq = iter([('already_running', 4900), ('bind', 4900)])
+    monkeypatch.setattr(launcher, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(launcher, 'ConsoleOwnerLock', FreeLock)
+    monkeypatch.setattr(launcher, 'load_settings', lambda: SimpleNamespace(substream_host='127.0.0.1', substream_port=4900))
+    monkeypatch.setattr(launcher, 'resolve_server_port', lambda *a, **kw: next(resolve_seq, ('bind', 4900)))
+    monkeypatch.setattr(launcher, 'probe_app_health', lambda *a, **kw: {'app': 'snapplayer', 'pid': 9001})
+    monkeypatch.setattr(launcher, '_request_restart', lambda *a, **kw: False)
+    monkeypatch.setattr(launcher, '_terminate_pid_tree', lambda pid: killed.append(pid))
+    monkeypatch.setattr(launcher.time, 'sleep', lambda _s: None)
+    monkeypatch.setattr(launcher, '_run_owned_server', lambda host, port, lock: started.append(port) or 0)
+
+    rc = launcher.run_console(restart=True)
+    assert rc == 0
+    assert 9001 in killed
+    assert started == [4900]
+
