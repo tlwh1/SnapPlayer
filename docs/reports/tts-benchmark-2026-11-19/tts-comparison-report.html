@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SnapPlayer TTS 다국어 비교 벤치마크 (Supertonic-3 vs Qwen3 vs CosyVoice3-0.5B)</title>
+<title>SnapPlayer TTS 다국어 비교 벤치마크 (Edge-TTS vs Supertonic-3 vs Qwen3 vs CosyVoice3)</title>
 <style>
   :root {
     --bg: #0b1120; --panel: #111827; --card: #162033; --border: #263552;
@@ -59,8 +59,8 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>TTS 엔진 다국어 비교 벤치마크 (Supertonic-3 vs Qwen3 0.6B vs Fun-CosyVoice3-0.5B)</h1>
-    <p class="subtitle">동일한 한·영·일·중 5개 문장에 대해 실제 로컬 실행 속도(첫 패킷/전체 합성/RTF)와 음질을 선택적으로 비교 청취할 수 있습니다. (RTF &lt; 1.0 = 실시간보다 빠름)</p>
+    <h1>TTS 엔진 다국어 비교 벤치마크 (Edge-TTS vs Supertonic-3 vs Qwen3 0.6B vs CosyVoice3)</h1>
+    <p class="subtitle">동일한 한·영·일·중 5개 문장에 대해 실제 실행 속도(첫 패킷/전체 합성/RTF)와 음질을 선택적으로 비교 청취할 수 있습니다. (RTF &lt; 1.0 = 실시간보다 빠름)</p>
     <div class="ref-box">
       <div><strong>제로샷 원음 클론 공통 참조 음성</strong><br><small class="muted">원문: 希望你以后能够做的比我还好呦。</small></div>
       <audio controls preload="metadata" src="audio/ref_prompt.wav" style="max-width:340px;"></audio>
@@ -71,9 +71,10 @@
     <h2>1. 속도 · 리소스 요약 비교</h2>
     <div class="sub-note" style="margin-bottom: 12px; font-size: 12.5px; line-height: 1.55;">
       <strong>실측 환경:</strong> NVIDIA RTX 4080 (16 GB) · 측정 당시 백그라운드 SnapPlayer 서버(Whisper + Gemma-3)가 VRAM 13,847 MB를 점유 중(여유 VRAM 2,202 MB).<br>
+      • <strong>Edge-TTS (클라우드 WebSocket · SunHi 등):</strong> 로컬 GPU VRAM <code>0 MB</code> · CPU 부담 거의 없음. 한국어 기준 첫 소리 <code>430~557ms</code>, 전체 <code>0.87~1.27s</code> (<code>RTF 0.121~0.232</code>). 단 <code>en_short(AvaMultilingual)</code>에서 일시적 네트워크 지연(<code>13.47s</code>) 관측 → 실서비스 적용 시 <strong>타임아웃/오프라인 → Supertonic-3 자동 폴백</strong> 필수.<br>
       • <strong>Supertonic-3 (CPU ONNX):</strong> GPU VRAM 0 MB 사용, 평균 <code>RTF 0.123</code> (약 0.69s/문장). 단, 중국어(zh)는 공식 미지원으로 <code>na</code> 폴백 처리됨.<br>
       • <strong>Qwen3 0.6B (Faster-Qwen3-TTS + CUDA Graph):</strong> 성우 모드 평균 <code>RTF 0.261</code>, 원음 클론 평균 <code>RTF 0.266</code> (약 1.0~2.0s/문장, 초기 로드·CUDA Graph 캡처 12~30s).<br>
-      • <strong>Fun-CosyVoice3-0.5B (PyTorch fp16, Windows TensorRT/vLLM 미적용):</strong> 피크 VRAM <code>4,990 MB</code>로 여유 VRAM(2.2 GB)을 초과해 공유 RAM 스필이 발생하며 <code>RTF 1.91~2.62</code>(약 8~15s/문장)로 지연됨.
+      • <strong>Fun-CosyVoice3-0.5B (폐기 · PyTorch fp16):</strong> 피크 VRAM <code>4,990 MB</code>로 여유 VRAM 초과·메모리 스필 발생 (<code>RTF 2.04~2.32</code>).
     </div>
     <table>
       <thead>
@@ -88,6 +89,21 @@
       </thead>
       <tbody>
         
+            <tr data-engine-row="edge_tts">
+              <td><strong>Edge-TTS (클라우드 신경망 · SunHi)</strong><br><small class="muted">Cloud WebSocket (VRAM 0 / CPU ~0%)</small></td>
+              <td>0.00s</td>
+              <td><strong>1273 ms</strong></td>
+              <td>3.878s</td>
+              <td>
+                <div class="rtf-wrap">
+                  <span class="badge warn">RTF 0.758</span>
+                  <small class="muted">한국어 0.176</small>
+                </div>
+                <div class="bar-track"><div class="bar-fill warn" style="width:32.6%"></div></div>
+              </td>
+              <td>0 MB (CPU)</td>
+            </tr>
+            
             <tr data-engine-row="supertonic3">
               <td><strong>Supertonic-3 (CPU ONNX · F1)</strong><br><small class="muted">CPU (ONNX Runtime)</small></td>
               <td>0.91s</td>
@@ -101,36 +117,6 @@
                 <div class="bar-track"><div class="bar-fill good" style="width:5.3%"></div></div>
               </td>
               <td>0 MB (CPU)</td>
-            </tr>
-            
-            <tr data-engine-row="cosyvoice3_stream">
-              <td><strong>Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</strong><br><small class="muted">CUDA (fp16 · stream=True)</small></td>
-              <td>11.34s</td>
-              <td><strong>7453 ms</strong></td>
-              <td>11.925s</td>
-              <td>
-                <div class="rtf-wrap">
-                  <span class="badge slow">RTF 2.322</span>
-                  <small class="muted">한국어 2.599</small>
-                </div>
-                <div class="bar-track"><div class="bar-fill slow" style="width:100%"></div></div>
-              </td>
-              <td>4990 MB</td>
-            </tr>
-            
-            <tr data-engine-row="cosyvoice3_full">
-              <td><strong>Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</strong><br><small class="muted">CUDA (fp16)</small></td>
-              <td>11.34s</td>
-              <td><strong>10365 ms</strong></td>
-              <td>10.417s</td>
-              <td>
-                <div class="rtf-wrap">
-                  <span class="badge slow">RTF 2.039</span>
-                  <small class="muted">한국어 1.953</small>
-                </div>
-                <div class="bar-track"><div class="bar-fill slow" style="width:87.8%"></div></div>
-              </td>
-              <td>4990 MB</td>
             </tr>
             
             <tr data-engine-row="qwen3_custom">
@@ -163,6 +149,36 @@
               <td>별도 워커(VRAM 점유)</td>
             </tr>
             
+            <tr data-engine-row="cosyvoice3_stream">
+              <td><strong>Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</strong><br><small class="muted">CUDA (fp16 · stream=True)</small></td>
+              <td>11.34s</td>
+              <td><strong>7453 ms</strong></td>
+              <td>11.925s</td>
+              <td>
+                <div class="rtf-wrap">
+                  <span class="badge slow">RTF 2.322</span>
+                  <small class="muted">한국어 2.599</small>
+                </div>
+                <div class="bar-track"><div class="bar-fill slow" style="width:100%"></div></div>
+              </td>
+              <td>4990 MB</td>
+            </tr>
+            
+            <tr data-engine-row="cosyvoice3_full">
+              <td><strong>Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</strong><br><small class="muted">CUDA (fp16)</small></td>
+              <td>11.34s</td>
+              <td><strong>10365 ms</strong></td>
+              <td>10.417s</td>
+              <td>
+                <div class="rtf-wrap">
+                  <span class="badge slow">RTF 2.039</span>
+                  <small class="muted">한국어 1.953</small>
+                </div>
+                <div class="bar-track"><div class="bar-fill slow" style="width:87.8%"></div></div>
+              </td>
+              <td>4990 MB</td>
+            </tr>
+            
       </tbody>
     </table>
   </section>
@@ -181,18 +197,13 @@
         <strong style="font-size:13px;">엔진 선택:</strong>
         
         <label class="chip active">
+          <input type="checkbox" class="engine-filter" value="edge_tts" checked>
+          <span>Edge-TTS (클라우드 신경망 · SunHi)</span>
+        </label>
+        
+        <label class="chip active">
           <input type="checkbox" class="engine-filter" value="supertonic3" checked>
           <span>Supertonic-3 (CPU ONNX · F1)</span>
-        </label>
-        
-        <label class="chip active">
-          <input type="checkbox" class="engine-filter" value="cosyvoice3_stream" checked>
-          <span>Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
-        </label>
-        
-        <label class="chip active">
-          <input type="checkbox" class="engine-filter" value="cosyvoice3_full" checked>
-          <span>Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
         </label>
         
         <label class="chip active">
@@ -203,6 +214,16 @@
         <label class="chip active">
           <input type="checkbox" class="engine-filter" value="qwen3_clone" checked>
           <span>Qwen3 0.6B (원음 클론 · GPU)</span>
+        </label>
+        
+        <label class="chip active">
+          <input type="checkbox" class="engine-filter" value="cosyvoice3_stream" checked>
+          <span>Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
+        </label>
+        
+        <label class="chip active">
+          <input type="checkbox" class="engine-filter" value="cosyvoice3_full" checked>
+          <span>Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
         </label>
         
       </div>
@@ -221,6 +242,20 @@
               </div>
               <div class="cards-grid">
                 
+                <div class="engine-card" data-engine="edge_tts">
+                  <div class="card-head">
+                    <span class="eng-name">Edge-TTS (클라우드 신경망 · SunHi)</span>
+                    <span class="badge good">RTF 0.232</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>557ms</b></span>
+                    <span>합성: <b>1.270s</b></span>
+                    <span>길이: <b>5.47s</b></span>
+                  </div>
+                  <div class="sub-note">음성: ko-KR-SunHiNeural</div>
+                  <audio controls preload="metadata" src="audio/edge_tts_ko_short.wav" data-case="ko_short" data-engine-audio="edge_tts"></audio>
+                </div>
+                
                 <div class="engine-card" data-engine="supertonic3">
                   <div class="card-head">
                     <span class="eng-name">Supertonic-3 (CPU ONNX · F1)</span>
@@ -233,34 +268,6 @@
                   </div>
                   
                   <audio controls preload="metadata" src="audio/supertonic3_ko_short.wav" data-case="ko_short" data-engine-audio="supertonic3"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_stream">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
-                    <span class="badge slow">RTF 2.615</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>3135ms</b></span>
-                    <span>합성: <b>10.668s</b></span>
-                    <span>길이: <b>4.08s</b></span>
-                  </div>
-                  
-                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_ko_short.wav" data-case="ko_short" data-engine-audio="cosyvoice3_stream"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_full">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
-                    <span class="badge slow">RTF 1.995</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>8260ms</b></span>
-                    <span>합성: <b>8.301s</b></span>
-                    <span>길이: <b>4.16s</b></span>
-                  </div>
-                  
-                  <audio controls preload="metadata" src="audio/cosyvoice3_full_ko_short.wav" data-case="ko_short" data-engine-audio="cosyvoice3_full"></audio>
                 </div>
                 
                 <div class="engine-card" data-engine="qwen3_custom">
@@ -291,6 +298,34 @@
                   <audio controls preload="metadata" src="audio/qwen3_clone_ko_short.wav" data-case="ko_short" data-engine-audio="qwen3_clone"></audio>
                 </div>
                 
+                <div class="engine-card" data-engine="cosyvoice3_stream">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
+                    <span class="badge slow">RTF 2.615</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>3135ms</b></span>
+                    <span>합성: <b>10.668s</b></span>
+                    <span>길이: <b>4.08s</b></span>
+                  </div>
+                  
+                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_ko_short.wav" data-case="ko_short" data-engine-audio="cosyvoice3_stream"></audio>
+                </div>
+                
+                <div class="engine-card" data-engine="cosyvoice3_full">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
+                    <span class="badge slow">RTF 1.995</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>8260ms</b></span>
+                    <span>합성: <b>8.301s</b></span>
+                    <span>길이: <b>4.16s</b></span>
+                  </div>
+                  
+                  <audio controls preload="metadata" src="audio/cosyvoice3_full_ko_short.wav" data-case="ko_short" data-engine-audio="cosyvoice3_full"></audio>
+                </div>
+                
               </div>
             </section>
             
@@ -304,6 +339,20 @@
               </div>
               <div class="cards-grid">
                 
+                <div class="engine-card" data-engine="edge_tts">
+                  <div class="card-head">
+                    <span class="eng-name">Edge-TTS (클라우드 신경망 · SunHi)</span>
+                    <span class="badge good">RTF 0.121</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>430ms</b></span>
+                    <span>합성: <b>0.865s</b></span>
+                    <span>길이: <b>7.15s</b></span>
+                  </div>
+                  <div class="sub-note">음성: ko-KR-SunHiNeural</div>
+                  <audio controls preload="metadata" src="audio/edge_tts_ko_num.wav" data-case="ko_num" data-engine-audio="edge_tts"></audio>
+                </div>
+                
                 <div class="engine-card" data-engine="supertonic3">
                   <div class="card-head">
                     <span class="eng-name">Supertonic-3 (CPU ONNX · F1)</span>
@@ -316,34 +365,6 @@
                   </div>
                   
                   <audio controls preload="metadata" src="audio/supertonic3_ko_num.wav" data-case="ko_num" data-engine-audio="supertonic3"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_stream">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
-                    <span class="badge slow">RTF 2.583</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>9274ms</b></span>
-                    <span>합성: <b>15.702s</b></span>
-                    <span>길이: <b>6.08s</b></span>
-                  </div>
-                  
-                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_ko_num.wav" data-case="ko_num" data-engine-audio="cosyvoice3_stream"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_full">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
-                    <span class="badge slow">RTF 1.911</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>10111ms</b></span>
-                    <span>합성: <b>10.165s</b></span>
-                    <span>길이: <b>5.32s</b></span>
-                  </div>
-                  
-                  <audio controls preload="metadata" src="audio/cosyvoice3_full_ko_num.wav" data-case="ko_num" data-engine-audio="cosyvoice3_full"></audio>
                 </div>
                 
                 <div class="engine-card" data-engine="qwen3_custom">
@@ -374,6 +395,34 @@
                   <audio controls preload="metadata" src="audio/qwen3_clone_ko_num.wav" data-case="ko_num" data-engine-audio="qwen3_clone"></audio>
                 </div>
                 
+                <div class="engine-card" data-engine="cosyvoice3_stream">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
+                    <span class="badge slow">RTF 2.583</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>9274ms</b></span>
+                    <span>합성: <b>15.702s</b></span>
+                    <span>길이: <b>6.08s</b></span>
+                  </div>
+                  
+                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_ko_num.wav" data-case="ko_num" data-engine-audio="cosyvoice3_stream"></audio>
+                </div>
+                
+                <div class="engine-card" data-engine="cosyvoice3_full">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
+                    <span class="badge slow">RTF 1.911</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>10111ms</b></span>
+                    <span>합성: <b>10.165s</b></span>
+                    <span>길이: <b>5.32s</b></span>
+                  </div>
+                  
+                  <audio controls preload="metadata" src="audio/cosyvoice3_full_ko_num.wav" data-case="ko_num" data-engine-audio="cosyvoice3_full"></audio>
+                </div>
+                
               </div>
             </section>
             
@@ -387,6 +436,20 @@
               </div>
               <div class="cards-grid">
                 
+                <div class="engine-card" data-engine="edge_tts">
+                  <div class="card-head">
+                    <span class="eng-name">Edge-TTS (클라우드 신경망 · SunHi)</span>
+                    <span class="badge slow">RTF 2.738</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>2680ms</b></span>
+                    <span>합성: <b>13.473s</b></span>
+                    <span>길이: <b>4.92s</b></span>
+                  </div>
+                  <div class="sub-note">음성: en-US-AvaMultilingualNeural</div>
+                  <audio controls preload="metadata" src="audio/edge_tts_en_short.wav" data-case="en_short" data-engine-audio="edge_tts"></audio>
+                </div>
+                
                 <div class="engine-card" data-engine="supertonic3">
                   <div class="card-head">
                     <span class="eng-name">Supertonic-3 (CPU ONNX · F1)</span>
@@ -399,34 +462,6 @@
                   </div>
                   
                   <audio controls preload="metadata" src="audio/supertonic3_en_short.wav" data-case="en_short" data-engine-audio="supertonic3"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_stream">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
-                    <span class="badge slow">RTF 2.353</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>8738ms</b></span>
-                    <span>합성: <b>11.767s</b></span>
-                    <span>길이: <b>5.00s</b></span>
-                  </div>
-                  
-                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_en_short.wav" data-case="en_short" data-engine-audio="cosyvoice3_stream"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_full">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
-                    <span class="badge slow">RTF 2.011</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>12255ms</b></span>
-                    <span>합성: <b>12.305s</b></span>
-                    <span>길이: <b>6.12s</b></span>
-                  </div>
-                  
-                  <audio controls preload="metadata" src="audio/cosyvoice3_full_en_short.wav" data-case="en_short" data-engine-audio="cosyvoice3_full"></audio>
                 </div>
                 
                 <div class="engine-card" data-engine="qwen3_custom">
@@ -457,6 +492,34 @@
                   <audio controls preload="metadata" src="audio/qwen3_clone_en_short.wav" data-case="en_short" data-engine-audio="qwen3_clone"></audio>
                 </div>
                 
+                <div class="engine-card" data-engine="cosyvoice3_stream">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
+                    <span class="badge slow">RTF 2.353</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>8738ms</b></span>
+                    <span>합성: <b>11.767s</b></span>
+                    <span>길이: <b>5.00s</b></span>
+                  </div>
+                  
+                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_en_short.wav" data-case="en_short" data-engine-audio="cosyvoice3_stream"></audio>
+                </div>
+                
+                <div class="engine-card" data-engine="cosyvoice3_full">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
+                    <span class="badge slow">RTF 2.011</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>12255ms</b></span>
+                    <span>합성: <b>12.305s</b></span>
+                    <span>길이: <b>6.12s</b></span>
+                  </div>
+                  
+                  <audio controls preload="metadata" src="audio/cosyvoice3_full_en_short.wav" data-case="en_short" data-engine-audio="cosyvoice3_full"></audio>
+                </div>
+                
               </div>
             </section>
             
@@ -470,6 +533,20 @@
               </div>
               <div class="cards-grid">
                 
+                <div class="engine-card" data-engine="edge_tts">
+                  <div class="card-head">
+                    <span class="eng-name">Edge-TTS (클라우드 신경망 · SunHi)</span>
+                    <span class="badge good">RTF 0.398</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>1787ms</b></span>
+                    <span>합성: <b>2.549s</b></span>
+                    <span>길이: <b>6.41s</b></span>
+                  </div>
+                  <div class="sub-note">음성: ja-JP-NanamiNeural</div>
+                  <audio controls preload="metadata" src="audio/edge_tts_ja_short.wav" data-case="ja_short" data-engine-audio="edge_tts"></audio>
+                </div>
+                
                 <div class="engine-card" data-engine="supertonic3">
                   <div class="card-head">
                     <span class="eng-name">Supertonic-3 (CPU ONNX · F1)</span>
@@ -482,34 +559,6 @@
                   </div>
                   
                   <audio controls preload="metadata" src="audio/supertonic3_ja_short.wav" data-case="ja_short" data-engine-audio="supertonic3"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_stream">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
-                    <span class="badge slow">RTF 2.228</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>9189ms</b></span>
-                    <span>합성: <b>14.524s</b></span>
-                    <span>길이: <b>6.52s</b></span>
-                  </div>
-                  <div class="sub-note">변환 입력: コンニチハテンキガイイデスネ。イッショニアタタカイコーヒーデモノミマセンカ。</div>
-                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_ja_short.wav" data-case="ja_short" data-engine-audio="cosyvoice3_stream"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_full">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
-                    <span class="badge slow">RTF 2.262</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>12876ms</b></span>
-                    <span>합성: <b>12.937s</b></span>
-                    <span>길이: <b>5.72s</b></span>
-                  </div>
-                  <div class="sub-note">변환 입력: コンニチハテンキガイイデスネ。イッショニアタタカイコーヒーデモノミマセンカ。</div>
-                  <audio controls preload="metadata" src="audio/cosyvoice3_full_ja_short.wav" data-case="ja_short" data-engine-audio="cosyvoice3_full"></audio>
                 </div>
                 
                 <div class="engine-card" data-engine="qwen3_custom">
@@ -540,6 +589,34 @@
                   <audio controls preload="metadata" src="audio/qwen3_clone_ja_short.wav" data-case="ja_short" data-engine-audio="qwen3_clone"></audio>
                 </div>
                 
+                <div class="engine-card" data-engine="cosyvoice3_stream">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
+                    <span class="badge slow">RTF 2.228</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>9189ms</b></span>
+                    <span>합성: <b>14.524s</b></span>
+                    <span>길이: <b>6.52s</b></span>
+                  </div>
+                  <div class="sub-note">변환 입력: コンニチハテンキガイイデスネ。イッショニアタタカイコーヒーデモノミマセンカ。</div>
+                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_ja_short.wav" data-case="ja_short" data-engine-audio="cosyvoice3_stream"></audio>
+                </div>
+                
+                <div class="engine-card" data-engine="cosyvoice3_full">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
+                    <span class="badge slow">RTF 2.262</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>12876ms</b></span>
+                    <span>합성: <b>12.937s</b></span>
+                    <span>길이: <b>5.72s</b></span>
+                  </div>
+                  <div class="sub-note">변환 입력: コンニチハテンキガイイデスネ。イッショニアタタカイコーヒーデモノミマセンカ。</div>
+                  <audio controls preload="metadata" src="audio/cosyvoice3_full_ja_short.wav" data-case="ja_short" data-engine-audio="cosyvoice3_full"></audio>
+                </div>
+                
               </div>
             </section>
             
@@ -553,6 +630,20 @@
               </div>
               <div class="cards-grid">
                 
+                <div class="engine-card" data-engine="edge_tts">
+                  <div class="card-head">
+                    <span class="eng-name">Edge-TTS (클라우드 신경망 · SunHi)</span>
+                    <span class="badge good">RTF 0.302</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>912ms</b></span>
+                    <span>합성: <b>1.231s</b></span>
+                    <span>길이: <b>4.08s</b></span>
+                  </div>
+                  <div class="sub-note">음성: zh-CN-XiaoxiaoNeural</div>
+                  <audio controls preload="metadata" src="audio/edge_tts_zh_short.wav" data-case="zh_short" data-engine-audio="edge_tts"></audio>
+                </div>
+                
                 <div class="engine-card" data-engine="supertonic3">
                   <div class="card-head">
                     <span class="eng-name">Supertonic-3 (CPU ONNX · F1)</span>
@@ -565,34 +656,6 @@
                   </div>
                   
                   <audio controls preload="metadata" src="audio/supertonic3_zh_short.wav" data-case="zh_short" data-engine-audio="supertonic3"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_stream">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
-                    <span class="badge slow">RTF 1.832</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>6926ms</b></span>
-                    <span>합성: <b>6.963s</b></span>
-                    <span>길이: <b>3.80s</b></span>
-                  </div>
-                  
-                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_zh_short.wav" data-case="zh_short" data-engine-audio="cosyvoice3_stream"></audio>
-                </div>
-                
-                <div class="engine-card" data-engine="cosyvoice3_full">
-                  <div class="card-head">
-                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
-                    <span class="badge slow">RTF 2.014</span>
-                  </div>
-                  <div class="metrics-row">
-                    <span>첫 소리: <b>8324ms</b></span>
-                    <span>합성: <b>8.378s</b></span>
-                    <span>길이: <b>4.16s</b></span>
-                  </div>
-                  
-                  <audio controls preload="metadata" src="audio/cosyvoice3_full_zh_short.wav" data-case="zh_short" data-engine-audio="cosyvoice3_full"></audio>
                 </div>
                 
                 <div class="engine-card" data-engine="qwen3_custom">
@@ -621,6 +684,34 @@
                   </div>
                   
                   <audio controls preload="metadata" src="audio/qwen3_clone_zh_short.wav" data-case="zh_short" data-engine-audio="qwen3_clone"></audio>
+                </div>
+                
+                <div class="engine-card" data-engine="cosyvoice3_stream">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)</span>
+                    <span class="badge slow">RTF 1.832</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>6926ms</b></span>
+                    <span>합성: <b>6.963s</b></span>
+                    <span>길이: <b>3.80s</b></span>
+                  </div>
+                  
+                  <audio controls preload="metadata" src="audio/cosyvoice3_stream_zh_short.wav" data-case="zh_short" data-engine-audio="cosyvoice3_stream"></audio>
+                </div>
+                
+                <div class="engine-card" data-engine="cosyvoice3_full">
+                  <div class="card-head">
+                    <span class="eng-name">Fun-CosyVoice3-0.5B (GPU fp16 · 일반)</span>
+                    <span class="badge slow">RTF 2.014</span>
+                  </div>
+                  <div class="metrics-row">
+                    <span>첫 소리: <b>8324ms</b></span>
+                    <span>합성: <b>8.378s</b></span>
+                    <span>길이: <b>4.16s</b></span>
+                  </div>
+                  
+                  <audio controls preload="metadata" src="audio/cosyvoice3_full_zh_short.wav" data-case="zh_short" data-engine-audio="cosyvoice3_full"></audio>
                 </div>
                 
               </div>

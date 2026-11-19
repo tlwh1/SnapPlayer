@@ -30,6 +30,7 @@ def main() -> None:
 
     engines: dict[str, dict] = {}
     engines.update(_load_json("results_baseline.json"))
+    engines.update(_load_json("results_edge_tts.json"))
     engines.update(_load_json("results_cosyvoice3.json"))
 
     if not engines:
@@ -38,11 +39,12 @@ def main() -> None:
     engine_order = [
         k
         for k in (
+            "edge_tts",
             "supertonic3",
-            "cosyvoice3_stream",
-            "cosyvoice3_full",
             "qwen3_custom",
             "qwen3_clone",
+            "cosyvoice3_stream",
+            "cosyvoice3_full",
         )
         if k in engines
     ]
@@ -119,7 +121,9 @@ def main() -> None:
             rtf = match["rtf"]
             rtf_cls = "good" if rtf <= 0.4 else ("warn" if rtf <= 1.0 else "slow")
             note_html = ""
-            if match.get("input_text_used") and match["input_text_used"] != case["text"]:
+            if match.get("note"):
+                note_html = f'<div class="sub-note">{esc(match["note"])}</div>'
+            elif match.get("input_text_used") and match["input_text_used"] != case["text"]:
                 note_html = f'<div class="sub-note">변환 입력: {esc(match["input_text_used"])}</div>'
             cards.append(
                 f"""
@@ -161,7 +165,7 @@ def main() -> None:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SnapPlayer TTS 다국어 비교 벤치마크 (Supertonic-3 vs Qwen3 vs CosyVoice3-0.5B)</title>
+<title>SnapPlayer TTS 다국어 비교 벤치마크 (Edge-TTS vs Supertonic-3 vs Qwen3 vs CosyVoice3)</title>
 <style>
   :root {{
     --bg: #0b1120; --panel: #111827; --card: #162033; --border: #263552;
@@ -217,8 +221,8 @@ def main() -> None:
 <body>
 <div class="wrap">
   <header>
-    <h1>TTS 엔진 다국어 비교 벤치마크 (Supertonic-3 vs Qwen3 0.6B vs Fun-CosyVoice3-0.5B)</h1>
-    <p class="subtitle">동일한 한·영·일·중 5개 문장에 대해 실제 로컬 실행 속도(첫 패킷/전체 합성/RTF)와 음질을 선택적으로 비교 청취할 수 있습니다. (RTF &lt; 1.0 = 실시간보다 빠름)</p>
+    <h1>TTS 엔진 다국어 비교 벤치마크 (Edge-TTS vs Supertonic-3 vs Qwen3 0.6B vs CosyVoice3)</h1>
+    <p class="subtitle">동일한 한·영·일·중 5개 문장에 대해 실제 실행 속도(첫 패킷/전체 합성/RTF)와 음질을 선택적으로 비교 청취할 수 있습니다. (RTF &lt; 1.0 = 실시간보다 빠름)</p>
     <div class="ref-box">
       <div><strong>제로샷 원음 클론 공통 참조 음성</strong><br><small class="muted">원문: {esc(cases_meta['ref_text'])}</small></div>
       <audio controls preload="metadata" src="audio/ref_prompt.wav" style="max-width:340px;"></audio>
@@ -229,9 +233,10 @@ def main() -> None:
     <h2>1. 속도 · 리소스 요약 비교</h2>
     <div class="sub-note" style="margin-bottom: 12px; font-size: 12.5px; line-height: 1.55;">
       <strong>실측 환경:</strong> NVIDIA RTX 4080 (16 GB) · 측정 당시 백그라운드 SnapPlayer 서버(Whisper + Gemma-3)가 VRAM 13,847 MB를 점유 중(여유 VRAM 2,202 MB).<br>
+      • <strong>Edge-TTS (클라우드 WebSocket · SunHi 등):</strong> 로컬 GPU VRAM <code>0 MB</code> · CPU 부담 거의 없음. 한국어 기준 첫 소리 <code>430~557ms</code>, 전체 <code>0.87~1.27s</code> (<code>RTF 0.121~0.232</code>). 단 <code>en_short(AvaMultilingual)</code>에서 일시적 네트워크 지연(<code>13.47s</code>) 관측 → 실서비스 적용 시 <strong>타임아웃/오프라인 → Supertonic-3 자동 폴백</strong> 필수.<br>
       • <strong>Supertonic-3 (CPU ONNX):</strong> GPU VRAM 0 MB 사용, 평균 <code>RTF 0.123</code> (약 0.69s/문장). 단, 중국어(zh)는 공식 미지원으로 <code>na</code> 폴백 처리됨.<br>
       • <strong>Qwen3 0.6B (Faster-Qwen3-TTS + CUDA Graph):</strong> 성우 모드 평균 <code>RTF 0.261</code>, 원음 클론 평균 <code>RTF 0.266</code> (약 1.0~2.0s/문장, 초기 로드·CUDA Graph 캡처 12~30s).<br>
-      • <strong>Fun-CosyVoice3-0.5B (PyTorch fp16, Windows TensorRT/vLLM 미적용):</strong> 피크 VRAM <code>4,990 MB</code>로 여유 VRAM(2.2 GB)을 초과해 공유 RAM 스필이 발생하며 <code>RTF 1.91~2.62</code>(약 8~15s/문장)로 지연됨.
+      • <strong>Fun-CosyVoice3-0.5B (폐기 · PyTorch fp16):</strong> 피크 VRAM <code>4,990 MB</code>로 여유 VRAM 초과·메모리 스필 발생 (<code>RTF 2.04~2.32</code>).
     </div>
     <table>
       <thead>

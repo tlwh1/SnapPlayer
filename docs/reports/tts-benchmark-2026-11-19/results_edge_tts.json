@@ -1,0 +1,67 @@
+{
+  "edge_tts": {
+    "engine": "edge_tts",
+    "label": "Edge-TTS (클라우드 신경망 · SunHi)",
+    "device": "Cloud WebSocket (VRAM 0 / CPU ~0%)",
+    "load_sec": 0.0,
+    "warmup_sec": 0.472,
+    "peak_vram_mb": 0.0,
+    "cases": [
+      {
+        "case_id": "ko_short",
+        "lang": "ko",
+        "voice": "ko-KR-SunHiNeural",
+        "wall_sec": 1.27,
+        "first_chunk_ms": 556.8,
+        "audio_sec": 5.472,
+        "rtf": 0.232,
+        "wav": "audio/edge_tts_ko_short.wav",
+        "note": "음성: ko-KR-SunHiNeural"
+      },
+      {
+        "case_id": "ko_num",
+        "lang": "ko",
+        "voice": "ko-KR-SunHiNeural",
+        "wall_sec": 0.865,
+        "first_chunk_ms": 430.3,
+        "audio_sec": 7.152,
+        "rtf": 0.121,
+        "wav": "audio/edge_tts_ko_num.wav",
+        "note": "음성: ko-KR-SunHiNeural"
+      },
+      {
+        "case_id": "en_short",
+        "lang": "en",
+        "voice": "en-US-AvaMultilingualNeural",
+        "wall_sec": 13.473,
+        "first_chunk_ms": 2680.2,
+        "audio_sec": 4.92,
+        "rtf": 2.738,
+        "wav": "audio/edge_tts_en_short.wav",
+        "note": "음성: en-US-AvaMultilingualNeural"
+      },
+      {
+        "case_id": "ja_short",
+        "lang": "ja",
+        "voice": "ja-JP-NanamiNeural",
+        "wall_sec": 2.549,
+        "first_chunk_ms": 1787.0,
+        "audio_sec": 6.408,
+        "rtf": 0.398,
+        "wav": "audio/edge_tts_ja_short.wav",
+        "note": "음성: ja-JP-NanamiNeural"
+      },
+      {
+        "case_id": "zh_short",
+        "lang": "zh",
+        "voice": "zh-CN-XiaoxiaoNeural",
+        "wall_sec": 1.231,
+        "first_chunk_ms": 912.0,
+        "audio_sec": 4.08,
+        "rtf": 0.302,
+        "wav": "audio/edge_tts_zh_short.wav",
+        "note": "음성: zh-CN-XiaoxiaoNeural"
+      }
+    ]
+  }
+}
