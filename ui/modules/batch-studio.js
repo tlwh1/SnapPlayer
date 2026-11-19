@@ -20,12 +20,66 @@ function updateTranslatorFields() {
   el("batchLocalModelBox")?.classList.toggle("hidden", mode !== "llm_local");
 }
 
-function updateBatchHardsubBandRow() {
-  const checked = Boolean(el("batchPreferHardsubOcr")?.checked);
-  el("batchHardsubBandRow")?.classList.toggle("hidden", !checked);
+function getBatchSourceMode() {
+  if (el("batchPreferHardsubOcr")?.checked) return "hardsub_ocr";
+  if (el("batchPreferSubtitles")?.checked) return "sidecar";
+  return "asr";
 }
-el("batchPreferHardsubOcr")?.addEventListener("change", updateBatchHardsubBandRow);
-updateBatchHardsubBandRow();
+
+function syncBatchSourceModeUI() {
+  const mode = getBatchSourceMode();
+  const isOcr = mode === "hardsub_ocr";
+
+  document.querySelectorAll(".batch-source-mode-btn[data-batch-source-mode]").forEach((btn) => {
+    const active = btn.dataset.batchSourceMode === mode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+
+  el("batchHardsubBandRow")?.classList.toggle("hidden", !isOcr);
+  el("batchLangPresetGroup")?.classList.toggle("hidden", isOcr);
+  el("batchAsrPresetField")?.classList.toggle("hidden", isOcr);
+  el("presetDesc")?.classList.toggle("hidden", isOcr);
+  el("batchAsrBackendField")?.classList.toggle("hidden", isOcr);
+  el("batchKoreanTargetField")?.classList.toggle("hidden", isOcr);
+  el("batchAsrAdvancedToggles")?.classList.toggle("hidden", isOcr);
+  el("batchLangAsrRow")?.classList.toggle("two-col", !isOcr);
+
+  const srcLabel = el("sourceLangLabel");
+  if (srcLabel) {
+    srcLabel.textContent = isOcr ? "화면 자막 언어 (일·영·중·자동)" : "원본 음성 언어";
+  }
+  const startBtn = el("startBtn");
+  if (startBtn && !startBtn.disabled) {
+    startBtn.textContent = isOcr ? "하드섭 OCR · 번역 시작" : "자막 생성 시작";
+  }
+}
+
+function setBatchSourceMode(mode) {
+  const normalized = mode === "hardsub_ocr" || mode === "sidecar" ? mode : "asr";
+  if (el("batchPreferHardsubOcr")) {
+    el("batchPreferHardsubOcr").checked = normalized === "hardsub_ocr";
+  }
+  if (el("batchPreferSubtitles")) {
+    el("batchPreferSubtitles").checked = normalized === "sidecar";
+  }
+  syncBatchSourceModeUI();
+}
+
+function setBatchRunningButtons(running) {
+  const isRunning = Boolean(running);
+  if (el("startBtn")) el("startBtn").disabled = isRunning;
+  if (el("startRawExtractBtn")) el("startRawExtractBtn").disabled = isRunning;
+  if (el("cancelBtn")) el("cancelBtn").disabled = !isRunning;
+  if (!isRunning) syncBatchSourceModeUI();
+}
+
+document.querySelectorAll(".batch-source-mode-btn[data-batch-source-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => setBatchSourceMode(btn.dataset.batchSourceMode));
+});
+el("batchPreferHardsubOcr")?.addEventListener("change", syncBatchSourceModeUI);
+el("batchPreferSubtitles")?.addEventListener("change", syncBatchSourceModeUI);
+syncBatchSourceModeUI();
 
 function renderLocalModelOptions() {
   const models = (state.modelsData?.models || []).filter((m) => m.category === "llm");
@@ -226,8 +280,8 @@ function renderOutputLinks(jobId, filesMap, linksEl = el("outputLinks")) {
   });
 }
 
-function buildBatchJobPayload(videoPath, formats) {
-  const translator = el("translatorBackend").value;
+function buildBatchJobPayload(videoPath, formats, { forcePassthrough = false } = {}) {
+  const translator = forcePassthrough ? "passthrough" : el("translatorBackend").value;
   const translatorModel =
     translator === "llm_local"
       ? state.localLlmModel || null
@@ -250,7 +304,7 @@ function buildBatchJobPayload(videoPath, formats) {
     translator_model: translatorModel,
     llm_base_url: el("llmBaseUrl").value.trim(),
     llm_api_key: el("llmApiKey").value.trim(),
-    bilingual: el("bilingualCheck").checked,
+    bilingual: forcePassthrough ? false : el("bilingualCheck").checked,
     apply_audio_filter: el("applyAudioFilter").checked,
     enable_hallucination_filter: el("hallucinationFilter").checked,
     enable_speaker_diarization: Boolean(el("enableDiarization")?.checked ?? false),
@@ -258,11 +312,11 @@ function buildBatchJobPayload(videoPath, formats) {
     start_sec: el("startSec").value ? Number(el("startSec").value) : null,
     duration_sec: el("durationSec").value ? Number(el("durationSec").value) : null,
     glossary: el("batchGlossary")?.value || "",
-    reflection_pass: Boolean(el("batchReflectionPass")?.checked ?? false),
+    reflection_pass: forcePassthrough ? false : Boolean(el("batchReflectionPass")?.checked ?? false),
     prefer_existing_subtitles: Boolean(el("batchPreferSubtitles")?.checked ?? false),
     prefer_hardsub_ocr: Boolean(el("batchPreferHardsubOcr")?.checked ?? false),
     hardsub_band: el("batchHardsubBand")?.value || "auto",
-    mux_video: Boolean(el("muxVideoCheck")?.checked ?? false),
+    mux_video: forcePassthrough ? false : Boolean(el("muxVideoCheck")?.checked ?? false),
     mux_container: el("muxContainerSelect")?.value || "auto",
   };
 }
@@ -327,14 +381,12 @@ function attachJobEventSource(jobId, videoPath, { managedByQueue = false } = {})
       }
       es.close();
       if (!managedByQueue) {
-        el("startBtn").disabled = false;
-        el("cancelBtn").disabled = true;
+        setBatchRunningButtons(false);
       }
     } else if (msg.stage === "failed" || msg.stage === "cancelled") {
       es.close();
       if (!managedByQueue) {
-        el("startBtn").disabled = false;
-        el("cancelBtn").disabled = true;
+        setBatchRunningButtons(false);
       }
     }
   };
@@ -342,8 +394,7 @@ function attachJobEventSource(jobId, videoPath, { managedByQueue = false } = {})
   es.onerror = () => {
     es.close();
     if (!managedByQueue) {
-      el("startBtn").disabled = false;
-      el("cancelBtn").disabled = true;
+      setBatchRunningButtons(false);
     }
   };
 }
@@ -504,8 +555,7 @@ function subscribeBatchQueueStream(queueId) {
   state.batchQueueId = queueId;
   state.batchQueueRunning = true;
   state.batchQueueLocked = true;
-  el("startBtn").disabled = true;
-  el("cancelBtn").disabled = false;
+  setBatchRunningButtons(true);
 
   const qes = new EventSource(`/api/batch-queues/${queueId}/stream`);
   state.batchQueueEventSource = qes;
@@ -527,8 +577,7 @@ function subscribeBatchQueueStream(queueId) {
       state.batchQueueRunning = false;
       qes.close();
       state.batchQueueEventSource = null;
-      el("startBtn").disabled = false;
-      el("cancelBtn").disabled = true;
+      setBatchRunningButtons(false);
       renderBatchQueueUI();
       showToast(
         qStatus === "completed" ? "일괄 큐 완료" : qStatus === "cancelled" ? "일괄 큐 취소됨" : "일괄 큐 일부 실패",
@@ -541,14 +590,14 @@ function subscribeBatchQueueStream(queueId) {
     state.batchQueueRunning = false;
     qes.close();
     state.batchQueueEventSource = null;
-    el("startBtn").disabled = false;
-    el("cancelBtn").disabled = true;
+    setBatchRunningButtons(false);
     renderBatchQueueUI();
   };
 }
 
-async function startJob() {
-  if (!localTranslationModelReady(el("translatorBackend").value)) return;
+async function startJob(options = {}) {
+  const forcePassthrough = Boolean(options?.forcePassthrough);
+  if (!forcePassthrough && !localTranslationModelReady(el("translatorBackend").value)) return;
   const formats = getSelectedFormats();
   if (!formats.length) {
     await showAppAlert("최소 1개 이상의 출력 자막 포맷(.srt, .smi 등)을 선택하세요.", { title: "출력 포맷 확인" });
@@ -586,16 +635,15 @@ async function startJob() {
         const expData = await expRes.json();
         if ((expData.items || []).length > 1) {
           await expandAndAddSourcesToQueue([singleInput], { clearInput: true });
-          return startJob();
+          return startJob({ forcePassthrough });
         }
       }
     } catch {
       // 단일 작업으로 계속 진행
     }
 
-    const payload = buildBatchJobPayload(singleInput, formats);
-    el("startBtn").disabled = true;
-    el("cancelBtn").disabled = false;
+    const payload = buildBatchJobPayload(singleInput, formats, { forcePassthrough });
+    setBatchRunningButtons(true);
     try {
       const res = await fetch("/api/jobs", {
         method: "POST",
@@ -607,8 +655,7 @@ async function startJob() {
       attachJobEventSource(data.job_id, singleInput, { managedByQueue: false });
     } catch (err) {
       await showAppAlert(err.message, { title: "작업 시작 오류", tone: "danger" });
-      el("startBtn").disabled = false;
-      el("cancelBtn").disabled = true;
+      setBatchRunningButtons(false);
     }
     return;
   }
@@ -622,7 +669,7 @@ async function startJob() {
   }
 
   const queuePayload = {
-    ...buildBatchJobPayload("", formats),
+    ...buildBatchJobPayload("", formats, { forcePassthrough }),
     items: state.batchQueueItems.map((it) => ({
       source: it.source,
       title: it.title || "",
@@ -631,8 +678,7 @@ async function startJob() {
     })),
   };
 
-  el("startBtn").disabled = true;
-  el("cancelBtn").disabled = false;
+  setBatchRunningButtons(true);
   try {
     const res = await fetch("/api/batch-queues", {
       method: "POST",
@@ -645,8 +691,7 @@ async function startJob() {
     subscribeBatchQueueStream(data.queue_id);
   } catch (err) {
     await showAppAlert(err.message, { title: "일괄 큐 오류", tone: "danger" });
-    el("startBtn").disabled = false;
-    el("cancelBtn").disabled = true;
+    setBatchRunningButtons(false);
   }
 }
 

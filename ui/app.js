@@ -6925,7 +6925,8 @@ if (el("asrBackend")) {
   });
 }
 el("translatorBackend").addEventListener("change", updateTranslatorFields);
-el("startBtn").addEventListener("click", startJob);
+el("startBtn").addEventListener("click", () => startJob());
+el("startRawExtractBtn")?.addEventListener("click", () => startJob({ forcePassthrough: true }));
 el("cancelBtn").addEventListener("click", cancelJob);
 el("browseBtn").addEventListener("click", () =>
   browseLocalVideo("videoPathInput", el("browseBtn"), attachVideoSource)

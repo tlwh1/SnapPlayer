@@ -642,6 +642,26 @@
         <div class="divider"></div>
 
         <div class="field-group">
+          <label>자막 추출 방식</label>
+          <div class="batch-source-mode-group" role="radiogroup" aria-label="일괄 자막 추출 방식">
+            <button type="button" class="batch-source-mode-btn is-active" data-batch-source-mode="asr">
+              <strong>🎤 음성인식(ASR)</strong>
+              <span>GPU 음성 직접 인식</span>
+            </button>
+            <button type="button" class="batch-source-mode-btn" data-batch-source-mode="sidecar">
+              <strong>📄 기존 자막 우선</strong>
+              <span>SMI/SRT · CC · 내장</span>
+            </button>
+            <button type="button" class="batch-source-mode-btn" data-batch-source-mode="hardsub_ocr">
+              <strong>🎞 하드섭(OCR) 직행</strong>
+              <span>소리인식 X · 8워커 병렬</span>
+            </button>
+          </div>
+          <input id="batchPreferSubtitles" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
+          <input id="batchPreferHardsubOcr" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
+        </div>
+
+        <div id="batchLangPresetGroup" class="field-group">
           <label>언어별 빠른 프리셋</label>
           <div class="lang-profile-grid lang-profile-grid-compact" role="group" aria-label="일괄 자막 언어 특화 프리셋">
             <button type="button" class="lang-profile-btn" data-batch-lang-profile="auto" data-preset="accurate_v3">
@@ -659,9 +679,9 @@
           </div>
         </div>
 
-        <div class="two-col">
+        <div id="batchLangAsrRow" class="two-col">
           <div class="field-group">
-            <label for="sourceLang">원본 음성 언어</label>
+            <label id="sourceLangLabel" for="sourceLang">원본 음성 언어</label>
             <select id="sourceLang">
               <option value="auto" selected>자동 감지 (auto · 통합 추천)</option>
               <option value="ja">일본어 (ja)</option>
@@ -670,14 +690,27 @@
               <option value="ko">한국어 (ko)</option>
             </select>
           </div>
-          <div class="field-group">
+          <div id="batchAsrPresetField" class="field-group">
             <label for="asrPreset">음성 인식 프리셋 (추천)</label>
             <select id="asrPreset"></select>
           </div>
         </div>
         <p id="presetDesc" class="hint-text" style="margin-top: -6px; margin-bottom: 10px;"></p>
 
-        <div class="field-group">
+        <div id="batchHardsubBandRow" class="batch-hardsub-box hidden">
+          <div class="field-group" style="margin-bottom: 0;">
+            <label for="batchHardsubBand">하드섭 자막 화면 위치</label>
+            <select id="batchHardsubBand">
+              <option value="auto" selected>자동 감지 (단일/이중 자막·언어 자동 구분 · 권장)</option>
+              <option value="bottom_line">최하단 1줄만 (중/일 2단 자막 중 아랫줄 등)</option>
+              <option value="bottom_full">하단 전체 (표준 1~2줄 자막)</option>
+              <option value="upper_line">하단 윗줄 (2단 자막 중 윗줄)</option>
+            </select>
+            <p class="hint-text">음성인식(Whisper)을 생략하고 8-워커 병렬 OCR로 화면 자막만 즉시 추출합니다. 번역 없이 원문만 뽑으려면 아래 '원문만 추출' 버튼을 누르세요.</p>
+          </div>
+        </div>
+
+        <div id="batchKoreanTargetField" class="field-group">
           <label for="batchKoreanTargetLang">한국어 영상일 때 출력 언어</label>
           <select id="batchKoreanTargetLang">
             <option value="ko" selected>한국어 그대로 보기 (원어 자막만 추출 · 기본)</option>
@@ -690,7 +723,7 @@
           </select>
         </div>
 
-        <div class="field-group">
+        <div id="batchAsrBackendField" class="field-group">
           <label for="asrBackend">음성 인식(ASR) 엔진</label>
           <select id="asrBackend">
             <option value="faster_whisper">faster-whisper + Silero VAD (내장 GPU · 권장)</option>
@@ -744,28 +777,6 @@
             <span>2단계 Reflection 문맥 검수 (고품질 · 장편 일관성)</span>
           </label>
         </div>
-        <div class="toggle-row" style="margin-top: 6px;">
-          <label class="toggle" title="유튜브 CC, 외부 SMI/SRT 자막, MKV/MP4 내장 자막을 우선 사용하며 한국어 자막이 있으면 번역 없이 그대로 출력합니다">
-            <input id="batchPreferSubtitles" type="checkbox">
-            <span>기존 자막 우선 (SMI/SRT · 유튜브 CC · 한국어 자막 시 무번역 직출)</span>
-          </label>
-        </div>
-        <div class="toggle-row" style="margin-top: 6px;">
-          <label class="toggle" title="영상 자체에 박혀 있는 하드섭(일어·영어·중국어)을 8-워커 병렬 RapidOCR로 고속 추출해 번역하고 같은 폴더에 .SMI 등을 생성합니다">
-            <input id="batchPreferHardsubOcr" type="checkbox">
-            <span>영상 자체 하드섭(OCR) 고속 추출 · 번역 (8워커 병렬 · 일/영/중 → .SMI 생성)</span>
-          </label>
-        </div>
-        <div id="batchHardsubBandRow" class="field-group hidden" style="margin-top: 6px; padding-left: 22px;">
-          <label for="batchHardsubBand">하드섭 자막 화면 위치</label>
-          <select id="batchHardsubBand">
-            <option value="auto" selected>자동 감지 (단일/이중 자막·언어 자동 구분 · 권장)</option>
-            <option value="bottom_line">최하단 1줄만 (중/일 2단 자막 중 아랫줄 등)</option>
-            <option value="bottom_full">하단 전체 (표준 1~2줄 자막)</option>
-            <option value="upper_line">하단 윗줄 (2단 자막 중 윗줄)</option>
-          </select>
-          <p class="hint-text">원문만 초고속 추출하려면 위 '한국어 번역 엔진'에서 '번역 안 함'을 선택하세요.</p>
-        </div>
 
         <details class="advanced-box">
           <summary>고급 옵션 / 구간 테스트 (선택)</summary>
@@ -779,7 +790,7 @@
               <input id="durationSec" type="number" min="1" step="1" placeholder="전체 (빈칸)">
             </div>
           </div>
-          <div class="toggle-row">
+          <div id="batchAsrAdvancedToggles" class="toggle-row">
             <label class="toggle">
               <input id="applyAudioFilter" type="checkbox" checked>
               <span>FFmpeg 음성 대역통과 필터</span>
@@ -802,8 +813,9 @@
           </div>
         </details>
 
-        <div class="action-bar">
+        <div class="action-bar action-bar-triple">
           <button id="startBtn" type="button" class="btn btn-primary">자막 생성 시작</button>
+          <button id="startRawExtractBtn" type="button" class="btn btn-secondary" title="번역 모델 실행 없이 원문 자막(.smi/.srt/.json 등)만 초고속으로 추출합니다">원문만 추출</button>
           <button id="cancelBtn" type="button" class="btn btn-danger" disabled>중단</button>
         </div>
       </section>

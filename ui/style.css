@@ -396,6 +396,63 @@ select:focus {
   gap: 10px;
 }
 
+.action-bar.action-bar-triple {
+  grid-template-columns: 1fr auto 96px;
+}
+
+.batch-source-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.batch-source-mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #263552;
+  background: #0d1424;
+  color: #cbd5e1;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.batch-source-mode-btn:hover {
+  border-color: #3b82f6;
+  background: #111c33;
+}
+
+.batch-source-mode-btn.is-active {
+  border-color: #38bdf8;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(59, 130, 246, 0.14));
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+  color: #f8fafc;
+}
+
+.batch-source-mode-btn strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.batch-source-mode-btn span {
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.3;
+}
+
+.batch-hardsub-box {
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: rgba(14, 24, 44, 0.72);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
