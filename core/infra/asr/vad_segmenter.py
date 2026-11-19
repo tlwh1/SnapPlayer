@@ -35,6 +35,7 @@ from core.infra.asr.speech_profile import (
     detect_speech_windows,
     find_energy_valley_split,
     load_wav_mono_16k,
+    snap_chunk_wav_to_tail_silence,
     tighten_segment_to_active_speech,
 )
 

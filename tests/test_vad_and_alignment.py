@@ -645,3 +645,40 @@ def test_korean_word_subword_spaces_preserved_and_ufffd_stripped():
     cues_leading = split_words_to_cues(words_leading, lang="ko")
     assert len(cues_leading) == 1
     assert cues_leading[0][2] == "심박수는 낮아진다"
+
+
+def test_snap_chunk_wav_to_tail_silence_preserves_midword_pause(tmp_path):
+    """청크 끝 2초 이내에 명확한 무음 휴지기가 있으면 그 위치로 WAV를 스냅하고, 끝까지 발화 중이면 원본을 유지한다."""
+    import wave
+    from core.infra.asr.vad_segmenter import load_wav_mono_16k, snap_chunk_wav_to_tail_silence
+
+    sr = 16000
+    t = np.arange(sr * 10, dtype=np.float32) / sr
+    # 0.5~7.0s 큰 발화 + 7.2~8.4s 무음 휴지기 + 8.6~10.0s 다음 문장 시작(도중 절단될 위험 구간)
+    pcm = np.sin(2.0 * np.pi * 180.0 * t).astype(np.float32) * 0.002
+    pcm[(t >= 0.5) & (t <= 7.0)] = np.sin(2.0 * np.pi * 240.0 * t[(t >= 0.5) & (t <= 7.0)]).astype(np.float32) * 0.35
+    pcm[t >= 8.6] = np.sin(2.0 * np.pi * 240.0 * t[t >= 8.6]).astype(np.float32) * 0.35
+
+    wav_cut = tmp_path / "tail_pause.wav"
+    with wave.open(str(wav_cut), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((np.clip(pcm, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes())
+
+    snapped = snap_chunk_wav_to_tail_silence(wav_cut, search_tail_sec=2.5, min_chunk_sec=5.5)
+    assert snapped is not None
+    assert 7.0 <= snapped <= 8.60
+    trimmed = load_wav_mono_16k(wav_cut)
+    assert trimmed is not None and abs(len(trimmed) / sr - snapped) < 0.02
+
+    # 끝까지 끊임없이 발화 중인 WAV는 조기 절단하지 않아야 한다.
+    continuous = np.sin(2.0 * np.pi * 240.0 * t).astype(np.float32) * 0.35
+    wav_cont = tmp_path / "continuous.wav"
+    with wave.open(str(wav_cont), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((np.clip(continuous, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes())
+
+    assert snap_chunk_wav_to_tail_silence(wav_cont, search_tail_sec=2.2, min_chunk_sec=5.5) is None

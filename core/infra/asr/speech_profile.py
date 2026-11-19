@@ -479,3 +479,72 @@ def detect_speech_onset_in_profile(
     abs_onset = max(orig_start, float(profile_start_sec) + t_start)
     max_safe = orig_end - 0.25 if (orig_end - orig_start) >= 0.35 else orig_start
     return round(min(abs_onset, max_safe), 3)
+
+
+def snap_chunk_wav_to_tail_silence(
+    wav_path: Path | str,
+    *,
+    search_tail_sec: float = 2.2,
+    min_chunk_sec: float = 5.5,
+    min_savings_sec: float = 0.20,
+    target_rate: int = 16000,
+) -> Optional[float]:
+    """청크 WAV 끝부분의 무음 최저점을 탐색해 발화 도중 절단을 막는 최적 길이(초)로 스냅합니다.
+
+    끝부분 `[dur - search_tail_sec, dur - 0.12]` 범위에서 명백한 발화 휴지기(저에너지 계곡)가
+    발견되면 해당 위치까지만 WAV 프레임을 잘라 저장하고, 절단 후 길이(초)를 반환합니다.
+    적합한 무음 계곡이 없거나 화자가 끝까지 발화 중이면 `None`을 반환해 원본 청크를 유지합니다.
+    """
+    path = Path(wav_path)
+    mono = load_wav_mono_16k(path, target_rate=target_rate)
+    if mono is None or len(mono) <= 0 or target_rate <= 0:
+        return None
+    total_sec = len(mono) / float(target_rate)
+    if total_sec < max(min_chunk_sec + min_savings_sec, 6.0):
+        return None
+
+    rms_env, hop_sec, noise_floor = compute_chunk_energy_profile(mono, sample_rate=target_rate)
+    if len(rms_env) < 16 or hop_sec <= 0:
+        return None
+    speech_ref = float(np.percentile(rms_env, 85))
+    if speech_ref <= noise_floor * 2.0:
+        return None
+
+    search_min_sec = max(float(min_chunk_sec), total_sec - max(0.6, float(search_tail_sec)))
+    search_max_sec = total_sec - 0.12
+    if search_max_sec - search_min_sec < 0.35:
+        return None
+
+    cut_sample = find_energy_valley_split(mono, target_rate, search_min_sec, search_max_sec)
+    cut_sec = cut_sample / float(target_rate)
+    if (total_sec - cut_sec) < min_savings_sec or cut_sec < min_chunk_sec:
+        return None
+
+    center_idx = max(0, min(len(rms_env) - 1, int(round(cut_sec / hop_sec))))
+    local_slice = rms_env[max(0, center_idx - 3) : min(len(rms_env), center_idx + 4)]
+    valley_rms = float(np.min(local_slice)) if len(local_slice) else float(rms_env[center_idx])
+    silence_ceiling = max(noise_floor * 2.4, speech_ref * 0.25)
+    if valley_rms > silence_ceiling:
+        return None
+
+    try:
+        with wave.open(str(path), "rb") as rf:
+            n_channels = rf.getnchannels()
+            sampwidth = rf.getsampwidth()
+            framerate = rf.getframerate()
+            orig_frames = rf.getnframes()
+            keep_frames = max(1, min(orig_frames, int(round(cut_sec * framerate))))
+            if orig_frames - keep_frames <= int(round(0.10 * framerate)):
+                return None
+            raw_pcm = rf.readframes(keep_frames)
+        tmp_out = path.with_suffix(".snap.wav")
+        with wave.open(str(tmp_out), "wb") as wf:
+            wf.setnchannels(n_channels)
+            wf.setsampwidth(sampwidth)
+            wf.setframerate(framerate)
+            wf.writeframes(raw_pcm)
+        tmp_out.replace(path)
+        return round(keep_frames / float(framerate), 3)
+    except Exception as exc:
+        logger.debug("청크 꼬리 무음 스냅 생략(%s): %s", path.name, exc)
+        return None

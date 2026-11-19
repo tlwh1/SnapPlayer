@@ -217,3 +217,72 @@ def test_allow_unresolved_fallback_skips_single_bad_cue_without_caching_or_abort
     # 실패한 6번 폴백 원문은 번역 캐시에 오염 기록되지 않고 5·7번만 캐시됨
     assert cache.get_stats()["count"] == 2
     assert cache.get("bad cue 6", "en", "ko", out[1].translation_cache_key) is None
+
+
+def test_live_session_translation_circuit_breaker_isolates_transient_chunk_failure(tmp_path):
+    """단일 청크 번역 응답 실패는 원문 폴백으로 격리해 세션을 유지하고, 연속 3회 실패 시에만 중단한다."""
+    from types import SimpleNamespace
+    from core.domain.models import LivePlayerOptions, MediaInfo
+    from core.service.live_player_service import LivePlayerSession
+
+    class DummyExtractor:
+        def probe_media(self, path):
+            return MediaInfo(duration_sec=30.0)
+        def extract_pcm_wav(self, *args, **kwargs):
+            return None
+
+    class DummyRegistry:
+        def create(self, *args, **kwargs):
+            return None
+
+    session = LivePlayerSession(
+        session_id="cb-test",
+        options=LivePlayerOptions(
+            video_path=tmp_path / "dummy.mp4",
+            source_lang="en",
+            target_lang="ko",
+            media_duration_sec=30.0,
+        ),
+        settings=SimpleNamespace(
+            resolve_path=lambda p: tmp_path / str(p),
+            temp_dir="temp",
+            db_path="sub.db",
+            live_first_chunk_sec=8.0,
+            live_min_chunk_sec=8.0,
+            live_max_chunk_sec=16.0,
+            live_lookahead_sec=180.0,
+            live_backfill_enabled=False,
+            live_speaker_diarization=False,
+        ),
+        audio_extractor=DummyExtractor(),
+        asr_registry=DummyRegistry(),
+        translator_registry=DummyRegistry(),
+        cache_repo=SqliteTranslationCache(tmp_path / "c2.db"),
+        state_repo=None,
+    )
+    segs = [AsrSegment(1, 0.0, 2.0, "Hello world", language="en")]
+    fb1 = session._recover_translation_batch_error(
+        segs,
+        TranslationResponseError("transient fail 1"),
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert len(fb1) == 1
+    assert fb1[0].tier == "fallback"
+    assert fb1[0].translated_text == "Hello world"
+
+    fb2 = session._recover_translation_batch_error(
+        segs,
+        TranslationResponseError("transient fail 2"),
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert len(fb2) == 1 and fb2[0].tier == "fallback"
+
+    with pytest.raises(TranslationResponseError):
+        session._recover_translation_batch_error(
+            segs,
+            TranslationResponseError("persistent outage 3"),
+            source_lang="en",
+            target_lang="ko",
+        )

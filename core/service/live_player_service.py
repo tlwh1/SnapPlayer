@@ -44,6 +44,7 @@ from core.infra.asr.vad_segmenter import (
     compute_chunk_speech_profile,
     detect_speech_onset_in_profile,
     load_wav_mono_16k,
+    snap_chunk_wav_to_tail_silence,
 )
 from core.infra.ffmpeg_audio import FfmpegAudioExtractor
 from core.infra.media.youtube_resolver import sanitize_media_title
@@ -74,6 +75,7 @@ from core.infra.subtitle.portable_backup import (
 )
 from core.infra.subtitle.writers import get_subtitle_writer
 from core.infra.translation.prompt_utils import (
+    TranslationResponseError,
     build_asr_line_hints,
     normalize_glossary,
     sanitize_translated_subtitle_text,
@@ -183,6 +185,7 @@ class LivePlayerSession:
         self._epoch_chunk_index: int = 0
         self._last_planned_end: Optional[float] = None
         self._force_single_stream_asr: bool = False
+        self._consecutive_translation_failures: int = 0
         self._speaker_coord = LiveSpeakerCoordinator(
             self,
             embedder_getter=lambda: get_shared_speaker_embedder(),
@@ -214,6 +217,84 @@ class LivePlayerSession:
         self._last_persist_monotonic: float = 0.0
         self.backup_file_path: Optional[Path] = None
         self._restore_saved_state()
+
+    def _recover_translation_batch_error(
+        self,
+        batch_segs: Sequence[AsrSegment],
+        exc: TranslationResponseError,
+        *,
+        source_lang: str,
+        target_lang: str,
+        chunk_start: float = 0.0,
+        chunk_end: float = 0.0,
+    ) -> list[SubtitleSegment]:
+        """단일 청크/배치 번역 실패가 전체 실시간 세션을 중단시키지 않도록 원문 폴백으로 격리합니다."""
+        with self._cond:
+            self._consecutive_translation_failures += 1
+            failure_streak = self._consecutive_translation_failures
+            pct = self._compute_lookahead_percent_locked()
+        if failure_streak >= 3:
+            logger.error(
+                "실시간 세션 %s 연속 %d회 번역 응답 실패로 중단: %s",
+                self.session_id,
+                failure_streak,
+                exc,
+            )
+            raise exc
+        logger.warning(
+            "실시간 세션 %s 배치 번역 응답 오류(연속 %d/3회) — 원문 자막 폴백으로 세션을 유지합니다: %s",
+            self.session_id,
+            failure_streak,
+            exc,
+        )
+        self._emit_work_progress(
+            "translate",
+            pct,
+            "일부 구간 번역 응답 지연 — 원문 자막으로 우선 표시하고 다음 구간을 계속 진행합니다.",
+            chunk_start=chunk_start,
+            chunk_end=chunk_end,
+        )
+        return self._build_source_fallback_segments(
+            batch_segs,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            max_line_chars=self.options.max_line_chars,
+        )
+
+    @staticmethod
+    def _build_source_fallback_segments(
+        batch_segs: Sequence[AsrSegment],
+        *,
+        source_lang: str,
+        target_lang: str,
+        max_line_chars: int,
+    ) -> list[SubtitleSegment]:
+        """번역 응답 연속 실패 시 재생 중단을 막기 위해 원문 폴백 자막 세그먼트를 생성합니다."""
+        fallback_subs: list[SubtitleSegment] = []
+        for seg in batch_segs:
+            src_txt = str(getattr(seg, "text", "") or "").strip()
+            fallback_txt = wrap_korean_subtitle(
+                sanitize_translated_subtitle_text(src_txt) or src_txt,
+                max_line_chars=max_line_chars,
+                target_lang=target_lang,
+            )
+            fallback_subs.append(
+                SubtitleSegment(
+                    index=int(getattr(seg, "index", 0) or 0),
+                    start_sec=float(getattr(seg, "start_sec", 0.0) or 0.0),
+                    end_sec=float(getattr(seg, "end_sec", 0.0) or 0.0),
+                    source_text=src_txt,
+                    translated_text=fallback_txt,
+                    source_lang=str(getattr(seg, "language", "") or source_lang or ""),
+                    target_lang=target_lang,
+                    tier="fallback",
+                    speaker=str(getattr(seg, "speaker", "") or ""),
+                    speaker_gender=str(getattr(seg, "speaker_gender", "") or ""),
+                    voice_id=str(getattr(seg, "voice_id", "") or ""),
+                    speech_onset_sec=getattr(seg, "speech_onset_sec", None),
+                )
+            )
+        return fallback_subs
 
     def _effective_target_lang(self, source_lang_hint: Optional[str] = None) -> str:
         """원어(또는 감지 언어)가 한국어일 때 korean_target_lang을 반영한 최종 목표 언어를 반환합니다."""
@@ -1855,24 +1936,38 @@ class LivePlayerSession:
                 if self.stop_flag or self.generation_id != epoch_gen:
                     continue
 
-            translated = translate_chunk_with_cache(
-                batch_segs,
-                translator,
-                self._cache,
-                source_lang=self.detected_language,
-                target_lang=self._effective_target_lang(self.detected_language),
-                model_cache_key=model_cache_key,
-                use_cache=self.options.use_translation_cache,
-                context_before=context_copy,
-                max_line_chars=self.options.max_line_chars,
-                glossary=self.options.glossary,
-                reflection_pass=self.options.reflection_pass,
-                register_tracker=self._register_tracker,
-                concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
-                cancel_check=lambda: self._is_stale(epoch_gen),
-                allow_unresolved_fallback=True,
-            )
             eff_tgt_ext = self._effective_target_lang(self.detected_language)
+            try:
+                translated = translate_chunk_with_cache(
+                    batch_segs,
+                    translator,
+                    self._cache,
+                    source_lang=self.detected_language,
+                    target_lang=eff_tgt_ext,
+                    model_cache_key=model_cache_key,
+                    use_cache=self.options.use_translation_cache,
+                    context_before=context_copy,
+                    max_line_chars=self.options.max_line_chars,
+                    glossary=self.options.glossary,
+                    reflection_pass=self.options.reflection_pass,
+                    register_tracker=self._register_tracker,
+                    concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
+                    cancel_check=lambda: self._is_stale(epoch_gen),
+                    allow_unresolved_fallback=True,
+                )
+                with self._cond:
+                    self._consecutive_translation_failures = 0
+            except TranslationResponseError as tr_exc:
+                if self._is_stale(epoch_gen):
+                    continue
+                translated = self._recover_translation_batch_error(
+                    batch_segs,
+                    tr_exc,
+                    source_lang=self.detected_language,
+                    target_lang=eff_tgt_ext,
+                    chunk_start=win_start,
+                    chunk_end=win_end,
+                )
             for sub in translated:
                 sub.translated_text = wrap_korean_subtitle(
                     sub.translated_text,
@@ -1895,6 +1990,8 @@ class LivePlayerSession:
                 covered_snapshot = self._intervals.to_list()
                 added = self._merge_and_collect_new_locked(translated)
                 for sub in added:
+                    if getattr(sub, "tier", "") == "fallback":
+                        continue
                     ctx_entry = format_bilingual_context_entry(
                         sub.source_text, sub.translated_text, getattr(sub, "speaker", "")
                     )
@@ -2413,6 +2510,26 @@ class LivePlayerSession:
             if self._is_stale(plan.epoch_gen):
                 return
 
+            if (
+                (plan.chunk_end - plan.chunk_start) >= 6.5
+                and (self.duration_sec <= 0.0 or plan.chunk_end < self.duration_sec - 0.5)
+            ):
+                snapped_local_dur = snap_chunk_wav_to_tail_silence(
+                    wav_path,
+                    min_chunk_sec=overlap + 5.0,
+                )
+                if snapped_local_dur is not None:
+                    snapped_global_end = round(extract_start + snapped_local_dur, 3)
+                    if plan.chunk_start + 5.0 <= snapped_global_end < plan.chunk_end - 0.15:
+                        plan.chunk_end = snapped_global_end
+                        chunk_span = max(0.5, float(plan.chunk_end) - float(plan.chunk_start))
+                        raw_range = f"{self._fmt_mmss(plan.chunk_start)}~{self._fmt_mmss(plan.chunk_end)}"
+                        range_txt = f"이전 구간 백필 {raw_range}" if plan.is_backfill else raw_range
+                        with self._cond:
+                            if self.generation_id == plan.epoch_gen:
+                                self.current_chunk = (plan.chunk_start, plan.chunk_end)
+                                self._last_planned_end = plan.chunk_end
+
             next_plan: Optional[_ChunkPlan] = None
             if self._supports_bulk_ramp():
                 with self._cond:
@@ -2708,26 +2825,41 @@ class LivePlayerSession:
                                 }
                             )
 
-                translate_chunk_with_cache(
-                    batch_segs,
-                    translator,
-                    self._cache,
-                    source_lang=self.detected_language,
-                    target_lang=self._effective_target_lang(self.detected_language),
-                    model_cache_key=model_cache_key,
-                    use_cache=self.options.use_translation_cache,
-                    context_before=context_copy,
-                    max_line_chars=self.options.max_line_chars,
-                    glossary=self.options.glossary,
-                    reflection_pass=False if tier2_async else self.options.reflection_pass,
-                    on_partial_translated=lambda subs: _emit_batch_subs(subs, is_final_tail=False),
-                    default_tier="draft" if tier2_async else "final",
-                    defer_cache_write=tier2_async,
-                    register_tracker=self._register_tracker,
-                    concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
-                    cancel_check=lambda: self._is_stale(plan.epoch_gen),
-                    allow_unresolved_fallback=True,
-                )
+                try:
+                    translate_chunk_with_cache(
+                        batch_segs,
+                        translator,
+                        self._cache,
+                        source_lang=self.detected_language,
+                        target_lang=eff_tgt,
+                        model_cache_key=model_cache_key,
+                        use_cache=self.options.use_translation_cache,
+                        context_before=context_copy,
+                        max_line_chars=self.options.max_line_chars,
+                        glossary=self.options.glossary,
+                        reflection_pass=False if tier2_async else self.options.reflection_pass,
+                        on_partial_translated=lambda subs: _emit_batch_subs(subs, is_final_tail=False),
+                        default_tier="draft" if tier2_async else "final",
+                        defer_cache_write=tier2_async,
+                        register_tracker=self._register_tracker,
+                        concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
+                        cancel_check=lambda: self._is_stale(plan.epoch_gen),
+                        allow_unresolved_fallback=True,
+                    )
+                    with self._cond:
+                        self._consecutive_translation_failures = 0
+                except TranslationResponseError as tr_exc:
+                    if self._is_stale(plan.epoch_gen):
+                        return
+                    fallback_subs = self._recover_translation_batch_error(
+                        batch_segs,
+                        tr_exc,
+                        source_lang=self.detected_language,
+                        target_lang=eff_tgt,
+                        chunk_start=plan.chunk_start,
+                        chunk_end=plan.chunk_end,
+                    )
+                    _emit_batch_subs(fallback_subs, is_final_tail=True)
 
                 if self._is_stale(plan.epoch_gen):
                     return
@@ -2738,6 +2870,8 @@ class LivePlayerSession:
                     trans_done_sec = max(trans_done_sec, batch_end)
                     self._intervals.add(plan.chunk_start, trans_done_sec)
                     for sub in sorted(context_subs, key=lambda s: (s.start_sec, s.index)):
+                        if getattr(sub, "tier", "") == "fallback":
+                            continue
                         entry = format_bilingual_context_entry(
                             sub.source_text, sub.translated_text, getattr(sub, "speaker", "")
                         )
