@@ -1,0 +1,122 @@
+{
+  "cosyvoice3_full": {
+    "engine": "cosyvoice3_full",
+    "label": "Fun-CosyVoice3-0.5B (GPU fp16 · 일반)",
+    "device": "CUDA (fp16)",
+    "load_sec": 11.343,
+    "warmup_sec": 3.755,
+    "peak_vram_mb": 4990.1,
+    "cases": [
+      {
+        "case_id": "ko_short",
+        "lang": "ko",
+        "input_text_used": "오늘 날씨가 정말 좋네요! 잠깐 산책이라도 나갈까요?",
+        "wall_sec": 8.301,
+        "first_chunk_ms": 8260.3,
+        "audio_sec": 4.16,
+        "rtf": 1.995,
+        "wav": "audio/cosyvoice3_full_ko_short.wav"
+      },
+      {
+        "case_id": "ko_num",
+        "lang": "ko",
+        "input_text_used": "오후 3시 30분까지 회의실로 와주세요. 이번 프로젝트가 정말 중요하거든요!",
+        "wall_sec": 10.165,
+        "first_chunk_ms": 10110.7,
+        "audio_sec": 5.32,
+        "rtf": 1.911,
+        "wav": "audio/cosyvoice3_full_ko_num.wav"
+      },
+      {
+        "case_id": "en_short",
+        "lang": "en",
+        "input_text_used": "Welcome back! Let's take a quick look at how fast this voice engine sounds.",
+        "wall_sec": 12.305,
+        "first_chunk_ms": 12254.9,
+        "audio_sec": 6.12,
+        "rtf": 2.011,
+        "wav": "audio/cosyvoice3_full_en_short.wav"
+      },
+      {
+        "case_id": "ja_short",
+        "lang": "ja",
+        "input_text_used": "コンニチハテンキガイイデスネ。イッショニアタタカイコーヒーデモノミマセンカ。",
+        "wall_sec": 12.937,
+        "first_chunk_ms": 12875.9,
+        "audio_sec": 5.72,
+        "rtf": 2.262,
+        "wav": "audio/cosyvoice3_full_ja_short.wav"
+      },
+      {
+        "case_id": "zh_short",
+        "lang": "zh",
+        "input_text_used": "今天天气真不错，我们一起去公园散步吧。",
+        "wall_sec": 8.378,
+        "first_chunk_ms": 8323.5,
+        "audio_sec": 4.16,
+        "rtf": 2.014,
+        "wav": "audio/cosyvoice3_full_zh_short.wav"
+      }
+    ]
+  },
+  "cosyvoice3_stream": {
+    "engine": "cosyvoice3_stream",
+    "label": "Fun-CosyVoice3-0.5B (GPU fp16 · 스트리밍)",
+    "device": "CUDA (fp16 · stream=True)",
+    "load_sec": 11.343,
+    "warmup_sec": 3.755,
+    "peak_vram_mb": 4990.1,
+    "cases": [
+      {
+        "case_id": "ko_short",
+        "lang": "ko",
+        "input_text_used": "오늘 날씨가 정말 좋네요! 잠깐 산책이라도 나갈까요?",
+        "wall_sec": 10.668,
+        "first_chunk_ms": 3135.2,
+        "audio_sec": 4.08,
+        "rtf": 2.615,
+        "wav": "audio/cosyvoice3_stream_ko_short.wav"
+      },
+      {
+        "case_id": "ko_num",
+        "lang": "ko",
+        "input_text_used": "오후 3시 30분까지 회의실로 와주세요. 이번 프로젝트가 정말 중요하거든요!",
+        "wall_sec": 15.702,
+        "first_chunk_ms": 9274.4,
+        "audio_sec": 6.08,
+        "rtf": 2.583,
+        "wav": "audio/cosyvoice3_stream_ko_num.wav"
+      },
+      {
+        "case_id": "en_short",
+        "lang": "en",
+        "input_text_used": "Welcome back! Let's take a quick look at how fast this voice engine sounds.",
+        "wall_sec": 11.767,
+        "first_chunk_ms": 8738.5,
+        "audio_sec": 5.0,
+        "rtf": 2.353,
+        "wav": "audio/cosyvoice3_stream_en_short.wav"
+      },
+      {
+        "case_id": "ja_short",
+        "lang": "ja",
+        "input_text_used": "コンニチハテンキガイイデスネ。イッショニアタタカイコーヒーデモノミマセンカ。",
+        "wall_sec": 14.524,
+        "first_chunk_ms": 9189.3,
+        "audio_sec": 6.52,
+        "rtf": 2.228,
+        "wav": "audio/cosyvoice3_stream_ja_short.wav"
+      },
+      {
+        "case_id": "zh_short",
+        "lang": "zh",
+        "input_text_used": "今天天气真不错，我们一起去公园散步吧。",
+        "wall_sec": 6.963,
+        "first_chunk_ms": 6925.8,
+        "audio_sec": 3.8,
+        "rtf": 1.832,
+        "wav": "audio/cosyvoice3_stream_zh_short.wav"
+      }
+    ]
+  }
+}

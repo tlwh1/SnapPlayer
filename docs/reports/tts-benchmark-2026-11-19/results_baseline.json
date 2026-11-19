@@ -1,0 +1,167 @@
+{
+  "supertonic3": {
+    "engine": "supertonic3",
+    "label": "Supertonic-3 (CPU ONNX · F1)",
+    "device": "CPU (ONNX Runtime)",
+    "load_sec": 0.905,
+    "warmup_sec": 0.268,
+    "peak_vram_mb": 0.0,
+    "cases": [
+      {
+        "case_id": "ko_short",
+        "lang": "ko",
+        "wall_sec": 0.691,
+        "first_chunk_ms": 691.0,
+        "audio_sec": 5.642,
+        "rtf": 0.122,
+        "wav": "audio/supertonic3_ko_short.wav"
+      },
+      {
+        "case_id": "ko_num",
+        "lang": "ko",
+        "wall_sec": 0.742,
+        "first_chunk_ms": 742.0,
+        "audio_sec": 6.896,
+        "rtf": 0.108,
+        "wav": "audio/supertonic3_ko_num.wav"
+      },
+      {
+        "case_id": "en_short",
+        "lang": "en",
+        "wall_sec": 0.695,
+        "first_chunk_ms": 695.0,
+        "audio_sec": 5.573,
+        "rtf": 0.125,
+        "wav": "audio/supertonic3_en_short.wav"
+      },
+      {
+        "case_id": "ja_short",
+        "lang": "ja",
+        "wall_sec": 0.648,
+        "first_chunk_ms": 648.0,
+        "audio_sec": 5.433,
+        "rtf": 0.119,
+        "wav": "audio/supertonic3_ja_short.wav"
+      },
+      {
+        "case_id": "zh_short",
+        "lang": "zh",
+        "wall_sec": 0.68,
+        "first_chunk_ms": 680.0,
+        "audio_sec": 4.807,
+        "rtf": 0.141,
+        "wav": "audio/supertonic3_zh_short.wav"
+      }
+    ]
+  },
+  "qwen3_custom": {
+    "engine": "qwen3_custom",
+    "label": "Qwen3 0.6B (성우 · GPU)",
+    "device": "CUDA (bfloat16)",
+    "load_sec": 30.517,
+    "warmup_sec": 0.0,
+    "peak_vram_mb": null,
+    "cases": [
+      {
+        "case_id": "ko_short",
+        "lang": "ko",
+        "wall_sec": 1.402,
+        "first_chunk_ms": 1402.0,
+        "audio_sec": 5.36,
+        "rtf": 0.262,
+        "wav": "audio/qwen3_custom_ko_short.wav"
+      },
+      {
+        "case_id": "ko_num",
+        "lang": "ko",
+        "wall_sec": 2.063,
+        "first_chunk_ms": 2063.0,
+        "audio_sec": 8.0,
+        "rtf": 0.258,
+        "wav": "audio/qwen3_custom_ko_num.wav"
+      },
+      {
+        "case_id": "en_short",
+        "lang": "en",
+        "wall_sec": 1.483,
+        "first_chunk_ms": 1483.0,
+        "audio_sec": 5.68,
+        "rtf": 0.261,
+        "wav": "audio/qwen3_custom_en_short.wav"
+      },
+      {
+        "case_id": "ja_short",
+        "lang": "ja",
+        "wall_sec": 1.527,
+        "first_chunk_ms": 1527.0,
+        "audio_sec": 5.84,
+        "rtf": 0.261,
+        "wav": "audio/qwen3_custom_ja_short.wav"
+      },
+      {
+        "case_id": "zh_short",
+        "lang": "zh",
+        "wall_sec": 1.177,
+        "first_chunk_ms": 1177.0,
+        "audio_sec": 4.48,
+        "rtf": 0.263,
+        "wav": "audio/qwen3_custom_zh_short.wav"
+      }
+    ]
+  },
+  "qwen3_clone": {
+    "engine": "qwen3_clone",
+    "label": "Qwen3 0.6B (원음 클론 · GPU)",
+    "device": "CUDA (bfloat16)",
+    "load_sec": 12.113,
+    "warmup_sec": 0.0,
+    "peak_vram_mb": null,
+    "cases": [
+      {
+        "case_id": "ko_short",
+        "lang": "ko",
+        "wall_sec": 1.557,
+        "first_chunk_ms": 1557.0,
+        "audio_sec": 5.6,
+        "rtf": 0.278,
+        "wav": "audio/qwen3_clone_ko_short.wav"
+      },
+      {
+        "case_id": "ko_num",
+        "lang": "ko",
+        "wall_sec": 1.574,
+        "first_chunk_ms": 1574.0,
+        "audio_sec": 6.08,
+        "rtf": 0.259,
+        "wav": "audio/qwen3_clone_ko_num.wav"
+      },
+      {
+        "case_id": "en_short",
+        "lang": "en",
+        "wall_sec": 1.277,
+        "first_chunk_ms": 1277.0,
+        "audio_sec": 4.88,
+        "rtf": 0.262,
+        "wav": "audio/qwen3_clone_en_short.wav"
+      },
+      {
+        "case_id": "ja_short",
+        "lang": "ja",
+        "wall_sec": 1.36,
+        "first_chunk_ms": 1360.0,
+        "audio_sec": 5.28,
+        "rtf": 0.258,
+        "wav": "audio/qwen3_clone_ja_short.wav"
+      },
+      {
+        "case_id": "zh_short",
+        "lang": "zh",
+        "wall_sec": 0.977,
+        "first_chunk_ms": 977.0,
+        "audio_sec": 3.6,
+        "rtf": 0.271,
+        "wav": "audio/qwen3_clone_zh_short.wav"
+      }
+    ]
+  }
+}
