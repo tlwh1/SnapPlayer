@@ -14,6 +14,7 @@ from typing import Any, Optional
 import numpy as np
 
 from core.domain.interfaces import TtsEngineInterface
+from core.infra.tts.time_stretch import wsola_time_stretch
 from core.logger import get_logger
 
 
@@ -37,6 +38,9 @@ class SupertonicTtsAdapter(TtsEngineInterface):
     """Supertone Supertonic-3 ONNX Runtime 기반 로컬 TTS 어댑터."""
 
     engine_id: str = "supertonic"
+    # Supertonic ONNX Duration Predictor에 speed > 1.0 전달 시 끝음절 잠재 프레임이 잘리는 현상 방지용:
+    # 1.0x 원음으로 완전 합성 후 피치 보존 WSOLA로 배속 조절(후속 슬롯 보정도 재합성 없이 즉시 처리)
+    supports_native_speed: bool = False
 
     def __init__(
         self,
@@ -138,6 +142,7 @@ class SupertonicTtsAdapter(TtsEngineInterface):
             norm_lang = "na"
         safe_speed = max(0.7, min(1.6, float(speed)))
         safe_steps = max(2, min(12, int(steps)))
+        onnx_speed = 1.0 if safe_speed > 1.0 else safe_speed
 
         with self._synth_lock:
             style = self._get_voice_style(voice_id)
@@ -145,11 +150,13 @@ class SupertonicTtsAdapter(TtsEngineInterface):
                 text,
                 voice_style=style,
                 total_steps=safe_steps,
-                speed=safe_speed,
+                speed=onnx_speed,
                 silence_duration=0.12,
                 lang=norm_lang,
             )
         mono = np.asarray(wav, dtype=np.float32).reshape(-1)
+        if safe_speed > 1.015:
+            mono = wsola_time_stretch(mono, self._sample_rate, safe_speed)
         return mono, self._sample_rate
 
     def unload(self) -> None:

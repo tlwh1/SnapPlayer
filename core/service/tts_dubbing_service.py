@@ -104,12 +104,12 @@ def trim_silence(
     samples: np.ndarray,
     sample_rate: int,
     *,
-    threshold: float = 0.006,
-    head_pad_sec: float = 0.02,
-    tail_pad_sec: float = 0.035,
-    fade_sec: float = 0.012,
+    threshold: float = 0.0018,
+    head_pad_sec: float = 0.025,
+    tail_pad_sec: float = 0.065,
+    fade_sec: float = 0.015,
 ) -> np.ndarray:
-    """모델 앞뒤의 긴 무음 패딩(~0.5초+)을 제거해 자막 타임코드 시작점에 밀착시킵니다."""
+    """모델 앞뒤의 긴 디지털 무음 패딩(~0.4초+)을 제거하되 한국어 약한 끝음절/숨소리는 보존합니다."""
     arr = np.asarray(samples, dtype=np.float32).reshape(-1)
     if arr.size == 0 or sample_rate <= 0:
         return arr

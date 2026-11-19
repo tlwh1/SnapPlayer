@@ -880,3 +880,44 @@ def test_edge_tts_adapter_registry_order_and_supertonic_fallback(monkeypatch: An
     server._ensure_gpu_headroom_for_tts("edge_tts")
     assert unload_count["n"] == 1
 
+
+def test_supertonic_preserves_trailing_syllables_at_high_speed_and_soft_tail_trim() -> None:
+    """Supertonic ONNX 배속 절단 방지(1.0x 원음+WSOLA) 및 약한 끝음절 무음 트리밍 보존 검증."""
+    from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter
+
+    sr = 44100
+    # 앞 무음(0.3s) + 본 발화(0.8s) + 약한 끝음절('네'/'어', amp=0.0038, 0.14s) + 뒤 무음(0.4s)
+    lead = np.zeros(int(0.3 * sr), dtype=np.float32)
+    body = (0.3 * np.sin(2.0 * np.pi * 240.0 * np.linspace(0, 0.8, int(0.8 * sr), endpoint=False))).astype(np.float32)
+    soft_tail = (0.0038 * np.sin(2.0 * np.pi * 200.0 * np.linspace(0, 0.14, int(0.14 * sr), endpoint=False))).astype(np.float32)
+    trail = np.zeros(int(0.4 * sr), dtype=np.float32)
+    raw = np.concatenate([lead, body, soft_tail, trail])
+
+    trimmed = trim_silence(raw, sr)
+    # 0.8s 본문 + 0.14s 약한 끝음절 + 앞뒤 여유(0.09s) -> 약 1.03s 이상 남아야 함 (0.006 임계치였으면 0.85s로 잘림)
+    assert trimmed.size / sr >= 0.99
+
+    seen_speeds: list[float] = []
+
+    class _StubSupertonic:
+        sample_rate = sr
+        voice_style_names = ["F1"]
+
+        def get_voice_style(self, voice_id: str) -> str:
+            return voice_id
+
+        def synthesize(self, text: str, *, voice_style: Any, total_steps: int, speed: float, silence_duration: float, lang: str):
+            seen_speeds.append(float(speed))
+            t = np.linspace(0, 1.5, int(1.5 * sr), endpoint=False, dtype=np.float32)
+            return 0.3 * np.sin(2.0 * np.pi * 220.0 * t), np.array([1.5], dtype=np.float32)
+
+    adapter = SupertonicTtsAdapter(auto_download=False)
+    adapter._tts = _StubSupertonic()
+    assert adapter.supports_native_speed is False
+
+    fast_wave, out_sr = adapter.synthesize_waveform("일본식이라 좋네.", voice_id="F1", lang="ko", speed=1.35, steps=5)
+    assert out_sr == sr
+    assert seen_speeds == [1.0]  # ONNX 내부에는 1.0x로 전달해 끝음절 소실 방지
+    assert 0.95 <= fast_wave.size / sr <= 1.25  # WSOLA 1.35x 가속 반영 (1.5 / 1.35 ~= 1.11s)
+
+
