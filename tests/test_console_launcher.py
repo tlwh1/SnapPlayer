@@ -206,8 +206,51 @@ def test_restart_does_not_exit_new_console_when_http_restart_fails_or_lock_races
     rc = launcher.run_console(restart=True)
     assert rc == 0
     assert started == [('127.0.0.1', 4900)]
-    assert 888 in killed and 777 in killed
+    # 정상 인계 시에는 구 server_pid(888)만 중단해 구 런처가 센티넬을 읽고 exit 0(pause 없음)으로 닫히게 함
+    assert 888 in killed
+    assert 777 not in killed
     assert launcher._restart_sentinel_path(owner_dir, 777).is_file()
+
+
+def test_wait_for_restart_closes_old_bat_cmd_window_after_grace(tmp_path, monkeypatch):
+    killed: list[int | None] = []
+    started: list[int] = []
+
+    class StickyLock:
+        attempts = 0
+
+        def acquire(self):
+            self.attempts += 1
+            return self.attempts >= 3
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(launcher, 'BASE_DIR', tmp_path)
+    monkeypatch.setattr(launcher, 'probe_app_health', lambda *a, **kw: None)
+    monkeypatch.setattr(launcher, 'resolve_server_port', lambda *a, **kw: ('bind', 4900))
+    monkeypatch.setattr(launcher.time, 'sleep', lambda _s: None)
+    monkeypatch.setattr(launcher, '_terminate_pid_tree', lambda pid: killed.append(pid))
+    monkeypatch.setattr(
+        launcher,
+        '_find_parent_bat_cmd_pid',
+        lambda pid: 5550 if pid == 777 else 9990,
+    )
+    monkeypatch.setattr(launcher, '_run_owned_server', lambda host, port, lock: started.append(port) or 0)
+
+    rc = launcher._wait_for_restart_owner(
+        host='127.0.0.1',
+        port=4900,
+        old_server_pid=888,
+        old_launcher_pid=777,
+        owner_lock=StickyLock(),
+        state_root=tmp_path,
+        grace_sec=0.0,
+    )
+    assert rc == 0
+    assert started == [4900]
+    # 유예 초과 시 구 파이썬 런처(pause 유발) 대신 구 .bat cmd.exe 부모 창(5550)을 닫음
+    assert 888 in killed and 5550 in killed and 9990 not in killed
 
 
 def test_restart_from_unlocked_orphan_server_takes_over_current_console(tmp_path, monkeypatch):

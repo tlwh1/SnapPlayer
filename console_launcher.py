@@ -185,6 +185,48 @@ def _terminate_pid_tree(pid: int | None) -> None:
         pass
 
 
+def _find_parent_bat_cmd_pid(pid: int | None) -> int | None:
+    """Windows에서 해당 런처를 실행한 start_snapplayer.bat cmd.exe 부모 PID를 조회합니다."""
+    if sys.platform != "win32" or not pid or int(pid) <= 0:
+        return None
+    try:
+        ps_cmd = (
+            f"$p={int(pid)};"
+            "for($i=0;$i -lt 5 -and $p -gt 0;$i++){"
+            "$o=Get-CimInstance Win32_Process -Filter \"ProcessId=$p\" -ErrorAction SilentlyContinue;"
+            "if(-not $o){break};"
+            "if($o.Name -ieq 'cmd.exe' -and $o.CommandLine -like '*start_snapplayer.bat*'){$o.ProcessId;break};"
+            "$p=[int]$o.ParentProcessId"
+            "}"
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=4.0,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        out = (proc.stdout or "").strip().splitlines()
+        if proc.returncode == 0 and out and out[0].strip().isdigit():
+            return int(out[0].strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _terminate_old_launcher_console(old_launcher_pid: int | None) -> None:
+    """구 런처가 센티넬 종료에 실패한 경우 해당 .bat 콘솔 창까지 깔끔히 닫습니다(pause 방지)."""
+    if not old_launcher_pid or int(old_launcher_pid) == os.getpid():
+        return
+    old_cmd = _find_parent_bat_cmd_pid(old_launcher_pid)
+    self_cmd = _find_parent_bat_cmd_pid(os.getpid())
+    if old_cmd and old_cmd != self_cmd:
+        _terminate_pid_tree(old_cmd)
+    else:
+        _terminate_pid_tree(old_launcher_pid)
+
+
 def _request_restart(host: str, port: int, token: str) -> bool:
     request = urllib.request.Request(
         f"http://{host}:{port}/api/admin/restart",
@@ -342,7 +384,7 @@ def _wait_for_restart_owner(
             live_pid = (health or {}).get("pid") or old_server_pid
             _terminate_pid_tree(live_pid)
             if old_launcher_pid and old_launcher_pid != os.getpid():
-                _terminate_pid_tree(old_launcher_pid)
+                _terminate_old_launcher_console(old_launcher_pid)
             last_force_at = time.monotonic()
         time.sleep(0.2)
 
@@ -419,7 +461,6 @@ def run_console(*, restart: bool = False) -> int:
                 print("[재시작] 기존 서버 응답 지연/관리 토큰 부재로 이전 실행을 직접 종료하고 새로 시작합니다...", flush=True)
                 _write_restart_sentinel(state_root, old_launcher_pid)
                 _terminate_pid_tree(old_server_pid)
-                _terminate_pid_tree(old_launcher_pid)
             return _wait_for_restart_owner(
                 host=host,
                 port=port,
@@ -427,7 +468,7 @@ def run_console(*, restart: bool = False) -> int:
                 old_launcher_pid=old_launcher_pid,
                 owner_lock=owner_lock,
                 state_root=state_root,
-                grace_sec=5.0 if requested else 0.5,
+                grace_sec=5.0 if requested else 1.5,
             )
         print("[안내] SnapPlayer가 이미 실행 중입니다. 기존 대시보드를 엽니다.", flush=True)
         open_dashboard_url(f"http://{host}:{port}")
@@ -440,7 +481,7 @@ def run_console(*, restart: bool = False) -> int:
             print("[재시작] 시작 대기 중인 이전 콘솔을 정리하고 현재 창에서 새로 시작합니다...", flush=True)
             _write_restart_sentinel(state_root, owner.get("launcher_pid"))
             _terminate_pid_tree(owner.get("server_pid"))
-            _terminate_pid_tree(owner.get("launcher_pid"))
+            _terminate_old_launcher_console(owner.get("launcher_pid"))
 
     deadline = time.monotonic() + 20.0
     while time.monotonic() < deadline:

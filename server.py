@@ -38,6 +38,8 @@ if __name__ == "__main__":
         _early_open_url(_existing_url)
         raise SystemExit(0)
     _PRE_RESOLVED_PORT = (_mode, _port)
+    # `python server.py`(__main__) 실행 시에도 `import server`가 동일 모듈(ACTIVE_UVICORN_SERVER/전역상태 공유)을 참조하도록 고정
+    sys.modules.setdefault("server", sys.modules[__name__])
 
 from fastapi import FastAPI
 from fastapi.responses import Response
