@@ -338,17 +338,20 @@ test("renderTtsStatusBadge updates phase dataset and tooltip without mutating te
 
   ctx.renderTtsStatusBadge({ text: "더빙 중 · ♂ M3", phase: "speaking", detail: "" });
   assert.equal(badge.dataset.phase, "speaking");
+  assert.equal(badge.dataset.tooltipTone, "success");
   assert.equal(badge.title, "더빙 중 · ♂ M3");
   assert.equal(badge.textContent, "");
   assert.equal(badge.classList.contains("is-hd"), true);
 
   ctx.renderTtsStatusBadge({ text: "더빙 대기 중", phase: "ready", detail: "" });
   assert.equal(badge.dataset.phase, "ready");
+  assert.equal(badge.dataset.tooltipTone, "success");
   assert.equal(badge.title, "더빙 대기 중");
   assert.equal(badge.textContent, "");
 
   ctx.renderTtsStatusBadge({ text: "더빙 오류", phase: "error", detail: "모델 응답 지연" });
   assert.equal(badge.dataset.phase, "error");
+  assert.equal(badge.dataset.tooltipTone, "error");
   assert.equal(badge.title, "더빙 오류 — 모델 응답 지연");
   assert.equal(badge.classList.contains("is-error"), true);
 });

@@ -13,6 +13,14 @@
   --warning: #f59e0b;
   --radius: 12px;
   --overlay-tr-accent: #fde68a;
+  --tooltip-bg: rgba(15, 23, 42, 0.96);
+  --tooltip-border: rgba(71, 102, 158, 0.58);
+  --tooltip-text: #e7ecf5;
+  --tooltip-shadow: 0 10px 26px rgba(2, 6, 23, 0.65), 0 1px 0 rgba(148, 163, 184, 0.12) inset;
+  --tooltip-radius: 8px;
+  --tooltip-font-size: 12px;
+  --tooltip-max-width: 320px;
+  --tooltip-z: 9999;
 }
 
 * {
@@ -729,9 +737,10 @@ select:focus {
   transform: translateX(-50%);
   padding: 2px 7px;
   border-radius: 5px;
-  background: rgba(10, 15, 28, 0.94);
-  border: 1px solid rgba(96, 165, 250, 0.4);
-  color: #f8fafc;
+  background: var(--tooltip-bg);
+  border: 1px solid var(--tooltip-border);
+  color: var(--tooltip-text);
+  box-shadow: var(--tooltip-shadow);
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -6358,5 +6367,112 @@ button.speaker-badge:hover,
 
 .tts-settings-mixer-head .tts-preset-chip {
   padding: 4px 9px;
+}
+
+/* ============================================================================
+ * 중앙 집중식 앱 테마 툴팁 (.app-tooltip)
+ * ============================================================================ */
+
+.app-tooltip {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  z-index: var(--tooltip-z);
+  max-width: min(var(--tooltip-max-width), calc(100vw - 16px));
+  padding: 6px 10px;
+  border-radius: var(--tooltip-radius);
+  border: 1px solid var(--tooltip-border);
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
+  box-shadow: var(--tooltip-shadow);
+  backdrop-filter: blur(10px);
+  font-size: var(--tooltip-font-size);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px) scale(0.98);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.app-tooltip.is-measuring {
+  visibility: hidden;
+  opacity: 0;
+  transition: none;
+}
+
+.app-tooltip.is-visible {
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.app-tooltip-text {
+  display: block;
+  white-space: pre-line;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.app-tooltip-arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: var(--tooltip-bg);
+  border-right: 1px solid var(--tooltip-border);
+  border-bottom: 1px solid var(--tooltip-border);
+  pointer-events: none;
+}
+
+.app-tooltip[data-placement="top"] .app-tooltip-arrow {
+  bottom: -5px;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.app-tooltip[data-placement="bottom"] .app-tooltip-arrow {
+  top: -5px;
+  transform: translateX(-50%) rotate(225deg);
+}
+
+.app-tooltip[data-placement="left"] .app-tooltip-arrow {
+  right: -5px;
+  transform: translateY(-50%) rotate(-45deg);
+}
+
+.app-tooltip[data-placement="right"] .app-tooltip-arrow {
+  left: -5px;
+  transform: translateY(-50%) rotate(135deg);
+}
+
+.app-tooltip[data-tone="info"] {
+  --tooltip-bg: rgba(13, 22, 42, 0.96);
+  --tooltip-border: rgba(59, 130, 246, 0.58);
+  --tooltip-text: #dbeafe;
+}
+
+.app-tooltip[data-tone="success"] {
+  --tooltip-bg: rgba(9, 26, 24, 0.96);
+  --tooltip-border: rgba(16, 185, 129, 0.52);
+  --tooltip-text: #d1fae5;
+}
+
+.app-tooltip[data-tone="warning"] {
+  --tooltip-bg: rgba(28, 21, 10, 0.96);
+  --tooltip-border: rgba(245, 158, 11, 0.55);
+  --tooltip-text: #fef3c7;
+}
+
+.app-tooltip[data-tone="error"] {
+  --tooltip-bg: rgba(34, 13, 18, 0.96);
+  --tooltip-border: rgba(239, 68, 68, 0.58);
+  --tooltip-text: #fee2e2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tooltip {
+    transition: none;
+    transform: none;
+  }
 }
 

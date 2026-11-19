@@ -3461,7 +3461,18 @@ function renderTtsStatusBadge(statusObj) {
   const text = String(statusObj.text || "대기").trim();
   const detail = String(statusObj.detail || "").trim();
   const tooltip = detail ? `${text} — ${detail}` : text;
-  if (badge.dataset) badge.dataset.phase = phase;
+  const tone =
+    phase === "error"
+      ? "error"
+      : phase === "loading" || phase === "synth"
+      ? "warning"
+      : phase === "speaking" || phase === "ready"
+      ? "success"
+      : "";
+  if (badge.dataset) {
+    badge.dataset.phase = phase;
+    badge.dataset.tooltipTone = tone;
+  }
   badge.title = tooltip;
   badge.setAttribute("aria-label", tooltip);
   badge.classList.toggle("is-hd", phase === "speaking" || phase === "ready");
