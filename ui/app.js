@@ -4898,7 +4898,7 @@ async function stopLiveSession(notifyServer = true) {
   state.liveSessionId = null;
   state.liveCompleted = false;
   state.liveActiveChunk = null;
-  if (typeof clearAbLoop === "function") clearAbLoop();
+  if (typeof clearAbLoop === "function") clearAbLoop({ silent: true });
   el("playerStartBtn").disabled = false;
   el("playerStopBtn").disabled = true;
   if (notifyServer && sid) {
@@ -7313,10 +7313,16 @@ function setAbPointB(customSec = null) {
   }
 }
 
-function clearAbLoop() {
+function clearAbLoop({ silent = false } = {}) {
+  const hadActiveLoop =
+    state.abLoop?.a !== null && state.abLoop?.a !== undefined
+      ? true
+      : state.abLoop?.b !== null && state.abLoop?.b !== undefined;
   state.abLoop = { a: null, b: null };
   syncAbLoopUi();
-  liveOverlayCtrl?.showHud?.("A-B 구간 반복 해제");
+  if (!silent && hadActiveLoop) {
+    liveOverlayCtrl?.showHud?.("A-B 구간 반복 해제");
+  }
 }
 
 async function runAutoGlossaryExtract(targetMode) {

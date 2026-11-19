@@ -181,3 +181,4 @@ def test_subtitle_size_slider_fullscreen_split_and_sync_ui_removed() -> None:
     assert 'code === "PageDown"' in js
     assert 'code === "Equal"' in js
     assert 'code === "Minus"' in js
+    assert "clearAbLoop({ silent: true })" in js
