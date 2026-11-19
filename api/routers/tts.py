@@ -31,7 +31,7 @@ def _ensure_gpu_headroom_for_tts(engine_id: str) -> None:
     import server as srv
 
     clean_engine = (engine_id or "").strip().lower()
-    if clean_engine == "supertonic":
+    if clean_engine in ("supertonic", "edge_tts", "edge"):
         if srv.tts_registry.has_gpu_loaded():
             srv.tts_registry.unload_gpu()
         return

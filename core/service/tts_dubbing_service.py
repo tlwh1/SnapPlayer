@@ -254,6 +254,16 @@ class TtsDubbingService:
 
     @staticmethod
     def _normalize_voice_id(engine_id: str, voice_id: str, speaker_gender: str = "") -> str:
+        if engine_id in ("edge_tts", "edge"):
+            raw = (voice_id or "").strip()
+            low = raw.lower()
+            if low in ("", "auto", "f1", "m1"):
+                return (
+                    "ko-KR-InJoonNeural"
+                    if low == "m1" or str(speaker_gender).strip().lower() == "male"
+                    else "ko-KR-SunHiNeural"
+                )
+            return raw
         if engine_id == "supertonic":
             raw = (voice_id or "F1").strip().upper()
             return "F1" if raw in ("", "AUTO") else raw
@@ -335,6 +345,8 @@ class TtsDubbingService:
             return None
 
         clean_engine = (engine_id or "supertonic").strip().lower()
+        if clean_engine == "edge":
+            clean_engine = "edge_tts"
         clean_voice = self._normalize_voice_id(clean_engine, voice_id, speaker_gender)
         base_speed = max(0.75, min(1.55, float(speed)))
         safe_steps = max(2, min(12, int(steps)))

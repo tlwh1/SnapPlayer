@@ -126,6 +126,18 @@
     return out;
   }
 
+  const EDGE_TTS_CANONICAL = new Map([
+    ["ko-kr-sunhineural", "ko-KR-SunHiNeural"],
+    ["ko-kr-injoonneural", "ko-KR-InJoonNeural"],
+    ["ko-kr-hyunsumultilingualneural", "ko-KR-HyunsuMultilingualNeural"],
+  ]);
+  const EDGE_TTS_MALE_SET = new Set([
+    "ko-kr-injoonneural",
+    "ko-kr-hyunsumultilingualneural",
+  ]);
+  const EDGE_TTS_MALE_ROTATION = ["ko-KR-InJoonNeural", "ko-KR-HyunsuMultilingualNeural"];
+  const EDGE_TTS_FEMALE_ROTATION = ["ko-KR-SunHiNeural"];
+
   const QWEN3_VOICE_IDS = new Set(["sohee", "serena", "vivian", "ryan", "dylan", "aiden"]);
   const QWEN3_MALE_SET = new Set(["ryan", "dylan", "aiden"]);
   const QWEN3_MALE_ROTATION = ["ryan", "dylan", "aiden"];
@@ -133,6 +145,7 @@
 
   function normalizeEngineId(engine) {
     const clean = String(engine || "supertonic").trim().toLowerCase();
+    if (clean === "edge_tts" || clean === "edge") return "edge_tts";
     if (clean === "qwen3" || clean === "qwen3_clone") return clean;
     return "supertonic";
   }
@@ -146,8 +159,8 @@
       if (g === "female") return "♀";
       return "🎙";
     }
-    if (QWEN3_MALE_SET.has(low) || /^M[1-5]$/i.test(clean)) return "♂";
-    if (QWEN3_VOICE_IDS.has(low) || /^F[1-5]$/i.test(clean)) return "♀";
+    if (EDGE_TTS_MALE_SET.has(low) || QWEN3_MALE_SET.has(low) || /^M[1-5]$/i.test(clean)) return "♂";
+    if (EDGE_TTS_CANONICAL.has(low) || QWEN3_VOICE_IDS.has(low) || /^F[1-5]$/i.test(clean)) return "♀";
     return String(speakerGender || "").trim().toLowerCase() === "male" ? "♂" : "♀";
   }
 
@@ -165,10 +178,19 @@
     return `${lng}|${eng}|${voiceId || "F1"}${spk}|${spd}|${cap}|${txt}`;
   }
 
+  function canonicalEdgeVoiceId(voiceId) {
+    const clean = String(voiceId || "").trim();
+    const mapped = EDGE_TTS_CANONICAL.get(clean.toLowerCase());
+    if (mapped) return mapped;
+    if (/^[a-z]{2,3}-[a-z]{2}-[a-z0-9]+neural$/i.test(clean)) return clean;
+    return "";
+  }
+
   function isValidConcreteVoiceId(voiceId, engine = "supertonic") {
     const eng = normalizeEngineId(engine);
     const clean = String(voiceId || "").trim();
     if (!clean) return false;
+    if (eng === "edge_tts") return Boolean(canonicalEdgeVoiceId(clean));
     if (eng === "qwen3_clone") return clean.toLowerCase() === "clone";
     if (eng === "qwen3") return QWEN3_VOICE_IDS.has(clean.toLowerCase());
     return /^[FM][1-5]$/.test(clean.toUpperCase());
@@ -187,6 +209,29 @@
 
     const mode = String(configVoiceId || "auto").trim();
     const spk = String(seg?.speaker || "").trim().toUpperCase();
+
+    if (eng === "edge_tts") {
+      if (mode && mode.toLowerCase() !== "auto") {
+        const direct = canonicalEdgeVoiceId(mode);
+        if (direct) return direct;
+      }
+      if (speakerVoiceOverrides && spk) {
+        const custom = typeof speakerVoiceOverrides.get === "function"
+          ? speakerVoiceOverrides.get(spk)
+          : speakerVoiceOverrides[spk];
+        const resolvedCustom = canonicalEdgeVoiceId(custom);
+        if (resolvedCustom) return resolvedCustom;
+      }
+      const rawSegGender = String(seg?.speaker_gender || "").trim().toLowerCase();
+      const rawSegVoice = String(seg?.voice_id || "").trim().toUpperCase();
+      const inferredMale = rawSegGender === "male" || /^M[1-5]$/.test(rawSegVoice);
+      const inferredFemale = rawSegGender === "female" || /^F[1-5]$/.test(rawSegVoice);
+      const spkIdx = spk.startsWith("S") && /^\d+$/.test(spk.slice(1)) ? Math.max(0, Number(spk.slice(1)) - 1) : 0;
+      if (inferredMale) return EDGE_TTS_MALE_ROTATION[spkIdx % EDGE_TTS_MALE_ROTATION.length];
+      if (inferredFemale) return EDGE_TTS_FEMALE_ROTATION[spkIdx % EDGE_TTS_FEMALE_ROTATION.length];
+      const mixed = ["ko-KR-SunHiNeural", "ko-KR-InJoonNeural", "ko-KR-HyunsuMultilingualNeural"];
+      return mixed[spkIdx % mixed.length];
+    }
 
     if (eng === "qwen3") {
       if (mode && mode.toLowerCase() !== "auto") {
@@ -598,7 +643,12 @@
       if (warmupPromise) return warmupPromise;
       if (Date.now() < warmupCooldownUntil) return Promise.resolve(false);
       const isGpu = engine === "qwen3" || engine === "qwen3_clone";
-      emitStatus(isGpu ? "GPU 모델 로딩 중..." : "AI 성우 모델 준비 중...", "loading");
+      const prepLabel = isGpu
+        ? "GPU 모델 로딩 중..."
+        : engine === "edge_tts"
+          ? "클라우드 성우 연결 준비 중..."
+          : "AI 성우 모델 준비 중...";
+      emitStatus(prepLabel, "loading");
       const targetEngine = engine;
       warmupPromise = root
         .fetch(`/api/tts/warmup?engine=${encodeURIComponent(targetEngine)}`, { method: "POST" })
@@ -1305,7 +1355,9 @@
       if (engine === "qwen3_clone") {
         testVoice = "clone";
       } else if (String(voiceId || "").trim().toLowerCase() === "auto") {
-        if (engine === "qwen3") {
+        if (engine === "edge_tts") {
+          testVoice = (testSampleTurn % 2 === 0) ? "ko-KR-SunHiNeural" : "ko-KR-InJoonNeural";
+        } else if (engine === "qwen3") {
           testVoice = (testSampleTurn % 2 === 0) ? "sohee" : "ryan";
         } else {
           testVoice = (testSampleTurn % 2 === 0) ? "F1" : "M3";
@@ -1348,10 +1400,13 @@
       const spk = String(speakerLabel || "").trim().toUpperCase();
       if (!spk) return;
       if (isValidConcreteVoiceId(nextVoice, engine)) {
-        speakerVoiceOverrides.set(
-          spk,
-          engine === "qwen3" ? String(nextVoice).trim().toLowerCase() : String(nextVoice).trim().toUpperCase()
-        );
+        const normalizedVoice =
+          engine === "edge_tts"
+            ? canonicalEdgeVoiceId(nextVoice)
+            : engine === "qwen3"
+              ? String(nextVoice).trim().toLowerCase()
+              : String(nextVoice).trim().toUpperCase();
+        speakerVoiceOverrides.set(spk, normalizedVoice);
       } else {
         speakerVoiceOverrides.delete(spk);
       }
@@ -1493,6 +1548,7 @@
     selectPrefetchIndices,
     buildClipKey,
     resolveSegmentVoiceId,
+    genderMarkForVoice,
     createTtsDubber,
   };
   root.SubstreamTtsDubber = api;

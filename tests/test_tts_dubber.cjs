@@ -1527,3 +1527,37 @@ test("tts-dubber: 실시간 updateConfig({ ttsVolume, duckLevel })로 최대 200
     globalThis.fetch = origFetch;
   }
 });
+
+test("edge_tts engine voice mapping, gender marks, and UI burden ordering", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "female" }, "auto", null, "edge_tts"),
+    "ko-KR-SunHiNeural"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "male" }, "auto", null, "edge_tts"),
+    "ko-KR-InJoonNeural"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S2", speaker_gender: "male" }, "auto", null, "edge_tts"),
+    "ko-KR-HyunsuMultilingualNeural"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "male" }, "ko-KR-SunHiNeural", null, "edge_tts"),
+    "ko-KR-SunHiNeural"
+  );
+  assert.equal(dubberMod.genderMarkForVoice("ko-KR-InJoonNeural"), "♂");
+  assert.equal(dubberMod.genderMarkForVoice("ko-KR-SunHiNeural"), "♀");
+
+  // ui/index.html 내 더빙 엔진 옵션 순서 검증 (부담순: edge_tts -> supertonic -> qwen3 -> qwen3_clone)
+  const html = fs.readFileSync(path.join(__dirname, "..", "ui", "index.html"), "utf8");
+  for (const selectId of ["liveTtsEngine", "settingsTtsEngine"]) {
+    const m = html.match(new RegExp(`<select[^>]*id="${selectId}"[\\s\\S]*?<\\/select>`));
+    assert.ok(m, `${selectId} select missing`);
+    const opts = Array.from(m[0].matchAll(/value="([^"]+)"/g)).map((x) => x[1]);
+    assert.deepEqual(opts, ["edge_tts", "supertonic", "qwen3", "qwen3_clone"]);
+  }
+});
+

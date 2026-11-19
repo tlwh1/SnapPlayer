@@ -99,6 +99,9 @@ class AppSettings(BaseSettings):
     default_tts_voice: str = Field(default="F1")
     default_tts_speed: float = Field(default=1.08, ge=0.7, le=1.6)
     default_tts_steps: int = Field(default=5, ge=2, le=12)
+    edge_tts_default_voice: str = Field(default="ko-KR-SunHiNeural")
+    edge_tts_timeout_sec: float = Field(default=6.0, ge=1.5, le=30.0)
+    edge_tts_fallback_engine: str = Field(default="supertonic")
     tts_cache_max_bytes: int = Field(default=96 * 1024 * 1024, ge=8 * 1024 * 1024, le=512 * 1024 * 1024)
     qwen_tts_python: Path = Field(
         default=BASE_DIR / "data" / "runtime" / "qwen_tts_venv" / "Scripts" / "python.exe"

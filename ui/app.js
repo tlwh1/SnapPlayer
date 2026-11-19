@@ -3165,6 +3165,12 @@ function updatePlayerTranslatorFields() {
 
 const TTS_PREFS_STORAGE_KEY = "substream.ttsPrefs.v1";
 const TTS_ENGINE_VOICE_OPTIONS = {
+  edge_tts: [
+    { value: "auto", label: "자동 (남·여 매칭)" },
+    { value: "ko-KR-SunHiNeural", label: "여성 선희 (선명·자연스러움)" },
+    { value: "ko-KR-InJoonNeural", label: "남성 인준 (차분·아나운서)" },
+    { value: "ko-KR-HyunsuMultilingualNeural", label: "남성 현수 (부드러움·다국어)" },
+  ],
   supertonic: [
     { value: "auto", label: "자동 (남·여 매칭)" },
     { value: "F1", label: "여성 F1 (차분)" },
@@ -3198,6 +3204,7 @@ let syncTtsMixerUI = null;
 
 function normalizeTtsEngineChoice(engine) {
   const clean = String(engine || "supertonic").trim().toLowerCase();
+  if (clean === "edge_tts" || clean === "edge") return "edge_tts";
   if (clean === "qwen3" || clean === "qwen3_clone") return clean;
   return "supertonic";
 }

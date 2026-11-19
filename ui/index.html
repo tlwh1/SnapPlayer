@@ -464,7 +464,8 @@
                   <span>AI 더빙</span>
                 </label>
                 <div id="liveTtsSubControls" class="tts-sub-controls hidden">
-                  <select id="liveTtsEngine" class="overlay-size-select tts-engine-select" title="더빙 TTS 엔진 선택 (Supertonic-3 CPU / Faster-Qwen3-TTS 0.6B GPU)">
+                  <select id="liveTtsEngine" class="overlay-size-select tts-engine-select" title="더빙 TTS 엔진 선택 (로컬 부담순: Edge-TTS 클라우드 / Supertonic-3 CPU / Qwen3 0.6B GPU)">
+                    <option value="edge_tts">Edge-TTS (클라우드·고음질)</option>
                     <option value="supertonic" selected>Supertonic-3 (CPU·초고속)</option>
                     <option value="qwen3">Qwen3 0.6B (성우·GPU)</option>
                     <option value="qwen3_clone">Qwen3 0.6B (원음 클론)</option>
@@ -1301,6 +1302,7 @@
                 <div class="field-group">
                   <label for="settingsTtsEngine">TTS 엔진</label>
                   <select id="settingsTtsEngine">
+                    <option value="edge_tts">Edge-TTS (클라우드·고음질)</option>
                     <option value="supertonic" selected>Supertonic-3 (CPU·초고속)</option>
                     <option value="qwen3">Qwen3 0.6B (성우·GPU)</option>
                     <option value="qwen3_clone">Qwen3 0.6B (원음 클론)</option>

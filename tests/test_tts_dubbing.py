@@ -786,3 +786,97 @@ def test_ko_tts_pronunciation_normalization_and_session_cache() -> None:
     )
     resolver.clear_session("s-pron")
     assert resolver.get_session_map("s-pron") == {}
+
+
+def test_edge_tts_adapter_registry_order_and_supertonic_fallback(monkeypatch: Any) -> None:
+    import server
+    from core.infra.tts.edge_adapter import EdgeTtsAdapter
+
+    settings = AppSettings()
+    registry = TtsEngineRegistry(settings)
+    listed = registry.list_engines()
+    assert [item["id"] for item in listed] == ["edge_tts", "supertonic", "qwen3", "qwen3_clone"]
+    assert listed[0]["available"] is True
+
+    # Edge-TTS 어댑터: 정상 응답 디코딩 + 배속 rate + 다국어 화자 매핑 검증
+    fallback_calls: list[tuple[str, str, str, float, int]] = []
+
+    class _FakeFallbackEngine:
+        engine_id = "supertonic"
+        is_loaded = True
+        sample_rate = 44100
+
+        def list_voices(self) -> list[dict[str, str]]:
+            return [{"id": "F1", "label": "F1", "gender": "female"}]
+
+        def synthesize_waveform(
+            self,
+            text: str,
+            *,
+            voice_id: str = "F1",
+            lang: str = "ko",
+            speed: float = 1.05,
+            steps: int = 5,
+        ) -> tuple[np.ndarray, int]:
+            fallback_calls.append((text, voice_id, lang, speed, steps))
+            t = np.linspace(0, 0.4, int(0.4 * 44100), endpoint=False, dtype=np.float32)
+            return (0.2 * np.sin(2.0 * np.pi * 220.0 * t)).astype(np.float32), 44100
+
+    adapter = EdgeTtsAdapter(
+        timeout_sec=3.0,
+        fallback_engine_factory=lambda: _FakeFallbackEngine(),
+        fallback_engine_name="supertonic",
+    )
+    info = adapter.warmup()
+    assert info["loaded"] is True
+    assert info["engine"] == "edge_tts"
+
+    edge_calls: list[tuple[str, str, str]] = []
+
+    def _ok_edge(text: str, voice: str, rate_str: str) -> np.ndarray:
+        edge_calls.append((text, voice, rate_str))
+        return np.full(2400, 0.25, dtype=np.float32)
+
+    monkeypatch.setattr(adapter, "_synthesize_via_edge", _ok_edge)
+    wav, sr = adapter.synthesize_waveform(
+        "안녕하세요 테스트입니다.",
+        voice_id="auto",
+        lang="ko",
+        speed=1.1,
+        speaker_gender="male",
+    )
+    assert sr == 24000
+    assert wav.size == 2400
+    assert edge_calls[-1] == ("안녕하세요 테스트입니다.", "ko-KR-InJoonNeural", "+10%")
+
+    # 비한국어(zh) + ko-KR-SunHiNeural 조합 시 중국어 네이티브 여성 음성으로 자동 매핑
+    adapter.synthesize_waveform("你好", voice_id="ko-KR-SunHiNeural", lang="zh", speed=1.0)
+    assert edge_calls[-1] == ("你好", "zh-CN-XiaoxiaoNeural", "+0%")
+
+    # 네트워크 오류/타임아웃 시 Supertonic-3 자동 폴백 (성별·zh->na 매핑 포함)
+    def _fail_edge(_text: str, _voice: str, _rate: str) -> np.ndarray:
+        raise TimeoutError("edge websocket timeout")
+
+    monkeypatch.setattr(adapter, "_synthesize_via_edge", _fail_edge)
+    fb_wav, fb_sr = adapter.synthesize_waveform(
+        "오프라인 폴백 테스트",
+        voice_id="ko-KR-InJoonNeural",
+        lang="zh",
+        speed=1.05,
+        steps=6,
+    )
+    assert fb_sr == 44100
+    assert fb_wav.size > 0
+    assert fallback_calls[-1] == ("오프라인 폴백 테스트", "M3", "na", 1.05, 6)
+
+    # edge_tts 전환 시 Qwen3 GPU 워커 자동 언로드 검증
+    unload_count = {"n": 0}
+    monkeypatch.setattr(server.tts_registry, "has_gpu_loaded", lambda: True)
+    monkeypatch.setattr(
+        server.tts_registry,
+        "unload_gpu",
+        lambda: unload_count.__setitem__("n", unload_count["n"] + 1),
+    )
+    server._ensure_gpu_headroom_for_tts("edge_tts")
+    assert unload_count["n"] == 1
+

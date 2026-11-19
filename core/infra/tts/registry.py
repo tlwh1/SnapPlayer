@@ -7,6 +7,7 @@ from typing import Any, Optional, Sequence
 
 from config import AppSettings
 from core.domain.interfaces import TtsEngineInterface
+from core.infra.tts.edge_adapter import EdgeTtsAdapter, is_edge_tts_available
 from core.infra.tts.qwen3_adapter import Qwen3TtsAdapter, Qwen3WorkerClient
 from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter
 
@@ -39,12 +40,24 @@ class TtsEngineRegistry:
 
     def get(self, engine_id: str = "supertonic") -> TtsEngineInterface:
         key = (engine_id or self._settings.default_tts_engine or "supertonic").strip().lower()
+        if key == "edge":
+            key = "edge_tts"
         with self._lock:
             existing = self._instances.get(key)
             if existing is not None:
                 return existing
-            if key == "supertonic":
-                adapter: TtsEngineInterface = SupertonicTtsAdapter(
+            if key == "edge_tts":
+                fb_key = (self._settings.edge_tts_fallback_engine or "supertonic").strip().lower()
+                if fb_key in ("edge", "edge_tts"):
+                    fb_key = "supertonic"
+                adapter: TtsEngineInterface = EdgeTtsAdapter(
+                    default_voice=self._settings.edge_tts_default_voice,
+                    timeout_sec=self._settings.edge_tts_timeout_sec,
+                    fallback_engine_factory=lambda fk=fb_key: self.get(fk),
+                    fallback_engine_name=fb_key,
+                )
+            elif key == "supertonic":
+                adapter = SupertonicTtsAdapter(
                     model_dir=self._settings.resolve_path(self._settings.models_cache_dir) / "supertonic3",
                     auto_download=True,
                 )
@@ -72,11 +85,15 @@ class TtsEngineRegistry:
             return adapter
 
     def list_engines(self) -> list[dict[str, Any]]:
+        edge_ready = is_edge_tts_available()
         qwen_ready = (
             self._qwen_worker_command is not None
             or self._settings.resolve_path(self._settings.qwen_tts_python).is_file()
         )
         with self._lock:
+            edge_loaded = bool(
+                "edge_tts" in self._instances and self._instances["edge_tts"].is_loaded
+            )
             st_loaded = bool(
                 "supertonic" in self._instances and self._instances["supertonic"].is_loaded
             )
@@ -86,7 +103,15 @@ class TtsEngineRegistry:
             qc_loaded = bool(
                 "qwen3_clone" in self._instances and self._instances["qwen3_clone"].is_loaded
             )
+        # 로컬 컴퓨트·VRAM 부담이 적은 순서대로 정렬 (클라우드 -> CPU -> GPU 성우 -> GPU 클론)
         return [
+            {
+                "id": "edge_tts",
+                "label": "Edge-TTS (클라우드 · 고음질)",
+                "loaded": edge_loaded,
+                "available": edge_ready,
+                "voice_cloning": False,
+            },
             {
                 "id": "supertonic",
                 "label": "Supertonic-3 (CPU · 초고속)",
