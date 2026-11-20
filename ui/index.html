@@ -443,32 +443,8 @@
               </div>
             </div>
 
-            <!-- 2줄: 문장 쉐도잉 · A/B 반복 · AI 더빙 -->
+            <!-- 2줄: AI 더빙 · 문장 쉐도잉 · A/B 반복 -->
             <div class="preview-controls preview-row-studio">
-              <div class="study-ctrl-bar">
-                <div class="shadowing-ctrl-group" role="group" aria-label="문장 단위 쉐도잉 학습">
-                  <button id="livePrevSegBtn" type="button" class="btn btn-secondary btn-xs" title="이전 대사 처음으로 (단축키 ,)">◀대사</button>
-                  <button id="liveReplaySegBtn" type="button" class="btn btn-secondary btn-xs" title="현재 대사 다시 듣기 (단축키 R)">↻</button>
-                  <button id="liveNextSegBtn" type="button" class="btn btn-secondary btn-xs" title="다음 대사 처음으로 (단축키 .)">대사▶</button>
-                  <select id="liveSegRepeatSelect" class="overlay-size-select shadowing-select" title="현재 문장 자동 반복 횟수">
-                    <option value="1" selected>1회</option>
-                    <option value="2">2회</option>
-                    <option value="3">3회</option>
-                    <option value="0">∞반복</option>
-                  </select>
-                  <label class="toggle shadowing-pause-toggle" title="문장 끝에서 자동 일시정지 (단축키 U · 받아쓰기/따라말하기)">
-                    <input id="liveSegAutoPauseChk" type="checkbox">
-                    <span>끝 정지</span>
-                  </label>
-                  <span id="liveShadowBadge" class="pill ab-loop-badge hidden" title="문장 쉐도잉 진행 상태"></span>
-                </div>
-                <div class="ab-loop-group" role="group" aria-label="A-B 쉐도잉 구간 반복">
-                  <button id="liveLoopABtn" type="button" class="btn btn-secondary btn-xs" title="반복 시작점 A 지정 (단축키 [)">A</button>
-                  <button id="liveLoopBBtn" type="button" class="btn btn-secondary btn-xs" title="반복 끝점 B 지정 및 구간 반복 (단축키 ])">B</button>
-                  <button id="liveLoopClearBtn" type="button" class="btn btn-secondary btn-xs hidden" title="A-B 반복 해제 (단축키 \)">해제</button>
-                  <span id="liveLoopBadge" class="pill ab-loop-badge hidden" title="현재 A-B 쉐도잉 반복 구간"></span>
-                </div>
-              </div>
               <div id="liveTtsGroup" class="tts-dub-group" role="group" aria-label="실시간 한국어 AI 더빙(TTS)">
                 <label class="toggle tts-main-toggle" title="실시간 한국어 AI 더빙 켜기/끄기">
                   <input id="liveTtsEnabled" type="checkbox">
@@ -520,6 +496,30 @@
                     <span class="tts-status-spinner" aria-hidden="true"></span>
                     <span class="tts-status-err-mark" aria-hidden="true">!</span>
                   </span>
+                </div>
+              </div>
+              <div class="study-ctrl-bar">
+                <div class="shadowing-ctrl-group" role="group" aria-label="문장 단위 쉐도잉 학습">
+                  <button id="livePrevSegBtn" type="button" class="btn btn-secondary btn-xs" title="이전 대사 처음으로 (단축키 ,)">◀대사</button>
+                  <button id="liveReplaySegBtn" type="button" class="btn btn-secondary btn-xs" title="현재 대사 다시 듣기 (단축키 R)">↻</button>
+                  <button id="liveNextSegBtn" type="button" class="btn btn-secondary btn-xs" title="다음 대사 처음으로 (단축키 .)">대사▶</button>
+                  <select id="liveSegRepeatSelect" class="overlay-size-select shadowing-select" title="현재 문장 자동 반복 횟수">
+                    <option value="1" selected>1회</option>
+                    <option value="2">2회</option>
+                    <option value="3">3회</option>
+                    <option value="0">∞반복</option>
+                  </select>
+                  <label class="toggle shadowing-pause-toggle" title="문장 끝에서 자동 일시정지 (단축키 U · 받아쓰기/따라말하기)">
+                    <input id="liveSegAutoPauseChk" type="checkbox">
+                    <span>끝 정지</span>
+                  </label>
+                  <span id="liveShadowBadge" class="pill ab-loop-badge hidden" title="문장 쉐도잉 진행 상태"></span>
+                </div>
+                <div class="ab-loop-group" role="group" aria-label="A-B 쉐도잉 구간 반복">
+                  <button id="liveLoopABtn" type="button" class="btn btn-secondary btn-xs" title="반복 시작점 A 지정 (단축키 [)">A</button>
+                  <button id="liveLoopBBtn" type="button" class="btn btn-secondary btn-xs" title="반복 끝점 B 지정 및 구간 반복 (단축키 ])">B</button>
+                  <button id="liveLoopClearBtn" type="button" class="btn btn-secondary btn-xs hidden" title="A-B 반복 해제 (단축키 \)">해제</button>
+                  <span id="liveLoopBadge" class="pill ab-loop-badge hidden" title="현재 A-B 쉐도잉 반복 구간"></span>
                 </div>
               </div>
             </div>

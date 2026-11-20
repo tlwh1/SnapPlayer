@@ -213,9 +213,10 @@ def test_fullscreen_shadowing_and_vocab_ui_wiring() -> None:
     assert "function showAppAlert(" in js
     assert re.search(r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(", js) is None
 
-    # 좌상단 브랜드 초기화 및 2줄 하단 플레이어 바 구조(1줄 챕터 / 2줄 쉐도잉→A/B→더빙) 검증
+    # 좌상단 브랜드 초기화 및 2줄 하단 플레이어 바 구조(1줄 챕터 / 2줄 더빙[맨 앞]→쉐도잉→A/B) 검증
     assert 'id="brandResetBtn"' in html
     assert "async function resetWorkspaceToInitial()" in js
     assert "preview-row-view" in html and "preview-row-studio" in html
+    assert html.index("liveTtsGroup") < html.index("study-ctrl-bar")
     assert html.index("shadowing-ctrl-group") < html.index("ab-loop-group")
     assert html.index("preview-row-view") < html.index("preview-row-studio")
