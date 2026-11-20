@@ -1584,10 +1584,24 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
+  transition: opacity 0.18s ease, filter 0.18s ease;
 }
 
 .tts-sub-controls.hidden {
   display: none !important;
+}
+
+.tts-sub-controls.is-disabled {
+  opacity: 0.38;
+  filter: grayscale(0.6);
+  pointer-events: none;
+  user-select: none;
+}
+
+.tts-sub-controls.is-disabled select,
+.tts-sub-controls.is-disabled button {
+  cursor: not-allowed !important;
+  pointer-events: none !important;
 }
 
 /* AI 더빙 상태 인디케이터: 문구 길이 변화로 인한 툴바 가로폭 흔들림을 원천 차단하는 고정폭 위젯 */
@@ -6388,6 +6402,12 @@ button.speaker-badge:hover,
 
 .tts-mixer-trigger:active {
   transform: translateY(0.5px);
+}
+
+.tts-mixer-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .tts-mixer-readout {

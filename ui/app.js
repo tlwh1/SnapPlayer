@@ -3409,10 +3409,28 @@ function ensureActiveSessionSpeakerAnalysis(forceEnable = false) {
     .catch(() => {});
 }
 
+function syncLiveTtsControlsEnabled(enabled) {
+  const isEn = Boolean(enabled);
+  const ttsSubBox = el("liveTtsSubControls");
+  if (ttsSubBox) {
+    ttsSubBox.classList.remove("hidden");
+    ttsSubBox.classList.toggle("is-disabled", !isEn);
+  }
+  const ctrls = [
+    el("liveTtsEngine"),
+    el("liveTtsVoice"),
+    el("liveTtsSpeed"),
+    el("liveTtsMixerBtn"),
+    el("liveTtsTestBtn"),
+  ];
+  ctrls.forEach((c) => {
+    if (c) c.disabled = !isEn;
+  });
+}
+
 function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
   const baseLang = String(langCode || "").split("-")[0].trim().toLowerCase();
   const ttsChk = el("liveTtsEnabled");
-  const ttsSubBox = el("liveTtsSubControls");
   const effTarget =
     baseLang === "ko"
       ? String(effectiveTargetOverride || getEffectiveKoreanTargetLang()).split("-")[0].trim().toLowerCase() || "ko"
@@ -3426,7 +3444,7 @@ function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
     if (ttsChk.checked && !state.liveTtsManualKoreanOverride) {
       state.liveTtsAutoPausedForKorean = true;
       ttsChk.checked = false;
-      if (ttsSubBox) ttsSubBox.classList.add("hidden");
+      syncLiveTtsControlsEnabled(false);
       if (typeof liveTtsDubber !== "undefined" && liveTtsDubber) {
         liveTtsDubber.setEnabled(false);
         syncTtsTickTimer();
@@ -3449,7 +3467,7 @@ function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
   ) {
     state.liveTtsAutoPausedForKorean = false;
     ttsChk.checked = true;
-    if (ttsSubBox) ttsSubBox.classList.remove("hidden");
+    syncLiveTtsControlsEnabled(true);
     const dubber = ensureTtsDubber();
     if (dubber) {
       dubber.updateConfig({ lang: effTarget });
@@ -6412,7 +6430,7 @@ function setupLivePlayerControls() {
         duckLevel: curDuckLevel,
       };
       saveTtsPrefs(next);
-      if (ttsSubBox) ttsSubBox.classList.toggle("hidden", !next.enabled);
+      syncLiveTtsControlsEnabled(next.enabled);
       dubber.updateConfig({
         engine: next.engine,
         voiceId: next.voiceId,
@@ -6589,7 +6607,7 @@ function setupLivePlayerControls() {
     });
     window.addEventListener("resize", positionTtsMixerPopover);
 
-    if (ttsSubBox) ttsSubBox.classList.toggle("hidden", !ttsChk.checked);
+    syncLiveTtsControlsEnabled(ttsChk.checked);
     syncTtsMixerUI();
     syncSettingsTtsMirrors();
     if (ttsChk.checked) {
@@ -6632,8 +6650,8 @@ function setupLivePlayerControls() {
       } catch (err) {
         showToast("AI 더빙 테스트 실패", err?.message || "샘플 합성 오류", true);
       } finally {
-        ttsTestBtn.disabled = false;
-        if (popTestBtn) popTestBtn.disabled = false;
+        ttsTestBtn.disabled = !ttsChk.checked;
+        if (popTestBtn) popTestBtn.disabled = !ttsChk.checked;
       }
     });
   }
