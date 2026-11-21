@@ -1351,6 +1351,11 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   gap: 5px 8px;
 }
 
+.preview-row-view {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
 .preview-row-studio {
   border-top: 1px solid rgba(51, 65, 85, 0.55);
   background: rgba(6, 10, 18, 0.34);
@@ -1365,17 +1370,25 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   min-width: 0;
 }
 
-.preview-row-view-end {
+.preview-row-view-start {
   flex: 1 1 auto;
+  min-width: 0;
+}
+
+.preview-row-view-end {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  margin-left: auto;
   justify-content: flex-end;
 }
 
-.preview-row-view-end .chapter-control-wrap {
+.preview-row-view-start .chapter-control-wrap {
   min-width: 0;
   max-width: 100%;
 }
 
-.preview-row-view-end #liveChapterBtn {
+.preview-row-view-start #liveChapterBtn {
+  min-width: 130px;
   max-width: min(260px, 100%);
 }
 
@@ -1406,8 +1419,9 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
 
 @media (max-width: 980px) {
   .preview-row-view-end {
-    flex: 1 1 100%;
-    justify-content: flex-start;
+    flex: 0 0 auto;
+    margin-left: auto;
+    justify-content: flex-end;
   }
   .sub-size-slider {
     width: 64px;

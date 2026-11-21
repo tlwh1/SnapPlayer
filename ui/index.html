@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261122_3">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_4">
 </head>
 <body>
   <div class="app-shell">
@@ -416,9 +416,9 @@
           </div>
 
           <div class="preview-toolbar preview-toolbar-live">
-            <!-- 1줄: 시청 · 자막 · 화질 · 챕터 -->
+            <!-- 1줄: 시청 · 자막 · 챕터 · 화질 -->
             <div class="preview-controls preview-row-view">
-              <div class="preview-row-cluster">
+              <div class="preview-row-cluster preview-row-view-start">
                 <label class="toggle">
                   <input id="liveOverlayEnabled" type="checkbox" checked>
                   <span>영상 자막</span>
@@ -435,6 +435,13 @@
                   <button id="liveSubSizePctBtn" type="button" class="sub-size-pct-btn" title="클릭 시 현재 화면 크기 100% 초기화 (단축키 Shift+R)">100%</button>
                   <button id="liveSubSizeUpBtn" type="button" class="sub-size-step-btn" title="자막 글자 크게 (단축키 =/+)">A+</button>
                 </div>
+                <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
+                  <span>챕터</span>
+                  <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브 챕터 빠른 이동">
+                    <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
+                    <span class="chapter-btn-caret" aria-hidden="true">▾</span>
+                  </button>
+                </div>
               </div>
               <div class="preview-row-cluster preview-row-view-end">
                 <label id="liveQualityWrap" class="overlay-size-label quality-control-wrap hidden" title="스트리밍 여유 시 자동 고화질 승격 또는 수동 화질 고정">
@@ -444,13 +451,6 @@
                   </select>
                   <span id="liveQualityBadge" class="quality-badge hidden">360p</span>
                 </label>
-                <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
-                  <span>챕터</span>
-                  <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브 챕터 빠른 이동">
-                    <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
-                    <span class="chapter-btn-caret" aria-hidden="true">▾</span>
-                  </button>
-                </div>
               </div>
             </div>
 
