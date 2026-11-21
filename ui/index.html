@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261122_1">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_2">
 </head>
 <body>
   <div class="app-shell">
@@ -129,8 +129,9 @@
             <div id="playerQuickProfilePopover" class="toolbar-dropdown-menu quick-profile-popover hidden" role="dialog" aria-label="빠른 AI 설정">
               <div class="quick-pop-section">
                 <div class="quick-pop-label">번역 프로필</div>
-                <div class="quick-pop-grid-2">
+                <div class="quick-pop-grid-3">
                   <button type="button" class="quick-pop-pill" data-translation-profile="e2b_fast">⚡ E2B 초고속</button>
+                  <button type="button" class="quick-pop-pill" data-translation-profile="index9b_balanced">🚀 9B 균형</button>
                   <button type="button" class="quick-pop-pill" data-translation-profile="gemma12b_balanced">💎 12B 정밀</button>
                 </div>
               </div>
@@ -1258,6 +1259,13 @@
                   </div>
                   <span class="lang-profile-sub">TranslateGemma E2B · 1줄 병렬 · Reflection OFF · 간결 더빙 ON</span>
                 </button>
+                <button type="button" class="lang-profile-btn" data-translation-profile="index9b_balanced">
+                  <div class="lang-profile-head">
+                    <strong>🚀 Index-Translate 9B · 고속</strong>
+                    <span class="lang-profile-tag">1.5배 고속 · 일/영/중 최상</span>
+                  </div>
+                  <span class="lang-profile-sub">Index-Translate 9B(Q4_K_M) · 4줄 문맥 · VRAM 절약 · 저오류</span>
+                </button>
                 <button type="button" class="lang-profile-btn" data-translation-profile="gemma12b_balanced">
                   <div class="lang-profile-head">
                     <strong>💎 Gemma-3 12B 정밀 · 균형</strong>
@@ -1880,6 +1888,13 @@
             </div>
             <span class="lang-profile-sub">E2B · Reflection OFF · 간결 더빙 ON</span>
           </button>
+          <button type="button" class="lang-profile-btn" data-reprocess-profile="index9b_balanced">
+            <div class="lang-profile-head">
+              <strong>🚀 Index-Translate 9B · 고속</strong>
+              <span class="lang-profile-tag">1.5배 고속</span>
+            </div>
+            <span class="lang-profile-sub">9B(Q4_K_M) · 일/영/중 고속 · 저오류</span>
+          </button>
           <button type="button" class="lang-profile-btn" data-reprocess-profile="gemma12b_balanced">
             <div class="lang-profile-head">
               <strong>💎 Gemma-3 12B 정밀 · 균형</strong>
@@ -2053,6 +2068,6 @@
   <script src="/static/modules/dict-and-vocab.js?v=20261119_1"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
-  <script src="/static/app.js?v=20261122_1"></script>
+  <script src="/static/app.js?v=20261122_2"></script>
 </body>
 </html>

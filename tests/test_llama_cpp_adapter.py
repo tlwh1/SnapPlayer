@@ -694,3 +694,64 @@ def test_translategemma_prompt_includes_readonly_context_and_register_rule() -> 
     assert "[Previous Korean Context - READ-ONLY" in prompt_txt
     assert "지갑이 들어있는 가방을 의식조차 못 했어." in prompt_txt
     assert "NEVER use stiff written narrative ~다" in prompt_txt
+
+
+def test_index_translate_9b_filename_and_thinking_disabled_launch(tmp_path: Path, monkeypatch: Any) -> None:
+    import core.infra.translation.llama_cpp_adapter as lc_mod
+
+    assert infer_gguf_filename("IndexTeam/Index-Translate-9B-GGUF") == "Index-Translate-9B.Q4_K_M.gguf"
+
+    captured_cmds: list[list[str]] = []
+
+    class FakeProc:
+        returncode = None
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    class FakeResp:
+        status_code = 200
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def get(self, url):
+            return FakeResp()
+
+        def close(self):
+            pass
+
+    def fake_popen(cmd, **kwargs):
+        captured_cmds.append(list(cmd))
+        return FakeProc()
+
+    monkeypatch.setattr(lc_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(lc_mod.httpx, "Client", FakeClient)
+    monkeypatch.setattr(lc_mod, "assign_to_process_job", lambda proc: None)
+
+    exe_path = tmp_path / "llama-server.exe"
+    gguf_path = tmp_path / "Index-Translate-9B.Q4_K_M.gguf"
+    exe_path.write_bytes(b"")
+    gguf_path.write_bytes(b"")
+
+    tr = LlamaCppTranslator(model_name="IndexTeam/Index-Translate-9B-GGUF", device="cuda")
+    try:
+        tr._start_server(exe_path, gguf_path, "cuda")
+    finally:
+        tr.unload()
+
+    assert len(captured_cmds) == 1
+    cmd = captured_cmds[0]
+    assert "--reasoning" in cmd and cmd[cmd.index("--reasoning") + 1] == "off"
+    assert "--reasoning-budget" in cmd and cmd[cmd.index("--reasoning-budget") + 1] == "0"
+    assert "--chat-template-kwargs" in cmd and cmd[cmd.index("--chat-template-kwargs") + 1] == '{"enable_thinking":false}'

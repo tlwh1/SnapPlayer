@@ -2059,6 +2059,14 @@ const TRANSLATION_OPTIMIZED_PRESETS = {
     toastTitle: "E2B 초고속 · 더빙 최적화 적용",
     toastDesc: "TranslateGemma E2B · 1줄 단위(그룹=1) · Reflection OFF · 간결한 더빙 ON",
   },
+  index9b_balanced: {
+    backend: "llm_local",
+    modelId: "IndexTeam/Index-Translate-9B-GGUF",
+    reflectionPass: false,
+    conciseDubbing: false,
+    toastTitle: "Index-Translate 9B 고속 · 정확 최적화 적용",
+    toastDesc: "Index-Translate 9B(Q4_K_M) · 4줄 문맥 · Reflection OFF · 일/영/중 고속 번역",
+  },
   gemma12b_balanced: {
     backend: "llm_local",
     modelId: "unsloth/gemma-3-12b-it-GGUF",
@@ -2215,6 +2223,7 @@ function updatePlayerSettingSummary() {
     let modelShort = "원문";
     if (backend === "llm_local") {
       if (state.localLlmModel === "17slever17/translate-gemma-4-sub-e2b-GGUF") modelShort = "⚡ E2B";
+      else if (state.localLlmModel === "IndexTeam/Index-Translate-9B-GGUF") modelShort = "🚀 9B";
       else if (state.localLlmModel === "unsloth/gemma-3-12b-it-GGUF") modelShort = "💎 12B";
       else modelShort = "로컬 LLM";
     } else if (backend === "openai_compat") {

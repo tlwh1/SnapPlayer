@@ -121,6 +121,12 @@ def test_catalog_and_download_routing_for_nextgen_models(tmp_path: Path, monkeyp
     assert specs["Qwen/Qwen3-ASR-0.6B-hf"].preset_id == "qwen3_asr_fast"
     assert specs["Qwen/Qwen3-ASR-1.7B-hf"].preset_id == "qwen3_asr_pro"
     assert specs["bullerwins/translategemma-12b-it-GGUF"].preset_id == "llm_local"
+    idx9b = specs["IndexTeam/Index-Translate-9B-GGUF"]
+    assert idx9b.category == "llm"
+    assert idx9b.preset_id == "llm_local"
+    assert idx9b.is_active_default is False
+    assert idx9b.approx_gb == 5.8
+    assert idx9b.recommended is True
     e2b = specs["17slever17/translate-gemma-4-sub-e2b-GGUF"]
     assert e2b.category == "llm"
     assert e2b.preset_id == "llm_local"
@@ -151,12 +157,14 @@ def test_catalog_and_download_routing_for_nextgen_models(tmp_path: Path, monkeyp
     ModelStorageService._default_download("quantumcookie/anime-whisper-ct2-fp16", "asr", tmp_path)
     ModelStorageService._default_download("Qwen/Qwen3-ASR-0.6B-hf", "asr", tmp_path)
     ModelStorageService._default_download("bullerwins/translategemma-12b-it-GGUF", "llm", tmp_path)
+    ModelStorageService._default_download("IndexTeam/Index-Translate-9B-GGUF", "llm", tmp_path)
     ModelStorageService._default_download("17slever17/translate-gemma-4-sub-e2b-GGUF", "llm", tmp_path)
 
     assert ct2_calls == [("quantumcookie/anime-whisper-ct2-fp16", str(tmp_path))]
     assert hf_calls == [("Qwen/Qwen3-ASR-0.6B-hf", str(tmp_path))]
     assert gguf_calls == [
         ("bullerwins/translategemma-12b-it-GGUF", "translategemma-12b-it-Q4_K_M.gguf", str(tmp_path)),
+        ("IndexTeam/Index-Translate-9B-GGUF", "Index-Translate-9B.Q4_K_M.gguf", str(tmp_path)),
         ("17slever17/translate-gemma-4-sub-e2b-GGUF", "translate_gemma4_sub-E2B-Q4_K_XL.gguf", str(tmp_path)),
     ]
 

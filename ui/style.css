@@ -2569,12 +2569,12 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
 }
 
 .translation-profile-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .reprocess-preset-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -2584,7 +2584,7 @@ html[data-sub-color-scope="always"] .subtitle-overlay:not(.is-source-only) .over
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 720px) {
   .lang-profile-grid,
   .translation-profile-grid,
   .reprocess-preset-row {
@@ -5207,6 +5207,12 @@ button.speaker-badge:hover,
 .quick-pop-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.quick-pop-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 

@@ -69,6 +69,17 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             is_active_default=("unsloth/gemma-3-12b-it-GGUF" == default_llm_model),
         ),
         ModelCatalogSpec(
+            model_id="IndexTeam/Index-Translate-9B-GGUF",
+            category="llm",
+            title="Index-Translate 9B GGUF (고속 · 일/영/중 균형)",
+            languages="일본어 · 영어 · 중국어 등 150개 언어 → 한국어 번역",
+            description="Q4_K_M 약 5.8GB의 번역 특화 9B 모델입니다. Gemma-3 12B 대비 ~1.5배 빠르고 VRAM(~7.2GB) 부담이 적으며 일·영·중 자막 정확도가 뛰어납니다.",
+            approx_gb=5.8,
+            preset_id="llm_local",
+            is_active_default=("IndexTeam/Index-Translate-9B-GGUF" == default_llm_model),
+            recommended=True,
+        ),
+        ModelCatalogSpec(
             model_id="bullerwins/translategemma-12b-it-GGUF",
             category="llm",
             title="TranslateGemma 12B GGUF (번역 특화 · 고정밀)",

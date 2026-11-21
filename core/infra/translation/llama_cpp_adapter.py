@@ -99,6 +99,7 @@ _GGUF_FILENAME_BY_REPO: dict[str, str] = {
     "unsloth/gemma-3-12b-it-GGUF": "gemma-3-12b-it-Q4_K_M.gguf",
     "bullerwins/translategemma-12b-it-GGUF": "translategemma-12b-it-Q4_K_M.gguf",
     "17slever17/translate-gemma-4-sub-e2b-GGUF": "translate_gemma4_sub-E2B-Q4_K_XL.gguf",
+    "IndexTeam/Index-Translate-9B-GGUF": "Index-Translate-9B.Q4_K_M.gguf",
     "mradermacher/translategemma-4b-it-GGUF": "translategemma-4b-it.Q4_K_M.gguf",
 }
 
@@ -118,6 +119,8 @@ def infer_gguf_filename(model_name: str, explicit_filename: Optional[str] = None
     if mapped:
         return mapped
     low = cleaned.lower()
+    if "index-translate-9b" in low:
+        return "Index-Translate-9B.Q4_K_M.gguf"
     if "translategemma-12b" in low:
         return "translategemma-12b-it-Q4_K_M.gguf"
     if "translategemma-4b" in low:
@@ -391,9 +394,20 @@ class LlamaCppTranslator(TranslatorInterface):
             str(port),
             "--no-webui",
         ]
-        if "translate-gemma-4-sub-e2b" in self._model_name.lower():
+        low_model_ref = f"{self._model_name} {gguf_path.name}".lower()
+        if "translate-gemma-4-sub-e2b" in low_model_ref:
             # E2B can spend its short output budget on a reasoning preamble unless disabled.
             cmd.extend(["--reasoning", "off", "--reasoning-budget", "0"])
+        elif "index-translate" in low_model_ref:
+            # Index-Translate(Qwen3.5) 템플릿은 enable_thinking=false가 없으면 <think> 토큰을 생성함
+            cmd.extend([
+                "--reasoning",
+                "off",
+                "--reasoning-budget",
+                "0",
+                "--chat-template-kwargs",
+                '{"enable_thinking":false}',
+            ])
         if device == "cpu":
             cmd.extend(["--device", "none", "--no-op-offload"])
 
