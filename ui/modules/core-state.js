@@ -156,3 +156,81 @@ function formatCompactBytes(bytes) {
   if (mb < 1024) return `${mb.toFixed(1)} MB`;
   return `${(mb / 1024).toFixed(2)} GB`;
 }
+
+function isYouTubeUrl(raw) {
+  const text = (raw || "").trim();
+  if (!text) return false;
+  return /^(?:https?:\/\/)?(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)[A-Za-z0-9_-]{6,}/i.test(
+    text
+  );
+}
+
+function buildShareableMediaLink(rawPath, { includeTimestamp = false, currentTimeSec = 0 } = {}) {
+  const clean = String(rawPath || "").trim();
+  if (!clean) return "";
+  if (!includeTimestamp || !isYouTubeUrl(clean)) return clean;
+
+  const sec = Math.floor(Number(currentTimeSec || 0));
+  if (!Number.isFinite(sec) || sec <= 0) return clean;
+
+  try {
+    const normalized = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+    const parsed = new URL(normalized);
+    parsed.searchParams.set("t", `${sec}s`);
+    return parsed.toString();
+  } catch {
+    return clean;
+  }
+}
+
+async function copyTextToClipboard(text) {
+  const clean = String(text ?? "");
+  if (!clean) return false;
+
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(clean);
+      return true;
+    } catch {
+      // 브라우저 권한/비보안 컨텍스트 제한 시 폴백 진행
+    }
+  }
+
+  if (typeof document !== "undefined" && document.createElement && document.body) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = clean;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "-9999px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, clean.length);
+      const copied = typeof document.execCommand === "function" && document.execCommand("copy");
+      ta.remove();
+      if (copied) return true;
+    } catch {
+      // execCommand 폴백 실패 시 로컬 서버 클립보드 폴백 시도
+    }
+  }
+
+  if (typeof fetch === "function") {
+    try {
+      const res = await fetch("/api/system/clipboard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: clean }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return Boolean(data?.ok);
+      }
+    } catch {
+      // 무시
+    }
+  }
+
+  return false;
+}

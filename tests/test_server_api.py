@@ -816,3 +816,36 @@ def test_subtitle_source_probe_upload_and_ui_contract(tmp_path: Path) -> None:
     assert "async function replaceLiveSubtitleWithFile(" in js
     assert "sourceOverride" in js
 
+
+def test_clipboard_copy_link_api_and_ui_contract(monkeypatch) -> None:
+    """로드된 유튜브 링크·경로 복사 버튼, 타임스탬프 링크 조합, POST 클립보드 폴백 계약을 검증."""
+    import server
+
+    written: list[str] = []
+    monkeypatch.setattr(server, "_write_clipboard_text", lambda txt: (written.append(txt), True)[1])
+
+    res = client.post("/api/system/clipboard", json={"text": "https://www.youtube.com/watch?v=abc123xyz00&t=78s"})
+    assert res.status_code == 200
+    assert res.json() == {"ok": True}
+    assert written == ["https://www.youtube.com/watch?v=abc123xyz00&t=78s"]
+
+    bad_res = client.post("/api/system/clipboard", json={"text": ""})
+    assert bad_res.status_code == 422
+
+    remote = TestClient(app, base_url="http://127.0.0.1", client=("192.168.1.20", 50000))
+    assert remote.post("/api/system/clipboard", json={"text": "https://www.youtube.com/watch?v=abc123xyz00"}).status_code == 403
+
+    ui_dir = Path(__file__).resolve().parent.parent / "ui"
+    html = (ui_dir / "index.html").read_text(encoding="utf-8")
+    css = (ui_dir / "style.css").read_text(encoding="utf-8")
+    core_js = (ui_dir / "modules" / "core-state.js").read_text(encoding="utf-8")
+    app_js = (ui_dir / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="playerCopyPathBtn"' in html
+    assert ".path-copy-btn" in css
+    assert ".recent-item-copy" in css
+    assert "async function copyTextToClipboard(text)" in core_js
+    assert "function buildShareableMediaLink(" in core_js
+    assert "async function copyMediaLinkWithFeedback(" in app_js
+    assert "recent-item-copy" in app_js
+

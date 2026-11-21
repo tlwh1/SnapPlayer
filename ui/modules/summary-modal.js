@@ -339,10 +339,10 @@ function createSummaryController({
     async copyMarkdown() {
       const md = ctrl.markdown || buildClientSummaryMarkdown(ctrl.summary);
       if (!md) return;
-      try {
-        await navigator.clipboard.writeText(md);
+      const ok = await copyTextToClipboard(md);
+      if (ok) {
         showToast("요약 복사 완료", "마크다운 형식 요약 타임라인을 클립보드에 복사했습니다.");
-      } catch {
+      } else {
         showToast("클립보드 복사 실패", "브라우저 권한으로 인해 복사에 실패했습니다.", true);
       }
     },

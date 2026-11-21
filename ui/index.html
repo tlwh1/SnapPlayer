@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261119_2">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_1">
 </head>
 <body>
   <div class="app-shell">
@@ -79,6 +79,16 @@
               </span>
               <span id="playerPathSub" class="player-path-sub hidden"></span>
             </div>
+            <button
+              id="playerCopyPathBtn"
+              type="button"
+              class="path-copy-btn hidden"
+              title="유튜브 링크·영상 경로 복사 (Shift+클릭: 현재 재생 시점 포함)"
+              aria-label="현재 영상 링크 또는 경로 복사"
+            >
+              <svg class="ui-ico ico-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="ui-ico ico-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            </button>
             <button id="recentVideosBtn" type="button" class="recent-toggle-btn" title="최근 재생 영상" aria-label="최근 재생 영상 목록">
               <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
@@ -2035,14 +2045,14 @@
   <script src="/static/tts-dubber.js?v=20261118_13"></script>
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
-  <script src="/static/modules/core-state.js?v=20261119_2"></script>
+  <script src="/static/modules/core-state.js?v=20261122_1"></script>
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261119_1"></script>
   <script src="/static/modules/batch-studio.js?v=20261119_1"></script>
   <script src="/static/modules/model-manager.js?v=20261119_1"></script>
   <script src="/static/modules/dict-and-vocab.js?v=20261119_1"></script>
-  <script src="/static/modules/saved-and-cache.js?v=20261119_1"></script>
-  <script src="/static/modules/summary-modal.js?v=20261119_2"></script>
-  <script src="/static/app.js?v=20261119_3"></script>
+  <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
+  <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
+  <script src="/static/app.js?v=20261122_1"></script>
 </body>
 </html>

@@ -16,6 +16,7 @@ from api.schemas import (
     CacheConfigUpdateRequest,
     ClearCacheRequest,
     DeleteSavedVideosRequest,
+    SystemClipboardWriteRequest,
     YoutubeAuthConfigUpdateRequest,
 )
 from config import save_runtime_prefs
@@ -80,6 +81,29 @@ def _read_clipboard_text() -> str:
         except Exception:
             pass
     return text
+
+
+def _write_clipboard_text(text: str) -> bool:
+    """로컬 시스템 클립보드에 텍스트를 기록해 원클릭 링크 복사 폴백을 제공합니다."""
+    import tkinter as tk
+
+    clean = str(text or "")
+    if not clean:
+        return False
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.clipboard_clear()
+        root.clipboard_append(clean)
+        root.update()
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
 
 
 @router.get("/api/health")
@@ -328,6 +352,15 @@ async def read_system_clipboard() -> dict[str, Any]:
 
     text = await asyncio.to_thread(srv._read_clipboard_text)
     return {"ok": True, "text": text.strip()}
+
+
+@router.post("/api/system/clipboard")
+async def write_system_clipboard(req: SystemClipboardWriteRequest) -> dict[str, Any]:
+    """로컬 시스템 클립보드에 텍스트를 기록해 원클릭 링크 복사 폴백을 제공합니다."""
+    import server as srv
+
+    ok = await asyncio.to_thread(srv._write_clipboard_text, req.text)
+    return {"ok": bool(ok)}
 
 
 @router.post("/api/system/browse-video")

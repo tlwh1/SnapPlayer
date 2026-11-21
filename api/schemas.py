@@ -324,6 +324,12 @@ class TtsSynthesizeRequest(BaseModel):
     instruct: Optional[str] = Field(default=None, max_length=160)
 
 
+class SystemClipboardWriteRequest(BaseModel):
+    """로컬 시스템 클립보드 텍스트 쓰기 요청 모델."""
+
+    text: str = Field(..., min_length=1, max_length=200000)
+
+
 class YoutubeAuthConfigUpdateRequest(BaseModel):
     """유튜브 19금(연령 제한)·로그인 쿠키 인증 설정 요청 모델."""
 

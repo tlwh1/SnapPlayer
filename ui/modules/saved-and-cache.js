@@ -503,6 +503,19 @@ function renderSavedVideosList() {
       openReprocessModal(item.video_path, { title: _displayVideoTitle(item) });
     });
 
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-secondary btn-xs saved-video-copy-btn";
+    copyBtn.textContent = "복사";
+    copyBtn.title = isYouTubeUrl(item.video_path) ? "유튜브 링크 복사" : "영상 경로 복사";
+    copyBtn.addEventListener("click", () => {
+      if (typeof copyMediaLinkWithFeedback === "function") {
+        void copyMediaLinkWithFeedback(item.video_path, { triggerBtn: copyBtn });
+      } else {
+        void copyTextToClipboard(item.video_path);
+      }
+    });
+
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "btn btn-danger btn-xs";
@@ -513,6 +526,7 @@ function renderSavedVideosList() {
     });
 
     actions.appendChild(openBtn);
+    actions.appendChild(copyBtn);
     actions.appendChild(rerunBtn);
     actions.appendChild(delBtn);
 

@@ -378,14 +378,6 @@ function savePlayerAudio(muted, volume) {
   }
 }
 
-function isYouTubeUrl(raw) {
-  const text = (raw || "").trim();
-  if (!text) return false;
-  return /^(?:https?:\/\/)?(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)[A-Za-z0-9_-]{6,}/i.test(
-    text
-  );
-}
-
 function buildMediaPreviewSrc(videoPath, previewUrlOverride = null) {
   if (previewUrlOverride) return previewUrlOverride;
   if (isYouTubeUrl(videoPath)) {
@@ -645,6 +637,20 @@ function renderRecentVideosMenu(filterText = "") {
       loadAndStartLiveVideo(entry.video_path);
     });
 
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "recent-item-copy";
+    copyBtn.title = entry.is_youtube ? "유튜브 링크 복사" : "영상 경로 복사";
+    copyBtn.setAttribute("aria-label", copyBtn.title);
+    copyBtn.innerHTML = `
+      <svg class="ui-ico ico-copy" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      <svg class="ui-ico ico-check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+    `;
+    copyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void copyMediaLinkWithFeedback(entry.video_path, { triggerBtn: copyBtn });
+    });
+
     const rerunBtn = document.createElement("button");
     rerunBtn.type = "button";
     rerunBtn.className = "recent-item-rerun";
@@ -670,6 +676,7 @@ function renderRecentVideosMenu(filterText = "") {
     });
 
     row.appendChild(btn);
+    row.appendChild(copyBtn);
     row.appendChild(rerunBtn);
     row.appendChild(delBtn);
     menu.appendChild(row);
@@ -767,6 +774,51 @@ function resolvePlayerPathDisplayInfo(rawPath) {
   };
 }
 
+const _copyFeedbackTimers = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+
+async function copyMediaLinkWithFeedback(rawPath, { triggerBtn = null, includeTimestamp = false } = {}) {
+  const cleanRaw = String(rawPath || "").trim();
+  if (!cleanRaw) {
+    showToast("복사할 링크가 없습니다", "유튜브 URL이나 영상 경로를 먼저 불러와 주세요.", true);
+    return false;
+  }
+
+  const videoEl = el("liveVideo");
+  const currentTimeSec = Number(videoEl?.currentTime || 0);
+  const linkToCopy = buildShareableMediaLink(cleanRaw, {
+    includeTimestamp,
+    currentTimeSec,
+  });
+  const ok = await copyTextToClipboard(linkToCopy);
+  if (!ok) {
+    showToast("클립보드 복사 실패", "브라우저 권한으로 인해 복사에 실패했습니다.", true);
+    return false;
+  }
+
+  if (triggerBtn && triggerBtn.classList) {
+    triggerBtn.classList.add("is-copied");
+    if (_copyFeedbackTimers) {
+      const prevTimer = _copyFeedbackTimers.get(triggerBtn);
+      if (prevTimer) clearTimeout(prevTimer);
+      const nextTimer = setTimeout(() => {
+        triggerBtn.classList.remove("is-copied");
+        _copyFeedbackTimers.delete(triggerBtn);
+      }, 1500);
+      _copyFeedbackTimers.set(triggerBtn, nextTimer);
+    }
+  }
+
+  const isYt = isYouTubeUrl(linkToCopy);
+  const addedTimestamp = includeTimestamp && isYt && linkToCopy !== cleanRaw;
+  const toastTitle = addedTimestamp
+    ? "시점 포함 유튜브 링크 복사 완료"
+    : isYt
+      ? "유튜브 링크 복사 완료"
+      : "영상 경로 복사 완료";
+  showToast(toastTitle, linkToCopy);
+  return true;
+}
+
 function syncPlayerPathDisplay() {
   const input = el("playerVideoPath");
   const wrap = el("playerPathWrap");
@@ -774,10 +826,24 @@ function syncPlayerPathDisplay() {
   const badgeEl = el("playerPathBadge");
   const titleEl = el("playerPathTitle");
   const subEl = el("playerPathSub");
+  const copyBtn = el("playerCopyPathBtn");
   if (!input || !wrap || !displayEl || !badgeEl || !titleEl || !subEl) return;
 
   const isEditing = document.activeElement === input;
   const rawPath = (input.value || "").trim();
+  const hasAnyPath = Boolean(rawPath);
+  wrap.classList.toggle("has-copy-btn", hasAnyPath);
+  if (copyBtn) {
+    copyBtn.classList.toggle("hidden", !hasAnyPath);
+    if (hasAnyPath) {
+      const isYt = isYouTubeUrl(rawPath);
+      copyBtn.title = isYt
+        ? "유튜브 링크 복사 (Shift+클릭: 현재 재생 시점 포함)"
+        : "영상 경로 복사";
+      copyBtn.setAttribute("aria-label", isYt ? "현재 유튜브 링크 복사" : "현재 영상 경로 복사");
+    }
+  }
+
   const info = rawPath ? resolvePlayerPathDisplayInfo(rawPath) : null;
 
   if (!info) {
@@ -802,7 +868,7 @@ function syncPlayerPathDisplay() {
   const compactMode = wrapWidth > 0 && wrapWidth < 260;
   wrap.classList.toggle("is-compact-display", compactMode);
 
-  const availPx = Math.max(0, wrapWidth - (compactMode ? 50 : 114));
+  const availPx = Math.max(0, wrapWidth - (compactMode ? 76 : 140));
   const titlePx = _measureUiTextWidth(info.title);
   // 타이틀이 전혀 잘리지 않도록 남은 여유 폭만 주소/경로 영역의 최대 폭으로 제한
   const remainingForSub = Math.floor(availPx - titlePx - 16);
@@ -811,10 +877,14 @@ function syncPlayerPathDisplay() {
   if (showSub) {
     subEl.textContent = info.sub;
     subEl.style.maxWidth = `${remainingForSub}px`;
+    subEl.title = info.isYouTube
+      ? `클릭 시 유튜브 링크 복사 (${info.rawPath})`
+      : `클릭 시 영상 경로 복사 (${info.rawPath})`;
     subEl.classList.remove("hidden");
   } else {
     subEl.textContent = "";
     subEl.style.maxWidth = "";
+    subEl.removeAttribute("title");
     subEl.classList.add("hidden");
   }
 }
@@ -7628,6 +7698,23 @@ async function pasteAndStartLiveVideo() {
 el("batchExtractGlossaryBtn")?.addEventListener("click", () => runAutoGlossaryExtract("batch"));
 el("playerExtractGlossaryBtn")?.addEventListener("click", () => runAutoGlossaryExtract("player"));
 el("playerPastePlayBtn")?.addEventListener("click", () => pasteAndStartLiveVideo());
+el("playerCopyPathBtn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const raw = (el("playerVideoPath")?.value || state.liveVideoPath || "").trim();
+  void copyMediaLinkWithFeedback(raw, {
+    triggerBtn: el("playerCopyPathBtn"),
+    includeTimestamp: Boolean(e.shiftKey),
+  });
+});
+el("playerPathSub")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const raw = (el("playerVideoPath")?.value || state.liveVideoPath || "").trim();
+  if (!raw) return;
+  void copyMediaLinkWithFeedback(raw, {
+    triggerBtn: el("playerCopyPathBtn"),
+    includeTimestamp: Boolean(e.shiftKey),
+  });
+});
 el("playerBrowseBtn").addEventListener("click", () =>
   browseLocalVideo("playerVideoPath", el("playerBrowseBtn"), (path) => {
     loadAndStartLiveVideo(path, { forceReplace: true });
@@ -7972,6 +8059,7 @@ if (el("recentVideosBtn") && el("recentVideosMenu")) {
     if (
       !menu.contains(e.target) &&
       e.target !== el("recentVideosBtn") &&
+      !el("playerCopyPathBtn")?.contains(e.target) &&
       e.target !== el("playerVideoPath")
     ) {
       closeRecentVideosMenu();

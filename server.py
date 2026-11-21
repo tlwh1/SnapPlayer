@@ -73,6 +73,7 @@ from api.routers.system import (
     _pick_folder_via_dialog,
     _pick_videos_via_dialog,
     _read_clipboard_text,
+    _write_clipboard_text,
 )
 from api.routers.tts import (
     _ensure_gpu_headroom_for_tts,

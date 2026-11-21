@@ -355,3 +355,66 @@ test("renderTtsStatusBadge updates phase dataset and tooltip without mutating te
   assert.equal(badge.title, "더빙 오류 — 모델 응답 지연");
   assert.equal(badge.classList.contains("is-error"), true);
 });
+
+test("buildShareableMediaLink, copyTextToClipboard fallback, and syncPlayerPathDisplay copy button contract", async () => {
+  const { ctx } = bootUiRuntime();
+
+  // 1. 유튜브 URL 원본 / 타임스탬프 링크 조합 및 로컬 경로 예외 처리
+  assert.equal(
+    ctx.buildShareableMediaLink("https://www.youtube.com/watch?v=abc123xyz00"),
+    "https://www.youtube.com/watch?v=abc123xyz00"
+  );
+  assert.equal(
+    ctx.buildShareableMediaLink("https://www.youtube.com/watch?v=abc123xyz00", {
+      includeTimestamp: true,
+      currentTimeSec: 78.9,
+    }),
+    "https://www.youtube.com/watch?v=abc123xyz00&t=78s"
+  );
+  assert.equal(
+    ctx.buildShareableMediaLink("C:\\videos\\sample.mp4", {
+      includeTimestamp: true,
+      currentTimeSec: 78,
+    }),
+    "C:\\videos\\sample.mp4"
+  );
+
+  // 2. navigator.clipboard 실패 시 /api/system/clipboard POST 폴백 동작 검증
+  const postedPayloads = [];
+  ctx.navigator.clipboard = {
+    writeText: async () => {
+      throw new Error("denied");
+    },
+  };
+  ctx.fetch = async (url, init) => {
+    postedPayloads.push({ url, init });
+    return {
+      ok: true,
+      json: async () => ({ ok: true }),
+    };
+  };
+  const copied = await ctx.copyTextToClipboard("https://www.youtube.com/watch?v=abc123xyz00");
+  assert.equal(copied, true);
+  assert.equal(postedPayloads.length, 1);
+  assert.equal(postedPayloads[0].url, "/api/system/clipboard");
+  assert.equal(postedPayloads[0].init.method, "POST");
+  assert.equal(
+    JSON.parse(postedPayloads[0].init.body).text,
+    "https://www.youtube.com/watch?v=abc123xyz00"
+  );
+
+  // 3. 경로 유무에 따른 #playerCopyPathBtn 및 #playerPathWrap.has-copy-btn 동기화 검증
+  const input = ctx.document.getElementById("playerVideoPath");
+  const wrap = ctx.document.getElementById("playerPathWrap");
+  const copyBtn = ctx.document.getElementById("playerCopyPathBtn");
+
+  input.value = "";
+  ctx.syncPlayerPathDisplay();
+  assert.equal(wrap.classList.contains("has-copy-btn"), false);
+  assert.equal(copyBtn.classList.contains("hidden"), true);
+
+  input.value = "https://www.youtube.com/watch?v=abc123xyz00";
+  ctx.syncPlayerPathDisplay();
+  assert.equal(wrap.classList.contains("has-copy-btn"), true);
+  assert.equal(copyBtn.classList.contains("hidden"), false);
+});
