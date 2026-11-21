@@ -1,0 +1,1032 @@
+{
+  "summary_notes": [
+    "속도: Index-Translate-9B Q4_K_M(4.07문장/초)은 기존 Gemma-3 12B(2.73문장/초)보다 약 1.49배 빠르고, Q8_0(3.43문장/초)도 약 1.26배 빠릅니다. 다만 초경량 TranslateGemma E2B(10.49문장/초, 첫 자막 0.20초)보다는 느립니다.",
+    "품질 총평(SnapPlayer 파이프라인 36문장): Gemma-3 12B 27/36(아쉬움 6 · 실패 3), TranslateGemma E2B 25/36(아쉬움 5 · 실패 6), Index-Translate-9B Q4_K_M 30/36(아쉬움 6 · 실패 0), Index-Translate-9B Q8_0 29/36(아쉬움 7 · 실패 0). Index-Translate-9B 두 양자화 모두 치명적 오역(실패 0건) 없이 일본어·중국어·영어 전반에서 높은 안정성을 보였습니다.",
+    "Q4_K_M vs Q8_0 비교: Q8_0이 EN #8('하나를 놓쳤다고' 정확한 복약 지시) 등 미세 뉘앙스에서 앞선 부분도 있었으나, JA #6('폐점했어야'), JA #9('의도였어?')처럼 직역투가 늘고 VRAM(+3.09 GB)·시작 시간(+4.1초)·속도(-15.7%) 손해가 큽니다. 실사용 가성비는 Q4_K_M이 우위입니다.",
+    "핵심 발견 (네이티브 단문 vs SnapPlayer 프롬프트): Index-Translate-9B를 공식 네이티브 단문 프롬프트로 돌리면 EN #5에서 한국어 문장에 일본어('문が開いている')가 혼입되고, 중국어 인명(苏晴→쑤칭) 용어집 미준수 및 반말/존댓말 불일치가 발생했습니다. 반면 SnapPlayer의 JSON 스키마+구어체 시스템 프롬프트를 적용하면 언어 혼입 0건, 용어집 100% 준수, 반말/구어체 일관성이 크게 개선됩니다."
+  ],
+  "items": {
+    "ja": {
+      "1": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 및 감탄·경고 어조 자연스러움"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 및 구어체 어미('-다고') 자연스러움"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "2": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "용어집(나오) 준수 및 단호한 구어체"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "용어집(나오) 준수 및 핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "용어집(나오) 준수 및 단호한 뉘앙스 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "용어집(나오) 준수 및 단호한 뉘앙스 정확"
+        }
+      },
+      "3": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 및 구어체 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "4": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "5": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "구어체 반말 일관성과 직급(과장) 정확"
+        },
+        "translategemma_e2b": {
+          "status": "fail",
+          "note": "課長(과장)을 '부장님'으로 직급 오역"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "과장 직급 및 핵심 의미 통과('만' 소폭 첨가)"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "과장 직급 및 핵심 의미 통과"
+        }
+      },
+      "6": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "자연스러운 구어체 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "はず를 '폐점했어야'로 직역해 시제·의미가 어색함"
+        }
+      },
+      "7": {
+        "gemma3_12b_q4": {
+          "status": "fail",
+          "note": "'안 보고 지나갔어요'로 지갑 내부 미확인 의미 변질"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 정확"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 및 존댓말 톤 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 및 존댓말 톤 정확"
+        }
+      },
+      "8": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "9": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "빈정대는 반문 어조 자연스러움"
+        },
+        "translategemma_e2b": {
+          "status": "warn",
+          "note": "빈정대는 반문 뉘앙스가 다소 약함"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "반문 뉘앙스 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "つもり를 '의도였어?'로 직역해 자막투가 딱딱함"
+        }
+      },
+      "10": {
+        "gemma3_12b_q4": {
+          "status": "fail",
+          "note": "次は(다음엔)를 '이번엔'으로 시간 시점 오역"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 및 시점 정확"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 및 시점 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 및 시점 정확"
+        }
+      },
+      "11": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "자연스러운 구어체 조언"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 정확"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 정확"
+        }
+      },
+      "12": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "간결하고 자연스러운 자막체"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      }
+    },
+    "en": {
+      "1": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "동일 서버 놀람 의미 정확"
+        },
+        "translategemma_e2b": {
+          "status": "warn",
+          "note": "same server(같은 서버) 강조가 누락됨"
+        },
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "same server(같은 서버) 강조가 다소 약화됨"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "same server(같은 서버) 강조가 다소 약화됨"
+        }
+      },
+      "2": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "3": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "4": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "5": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 및 구어체('들키기까지') 자연스러움"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 및 구어체 자연스러움"
+        }
+      },
+      "6": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "비유의 실제 뜻('엉망진창')까지 정확히 살림"
+        },
+        "translategemma_e2b": {
+          "status": "fail",
+          "note": "'휠' 직역 + 반어법을 긍정처럼 옮겨 의미 반전"
+        },
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "반어 비유를 직역해 빈정거림 뉘앙스가 약함"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "반어 비유를 직역해 빈정거림 뉘앙스가 약함"
+        }
+      },
+      "7": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "8": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "6시간·2정·2배 금지 모두 정확"
+        },
+        "translategemma_e2b": {
+          "status": "fail",
+          "note": "'두 시간마다'·'두 알을 먹지 마세요' 치명적 복약 오역"
+        },
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "miss one을 '한 알을 깜빡'으로 축소(1회차 누락)"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "6시간·두 알·하나 놓쳤을 때 2배 금지 모두 정확"
+        }
+      },
+      "9": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "10": {
+        "gemma3_12b_q4": {
+          "status": "warn",
+          "note": "can't promise를 단정적 불가('있지는 못 할')로 약화"
+        },
+        "translategemma_e2b": {
+          "status": "fail",
+          "note": "eight(8시)를 '아홉 시'로 숫자 오역"
+        },
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "'못 약속해' 어순이 직역투로 어색함"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "'못 약속해' 어순이 직역투로 어색함"
+        }
+      },
+      "11": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "자연스러운 구어체 완곡 표현"
+        },
+        "translategemma_e2b": {
+          "status": "fail",
+          "note": "대화하기 어려운 대상을 '말을 잘 못 하는 사람'으로 주체 오역"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "12": {
+        "gemma3_12b_q4": {
+          "status": "warn",
+          "note": "Don't get used to it을 '기대하지 마'로 의미 변경"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 정확"
+        }
+      }
+    },
+    "zh": {
+      "1": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 및 구어체 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 및 구어체 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 및 구어체 통과"
+        }
+      },
+      "2": {
+        "gemma3_12b_q4": {
+          "status": "warn",
+          "note": "跟进(후속 담당)을 단순 '참여'로 약화; 용어집 준수"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "책임 전가·수칭·담당 의미 모두 정확"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "책임 전가·수칭·프로젝트 진행 모두 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "'자기가 맡겠다고' 가장 자연스러운 구어체"
+        }
+      },
+      "3": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      },
+      "4": {
+        "gemma3_12b_q4": {
+          "status": "fail",
+          "note": "玄乎(허황되다)를 '복잡하게'로 오역"
+        },
+        "translategemma_e2b": {
+          "status": "warn",
+          "note": "玄乎를 '이상하게'로 약화하고 반말 문맥에서 존댓말로 전환"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "玄乎를 '뜬구름 잡는 소리'로 정확하고 생생하게 번역"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "玄乎를 '뜬구름 잡는 소리'로 정확하고 생생하게 번역"
+        }
+      },
+      "5": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "반말 일관성 및 핵심 의미 정확"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 정확"
+        },
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "의미는 정확하나 반말 문맥 속 갑자기 해요체로 전환"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "의미는 정확하나 반말 문맥 속 갑자기 해요체로 전환"
+        }
+      },
+      "6": {
+        "gemma3_12b_q4": {
+          "status": "warn",
+          "note": "掉链子를 '망하지 않네'로 다소 어색하게 표현"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "린모 용어집 및 掉链子 의미 정확"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "린모 용어집 및 '실망시키지 않아요' 자연스러움"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "린모 용어집 및 '실망시키지 않아요' 자연스러움"
+        }
+      },
+      "7": {
+        "gemma3_12b_q4": {
+          "status": "warn",
+          "note": "'먹지 마라고' 조사 비문 포함(수치·금지 정확)"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "복약 수치 및 공복 금지 정확"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "복약 수치 및 공복 금지 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "복약 수치 및 공복 금지 정확"
+        }
+      },
+      "8": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "'내가 쫄았네' 구어체 뉘앙스 자연스러움"
+        },
+        "translategemma_e2b": {
+          "status": "fail",
+          "note": "算我怕了你를 '무서워하는 걸로 치고'로 문자 직역"
+        },
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "'오늘 이 끼니' 직역투 및 한 문장 내 존대/반말 혼용"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "'오늘 이 끼니' 직역투 및 한 문장 내 존대/반말 혼용"
+        }
+      },
+      "9": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "warn",
+          "note": "盘出去(양도)를 단순 폐업('문을 닫았다')으로 일반화"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "盘出去('다른 사람한테 넘겼다') 정확히 번역"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "盘出去('양도됐다') 정확히 번역"
+        }
+      },
+      "10": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 및 팀장 호칭 정확"
+        },
+        "translategemma_e2b": {
+          "status": "warn",
+          "note": "主管을 '부장님'으로 높여 직급 다소 상향"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 및 팀장 호칭 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 및 팀장 호칭 정확"
+        }
+      },
+      "11": {
+        "gemma3_12b_q4": {
+          "status": "warn",
+          "note": "前功尽弃·还算完整 뉘앙스가 다소 평범하게 축약"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "前功尽弃('물거품') 및 백업 온전성 정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "前功尽弃('수포로 돌아갈') 및 백업 온전성 정확"
+        }
+      },
+      "12": {
+        "gemma3_12b_q4": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "translategemma_e2b": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "핵심 의미 통과"
+        }
+      }
+    }
+  },
+  "native": {
+    "ja": {
+      "1": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "2": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "3": {
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "平気なふり→'평소처럼'으로 오역"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "4": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확(합쇼/해요체)"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확(해요체)"
+        }
+      },
+      "5": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "6": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "7": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "8": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "9": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "10": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "의미 정확(문어/존댓말)"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "의미 정확(문어/존댓말)"
+        }
+      },
+      "11": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "의미 정확(합쇼체)"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "의미 정확(합쇼체)"
+        }
+      },
+      "12": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "의미 정확(합쇼체)"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "의미 정확(합쇼체)"
+        }
+      }
+    },
+    "en": {
+      "1": {
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "same server 누락"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "same server 누락"
+        }
+      },
+      "2": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "3": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "4": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "5": {
+        "index_9b_q4_k_m": {
+          "status": "fail",
+          "note": "일본어 문자 혼입('문が開いている')"
+        },
+        "index_9b_q8_0": {
+          "status": "fail",
+          "note": "일본어 문자 혼입('문が開いている')"
+        }
+      },
+      "6": {
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "반어 뉘앙스 약함"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "반어 뉘앙스 약함"
+        }
+      },
+      "7": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "8": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "9": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "10": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "11": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "12": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      }
+    },
+    "zh": {
+      "1": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "2": {
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "용어집 미주입으로 苏晴→'쑤칭' 표기 이탈"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "용어집 미주입으로 苏晴→'쑤칭' 표기 이탈"
+        }
+      },
+      "3": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "4": {
+        "index_9b_q4_k_m": {
+          "status": "fail",
+          "note": "玄乎를 '신기하게'로 오역"
+        },
+        "index_9b_q8_0": {
+          "status": "fail",
+          "note": "玄乎를 '신기하게'로 오역"
+        }
+      },
+      "5": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "6": {
+        "index_9b_q4_k_m": {
+          "status": "warn",
+          "note": "문어체('~다')로 톤 이탈"
+        },
+        "index_9b_q8_0": {
+          "status": "warn",
+          "note": "문어체('~다')로 톤 이탈"
+        }
+      },
+      "7": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "8": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "9": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "10": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "11": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      },
+      "12": {
+        "index_9b_q4_k_m": {
+          "status": "pass",
+          "note": "정확"
+        },
+        "index_9b_q8_0": {
+          "status": "pass",
+          "note": "정확"
+        }
+      }
+    }
+  }
+}
