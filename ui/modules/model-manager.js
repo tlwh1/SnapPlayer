@@ -105,6 +105,30 @@ async function refreshModelsState(renderModal = false) {
   }
 }
 
+let activeModelTab = "all";
+let modelInstalledOnly = false;
+
+function _syncModelTabUI(counts) {
+  const tabsWrap = el("modelCategoryTabs");
+  if (!tabsWrap) return;
+  if (activeModelTab === "other" && !counts.other) {
+    activeModelTab = "all";
+  }
+  tabsWrap.querySelectorAll("[data-model-tab]").forEach((btn) => {
+    const tabKey = btn.dataset.modelTab;
+    if (tabKey === "other") {
+      btn.classList.toggle("hidden", !counts.other);
+    }
+    const isActive = tabKey === activeModelTab;
+    btn.classList.toggle("is-active", isActive);
+    btn.setAttribute("aria-selected", isActive ? "true" : "false");
+    const countEl = btn.querySelector("[data-tab-count]");
+    if (countEl) {
+      countEl.textContent = String(counts[tabKey] ?? 0);
+    }
+  });
+}
+
 function renderModelManager(data) {
   if (!data) return;
   const pathEl = el("modelCachePathText");
@@ -125,9 +149,44 @@ function renderModelManager(data) {
   if (!list) return;
   list.innerHTML = "";
 
-  const visibleModels = (data.models || []).filter(
+  const baseVisible = (data.models || []).filter(
     (m) => m.recommended !== false || m.installed || m.download_state === "downloading"
   );
+  const stateFiltered = modelInstalledOnly
+    ? baseVisible.filter((m) => m.installed || m.download_state === "downloading")
+    : baseVisible;
+
+  const counts = { all: stateFiltered.length, llm: 0, asr: 0, tts: 0, other: 0 };
+  stateFiltered.forEach((m) => {
+    const key = m.category in counts ? m.category : "other";
+    counts[key] += 1;
+  });
+  _syncModelTabUI(counts);
+
+  const visibleModels = activeModelTab === "all"
+    ? stateFiltered
+    : stateFiltered.filter((m) => {
+      const cat = m.category in counts ? m.category : "other";
+      return cat === activeModelTab;
+    });
+
+  if (!visibleModels.length) {
+    const empty = document.createElement("div");
+    empty.className = "model-empty-state";
+    empty.textContent = modelInstalledOnly
+      ? "이 분류에 설치된 모델이 없습니다."
+      : "이 분류에 표시할 모델이 없습니다.";
+    list.appendChild(empty);
+    return;
+  }
+
+  const categoryMeta = {
+    llm: { label: "번역 (LLM)", cls: "pill-cat-llm" },
+    asr: { label: "음성 인식 (ASR)", cls: "pill-cat-asr" },
+    tts: { label: "음성 출력 (TTS)", cls: "pill-cat-tts" },
+    other: { label: "기타 캐시", cls: "pill-cat-other" },
+  };
+
   visibleModels.forEach((m) => {
     const card = document.createElement("div");
     card.className = `model-card${m.is_active_default ? " is-default" : ""}`;
@@ -143,8 +202,7 @@ function renderModelManager(data) {
       statusBadge = `<span class="pill warn">기본 프리셋 · 미설치</span>`;
     }
 
-    const categoryLabel =
-      m.category === "llm" ? "번역 LLM" : m.category === "other" ? "기타 캐시" : "음성 인식 (ASR)";
+    const catInfo = categoryMeta[m.category] || categoryMeta.other;
     const sizeText = m.installed
       ? `${m.installed_gb} GB (${m.installed_mb} MB)`
       : `예상 약 ${m.approx_gb} GB`;
@@ -155,7 +213,7 @@ function renderModelManager(data) {
         <div class="model-card-title-row">
           <span class="model-card-title">${escapeHtml(m.title)}</span>
           ${statusBadge}
-          <span class="pill">${categoryLabel}</span>
+          <span class="pill ${catInfo.cls}">${catInfo.label}</span>
         </div>
         <div class="model-card-id">${escapeHtml(m.model_id)}</div>
         <div class="model-card-lang">지원 언어: ${escapeHtml(m.languages)}</div>
@@ -289,6 +347,20 @@ let modelModalPreviousFocus = null;
 });
 ["playerLocalModelsBtn", "batchLocalModelsBtn"].forEach((id) => {
   el(id)?.addEventListener("click", openModelManagerModal);
+});
+el("modelCategoryTabs")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-model-tab]");
+  if (!btn) return;
+  activeModelTab = btn.dataset.modelTab || "all";
+  if (state.modelsData) {
+    renderModelManager(state.modelsData);
+  }
+});
+el("modelInstalledOnlyChk")?.addEventListener("change", (event) => {
+  modelInstalledOnly = Boolean(event.target.checked);
+  if (state.modelsData) {
+    renderModelManager(state.modelsData);
+  }
 });
 el("modelManagerModal")?.addEventListener("keydown", (event) => {
   if (event.key !== "Tab") return;

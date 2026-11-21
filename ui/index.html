@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261122_2">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_3">
 </head>
 <body>
   <div class="app-shell">
@@ -1810,6 +1810,20 @@
         <button id="pruneModelsBtn" type="button" class="btn btn-danger btn-xs" title="현재 기본 프리셋 외에 남아있는 미사용 모델을 모두 삭제합니다">🧹 기본 외 모델 정리</button>
       </div>
 
+      <div class="model-filter-bar">
+        <div id="modelCategoryTabs" class="model-tabs" role="tablist" aria-label="AI 모델 분류 탭">
+          <button type="button" class="model-tab-btn is-active" data-model-tab="all" role="tab" aria-selected="true">전체 <span class="model-tab-count" data-tab-count="all">0</span></button>
+          <button type="button" class="model-tab-btn" data-model-tab="llm" role="tab" aria-selected="false">번역 <span class="model-tab-count" data-tab-count="llm">0</span></button>
+          <button type="button" class="model-tab-btn" data-model-tab="asr" role="tab" aria-selected="false">음성 인식 <span class="model-tab-count" data-tab-count="asr">0</span></button>
+          <button type="button" class="model-tab-btn" data-model-tab="tts" role="tab" aria-selected="false">음성 출력 <span class="model-tab-count" data-tab-count="tts">0</span></button>
+          <button type="button" class="model-tab-btn hidden" data-model-tab="other" role="tab" aria-selected="false">기타 <span class="model-tab-count" data-tab-count="other">0</span></button>
+        </div>
+        <label class="model-installed-toggle" title="이미 다운로드된 모델만 골라 봅니다">
+          <input id="modelInstalledOnlyChk" type="checkbox">
+          <span>설치됨만</span>
+        </label>
+      </div>
+
       <div id="modelManagerNotice" class="modal-notice hidden"></div>
       <div id="modelManagerList" class="model-list"></div>
     </div>
@@ -2064,7 +2078,7 @@
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261119_1"></script>
   <script src="/static/modules/batch-studio.js?v=20261119_1"></script>
-  <script src="/static/modules/model-manager.js?v=20261119_1"></script>
+  <script src="/static/modules/model-manager.js?v=20261122_1"></script>
   <script src="/static/modules/dict-and-vocab.js?v=20261119_1"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261122_1"></script>

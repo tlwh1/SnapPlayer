@@ -30,7 +30,7 @@ class ModelCatalogSpec:
     """관리 대상 모델 메타데이터."""
 
     model_id: str
-    category: str  # asr | llm | other
+    category: str  # asr | llm | tts | other
     title: str
     languages: str
     description: str
@@ -175,6 +175,28 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             preset_id="qwen3_asr_pro",
             is_active_default=("Qwen/Qwen3-ASR-1.7B-hf" == default_asr_model),
             recommended=False,
+        ),
+        ModelCatalogSpec(
+            model_id="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+            category="tts",
+            title="Qwen3-TTS 0.6B CustomVoice (AI 더빙 성우)",
+            languages="한국어 · 영어 · 일본어 · 중국어 등 다국어 TTS",
+            description="AI 더빙(qwen3 성우 모드)용 신경망 음성 합성 모델입니다. 자연스러운 억양과 감정 톤으로 자막을 더빙합니다.",
+            approx_gb=2.3,
+            preset_id="qwen3",
+            is_active_default=(getattr(settings, "default_tts_engine", "") == "qwen3"),
+            recommended=True,
+        ),
+        ModelCatalogSpec(
+            model_id="Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+            category="tts",
+            title="Qwen3-TTS 0.6B Base (원음 보이스 클론)",
+            languages="화자 음색 복제 · 다국어 TTS",
+            description="영상 속 화자의 목소리 음색을 추출해 한국어로 그대로 복제 더빙(qwen3_clone)할 때 사용합니다.",
+            approx_gb=2.3,
+            preset_id="qwen3_clone",
+            is_active_default=(getattr(settings, "default_tts_engine", "") == "qwen3_clone"),
+            recommended=True,
         ),
     ]
     return specs

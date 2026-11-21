@@ -59,6 +59,8 @@ def test_list_models_tracks_catalog_and_custom_cache(tmp_path: Path) -> None:
     assert by_id["quantumcookie/anime-whisper-ct2-fp16"]["recommended"] is False
     assert by_id["Qwen/Qwen3-ASR-0.6B-hf"]["recommended"] is False
     assert by_id["Qwen/Qwen3-ASR-1.7B-hf"]["recommended"] is False
+    assert by_id["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"]["category"] == "tts"
+    assert by_id["Qwen/Qwen3-TTS-12Hz-0.6B-Base"]["category"] == "tts"
 
     custom = by_id["custom-org/extra-asr"]
     assert custom["installed"] is True
@@ -209,3 +211,21 @@ def test_models_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert prune_res.status_code == 200
     assert prune_res.json()["deleted_models"] == ["deepdml/faster-whisper-large-v3-turbo-ct2"]
     assert prune_res.json()["freed_bytes"] == 900
+
+
+def test_model_manager_modal_category_tabs_ui_contract() -> None:
+    """로컬 AI 모델 관리 모달의 전체/번역/음성인식/음성출력 탭 및 설치 필터 UI 계약을 검증."""
+    ui_dir = Path(__file__).resolve().parent.parent / "ui"
+    html = (ui_dir / "index.html").read_text(encoding="utf-8")
+    js = (ui_dir / "modules" / "model-manager.js").read_text(encoding="utf-8")
+    css = (ui_dir / "style.css").read_text(encoding="utf-8")
+
+    assert 'id="modelCategoryTabs"' in html
+    for tab in ("all", "llm", "asr", "tts", "other"):
+        assert f'data-model-tab="{tab}"' in html
+        assert f'data-tab-count="{tab}"' in html
+    assert 'id="modelInstalledOnlyChk"' in html
+    assert "activeModelTab" in js
+    assert "modelInstalledOnly" in js
+    assert ".model-tabs" in css
+    assert ".pill-cat-tts" in css
