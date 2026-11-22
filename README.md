@@ -37,35 +37,46 @@
 
 ## ✨ 핵심 기능
 
-### 1. 통합 3탭 환경 설정 · 원클릭 최적화 프리셋 · 퀵 워크플로우
+### 1. 통합 3탭 환경 설정 · 원클릭 최적화 프리셋 · HUD 내장 워크플로우
 - **원클릭 번역 모델 프로필 (`TRANSLATION_OPTIMIZED_PRESETS`)**:
-  - **`⚡ E2B 초고속 · 더빙`** (`17slever17/translate-gemma-4-sub-e2b-GGUF`): 1줄 병렬 번역(`group_size=1`), 줄밀림 제로, 전체 Reflection OFF, TTS용 간결 구어체(`concise_dubbing`) ON
-  - **`🚀 9B 고속 · 정확`** (`IndexTeam/Index-Translate-9B-GGUF`): Q4_K_M 양자화 기반 4줄 문맥 고속 번역, 일/영/중 균형 성능 최적화
+  - **`⚡ E2B 초고속 · 더빙`** (`17slever17/translate-gemma-4-sub-e2b-GGUF`): 1줄 병렬 번역(`group_size=1`), 줄밀림 제로, 전체 Reflection OFF
+  - **`🚀 9B 고속 · 정확`** (`IndexTeam/Index-Translate-9B-GGUF`): Q4_K_M 양자화 기반 4줄 문맥 고속 번역, 일/영/중 균형 성능 최적화 (`Qwen3-4B-Instruct` 요약 사이드카 무스왑 공존 지원)
   - **`💎 Gemma-3 12B 정밀 · 균형`** (`unsloth/gemma-3-12b-it-GGUF`): 4줄 문맥(`group_size=4`), 전체 Reflection OFF(선별 품질 게이트 ON), 원문 어휘·관용구 뉘앙스 최상 보존
+- **빠른 언어 맞춤 2분류 & 무스왑 자동 ASR 라우팅 (`language_detector.py`)**:
+  - **`자동 스마트`** (`auto`): 유튜브 원어 트랙 + 무VRAM CPU ONNX 언어 감지(LID) + 무음·BGM 인트로 환각 언어(`cy`/`nn` 등) 조기 고정 차단 가드로 초반 언어를 판별해 **영어·유럽어는 `Parakeet-TDT 0.6B v3`(무VRAM)**, **일본어·기타 다국어는 `Whisper Large-v3`**로 자동 라우팅합니다.
+  - **`영·유럽어 고속`** (`en` · `english_fast`): 영어·유럽 25개국어 영상을 `Parakeet-TDT 0.6B v3`로 즉시 초고속 인식합니다.
 - **목적 중심 3탭 설정 팝업 (`#settingsModal`, 단축키 `Ctrl+,`)**:
   - **`1. AI 파이프라인 (음성인식 · 번역 · 스피커)`**: 1화면 3단계 카드 레이아웃 + 세부 번역 엔진·요약 언어·2차 검수(`선별 품질 게이트 자동 구제`, `자동 용어집 백그라운드 시딩`, `전체 2단계 Reflection 문맥 검수`) + 모델 관리 모달(`전체 / 번역 / 음성 인식 / 음성 출력` 탭 필터)
-  - **`2. 자막 스타일 · 버퍼 · 저장소`**: 자막 색상·배경 투명도(`투명/반투명/진하게`)·외곽선(`기본/선명`)·크기(`90%~130%`) 실시간 미리보기 프리셋 + `lookahead_3m`/`full` 버퍼 전략 + 캐시/저장본 관리
+  - **`2. 자막 스타일 · 버퍼 · 저장소`**: 자막 색상·배경 투명도(`투명/반투명/진하게`)·외곽선(`기본/선명`)·크기(`90%~130%`) 실시간 미리보기 프리셋 + `lookahead_3m`/`full` 버퍼 전략 + 캐시/저장본/챕터 저장 현황 관리
   - **`3. 단축키 안내`** (`?` 키)
   - 재생 중인 영상이 있으면 설정 변경 후 모달 하단 **`↻ 현재 영상에 바로 적용`** 으로 별도 창 이동 없이 즉시 재번역·재인식합니다.
-- **플레이어 툴바 퀵 칩 (`#playerQuickProfileBtn`) & 스마트 UI 편의 기능**:
-  - 3단계 퀵 팝오버(인식·번역·스피커)에서 모델 미설치 여부를 구분해 표시하며, 상단 보조 툴바에 챕터 좌측 · 화질 우측 끝 정렬 적용
-  - **영상 HUD 볼륨 제어**: 슬라이더·음량 `%`·오버레이 OSD·휠 및 `↑`/`↓` 키 5% 단위 조절 (유튜브 분리 오디오 포함)
-  - **스마트 자동 스크롤 (`AutoScrollController`)**: 영상 자막 오버레이 체크 해제 상태에서도 활성 대사를 추적하며, 수동 스크롤 시 잠시 일시정지 후 5초 무조작 시 자동 재개
+- **플레이어 HUD 내장 컨트롤 & 1줄 최하단 학습 바**:
+  - **플레이어 내부 HUD**: 화질 선택, 자막 분할 칩(`C` 온/오프 · `B` 모드 전환 · 크기 팝오버), AI 더빙 엔진·성우·속도·통합 오디오 믹서 팝오버, 볼륨 제어(슬라이더·`%`·OSD·휠/`↑`/`↓` 5% 조절)를 영상 HUD에 통합 내장했습니다.
+  - **1줄 최하단 바**: 좌측 문장 쉐도잉·A-B 구간 반복과 우측 유튜브·AI 챕터를 32px 통일 캡슐 1줄로 양끝 정렬했습니다.
+  - **스마트 자동 스크롤 & 자막 피드 자동 높이 (`AutoScrollController`, `field-sizing: content`)**: 영상 자막 오버레이 체크 해제 상태에서도 활성 대사를 추적하며, 요약 탭 전환·창 리사이즈·다줄 번역문에서도 우측 자막 피드 텍스트가 잘리지 않도록 네이티브 `field-sizing: content` + `ResizeObserver` 이중 보정을 적용했습니다.
+  - **PiP 해제 재생 유지 (`bindPipPlaybackGuard`)**: PiP 창 닫기(`X`)·`P` 단축키·탭 복귀 시 브라우저 자동 일시정지 현상을 방지합니다.
 
-### 2. 범용 자막 품질 고도화 파이프라인 (메타데이터 시딩 → 절 합본 → 선별 구제)
+### 2. 범용 자막 품질 고도화 파이프라인 & 체계적 자동 말투(어조) 정책
 - **1단계 · 메타데이터 기반 ASR 핫워드 & 도메인 문맥 자동 시딩 (`metadata_context.py`)**: 영상 제목·설명·챕터에서 고유명사와 도메인 용어를 자동 추출해 `asr_hotwords` 및 `media_context`로 ASR·번역 프롬프트에 주입합니다.
 - **2단계 · 미완결 절 합본 번역·시간축 투영 (`clause_projection.py`) & 자동 CC 경계 보정 (`vad_segmenter.py`, `extractor.py`)**: 구두점 없는 유튜브 자동 CC나 짤막하게 끊긴 영어 절을 의미 단위로 합본 번역한 뒤 원 타임스탬프에 맞춰 자연스럽게 재투영합니다.
 - **3단계 · Selective Quality Gate (`quality_gate.py`) & 자동 용어집 백그라운드 시딩 (`auto_glossary`)**:
   - 초안 중 미번역 영문/한자·가나 잔존, 의미 축약/팽창, 직역투(`당신이`, `하는 것입니다`), 어조 이탈 등 **위험 문장(~10~15%)만 선별**해 `temperature=0.38/0.58` 다중 후보 생성 후 Quality Gate + MBR-Lite 유사도 점수로 자동 구제·실시간 갱신합니다.
   - 영상 초반 대사가 모이면 백그라운드에서 고유명사/전문용어를 1회 추출(`auto_glossary`)해 이후 번역·Tier-2·ASR 핫워드에 자동 반영하며, SSE `auto_glossary_ready` 이벤트를 통해 UI **`+ 자동 용어 병합`** 버튼으로 수동 용어집에 중복 없이 병합할 수 있습니다 (수동 용어집 우선순위 보존).
-- **한국어 말투(어조) 통일 & 전문용어/직역투 정제 (`register_consistency.py`, `terminology_ko.py`)**: 자동/해요체/반말 모드 일관화(`저랑→나랑`, `당신이→네가`, `보여드릴게→보여줄게`, 잔여 높임 제거 등) 및 사진·영상·일반 ASR 오인식 교정을 자동 수행합니다.
+- **4단계 · 참고 자막·발화 밀도 기반 자동 말투 결정 정책 (`register_policy.py`, `register_consistency.py`, `terminology_ko.py`)**:
+  - `자동(auto)` 말투 모드에서 번역 시작 전 유튜브 CC·로컬 사이드카 참고 자막(없으면 첫 ASR 청크)과 메타데이터, 발화 속도(`WPM`/`CPS`)·여백 비율·화행·원문 문법 표지를 1회 사전 분석해 해요체/반말을 결정하고, 단일 진행자 영상은 세션 전체를 단일 말투로 100% 고정(`session_locked_register`)해 독자 대상 반말/요체 혼용을 차단합니다.
+  - `저랑→나랑`, `당신이→네가`, `보여드릴게→보여줄게`, 잔여 높임 제거 및 사진·영상·일반 ASR 오인식 교정을 자동 수행합니다.
 
-### 3. 실시간 선행 자막 플레이어 & 스마트 스트리밍·시크
+### 3. 실시간 선행 자막 플레이어 · 다국어 영구 챕터 · AI 요약 사이드카
 - **3분 선행 버퍼(`lookahead_3m`) / 전체 스마트 자막(`full`) & 3색 타임라인**: 시청 위치 앞 3분을 우선 확보하거나 영상 전체를 백그라운드 완성합니다.
 - **유튜브 `hls.js` 적응형 스트리밍 (`hls_proxy.py`, `hls.min.js`)**: 원어 오디오 트랙 고정, 적응형·수동 화질 전환(`360p ~ 2160p`), `403` 차단 시 로컬 캐시 폴백 및 쿠키 파일/브라우저 자동 추출 지원.
+- **다국어·다소스 영구 챕터 저장 & 0ms 자동 로드 (`chapter_repo.py`, `GET/POST/DELETE /api/chapters`)**:
+  - 유튜브 공식 챕터 번역(`official`)과 AI/요약 생성 챕터(`ai_summary`, `extractive_summary`)를 영상 식별자(`yt:id` / `local:path`)·방식·언어 단위로 `data/chapter_cache.db`에 zlib 압축 영구 저장합니다 (`버퍼·번역 비우기` 시 보존).
+  - 동일 영상 재열람 시 중복 LLM 호출 없이 즉시 복원되며, 챕터 팝오버 상단 1줄 컨트롤에서 **공식 ↔ ✨ AI 전환 · 저장 언어(`✓`) 즉시 전환/추가 생성 · 개별 재시도(`↻`) · 개별 삭제(`✕`)**를 지원합니다.
+- **무스왑 공존형 AI 요약 사이드카 & 한국어 말머리 현지화 (`summary_service.py`, `summary_helpers.py`)**:
+  - `Index-Translate-9B`와 VRAM 공존 가능한 `Qwen3-4B-Instruct` 사이드카로 타임라인 요약을 생성하고, 한국어 요약 시 한국어 네이티브 스키마 + 파싱 후 영문 제목/소제목 자동 현지화 가드(`localize_summary_headings`)를 적용합니다.
 - **대용량 로컬 MP4 무손실 B-프레임 보정 & 불변 ETag `206` 고속 시크**: `moov/stbl` `ctts` 누락 MP4의 `-c:v copy -bsf:v dts2pts` 자동 보정 및 1GB 기본 경량 디스크 캐시.
 
-### 4. 실시간 한국어 AI 더빙(TTS) · 화자 분리 · 구어체 발음 규칙
+### 4. 실시간 한국어 AI 더빙(TTS) · 성별 자동 매칭 · 구어체 발음 규칙
 - **3중 TTS 엔진 (`tts_dubbing_service.py`, `tts-dubber.js`)**:
   - **`Supertonic-3` (CPU ONNX, 44.1kHz)**: VRAM 충돌 없이 초고속 합성 (`F1~F5`, `M1~M5`, 96MB 인메모리 캐시)
   - **`Edge-TTS` (`edge_adapter.py`)**: Microsoft 신경망 성우(`SunHi`, `InJoon` 등) 초경량 스트리밍 합성 및 타임아웃 시 Supertonic 자동 폴백
@@ -73,13 +84,13 @@
 - **한국어 TTS 구어체 발음·숫자 정규화 (`korean_number_reader.py`, `pronunciation_ko.py`, `pronunciation_rules_ko.json`)**:
   - 페이지/수량/단위/기수/서수(`251페이지` → `[이백오십일페이지]`) 및 기술 약어·외래어 발음을 외부 JSON 사전으로 분리 관리하며, `data/tts_pronunciation_overrides.json` 사용자 커스텀 규칙을 자동 병합합니다.
 - **3단계 성별 판별 & 512차원 화자 클러스터링 (`w2v2-L-robust-6`, `voice-gender-classifier-onnx-q8`, `wespeaker-voxceleb-campplus-LM`)**:
-  - 화자별 성별/음색 자동 배정, 비절단 연속 큐(`pendingQueue`), 발화 연동 자막 잠금, 일시정지/미로드 상태 샘플 테스트 재생(`playTestSample`) 지원.
+  - TTS `남·여 자동 매칭(auto)` 연동 시에만 남/여 성별 배지와 오버레이 접두어를 간결하게 표시하며, 비절단 연속 큐(`pendingQueue`), 발화 연동 자막 잠금, 일시정지/미로드 상태 샘플 테스트 재생(`playTestSample`)을 지원합니다.
 
 ### 5. 영상 하드섭(30fps RapidOCR) · ASR 정밀 분할 · 사전/단어장/병합
 - **30fps 하드섭 OCR 추출 (`core/infra/subtitle/hardsub_ocr.py`, 에이전트 스킬 `.agents/skills/hardsub-smi-extractor`)**:
   - 화면 하단 고정 자막을 프레임 단위로 추출해 한/영 통합 `.smi`(KRCC+ENCC) 및 `.ko.smi`/`.en.smi`/`.srt` 생성
 - **ASR 프리셋 (`faster_whisper_adapter.py`, `parakeet_adapter.py`, `qwen3_asr_adapter.py`, `segment_coalescer.py`)**:
-  - Whisper `Large-v3` (다국어 기본), `Parakeet-TDT 0.6B v3` (영어·유럽 25개국어 초고속 · INT8 ONNX 무VRAM), `Kotoba-Whisper v2.0`, `Qwen3-ASR` 지원
+  - Whisper `Large-v3` (다국어·일본어 통합 기본), `Parakeet-TDT 0.6B v3` (영어·유럽 25개국어 초고속 · INT8 ONNX 무VRAM), `Qwen3-ASR` 지원
 - **단어 클릭 사전 & 어학 단어장 (`lookup_service.py`, `vocabulary_repo.py`)**: Jisho / Free Dictionary API 조회, Anki/CSV/TSV 내보내기, 용어집 일괄 반영
 
 ---
@@ -91,7 +102,7 @@
 | 분야 | 모델 / 런타임 | 저장 위치 |
 | :--- | :--- | :--- |
 | **번역 · 요약 LLM** | `unsloth/gemma-3-12b-it-GGUF`, `IndexTeam/Index-Translate-9B-GGUF`, `unsloth/Qwen3-4B-Instruct-2507-GGUF`(요약 사이드카), `llama.cpp` CUDA | `data/models/`, `data/runtime/llama_cpp/` |
-| **음성 인식 (ASR)** | `Systran/faster-whisper-large-v3`, `istupakov/parakeet-tdt-0.6b-v3-onnx`, `kotoba-whisper-v2.0-faster` | `data/models/` |
+| **음성 인식 (ASR)** | `Systran/faster-whisper-large-v3`, `istupakov/parakeet-tdt-0.6b-v3-onnx` | `data/models/` |
 | **영상 글자인식 (OCR)** | `en_PP-OCRv3_rec_infer.onnx`, `RapidOCR PP-OCRv4 Det / Cls` | `data/runtime/models/`, `.venv/.../rapidocr_onnxruntime/models/` |
 | **AI 더빙 (TTS)** | `supertonic3` (ONNX), `edge-tts` (온라인 신경망), `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`, `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `data/models/`, `data/runtime/qwen_tts_venv/` |
 | **화자 · 성별 분석** | `w2v2_age_gender_6`, `voice_gender_onnx_q8`, `wespeaker_campplus_onnx` | `data/models/` |
@@ -141,9 +152,10 @@ SnapPlayer/
 │   ├── domain/                      # 도메인 모델(PipelineOptions, LivePlayerOptions 등) & 인터페이스
 │   ├── service/                     # pipeline, live_player, live/(manager/scheduler/state 등), tts_dubbing,
 │   │                                # translation_helper, summary_service, batch_queue, model_manager, storage_cache
-│   └── infra/                       # asr, translation(quality_gate, clause_projection, register_consistency, terminology_ko 등),
+│   └── infra/                       # asr(language_detector, parakeet, faster_whisper),
+│                                    # translation(register_policy, register_consistency, quality_gate, clause_projection, terminology_ko 등),
 │                                    # tts(pronunciation_ko, pronunciation_rules_ko.json, korean_number_reader 등),
-│                                    # subtitle, media(metadata_context, hls_proxy 등), dictionary, repository, port_helper, managed_process
+│                                    # subtitle, media(metadata_context, hls_proxy 등), dictionary, repository(chapter_repo, summary_repo 등), port_helper, managed_process
 ├── ui/
 │   ├── index.html / style.css       # 3탭 설정·플레이어·일괄 스튜디오 웹 UI
 │   ├── app.js                       # 플레이어·SSE·설정 제어 메인 컨트롤러

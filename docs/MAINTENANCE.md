@@ -36,12 +36,17 @@ flowchart LR
 | **TTS 구어체 발음/약어 사전** | [`core/infra/tts/pronunciation_rules_ko.json`](../core/infra/tts/pronunciation_rules_ko.json)<br/>사용자 커스텀: `data/tts_pronunciation_overrides.json` | `acronyms`, `brand_terms`, `units`, `native_counters`, `sino_counters` | 코드 수정 없이 JSON만 추가해도 자동 반영 (`data/tts_pronunciation_overrides.json` 우선 병합) |
 | **TTS 한국어 숫자·수사 읽기** | [`core/infra/tts/korean_number_reader.py`](../core/infra/tts/korean_number_reader.py)<br/>[`core/infra/tts/pronunciation_ko.py`](../core/infra/tts/pronunciation_ko.py) | `normalize_korean_tts_text()` | 기수/서수, 소수·퍼센트·페이지 등 단위 조사 결합 규칙 |
 | **직역투·전문용어·ASR 오인식 교정** | [`core/infra/translation/terminology_ko.py`](../core/infra/translation/terminology_ko.py) | `correct_korean_translation_calques()` | `저랑→나랑`, `당신이→네가`, `보여드릴게→보여줄게`, 사진·보정·일반 오역 규칙 |
-| **반말/해요체 어조 일관성** | [`core/infra/translation/register_consistency.py`](../core/infra/translation/register_consistency.py) | `detect_korean_register()`, `convert_korean_register()`, `SpeakerRegisterTracker` | 화자별 우세 어조 추적 및 문장 종결/다문장·줄바꿈 해체 변환 |
+| **반말/해요체 자동 결정 정책 (SSOT)** | [`core/infra/translation/register_policy.py`](../core/infra/translation/register_policy.py) | `RegisterPolicyConfig`, `extract_register_evidence()`, `resolve_auto_register()`, `decide_auto_register_from_media()` | 참고 자막(유튜브 CC·로컬 사이드카·첫 ASR 청크)·발화 속도(WPM/CPS)·여백 비율·화행·메타데이터 기반 사전 결정. 임계값/가중치 튜닝 단일 지점 |
+| **반말/해요체 세션 잠금 · 어미 정규화** | [`core/infra/translation/register_consistency.py`](../core/infra/translation/register_consistency.py) | `detect_korean_register()`, `convert_korean_register()`, `SpeakerRegisterTracker.apply_auto_decision()` | 세션 단일 말투 잠금(`session_locked_register`)으로 독자 대상 혼용 0% 유지 + 다문장·줄바꿈 종결어미 안전 변환 |
+| **초반 언어 인지 · 무음 환각 가드 · ASR 라우팅 (SSOT)** | [`core/infra/asr/language_detector.py`](../core/infra/asr/language_detector.py) | `probe_initial_asr_route()`, `ChunkLanguageLockTracker`, `build_auto_routing_summary()` | 유튜브 원어 트랙 + 무VRAM ONNX LID + 무음/BGM 환각 차단 → 영·유럽어(`Parakeet v3`) / 일·다국어(`Large-v3`) 2분류 라우팅 |
+| **AI 요약 사이드카 · 한국어 말머리 현지화** | [`core/service/summary_service.py`](../core/service/summary_service.py)<br/>[`core/service/summary_helpers.py`](../core/service/summary_helpers.py) | `VideoSummaryService`, `localize_summary_headings()`, `needs_target_script_localization()` | `Qwen3-4B-Instruct` 무스왑 요약 사이드카, `summary-v4|` 캐시 키, 한국어 스키마 + 영문 제목/소제목 자동 현지화 가드 |
+| **다국어·다소스 영구 챕터 저장소** | [`core/infra/repository/chapter_repo.py`](../core/infra/repository/chapter_repo.py)<br/>[`api/routers/summary_vocab.py`](../api/routers/summary_vocab.py)<br/>[`api/routers/media.py`](../api/routers/media.py) | `SqliteChapterRepository`, `canonical_chapter_media_key()`, `GET/POST/DELETE /api/chapters` | `data/chapter_cache.db`에 `(media_key, source_kind, lang)` 단위로 유튜브 공식 번역·AI 챕터 다국어 영구 저장 및 개별 재시도/삭제 |
 | **Selective Quality Gate (선별 2차 구제)** | [`core/infra/translation/quality_gate.py`](../core/infra/translation/quality_gate.py)<br/>[`core/service/translation_helper.py`](../core/service/translation_helper.py) | `detect_translation_quality_risks()`, `score_translation_candidate()`, `select_best_translation_candidate()` | 위험 신호(미번역·축약/팽창·직역투·어조 이탈) 감지 후 다중 후보(`temperature=0.38/0.58`) 재랭킹 |
 | **자동 용어집 백그라운드 시딩** | [`core/infra/translation/glossary_extractor.py`](../core/infra/translation/glossary_extractor.py)<br/>[`core/service/live_player_service.py`](../core/service/live_player_service.py) | `extract_glossary_with_translator()`, `_maybe_start_auto_glossary()`, `_effective_glossary()` | 수동 용어집 우선순위 유지 + `auto_glossary_ready` SSE 이벤트 발행 |
 | **미완결 절 합본 번역 · 시간축 투영** | [`core/infra/translation/clause_projection.py`](../core/infra/translation/clause_projection.py) | 절 단위 병합 및 원 타임스탬프 구간 분할 투영 | 어순 차이로 인한 앞뒤 잘림 방지 |
-| **메타데이터 ASR 핫워드 · 문맥 시딩** | [`core/infra/media/metadata_context.py`](../core/infra/media/metadata_context.py) | 영상 제목·설명·챕터 → `asr_hotwords`, `media_context` | 초면 영상 도메인 사전 준비 |
+| **메타데이터 ASR 핫워드 · 문맥 시딩** | [`core/infra/media/metadata_context.py`](../core/infra/media/metadata_context.py) | `build_media_context_and_hotwords()` | 영상 제목·설명·챕터 → `asr_hotwords`, `media_context` |
 | **유튜브 자동 CC 절 경계 정리** | [`core/infra/asr/vad_segmenter.py`](../core/infra/asr/vad_segmenter.py)<br/>[`core/infra/subtitle/extractor.py`](../core/infra/subtitle/extractor.py) | `find_en_dangling_tail_count()`, `_rebalance_punctuationless_cc_segments()` | 구두점 없는 자동 자막 꼬리 토큰(`as it`, `that we` 등) 다음 절 이관 |
+| **플레이어 HUD · PiP 가드 · 피드 자동 높이** | [`ui/player-audio.js`](../ui/player-audio.js)<br/>[`ui/app.js`](../ui/app.js)<br/>[`ui/style.css`](../ui/style.css) | `bindPipPlaybackGuard()`, `autoResizeKoEditor()`, `restoreSavedChaptersForMedia()`, `switchOrGenerateChapters()` | PiP 해제 자동 일시정지 방지, `field-sizing: content` + `ResizeObserver` 다줄 잘림 방지, HUD 내장 자막/더빙/화질 및 챕터 팝오버 제어 |
 
 ---
 
@@ -71,9 +76,10 @@ flowchart LR
 
 | 파일 / 폴더 | 역할 | 초기화 시 영향 |
 | :--- | :--- | :--- |
-| `data/session_states.db` | 실시간 플레이어 작업 진행본(zlib 압축 세그먼트/커버 구간) | 최근 영상 이어보기·저장 상태 초기화 |
+| `data/session_states.db` | 실시간 플레이어 작업 진행본(zlib 압축 세그먼트/커버 구간, 구버전 띄어쓰기 손상 자동 차단 가드 포함) | 최근 영상 이어보기·저장 상태 초기화 |
 | `data/translation_cache.db` | 모델/옵션 키 기반 번역 문장 SQLite 캐시 | 동일 문장 재번역 발생 (재번역 캐시 우회는 UI 재처리 모달에서 선택 가능) |
-| `data/summary_cache.db` | 타임라인 요약 결과 캐시 | 요약 탭 재요청 시 재생성 |
+| `data/summary_cache.db` | 타임라인 요약 결과 캐시 (`summary-v4|` 키 · 한국어 말머리 현지화 적용) | 요약 탭 재요청 시 재생성 |
+| `data/chapter_cache.db` | 다국어·다소스 영구 챕터 저장소 (`video_chapters`, 유튜브 공식 번역 + AI/요약 챕터) | `버퍼·번역 비우기` 시 보존 · `작업 상태 비우기`/`전체 초기화`/영상 삭제 시 정리 |
 | `data/vocabulary.db` | 사전 클릭 저장 어학 단어장 | 개인 저장 단어장 초기화 (백업 권장) |
 | `data/runtime_prefs.json` | YouTube 캐시 상한 등 런타임 환경설정 영구값 | 기본값(`1024MB`) 복원 |
 | `data/tts_pronunciation_overrides.json` | 사용자 커스텀 TTS 발음 사전 (선택 생성) | 기본 사전(`pronunciation_rules_ko.json`)만 사용 |
@@ -82,6 +88,9 @@ flowchart LR
 
 - **수정된 UI가 브라우저에 안 보일 때**: 브라우저 강력 새로고침(`Ctrl+F5`) 실행 또는 `start_snapplayer.bat` 재실행(`--restart` 기본 동작으로 최신 코드 반영).
 - **이전 번역 결과가 캐시에서 계속 나올 때**: 플레이어 `재처리` 모달에서 **"기존 번역 캐시 무시하고 새로 번역"** 체크 후 재실행.
+- **자동 말투(`auto`)가 의도와 다르게 선택될 때**: 서버 로그(`자동 말투 확정: ... (polite=..., casual=...)`)에서 판단 근거를 확인하고 [`core/infra/translation/register_policy.py`](../core/infra/translation/register_policy.py)의 `RegisterPolicyConfig` 임계값·가중치만 조정하면 실시간/일괄 전체에 일관 반영됩니다.
+- **특정 언어 챕터만 다시 만들고 싶을 때**: 플레이어 하단 챕터 팝오버 상단에서 방식(`공식`/`✨ AI`)과 언어를 고른 뒤 `↻`(개별 재시도) 또는 `✕`(개별 삭제)를 클릭합니다.
+- **우측 자막 목록 카드가 다줄에서 잘릴 때**: `.transcript-card .ko-editor`의 `field-sizing: content` 및 [`ui/app.js`](../ui/app.js)의 `autoResizeKoEditor()` / `#liveTranscriptWrap` `ResizeObserver` 바인딩을 점검합니다.
 - **실시간 자동 용어집(`auto_glossary`) 동작 확인**: 세션 시작 후 3문장 이상(120자 이상) 확보되면 백그라운드 스레드 `live-autoglossary-<session_id>`가 1회 실행되어 로그(`영상 자동 용어집 시딩 완료`)를 남기고 `auto_glossary_ready` SSE 이벤트를 전송함.
 - **특정 락 순서 주의**: [`LivePlayerSession`](../core/service/live_player_service.py)에서 `_cond` 보유 중 `_auto_glossary_lock`을 읽을 수 있으므로(`_build_snapshot_locked`), `_auto_glossary_lock` 내부에서 절대 `_cond`를 획득하지 않도록 유지할 것.
 
@@ -92,10 +101,13 @@ flowchart LR
 코드 변경 후 아래 전체 검증 통과를 기준으로 커밋합니다.
 
 ```powershell
-# 1. Python 전체 회귀 테스트
+# 1. Python 핵심 품질·챕터·요약·말투·API 회귀 테스트
+.venv\Scripts\python.exe -m pytest -q tests/test_register_consistency.py tests/test_summary_timeline.py tests/test_storage_cache_reset.py tests/test_server_api.py tests/test_quality_gate_and_auto_glossary.py
+
+# 2. Python 전체 회귀 테스트
 .venv\Scripts\python.exe -m pytest -q
 
-# 2. JS 문법 검증 + Node 프론트엔드 단위 테스트 (.cjs 전체)
+# 3. JS 문법 검증 + Node 프론트엔드 단위 테스트 (.cjs 전체)
 node --check ui\app.js
 node --check ui\modules\batch-studio.js
 node --check ui\modules\core-state.js
