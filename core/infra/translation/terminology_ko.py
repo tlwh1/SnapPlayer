@@ -52,6 +52,12 @@ _TECH_CTX_RE = re.compile(
 )
 
 
+_COLOR_PHOTO_CTX_RE = re.compile(
+    r"\b(?:color|colors|colour|hue|saturation|luminosity|contrast|tone|tones|lightroom|photoshop|camera|photo|photography|image|white\s+balance|exposure|shadow|shadows|highlight|highlights)\b",
+    re.IGNORECASE,
+)
+
+
 def _rule(
     term: str,
     preferred_ko: str,
@@ -221,6 +227,27 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         "컬러 그레이딩",
         r"\bcolor\s+grad(?:e|ing)\b",
         r"(?:색상|색채)\s*(?:등급|채점)",
+    ),
+    _rule(
+        "complementary color",
+        "보색",
+        r"\bcompl[ei]mentary\s+colou?rs?\b",
+        r"보완\s*색",
+        prompt_note="NOT 보완색",
+    ),
+    _rule(
+        "saturation",
+        "채도",
+        r"\bsaturation\b",
+        r"포화도",
+        src_context_pattern=_COLOR_PHOTO_CTX_RE,
+        prompt_note="NOT 포화도 (color/photo context)",
+    ),
+    _rule(
+        "desaturate",
+        "채도 낮추기",
+        r"\bdesaturat(?:e|ed|ing)\b",
+        prompt_note="채도를 빼다/낮추다 (NOT 탈포화)",
     ),
     _rule(
         "focus breathing",

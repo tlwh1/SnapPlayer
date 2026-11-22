@@ -235,7 +235,7 @@ def format_cue_hints_block(
             if reg == "polite":
                 parts.append("Register: polite (~해요/~예요체 필수 유지)")
             elif reg == "casual":
-                parts.append("Register: casual (자연스러운 반말 ~어/~야 유지)")
+                parts.append("Register: casual (반말 ~어/~야/~지 유지, ~요/~죠 금지)")
         elif reg in ("polite", "casual"):
             parts.append(f"Tone: {reg}")
         if parts:
@@ -283,9 +283,9 @@ def _language_pair_style_rule(
         reg_clause = (
             "use natural polite speech (~해요/~예요체) consistently for EVERY sentence — NEVER use 반말 (~어/~야/~지/~네) or stiff ~습니다; "
             if register_mode == "polite"
-            else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently across the batch; "
+            else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines) — NEVER use polite endings (~요/~죠/~세요/~습니다); "
             if register_mode == "casual"
-            else "defaulting consistently to natural casual speech (자연스러운 반말 ~어/~야/~지/~네) for vlogs, narration, and casual dialogue unless `Register: polite` or speaker context clearly uses ~해요/~예요; "
+            else "defaulting consistently to natural casual speech (자연스러운 반말 ~어/~야/~지/~네) for vlogs, narration, and casual dialogue — NEVER slip into polite endings (~요/~죠/~세요/~습니다) mid-line or mid-batch unless `Register: polite` or speaker context clearly uses ~해요/~예요; "
         )
         pacing_rule = (
             dub_clause
@@ -882,8 +882,8 @@ def _reflection_register_rule(
         )
     if reg_mode == "casual":
         return (
-            "2. Unify EVERY line's Korean endings strictly to natural casual speech (반말 ~어/~야/~지/~네) — "
-            "NEVER slip into ~해요/~습니다.\n"
+            "2. Unify EVERY line's Korean endings (including every sentence inside multi-sentence lines) strictly to natural casual speech (반말 ~어/~야/~지/~네) — "
+            "NEVER slip into ~요/~죠/~세요/~습니다.\n"
         )
     return (
         "2. Unify each speaker's Korean endings strictly: default to natural casual speech (반말 ~어/~야/~지/~네) "

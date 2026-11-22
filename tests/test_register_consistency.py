@@ -255,3 +255,41 @@ def test_narrative_da_endings_convert_to_conversational_casual_and_polite() -> N
     # 해요체 변환 시에도 ㅆ 과거 어간('터뜨렸다')을 빠뜨리지 않고 '~어요'로 변환
     assert convert_korean_register("울음을 터뜨렸다.", "polite") == "울음을 터뜨렸어요."
     assert convert_korean_register("코르티솔 수치가 치솟았다.", "polite") == "코르티솔 수치가 치솟았어요."
+
+
+def test_multiline_and_multi_clause_casual_register_consistency() -> None:
+    # 실제 Index-Translate-9B 자막에서 관찰된 줄바꿈·다문장·단독 2음절·보조사 '-요' 이탈 교정 검증
+    assert (
+        convert_korean_register(
+            "그러니까 완벽하게 채도가 높은 색\n하나만 고르는 건 사실 엄청 어려워요.",
+            "casual",
+        )
+        == "그러니까 완벽하게 채도가 높은 색\n하나만 고르는 건 사실 엄청 어려워."
+    )
+    assert (
+        convert_korean_register(
+            "여기선 정의가 꽤 명확하죠.\n차가운 색은 파란색 쪽으로 기울고.",
+            "casual",
+        )
+        == "여기선 정의가 꽤 명확하지.\n차가운 색은 파란색 쪽으로 기울고."
+    )
+    assert (
+        convert_korean_register(
+            "따뜻한 색은 주황색 쪽으로 기울죠. 이건\n사진에서 정말 중요하게 알아야 하는 부분이야.",
+            "casual",
+        )
+        == "따뜻한 색은 주황색 쪽으로 기울지. 이건\n사진에서 정말 중요하게 알아야 하는 부분이야."
+    )
+    assert (
+        convert_korean_register(
+            "구도에요. 이렇게 생각해보세요. 빛이\n없으면 다양한 형태를 볼 수도 없잖아.",
+            "casual",
+        )
+        == "구도야. 이렇게 생각해봐. 빛이\n없으면 다양한 형태를 볼 수도 없잖아."
+    )
+    assert convert_korean_register("색은 객관적인 걸까요,\n아니면 주관적인 걸까요?", "casual") == "색은 객관적인 걸까,\n아니면 주관적인 걸까?"
+    assert convert_korean_register("사진에서 화이트 밸런스는\n색 편향을 바로잡아 줘요.", "casual") == "사진에서 화이트 밸런스는\n색 편향을 바로잡아 줘."
+    assert convert_korean_register("그리고 전체적인 이미지를 더 자연스러워\n보이게 하는 도구이기도 해요.", "casual") == "그리고 전체적인 이미지를 더 자연스러워\n보이게 하는 도구이기도 해."
+    assert convert_korean_register("2017년에 이 사진을 찍었을 때요.", "casual") == "2017년에 이 사진을 찍었을 때."
+    assert convert_korean_register("80/20 분포 같은 거요.", "casual") == "80/20 분포 같은 거야."
+    assert detect_korean_register("여기선 정의가 꽤 명확하죠.\n차가운 색은 파란색 쪽으로 기울고.") == "polite"

@@ -168,3 +168,21 @@ def test_translate_chunk_with_cache_fixes_calques_on_live_and_cached_hits(tmp_pa
     assert translator.calls == 1
     assert out_hit[0].translated_text == "특수 카메라 시스템과 리프 셔터 기술이 적용되어 있어요."
     assert cache.get(segs[0].text, "en", "ko", out[0].translation_cache_key) == "특수 카메라 시스템과 리프 셔터 기술이 적용되어 있어요."
+
+
+def test_color_theory_terms_fix_complimentary_and_saturation_calques() -> None:
+    assert (
+        correct_korean_translation_calques(
+            "even though a complimentary color harmony is used",
+            "보완색인데도 하모니가 잘 맞지.",
+        )
+        == "보색인데도 하모니가 잘 맞지."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "we lose saturation in the color",
+            "색의 포화도가 떨어지는 것도 보이지?",
+            batch_source_context="hue saturation luminosity in Lightroom color photo",
+        )
+        == "색의 채도가 떨어지는 것도 보이지?"
+    )

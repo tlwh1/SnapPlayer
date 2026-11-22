@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
 _STAGE_TAG_ONLY_RE = re.compile(r"^[\[(].*[\])]$")
-_TRAILING_PUNCT_RE = re.compile(r"(?P<body>.*?)(?P<punct>[.?!~\s\"”’\)\]]*)$")
+_TRAILING_PUNCT_RE = re.compile(r"(?P<body>.*?)(?P<punct>[.?!~\s\"”’\)\]]*)$", re.DOTALL)
 
 # 일본어 원문이 명확한 정중체(です/ます) 또는 단정 반말(だ/じゃん)인지 판별
 _JA_POLITE_END_RE = re.compile(
@@ -44,7 +44,10 @@ _POLITE_END_RE = re.compile(
     r"(?:"
     r"[가-힣]+(?:습니다|ㅂ니다|습니까|ㅂ니까|십시오|시죠|세요|셔요|드려요|주세요|마세요)"
     r"|[가-힣]*(?:아니|이)?에요|[가-힣]*(?:거|아니|[가-힣])예요"
-    r"|[가-힣]+(?:어요|아요|여요|해요|돼요|봐요|줘요|와요|가요|나요|까요|네요|군요|래요|대요|잖아요|거든요|던데요|는데요|은데요|ㄴ데요|인데요|데요|게요|려요|져요|쳐요|켜요|펴요|혀요|고요|서요|도요|죠)"
+    r"|[가-힣]*(?:해요|돼요|봐요|줘요|와요|가요|써요|커요|타요|사요|자요|파요|차요|네요|죠|거요|때요)"
+    r"|[가-힣]+(?:어요|아요|여요|워요|라요|나요|까요|군요|래요|대요|잖아요|거든요|던데요|는데요|은데요|ㄴ데요|인데요|데요|게요|려요|져요|쳐요|켜요|펴요|혀요|고요|서요|도요)"
+    r"|[가-힣]+(?:까지|에도|처럼|보다|지만|니까|면서|으면|면|이고|라서|에서|부터|한테|께|랑|하고|말고|때)요"
+    r"|[가-힣]{2,}이요|[가-힣]+거요"
     r")$"
 )
 
@@ -177,7 +180,17 @@ def detect_korean_register(text: str) -> Optional[str]:
     if not raw:
         return None
     flat = re.sub(r"\s+", " ", raw)
-    return _detect_clause_register(flat)
+    direct = _detect_clause_register(flat)
+    if direct is not None:
+        return direct
+    # 마지막 절이 연결어미('-고.') 등으로 끝난 경우 앞선 종결 절에서 어조를 추론
+    parts = [p.strip() for p in re.split(r"[.?!]+\s+", flat) if p.strip()]
+    if len(parts) > 1:
+        for clause in reversed(parts[:-1]):
+            reg = _detect_clause_register(clause)
+            if reg is not None:
+                return reg
+    return None
 
 
 def source_marked_register(source_text: str, source_lang: str = "en") -> Optional[str]:
@@ -225,18 +238,33 @@ _CASUAL_TO_POLITE_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _POLITE_TO_CASUAL_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^아니요$"), "아니야"),
     (re.compile(r"아니에요$"), "아니야"),
     (re.compile(r"거예요$"), "거야"),
+    (re.compile(r"([가-힣]*)거요$"), r"\1거야"),
     (re.compile(r"(뭐|진짜|최고|가짜|누구|여기|거기|저기|어디)예요$"), r"\1야"),
     (re.compile(r"([가-힣])이에요$"), r"\1이야"),
     (re.compile(r"([가-힣])예요$"), r"\1야"),
+    (re.compile(r"([가-힣]*)주세요$"), r"\1줘"),
+    (re.compile(r"([가-힣]*)보세요$"), r"\1봐"),
+    (re.compile(r"([가-힣]*)하세요$"), r"\1해"),
+    (re.compile(r"([가-힣]*)되세요$"), r"\1돼"),
+    (re.compile(r"([가-힣]*)오세요$"), r"\1와"),
+    (re.compile(r"([가-힣]*)가세요$"), r"\1가"),
+    (re.compile(r"([가-힣]*)마세요$"), r"\1마"),
+    (re.compile(r"([가-힣]+)으세요$"), r"\1어"),
     (re.compile(r"([가-힣]*(?:했|였|었|았|겠|졌|됐|왔|갔|났|봤|줬|섰|셨|있|없))어요$"), r"\1어"),
     (re.compile(r"([가-힣]*(?:했|였|었|았|겠))죠$"), r"\1지"),
+    (re.compile(r"([가-힣]+)까요$"), r"\1까"),
+    (re.compile(r"([가-힣]+)워요$"), r"\1워"),
+    (re.compile(r"([가-힣]*(?:몰|달|빨|올|골|잘|불))라요$"), r"\1라"),
     (re.compile(r"([가-힣]*(?:잖아|거든|던데|는데|인데|은데|ㄴ데|군|네|래|대))요$"), r"\1"),
+    (re.compile(r"([가-힣]*(?:까지|에도|처럼|보다|지만|니까|면서|으면|면|이고|라서|에서|부터|한테|께|랑|하고|말고|도|고|서))요$"), r"\1"),
+    (re.compile(r"([가-힣]*)때요$"), r"\1때"),
     (re.compile(r"([가-힣]+)게요$"), r"\1게"),
-    (re.compile(r"([가-힣]+)세요$"), r"\1"),
     (re.compile(r"(아파|예뻐|바빠|슬퍼|기뻐|무서워|추워|더워|쉬워|어려워|달라|몰라|알아|괜찮아|그래|좋아|싫어|맞아|같아)요$"), r"\1"),
-    (re.compile(r"([가-힣]+(?:어|아|해|돼|봐|줘|와|가|나|셔|려|져|쳐|켜|펴|혀|고))요$"), r"\1"),
+    (re.compile(r"([가-힣]*)(해|돼|봐|줘|와|가|써|커|타|사|자|파|차)요$"), r"\1\2"),
+    (re.compile(r"([가-힣]+(?:어|아|여|나|셔|려|져|쳐|켜|펴|혀))요$"), r"\1"),
     (re.compile(r"([가-힣]*(?:었|았|였|겠|했))습니다$"), r"\1어"),
     (re.compile(r"입니다$"), "이야"),
     (re.compile(r"합니다$"), "해"),
@@ -322,6 +350,15 @@ def _convert_last_token(last_tok: str, target_register: str) -> Optional[str]:
     if target_register == "casual":
         if len(last_tok) >= 3 and last_tok.endswith("어요") and _is_past_or_exist_stem(last_tok[-3]):
             return last_tok[:-1]
+        if len(last_tok) >= 4 and last_tok.endswith("이요") and _has_jongseong(last_tok[-3]):
+            return f"{last_tok[:-2]}이야"
+        if (
+            len(last_tok) >= 3
+            and last_tok.endswith("에요")
+            and not last_tok.endswith(("이에요", "아니에요", "세요", "게요", "네요", "데요", "레요"))
+            and not _has_jongseong(last_tok[-3])
+        ):
+            return f"{last_tok[:-2]}야"
         for pat, repl in _POLITE_TO_CASUAL_TABLE:
             if pat.search(last_tok):
                 if pat.pattern == r"([가-힣])이에요$":
@@ -349,26 +386,26 @@ _FORMAL_TO_HAEYO_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
-def convert_korean_register(
-    text: str,
+_SENTENCE_SPLIT_RE = re.compile(r"([.?!,]+(?:\s+|\n+))")
+
+
+def _convert_single_clause(
+    clause_text: str,
     target_register: str,
     *,
     harmonize_formal: bool = False,
 ) -> str:
-    """문장 끝 어조가 `target_register`(`polite`|`casual`)와 반대일 때 자연스럽게 어미를 교정합니다."""
-    if target_register not in ("polite", "casual"):
-        return text
-    raw = (text or "").strip()
+    raw = (clause_text or "").strip()
     if not raw:
-        return text
+        return clause_text
 
     m = _TRAILING_PUNCT_RE.match(raw)
     if m is None:
-        return text
+        return clause_text
     body = m.group("body")
     punct = m.group("punct") or ""
     if not body:
-        return text
+        return clause_text
 
     # 줄바꿈 등 공백 구분을 그대로 보존하며 마지막 토큰만 안전 치환
     last_space = max(body.rfind(" "), body.rfind("\n"), body.rfind("\t"))
@@ -387,14 +424,48 @@ def convert_korean_register(
         if da_casual:
             return f"{prefix}{da_casual}{punct}"
 
-    current = detect_korean_register(raw)
+    current = _detect_clause_register(re.sub(r"\s+", " ", raw))
     if current is None or current == target_register:
-        return text
+        return clause_text
 
     converted_tok = _convert_last_token(last_tok, target_register)
     if not converted_tok:
-        return text
+        return clause_text
     return f"{prefix}{converted_tok}{punct}"
+
+
+def convert_korean_register(
+    text: str,
+    target_register: str,
+    *,
+    harmonize_formal: bool = False,
+) -> str:
+    """문장 끝 및 다중 문장 내 각 절의 어조가 `target_register`(`polite`|`casual`)와 반대일 때 자연스럽게 어미를 교정합니다."""
+    if target_register not in ("polite", "casual"):
+        return text
+    raw = (text or "").strip()
+    if not raw:
+        return text
+
+    parts = _SENTENCE_SPLIT_RE.split(raw)
+    if len(parts) <= 1:
+        return _convert_single_clause(text, target_register, harmonize_formal=harmonize_formal)
+
+    rebuilt: list[str] = []
+    for idx, chunk in enumerate(parts):
+        if idx % 2 == 1:
+            rebuilt.append(chunk)
+            continue
+        if not chunk.strip():
+            rebuilt.append(chunk)
+            continue
+        # 쉼표로 분리된 중간 절은 명백히 어조를 띤 종결 어절일 때만 정규화
+        next_sep = parts[idx + 1] if idx + 1 < len(parts) else ""
+        if "," in next_sep and _detect_clause_register(re.sub(r"\s+", " ", chunk.strip())) is None:
+            rebuilt.append(chunk)
+            continue
+        rebuilt.append(_convert_single_clause(chunk, target_register, harmonize_formal=harmonize_formal))
+    return "".join(rebuilt)
 
 
 @dataclass
