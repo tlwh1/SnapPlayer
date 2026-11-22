@@ -1709,8 +1709,9 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  padding: 6px 9px;
-  gap: 6px 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  gap: 8px 12px;
 }
 
 .preview-row-cluster,
@@ -1718,7 +1719,7 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 6px;
+  gap: 6px 8px;
   min-width: 0;
 }
 
@@ -1732,15 +1733,31 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   flex-wrap: nowrap;
   margin-left: auto;
   justify-content: flex-end;
+  align-items: center;
 }
 
 .preview-row-view-end .chapter-control-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
+  min-height: 32px;
+  height: 32px;
+  padding: 3px 4px 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(8, 11, 18, 0.55);
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .preview-row-view-end #liveChapterBtn {
-  min-width: 136px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 6px;
+  min-width: 148px;
   max-width: min(300px, 100%);
 }
 
@@ -5027,8 +5044,9 @@ button.speaker-badge:hover,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 5px;
-  min-height: 30px;
+  padding: 3px 6px;
+  min-height: 32px;
+  height: 32px;
   border-radius: 8px;
   background: rgba(8, 11, 18, 0.55);
   border: 1px solid var(--border);
@@ -5485,6 +5503,11 @@ button.speaker-badge:hover,
   cursor: wait;
 }
 
+.chapter-control-wrap.is-generated-chapters {
+  border-color: rgba(139, 92, 246, 0.42);
+  background: rgba(30, 27, 75, 0.34);
+}
+
 .chapter-control-wrap.is-generated-chapters #liveChapterLabel {
   color: #c4b5fd;
   font-weight: 700;
@@ -5589,8 +5612,8 @@ button.speaker-badge:hover,
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 2px 6px;
-  min-height: 30px;
+  padding: 3px 6px;
+  min-height: 32px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: rgba(8, 11, 18, 0.55);
@@ -6250,24 +6273,51 @@ button.speaker-badge:hover,
 .quick-pop-footer {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  padding-top: 2px;
 }
 
 .quick-pop-footer-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  gap: 6px;
 }
 
 .quick-pop-footer-row .dropdown-action-item {
   justify-content: center;
   font-size: 11.5px;
-  padding: 6px 6px;
+  font-weight: 600;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 1px solid rgba(51, 65, 85, 0.85);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.quick-pop-footer-row .dropdown-action-item:hover {
+  border-color: rgba(96, 165, 250, 0.6);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
 }
 
 .quick-reapply-item {
+  justify-content: center;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid rgba(59, 130, 246, 0.42);
+  border-radius: 8px;
+  background: rgba(30, 58, 138, 0.24);
   color: #93c5fd;
+  font-size: 11.5px;
   font-weight: 600;
+}
+
+.quick-reapply-item:hover {
+  border-color: rgba(96, 165, 250, 0.78);
+  background: rgba(37, 99, 235, 0.34);
+  color: #eff6ff;
 }
 
 /* 통합 파이프라인 설정 팝업 모달 (#settingsModal) */

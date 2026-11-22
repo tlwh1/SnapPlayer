@@ -1923,11 +1923,6 @@ function syncSettingsControlMirrors() {
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
 
-  const concise = Boolean(el("playerConciseDubbing")?.checked);
-  if (el("quickConciseDubbingChk")) {
-    el("quickConciseDubbingChk").checked = concise;
-  }
-
   const hardsub = Boolean(el("playerPreferHardsubOcr")?.checked);
   const sidecar = Boolean(el("playerPreferSubtitles")?.checked);
   const srcPriority = hardsub ? "hardsub_ocr" : sidecar ? "sidecar" : "asr";
@@ -2264,15 +2259,13 @@ const TRANSLATION_OPTIMIZED_PRESETS = {
     backend: "llm_local",
     modelId: "17slever17/translate-gemma-4-sub-e2b-GGUF",
     reflectionPass: false,
-    conciseDubbing: true,
     toastTitle: "E2B 초고속 · 더빙 최적화 적용",
-    toastDesc: "TranslateGemma E2B · 1줄 단위(그룹=1) · Reflection OFF · 간결한 더빙 ON",
+    toastDesc: "TranslateGemma E2B · 1줄 단위(그룹=1) · Reflection OFF",
   },
   index9b_balanced: {
     backend: "llm_local",
     modelId: "IndexTeam/Index-Translate-9B-GGUF",
     reflectionPass: false,
-    conciseDubbing: false,
     toastTitle: "Index-Translate 9B 고속 · 정확 최적화 적용",
     toastDesc: "Index-Translate 9B(Q4_K_M) · 4줄 문맥 · Reflection OFF · 일/영/중 고속 번역",
   },
@@ -2280,7 +2273,6 @@ const TRANSLATION_OPTIMIZED_PRESETS = {
     backend: "llm_local",
     modelId: "unsloth/gemma-3-12b-it-GGUF",
     reflectionPass: false,
-    conciseDubbing: false,
     toastTitle: "Gemma-3 12B 정밀 · 균형 최적화 적용",
     toastDesc: "Gemma-3 12B · 4줄 문맥 · Reflection OFF · 자연스러운 문장 번역",
   },
@@ -2290,15 +2282,13 @@ function syncTranslationProfileButtons() {
   const backend = el("playerTranslatorBackend")?.value || "llm_local";
   const modelId = state.localLlmModel || el("playerLocalLlmModel")?.value || "";
   const reflectionPass = Boolean(el("playerReflectionPass")?.checked);
-  const conciseDubbing = Boolean(el("playerConciseDubbing")?.checked);
   document.querySelectorAll("[data-translation-profile]").forEach((btn) => {
     const preset = TRANSLATION_OPTIMIZED_PRESETS[btn.dataset.translationProfile];
     const active = Boolean(
       preset &&
         backend === preset.backend &&
         modelId === preset.modelId &&
-        reflectionPass === preset.reflectionPass &&
-        conciseDubbing === preset.conciseDubbing
+        reflectionPass === preset.reflectionPass
     );
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", active ? "true" : "false");
@@ -2324,7 +2314,6 @@ function applyTranslationProfile(profileId) {
   state.localLlmModel = preset.modelId;
   renderLocalModelOptions();
   if (el("playerReflectionPass")) el("playerReflectionPass").checked = preset.reflectionPass;
-  if (el("playerConciseDubbing")) el("playerConciseDubbing").checked = preset.conciseDubbing;
   onPlayerSettingChanged();
   showToast(preset.toastTitle, preset.toastDesc);
 }
@@ -2757,7 +2746,6 @@ function savePlayerSettings() {
       preferHardsubOcr: Boolean(el("playerPreferHardsubOcr")?.checked ?? false),
       hardsubBand: el("playerHardsubBand")?.value || "auto",
       preferredRegister: el("playerPreferredRegister")?.value || "auto",
-      conciseDubbing: Boolean(el("playerConciseDubbing")?.checked ?? false),
       summaryLangMode: getSummaryLanguageConfig().mode,
       summaryFixedLang: getSummaryLanguageConfig().fixedLang,
     };
@@ -2867,9 +2855,6 @@ function loadSavedPlayerSettings() {
       saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE
     );
     syncSubSizePresetButtons();
-    if (typeof saved.conciseDubbing === "boolean" && el("playerConciseDubbing")) {
-      el("playerConciseDubbing").checked = saved.conciseDubbing;
-    }
     syncSettingsControlMirrors();
   } catch {
     // 손상된 로컬 스토리지 무시
@@ -6231,7 +6216,7 @@ async function startLiveSession(opts = {}) {
         reflection_pass: Boolean(el("playerReflectionPass")?.checked ?? false),
         selective_reflection: Boolean(el("playerSelectiveReflection")?.checked ?? true),
         preferred_register: el("playerPreferredRegister")?.value || "auto",
-        concise_dubbing: Boolean(el("playerConciseDubbing")?.checked ?? false),
+        concise_dubbing: false,
         prefer_existing_subtitles: effPreferExisting,
         prefer_hardsub_ocr: effPreferHardsub,
         hardsub_band: effHardsubBand,
@@ -8551,12 +8536,6 @@ document.querySelectorAll("[data-register-choice]").forEach((btn) => {
     }
   });
 });
-el("quickConciseDubbingChk")?.addEventListener("change", () => {
-  if (el("playerConciseDubbing")) {
-    el("playerConciseDubbing").checked = Boolean(el("quickConciseDubbingChk").checked);
-  }
-  onPlayerSettingChanged("retranslate_only");
-});
 document.querySelectorAll("[data-quick-source]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const val = btn.dataset.quickSource || "asr";
@@ -8715,7 +8694,6 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   syncSummaryLangUiDisabledState();
   applySubtitleColorSettings(DEFAULT_SUBTITLE_TRANSLATED_COLOR, true);
   applySubtitleStyleSettings(DEFAULT_SUBTITLE_BG_STYLE, DEFAULT_SUBTITLE_OUTLINE);
-  if (el("playerConciseDubbing")) el("playerConciseDubbing").checked = false;
   if (el("playerGlossary")) el("playerGlossary").value = "";
   _settingsModalLastReapplyScope = "retranslate_only";
   renderPresetOptions();
@@ -8789,7 +8767,6 @@ const _onSummaryLangSettingChanged = () => {
 };
 el("playerSummaryLangMode")?.addEventListener("change", _onSummaryLangSettingChanged);
 el("playerSummaryFixedLang")?.addEventListener("change", _onSummaryLangSettingChanged);
-el("playerConciseDubbing")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 document.querySelectorAll(".sub-color-swatch[data-sub-color]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const chosen = normalizeSubtitleHexColor(btn.dataset.subColor);
@@ -9252,15 +9229,13 @@ function syncReprocessProfileButtons() {
   const backend = el("reprocessTranslatorBackend")?.value || "llm_local";
   const modelId = el("reprocessLocalLlmModel")?.value || "";
   const reflectionPass = Boolean(el("reprocessReflectionPass")?.checked);
-  const conciseDubbing = Boolean(el("reprocessConciseDubbing")?.checked);
   document.querySelectorAll("[data-reprocess-profile]").forEach((btn) => {
     const preset = TRANSLATION_OPTIMIZED_PRESETS[btn.dataset.reprocessProfile];
     const active = Boolean(
       preset &&
         backend === preset.backend &&
         modelId === preset.modelId &&
-        reflectionPass === preset.reflectionPass &&
-        conciseDubbing === preset.conciseDubbing
+        reflectionPass === preset.reflectionPass
     );
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", active ? "true" : "false");
@@ -9324,9 +9299,6 @@ function openReprocessModal(explicitPath = "", opts = {}) {
   if (el("reprocessReflectionPass") && el("playerReflectionPass")) {
     el("reprocessReflectionPass").checked = Boolean(el("playerReflectionPass").checked);
   }
-  if (el("reprocessConciseDubbing") && el("playerConciseDubbing")) {
-    el("reprocessConciseDubbing").checked = Boolean(el("playerConciseDubbing").checked);
-  }
   if (el("reprocessIgnoreSidecar")) {
     el("reprocessIgnoreSidecar").checked = true;
   }
@@ -9355,7 +9327,6 @@ document.querySelectorAll('input[name="reprocessScope"]').forEach((r) => {
 el("reprocessTranslatorBackend")?.addEventListener("change", syncReprocessModalFields);
 el("reprocessLocalLlmModel")?.addEventListener("change", syncReprocessProfileButtons);
 el("reprocessReflectionPass")?.addEventListener("change", syncReprocessProfileButtons);
-el("reprocessConciseDubbing")?.addEventListener("change", syncReprocessProfileButtons);
 document.querySelectorAll("[data-reprocess-profile]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const preset = TRANSLATION_OPTIMIZED_PRESETS[btn.dataset.reprocessProfile];
@@ -9363,7 +9334,6 @@ document.querySelectorAll("[data-reprocess-profile]").forEach((btn) => {
     if (el("reprocessTranslatorBackend")) el("reprocessTranslatorBackend").value = preset.backend;
     if (el("reprocessLocalLlmModel")) el("reprocessLocalLlmModel").value = preset.modelId;
     if (el("reprocessReflectionPass")) el("reprocessReflectionPass").checked = preset.reflectionPass;
-    if (el("reprocessConciseDubbing")) el("reprocessConciseDubbing").checked = preset.conciseDubbing;
     syncReprocessModalFields();
     const modelMeta = state.modelsData?.models?.find((m) => m.model_id === preset.modelId);
     if (modelMeta && modelMeta.installed === false) {
@@ -9436,9 +9406,6 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
   }
   if (el("reprocessReflectionPass") && el("playerReflectionPass")) {
     el("playerReflectionPass").checked = Boolean(el("reprocessReflectionPass").checked);
-  }
-  if (el("reprocessConciseDubbing") && el("playerConciseDubbing")) {
-    el("playerConciseDubbing").checked = Boolean(el("reprocessConciseDubbing").checked);
   }
   onPlayerSettingChanged();
 

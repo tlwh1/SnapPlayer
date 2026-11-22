@@ -781,3 +781,33 @@ test("restoreSavedChaptersForMedia restores persisted chapters cleanly and skips
   });
   assert.match(elements.get("cacheStatsSummary").textContent, /챕터 4건/);
 });
+
+test("translation profile buttons stay active without conciseDubbing interference", () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  const profileBtns = [];
+  ["e2b_fast", "index9b_balanced", "gemma12b_balanced"].forEach((pid) => {
+    const btn = {
+      dataset: { translationProfile: pid },
+      classList: new Set(["quick-pop-pill"]),
+      attrs: {},
+      classListObj: null,
+      setAttribute(k, v) { this.attrs[k] = v; },
+    };
+    btn.classList = {
+      toggle(name, on) { if (on) btn.attrs[name] = true; else delete btn.attrs[name]; return Boolean(on); },
+      contains(name) { return Boolean(btn.attrs[name]); },
+    };
+    profileBtns.push(btn);
+  });
+  const origQsa = ctx.document.querySelectorAll;
+  ctx.document.querySelectorAll = (sel) => (sel === "[data-translation-profile]" ? profileBtns : origQsa(sel));
+
+  elements.get("playerTranslatorBackend").value = "llm_local";
+  state.localLlmModel = "IndexTeam/Index-Translate-9B-GGUF";
+  elements.get("playerReflectionPass").checked = false;
+
+  ctx.syncTranslationProfileButtons();
+  assert.equal(profileBtns[0].classList.contains("is-active"), false);
+  assert.equal(profileBtns[1].classList.contains("is-active"), true);
+  assert.equal(profileBtns[2].classList.contains("is-active"), false);
+});
