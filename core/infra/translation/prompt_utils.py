@@ -469,6 +469,78 @@ def is_lightweight_translation_model(model_name: Optional[str]) -> bool:
     return any(tok in low for tok in ("e2b", "-2b", "-1b", "-3b", "-4b", "4-sub-e2b", "sub-e2b"))
 
 
+def is_translation_specialized_model(model_name: Optional[str]) -> bool:
+    """번역 SFT/DPO 특화 모델(TranslateGemma·Index-Translate·초경량 E2B)인지 판별합니다."""
+    norm = (model_name or "").strip().lower().replace("_", "-")
+    if not norm:
+        return False
+    if (
+        is_translategemma_model(norm)
+        or "index-translate" in norm
+        or "indextranslate" in norm.replace("-", "")
+    ):
+        return True
+    # Qwen3-4B-Instruct / Gemma-3-4B-IT 등 범용 Instruct 모델은 4B 크기여도 번역 전용으로 오분류하지 않음
+    if "instruct" in norm or "-it-" in norm or norm.endswith("-it"):
+        return False
+    return is_lightweight_translation_model(norm)
+
+
+def build_summary_json_schema(min_sections: int = 1, max_sections: int = 8) -> dict[str, Any]:
+    """요약 타임라인 JSON 출력 구조를 GBNF 문법 수준으로 강제하는 스키마를 생성합니다."""
+    lo = max(1, int(min_sections))
+    hi = max(lo, int(max_sections))
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "video_timeline_summary",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "minLength": 2},
+                    "category": {"type": "string", "minLength": 1},
+                    "overview": {"type": "string", "minLength": 6},
+                    "keywords": {
+                        "type": "array",
+                        "items": {"type": "string", "minLength": 1},
+                        "minItems": 2,
+                        "maxItems": 6,
+                    },
+                    "timeline": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "start_time": {"type": "string", "minLength": 3},
+                                "title": {"type": "string", "minLength": 2},
+                                "summary": {"type": "string", "minLength": 4},
+                                "key_points": {
+                                    "type": "array",
+                                    "items": {"type": "string", "minLength": 2},
+                                    "maxItems": 3,
+                                },
+                            },
+                            "required": ["start_time", "title", "summary", "key_points"],
+                            "additionalProperties": False,
+                        },
+                        "minItems": lo,
+                        "maxItems": hi,
+                    },
+                    "takeaways": {
+                        "type": "array",
+                        "items": {"type": "string", "minLength": 4},
+                        "minItems": 1,
+                        "maxItems": 4,
+                    },
+                },
+                "required": ["title", "category", "overview", "keywords", "timeline", "takeaways"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
 def build_subtitle_json_schema(expected_count: int) -> dict[str, Any]:
     """llama-server GBNF/JSON Schema 문법 강제용 ID-매핑 응답 스키마를 생성합니다."""
     n = max(1, int(expected_count))

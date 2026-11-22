@@ -72,6 +72,17 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             is_active_default=("unsloth/gemma-3-12b-it-GGUF" == default_llm_model),
         ),
         ModelCatalogSpec(
+            model_id="unsloth/Qwen3-4B-Instruct-2507-GGUF",
+            category="llm",
+            title="Qwen3-4B Instruct 2507 GGUF (요약 전용 사이드카)",
+            languages="다국어 · 한국어 고밀도 요약 타임라인",
+            description="Index-Translate 9B 등 번역 모델과 동시에 상주해 스왑 지연 없이 초고속·고품질 요약 타임라인을 생성하는 전용 4B 모델입니다.",
+            approx_gb=2.33,
+            preset_id="summary_sidecar",
+            is_active_default=False,
+            recommended=True,
+        ),
+        ModelCatalogSpec(
             model_id="IndexTeam/Index-Translate-9B-GGUF",
             category="llm",
             title="Index-Translate 9B GGUF (고속 · 일/영/중 균형)",

@@ -90,7 +90,7 @@
 
 | 분야 | 모델 / 런타임 | 저장 위치 |
 | :--- | :--- | :--- |
-| **번역 LLM** | `unsloth/gemma-3-12b-it-GGUF`, `IndexTeam/Index-Translate-9B-GGUF`, `17slever17/translate-gemma-4-sub-e2b-GGUF`, `llama.cpp` CUDA | `data/models/`, `data/runtime/llama_cpp/` |
+| **번역 · 요약 LLM** | `unsloth/gemma-3-12b-it-GGUF`, `IndexTeam/Index-Translate-9B-GGUF`, `unsloth/Qwen3-4B-Instruct-2507-GGUF`(요약 사이드카), `llama.cpp` CUDA | `data/models/`, `data/runtime/llama_cpp/` |
 | **음성 인식 (ASR)** | `Systran/faster-whisper-large-v3`, `istupakov/parakeet-tdt-0.6b-v3-onnx`, `kotoba-whisper-v2.0-faster` | `data/models/` |
 | **영상 글자인식 (OCR)** | `en_PP-OCRv3_rec_infer.onnx`, `RapidOCR PP-OCRv4 Det / Cls` | `data/runtime/models/`, `.venv/.../rapidocr_onnxruntime/models/` |
 | **AI 더빙 (TTS)** | `supertonic3` (ONNX), `edge-tts` (온라인 신경망), `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`, `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `data/models/`, `data/runtime/qwen_tts_venv/` |

@@ -82,7 +82,9 @@ el("batchPreferSubtitles")?.addEventListener("change", syncBatchSourceModeUI);
 syncBatchSourceModeUI();
 
 function renderLocalModelOptions() {
-  const models = (state.modelsData?.models || []).filter((m) => m.category === "llm");
+  const models = (state.modelsData?.models || []).filter(
+    (m) => m.category === "llm" && m.preset_id !== "summary_sidecar"
+  );
   const entries = [...models];
   if (!entries.some((m) => m.model_id === state.localLlmModel)) {
     state.localLlmModel = state.defaultLocalLlmModel;

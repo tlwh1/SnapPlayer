@@ -568,3 +568,169 @@ def test_summary_language_mode_fixed_default_ko_and_output_follow(tmp_path: Path
     )
     assert resp_fixed_ja.status_code == 200
     assert resp_fixed_ja.json()["summary"]["target_lang"] == "ja"
+
+
+def test_shorts_adaptive_segmentation_and_redundant_point_pruning(tmp_path: Path) -> None:
+    """26초 쇼츠 같은 초단편은 최대 3구간으로 압축되고 해시태그·동어반복 불릿이 정리되어야 합니다."""
+    from core.service.summary_helpers import (
+        clean_summary_media_title,
+        compute_target_section_bounds,
+        segment_transcript_by_topics,
+    )
+
+    clean_title, tags = clean_summary_media_title("이 비행기는 연료 없이도 비행한다 — 그 원리 #shorts #항공 #글라이더")
+    assert clean_title == "이 비행기는 연료 없이도 비행한다 — 그 원리"
+    assert tags == ["항공", "글라이더"]
+
+    glider_lines = [
+        ("This plane flies without fuel.", "이 비행기는 연료 없이도 비행합니다."),
+        ("No runway is required to take off.", "활주로 없이도 이륙이 가능합니다."),
+        ("This glider is called Archaeopteryx.", "이 글라이더는 아르케오프테릭스라고 부릅니다."),
+        ("With a light airframe you run off a slope.", "가벼운 기체로 비탈길을 달려 발로 이륙합니다."),
+        ("Pilots hang beneath the wing instead of sitting.", "일반 조종석에 앉지 않고 날개 아래에 매달립니다."),
+        ("Gravity and ridge updrafts keep it aloft.", "중력과 상승 기류만으로 계속 비행합니다."),
+        ("Zero fuel cost makes soaring effortless.", "연료 없이 장시간 활공할 수 있습니다."),
+        ("Even tight landing spots work safely.", "좁은 초원에도 안전하게 착륙할 수 있습니다."),
+        ("Let's see how the foldable rig packs away.", "접이식 동체가 어떻게 수납되는지 살펴봅시다."),
+    ]
+    segs = [
+        SubtitleSegment(
+            index=i + 1,
+            start_sec=i * 2.8,
+            end_sec=i * 2.8 + 2.5,
+            source_text=src,
+            translated_text=tr,
+            source_lang="en",
+            target_lang="ko",
+        )
+        for i, (src, tr) in enumerate(glider_lines)
+    ]
+
+    min_s, max_s = compute_target_section_bounds(26.0, len(segs))
+    assert (min_s, max_s) == (1, 3)
+
+    topics = segment_transcript_by_topics(segs, duration_sec=26.0, target_lang="ko")
+    assert 1 <= len(topics) <= 3
+
+    # AI가 과분할·중복 불릿·해시태그 제목을 반환해도 적응형 병합 + 동어반복 제거가 동작하는지 검증
+    over_split_json = json.dumps(
+        {
+            "title": "이 비행기는 연료 없이도 비행한다 — 그 원리 #shorts #글라이더",
+            "category": "튜토리얼",
+            "overview": "**아르케오프테릭스 글라이더**의 무동력 발 이륙과 활공 원리를 다룹니다.",
+            "keywords": ["글라이더", "상승 기류"],
+            "timeline": [
+                {"start_time": "0:00", "title": "연료 없이 이륙", "summary": "활주로와 연료 없이 이륙하는 특징입니다.", "key_points": ["활주로와 연료 없이 이륙", "54kg 초경량 탄소섬유 기체"]},
+                {"start_time": "0:03", "title": "아르케오프테릭스 기체", "summary": "발로 달려 이륙하는 구조입니다.", "key_points": []},
+                {"start_time": "0:06", "title": "조종석 하부 현수 구조", "summary": "날개 아래 매달려 조종합니다.", "key_points": []},
+                {"start_time": "0:14", "title": "상승 기류 활공", "summary": "사면 상승풍으로 고도를 유지합니다.", "key_points": ["장시간 무동력 비행"]},
+                {"start_time": "0:20", "title": "착륙 및 수납", "summary": "좁은 지형에 착륙하고 접어 보관합니다.", "key_points": []},
+            ],
+            "takeaways": ["초경량 구조와 상승 기류를 결합한 무동력 비행 원리"],
+        },
+        ensure_ascii=False,
+    )
+    stub = _StubTranslator([over_split_json])
+    svc = VideoSummaryService(
+        settings=AppSettings(),
+        translator_registry=_StubRegistry(stub),  # type: ignore[arg-type]
+        summary_repo=SqliteSummaryRepository(tmp_path / "shorts.db"),
+    )
+    res = svc.generate_summary(
+        segments=segs,
+        media_identity="glider_shorts.mp4",
+        media_title="이 비행기는 연료 없이도 비행한다 — 그 원리 #shorts #항공 #글라이더",
+        duration_sec=26.0,
+    )
+    sm = res["summary"]
+    assert 1 <= len(sm["timeline"]) <= 3
+    assert "#shorts" not in sm["title"].lower()
+    assert "항공" in sm["keywords"]
+    assert "활주로와 연료 없이 이륙" not in sm["timeline"][0]["key_points"]
+    assert "54kg 초경량 탄소섬유 기체" in sm["timeline"][0]["key_points"]
+
+
+def test_index_translate_9b_uses_coresident_sidecar_without_swap(tmp_path: Path, monkeypatch) -> None:
+    """Index-Translate 9B 사용 시 사이드카 모델이 설치되어 있으면 allow_model_swap=False여도 9B를 내리지 않고 사이드카로 요약해야 합니다."""
+    from core.infra.translation.llama_cpp_adapter import LlamaCppTranslator
+    from core.infra.translation.prompt_utils import is_translation_specialized_model
+    from core.infra.translation.registry import TranslatorRegistry
+    from core.infra.translation.scheduling import ScheduledTranslator
+
+    assert is_translation_specialized_model("IndexTeam/Index-Translate-9B-GGUF") is True
+    assert is_translation_specialized_model("unsloth/Qwen3-4B-Instruct-2507-GGUF") is False
+
+    settings = AppSettings(models_cache_dir=str(tmp_path))
+    reg = TranslatorRegistry(settings)
+    monkeypatch.setattr("core.runtime_env.get_gpu_status", lambda refresh=True: SimpleNamespace(cuda_available=True, free_vram_mb=8500))
+
+    sidecar = reg.get_summary_sidecar("unsloth/Qwen3-4B-Instruct-2507-GGUF")
+    assert isinstance(sidecar, ScheduledTranslator)
+    assert isinstance(sidecar.delegate, LlamaCppTranslator)
+    assert sidecar.delegate.max_prompt_token_budget == 4096
+    assert sidecar.delegate._parallel_groups == 1
+
+    schema_captured: list[dict | None] = []
+    prompt_captured: list[str] = []
+
+    class _FakeSidecarTranslator(TranslatorInterface):
+        translator_id = "sidecar_4b"
+        max_prompt_token_budget = 4096
+
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            return list(texts)
+
+        def complete_chat(self, system_prompt, user_prompt, *, max_tokens=384, work_priority=20, response_format=None):
+            schema_captured.append(response_format)
+            prompt_captured.append(user_prompt)
+            return json.dumps(
+                {
+                    "title": "아르케오프테릭스 무동력 글라이더",
+                    "category": "정보",
+                    "overview": "**초경량 글라이더**의 발 이륙과 상승 기류 활공 원리를 정리합니다.",
+                    "keywords": ["글라이더", "상승 기류"],
+                    "timeline": [
+                        {"start_time": "0:00", "title": "기체 특징", "summary": "무동력 발 이륙 방식입니다.", "key_points": []},
+                        {"start_time": "0:45", "title": "활공 원리", "summary": "사면 상승풍을 활용합니다.", "key_points": []},
+                    ],
+                    "takeaways": ["동력 장치 없이도 활공 가능"],
+                },
+                ensure_ascii=False,
+            )
+
+    class _Fake9BRegistry:
+        def __init__(self) -> None:
+            self.tr_9b = _StubTranslator(error=AssertionError("9B should not summarize when sidecar exists"))
+            self.sidecar = _FakeSidecarTranslator()
+            self.sidecar_requested: list[str] = []
+
+        def get_translator(self, options: PipelineOptions) -> TranslatorInterface:
+            return self.tr_9b
+
+        def get_summary_sidecar(self, model_name: str | None = None) -> TranslatorInterface:
+            self.sidecar_requested.append(str(model_name or ""))
+            return self.sidecar
+
+    fake_reg = _Fake9BRegistry()
+    svc = VideoSummaryService(
+        settings=settings,
+        translator_registry=fake_reg,  # type: ignore[arg-type]
+        summary_repo=SqliteSummaryRepository(tmp_path / "sidecar.db"),
+        has_local_model_fn=lambda mid: mid == "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+    )
+    res = svc.generate_summary(
+        segments=_sample_segments(3),
+        media_identity="sidecar_test.mp4",
+        media_title="Glider Test",
+        duration_sec=110.0,
+        translator_backend="llm_local",
+        translator_model="IndexTeam/Index-Translate-9B-GGUF",
+        allow_model_swap=False,
+    )
+    assert res["summary"]["generator_mode"] == "ai"
+    assert res["summary"]["model_name"] == "unsloth/Qwen3-4B-Instruct-2507-GGUF"
+    assert fake_reg.sidecar_requested == ["unsloth/Qwen3-4B-Instruct-2507-GGUF"]
+    assert schema_captured and schema_captured[0] is not None
+    assert schema_captured[0]["type"] == "json_schema"
+    # 4096 슬롯에서는 원문+번역 이중 컨텍스트가 포함됨
+    assert "=>" in prompt_captured[0]

@@ -139,7 +139,7 @@ def compute_summary_key(
 ) -> str:
     """미디어 식별자·목표 언어·자막 출처·자막 내용 기반 고유 요약 캐시 키를 생성합니다."""
     hasher = hashlib.sha256()
-    hasher.update(b"summary-v2|")
+    hasher.update(b"summary-v3|")
     hasher.update(str(summary_source or "translated_subtitles").strip().lower().encode("utf-8"))
     hasher.update(b"|")
     hasher.update(str(media_identity or "").strip().lower().encode("utf-8"))
@@ -293,11 +293,189 @@ def _snap_timestamp(
     return round(clamped, 2)
 
 
+_HASHTAG_RE = re.compile(r"#([가-힣A-Za-z0-9_-]{2,24})")
+_GENERIC_HASHTAGS = frozenset({"shorts", "short", "reels", "tiktok", "fyp", "viral", "youtube"})
+_MEDIA_BRACKET_NOISE_RE = re.compile(r"(?:\[(?:4k|8k|hd|fhd|uhd|official[^]]*|sub[^]]*|한글자막|자막)\])", re.IGNORECASE)
+
+
+def clean_summary_media_title(media_title: str, *, fallback: str = "영상 요약 타임라인") -> tuple[str, list[str]]:
+    """영상 제목에서 해시태그·해상도 태그 노이즈를 분리해 정제된 제목과 키워드 힌트를 반환합니다."""
+    raw = str(media_title or "").strip()
+    if not raw:
+        return fallback, []
+
+    tags: list[str] = []
+    seen: set[str] = set()
+    for match in _HASHTAG_RE.finditer(raw):
+        tag = match.group(1).strip()
+        low = tag.lower()
+        if low in _GENERIC_HASHTAGS or low in seen:
+            continue
+        seen.add(low)
+        tags.append(tag)
+
+    cleaned = _HASHTAG_RE.sub("", raw)
+    cleaned = _MEDIA_BRACKET_NOISE_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -|·—–:")
+    return (cleaned or fallback), tags[:5]
+
+
+def compute_target_section_bounds(
+    duration_sec: float,
+    segment_count: int,
+    chapters: Sequence[dict[str, Any]] = (),
+) -> tuple[int, int]:
+    """영상 길이·자막 수·유튜브 챕터를 바탕으로 적절한 요약 구간 수(min, max)를 산출합니다."""
+    clean_ch = [
+        ch
+        for ch in (chapters or [])
+        if isinstance(ch, dict) and str(ch.get("translated_title") or ch.get("title") or "").strip()
+    ]
+    if len(clean_ch) >= 2:
+        n_ch = min(10, len(clean_ch))
+        return max(2, min(n_ch, 4)), n_ch
+
+    eff_dur = max(0.0, float(duration_sec or 0.0))
+    if segment_count <= 4 or (0.0 < eff_dur <= 20.0):
+        return 1, 2
+    if segment_count <= 12 or (0.0 < eff_dur <= 60.0):
+        return 1, 3
+    if eff_dur <= 240.0 or segment_count <= 45:
+        return 2, 4
+    if eff_dur <= 900.0:
+        return 3, 6
+    return 4, 7
+
+
+def _tokenize_topic_terms(text: str) -> set[str]:
+    terms: set[str] = set()
+    for tok in _WORD_TOKEN_RE.findall(text or ""):
+        low = tok.lower()
+        if low in _STOPWORDS or len(low) < 2:
+            continue
+        terms.add(low)
+    return terms
+
+
+def _is_redundant_summary_point(point: str, title: str, summary: str) -> bool:
+    """제목·요약 문장과 의미가 거의 동일한 동어반복 불릿인지 판별합니다."""
+    pk = _norm_dedup_key(point)
+    tk = _norm_dedup_key(title)
+    sk = _norm_dedup_key(summary)
+    if not pk:
+        return True
+    if pk == tk or pk == sk or (len(pk) >= 6 and (pk in sk or pk in tk)):
+        return True
+    p_terms = _tokenize_topic_terms(point)
+    ref_terms = _tokenize_topic_terms(f"{title} {summary}")
+    if p_terms and ref_terms:
+        overlap = len(p_terms & ref_terms) / float(len(p_terms))
+        if overlap >= 0.78:
+            return True
+    return False
+
+
+def segment_transcript_by_topics(
+    segments: Sequence[SubtitleSegment],
+    *,
+    duration_sec: float,
+    target_lang: str,
+    chapters: Sequence[dict[str, Any]] = (),
+) -> list[tuple[float, float, str, list[SubtitleSegment]]]:
+    """TreeSeg/TextTiling 원리에 따라 휴지·어휘 전환 계곡으로 자막을 의미 구간(챕터)으로 분할합니다."""
+    valid_segs = [s for s in segments if _pick_segment_display_text(s, target_lang=target_lang)]
+    if not valid_segs:
+        return []
+    eff_dur = max(float(duration_sec or 0.0), float(valid_segs[-1].end_sec or 0.0))
+
+    clean_chapters = [
+        {
+            "start_sec": max(0.0, float(ch.get("start_sec") or 0.0)),
+            "title": str(ch.get("translated_title") or ch.get("title") or "").strip(),
+        }
+        for ch in (chapters or [])
+        if isinstance(ch, dict) and str(ch.get("translated_title") or ch.get("title") or "").strip()
+    ]
+    clean_chapters.sort(key=lambda c: c["start_sec"])
+
+    buckets: list[tuple[float, float, str, list[SubtitleSegment]]] = []
+    if len(clean_chapters) >= 2:
+        for i, ch in enumerate(clean_chapters):
+            start_s = ch["start_sec"]
+            end_s = clean_chapters[i + 1]["start_sec"] if i + 1 < len(clean_chapters) else eff_dur + 1.0
+            grp = [s for s in valid_segs if start_s - 0.5 <= s.start_sec < end_s]
+            if grp:
+                buckets.append((start_s, min(eff_dur, end_s), ch["title"], grp))
+        if buckets:
+            return buckets
+
+    min_s, max_s = compute_target_section_bounds(eff_dur, len(valid_segs))
+    if max_s <= 1 or len(valid_segs) <= 3:
+        return [(float(valid_segs[0].start_sec), max(float(valid_segs[-1].end_sec), eff_dur), "", list(valid_segs))]
+
+    # 길이/자막 수 기반 목표 챕터 수 결정 (쇼츠 26s/9segs -> 최대 2~3구간)
+    desired = min(max_s, max(min_s, (len(valid_segs) + 5) // 6))
+    if eff_dur > 0 and eff_dur <= 45.0:
+        desired = min(2, max_s) if len(valid_segs) >= 5 else 1
+    elif eff_dur > 0 and eff_dur <= 90.0:
+        desired = min(3, max(2, desired))
+    desired = max(1, min(desired, len(valid_segs)))
+    if desired == 1:
+        return [(float(valid_segs[0].start_sec), float(valid_segs[-1].end_sec), "", list(valid_segs))]
+
+    # 각 자막 경계 i (1..N-1)에 대한 어휘 유사도 계곡 + 발화 휴지 점수 계산
+    seg_terms = [
+        _tokenize_topic_terms(f"{getattr(s, 'source_text', '')} {_pick_segment_display_text(s, target_lang=target_lang)}")
+        for s in valid_segs
+    ]
+    n = len(valid_segs)
+    win = 2 if n < 16 else 3
+    boundary_scores: list[tuple[int, float]] = []
+    min_gap_segs = max(2, n // (desired * 2))
+
+    for i in range(1, n):
+        left_terms: set[str] = set()
+        right_terms: set[str] = set()
+        for t in seg_terms[max(0, i - win) : i]:
+            left_terms.update(t)
+        for t in seg_terms[i : min(n, i + win)]:
+            right_terms.update(t)
+        union = left_terms | right_terms
+        jaccard = (len(left_terms & right_terms) / float(len(union))) if union else 0.0
+        topic_shift = 1.0 - jaccard
+        pause_sec = max(0.0, float(valid_segs[i].start_sec) - float(valid_segs[i - 1].end_sec))
+        pause_bonus = min(0.8, pause_sec * 0.35)
+        score = topic_shift + pause_bonus
+        boundary_scores.append((i, score))
+
+    # 균등 구역별로 가장 높은 경계 점수를 greedy하게 선택해 편중 분할 방지
+    chosen: list[int] = []
+    ideal_step = n / float(desired)
+    for slot in range(1, desired):
+        target_pos = int(round(slot * ideal_step))
+        lo_idx = max(chosen[-1] + min_gap_segs if chosen else min_gap_segs, target_pos - max(2, int(ideal_step * 0.45)))
+        hi_idx = min(n - min_gap_segs, target_pos + max(2, int(ideal_step * 0.45)))
+        candidates = [(i, sc) for i, sc in boundary_scores if lo_idx <= i <= hi_idx]
+        if candidates:
+            best_i = max(candidates, key=lambda x: x[1])[0]
+            chosen.append(best_i)
+
+    cuts = [0, *sorted(set(chosen)), n]
+    for a, b in zip(cuts, cuts[1:]):
+        grp = list(valid_segs[a:b])
+        if not grp:
+            continue
+        buckets.append((float(grp[0].start_sec), float(grp[-1].end_sec), "", grp))
+    return buckets
+
+
 def _normalize_timeline_items(
     raw_items: list[dict[str, Any]],
     *,
     segments: Sequence[SubtitleSegment],
     duration_sec: float,
+    max_sections: Optional[int] = None,
+    min_spacing_sec: Optional[float] = None,
 ) -> list[TimelineSummaryItem]:
     parsed_items: list[TimelineSummaryItem] = []
     for idx, item in enumerate(raw_items, start=1):
@@ -316,7 +494,8 @@ def _normalize_timeline_items(
         summary = str(item.get("summary") or item.get("description") or "").strip()
         if not title and not summary:
             continue
-        points = _clean_list_str(item.get("key_points") or item.get("points") or [], limit=4)
+        raw_points = _clean_list_str(item.get("key_points") or item.get("points") or [], limit=4)
+        points = [pt for pt in raw_points if not _is_redundant_summary_point(pt, title, summary)][:3]
         parsed_items.append(
             TimelineSummaryItem(
                 index=idx,
@@ -331,9 +510,41 @@ def _normalize_timeline_items(
     parsed_items.sort(key=lambda x: x.start_sec)
     deduped: list[TimelineSummaryItem] = []
     for item in parsed_items:
-        if deduped and abs(item.start_sec - deduped[-1].start_sec) < 3.0 and item.title == deduped[-1].title:
+        if deduped and abs(item.start_sec - deduped[-1].start_sec) < 3.0 and (
+            item.title == deduped[-1].title or _norm_dedup_key(item.summary) == _norm_dedup_key(deduped[-1].summary)
+        ):
             continue
         deduped.append(item)
+
+    # 지나치게 촘촘한 인접 구간은 상한(max_sections) 및 최소 간격 기준으로 병합해 자막 1줄 복붙을 방지
+    if min_spacing_sec is not None and min_spacing_sec > 0 and len(deduped) > 1:
+        spaced: list[TimelineSummaryItem] = []
+        for item in deduped:
+            if spaced and (item.start_sec - spaced[-1].start_sec) < float(min_spacing_sec):
+                prev = spaced[-1]
+                merged_pts = _clean_list_str(list(prev.key_points) + list(item.key_points), limit=3)
+                merged_pts = [pt for pt in merged_pts if not _is_redundant_summary_point(pt, prev.title, prev.summary)]
+                if len(item.summary) > len(prev.summary) and item.summary not in prev.summary:
+                    prev.summary = f"{prev.summary} {item.summary}".strip()[:220]
+                prev.key_points = merged_pts
+                continue
+            spaced.append(item)
+        deduped = spaced
+
+    if max_sections is not None and max_sections >= 1 and len(deduped) > max_sections:
+        while len(deduped) > max_sections and len(deduped) >= 2:
+            # 시간 간격이 가장 좁은 인접 쌍을 우선 병합
+            merge_pos = min(
+                range(len(deduped) - 1),
+                key=lambda k: deduped[k + 1].start_sec - deduped[k].start_sec,
+            )
+            left = deduped[merge_pos]
+            right = deduped[merge_pos + 1]
+            if right.summary and right.summary not in left.summary and len(left.summary) < 120:
+                left.summary = f"{left.summary} {right.summary}".strip()
+            combined_pts = _clean_list_str(list(left.key_points) + list(right.key_points), limit=3)
+            left.key_points = [pt for pt in combined_pts if not _is_redundant_summary_point(pt, left.title, left.summary)]
+            deduped.pop(merge_pos + 1)
 
     max_end = max(duration_sec, segments[-1].end_sec if segments else 0.0)
     for i, item in enumerate(deduped):
@@ -541,7 +752,7 @@ def _build_extractive_summary(
     tpl = _localize_extractive_templates(target_lang)
     valid_segs = [s for s in segments if _pick_segment_display_text(s, target_lang=target_lang)]
     eff_dur = max(duration_sec, valid_segs[-1].end_sec if valid_segs else 0.0)
-    clean_title = (media_title or "").strip() or tpl["default_title"]
+    clean_title, title_tags = clean_summary_media_title(media_title, fallback=tpl["default_title"])
 
     if not valid_segs:
         return VideoSummaryResult(
@@ -561,40 +772,16 @@ def _build_extractive_summary(
             summary_source_label=summary_source_label,
         )
 
-    buckets: list[tuple[float, float, str, list[SubtitleSegment]]] = []
-    clean_chapters = [
-        {
-            "start_sec": max(0.0, float(ch.get("start_sec") or 0.0)),
-            "title": str(ch.get("translated_title") or ch.get("title") or "").strip(),
-        }
-        for ch in (chapters or [])
-        if isinstance(ch, dict) and str(ch.get("translated_title") or ch.get("title") or "").strip()
-    ]
-    clean_chapters.sort(key=lambda c: c["start_sec"])
-
-    if len(clean_chapters) >= 2:
-        for i, ch in enumerate(clean_chapters):
-            start_s = ch["start_sec"]
-            end_s = clean_chapters[i + 1]["start_sec"] if i + 1 < len(clean_chapters) else eff_dur + 1.0
-            grp = [s for s in valid_segs if start_s - 0.5 <= s.start_sec < end_s]
-            if grp:
-                buckets.append((start_s, min(eff_dur, end_s), ch["title"], grp))
-    else:
-        target_buckets = min(6, max(2, (len(valid_segs) + 7) // 8))
-        if len(valid_segs) <= 4:
-            target_buckets = len(valid_segs)
-        chunk_len = max(1, (len(valid_segs) + target_buckets - 1) // target_buckets)
-        for idx in range(0, len(valid_segs), chunk_len):
-            grp = valid_segs[idx : idx + chunk_len]
-            if not grp:
-                continue
-            start_s = float(grp[0].start_sec)
-            end_s = float(grp[-1].end_sec)
-            buckets.append((start_s, end_s, "", grp))
+    buckets = segment_transcript_by_topics(
+        valid_segs,
+        duration_sec=eff_dur,
+        target_lang=target_lang,
+        chapters=chapters,
+    )
 
     timeline: list[TimelineSummaryItem] = []
     all_texts = [_pick_segment_display_text(s, target_lang=target_lang) for s in valid_segs]
-    keywords = _extract_top_keywords(all_texts, limit=6)
+    keywords = _clean_list_str(_extract_top_keywords(all_texts, limit=6) + title_tags, limit=6)
 
     for idx, (b_start, b_end, preset_title, grp) in enumerate(buckets, start=1):
         # 구간 내 중복/유사 문장 제거
@@ -631,14 +818,14 @@ def _build_extractive_summary(
         if remaining:
             pt1 = _pick_informative_line(remaining, fallback_idx=len(remaining) // 2)
             pt1_key = _norm_dedup_key(pt1)
-            if pt1 and pt1_key not in used_keys:
+            if pt1 and pt1_key not in used_keys and not _is_redundant_summary_point(pt1, sec_title, summary_body):
                 points.append(pt1[:110] + ("..." if len(pt1) > 110 else ""))
                 used_keys.add(pt1_key)
         if len(remaining) >= 2:
             rem2 = [t for t in remaining if _norm_dedup_key(t) not in used_keys]
             if rem2:
                 pt2 = _pick_informative_line(rem2, fallback_idx=len(rem2) - 1)
-                if pt2 and _norm_dedup_key(pt2) not in used_keys:
+                if pt2 and _norm_dedup_key(pt2) not in used_keys and not _is_redundant_summary_point(pt2, sec_title, summary_body):
                     points.append(pt2[:110] + ("..." if len(pt2) > 110 else ""))
         timeline.append(
             TimelineSummaryItem(

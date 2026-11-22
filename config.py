@@ -57,6 +57,7 @@ class AppSettings(BaseSettings):
     # 번역 기본 설정 (RTX 4080 실측 승자: llama.cpp CUDA + Gemma-3 12B Q4_K_M GGUF, bnb-4bit 대비 ~10x 고속)
     default_translator: str = Field(default="llm_local")
     default_local_llm_model: str = Field(default="unsloth/gemma-3-12b-it-GGUF")
+    default_summary_local_llm_model: str = Field(default="unsloth/Qwen3-4B-Instruct-2507-GGUF")
     default_target_lang: str = Field(default="ko")
 
     # OpenAI 호환 LLM 번역 설정 (Ollama / LM Studio / vLLM / DeepSeek 등)

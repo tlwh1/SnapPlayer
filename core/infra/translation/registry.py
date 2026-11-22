@@ -32,6 +32,7 @@ class TranslatorRegistry:
         self._instances: dict[tuple[str, ...], TranslatorInterface] = {}
         self._lock = threading.RLock()
         self.scheduler = TranslationScheduler()
+        self._sidecar_scheduler = TranslationScheduler()
 
     def get_loaded_instances(self) -> list[TranslatorInterface]:
         """현재 생성된 번역기 어댑터 인스턴스 목록을 반환합니다."""
@@ -118,6 +119,53 @@ class TranslatorRegistry:
         if backend == "openai_compat":
             return self._settings.llm_model
         return backend
+
+    def get_summary_sidecar(
+        self,
+        model_name: Optional[str] = None,
+        *,
+        device: str = "cuda",
+        min_vram_free_mb: int = 1800,
+    ) -> TranslatorInterface:
+        """번역 주력 LLM을 언로드하지 않고 공존하는 요약 전용 단일 슬롯 어댑터를 반환합니다."""
+        resolved_model = (
+            model_name
+            or getattr(self._settings, "default_summary_local_llm_model", "unsloth/Qwen3-4B-Instruct-2507-GGUF")
+        ).strip()
+        with self._lock:
+            for existing_key, inst in self._instances.items():
+                if existing_key[:2] == ("llm_sidecar", resolved_model) and getattr(inst, "is_loaded", False):
+                    return inst
+
+            eff_device = (device or "cuda").strip().lower()
+            if eff_device == "cuda":
+                try:
+                    from core.runtime_env import get_gpu_status
+
+                    gpu = get_gpu_status(refresh=True)
+                    if not gpu.cuda_available or int(gpu.free_vram_mb or 0) < int(min_vram_free_mb):
+                        eff_device = "cpu"
+                except Exception:
+                    eff_device = "cpu"
+
+            cache_key = ("llm_sidecar", resolved_model, eff_device)
+            if cache_key in self._instances:
+                return self._instances[cache_key]
+
+            delegate = LlamaCppTranslator(
+                model_name=resolved_model,
+                device=eff_device,
+                cache_dir=self._settings.resolve_path(self._settings.models_cache_dir),
+                runtime_dir=self._settings.resolve_path(self._settings.llama_cpp_dir),
+                group_size=1,
+                parallel_groups=1,
+                ctx_per_slot=4096,
+                timeout_sec=120.0,
+                fit_target_mb=768,
+            )
+            scheduled = ScheduledTranslator(delegate, self._sidecar_scheduler, lambda: None)
+            self._instances[cache_key] = scheduled
+            return scheduled
 
     def unload_all(self) -> None:
         """로드된 로컬 번역 모델의 VRAM을 해제합니다."""

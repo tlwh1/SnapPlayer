@@ -97,6 +97,7 @@ class _JsonSchemaUnsupportedError(RuntimeError):
 
 _GGUF_FILENAME_BY_REPO: dict[str, str] = {
     "unsloth/gemma-3-12b-it-GGUF": "gemma-3-12b-it-Q4_K_M.gguf",
+    "unsloth/Qwen3-4B-Instruct-2507-GGUF": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
     "bullerwins/translategemma-12b-it-GGUF": "translategemma-12b-it-Q4_K_M.gguf",
     "17slever17/translate-gemma-4-sub-e2b-GGUF": "translate_gemma4_sub-E2B-Q4_K_XL.gguf",
     "IndexTeam/Index-Translate-9B-GGUF": "Index-Translate-9B.Q4_K_M.gguf",
@@ -414,7 +415,7 @@ class LlamaCppTranslator(TranslatorInterface):
         env = os.environ.copy()
         env["PATH"] = str(exe_path.parent) + os.pathsep + env.get("PATH", "")
 
-        log_path = exe_path.parent / "llama-server.log"
+        log_path = exe_path.parent / f"llama-server-{port}.log"
         log_fp = log_path.open("w", encoding="utf-8", errors="replace")
         popen_kwargs: dict[str, object] = {
             "stdout": log_fp,
@@ -983,6 +984,11 @@ class LlamaCppTranslator(TranslatorInterface):
         with self._state_lock:
             self._ensure_started()
 
+    @property
+    def max_prompt_token_budget(self) -> int:
+        """현재 슬롯 컨텍스트 한도를 반환합니다."""
+        return max(512, int(self._active_ctx_per_slot or self._ctx_per_slot))
+
     def complete_chat(
         self,
         system_prompt: str,
@@ -990,17 +996,29 @@ class LlamaCppTranslator(TranslatorInterface):
         *,
         max_tokens: int = 384,
         allow_length_finish: bool = True,
+        response_format: Optional[dict[str, Any]] = None,
     ) -> str:
         """용어집 추출·요약 등 보조 작업을 위해 단일 채팅 추론을 실행합니다."""
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
-        return self._chat_complete(
-            messages,
-            max_tokens=max_tokens,
-            allow_length_finish=allow_length_finish,
-        )
+        eff_format = response_format if (response_format is not None and self._json_schema_supported) else None
+        try:
+            return self._chat_complete(
+                messages,
+                max_tokens=max_tokens,
+                allow_length_finish=allow_length_finish,
+                response_format=eff_format,
+            )
+        except _JsonSchemaUnsupportedError:
+            self._json_schema_supported = False
+            return self._chat_complete(
+                messages,
+                max_tokens=max_tokens,
+                allow_length_finish=allow_length_finish,
+                response_format=None,
+            )
 
     def translate_batch(
         self,

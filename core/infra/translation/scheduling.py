@@ -127,9 +127,15 @@ class ScheduledTranslator(TranslatorInterface):
         kwargs.setdefault("work_priority", LIVE)
         return self._run("condense_for_dubbing_batch", items, **kwargs)
 
-    def complete_chat(self, system_prompt, user_prompt, *, max_tokens=384, work_priority=BACKGROUND):
-        return self._run("complete_chat", system_prompt, user_prompt,
-                         max_tokens=max_tokens, work_priority=work_priority)
+    def complete_chat(self, system_prompt, user_prompt, *, max_tokens=384, work_priority=BACKGROUND, **kwargs):
+        return self._run(
+            "complete_chat",
+            system_prompt,
+            user_prompt,
+            max_tokens=max_tokens,
+            work_priority=work_priority,
+            **kwargs,
+        )
 
     def warmup(self):
         return self._run("warmup", work_priority=LIVE)

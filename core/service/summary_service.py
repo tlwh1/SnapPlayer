@@ -22,7 +22,9 @@ from core.domain.models import (
     VideoSummaryResult,
 )
 from core.infra.translation.prompt_utils import (
+    build_summary_json_schema,
     is_lightweight_translation_model,
+    is_translation_specialized_model,
     is_translategemma_model,
     resolve_llm_language_name,
 )
@@ -52,10 +54,13 @@ from core.service.summary_helpers import (
     _snap_timestamp,
     _strip_json_fences,
     _translate_strings_for_summary,
+    clean_summary_media_title,
     compute_summary_key,
+    compute_target_section_bounds,
     format_summary_markdown,
     format_timestamp_clock,
     parse_timestamp_to_sec,
+    segment_transcript_by_topics,
 )
 
 logger = get_logger("substream.service.summary")
@@ -102,8 +107,17 @@ class VideoSummaryService:
         effective_model = translator_model
 
         if backend == "passthrough":
-            # 원문만 표시/한국어 세션에서도 로컬 LLM이 이미 설치돼 있으면 AI 요약 활용
+            # 원문만 표시/한국어 세션에서도 요약 전용 사이드카 또는 로컬 LLM이 설치돼 있으면 AI 요약 활용
+            summary_sidecar = getattr(self._settings, "default_summary_local_llm_model", "")
             default_local = self._settings.default_local_llm_model
+            if (
+                summary_sidecar
+                and self._has_local_model_fn is not None
+                and self._has_local_model_fn(summary_sidecar)
+                and callable(getattr(self._translator_registry, "get_summary_sidecar", None))
+            ):
+                sidecar_tr = self._translator_registry.get_summary_sidecar(summary_sidecar)
+                return sidecar_tr, summary_sidecar, None
             if self._has_local_model_fn is not None and self._has_local_model_fn(default_local):
                 backend = "llm_local"
                 effective_model = default_local
@@ -138,13 +152,25 @@ class VideoSummaryService:
         if active_translator is None:
             return None, "", None
 
-        # TranslateGemma / 초경량 번역 특화 모델은 자유 JSON 요약 지시 추종이 약하므로
-        # 실시간 스트리밍 중이 아닐 때(완료 후 등) 로컬 일반 Instruct 모델(Gemma-3 12B)로 전환해 AI 요약 생성.
-        # 반면 실시간 스트리밍 중에는 모델 언로드/재로드 핑퐁(병목)을 막기 위해 active_translator 번역 폴백으로 <1초 응답.
-        if (
-            backend == "llm_local"
-            and (is_translategemma_model(active_label) or is_lightweight_translation_model(active_label))
-        ):
+        # TranslateGemma / Index-Translate / E2B 등 번역 특화 모델 사용 시:
+        # 1) B안 요약 전용 사이드카(Qwen3-4B Instruct)가 설치돼 있으면 9B/번역 모델을 내리지 않고 무스왑 공존 추론
+        # 2) 사이드카 미설치 + 완료 후(allow_model_swap=True)에는 범용 Instruct(Gemma-3 12B)로 스왑
+        # 3) 실시간 번역 중 + 경량/Gemma 번역 모델이면 스왑 병목 대신 <1초 추출+번역 폴백
+        if backend == "llm_local" and is_translation_specialized_model(active_label):
+            summary_sidecar = getattr(self._settings, "default_summary_local_llm_model", "")
+            if (
+                summary_sidecar
+                and self._has_local_model_fn is not None
+                and self._has_local_model_fn(summary_sidecar)
+                and callable(getattr(self._translator_registry, "get_summary_sidecar", None))
+            ):
+                try:
+                    sidecar_tr = self._translator_registry.get_summary_sidecar(summary_sidecar)
+                    if sidecar_tr is not None and sidecar_tr is not active_translator:
+                        return sidecar_tr, summary_sidecar, active_translator
+                except Exception as exc:
+                    logger.warning("요약 전용 사이드카(%s) 준비 실패, 기존 경로로 폴백: %s", summary_sidecar, exc)
+
             if not allow_model_swap:
                 return None, active_label, active_translator
             if self._has_local_model_fn is not None:
@@ -152,8 +178,7 @@ class VideoSummaryService:
                 if (
                     instruct_default
                     and instruct_default.strip().lower() != active_label.strip().lower()
-                    and not is_translategemma_model(instruct_default)
-                    and not is_lightweight_translation_model(instruct_default)
+                    and not is_translation_specialized_model(instruct_default)
                     and self._has_local_model_fn(instruct_default)
                 ):
                     instruct_tr, instruct_lbl = _make_translator("llm_local", instruct_default)
@@ -167,6 +192,7 @@ class VideoSummaryService:
         segments: Sequence[SubtitleSegment],
         *,
         target_lang: Optional[str] = None,
+        include_dual_source: bool = False,
     ) -> list[tuple[float, str]]:
         lines: list[tuple[float, str]] = []
         for seg in segments:
@@ -176,6 +202,10 @@ class VideoSummaryService:
             compact = re.sub(r"\s+", " ", text).strip()
             if not compact:
                 continue
+            if include_dual_source:
+                src = re.sub(r"\s+", " ", str(getattr(seg, "source_text", "") or "")).strip()
+                if src and _norm_dedup_key(src) != _norm_dedup_key(compact) and len(src) <= 95:
+                    compact = f"{src} => {compact}"
             ts = format_timestamp_clock(seg.start_sec)
             lines.append((float(seg.start_sec), f"[{ts}] {compact}"))
         return lines
@@ -236,6 +266,7 @@ class VideoSummaryService:
         *,
         max_tokens: int,
         work_priority: int = BACKGROUND,
+        response_format: Optional[dict[str, Any]] = None,
     ) -> str:
         """컨텍스트 예산 초과 에러 시 입력을 토큰 예산에 맞춰 단계적으로 축약 재시도합니다."""
         prompt_lines = user_prompt.splitlines()
@@ -247,6 +278,17 @@ class VideoSummaryService:
         last_exc: Optional[Exception] = None
         for idx, (prompt_body, tok_budget) in enumerate(attempts):
             try:
+                if response_format is not None:
+                    try:
+                        return translator.complete_chat(
+                            system_prompt,
+                            prompt_body,
+                            max_tokens=tok_budget,
+                            work_priority=work_priority,  # type: ignore[call-arg]
+                            response_format=response_format,  # type: ignore[call-arg]
+                        )
+                    except TypeError:
+                        pass
                 try:
                     return translator.complete_chat(
                         system_prompt,
@@ -282,19 +324,64 @@ class VideoSummaryService:
         summary_source_label: str = "",
         work_priority: int = BACKGROUND,
     ) -> VideoSummaryResult:
-        lines = self._build_timestamped_lines(segments, target_lang=target_lang)
         eff_dur = max(duration_sec, segments[-1].end_sec if segments else 0.0)
         tgt_lang_name = resolve_llm_language_name(target_lang, LANGUAGE_MAP, default="Korean")
-        chap_hint = self._format_chapters_hint(chapters)
+        clean_title, hashtag_hints = clean_summary_media_title(media_title, fallback="영상 요약 타임라인")
+        min_sections, max_sections = compute_target_section_bounds(eff_dur, len(segments), chapters)
 
-        chap_trimmed = _fit_lines_to_token_budget(chap_hint.splitlines(), 75) if chap_hint else ""
-        header_tokens = 30 + (_estimate_tokens(chap_trimmed) if chap_trimmed else 0)
-        content_budget = max(440, 560 - header_tokens)
+        raw_slot_limit = getattr(translator, "max_prompt_token_budget", 1536)
+        try:
+            slot_limit = int(raw_slot_limit) if raw_slot_limit is not None else 1536
+        except (TypeError, ValueError):
+            slot_limit = 1536
+
+        use_dual_source = slot_limit >= 2048 and len(segments) <= 120
+        lines = self._build_timestamped_lines(
+            segments,
+            target_lang=target_lang,
+            include_dual_source=use_dual_source,
+        )
+        chap_hint = self._format_chapters_hint(chapters)
+        if not chap_hint and slot_limit >= 2048 and len(segments) >= 6:
+            topic_buckets = segment_transcript_by_topics(
+                segments,
+                duration_sec=eff_dur,
+                target_lang=target_lang,
+                chapters=(),
+            )
+            if len(topic_buckets) >= 2:
+                chap_hint = "\n".join(
+                    f"[{format_timestamp_clock(b_start)}] Window {i}"
+                    for i, (b_start, _be, _bt, _grp) in enumerate(topic_buckets, start=1)
+                )
+
+        chap_trimmed = _fit_lines_to_token_budget(chap_hint.splitlines(), 100) if chap_hint else ""
+        header_tokens = 35 + (_estimate_tokens(chap_trimmed) if chap_trimmed else 0)
+        if slot_limit >= 3072:
+            content_budget = max(1400, 2200 - header_tokens)
+            max_out_tokens = 1100
+            target_anchors = 60
+        elif slot_limit >= 2048:
+            content_budget = max(760, 920 - header_tokens)
+            max_out_tokens = 800
+            target_anchors = 36
+        else:
+            content_budget = max(410, 520 - header_tokens)
+            max_out_tokens = 720
+            target_anchors = 26
+
         fitted_context = self._build_chronological_digest(
             lines,
             token_budget=content_budget,
-            target_anchors=26,
+            target_anchors=target_anchors,
         )
+        if use_dual_source and _estimate_tokens(fitted_context) > content_budget:
+            lines_compact = self._build_timestamped_lines(segments, target_lang=target_lang, include_dual_source=False)
+            fitted_context = self._build_chronological_digest(
+                lines_compact,
+                token_budget=content_budget,
+                target_anchors=target_anchors,
+            )
 
         cat_examples = (
             "튜토리얼|강의|리뷰|인터뷰|정보|대화"
@@ -302,42 +389,46 @@ class VideoSummaryService:
             else f"short label in {tgt_lang_name}"
         )
         reduce_sys = (
-            f"Summarize the timestamped transcript directly in natural {tgt_lang_name} as structured JSON. "
-            "Output ONLY valid JSON:\n"
+            f"Summarize the timestamped transcript in natural {tgt_lang_name} as structured JSON ONLY.\n"
+            "Schema:\n"
             "{\n"
-            '  "title": "main topic title",\n'
+            '  "title": "clean main topic title without #hashtags",\n'
             f'  "category": "{cat_examples}",\n'
-            '  "overview": "concise 2-sentence overview (**bold** key terms)",\n'
+            '  "overview": "concise 2-sentence dense overview (**bold** key terms)",\n'
             '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
             '  "timeline": [\n'
-            '    {"start_time": "M:SS", "title": "subtopic title", "summary": "1 crisp sentence (**bold** key terms)", "key_points": ["short bullet"]}\n'
+            '    {"start_time": "M:SS", "title": "short noun topic", "summary": "1 crisp mechanism/claim sentence (**bold** key terms)", "key_points": ["distinct fact or [] if none"]}\n'
             "  ],\n"
             '  "takeaways": ["insight 1", "insight 2"]\n'
             "}\n"
-            "Create 4-6 chronological subtopics covering start to end evenly using ONLY provided timestamps. "
-            "Reflect the speaker's actual stance (distinguish claims the speaker criticizes from what they endorse). Keep each field concise."
+            f"Rules: Create {min_sections}-{max_sections} chronological topic sections covering start to end using ONLY provided timestamps. "
+            "NEVER split short clips line-by-line. Never repeat title words in summary or restate summary in key_points (use [] when no extra concrete spec/number/fact). "
+            "Pack real named entities, numbers, causal links, and speaker stance."
         )
 
         user_parts = [
-            f"Title: {(media_title or 'Video')[:80]} | Duration: {format_timestamp_clock(eff_dur)}",
+            f"Title: {clean_title[:80]} | Duration: {format_timestamp_clock(eff_dur)}",
         ]
         if chap_trimmed:
-            user_parts.append(f"[Chapters]\n{chap_trimmed}")
+            label = "Chapters" if chapters else "Topic Windows"
+            user_parts.append(f"[{label}]\n{chap_trimmed}")
         user_parts.append(f"[Transcript]\n{fitted_context}")
         user_prompt = "\n\n".join(user_parts)
 
+        schema_obj = build_summary_json_schema(min_sections=min_sections, max_sections=max_sections)
         raw_out = self._call_chat_safe(
             translator,
             reduce_sys,
             user_prompt,
-            max_tokens=720,
+            max_tokens=max_out_tokens,
             work_priority=work_priority,
+            response_format=schema_obj,
         )
         parsed = _parse_json_object(raw_out)
         if parsed is None:
             parsed = _parse_markdown_timeline_fallback(
                 raw_out,
-                default_title=media_title or "영상 요약 타임라인",
+                default_title=clean_title,
                 segments=segments,
                 duration_sec=eff_dur,
             )
@@ -351,15 +442,22 @@ class VideoSummaryService:
             or parsed.get("items")
             or []
         )
+        min_spacing = 0.0 if (eff_dur <= 15.0 or max_sections <= 1) else max(6.0, eff_dur / float(max_sections + 1.5))
+        if chapters and len(chapters) >= 2:
+            min_spacing = 0.0
         timeline_items = _normalize_timeline_items(
             raw_timeline,
             segments=segments,
             duration_sec=eff_dur,
+            max_sections=max_sections,
+            min_spacing_sec=min_spacing if not chapters else None,
         )
         if not timeline_items:
             raise ValueError("유효한 타임라인 구간이 생성되지 않았습니다.")
 
         keywords = _clean_list_str(parsed.get("keywords"), limit=6)
+        if len(keywords) < 3 and hashtag_hints:
+            keywords = _clean_list_str(keywords + hashtag_hints, limit=6)
         if not keywords:
             keywords = _extract_top_keywords(
                 [item.title + " " + item.summary for item in timeline_items],
@@ -368,11 +466,12 @@ class VideoSummaryService:
         takeaways = _clean_list_str(parsed.get("takeaways"), limit=4)
         overview = str(parsed.get("overview") or "").strip()
         if not overview:
-            overview = f"{media_title or '이 영상'}의 주요 흐름을 {len(timeline_items)}개 핵심 타임라인으로 정리한 요약입니다."
+            overview = f"{clean_title}의 주요 흐름을 {len(timeline_items)}개 핵심 타임라인으로 정리한 요약입니다."
+        parsed_title, _ = clean_summary_media_title(str(parsed.get("title") or ""), fallback=clean_title)
 
         return VideoSummaryResult(
             summary_key=summary_key,
-            title=str(parsed.get("title") or media_title or "영상 요약 타임라인").strip(),
+            title=parsed_title,
             category=str(parsed.get("category") or "AI 요약").strip(),
             overview=overview,
             timeline=timeline_items,
