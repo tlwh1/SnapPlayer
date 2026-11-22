@@ -520,3 +520,138 @@ def test_silent_bgm_chunks_never_lock_hallucinated_language_and_vad_skips_nonspe
         assert asr.calls[:4] == ["auto", "auto", "auto", "ja"]
     finally:
         sess.stop(persist=False)
+
+
+def test_youtube_non_orig_single_track_and_chunk_language_lock_tracker_and_progressive_lid(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """tlang= 없는 단일 자동자막 판별, 중앙 언어잠금 상태기, 부분 디코딩 점진 LID 스캔을 검증합니다."""
+    import wave
+    import numpy as np
+    import core.infra.asr.language_detector as ld
+    from core.infra.asr.language_detector import ChunkLanguageLockTracker, VoxLinguaOnnxLanguageDetector
+    from core.infra.asr.speech_profile import load_wav_mono_16k
+
+    # 1) -orig 접미사 및 payload["language"]가 없어도 tlang= 없는 단일 원본 자동자막(ja)을 즉시 판별
+    info_path = tmp_path / ".no_orig.info.json"
+    info_path.write_text(
+        json.dumps(
+            {
+                "language": "und",
+                "automatic_captions": {
+                    "ja": [{"ext": "vtt", "url": "https://www.youtube.com/api/timedtext?lang=ja"}],
+                    "en": [{"ext": "vtt", "url": "https://www.youtube.com/api/timedtext?lang=ja&tlang=en"}],
+                    "ko": [{"ext": "vtt", "url": "https://www.youtube.com/api/timedtext?lang=ja&tlang=ko"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    probed = probe_language_from_youtube_info(info_path)
+    assert probed is not None
+    assert probed.language == "ja"
+    assert probed.source == "youtube_auto_caption"
+
+    # 2) ChunkLanguageLockTracker (SSOT) — 빈 세그먼트 및 희귀 환각 코드 차단 + 실발화 잠금
+    tracker = ChunkLanguageLockTracker()
+    assert tracker.record_chunk_result("cy", 0.92, emitted_segments=0, speech_chars=0).accepted is False
+    assert tracker.record_chunk_result("cy", 0.80, emitted_segments=1, speech_chars=20).accepted is False
+    assert tracker.record_chunk_result("cy", 0.90, emitted_segments=1, speech_chars=6).accepted is False
+    assert tracker.is_locked is False
+
+    low_1 = tracker.record_chunk_result("ja", 0.52, emitted_segments=1, speech_chars=5)
+    assert low_1.accepted is True and low_1.locked is False
+    low_2 = tracker.record_chunk_result("ja", 0.56, emitted_segments=1, speech_chars=6)
+    assert low_2.accepted is True and low_2.newly_locked is True and tracker.locked_language == "ja"
+
+    # 3) load_wav_mono_16k 부분 디코딩 + VoxLinguaOnnxLanguageDetector.probe_from_wav 점진 스캔(95s 무음 이후 ja 발견)
+    wav_path = tmp_path / "long_intro.wav"
+    sr = 16000
+    total_sec = 105
+    samples = np.zeros(sr * total_sec, dtype=np.int16)
+    samples[sr * 95 : sr * 102] = 5000  # 95~102초 구간만 유효 에너지 부여
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(samples.tobytes())
+
+    sliced = load_wav_mono_16k(wav_path, target_rate=16000, start_sec=95.0, max_sec=5.0)
+    assert sliced is not None and sliced.size == sr * 5
+
+    det = VoxLinguaOnnxLanguageDetector(models_cache_dir=tmp_path, auto_download=False)
+    scanned_windows: list[float] = []
+
+    def fake_predict(pcm: np.ndarray, *, sample_rate: int = 16000):
+        rms = float(np.sqrt(np.mean(np.square(pcm))))
+        scanned_windows.append(rms)
+        if rms < 0.01:
+            return None
+        return LanguageProbeResult(language="ja", confidence=0.97, source="audio_lid_onnx", detail="ja")
+
+    monkeypatch.setattr(det, "predict_pcm", fake_predict)
+    res_wav = det.probe_from_wav(wav_path, max_total_scan_sec=180.0, window_sec=60.0)
+    assert res_wav is not None
+    assert res_wav.language == "ja"
+    assert len(scanned_windows) == 2  # 0~60s 스킵 후 60~120s 창에서 포착
+
+
+def test_pipeline_service_defers_language_detection_until_real_segments(tmp_path: Path) -> None:
+    """PipelineService(배치)에서 무음/환각 언어 콜백만 있고 실대사가 없으면 cy 같은 환각 언어가 확정되지 않습니다."""
+    wav = tmp_path / "silent_batch.mp4"
+    wav.write_bytes(b"video")
+    audio_file = tmp_path / "silent.wav"
+    audio_file.write_bytes(b"wav")
+
+    class _SilentExtractor(AudioExtractorInterface):
+        def probe(self, media_path: Path) -> MediaInfo:
+            return MediaInfo(path=media_path, duration_sec=30.0, has_audio=True)
+
+        def extract_wav(self, media_path: Path, wav_path: Path, **kwargs) -> Path:
+            wav_path.parent.mkdir(parents=True, exist_ok=True)
+            wav_path.write_bytes(audio_file.read_bytes())
+            return wav_path
+
+    class _HallucEmptyAsr(AsrEngineInterface):
+        engine_id = "faster_whisper"
+
+        def transcribe_stream(
+            self,
+            audio_path: Path,
+            options: PipelineOptions,
+            *,
+            on_detected_language: Optional[Callable[[str, float], None]] = None,
+            cancel_check: Optional[Callable[[], bool]] = None,
+        ) -> Iterator[AsrSegment]:
+            if on_detected_language:
+                on_detected_language("cy", 0.78)
+            return
+            yield
+
+    settings = AppSettings(
+        cache_db_path=tmp_path / "pipe_cache.db",
+        temp_dir=tmp_path / "pipe_tmp",
+        output_dir=tmp_path / "pipe_out",
+        enable_pre_asr_lid_onnx=False,
+    )
+    svc = PipelineService(
+        settings,
+        asr_registry=types.SimpleNamespace(get_engine=lambda _b: _HallucEmptyAsr()),
+        translator_registry=types.SimpleNamespace(get_translator=lambda _o: _StubTranslator()),
+        audio_extractor=_SilentExtractor(),
+    )
+    res = svc.run(
+        PipelineOptions(
+            video_path=wav,
+            output_dir=tmp_path / "pipe_out",
+            source_lang="auto",
+            target_lang="ko",
+            asr_backend="faster_whisper",
+            asr_preset="accurate_v3",
+            prefer_existing_subtitles=False,
+            use_translation_cache=False,
+        )
+    )
+    assert res.detected_language != "cy"
+    assert res.segments == []

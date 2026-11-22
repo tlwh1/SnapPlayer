@@ -808,4 +808,68 @@ def test_foreign_sidecar_smi_without_ko_auto_detected_and_translated_then_cached
     ]
 
 
+def test_youtube_track_selector_rejects_tlang_autotranslated_and_uses_orig_hint(tmp_path: Path) -> None:
+    """URL에 tlang= 이 포함된 유튜브 자동번역 트랙(en/ja 등)을 원어로 오인하지 않고, 미기재 언어도 자동자막 힌트로 정합합니다."""
+    from core.infra.subtitle.extractor import extract_youtube_subtitle_segments, inspect_youtube_subtitle_tracks
+
+    # 1) 한국어 영상에서 자동번역 tlang=en / tlang=ja 만 있고 원어는 ko-orig 일 때:
+    #    inspect_youtube_subtitle_tracks 는 auto_langs=['ko'] 만 반환해야 하며, auto 추출 시 tlang=en 을 고르지 않아야 함
+    ko_info = tmp_path / "ko_video.info.json"
+    ko_info.write_text(
+        json.dumps(
+            {
+                "id": "ko123",
+                "language": "ko",
+                "subtitles": {},
+                "automatic_captions": {
+                    "zh-Hans": [{"ext": "json3", "url": "https://www.youtube.com/api/timedtext?lang=ko&tlang=zh-Hans"}],
+                    "en": [{"ext": "json3", "url": "https://www.youtube.com/api/timedtext?lang=ko&tlang=en"}],
+                    "ja": [{"ext": "json3", "url": "https://www.youtube.com/api/timedtext?lang=ko&tlang=ja"}],
+                    "ko-orig": [{"ext": "json3", "url": "https://www.youtube.com/api/timedtext?v=ko123&lang=ko&caps=asr"}],
+                    "ko": [{"ext": "json3", "url": "https://www.youtube.com/api/timedtext?v=ko123&lang=ko&caps=asr"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    meta = inspect_youtube_subtitle_tracks(ko_info)
+    assert meta["auto_langs"] == ["ko"]
+
+    with patch("core.infra.subtitle.extractor._download_subtitle_text") as dl_mock:
+        picked_ko_vid = extract_youtube_subtitle_segments(ko_info, source_lang="auto", target_lang="ko")
+    assert picked_ko_vid is None
+    assert dl_mock.call_count == 0
+
+    # 2) payload["language"] 가 비어 있고 공식 CC가 en/ja 두 개일 때, automatic_captions 의 ja-orig 를 힌트로 ja CC 선택
+    multi_cc_info = tmp_path / "multi_cc.info.json"
+    multi_cc_info.write_text(
+        json.dumps(
+            {
+                "id": "mc123",
+                "language": "",
+                "subtitles": {
+                    "en": [{"ext": "vtt", "url": "https://example.com/en.vtt"}],
+                    "ja": [{"ext": "vtt", "url": "https://example.com/ja.vtt"}],
+                },
+                "automatic_captions": {
+                    "ja-orig": [{"ext": "vtt", "url": "https://www.youtube.com/api/timedtext?lang=ja"}],
+                    "en": [{"ext": "vtt", "url": "https://www.youtube.com/api/timedtext?lang=ja&tlang=en"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    fetched: list[str] = []
+
+    def _fake_dl(url: str, headers=None, timeout: float = 15.0) -> str:
+        fetched.append(url)
+        return "WEBVTT\n\n00:00.500 --> 00:02.000\nこんにちは\n"
+
+    with patch("core.infra.subtitle.extractor._download_subtitle_text", side_effect=_fake_dl):
+        res_multi = extract_youtube_subtitle_segments(multi_cc_info, source_lang="auto", target_lang="ko")
+    assert res_multi is not None
+    assert res_multi.language == "ja"
+    assert fetched == ["https://example.com/ja.vtt"]
+
+
 

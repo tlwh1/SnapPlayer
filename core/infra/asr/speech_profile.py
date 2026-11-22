@@ -228,8 +228,14 @@ class SpeechProfile:
     vad_hop_sec: float
 
 
-def load_wav_mono_16k(wav_path: Path | str, *, target_rate: int = 16000) -> Optional[np.ndarray]:
-    """PCM16 WAV 파일을 16kHz 모노 float32 파형([-1.0, 1.0])으로 로드합니다."""
+def load_wav_mono_16k(
+    wav_path: Path | str,
+    *,
+    target_rate: int = 16000,
+    start_sec: float = 0.0,
+    max_sec: Optional[float] = None,
+) -> Optional[np.ndarray]:
+    """PCM16 WAV 파일(전체 또는 지정 시간 범위)을 16kHz 모노 float32 파형([-1.0, 1.0])으로 로드합니다."""
     path = Path(wav_path)
     if not path.is_file():
         return None
@@ -239,9 +245,22 @@ def load_wav_mono_16k(wav_path: Path | str, *, target_rate: int = 16000) -> Opti
             sampwidth = wf.getsampwidth()
             framerate = wf.getframerate()
             n_frames = wf.getnframes()
-            if n_frames <= 0 or sampwidth != 2:
+            if n_frames <= 0 or sampwidth != 2 or framerate <= 0:
                 return None
-            raw = wf.readframes(n_frames)
+            start_frame = max(0, min(n_frames, int(round(max(0.0, float(start_sec or 0.0)) * framerate))))
+            if start_frame >= n_frames:
+                return None
+            remaining = n_frames - start_frame
+            if max_sec is not None:
+                req_frames = max(0, int(round(max(0.0, float(max_sec)) * framerate)))
+                frames_to_read = min(remaining, req_frames)
+            else:
+                frames_to_read = remaining
+            if frames_to_read <= 0:
+                return None
+            if start_frame > 0:
+                wf.setpos(start_frame)
+            raw = wf.readframes(frames_to_read)
     except Exception:
         return None
 

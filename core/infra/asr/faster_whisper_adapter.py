@@ -209,10 +209,23 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                         probed_lang = "en"
                         probed_prob = 1.0
                     else:
+                        from core.infra.asr.language_detector import (
+                            MIN_LANG_LOCK_CONFIDENCE,
+                            MIN_RARE_LANG_LOCK_CONFIDENCE,
+                            RARE_HALLUCINATED_LANGS,
+                            normalize_detected_lang_code,
+                        )
+
                         v_lang, v_prob = self._detect_language_with_vad(curr_model, audio_input, vad_params)
-                        if v_lang and v_prob >= 0.65:
-                            effective_kwargs["language"] = v_lang
-                            probed_lang = v_lang
+                        v_norm = normalize_detected_lang_code(v_lang)
+                        min_req = (
+                            MIN_RARE_LANG_LOCK_CONFIDENCE
+                            if v_norm in RARE_HALLUCINATED_LANGS
+                            else MIN_LANG_LOCK_CONFIDENCE
+                        )
+                        if v_norm and v_prob >= min_req:
+                            effective_kwargs["language"] = v_norm
+                            probed_lang = v_norm
                             probed_prob = v_prob
 
                 if use_batched:
@@ -326,10 +339,10 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
         vad_params: dict[str, Any],
         *,
         sample_rate: int = 16000,
-        max_scan_sec: float = 90.0,
+        max_scan_sec: float = 240.0,
         max_speech_sec: float = 30.0,
     ) -> tuple[Optional[str], float]:
-        """무음·BGM 인트로를 Silero VAD로 건너뛴 뒤 순수 음성 구간만으로 언어를 판별합니다."""
+        """무음·BGM 인트로를 Silero VAD로 점진 탐색해 건너뛴 뒤 순수 음성 구간만으로 언어를 판별합니다."""
         detect_fn = getattr(model, "detect_language", None)
         if not callable(detect_fn):
             return None, 0.0
@@ -342,8 +355,11 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
         if not isinstance(audio_input, np.ndarray) or audio_input.size < int(sample_rate * 0.5):
             return None, 0.0
 
-        probe_audio = audio_input[: int(sample_rate * max_scan_sec)]
-        speech_clip = probe_audio
+        window_samples = int(sample_rate * 60.0)
+        max_scan_samples = min(int(audio_input.size), int(sample_rate * max_scan_sec))
+        target_samples = int(sample_rate * max_speech_sec)
+        min_speech_samples = int(sample_rate * 1.2)
+        speech_clip: Optional[np.ndarray] = None
         vad_ran = False
         try:
             from faster_whisper.vad import VadOptions, collect_chunks, get_speech_timestamps
@@ -353,36 +369,59 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                 min_speech_duration_ms=int(vad_params.get("min_speech_duration_ms", 150)),
                 min_silence_duration_ms=int(vad_params.get("min_silence_duration_ms", 250)),
             )
-            timestamps = get_speech_timestamps(probe_audio, vad_opts, sampling_rate=sample_rate)
-            vad_ran = True
-            if not timestamps:
-                return None, 0.0
-            picked: list[dict[str, int]] = []
-            acc_samples = 0
-            target_samples = int(sample_rate * max_speech_sec)
-            for ts in timestamps:
-                picked.append(ts)
-                acc_samples += max(0, int(ts.get("end", 0)) - int(ts.get("start", 0)))
-                if acc_samples >= target_samples:
+            offset = 0
+            while offset < max_scan_samples:
+                end_offset = min(max_scan_samples, offset + window_samples)
+                probe_audio = audio_input[offset:end_offset]
+                if probe_audio.size < min_speech_samples:
                     break
-            if acc_samples < int(sample_rate * 1.2):
-                return None, 0.0
-            collected = collect_chunks(probe_audio, picked, sampling_rate=sample_rate)
-            chunks = collected[0] if isinstance(collected, tuple) else collected
-            if isinstance(chunks, list):
-                valid_chunks = [c for c in chunks if isinstance(c, np.ndarray) and c.size > 0]
-                gathered = np.concatenate(valid_chunks) if valid_chunks else np.empty(0, dtype=np.float32)
-            else:
-                gathered = chunks
-            if isinstance(gathered, np.ndarray) and gathered.size >= sample_rate:
-                speech_clip = gathered
-            elif vad_ran:
+                timestamps = get_speech_timestamps(probe_audio, vad_opts, sampling_rate=sample_rate)
+                vad_ran = True
+                if timestamps:
+                    # 첫 발화 시작점부터 최대 60초를 다시 잘라 발화 경계 잘림 방지
+                    first_start = max(0, int(timestamps[0].get("start", 0)) - int(sample_rate * 0.2))
+                    base_idx = offset + first_start
+                    span_audio = audio_input[base_idx : min(int(audio_input.size), base_idx + window_samples)]
+                    span_ts = (
+                        get_speech_timestamps(span_audio, vad_opts, sampling_rate=sample_rate)
+                        if first_start > 0 and span_audio.size > probe_audio.size - first_start
+                        else timestamps
+                    )
+                    src_for_collect = span_audio if span_ts is not timestamps else probe_audio
+                    picked: list[dict[str, int]] = []
+                    acc_samples = 0
+                    for ts in span_ts:
+                        picked.append(ts)
+                        acc_samples += max(0, int(ts.get("end", 0)) - int(ts.get("start", 0)))
+                        if acc_samples >= target_samples:
+                            break
+                    if acc_samples >= min_speech_samples and picked:
+                        collected = collect_chunks(src_for_collect, picked, sampling_rate=sample_rate)
+                        chunks = collected[0] if isinstance(collected, tuple) else collected
+                        if isinstance(chunks, list):
+                            valid_chunks = [c for c in chunks if isinstance(c, np.ndarray) and c.size > 0]
+                            gathered = np.concatenate(valid_chunks) if valid_chunks else np.empty(0, dtype=np.float32)
+                        else:
+                            gathered = chunks
+                        if isinstance(gathered, np.ndarray) and gathered.size >= sample_rate:
+                            speech_clip = gathered
+                            break
+                offset = end_offset
+
+            if vad_ran and speech_clip is None:
                 return None, 0.0
         except Exception as exc:
             logger.debug("VAD 언어 프로브 추출 폴백(원본 구간 사용): %s", exc)
+            speech_clip = audio_input[:min_scan_or_end] if (min_scan_or_end := min(int(audio_input.size), target_samples)) > 0 else None
+
+        if speech_clip is None:
+            fallback = audio_input[: min(int(audio_input.size), target_samples)]
+            if fallback.size < sample_rate:
+                return None, 0.0
+            speech_clip = fallback
 
         try:
-            res = detect_fn(speech_clip[: int(sample_rate * max_speech_sec)])
+            res = detect_fn(speech_clip[:target_samples])
         except Exception as exc:
             logger.debug("model.detect_language 실행 실패 -> 내부 감지 폴백: %s", exc)
             return None, 0.0

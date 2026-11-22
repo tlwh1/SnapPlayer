@@ -1243,9 +1243,11 @@ def _pick_youtube_track_entry(
     video_language: str = "",
     prefer_target_lang: bool = False,
 ) -> Optional[tuple[str, dict[str, Any]]]:
-    """유튜브 subtitles / automatic_captions 딕셔너리에서 최적 자막 트랙을 선택합니다."""
+    """유튜브 subtitles / automatic_captions 딕셔너리에서 원어 기반 최적 자막 트랙을 선택합니다."""
     if not isinstance(track_map, dict) or not track_map:
         return None
+
+    from core.infra.asr.language_detector import is_youtube_auto_translated_track
 
     expected_base = normalize_lang_base(source_lang) if source_lang != "auto" else ""
     video_base = normalize_lang_base(video_language)
@@ -1257,16 +1259,13 @@ def _pick_youtube_track_entry(
             continue
         key_lower = str(lang_key).strip().lower()
         key_base = normalize_lang_base(key_lower)
-        # "en-ko" 같은 유튜브 자동번역 타겟 트랙 제외 ("orig" 포함 원어 트랙은 최우선)
+        # "en-ko" 또는 URL에 tlang= 이 포함된 유튜브 자동번역 트랙 제외 ("*-orig" 포함 원어 트랙은 최우선)
         is_orig = 1 if ("orig" in key_lower) else 0
-        is_auto_translated = "-" in key_lower and "orig" not in key_lower and key_base == target_base
-        if is_auto_translated:
+        if is_youtube_auto_translated_track(key_lower, fmt_list):
             continue
         if target_base and key_base == target_base and expected_base != target_base:
             if not prefer_target_lang:
                 continue
-        if "-" in key_lower and expected_base and key_base != expected_base and not (prefer_target_lang and key_base == target_base):
-            continue
 
         if prefer_target_lang and target_base and key_base == target_base:
             lang_score = 4
@@ -1328,6 +1327,8 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
     def _collect_langs(track_map: Any) -> list[str]:
         if not isinstance(track_map, dict):
             return []
+        from core.infra.asr.language_detector import is_youtube_auto_translated_track
+
         langs: list[str] = []
         seen: set[str] = set()
         for k, fmts in track_map.items():
@@ -1336,8 +1337,8 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
             key_low = str(k or "").strip().lower()
             if not key_low or key_low == "live_chat":
                 continue
-            # 자동 번역 트랙("en-ko" 등) 제외
-            if "-" in key_low and "orig" not in key_low and not key_low.startswith(("zh-", "pt-", "en-")):
+            # 자동 번역 트랙("en-ko" 또는 tlang= URL) 제외
+            if is_youtube_auto_translated_track(key_low, fmts):
                 continue
             base = normalize_lang_base(key_low) or key_low
             if base not in seen:
@@ -1374,6 +1375,12 @@ def extract_youtube_subtitle_segments(
         return None
 
     video_lang = str(payload.get("language") or "")
+    if not normalize_lang_base(video_lang):
+        from core.infra.asr.language_detector import probe_language_from_youtube_info
+
+        inferred = probe_language_from_youtube_info(info_json_path)
+        if inferred is not None and inferred.language:
+            video_lang = inferred.language
     subtitles = payload.get("subtitles") or {}
     auto_captions = payload.get("automatic_captions") or {}
 

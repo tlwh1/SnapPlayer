@@ -84,6 +84,46 @@ _LANG_CODE_ALIASES: dict[str, str] = {
 
 _INVALID_LANG_TOKENS = frozenset({"", "auto", "und", "unknown", "none", "null", "zxx", "mul", "live_chat"})
 
+# 무음·BGM·비명 등에서 Whisper/LID가 흔히 환각으로 내놓는 희귀/소수 언어 코드 집합 (SSOT)
+RARE_HALLUCINATED_LANGS: frozenset[str] = frozenset({
+    "cy", "nn", "la", "mi", "haw", "yi", "sn", "jw", "jv", "su", "mg",
+    "sa", "bo", "fo", "lb", "oc", "br", "hy", "war", "mt", "gd",
+})
+
+MIN_LANG_LOCK_CONFIDENCE: float = 0.65
+MIN_RARE_LANG_LOCK_CONFIDENCE: float = 0.85
+MIN_RARE_LANG_SPEECH_CHARS: int = 12
+MIN_SPEECH_CHARS_FOR_VOTE: int = 2
+
+_LOCALE_SUBTAGS: frozenset[str] = frozenset({
+    "us", "gb", "uk", "au", "ca", "nz", "ie", "za", "ph", "sg", "in",
+    "br", "mx", "ar", "cl", "co", "pe", "es", "419",
+    "cn", "tw", "hk", "mo", "hans", "hant", "latn", "cyrl", "arab",
+})
+
+
+def is_youtube_auto_translated_track(lang_key: str, fmt_list: Any = None) -> bool:
+    """유튜브 자막 트랙이 원어 트랙이 아닌 자동번역(`tlang=` 또는 `<orig>-<target>`) 트랙인지 판정합니다."""
+    key_low = str(lang_key or "").strip().lower().replace("_", "-")
+    if not key_low:
+        return False
+    if "orig" in key_low:
+        return False
+    if isinstance(fmt_list, list):
+        for item in fmt_list:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip().lower()
+            if url and ("tlang=" in url):
+                return True
+    if "-" in key_low:
+        parts = [p for p in key_low.split("-") if p]
+        if len(parts) >= 2:
+            head, tail = parts[0], parts[1]
+            if tail != head and tail not in _LOCALE_SUBTAGS:
+                return True
+    return False
+
 
 def normalize_detected_lang_code(raw: Optional[str]) -> str:
     """다양한 언어 태그(`en-orig`, `zh-Hans`, `jpn` 등)를 ISO 639-1 기본 코드로 정규화합니다."""
@@ -139,7 +179,7 @@ def probe_language_from_youtube_info(
     *,
     video_language_hint: str = "",
 ) -> Optional[LanguageProbeResult]:
-    """유튜브 `.info.json`의 자동생성 원어 트랙(`*-orig`) 및 언어 메타데이터로 0ms 언어 판별을 수행합니다."""
+    """유튜브 `.info.json`의 자동생성 원어 트랙(`*-orig` / non-`tlang=`) 및 메타데이터로 0ms 언어 판별을 수행합니다."""
     payload: dict[str, Any] = {}
     if info_json_path is not None and Path(info_json_path).is_file():
         try:
@@ -152,7 +192,7 @@ def probe_language_from_youtube_info(
     auto_caps = payload.get("automatic_captions")
     subtitles = payload.get("subtitles")
 
-    # 1순위: 유튜브 ASR 자동생성 원어 트랙 (`*-orig`) — 실제 음성을 기반으로 유튜브가 태깅한 원어
+    # 1순위: 유튜브 ASR 자동생성 원어 트랙 (`*-orig`) — 단일 원어일 때 최우선 신뢰
     if isinstance(auto_caps, dict) and auto_caps:
         orig_langs: list[tuple[str, str]] = []
         seen_orig: set[str] = set()
@@ -186,6 +226,8 @@ def probe_language_from_youtube_info(
             for k, fmts in track_map.items():
                 if not isinstance(fmts, list) or not fmts:
                     continue
+                if is_youtube_auto_translated_track(str(k), fmts):
+                    continue
                 if normalize_detected_lang_code(str(k)) == meta_base:
                     corroborated = True
                     break
@@ -198,7 +240,30 @@ def probe_language_from_youtube_info(
             detail=f"유튜브 언어 메타({raw_meta_lang})",
         )
 
-    # 3순위: 수동 공식 자막 트랙이 단일 원어만 존재하는 경우
+    # 2.5순위: `-orig` 접미사나 `language` 메타는 없지만 `automatic_captions`에 자동번역(`tlang=`)이 아닌 단일 원본 트랙만 존재하는 경우
+    if isinstance(auto_caps, dict) and auto_caps:
+        raw_auto_orig: list[tuple[str, str]] = []
+        seen_auto: set[str] = set()
+        for raw_key, fmts in auto_caps.items():
+            if not isinstance(fmts, list) or not fmts:
+                continue
+            key_str = str(raw_key or "").strip()
+            if key_str.lower() == "live_chat" or is_youtube_auto_translated_track(key_str, fmts):
+                continue
+            base = normalize_detected_lang_code(key_str)
+            if base and base not in seen_auto:
+                seen_auto.add(base)
+                raw_auto_orig.append((base, key_str))
+        if len(raw_auto_orig) == 1:
+            base, raw_key = raw_auto_orig[0]
+            return LanguageProbeResult(
+                language=base,
+                confidence=0.90,
+                source="youtube_auto_caption",
+                detail=f"유튜브 원어 자동자막({raw_key})",
+            )
+
+    # 3순위: 수동 공식 자막 트랙이 자동번역을 제외하고 단일 원어만 존재하는 경우
     if isinstance(subtitles, dict) and subtitles:
         sub_langs: list[tuple[str, str]] = []
         seen_sub: set[str] = set()
@@ -206,7 +271,7 @@ def probe_language_from_youtube_info(
             if not isinstance(fmts, list) or not fmts:
                 continue
             key_str = str(raw_key or "").strip()
-            if key_str.lower() == "live_chat":
+            if key_str.lower() == "live_chat" or is_youtube_auto_translated_track(key_str, fmts):
                 continue
             base = normalize_detected_lang_code(key_str)
             if base and base not in seen_sub:
@@ -426,18 +491,49 @@ class VoxLinguaOnnxLanguageDetector:
                 logger.debug("초경량 음성 LID 추론 실패 → 기본 ASR 감지 폴백: %s", exc)
                 return None
 
-    def probe_from_wav(self, wav_path: Path) -> Optional[LanguageProbeResult]:
-        """WAV 파일의 초반 순수 발화 구간을 읽어 언어를 판별합니다."""
+    def probe_from_wav(
+        self,
+        wav_path: Path,
+        *,
+        max_total_scan_sec: float = 240.0,
+        window_sec: float = 60.0,
+    ) -> Optional[LanguageProbeResult]:
+        """WAV 파일의 필요한 구간만 부분 디코딩하며 초반 발화 창을 찾아 언어를 판별합니다."""
         if wav_path is None or not Path(wav_path).is_file():
             return None
-        try:
-            audio_16k = load_wav_mono_16k(Path(wav_path), target_rate=16000)
-        except Exception as exc:
-            logger.debug("LID용 WAV 로드 실패 (%s): %s", wav_path, exc)
-            return None
-        if audio_16k is None or audio_16k.size == 0:
-            return None
-        return self.predict_pcm(audio_16k, sample_rate=16000)
+        win = max(10.0, float(window_sec))
+        max_total = max(win, float(max_total_scan_sec))
+        offset = 0.0
+        target = Path(wav_path)
+        while offset < max_total:
+            try:
+                audio_16k = load_wav_mono_16k(
+                    target,
+                    target_rate=16000,
+                    start_sec=offset,
+                    max_sec=win,
+                )
+            except TypeError:
+                # 하위 호환 목(mock)이 start_sec/max_sec 인자를 받지 않는 경우
+                audio_16k = load_wav_mono_16k(target, target_rate=16000) if offset == 0.0 else None
+            except Exception as exc:
+                logger.debug("LID용 WAV 로드 실패 (%s @%.0fs): %s", wav_path, offset, exc)
+                return None
+            if audio_16k is None or audio_16k.size == 0:
+                break
+            res = self.predict_pcm(audio_16k, sample_rate=16000)
+            if res is not None:
+                if (
+                    res.language in RARE_HALLUCINATED_LANGS
+                    and res.confidence < MIN_RARE_LANG_LOCK_CONFIDENCE
+                ):
+                    res = None
+                else:
+                    return res
+            if audio_16k.size < int(16000 * win * 0.85):
+                break
+            offset += win
+        return None
 
 
 _SHARED_LID_LOCK = threading.Lock()
@@ -622,3 +718,170 @@ def build_auto_routing_summary(settings: Optional[AppSettings] = None) -> dict[s
         "other_preset": "accurate_v3",
         "other_label": _preset_short_label("accurate_v3"),
     }
+
+
+@dataclass(frozen=True)
+class LanguageLockOutcome:
+    """실시간·일괄 세션의 언어 감지 투표 및 잠금 판정 결과."""
+
+    accepted: bool
+    locked: bool
+    newly_locked: bool
+    language: str
+    probability: float
+
+
+class ChunkLanguageLockTracker:
+    """무음·BGM 환각 방어와 다중 청크 합의를 일관 관리하는 중앙 언어 잠금 상태기."""
+
+    def __init__(self, *, locked_language: Optional[str] = None) -> None:
+        self._lock = threading.Lock()
+        self._locked_language: Optional[str] = self._clean_locked(locked_language)
+        self._vote_history: list[str] = []
+
+    @staticmethod
+    def _clean_locked(lang: Optional[str]) -> Optional[str]:
+        norm = normalize_detected_lang_code(lang)
+        return norm or None
+
+    @property
+    def locked_language(self) -> Optional[str]:
+        with self._lock:
+            return self._locked_language
+
+    @property
+    def is_locked(self) -> bool:
+        with self._lock:
+            return self._locked_language is not None
+
+    @property
+    def vote_history(self) -> list[str]:
+        with self._lock:
+            return list(self._vote_history)
+
+    def reset(self, *, locked_language: Optional[str] = None) -> None:
+        with self._lock:
+            self._locked_language = self._clean_locked(locked_language)
+            self._vote_history.clear()
+
+    def force_lock(self, language: Optional[str]) -> Optional[str]:
+        clean = self._clean_locked(language)
+        if not clean:
+            return None
+        with self._lock:
+            self._locked_language = clean
+            return clean
+
+    @staticmethod
+    def evaluate_detection(
+        lang: Optional[str],
+        prob: float,
+        *,
+        emitted_segments: int,
+        speech_chars: int,
+    ) -> tuple[str, float, bool]:
+        """감지된 언어가 유효 발화 기반 신뢰 가능 후보인지 검증합니다."""
+        clean_lang = normalize_detected_lang_code(lang)
+        clean_prob = float(prob or 0.0)
+        if not clean_lang:
+            return "", 0.0, False
+        if int(emitted_segments) <= 0 or int(speech_chars) < MIN_SPEECH_CHARS_FOR_VOTE:
+            return clean_lang, clean_prob, False
+        if clean_lang in RARE_HALLUCINATED_LANGS and (
+            clean_prob < MIN_RARE_LANG_LOCK_CONFIDENCE
+            or int(speech_chars) < MIN_RARE_LANG_SPEECH_CHARS
+        ):
+            return clean_lang, clean_prob, False
+        return clean_lang, clean_prob, True
+
+    def record_chunk_result(
+        self,
+        lang: Optional[str],
+        prob: float,
+        *,
+        emitted_segments: int,
+        speech_chars: int,
+    ) -> LanguageLockOutcome:
+        """청크 전사 결과를 반영해 언어 투표·잠금 여부를 판정합니다."""
+        clean_lang, clean_prob, ok = self.evaluate_detection(
+            lang,
+            prob,
+            emitted_segments=emitted_segments,
+            speech_chars=speech_chars,
+        )
+        if not ok:
+            with self._lock:
+                cur_locked = self._locked_language
+            return LanguageLockOutcome(
+                accepted=False,
+                locked=cur_locked is not None,
+                newly_locked=False,
+                language=cur_locked or "",
+                probability=0.0,
+            )
+
+        with self._lock:
+            if self._locked_language is not None:
+                return LanguageLockOutcome(
+                    accepted=True,
+                    locked=True,
+                    newly_locked=False,
+                    language=clean_lang,
+                    probability=clean_prob,
+                )
+            self._vote_history.append(clean_lang)
+            consecutive_agree = (
+                len(self._vote_history) >= 2
+                and self._vote_history[-1] == self._vote_history[-2]
+            )
+            newly_locked = False
+            if clean_prob >= MIN_LANG_LOCK_CONFIDENCE or consecutive_agree:
+                self._locked_language = clean_lang
+                newly_locked = True
+            return LanguageLockOutcome(
+                accepted=True,
+                locked=self._locked_language is not None,
+                newly_locked=newly_locked,
+                language=clean_lang,
+                probability=clean_prob,
+            )
+
+
+def probe_initial_asr_route(
+    options: Any,
+    *,
+    wav_path: Optional[Path] = None,
+    settings: Optional[AppSettings] = None,
+    use_youtube_info: bool = True,
+    use_audio_lid: bool = True,
+    min_confidence: float = MIN_LANG_LOCK_CONFIDENCE,
+    lid_detector_getter: Optional[Callable[[Optional[AppSettings]], Any]] = None,
+) -> Optional[AsrRouteDecision]:
+    """자동 스마트 모드 시 유튜브 메타·무VRAM ONNX LID를 일관 순서로 조회해 ASR 라우팅 결정을 반환합니다."""
+    if not is_auto_asr_routing_eligible(options):
+        return None
+    cfg = settings or AppSettings()
+    probe: Optional[LanguageProbeResult] = None
+    if use_youtube_info:
+        probe = probe_language_from_youtube_info(
+            getattr(options, "info_json_path", None),
+            video_language_hint=str(getattr(options, "media_language_hint", "") or ""),
+        )
+    if (probe is None or probe.confidence < float(min_confidence)) and use_audio_lid and wav_path is not None:
+        getter = lid_detector_getter or get_shared_language_detector
+        lid = getter(cfg)
+        if lid is not None:
+            lid_res = lid.probe_from_wav(wav_path)
+            if lid_res is not None and lid_res.confidence >= float(min_confidence):
+                probe = lid_res
+    if probe is None or probe.confidence < float(min_confidence):
+        return None
+    decision = resolve_auto_asr_route(
+        probe.language,
+        confidence=probe.confidence,
+        source=probe.source,
+        detail=probe.detail,
+        settings=cfg,
+        min_confidence=float(min_confidence),
+    )
+    return decision if (decision.routed and decision.detected_language) else None

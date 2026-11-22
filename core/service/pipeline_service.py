@@ -31,10 +31,10 @@ from core.domain.models import (
     SubtitleSegment,
 )
 from core.infra.asr.language_detector import (
+    ChunkLanguageLockTracker,
     get_shared_language_detector,
     is_auto_asr_routing_eligible,
-    probe_language_from_youtube_info,
-    resolve_auto_asr_route,
+    probe_initial_asr_route,
 )
 from core.infra.asr.registry import AsrEngineRegistry
 from core.infra.asr.segment_coalescer import coalesce_asr_segments, coalesce_if_fragmented
@@ -510,51 +510,39 @@ class PipelineService:
             # 자동 스마트 모드(source_lang=auto + accurate_v3) 시 ASR 적재 전 무스왑 초반 언어 판별
             asr_run_options = options
             if is_auto_asr_routing_eligible(options):
-                probe = probe_language_from_youtube_info(
-                    getattr(options, "info_json_path", None),
-                    video_language_hint=str(getattr(options, "media_language_hint", "") or ""),
+                decision = probe_initial_asr_route(
+                    options,
+                    wav_path=audio_input if isinstance(audio_input, Path) else None,
+                    settings=self._settings,
+                    lid_detector_getter=get_shared_language_detector,
                 )
-                if probe is None or probe.confidence < 0.65:
-                    lid = get_shared_language_detector(self._settings)
-                    if lid is not None and isinstance(audio_input, Path):
-                        lid_res = lid.probe_from_wav(audio_input)
-                        if lid_res is not None and lid_res.confidence >= 0.65:
-                            probe = lid_res
-                if probe is not None and probe.confidence >= 0.65:
-                    decision = resolve_auto_asr_route(
-                        probe.language,
-                        confidence=probe.confidence,
-                        source=probe.source,
-                        detail=probe.detail,
-                        settings=self._settings,
+                if decision is not None:
+                    detected_lang_holder[0] = decision.detected_language
+                    asr_run_options = replace(
+                        options,
+                        asr_backend=decision.asr_backend,
+                        asr_preset=decision.asr_preset,
+                        source_lang=decision.detected_language,
                     )
-                    if decision.routed and decision.detected_language:
-                        detected_lang_holder[0] = decision.detected_language
-                        asr_run_options = replace(
-                            options,
-                            asr_backend=decision.asr_backend,
-                            asr_preset=decision.asr_preset,
-                            source_lang=decision.detected_language,
-                        )
-                        logger.info(
-                            "PipelineService %s: 초반 언어 인지(%s · %s) → %s (%s) 자동 선택",
-                            active_job_id,
-                            decision.detected_language,
-                            decision.detail,
-                            decision.asr_preset,
-                            decision.asr_backend,
-                        )
-                        self._emit(
-                            on_event,
-                            job_id=active_job_id,
-                            stage=JobStage.LOADING_ASR,
-                            percent=11.0,
-                            message=(
-                                f"언어 자동 인지 ({decision.detected_language} · {decision.detail}) "
-                                f"→ {decision.preset_label} 자동 선택"
-                            ),
-                            detected_language=decision.detected_language,
-                        )
+                    logger.info(
+                        "PipelineService %s: 초반 언어 인지(%s · %s) → %s (%s) 자동 선택",
+                        active_job_id,
+                        decision.detected_language,
+                        decision.detail,
+                        decision.asr_preset,
+                        decision.asr_backend,
+                    )
+                    self._emit(
+                        on_event,
+                        job_id=active_job_id,
+                        stage=JobStage.LOADING_ASR,
+                        percent=11.0,
+                        message=(
+                            f"언어 자동 인지 ({decision.detected_language} · {decision.detail}) "
+                            f"→ {decision.preset_label} 자동 선택"
+                        ),
+                        detected_language=decision.detected_language,
+                    )
 
             # ASR 엔진 로드 및 스트리밍 인식
             asr_engine = self._asr_registry.get_engine(asr_run_options.asr_backend)
@@ -566,15 +554,43 @@ class PipelineService:
                 message=f"ASR 엔진 준비 중 ({asr_run_options.asr_backend} / {asr_run_options.asr_preset})...",
             )
 
+            batch_lang_tracker = ChunkLanguageLockTracker(
+                locked_language=detected_lang_holder[0] if detected_lang_holder[0] not in ("", "auto") else None
+            )
+            pending_asr_lang: Optional[tuple[str, float]] = None
+            batch_lang_committed = batch_lang_tracker.is_locked
+            emitted_seg_count = 0
+            emitted_speech_chars = 0
+
             def handle_lang(lang: str, prob: float) -> None:
-                detected_lang_holder[0] = lang
+                nonlocal pending_asr_lang
+                clean = (lang or "").strip().lower()
+                if not clean or clean == "auto":
+                    return
+                pending_asr_lang = (clean, float(prob or 0.0))
+
+            def _commit_batch_detected_lang() -> None:
+                nonlocal batch_lang_committed
+                if batch_lang_committed or pending_asr_lang is None:
+                    return
+                raw_l, raw_p = pending_asr_lang
+                outcome = batch_lang_tracker.record_chunk_result(
+                    raw_l,
+                    raw_p,
+                    emitted_segments=emitted_seg_count,
+                    speech_chars=emitted_speech_chars,
+                )
+                if not outcome.accepted:
+                    return
+                batch_lang_committed = True
+                detected_lang_holder[0] = outcome.language
                 self._emit(
                     on_event,
                     job_id=active_job_id,
                     stage=JobStage.TRANSCRIBING,
                     percent=15.0,
-                    message=f"언어 감지 완료: {lang} (신뢰도 {prob * 100:.1f}%)",
-                    detected_language=lang,
+                    message=f"언어 감지 완료: {outcome.language} (신뢰도 {outcome.probability * 100:.1f}%)",
+                    detected_language=outcome.language,
                 )
 
             # VRAM 동시 상주가 가능한 경우 번역기를 미리 준비해 실시간 마이크로 배치 번역 수행
@@ -641,6 +657,10 @@ class PipelineService:
                         else:
                             consecutive_same = 0
                         prev_text = text
+
+                    emitted_seg_count += 1
+                    emitted_speech_chars += len(text)
+                    _commit_batch_detected_lang()
 
                     speaker_label = ""
                     speaker_gender = ""
