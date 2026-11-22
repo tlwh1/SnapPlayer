@@ -2125,7 +2125,9 @@ function switchMode(mode) {
     player: "실시간 플레이어",
     batch: "일괄 자막 생성",
   };
-  el("modeBadge").textContent = badgeMap[state.mode] || "실시간 플레이어";
+  if (el("modeBadge")) {
+    el("modeBadge").textContent = badgeMap[state.mode] || "실시간 플레이어";
+  }
 }
 
 function getRecommendedPresetForLang(langCode) {
@@ -8357,6 +8359,7 @@ el("liveAutoScrollResumeBtn")?.addEventListener("click", (e) => {
 
 function closeAllToolbarDropdowns(exceptMenuId = "") {
   [
+    ["playerOpenMenuBtn", "playerOpenMenu"],
     ["playerMoreMenuBtn", "playerMoreMenu"],
     ["playerExportMenuBtn", "playerExportMenu"],
     ["playerQuickProfileBtn", "playerQuickProfilePopover"],
@@ -8719,6 +8722,7 @@ function bindToolbarDropdown(btnId, menuId) {
   });
 }
 
+bindToolbarDropdown("playerOpenMenuBtn", "playerOpenMenu");
 bindToolbarDropdown("playerMoreMenuBtn", "playerMoreMenu");
 bindToolbarDropdown("playerExportMenuBtn", "playerExportMenu");
 bindToolbarDropdown("playerQuickProfileBtn", "playerQuickProfilePopover");

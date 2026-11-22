@@ -108,6 +108,9 @@ def test_index_serves_html() -> None:
     assert 'id="settingsPipeTransCard"' in resp.text
     assert 'id="settingsPipeTtsCard"' in resp.text
     assert 'id="settingsTtsEngine"' in resp.text
+    assert 'id="playerOpenMenuBtn"' in resp.text
+    assert 'id="playerBrowseFolderBtn"' in resp.text
+    assert 'settings-storage-grid' in resp.text
     assert 'data-translation-profile="e2b_fast"' in resp.text
     assert 'id="playerQuickProfileBtn"' in resp.text
     assert 'data-lang-profile="ja"' in resp.text
