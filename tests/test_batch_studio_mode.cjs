@@ -73,7 +73,9 @@ function loadBatchStudioHarness() {
     startSec: createStubElement("startSec", { value: "" }),
     durationSec: createStubElement("durationSec", { value: "" }),
     batchGlossary: createStubElement("batchGlossary", { value: "" }),
+    batchAutoGlossary: createStubElement("batchAutoGlossary", { checked: true }),
     batchReflectionPass: createStubElement("batchReflectionPass", { checked: true }),
+    batchSelectiveReflection: createStubElement("batchSelectiveReflection", { checked: true }),
     muxVideoCheck: createStubElement("muxVideoCheck", { checked: false }),
     muxContainerSelect: createStubElement("muxContainerSelect", { value: "auto" }),
   };
@@ -139,5 +141,11 @@ test("buildBatchJobPayload supports forcePassthrough without mutating translator
   assert.equal(rawPayload.prefer_hardsub_ocr, true);
   assert.equal(rawPayload.hardsub_band, "bottom_line");
   assert.equal(rawPayload.bilingual, false);
+  assert.equal(rawPayload.auto_glossary, false);
+  assert.equal(rawPayload.selective_reflection, false);
   assert.equal(elems.translatorBackend.value, "llm_local");
+
+  const normalPayload = ctx.buildBatchJobPayload("demo.mp4", ["smi"], { forcePassthrough: false });
+  assert.equal(normalPayload.auto_glossary, true);
+  assert.equal(normalPayload.selective_reflection, true);
 });

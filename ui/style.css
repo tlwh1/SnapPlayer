@@ -4722,6 +4722,13 @@ button.speaker-badge:hover,
   margin-bottom: 5px;
 }
 
+.glossary-label-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .glossary-label-row label {
   margin-bottom: 0;
 }

@@ -289,6 +289,8 @@ test("startLiveSession reaches POST /api/player/sessions cleanly and always rese
   ctx.scrollLiveTranscriptToTime = () => {};
   ctx.syncPlayerSettingTabs = () => {};
   ctx.updatePlayerSettingSummary = () => {};
+  const toastCalls = [];
+  ctx.showToast = (title, desc) => { toastCalls.push({ title, desc }); };
   elements.get("playerVideoPath").value = "https://www.youtube.com/watch?v=ZmAApzHc8Mo&t=148s";
 
   await ctx.startLiveSession({
@@ -417,4 +419,76 @@ test("buildShareableMediaLink, copyTextToClipboard fallback, and syncPlayerPathD
   ctx.syncPlayerPathDisplay();
   assert.equal(wrap.classList.contains("has-copy-btn"), true);
   assert.equal(copyBtn.classList.contains("hidden"), false);
+});
+
+test("syncLiveAutoGlossaryState, applyLiveAutoGlossaryToInput, and startLiveSession quality options contract", async () => {
+  const postedBodies = [];
+  const { ctx, state, elements } = bootUiRuntime({
+    fetchImpl: async (url, init) => {
+      if (url === "/api/player/sessions" && init?.method === "POST") {
+        const body = JSON.parse(init.body || "{}");
+        postedBodies.push(body);
+        return {
+          ok: true,
+          json: async () => ({
+            session_id: "sess_ag_ui",
+            status: "loading",
+            duration_sec: 120,
+            auto_glossary: body.auto_glossary,
+            selective_reflection: body.selective_reflection,
+            auto_glossary_text: "RapidMask=래피드 마스크\nTK9=티케이9",
+            auto_glossary_hotwords: "RapidMask, TK9",
+            auto_glossary_count: 2,
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+
+  state.localLlmModel = "translate_gemma4_sub-E2B-Q4_K_XL.gguf";
+  ctx.attachLiveVideo = () => true;
+  ctx.syncPairedAudioNow = () => {};
+  ctx.renderBufferMap = () => {};
+  ctx.scrollLiveTranscriptToTime = () => {};
+  ctx.syncPlayerSettingTabs = () => {};
+  ctx.updatePlayerSettingSummary = () => {};
+  const toastCalls = [];
+  ctx.showToast = (title, desc) => { toastCalls.push({ title, desc }); };
+
+  const mergeBtn = ctx.document.getElementById("playerApplyAutoGlossaryBtn");
+  const glossaryBox = ctx.document.getElementById("playerGlossary");
+  const hint = ctx.document.getElementById("playerGlossaryHint");
+  const autoGlossChk = ctx.document.getElementById("playerAutoGlossary");
+  const selRefChk = ctx.document.getElementById("playerSelectiveReflection");
+
+  autoGlossChk.checked = true;
+  selRefChk.checked = false;
+  glossaryBox.value = "TK9=티케이나인";
+
+  elements.get("playerVideoPath").value = "https://www.youtube.com/watch?v=abc123xyz00";
+  await ctx.startLiveSession({
+    mediaMeta: {
+      video_id: "abc123xyz00",
+      webpage_url: "https://www.youtube.com/watch?v=abc123xyz00",
+      stream_url: "/api/youtube/media/abc123xyz00",
+      title: "RapidMask Workflow",
+      duration_sec: 120,
+      chapters: [],
+    },
+  });
+
+  assert.equal(postedBodies.length, 1);
+  assert.equal(postedBodies[0].auto_glossary, true);
+  assert.equal(postedBodies[0].selective_reflection, false);
+  assert.equal(state.liveAutoGlossaryCount, 2);
+  assert.equal(mergeBtn.classList.contains("hidden"), false);
+  assert.match(hint.textContent, /자동 시딩 활성 \(2개\)/);
+
+  ctx.applyLiveAutoGlossaryToInput();
+  assert.equal(glossaryBox.value.includes("TK9=티케이나인"), true);
+  assert.equal(glossaryBox.value.includes("TK9=티케이9"), false);
+  assert.equal(glossaryBox.value.includes("RapidMask=래피드 마스크"), true);
+  assert.match(hint.textContent, /1개를 내 용어집에 병합했습니다/);
+  assert.equal(toastCalls.length, 1);
 });

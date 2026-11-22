@@ -726,7 +726,14 @@ def translate_chunk_with_cache(
                 if not all(i in translated_map for i in item.indices):
                     continue
                 combined_draft = " ".join(translated_map[i] for i in item.indices).strip()
-                exp_reg = str((call_hints[plan_pos] or {}).get("register") or "").strip().lower() or None
+                base_hint = dict(call_hints[plan_pos] or {})
+                exp_reg = str(base_hint.get("register") or "").strip().lower() or None
+                if exp_reg is None and register_tracker is not None and item.indices:
+                    spk = getattr(asr_chunk[item.indices[0]], "speaker", "")
+                    with register_lock:
+                        exp_reg = register_tracker.get_register_hint(spk)
+                    if exp_reg:
+                        base_hint["register"] = exp_reg
                 risks = detect_translation_quality_risks(
                     item.source_text,
                     combined_draft,
@@ -739,7 +746,7 @@ def translate_chunk_with_cache(
                     risky_positions.append(plan_pos)
                     risky_srcs.append(item.source_text)
                     risky_drafts.append(combined_draft)
-                    risky_hints.append(call_hints[plan_pos])
+                    risky_hints.append(base_hint)
                     risky_regs.append(exp_reg)
 
             if risky_positions:

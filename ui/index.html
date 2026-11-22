@@ -963,9 +963,17 @@
             <p id="batchGlossaryHint" class="hint-text pipe-compact-hint"></p>
           </div>
           <div class="toggle-row" style="margin-bottom: 0;">
-            <label class="toggle" title="초벌 번역 후 원문·문맥·용어집 기준으로 2단계 Reflection 문맥 검수를 수행합니다 (소요 시간 약 2배)">
+            <label class="toggle" title="초벌 번역 후 원문·어조·미번역 위험이 감지된 문장만 2차 구제·재랭킹합니다 (속도 저하 최소)">
+              <input id="batchSelectiveReflection" type="checkbox" checked>
+              <span>선별 품질 게이트 자동 구제 (권장)</span>
+            </label>
+            <label class="toggle" title="초기 대사·제목에서 고유명사와 전문용어를 자동 추출해 번역과 ASR에 시딩합니다">
+              <input id="batchAutoGlossary" type="checkbox" checked>
+              <span>자동 용어집 시딩</span>
+            </label>
+            <label class="toggle" title="초벌 번역 후 원문·문맥·용어집 기준으로 모든 문장을 2단계 Reflection 문맥 검수합니다 (소요 시간 약 2배)">
               <input id="batchReflectionPass" type="checkbox">
-              <span>2단계 Reflection 문맥 검수 (고품질 · 장편 일관성)</span>
+              <span>전체 2단계 Reflection 검수</span>
             </label>
           </div>
 
@@ -1443,7 +1451,10 @@
                 <div class="field-group">
                   <div class="glossary-label-row">
                     <label for="playerGlossary">용어집 / 인명 사전 (선택)</label>
-                    <button id="playerExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="현재 재생 대사/유튜브 제목·CC에서 AI가 고유명사를 자동 추출합니다">✨ 자동 추출</button>
+                    <div class="glossary-label-actions">
+                      <button id="playerApplyAutoGlossaryBtn" type="button" class="btn btn-secondary btn-xs hidden" title="백그라운드에서 자동 추출된 용어를 내 용어집에 중복 없이 병합합니다">+ 자동 용어 병합</button>
+                      <button id="playerExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="현재 재생 대사/유튜브 제목·CC에서 AI가 고유명사를 자동 추출합니다">✨ 자동 추출</button>
+                    </div>
                   </div>
                   <textarea id="playerGlossary" class="glossary-textarea" rows="2" placeholder="예: ケンジ=켄지 (반말)&#10;美咲=미사키"></textarea>
                   <p id="playerGlossaryHint" class="hint-text pipe-compact-hint"></p>
@@ -1501,8 +1512,16 @@
                         </select>
                       </div>
                     </div>
-                    <label class="pipe-check-row" title="초벌 번역을 원문·용어집 기준으로 한 번 더 다듬어 정밀도 향상 (처리 시간 약 2배)">
-                      <span>2단계 Reflection 문맥 검수</span>
+                    <label class="pipe-check-row" title="미번역·직역투·어조 이탈 등 품질 위험이 감지된 문장만 2차 정제·다중 후보 재랭킹으로 구제합니다 (권장)">
+                      <span>선별 품질 게이트 자동 구제 (위험 문장만 정제)</span>
+                      <input id="playerSelectiveReflection" type="checkbox" checked>
+                    </label>
+                    <label class="pipe-check-row" title="초기 대사 확보 직후 백그라운드에서 고유명사/전문용어를 자동 추출해 번역·ASR에 반영합니다 (권장)">
+                      <span>자동 용어집 백그라운드 시딩</span>
+                      <input id="playerAutoGlossary" type="checkbox" checked>
+                    </label>
+                    <label class="pipe-check-row" title="초벌 번역을 원문·용어집 기준으로 전 문장 한 번 더 다듬어 정밀도 향상 (처리 시간 약 2배)">
+                      <span>전체 2단계 Reflection 문맥 검수</span>
                       <input id="playerReflectionPass" type="checkbox">
                     </label>
                   </div>
@@ -2059,8 +2078,16 @@
             <span>더빙·TTS 맞춤 간결 구어체 (추임새 정리 · 발화 구간 맞춤)</span>
           </label>
           <label class="toggle">
+            <input id="reprocessSelectiveReflection" type="checkbox" checked>
+            <span>선별 품질 게이트 자동 구제 (위험 문장만 2차 정제 · 권장)</span>
+          </label>
+          <label class="toggle">
+            <input id="reprocessAutoGlossary" type="checkbox" checked>
+            <span>자동 용어집 백그라운드 시딩 (고유명사·전문용어 일관성)</span>
+          </label>
+          <label class="toggle">
             <input id="reprocessReflectionPass" type="checkbox">
-            <span>2단계 Reflection 문맥 검수 사용 (12B 모델 권장 · E2B는 OFF 권장)</span>
+            <span>전체 2단계 Reflection 문맥 검수 사용 (12B 모델 권장 · E2B는 OFF 권장)</span>
           </label>
           <label class="toggle" id="reprocessIgnoreSidecarRow">
             <input id="reprocessIgnoreSidecar" type="checkbox" checked>

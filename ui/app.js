@@ -2682,7 +2682,9 @@ function savePlayerSettings() {
       llmBaseUrl: el("playerLlmBaseUrl")?.value || "",
       llmModel: el("playerLlmModel")?.value || "",
       glossary: el("playerGlossary")?.value || "",
+      autoGlossary: Boolean(el("playerAutoGlossary")?.checked ?? true),
       reflectionPass: Boolean(el("playerReflectionPass")?.checked ?? false),
+      selectiveReflection: Boolean(el("playerSelectiveReflection")?.checked ?? true),
       preferSubtitles: Boolean(el("playerPreferSubtitles")?.checked ?? false),
       preferHardsubOcr: Boolean(el("playerPreferHardsubOcr")?.checked ?? false),
       hardsubBand: el("playerHardsubBand")?.value || "auto",
@@ -2755,8 +2757,14 @@ function loadSavedPlayerSettings() {
     if (typeof saved.glossary === "string" && el("playerGlossary")) {
       el("playerGlossary").value = saved.glossary;
     }
+    if (typeof saved.autoGlossary === "boolean" && el("playerAutoGlossary")) {
+      el("playerAutoGlossary").checked = saved.autoGlossary;
+    }
     if (typeof saved.reflectionPass === "boolean" && el("playerReflectionPass")) {
       el("playerReflectionPass").checked = saved.reflectionPass;
+    }
+    if (typeof saved.selectiveReflection === "boolean" && el("playerSelectiveReflection")) {
+      el("playerSelectiveReflection").checked = saved.selectiveReflection;
     }
     if (typeof saved.preferSubtitles === "boolean" && el("playerPreferSubtitles")) {
       el("playerPreferSubtitles").checked = saved.preferSubtitles;
@@ -5533,6 +5541,7 @@ async function startLiveSession(opts = {}) {
 
     state.liveDetectedLanguage = null;
     state.liveTtsManualKoreanOverride = false;
+    syncLiveAutoGlossaryState({});
     updateLiveSubtitleSourceBar({
       kind: sourceOverride || "",
       label:
@@ -5621,7 +5630,9 @@ async function startLiveSession(opts = {}) {
         ignore_sidecar_subtitles: ignoreSidecarSubtitles,
         use_translation_cache: useTranslationCache,
         glossary: el("playerGlossary")?.value || "",
+        auto_glossary: Boolean(el("playerAutoGlossary")?.checked ?? true),
         reflection_pass: Boolean(el("playerReflectionPass")?.checked ?? false),
+        selective_reflection: Boolean(el("playerSelectiveReflection")?.checked ?? true),
         preferred_register: el("playerPreferredRegister")?.value || "auto",
         concise_dubbing: Boolean(el("playerConciseDubbing")?.checked ?? false),
         prefer_existing_subtitles: effPreferExisting,
@@ -5651,6 +5662,9 @@ async function startLiveSession(opts = {}) {
         label: data.subtitle_source_label || "",
         restoredFromSave: Boolean(data.restored_from_save),
       });
+    }
+    if (data.auto_glossary_text || data.auto_glossary_count) {
+      syncLiveAutoGlossaryState(data);
     }
     void refreshLivePreviousSourceButton();
 
@@ -5730,6 +5744,9 @@ async function startLiveSession(opts = {}) {
           state.liveDetectedLanguage = msg.detected_language;
           syncLiveTtsForSourceLang(msg.detected_language, msg.effective_target_lang || null);
           updatePlayerSettingSummary();
+        }
+        if (msg.auto_glossary_text !== undefined || msg.auto_glossary_count !== undefined) {
+          syncLiveAutoGlossaryState(msg);
         }
         if (Array.isArray(msg.segments) && msg.segments.length) {
           rebuildLiveTranscript(msg.segments);
@@ -5934,6 +5951,8 @@ async function startLiveSession(opts = {}) {
             el("liveStatusMessage").textContent = `원어 자동 인식 완료: ${detLabel} (${detLang})${tgtSuffix} — 세션 고정`;
           }
         }
+      } else if (msg.type === "auto_glossary_ready") {
+        syncLiveAutoGlossaryState(msg);
       } else if (msg.type === "error") {
         setLiveStatusBadge("failed");
         el("liveStatusMessage").textContent = msg.message || "세션 오류";
@@ -7800,7 +7819,9 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   if (el("playerUseSavedState")) el("playerUseSavedState").checked = true;
   if (el("playerPreferSubtitles")) el("playerPreferSubtitles").checked = false;
   if (el("playerPreferHardsubOcr")) el("playerPreferHardsubOcr").checked = false;
+  if (el("playerAutoGlossary")) el("playerAutoGlossary").checked = true;
   if (el("playerReflectionPass")) el("playerReflectionPass").checked = false;
+  if (el("playerSelectiveReflection")) el("playerSelectiveReflection").checked = true;
   if (el("playerDiarization")) el("playerDiarization").checked = false;
   if (el("playerDiarizationMode")) el("playerDiarizationMode").value = "gender_fixed";
   if (el("playerPreferredRegister")) el("playerPreferredRegister").value = "auto";
@@ -7836,7 +7857,9 @@ el("playerUseSavedState").addEventListener("change", () => onPlayerSettingChange
 el("playerLlmBaseUrl").addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 el("playerLlmModel").addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 el("playerGlossary")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
+el("playerAutoGlossary")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 el("playerReflectionPass")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
+el("playerSelectiveReflection")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 el("playerPreferSubtitles")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
 el("playerPreferHardsubOcr")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
 el("playerHardsubBand")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
@@ -8139,6 +8162,85 @@ async function pasteAndStartLiveVideo() {
   }
 }
 
+function mergeGlossaryLinesClient(baseText, additionText, maxEntries = 40) {
+  const result = [];
+  const seenKeys = new Set();
+  const pushLines = (raw) => {
+    String(raw || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .forEach((line) => {
+        if (result.length >= maxEntries) return;
+        const eqIdx = line.indexOf("=");
+        const key = (eqIdx >= 0 ? line.slice(0, eqIdx) : line).trim().toLowerCase();
+        if (!key || seenKeys.has(key)) return;
+        seenKeys.add(key);
+        result.push(line);
+      });
+  };
+  pushLines(baseText);
+  const beforeCount = result.length;
+  pushLines(additionText);
+  return {
+    mergedText: result.join("\n"),
+    addedCount: Math.max(0, result.length - beforeCount),
+  };
+}
+
+function syncLiveAutoGlossaryState(payload = {}) {
+  const autoText = String(payload.auto_glossary_text || "").trim();
+  const autoHotwords = String(payload.auto_glossary_hotwords || "").trim();
+  const lines = autoText
+    ? autoText
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const count = Number.isFinite(Number(payload.auto_glossary_count))
+    ? Math.max(lines.length, Number(payload.auto_glossary_count))
+    : lines.length;
+  state.liveAutoGlossaryText = autoText;
+  state.liveAutoGlossaryHotwords = autoHotwords;
+  state.liveAutoGlossaryCount = count;
+
+  const mergeBtn = el("playerApplyAutoGlossaryBtn");
+  if (mergeBtn) {
+    mergeBtn.classList.toggle("hidden", !autoText);
+  }
+  const hint = el("playerGlossaryHint");
+  if (hint) {
+    if (autoText && count > 0) {
+      const preview = lines.slice(0, 4).join(", ");
+      const more = lines.length > 4 ? ` 외 ${lines.length - 4}개` : "";
+      hint.textContent = `자동 시딩 활성 (${count}개): ${preview}${more}`;
+    } else if (!hint.textContent || hint.textContent.startsWith("자동 시딩 활성")) {
+      hint.textContent = "";
+    }
+  }
+}
+
+function applyLiveAutoGlossaryToInput() {
+  const autoText = String(state.liveAutoGlossaryText || "").trim();
+  const textarea = el("playerGlossary");
+  if (!autoText || !textarea) return;
+  const { mergedText, addedCount } = mergeGlossaryLinesClient(textarea.value || "", autoText);
+  textarea.value = mergedText;
+  onPlayerSettingChanged("retranslate_only");
+  const hint = el("playerGlossaryHint");
+  if (hint) {
+    hint.textContent =
+      addedCount > 0
+        ? `✨ 자동 추출 용어 ${addedCount}개를 내 용어집에 병합했습니다.`
+        : "자동 추출 용어가 이미 용어집에 포함되어 있습니다.";
+  }
+  showToast(
+    addedCount > 0 ? `자동 용어 ${addedCount}개 병합 완료` : "이미 모두 포함됨",
+    addedCount > 0 ? "수동 용어집과 함께 저장했습니다." : "추가할 새 용어가 없습니다."
+  );
+}
+
+el("playerApplyAutoGlossaryBtn")?.addEventListener("click", applyLiveAutoGlossaryToInput);
 el("batchExtractGlossaryBtn")?.addEventListener("click", () => runAutoGlossaryExtract("batch"));
 el("playerExtractGlossaryBtn")?.addEventListener("click", () => runAutoGlossaryExtract("player"));
 el("playerPastePlayBtn")?.addEventListener("click", () => pasteAndStartLiveVideo());
@@ -8340,6 +8442,12 @@ function openReprocessModal(explicitPath = "", opts = {}) {
   if (el("reprocessGlossary") && el("playerGlossary")) {
     el("reprocessGlossary").value = el("playerGlossary").value;
   }
+  if (el("reprocessSelectiveReflection") && el("playerSelectiveReflection")) {
+    el("reprocessSelectiveReflection").checked = Boolean(el("playerSelectiveReflection").checked);
+  }
+  if (el("reprocessAutoGlossary") && el("playerAutoGlossary")) {
+    el("reprocessAutoGlossary").checked = Boolean(el("playerAutoGlossary").checked);
+  }
   if (el("reprocessReflectionPass") && el("playerReflectionPass")) {
     el("reprocessReflectionPass").checked = Boolean(el("playerReflectionPass").checked);
   }
@@ -8446,6 +8554,12 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
   }
   if (el("reprocessGlossary") && el("playerGlossary")) {
     el("playerGlossary").value = el("reprocessGlossary").value;
+  }
+  if (el("reprocessSelectiveReflection") && el("playerSelectiveReflection")) {
+    el("playerSelectiveReflection").checked = Boolean(el("reprocessSelectiveReflection").checked);
+  }
+  if (el("reprocessAutoGlossary") && el("playerAutoGlossary")) {
+    el("playerAutoGlossary").checked = Boolean(el("reprocessAutoGlossary").checked);
   }
   if (el("reprocessReflectionPass") && el("playerReflectionPass")) {
     el("playerReflectionPass").checked = Boolean(el("reprocessReflectionPass").checked);

@@ -188,7 +188,9 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         source_session_id=req.source_session_id or None,
         ignore_sidecar_subtitles=req.ignore_sidecar_subtitles,
         glossary=req.glossary,
+        auto_glossary=req.auto_glossary,
         reflection_pass=req.reflection_pass,
+        selective_reflection=req.selective_reflection,
         preferred_register=(req.preferred_register or "auto").strip().lower(),
         concise_dubbing=req.concise_dubbing,
         prefer_existing_subtitles=req.prefer_existing_subtitles,
@@ -216,6 +218,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if req.glossary:
         srv.tts_pronunciation_resolver.seed_session(session.session_id, req.glossary)
+    auto_glossary_state = session.get_auto_glossary_state()
     return {
         "session_id": session.session_id,
         "buffer_mode": options.buffer_mode,
@@ -232,6 +235,9 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         "media_title": options.media_title,
         "media_key": options.media_key,
         "duration_sec": session.duration_sec,
+        "auto_glossary": options.auto_glossary,
+        "selective_reflection": options.selective_reflection,
+        **auto_glossary_state,
     }
 
 

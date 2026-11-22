@@ -1014,6 +1014,7 @@ class LivePlayerSession:
             "saved_bytes": self.saved_compressed_bytes,
             "gpu_used_vram_mb": gpu.used_vram_mb,
             "gpu_total_vram_mb": gpu.total_vram_mb,
+            **self.get_auto_glossary_state(),
             "error": self.error,
         }
 
@@ -1323,6 +1324,18 @@ class LivePlayerSession:
         if wait and worker.is_alive():
             worker.join(timeout=2.0)
 
+    def get_auto_glossary_state(self) -> dict[str, Any]:
+        """백그라운드에서 자동 추출된 용어집 및 ASR 핫워드 스냅샷을 반환합니다."""
+        with self._auto_glossary_lock:
+            auto_text = self._auto_glossary_text
+            hotwords = self._auto_glossary_hotwords
+        entries = [line.strip() for line in auto_text.splitlines() if line.strip()]
+        return {
+            "auto_glossary_text": auto_text,
+            "auto_glossary_hotwords": hotwords,
+            "auto_glossary_count": len(entries),
+        }
+
     def _effective_glossary(self) -> str:
         """사용자 용어집과 영상 시작 시 자동 추출된 용어집을 병합해 반환합니다(사용자 우선)."""
         base = normalize_glossary(self.options.glossary)
@@ -1416,11 +1429,24 @@ class LivePlayerSession:
                 if "=" in entry
             ]
             hw_terms = [t for t in hw_terms if len(t) >= 2]
+            auto_text = "\n".join(candidates)
+            auto_hotwords = ", ".join(hw_terms[:8])
             with self._auto_glossary_lock:
                 if self._auto_glossary_epoch != epoch_gen:
                     return
-                self._auto_glossary_text = "\n".join(candidates)
-                self._auto_glossary_hotwords = ", ".join(hw_terms[:8])
+                self._auto_glossary_text = auto_text
+                self._auto_glossary_hotwords = auto_hotwords
+            with self._cond:
+                if not self._is_stale(epoch_gen):
+                    self._publish_locked(
+                        {
+                            "type": "auto_glossary_ready",
+                            "session_id": self.session_id,
+                            "auto_glossary_text": auto_text,
+                            "auto_glossary_hotwords": auto_hotwords,
+                            "auto_glossary_count": len(candidates),
+                        }
+                    )
             logger.info(
                 "영상 자동 용어집 시딩 완료 (%s · %d항목): %s",
                 self.session_id,

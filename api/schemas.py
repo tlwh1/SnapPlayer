@@ -66,7 +66,9 @@ class CreateJobRequest(BaseModel):
     start_sec: Optional[float] = None
     duration_sec: Optional[float] = None
     glossary: str = ""
+    auto_glossary: bool = True
     reflection_pass: bool = False
+    selective_reflection: bool = True
     preferred_register: str = "auto"
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
@@ -162,7 +164,9 @@ class CreatePlayerSessionRequest(BaseModel):
     source_session_id: Optional[str] = None
     ignore_sidecar_subtitles: bool = False
     glossary: str = ""
+    auto_glossary: bool = True
     reflection_pass: bool = False
+    selective_reflection: bool = True
     preferred_register: str = "auto"
     concise_dubbing: bool = False
     prefer_existing_subtitles: bool = False

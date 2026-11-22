@@ -162,6 +162,8 @@ def test_live_session_auto_glossary_background_seeding_preserves_user_priority(t
         SubtitleSegment(3, 8.0, 12.0, "Check out the Iceland Highlands complete workflow.", "번역 3"),
     ]
     session.detected_language = "en"
+    snapshot_init, sub_q = session.subscribe_with_snapshot()
+    assert snapshot_init["auto_glossary_count"] == 0
 
     class GlossaryMockTranslator:
         def complete_chat(self, sys_p, user_p, **kwargs):
@@ -181,3 +183,69 @@ def test_live_session_auto_glossary_background_seeding_preserves_user_priority(t
     hotwords = session._effective_asr_hotwords()
     assert "Lightroom" in hotwords
     assert "RapidMask" in hotwords
+
+    ag_state = session.get_auto_glossary_state()
+    assert ag_state["auto_glossary_count"] == 3
+    assert "RapidMask=래피드 마스크" in ag_state["auto_glossary_text"]
+
+    events = []
+    while not sub_q.empty():
+        events.append(sub_q.get_nowait())
+    session.unsubscribe(sub_q)
+    assert any(ev.get("type") == "auto_glossary_ready" and ev.get("auto_glossary_count") == 3 for ev in events)
+
+
+def test_selective_reflection_fixes_auto_mode_first_line_register_drift(tmp_path):
+    segs = [
+        AsrSegment(1, 0.0, 3.0, "Hey folks, I am glad to announce my new course today.", language="en", speaker="S1"),
+        AsrSegment(2, 3.0, 6.0, "Today we are going to edit this landscape shot together.", language="en", speaker="S1"),
+        AsrSegment(3, 6.0, 9.0, "Watch how quickly you can blend these two exposures cleanly.", language="en", speaker="S1"),
+    ]
+    tracker = SpeakerRegisterTracker(preferred_register="auto")
+    partial_updates: list[list[SubtitleSegment]] = []
+
+    class AutoDriftTranslator:
+        translator_id = "mock_auto_drift"
+        refine_calls = []
+
+        def translate_batch(self, texts, *, on_group_translated=None, **kwargs):
+            res = [
+                "여러분, 오늘 제 새로운 강좌를 발표하게 돼서 기뻐요.",
+                "오늘 우리가 같이 이 풍경 사진을 보정해 볼 거야.",
+                "두 노출을 얼마나 깔끔하게 합성할 수 있는지 봐 봐.",
+            ]
+            if on_group_translated is not None:
+                # 1차 그룹에서 첫 줄만 먼저 도착해 polite로 방출되고, 후속 그룹에서 casual 우세로 전환되는 라이브 흐름 재현
+                on_group_translated([0], [res[0]])
+                on_group_translated([1, 2], [res[1], res[2]])
+            return res
+
+        def refine_batch(self, sources, drafts, **kwargs):
+            self.refine_calls.append((list(sources), list(drafts), kwargs.get("line_hints")))
+            return ["얘들아, 오늘 내 새로운 강좌를 발표해서 정말 기뻐."]
+
+    tr = AutoDriftTranslator()
+    cache = SqliteTranslationCache(tmp_path / "cache.db")
+    out = translate_chunk_with_cache(
+        segs,
+        tr,
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="auto-drift-model",
+        use_cache=False,
+        context_before=[],
+        reflection_pass=False,
+        selective_reflection=True,
+        on_partial_translated=lambda batch: partial_updates.append(list(batch)),
+        register_tracker=tracker,
+    )
+    assert len(tr.refine_calls) == 1
+    assert tr.refine_calls[0][2][0].get("register") == "casual"
+    assert "기뻐" in out[0].translated_text
+    assert not out[0].translated_text.endswith("요.")
+    assert any(
+        sub.index == 1 and "기뻐" in sub.translated_text and not sub.translated_text.endswith("요.")
+        for batch in partial_updates
+        for sub in batch
+    )

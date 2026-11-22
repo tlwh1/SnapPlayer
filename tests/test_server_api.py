@@ -867,3 +867,117 @@ def test_clipboard_copy_link_api_and_ui_contract(monkeypatch) -> None:
     assert "async function copyMediaLinkWithFeedback(" in app_js
     assert "recent-item-copy" in app_js
 
+
+def test_quality_gate_and_auto_glossary_api_and_ui_contract(tmp_path, monkeypatch) -> None:
+    """auto_glossary 및 selective_reflection API 스키마/옵션 전달과 UI 계약을 검증."""
+    import api.routers.jobs as jobs_router
+    import api.routers.player as player_router
+    from types import SimpleNamespace
+    from api.schemas import CreateJobRequest, CreatePlayerSessionRequest
+
+    media = tmp_path / "demo.mp4"
+    media.write_bytes(b"0123")
+
+    captured_player_opts = []
+
+    class DummySession:
+        def __init__(self, opts):
+            self.session_id = "sess_qgate"
+            self.restored_from_save = False
+            self.subtitle_source_kind = "asr"
+            self.subtitle_source_label = "AI 음성인식"
+            self.playback_sec = 0.0
+            self.status = SimpleNamespace(value="loading")
+            self.saved_compressed_bytes = 0
+            self.duration_sec = 60.0
+            self.options = opts
+
+        def get_auto_glossary_state(self):
+            return {
+                "auto_glossary_text": "RapidMask=래피드 마스크",
+                "auto_glossary_hotwords": "RapidMask",
+                "auto_glossary_count": 1,
+            }
+
+    import server
+
+    monkeypatch.setattr(
+        server,
+        "_resolve_media_input",
+        lambda *_a, **_kw: SimpleNamespace(
+            video_path=media,
+            source_url=None,
+            media_key="k1",
+            media_title="Demo",
+            media_context="Demo",
+            media_duration_sec=60.0,
+            audio_source_url=None,
+            asr_hotwords="",
+            is_live=False,
+            audio_source_resolver=None,
+            chunk_audio_extractor=None,
+            subtitle_extractor=None,
+        ),
+    )
+
+    monkeypatch.setattr(
+        server.player_manager,
+        "create_session",
+        lambda opts: (captured_player_opts.append(opts), DummySession(opts))[1],
+    )
+
+    req_player = CreatePlayerSessionRequest(
+        video_path=str(media),
+        auto_glossary=False,
+        selective_reflection=False,
+    )
+    assert req_player.auto_glossary is False
+    assert req_player.selective_reflection is False
+
+    res = client.post(
+        "/api/player/sessions",
+        json={
+            "video_path": str(media),
+            "auto_glossary": True,
+            "selective_reflection": False,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["auto_glossary"] is True
+    assert body["selective_reflection"] is False
+    assert body["auto_glossary_count"] == 1
+    assert captured_player_opts[-1].auto_glossary is True
+    assert captured_player_opts[-1].selective_reflection is False
+
+    job_req = CreateJobRequest(
+        video_path=str(media),
+        auto_glossary=False,
+        selective_reflection=True,
+    )
+    job, _ = jobs_router._create_registered_job(job_req)
+    assert job.options.auto_glossary is False
+    assert job.options.selective_reflection is True
+    with server.JOBS_LOCK:
+        server.JOBS.pop(job.job_id, None)
+
+    ui_dir = Path(__file__).resolve().parent.parent / "ui"
+    html = (ui_dir / "index.html").read_text(encoding="utf-8")
+    app_js = (ui_dir / "app.js").read_text(encoding="utf-8")
+    batch_js = (ui_dir / "modules" / "batch-studio.js").read_text(encoding="utf-8")
+    for elem_id in (
+        'id="batchSelectiveReflection"',
+        'id="batchAutoGlossary"',
+        'id="playerSelectiveReflection"',
+        'id="playerAutoGlossary"',
+        'id="playerApplyAutoGlossaryBtn"',
+        'id="reprocessSelectiveReflection"',
+        'id="reprocessAutoGlossary"',
+    ):
+        assert elem_id in html
+    assert "auto_glossary_ready" in app_js
+    assert "selective_reflection:" in app_js
+    assert "selective_reflection:" in batch_js
+    assert "auto_glossary:" in batch_js
+
+
