@@ -20,6 +20,7 @@ function makeMockElement(id = "") {
     paused: true,
     style: { width: "", setProperty() {}, removeProperty() {} },
     dataset: {},
+    children: [],
     classList: {
       add(...names) { names.forEach((n) => classes.add(n)); },
       remove(...names) { names.forEach((n) => classes.delete(n)); },
@@ -42,6 +43,7 @@ function makeMockElement(id = "") {
     set innerHTML(val) {
       this.__html = String(val || "");
       childrenBySelector.clear();
+      this.children = [];
       if (id === "liveTranscriptWrap" && this.__html.includes("live-waiting-card")) {
         const card = makeMockElement("liveWaitingCard");
         const elapsedEl = makeMockElement("liveWaitingElapsed");
@@ -71,8 +73,8 @@ function makeMockElement(id = "") {
     querySelectorAll() { return []; },
     addEventListener() {},
     removeEventListener() {},
-    appendChild() {},
-    replaceChildren() {},
+    appendChild(child) { this.children.push(child); },
+    replaceChildren() { this.children = []; },
     insertBefore() {},
     focus() {},
     blur() {},
@@ -491,4 +493,57 @@ test("syncLiveAutoGlossaryState, applyLiveAutoGlossaryToInput, and startLiveSess
   assert.equal(glossaryBox.value.includes("RapidMask=래피드 마스크"), true);
   assert.match(hint.textContent, /1개를 내 용어집에 병합했습니다/);
   assert.equal(toastCalls.length, 1);
+});
+
+test("renderTtsEngineOptions hides uninstalled Qwen3 TTS engines from dropdowns and falls back to supertonic", () => {
+  const { ctx, state } = bootUiRuntime();
+  const liveSel = ctx.document.getElementById("liveTtsEngine");
+  const settingsSel = ctx.document.getElementById("settingsTtsEngine");
+  const voiceSel = ctx.document.getElementById("liveTtsVoice");
+
+  // 이전 세션에 qwen3가 저장된 상태 가정
+  ctx.saveTtsPrefs({
+    enabled: true,
+    engine: "qwen3",
+    voiceId: "sohee",
+    speed: 1.08,
+  });
+  liveSel.value = "qwen3";
+
+  // 1) Qwen3 모델 삭제 또는 런타임 미설치 상태 -> 드롭다운에서 숨김 + supertonic 폴백
+  state.modelsData = {
+    models: [
+      { model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", category: "tts", preset_id: "qwen3", installed: false, runtime_ready: false },
+      { model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-Base", category: "tts", preset_id: "qwen3_clone", installed: true, runtime_ready: false },
+    ],
+  };
+  ctx.renderTtsEngineOptions();
+
+  assert.deepEqual(
+    liveSel.children.map((o) => o.value),
+    ["edge_tts", "supertonic"]
+  );
+  assert.deepEqual(
+    settingsSel.children.map((o) => o.value),
+    ["edge_tts", "supertonic"]
+  );
+  assert.equal(liveSel.value, "supertonic");
+  assert.equal(settingsSel.value, "supertonic");
+  assert.equal(voiceSel.value, "auto");
+  assert.equal(ctx.loadTtsPrefs().engine, "supertonic");
+
+  // 2) Qwen3 CustomVoice 설치 + 런타임 준비 시 -> qwen3만 즉시 복원 노출
+  state.modelsData = {
+    models: [
+      { model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", category: "tts", preset_id: "qwen3", installed: true, runtime_ready: true },
+      { model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-Base", category: "tts", preset_id: "qwen3_clone", installed: false, runtime_ready: true },
+    ],
+  };
+  ctx.renderTtsEngineOptions();
+
+  assert.deepEqual(
+    liveSel.children.map((o) => o.value),
+    ["edge_tts", "supertonic", "qwen3"]
+  );
+  assert.equal(liveSel.value, "supertonic");
 });

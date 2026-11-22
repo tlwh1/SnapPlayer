@@ -90,6 +90,9 @@ async function refreshModelsState(renderModal = false) {
       btn.textContent = `📦 모델 ${data.total_used_gb} GB`;
     }
     renderPresetOptions();
+    if (typeof renderTtsEngineOptions === "function") {
+      renderTtsEngineOptions();
+    }
     if (typeof syncModelInstallBadges === "function") {
       syncModelInstallBadges();
     }
@@ -197,6 +200,8 @@ function renderModelManager(data) {
     let statusBadge = `<span class="pill">미설치</span>`;
     if (m.download_state === "downloading") {
       statusBadge = `<span class="pill warn">다운로드 중...</span>`;
+    } else if (m.installed && m.runtime_ready === false) {
+      statusBadge = `<span class="pill warn">런타임 미설치</span>`;
     } else if (m.installed && m.is_active_default) {
       statusBadge = `<span class="pill ok">기본 프리셋 · 설치됨</span>`;
     } else if (m.installed) {

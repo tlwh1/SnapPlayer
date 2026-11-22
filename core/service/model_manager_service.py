@@ -335,6 +335,9 @@ class ModelStorageService:
             used_bytes = _dir_size_bytes(cache_dir) if cache_dir.is_dir() else 0
             total_used_bytes += used_bytes
             installed = cache_dir.is_dir() and _has_snapshot_files(cache_dir)
+            runtime_ready = True
+            if spec.category == "tts" and spec.preset_id in ("qwen3", "qwen3_clone"):
+                runtime_ready = self._settings.resolve_path(self._settings.qwen_tts_python).is_file()
             dl_info = dl_snapshot.get(spec.model_id, {"state": "idle", "message": ""})
             items.append(
                 {
@@ -348,6 +351,7 @@ class ModelStorageService:
                     "is_active_default": spec.is_active_default,
                     "recommended": spec.recommended,
                     "installed": installed,
+                    "runtime_ready": runtime_ready,
                     "installed_bytes": used_bytes,
                     "installed_mb": round(used_bytes / (1024 * 1024), 1),
                     "installed_gb": round(used_bytes / (1024**3), 2),

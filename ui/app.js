@@ -2109,7 +2109,7 @@ function syncModelInstallBadges() {
       return;
     }
     const meta = findCatalogModelByPreset(eng);
-    const installed = meta ? meta.installed !== false : null;
+    const installed = meta ? meta.installed !== false && meta.runtime_ready !== false : null;
     _applyInstallBadgeToButton(btn, installed, meta?.title || eng);
   });
 
@@ -3596,9 +3596,61 @@ const TTS_ENGINE_VOICE_OPTIONS = {
   ],
 };
 
+const TTS_ENGINE_CATALOG = [
+  { id: "edge_tts", label: "Edge-TTS (클라우드·고음질)", requiresLocalModel: false },
+  { id: "supertonic", label: "Supertonic-3 (CPU·초고속)", requiresLocalModel: false },
+  { id: "qwen3", label: "Qwen3 0.6B (성우·GPU)", requiresLocalModel: true },
+  { id: "qwen3_clone", label: "Qwen3 0.6B (원음 클론)", requiresLocalModel: true },
+];
+
 let liveTtsDubber = null;
 let liveTtsTickTimer = null;
 let syncTtsMixerUI = null;
+
+function isTtsEngineAvailable(engineId) {
+  const clean = normalizeTtsEngineChoice(engineId);
+  const spec = TTS_ENGINE_CATALOG.find((item) => item.id === clean);
+  if (!spec || !spec.requiresLocalModel) return true;
+  if (!state.modelsData || !Array.isArray(state.modelsData.models)) return true;
+  const meta = findCatalogModelByPreset(clean);
+  if (!meta) return false;
+  return meta.installed !== false && meta.runtime_ready !== false;
+}
+
+function renderTtsEngineOptions() {
+  const available = TTS_ENGINE_CATALOG.filter((item) => isTtsEngineAvailable(item.id));
+  const allowedIds = new Set(available.map((item) => item.id));
+  const liveEngineSel = el("liveTtsEngine");
+  const settingsEngineSel = el("settingsTtsEngine");
+  const savedPrefs = loadTtsPrefs();
+  const prevChoice = normalizeTtsEngineChoice(liveEngineSel?.value || settingsEngineSel?.value || savedPrefs.engine || "supertonic");
+  const fallbackEngine = allowedIds.has(prevChoice)
+    ? prevChoice
+    : (allowedIds.has("supertonic") ? "supertonic" : (available[0]?.id || "supertonic"));
+  const fellBack = fallbackEngine !== prevChoice;
+
+  [liveEngineSel, settingsEngineSel].forEach((sel) => {
+    if (!sel) return;
+    sel.innerHTML = "";
+    available.forEach((item) => {
+      const opt = document.createElement("option");
+      opt.value = item.id;
+      opt.textContent = item.label;
+      sel.appendChild(opt);
+    });
+    sel.value = fallbackEngine;
+  });
+
+  if (fellBack) {
+    const voiceSel = el("liveTtsVoice");
+    const nextVoice = populateTtsVoiceOptions(voiceSel, fallbackEngine, "auto");
+    saveTtsPrefs({ ...savedPrefs, engine: fallbackEngine, voiceId: nextVoice });
+    if (liveTtsDubber && typeof liveTtsDubber.updateConfig === "function") {
+      liveTtsDubber.updateConfig({ engine: fallbackEngine, voiceId: nextVoice });
+    }
+  }
+  syncSettingsTtsMirrors();
+}
 
 function normalizeTtsEngineChoice(engine) {
   const clean = String(engine || "supertonic").trim().toLowerCase();
@@ -7696,8 +7748,11 @@ document.querySelectorAll("[data-quick-tts-engine]").forEach((btn) => {
     const eng = normalizeTtsEngineChoice(btn.dataset.quickTtsEngine);
     if (eng === "qwen3" || eng === "qwen3_clone") {
       const meta = findCatalogModelByPreset(eng);
-      if (meta && meta.installed === false) {
-        showToast(`${meta.title || eng} — 미설치 모델`, "모델 관리 창에서 먼저 설치한 뒤 선택해 주세요.", true);
+      if (meta && (meta.installed === false || meta.runtime_ready === false)) {
+        const missingNote = meta.installed === false
+          ? "모델 관리 창에서 먼저 설치한 뒤 선택해 주세요."
+          : "Qwen3-TTS 격리 런타임(qwen_tts_venv)이 없어 실행할 수 없습니다.";
+        showToast(`${meta.title || eng} — 사용 불가`, missingNote, true);
         closeAllToolbarDropdowns();
         if (typeof openModelManagerModal === "function") openModelManagerModal();
         return;

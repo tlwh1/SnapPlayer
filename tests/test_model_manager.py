@@ -229,3 +229,24 @@ def test_model_manager_modal_category_tabs_ui_contract() -> None:
     assert "modelInstalledOnly" in js
     assert ".model-tabs" in css
     assert ".pill-cat-tts" in css
+
+
+def test_list_models_reports_qwen3_tts_runtime_readiness(tmp_path: Path) -> None:
+    """Qwen3-TTS 모델은 모델 캐시와 별개로 qwen_tts_venv 런타임 존재 여부를 runtime_ready로 보고해야 합니다."""
+    models_dir = tmp_path / "models"
+    _create_fake_hf_cache(models_dir, "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", b"tts" * 256)
+    fake_py = tmp_path / "qwen_tts_venv" / "Scripts" / "python.exe"
+
+    svc_no_rt = ModelStorageService(AppSettings(models_cache_dir=str(models_dir), qwen_tts_python=fake_py))
+    by_id_no_rt = {m["model_id"]: m for m in svc_no_rt.list_models()["models"]}
+    assert by_id_no_rt["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"]["installed"] is True
+    assert by_id_no_rt["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"]["runtime_ready"] is False
+    assert by_id_no_rt["Qwen/Qwen3-TTS-12Hz-0.6B-Base"]["installed"] is False
+    assert by_id_no_rt["Qwen/Qwen3-TTS-12Hz-0.6B-Base"]["runtime_ready"] is False
+    assert by_id_no_rt["Systran/faster-whisper-large-v3"]["runtime_ready"] is True
+
+    fake_py.parent.mkdir(parents=True, exist_ok=True)
+    fake_py.write_text("stub", encoding="utf-8")
+    by_id_rt = {m["model_id"]: m for m in svc_no_rt.list_models()["models"]}
+    assert by_id_rt["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"]["runtime_ready"] is True
+
