@@ -1896,9 +1896,27 @@ const LEGACY_PLAYER_SETTINGS_STORAGE_KEY = "substream.playerSettings.v1";
 let _settingsModalDirty = false;
 let _settingsModalLastReapplyScope = "retranslate_only";
 
+let _pipeFocusTimer = null;
+
+function focusSettingsPipelineCard(cardId) {
+  const card = el(cardId);
+  if (!card) return;
+  card.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  card.classList.remove("is-focus-pulse");
+  // 연속 클릭 시 애니메이션 재트리거
+  void card.offsetWidth;
+  card.classList.add("is-focus-pulse");
+  if (_pipeFocusTimer) clearTimeout(_pipeFocusTimer);
+  _pipeFocusTimer = setTimeout(() => {
+    card.classList.remove("is-focus-pulse");
+  }, 1100);
+}
+
 function setSettingsModalTab(tabId = "quick") {
-  const validTabs = new Set(["quick", "dubbing", "source", "storage", "advanced", "shortcuts"]);
-  const activeTab = validTabs.has(tabId) ? tabId : "quick";
+  const legacyTabMap = { dubbing: "quick", source: "quick", advanced: "quick" };
+  const mappedTab = legacyTabMap[tabId] || tabId;
+  const validTabs = new Set(["quick", "storage", "shortcuts"]);
+  const activeTab = validTabs.has(mappedTab) ? mappedTab : "quick";
   document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
     const active = btn.dataset.settingsTab === activeTab;
     btn.classList.toggle("is-active", active);
@@ -1909,6 +1927,9 @@ function setSettingsModalTab(tabId = "quick") {
   });
   if (activeTab === "storage") {
     refreshSystemCacheStats();
+  }
+  if (tabId === "dubbing") {
+    focusSettingsPipelineCard("settingsPipeTtsCard");
   }
 }
 
@@ -1963,6 +1984,81 @@ function syncSettingsTtsMirrors() {
   }
   if (typeof syncTtsMixerUI === "function") {
     syncTtsMixerUI();
+  }
+  syncSettingsPipelineSummary();
+}
+
+function syncSettingsPipelineSummary() {
+  // 1단계: 음성인식 / 자막 소스 요약
+  const asrSumEl = el("pipeSummaryAsr");
+  if (asrSumEl) {
+    const prio = document.querySelector('input[name="playerSourcePriority"]:checked')?.value || "auto";
+    const modeLabel = prio === "subtitles" ? "CC우선" : prio === "ocr" ? "하드섭" : "ASR";
+    const presetVal = el("playerAsrPreset")?.value || "accurate_v3";
+    const asrShortMap = {
+      accurate_v3: "Whisper v3",
+      english_fast: "Distil-v3",
+      turbo: "Turbo",
+      medium: "Medium",
+      small: "Small",
+      base: "Base",
+    };
+    const presetText = el("playerAsrPreset")?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim();
+    const asrLabel = asrShortMap[presetVal] || presetText || presetVal;
+    const langVal = el("playerSourceLang")?.value || "auto";
+    const langMap = { auto: "자동", ja: "일본어", en: "영어", zh: "중국어", ko: "한국어" };
+    const langLabel = langMap[langVal] || langVal;
+    asrSumEl.textContent = `${modeLabel} · ${asrLabel} (${langLabel})`;
+  }
+
+  // 2단계: 번역 모델 / 말투 요약
+  const transSumEl = el("pipeSummaryTrans");
+  const backend = el("playerTranslatorBackend")?.value || "llm_local";
+  el("settingsPipeTransCard")?.classList.toggle("is-passthrough", backend === "passthrough");
+  if (transSumEl) {
+    if (backend === "passthrough") {
+      transSumEl.textContent = "번역 끔 (원문 표시)";
+    } else {
+      let modelLabel = "로컬 LLM";
+      if (backend === "openai_compat") {
+        modelLabel = (el("playerLlmModel")?.value || "외부 LLM").trim();
+      } else {
+        const localVal = el("playerLocalLlmModel")?.value || "";
+        const localShortMap = {
+          index_translate_9b: "Index-9B",
+          gemma_3_12b: "Gemma-12B",
+          translategemma_12b: "TransGemma-12B",
+          translategemma_4b_e2b: "E2B-Fast",
+        };
+        const optText = el("playerLocalLlmModel")?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim();
+        modelLabel = localShortMap[localVal] || optText || localVal || "로컬 LLM";
+      }
+      const regVal = el("playerPreferredRegister")?.value || "auto";
+      const regMap = { auto: "자동말투", casual: "반말", polite: "해요체", formal: "격식체" };
+      transSumEl.textContent = `${modelLabel} · ${regMap[regVal] || regVal}`;
+    }
+  }
+
+  // 3단계: 스피커 / AI 더빙 요약
+  const ttsSumEl = el("pipeSummaryTts");
+  const ttsEnabled = Boolean((el("settingsTtsEnabled") || el("liveTtsEnabled"))?.checked);
+  el("settingsPipeTtsCard")?.classList.toggle("is-tts-off", !ttsEnabled);
+  if (ttsSumEl) {
+    if (!ttsEnabled) {
+      ttsSumEl.textContent = "더빙 끔 (자막 전용)";
+    } else {
+      const engVal = normalizeTtsEngineChoice(el("settingsTtsEngine")?.value || el("liveTtsEngine")?.value || "supertonic");
+      const engMap = {
+        supertonic: "Supertonic",
+        qwen3: "Qwen3",
+        qwen3_clone: "음성복제",
+        edge_tts: "Edge",
+      };
+      const voiceSel = el("settingsTtsVoice") || el("liveTtsVoice");
+      const voiceRaw = voiceSel?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim() || "자동";
+      const speedVal = (el("settingsTtsSpeed") || el("liveTtsSpeed"))?.value || "1.0";
+      ttsSumEl.textContent = `${engMap[engVal] || engVal} · ${voiceRaw} (${speedVal}x)`;
+    }
   }
 }
 
@@ -2214,6 +2310,7 @@ function updatePlayerSettingSummary() {
   if (settingsBadge) {
     settingsBadge.textContent = text;
   }
+  syncSettingsPipelineSummary();
 
   const quickChipText = el("playerQuickProfileChipText");
   if (quickChipText) {
@@ -3240,6 +3337,7 @@ function updatePlayerTranslatorFields() {
   const mode = el("playerTranslatorBackend").value;
   el("playerLlmExtraBox").classList.toggle("hidden", mode !== "openai_compat");
   el("playerLocalModelBox")?.classList.toggle("hidden", mode !== "llm_local");
+  syncSettingsPipelineSummary();
 }
 
 const TTS_PREFS_STORAGE_KEY = "substream.ttsPrefs.v1";
@@ -7096,6 +7194,13 @@ if (el("settingsModal")) {
 document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
     setSettingsModalTab(btn.dataset.settingsTab || "quick");
+  });
+});
+
+document.querySelectorAll("#settingsPipelineStrip [data-pipe-focus]").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    setSettingsModalTab("quick");
+    focusSettingsPipelineCard(chip.dataset.pipeFocus);
   });
 });
 if (el("settingsOpenModelsBtn")) {

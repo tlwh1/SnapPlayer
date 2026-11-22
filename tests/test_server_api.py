@@ -101,7 +101,13 @@ def test_index_serves_html() -> None:
     assert 'id="tabSettingsBtn"' in resp.text
     assert 'id="settingsModal"' in resp.text
     assert 'data-settings-tab="quick"' in resp.text
-    assert 'data-settings-tab="dubbing"' in resp.text
+    assert 'data-settings-tab="storage"' in resp.text
+    assert 'data-settings-tab="shortcuts"' in resp.text
+    assert 'id="settingsPipelineStrip"' in resp.text
+    assert 'id="settingsPipeAsrCard"' in resp.text
+    assert 'id="settingsPipeTransCard"' in resp.text
+    assert 'id="settingsPipeTtsCard"' in resp.text
+    assert 'id="settingsTtsEngine"' in resp.text
     assert 'data-translation-profile="e2b_fast"' in resp.text
     assert 'id="playerQuickProfileBtn"' in resp.text
     assert 'data-lang-profile="ja"' in resp.text
