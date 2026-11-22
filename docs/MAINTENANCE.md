@@ -1,0 +1,104 @@
+# SnapPlayer 유지보수 · 아키텍처 가이드
+
+이 문서는 SnapPlayer의 계층 구조, 품질 고도화 파이프라인, 규칙 확장 지점, API·UI 옵션 추가 체크리스트 및 트러블슈팅 절차를 정리한 **개발·유지보수용 핸드북**입니다.
+
+---
+
+## 1. 계층 아키텍처
+
+```mermaid
+flowchart LR
+  UI["웹 UI<br/>(ui/index.html · app.js · modules/)"] -->|HTTP / SSE| API["FastAPI 라우터<br/>(api/schemas.py · api/routers/)"]
+  API --> SVC["서비스 계층<br/>(core/service/live_player_service.py · pipeline_service.py · translation_helper.py · tts_dubbing_service.py)"]
+  SVC --> DOM["도메인 모델 · 포트<br/>(core/domain/models.py · interfaces.py)"]
+  SVC --> INFRA["인프라 어댑터 & 품질 모듈<br/>(core/infra/asr · translation · tts · subtitle · media · repository)"]
+  INFRA --> DATA["영구 저장소 & 로컬 런타임<br/>(data/*.db · models · runtime · output/)"]
+```
+
+### 계층별 책임 경계
+
+| 계층 | 주요 경로 | 책임 및 변경 규칙 |
+| :--- | :--- | :--- |
+| **프레젠테이션(UI)** | [`ui/index.html`](../ui/index.html), [`ui/app.js`](../ui/app.js), [`ui/modules/`](../ui/modules/) | 상태 스토어([`store.js`](../ui/modules/store.js), [`core-state.js`](../ui/modules/core-state.js)) · SSE 이벤트 수신 · 사용자 설정(`localStorage`) 관리. 백엔드 로직 직접 구현 금지 |
+| **API / 전송(Transport)** | [`api/schemas.py`](../api/schemas.py), [`api/routers/`](../api/routers/), [`server.py`](../server.py) | Pydantic 스키마 검증, 요청 파라미터 → 도메인 옵션(`PipelineOptions`, `LivePlayerOptions`) 매핑, 로컬 전용 접근 가드 |
+| **애플리케이션 서비스** | [`core/service/`](../core/service/) | 실시간 스트리밍 스케줄링([`live/`](../core/service/live/)), 청크 번역/품질 게이트 조율([`translation_helper.py`](../core/service/translation_helper.py)), TTS 더빙 큐/화자 라우팅([`tts_dubbing_service.py`](../core/service/tts_dubbing_service.py)) |
+| **도메인** | [`core/domain/models.py`](../core/domain/models.py), [`core/domain/interfaces.py`](../core/domain/interfaces.py) | `AsrSegment`, `SubtitleSegment`, `PipelineOptions`, `LivePlayerOptions` 등 순수 데이터 모델 및 어댑터 추상 계약 |
+| **인프라 / 품질 엔진** | [`core/infra/`](../core/infra/) | 외부 엔진(`llama.cpp`, `faster-whisper`, `edge-tts`, `supertonic`, `qwen3`, `yt-dlp`) 및 순수 한국어 품질 규칙/DB 리포지토리 |
+
+---
+
+## 2. 품질 엔진 · 규칙 유지보수 치트시트
+
+새 영상에서 어색한 자막 표현, 오인식, TTS 어색한 숫자·외래어 발음을 발견했을 때 수정할 정확한 파일 매핑입니다.
+
+| 개선 영역 | 수정 대상 파일 | 핵심 심볼 / 구조 | 비고 |
+| :--- | :--- | :--- | :--- |
+| **TTS 구어체 발음/약어 사전** | [`core/infra/tts/pronunciation_rules_ko.json`](../core/infra/tts/pronunciation_rules_ko.json)<br/>사용자 커스텀: `data/tts_pronunciation_overrides.json` | `acronyms`, `brand_terms`, `units`, `native_counters`, `sino_counters` | 코드 수정 없이 JSON만 추가해도 자동 반영 (`data/tts_pronunciation_overrides.json` 우선 병합) |
+| **TTS 한국어 숫자·수사 읽기** | [`core/infra/tts/korean_number_reader.py`](../core/infra/tts/korean_number_reader.py)<br/>[`core/infra/tts/pronunciation_ko.py`](../core/infra/tts/pronunciation_ko.py) | `normalize_korean_tts_text()` | 기수/서수, 소수·퍼센트·페이지 등 단위 조사 결합 규칙 |
+| **직역투·전문용어·ASR 오인식 교정** | [`core/infra/translation/terminology_ko.py`](../core/infra/translation/terminology_ko.py) | `correct_korean_translation_calques()` | `저랑→나랑`, `당신이→네가`, `보여드릴게→보여줄게`, 사진·보정·일반 오역 규칙 |
+| **반말/해요체 어조 일관성** | [`core/infra/translation/register_consistency.py`](../core/infra/translation/register_consistency.py) | `detect_korean_register()`, `convert_korean_register()`, `SpeakerRegisterTracker` | 화자별 우세 어조 추적 및 문장 종결/다문장·줄바꿈 해체 변환 |
+| **Selective Quality Gate (선별 2차 구제)** | [`core/infra/translation/quality_gate.py`](../core/infra/translation/quality_gate.py)<br/>[`core/service/translation_helper.py`](../core/service/translation_helper.py) | `detect_translation_quality_risks()`, `score_translation_candidate()`, `select_best_translation_candidate()` | 위험 신호(미번역·축약/팽창·직역투·어조 이탈) 감지 후 다중 후보(`temperature=0.38/0.58`) 재랭킹 |
+| **자동 용어집 백그라운드 시딩** | [`core/infra/translation/glossary_extractor.py`](../core/infra/translation/glossary_extractor.py)<br/>[`core/service/live_player_service.py`](../core/service/live_player_service.py) | `extract_glossary_with_translator()`, `_maybe_start_auto_glossary()`, `_effective_glossary()` | 수동 용어집 우선순위 유지 + `auto_glossary_ready` SSE 이벤트 발행 |
+| **미완결 절 합본 번역 · 시간축 투영** | [`core/infra/translation/clause_projection.py`](../core/infra/translation/clause_projection.py) | 절 단위 병합 및 원 타임스탬프 구간 분할 투영 | 어순 차이로 인한 앞뒤 잘림 방지 |
+| **메타데이터 ASR 핫워드 · 문맥 시딩** | [`core/infra/media/metadata_context.py`](../core/infra/media/metadata_context.py) | 영상 제목·설명·챕터 → `asr_hotwords`, `media_context` | 초면 영상 도메인 사전 준비 |
+| **유튜브 자동 CC 절 경계 정리** | [`core/infra/asr/vad_segmenter.py`](../core/infra/asr/vad_segmenter.py)<br/>[`core/infra/subtitle/extractor.py`](../core/infra/subtitle/extractor.py) | `find_en_dangling_tail_count()`, `_rebalance_punctuationless_cc_segments()` | 구두점 없는 자동 자막 꼬리 토큰(`as it`, `that we` 등) 다음 절 이관 |
+
+---
+
+## 3. 새 파이프라인/설정 옵션 추가 체크리스트
+
+새 기능 플래그나 옵션을 추가할 때는 아래 순서를 누락 없이 통과시켜야 설정·API·일괄 큐·재처리·테스트 간 불일치를 막을 수 있습니다.
+
+1. **도메인 모델**: [`core/domain/models.py`](../core/domain/models.py)의 `PipelineOptions`와 `LivePlayerOptions` 모두에 기본값과 함께 필드 추가
+2. **환경 설정(필요 시)**: [`config.py`](../config.py) `AppSettings` + [`.env.example`](../.env.example) 동기화
+3. **API 스키마 & 라우터**:
+   - [`api/schemas.py`](../api/schemas.py) (`CreateJobRequest`, `CreatePlayerSessionRequest`)
+   - [`api/routers/jobs.py`](../api/routers/jobs.py) (`_create_registered_job` — `CreateBatchQueueRequest`가 `_run_queued_job_item`을 통해 자동 상속)
+   - [`api/routers/player.py`](../api/routers/player.py) (`create_player_session`)
+4. **프론트엔드 UI**:
+   - [`ui/index.html`](../ui/index.html): 설정 모달(`#settingsModal`), 일괄 스튜디오(`#batchWorkspace`), 재처리 모달(`#reprocessModal`)
+   - [`ui/app.js`](../ui/app.js): `savePlayerSettings()`, `loadSavedPlayerSettings()`, `resetPlayerSettingsBtn`, `startLiveSession()` 요청 본문, `openReprocessModal` / `confirmReprocessModalBtn` 동기화, 이벤트 리스너
+   - [`ui/modules/batch-studio.js`](../ui/modules/batch-studio.js): `buildBatchJobPayload()` (`forcePassthrough` 분기 포함)
+5. **계약 & 회귀 테스트**:
+   - [`tests/test_server_api.py`](../tests/test_server_api.py): API 스키마/옵션 전달 및 HTML/JS ID 계약 검증
+   - [`tests/test_batch_studio_mode.cjs`](../tests/test_batch_studio_mode.cjs) 및 [`tests/test_ui_live_work.cjs`](../tests/test_ui_live_work.cjs): 프론트엔드 페이로드 및 상태 검증
+
+---
+
+## 4. 데이터 저장소 · 캐시 및 트러블슈팅
+
+### 주요 영구 파일 (`data/`)
+
+| 파일 / 폴더 | 역할 | 초기화 시 영향 |
+| :--- | :--- | :--- |
+| `data/session_states.db` | 실시간 플레이어 작업 진행본(zlib 압축 세그먼트/커버 구간) | 최근 영상 이어보기·저장 상태 초기화 |
+| `data/translation_cache.db` | 모델/옵션 키 기반 번역 문장 SQLite 캐시 | 동일 문장 재번역 발생 (재번역 캐시 우회는 UI 재처리 모달에서 선택 가능) |
+| `data/summary_cache.db` | 타임라인 요약 결과 캐시 | 요약 탭 재요청 시 재생성 |
+| `data/vocabulary.db` | 사전 클릭 저장 어학 단어장 | 개인 저장 단어장 초기화 (백업 권장) |
+| `data/runtime_prefs.json` | YouTube 캐시 상한 등 런타임 환경설정 영구값 | 기본값(`1024MB`) 복원 |
+| `data/tts_pronunciation_overrides.json` | 사용자 커스텀 TTS 발음 사전 (선택 생성) | 기본 사전(`pronunciation_rules_ko.json`)만 사용 |
+
+### 자주 확인하는 트러블슈팅 포인트
+
+- **수정된 UI가 브라우저에 안 보일 때**: 브라우저 강력 새로고침(`Ctrl+F5`) 실행 또는 `start_snapplayer.bat` 재실행(`--restart` 기본 동작으로 최신 코드 반영).
+- **이전 번역 결과가 캐시에서 계속 나올 때**: 플레이어 `재처리` 모달에서 **"기존 번역 캐시 무시하고 새로 번역"** 체크 후 재실행.
+- **실시간 자동 용어집(`auto_glossary`) 동작 확인**: 세션 시작 후 3문장 이상(120자 이상) 확보되면 백그라운드 스레드 `live-autoglossary-<session_id>`가 1회 실행되어 로그(`영상 자동 용어집 시딩 완료`)를 남기고 `auto_glossary_ready` SSE 이벤트를 전송함.
+- **특정 락 순서 주의**: [`LivePlayerSession`](../core/service/live_player_service.py)에서 `_cond` 보유 중 `_auto_glossary_lock`을 읽을 수 있으므로(`_build_snapshot_locked`), `_auto_glossary_lock` 내부에서 절대 `_cond`를 획득하지 않도록 유지할 것.
+
+---
+
+## 5. 표준 검증 명령어
+
+코드 변경 후 아래 전체 검증 통과를 기준으로 커밋합니다.
+
+```powershell
+# 1. Python 전체 회귀 테스트
+.venv\Scripts\python.exe -m pytest -q
+
+# 2. JS 문법 검증 + Node 프론트엔드 단위 테스트 (.cjs 전체)
+node --check ui\app.js
+node --check ui\modules\batch-studio.js
+node --check ui\modules\core-state.js
+node --check ui\tts-dubber.js
+node --test tests\*.cjs
+```
