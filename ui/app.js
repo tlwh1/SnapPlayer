@@ -2371,11 +2371,13 @@ function renderAutoRoutingBar() {
   title.textContent = "자동 라우팅";
   bar.appendChild(title);
 
-  const items = [
-    { lang: "영·유럽어", model: enLabel, zeroVram: parakeetReady },
-    { lang: "일본어", model: jaEffective, zeroVram: false },
-    { lang: "기타 다국어", model: "Large-v3", zeroVram: false },
-  ];
+  const items = [{ lang: "영·유럽어", model: enLabel, zeroVram: parakeetReady }];
+  if (jaEffective === "Anime-Whisper") {
+    items.push({ lang: "일본어", model: jaEffective, zeroVram: false });
+    items.push({ lang: "기타 다국어", model: "Large-v3", zeroVram: false });
+  } else {
+    items.push({ lang: "일본어·다국어", model: jaEffective, zeroVram: false });
+  }
   items.forEach((it) => {
     const chip = document.createElement("span");
     chip.className = `auto-route-chip${it.zeroVram ? " is-zero-vram" : ""}`;
@@ -7847,9 +7849,8 @@ document.querySelectorAll("[data-lang-profile]").forEach((btn) => {
     updatePlayerPresetDescription();
     onPlayerSettingChanged("full_asr");
     const labelMap = {
-      auto: "자동 스마트 통합 (일·영·다국어 Large-v3 · VAD 언어 자동고정)",
-      en: "영어·유럽어 초고속 (Parakeet v3 · 무VRAM)",
-      ja: "일본어 고정 (Large-v3 초정밀)",
+      auto: "자동 스마트 통합 (영·유럽어 Parakeet / 다국어 Large-v3)",
+      en: "영·유럽어 초고속 (Parakeet v3 · 무VRAM)",
     };
     showToast("언어 · 프리셋 적용", labelMap[lang] || labelMap.auto);
   });

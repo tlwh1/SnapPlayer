@@ -2856,6 +2856,10 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   gap: 10px;
 }
 
+.lang-profile-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .translation-profile-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -6249,6 +6253,12 @@ button.speaker-badge:hover,
   gap: 6px;
 }
 
+.pipe-seg-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
 .pipe-radio-pill {
   position: relative;
   display: flex;
@@ -6764,6 +6774,7 @@ button.speaker-badge:hover,
     padding: 12px 14px 16px;
   }
   .pipe-seg-3,
+  .pipe-seg-2,
   .pipe-mixer-sliders,
   .register-segment-group,
   .buffer-strategy-grid {

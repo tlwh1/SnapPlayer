@@ -36,6 +36,8 @@ def test_default_config_and_ui_use_auto_smart_preset(tmp_path: Path) -> None:
     assert settings.default_source_lang == "auto"
     assert settings.default_asr_preset == "accurate_v3"
     assert RECOMMENDED_ASR_PRESET_BY_LANG["auto"] == "accurate_v3"
+    assert RECOMMENDED_ASR_PRESET_BY_LANG["fr"] == "english_fast"
+    assert RECOMMENDED_ASR_PRESET_BY_LANG["ja"] == "accurate_v3"
     assert "auto" in ASR_PRESETS["accurate_v3"]["recommended_langs"]
     assert "en" in ASR_PRESETS["accurate_v3"]["recommended_langs"]
 

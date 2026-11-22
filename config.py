@@ -163,6 +163,9 @@ class AppSettings(BaseSettings):
 RECOMMENDED_ASR_PRESET_BY_LANG: dict[str, str] = {
     "ja": "accurate_v3",
     "en": "english_fast",
+    "es": "english_fast",
+    "fr": "english_fast",
+    "de": "english_fast",
     "zh": "accurate_v3",
     "ko": "accurate_v3",
     "auto": "accurate_v3",
@@ -173,7 +176,7 @@ ASR_PRESETS: dict[str, dict] = {
     "accurate_v3": {
         "label": "자동·통합 초정밀 · Large-v3 공통 추천 (일·영·다국어)",
         "short_label": "Large-v3 통합 추천",
-        "description": "원본 언어 '자동 감지' 시 유튜브 원어 트랙·초경량 무VRAM 음성 LID로 초반 언어를 먼저 판별해 영어·유럽어는 Parakeet v3(무VRAM), 일본어·다국어는 최적 모델로 스왑 없이 바로 실행합니다.",
+        "description": "원본 언어 '자동 감지' 시 유튜브 원어 트랙·초경량 무VRAM 음성 LID로 초반 언어를 먼저 판별해 영·유럽어는 Parakeet v3(무VRAM), 그 외 언어(일·중·다국어)는 Large-v3로 스왑 없이 바로 실행합니다.",
         "recommended": True,
         "recommended_langs": ["auto", "ja", "en", "zh"],
         "model": "Systran/faster-whisper-large-v3",

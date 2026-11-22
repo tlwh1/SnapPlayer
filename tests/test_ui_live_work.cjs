@@ -702,7 +702,7 @@ test("renderAutoRoutingBar and summary chips display live auto-routed ASR model 
   const bar = ctx.document.getElementById("playerAutoRouteBar");
   ctx.renderAutoRoutingBar();
   assert.equal(bar.classList.contains("hidden"), false);
-  assert.equal(bar.children.length, 4);
+  assert.equal(bar.children.length, 3);  // 제목 + 영·유럽어 + 일본어·다국어 2분류
 
   // 수동 언어 고정 시 자동 라우팅 안내 바 숨김
   elements.get("playerSourceLang").value = "ja";
