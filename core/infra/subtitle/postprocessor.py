@@ -139,6 +139,10 @@ def filter_asr_segments(
                 avg_logprob=seg.avg_logprob,
                 no_speech_prob=seg.no_speech_prob,
                 words=seg.words,
+                speaker=getattr(seg, "speaker", ""),
+                speaker_gender=getattr(seg, "speaker_gender", ""),
+                voice_id=getattr(seg, "voice_id", ""),
+                speech_onset_sec=getattr(seg, "speech_onset_sec", None),
             )
         )
     return filtered
@@ -238,6 +242,7 @@ def postprocess_subtitle_segments(
                 speaker=getattr(seg, "speaker", ""),
                 speaker_gender=getattr(seg, "speaker_gender", ""),
                 voice_id=getattr(seg, "voice_id", ""),
+                speech_onset_sec=getattr(seg, "speech_onset_sec", None),
             )
         )
     return result

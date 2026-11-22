@@ -13,6 +13,7 @@ from config import AppSettings
 from core.logger import get_logger
 from core.domain.interfaces import TranslationCacheRepositoryInterface, TranslatorInterface
 from core.domain.models import AsrSegment, LivePlayerOptions, PipelineOptions, SubtitleSegment
+from core.infra.asr.vad_segmenter import join_asr_words_text
 from core.infra.subtitle.postprocessor import wrap_korean_subtitle
 from core.infra.translation.clause_projection import (
     ClauseTranslationItem,
@@ -843,12 +844,13 @@ def translate_chunk_with_cache(
                 index=seg.index,
                 start_sec=part[0].start_sec,
                 end_sec=part[-1].end_sec,
-                text="".join(word.text for word in part).strip(),
+                text=join_asr_words_text(part, lang=seg.language or source_lang),
                 language=seg.language, avg_logprob=seg.avg_logprob,
                 no_speech_prob=seg.no_speech_prob, words=part,
                 speaker=getattr(seg, "speaker", ""),
                 speaker_gender=getattr(seg, "speaker_gender", ""),
                 voice_id=getattr(seg, "voice_id", ""),
+                speech_onset_sec=round(float(part[0].start_sec), 3),
             ) for part in (words[:split_at], words[split_at:])]
             child_subs = translate_chunk_with_cache(
                 children, translator, cache_repo,

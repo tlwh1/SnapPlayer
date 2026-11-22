@@ -507,6 +507,22 @@ def _join_word_group_text(
     return buf_s.strip()
 
 
+def join_asr_words_text(words: Sequence[Any], *, lang: Optional[str] = None) -> str:
+    """단어 타임스탬프 배열을 언어·토크나이저 특성에 맞게 공백을 보존해 원문 문자열로 결합합니다."""
+    items = [_extract_word_fields(w) for w in (words or ())]
+    items = [it for it in items if it[0].strip()]
+    if not items:
+        return ""
+    sample_text = "".join(it[0] for it in items[:60])
+    spaceless = is_spaceless_cjk(lang, sample_text)
+    preserve_subword_spaces = (not spaceless) and any(it[0][:1].isspace() for it in items)
+    return _join_word_group_text(
+        items,
+        spaceless=spaceless,
+        preserve_subword_spaces=preserve_subword_spaces,
+    )
+
+
 def split_words_to_cues(
     words: Sequence[Any],
     *,

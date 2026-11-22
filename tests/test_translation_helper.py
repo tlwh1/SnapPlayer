@@ -348,3 +348,66 @@ def test_korean_to_foreign_target_translation_prompts_and_wrapping(tmp_path) -> 
     assert out[0].translated_text == "My heart rate rises easily even with light jogging."
     assert out[0].target_lang == "en"
     assert out[1].translated_text == "[Music]"
+
+
+def test_long_translation_split_preserves_spaces_for_parakeet_stripped_words() -> None:
+    """선행 공백이 제거된 AsrWord(Parakeet 등)를 2줄 초과 재분할할 때도 영문 띄어쓰기가 붙지 않아야 합니다."""
+    from core.infra.asr.vad_segmenter import join_asr_words_text
+
+    parakeet_words = [
+        AsrWord("We", 528.30, 528.55, 1.0),
+        AsrWord("returned", 528.55, 528.95, 1.0),
+        AsrWord("the", 528.95, 529.10, 1.0),
+        AsrWord("following", 529.10, 529.55, 1.0),
+        AsrWord("day", 529.55, 529.85, 1.0),
+        AsrWord("for", 529.85, 530.05, 1.0),
+        AsrWord("sunset", 530.05, 530.60, 1.0),
+        AsrWord("where", 530.65, 530.90, 1.0),
+        AsrWord("the", 530.90, 531.05, 1.0),
+        AsrWord("light", 531.05, 531.25, 1.0),
+        AsrWord("was", 531.25, 531.40, 1.0),
+        AsrWord("different.", 531.40, 531.85, 1.0),
+    ]
+    assert join_asr_words_text(parakeet_words, lang="en") == (
+        "We returned the following day for sunset where the light was different."
+    )
+    assert join_asr_words_text(
+        [AsrWord("今日", 0.0, 0.2), AsrWord("は", 0.2, 0.4), AsrWord("晴れ", 0.4, 0.7)],
+        lang="ja",
+    ) == "今日は晴れ"
+
+    seg = AsrSegment(
+        index=150,
+        start_sec=528.30,
+        end_sec=531.85,
+        text="We returned the following day for sunset where the light was different.",
+        language="en",
+        words=parakeet_words,
+        speech_onset_sec=528.30,
+    )
+
+    class LongThenShortTranslator:
+        def translate_batch(self, texts, **kwargs):
+            out = []
+            for t in texts:
+                if t == seg.text:
+                    out.append("다음 날 해 질 녘에 빛이 아주 조금 다르게 비치는 현장을 확인하려고 우리는 다시 그곳으로 돌아갔었어.")
+                else:
+                    out.append(f"번역: {t[:18]}")
+            return out
+
+    res = translate_chunk_with_cache(
+        [seg],
+        LongThenShortTranslator(),
+        None,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="parakeet-split-test",
+        use_cache=False,
+        context_before=[],
+    )
+    assert len(res) == 2
+    for sub in res:
+        assert " " in sub.source_text
+        assert "Wereturned" not in sub.source_text
+        assert sub.speech_onset_sec is not None
