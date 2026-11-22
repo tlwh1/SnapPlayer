@@ -53,6 +53,7 @@ function createSummaryController({
   onJumpToTranscript = null,
   onKeywordFilter = null,
   onTabChange = null,
+  onSummaryChange = null,
 }) {
   const ctrl = {
     activeTab: "primary",
@@ -182,6 +183,13 @@ function createSummaryController({
       ctrl.lastElapsedSec = null;
       ctrl.lastCached = false;
       ctrl._setBadge(hasFastCcSource() ? "CC 가능" : "", { visible: hasFastCcSource() });
+      if (typeof onSummaryChange === "function") {
+        try {
+          onSummaryChange(null);
+        } catch {
+          // 콜백 오류가 초기화 흐름을 막지 않도록 보호
+        }
+      }
       if (ctrl.activeTab !== "primary") {
         ctrl.switchTab("primary");
       }
@@ -296,6 +304,13 @@ function createSummaryController({
         ctrl.error = "";
         const itemCount = Array.isArray(ctrl.summary?.timeline) ? ctrl.summary.timeline.length : 0;
         ctrl._setBadge(itemCount ? `${itemCount}구간` : "완료", { loading: false, visible: true });
+        if (typeof onSummaryChange === "function") {
+          try {
+            onSummaryChange(ctrl.summary);
+          } catch {
+            // 챕터 동기화 콜백 예외 격리
+          }
+        }
         ctrl.render();
         if (forceRefresh && !quiet) {
           showToast("요약 타임라인 갱신", `${itemCount}개 타임라인 구간으로 체계화했습니다.`);

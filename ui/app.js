@@ -3088,6 +3088,10 @@ function renderBufferMap(opts = null) {
   syncCurrentChapterUI(cur);
 }
 
+function isGeneratedChapterSource(source = state.liveChapterSource) {
+  return source === "ai_summary" || source === "extractive_summary";
+}
+
 function getChapterDisplayTitle(ch, idx = 0) {
   const trn = String(ch?.translated_title || "").trim();
   const raw = String(ch?.title || "").trim();
@@ -3098,7 +3102,8 @@ function renderChapterTicks(dur) {
   const chLayer = el("bufferChapterLayer");
   if (!chLayer) return;
   const chapters = Array.isArray(state.liveChapters) ? state.liveChapters : [];
-  const chapKey = `${Number(dur || 0).toFixed(2)}|${chapters.length}|${chapters[0]?.start_sec ?? ""}|${chapters.map((c) => c.translated_title || c.title || "").join("|")}`;
+  const chapSource = String(state.liveChapterSource || "");
+  const chapKey = `${Number(dur || 0).toFixed(2)}|${chapSource}|${chapters.length}|${chapters[0]?.start_sec ?? ""}|${chapters.map((c) => c.translated_title || c.title || "").join("|")}`;
   if (chapKey === _bufferRenderCache.lastChapterKey) return;
   _bufferRenderCache.lastChapterKey = chapKey;
 
@@ -3106,18 +3111,20 @@ function renderChapterTicks(dur) {
   if (!dur || dur <= 0 || !chapters.length) {
     return;
   }
+  const isGen = isGeneratedChapterSource(chapSource);
+  const srcPrefix = chapSource === "ai_summary" ? "[AI 챕터] " : isGen ? "[요약 챕터] " : "";
   const frag = document.createDocumentFragment();
   chapters.forEach((ch, idx) => {
     const startSec = Number(ch.start_sec || 0);
     if (startSec <= 0.5 || startSec >= dur - 0.5) return;
     const tick = document.createElement("div");
-    tick.className = "buffer-chapter-tick";
+    tick.className = isGen ? "buffer-chapter-tick is-ai-chapter" : "buffer-chapter-tick";
     tick.style.left = `${Math.max(0, Math.min(100, (startSec / dur) * 100))}%`;
     const dispTitle = getChapterDisplayTitle(ch, idx);
     const origTitle = String(ch.title || "").trim();
     tick.title = origTitle && dispTitle !== origTitle
-      ? `${formatClock(startSec)} · ${dispTitle} (${origTitle})`
-      : `${formatClock(startSec)} · ${dispTitle}`;
+      ? `${srcPrefix}${formatClock(startSec)} · ${dispTitle} (${origTitle})`
+      : `${srcPrefix}${formatClock(startSec)} · ${dispTitle}`;
     frag.appendChild(tick);
   });
   chLayer.replaceChildren(frag);
@@ -3157,17 +3164,36 @@ function positionChapterMenu() {
 function renderChapterMenuList(activeIdx = 0) {
   const listEl = el("liveChapterMenuList");
   const titleEl = el("liveChapterMenuTitle");
+  const badgeEl = el("liveChapterTranslateState");
   if (!listEl) return;
   const chapters = Array.isArray(state.liveChapters) ? state.liveChapters : [];
+  const chapSource = String(state.liveChapterSource || "");
+  const isAiGen = chapSource === "ai_summary";
+  const isExtGen = chapSource === "extractive_summary";
+  const isGen = isAiGen || isExtGen;
   if (titleEl) {
-    titleEl.textContent = `유튜브 챕터 (${chapters.length}개)`;
+    titleEl.textContent = isAiGen
+      ? `✨ AI 생성 챕터 (${chapters.length}개)`
+      : isExtGen
+      ? `📋 요약 생성 챕터 (${chapters.length}개)`
+      : `유튜브 챕터 (${chapters.length}개)`;
+  }
+  if (badgeEl && isGen) {
+    badgeEl.textContent = isAiGen ? "AI 요약 자동 생성" : "구간 요약 자동 생성";
+    badgeEl.classList.add("chapter-pop-status");
+    badgeEl.classList.toggle("is-ai-generated", isAiGen);
+    badgeEl.classList.toggle("is-extractive-generated", isExtGen);
+    badgeEl.classList.remove("hidden");
+  } else if (badgeEl && !isGen) {
+    badgeEl.classList.remove("is-ai-generated", "is-extractive-generated");
   }
   listEl.innerHTML = "";
   chapters.forEach((ch, idx) => {
     const startSec = Number(ch.start_sec || 0);
     const disp = getChapterDisplayTitle(ch, idx);
     const orig = String(ch.title || "").trim();
-    const hasDiff = Boolean(orig && disp !== orig);
+    const summarySub = isGen ? String(ch.summary || "").replace(/\*\*/g, "").trim() : "";
+    const subLine = !isGen && orig && disp !== orig ? orig : summarySub && summarySub !== disp ? summarySub : "";
 
     const itemBtn = document.createElement("button");
     itemBtn.type = "button";
@@ -3175,8 +3201,10 @@ function renderChapterMenuList(activeIdx = 0) {
     itemBtn.dataset.idx = String(idx);
     itemBtn.dataset.startSec = String(startSec);
     if (idx === activeIdx) itemBtn.classList.add("is-active");
-    itemBtn.title = hasDiff
-      ? `${formatClock(startSec)} · ${disp}\n원문: ${orig}`
+    itemBtn.title = !isGen && subLine
+      ? `${formatClock(startSec)} · ${disp}\n원문: ${subLine}`
+      : isGen && subLine
+      ? `[요약 생성 챕터] ${formatClock(startSec)} · ${disp}\n${subLine}`
       : `${formatClock(startSec)} · ${disp}`;
 
     const timeSpan = document.createElement("span");
@@ -3191,10 +3219,10 @@ function renderChapterMenuList(activeIdx = 0) {
     mainSpan.textContent = disp;
     textsWrap.appendChild(mainSpan);
 
-    if (hasDiff) {
+    if (subLine) {
       const subSpan = document.createElement("span");
       subSpan.className = "chapter-item-sub";
-      subSpan.textContent = orig;
+      subSpan.textContent = subLine;
       textsWrap.appendChild(subSpan);
     }
 
@@ -3211,6 +3239,7 @@ function renderChapterMenuList(activeIdx = 0) {
 }
 
 async function translateLiveChaptersAsync(token) {
+  if (isGeneratedChapterSource(state.liveChapterSource)) return;
   const chapters = Array.isArray(state.liveChapters) ? state.liveChapters : [];
   if (!chapters.length) return;
   const activeSrcLang = state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto";
@@ -3289,22 +3318,44 @@ async function translateLiveChaptersAsync(token) {
   }
 }
 
-function setupChaptersForMedia(chapters) {
+function setupChaptersForMedia(chapters, { source = "" } = {}) {
   _chapterTranslateToken += 1;
   const curToken = _chapterTranslateToken;
   closeChapterMenu();
-  state.liveChapters = Array.isArray(chapters)
-    ? chapters.map((ch, idx) => ({
-        ...ch,
-        title: String(ch?.title || `챕터 ${idx + 1}`),
-        translated_title: String(ch?.translated_title || ""),
-      }))
-    : [];
+  const rawList = Array.isArray(chapters) ? chapters : [];
+  const inferredSource = source || (rawList.length ? String(rawList[0]?.source || "official") : "");
+  state.liveChapters = rawList.map((ch, idx) => ({
+    ...ch,
+    title: String(ch?.title || `챕터 ${idx + 1}`),
+    translated_title: String(ch?.translated_title || ""),
+    source: String(ch?.source || inferredSource || "official"),
+  }));
+  state.liveChapterSource = state.liveChapters.length ? inferredSource : "";
+
   const wrap = el("liveChapterWrap");
-  if (!wrap) return;
+  const labelEl = el("liveChapterLabel");
+  const badgeEl = el("liveChapterTranslateState");
+  const isGen = isGeneratedChapterSource(state.liveChapterSource);
+  if (wrap) {
+    wrap.classList.toggle("is-generated-chapters", isGen);
+  }
+  if (labelEl) {
+    labelEl.textContent =
+      state.liveChapterSource === "ai_summary"
+        ? "AI 챕터"
+        : state.liveChapterSource === "extractive_summary"
+        ? "요약 챕터"
+        : "챕터";
+  }
+  if (!wrap) {
+    return;
+  }
 
   if (!state.liveChapters.length) {
     wrap.classList.add("hidden");
+    if (badgeEl) badgeEl.classList.add("hidden");
+    _bufferRenderCache.lastChapterKey = "";
+    renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
     return;
   }
   wrap.classList.remove("hidden");
@@ -3312,7 +3363,33 @@ function setupChaptersForMedia(chapters) {
   renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
   renderChapterMenuList(0);
   syncCurrentChapterUI(el("liveVideo")?.currentTime || 0);
-  void translateLiveChaptersAsync(curToken);
+  if (state.liveChapterSource === "official") {
+    void translateLiveChaptersAsync(curToken);
+  }
+}
+
+function applySummaryChaptersIfMissing(summary) {
+  // 유튜브 공식 챕터가 이미 있는 영상은 원 챕터를 유지
+  if (state.liveChapterSource === "official" && Array.isArray(state.liveChapters) && state.liveChapters.length > 0) {
+    return;
+  }
+  const timeline = Array.isArray(summary?.timeline) ? summary.timeline : [];
+  if (!timeline.length) {
+    if (isGeneratedChapterSource(state.liveChapterSource)) {
+      setupChaptersForMedia([], { source: "" });
+    }
+    return;
+  }
+  const srcKind = summary?.generator_mode === "ai" ? "ai_summary" : "extractive_summary";
+  const generated = timeline.map((item, idx) => ({
+    start_sec: Math.max(0, Number(item?.start_sec || 0)),
+    end_sec: Math.max(0, Number(item?.end_sec || 0)),
+    title: String(item?.title || `구간 ${idx + 1}`).trim(),
+    translated_title: "",
+    summary: String(item?.summary || "").replace(/\*\*/g, "").trim(),
+    source: srcKind,
+  }));
+  setupChaptersForMedia(generated, { source: srcKind });
 }
 
 function syncCurrentChapterUI(curSec) {
@@ -3333,11 +3410,20 @@ function syncCurrentChapterUI(curSec) {
   if (active) {
     const disp = getChapterDisplayTitle(active, activeIdx);
     const orig = String(active.title || "").trim();
-    const label = `${formatClock(active.start_sec)} · ${disp}`;
+    const isGen = isGeneratedChapterSource(state.liveChapterSource);
+    const prefix = state.liveChapterSource === "ai_summary" ? "✨ " : isGen ? "📋 " : "";
+    const label = `${prefix}${formatClock(active.start_sec)} · ${disp}`;
     if (btnText.textContent !== label) btnText.textContent = label;
-    btn.title = orig && disp !== orig
-      ? `${label}\n원문: ${orig}\n클릭해 챕터 목록 열기`
-      : `${label}\n클릭해 챕터 목록 열기`;
+    if (isGen) {
+      const tagNote = state.liveChapterSource === "ai_summary"
+        ? "요약 타임라인에서 AI가 자동 생성한 챕터입니다 (공식 챕터 없음)"
+        : "구간 요약을 바탕으로 자동 생성된 챕터입니다 (공식 챕터 없음)";
+      btn.title = `${label}\n${tagNote}\n클릭해 챕터 목록 열기`;
+    } else {
+      btn.title = orig && disp !== orig
+        ? `${label}\n원문: ${orig}\n클릭해 챕터 목록 열기`
+        : `${label}\n클릭해 챕터 목록 열기`;
+    }
     btn.dataset.activeIdx = String(activeIdx);
   }
   // 재생 중 매 timeupdate마다 DOM을 재생성하면 클릭 이벤트가 증발하므로 .is-active만 갱신
@@ -9752,7 +9838,7 @@ liveSummaryCtrl = createSummaryController({
       translatorBackend: translator,
       translatorModel,
       llmBaseUrl: el("playerLlmBaseUrl")?.value?.trim() || "",
-      chapters: state.liveChapters || [],
+      chapters: state.liveChapterSource === "official" ? (state.liveChapters || []) : [],
     };
   },
   getRequestTarget: () => {
@@ -9779,6 +9865,7 @@ liveSummaryCtrl = createSummaryController({
       });
     }
   },
+  onSummaryChange: (summary) => applySummaryChaptersIfMissing(summary),
 });
 
 batchSummaryCtrl = createSummaryController({

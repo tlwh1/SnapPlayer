@@ -547,3 +547,57 @@ test("renderTtsEngineOptions hides uninstalled Qwen3 TTS engines from dropdowns 
   );
   assert.equal(liveSel.value, "supertonic");
 });
+
+test("applySummaryChaptersIfMissing populates distinguishable AI chapters only when official chapters are absent", () => {
+  const { ctx, state } = bootUiRuntime();
+  state.liveDurationSec = 900;
+  const wrap = ctx.document.getElementById("liveChapterWrap");
+  const label = ctx.document.getElementById("liveChapterLabel");
+  const btnText = ctx.document.getElementById("liveChapterBtnText");
+  const menuTitle = ctx.document.getElementById("liveChapterMenuTitle");
+  const statusBadge = ctx.document.getElementById("liveChapterTranslateState");
+
+  // 1) 공식 챕터가 없을 때 AI 요약 타임라인 -> AI 생성 챕터로 승격 + 구분 배지 적용
+  ctx.setupChaptersForMedia([]);
+  assert.equal(wrap.classList.contains("hidden"), true);
+  ctx.applySummaryChaptersIfMissing({
+    generator_mode: "ai",
+    timeline: [
+      { start_sec: 30, end_sec: 201, title: "모허 절벽 접근", summary: "**입장료 15유로** 안내" },
+      { start_sec: 201, end_sec: 329, title: "창작 영감 확보", summary: "사진 잡지 협업" },
+    ],
+  });
+  assert.equal(state.liveChapterSource, "ai_summary");
+  assert.equal(state.liveChapters.length, 2);
+  assert.equal(wrap.classList.contains("hidden"), false);
+  assert.equal(wrap.classList.contains("is-generated-chapters"), true);
+  assert.equal(label.textContent, "AI 챕터");
+  assert.match(btnText.textContent, /^✨ /);
+  assert.match(menuTitle.textContent, /AI 생성 챕터/);
+  assert.equal(statusBadge.textContent, "AI 요약 자동 생성");
+  assert.equal(statusBadge.classList.contains("is-ai-generated"), true);
+
+  // 2) 유튜브 공식 챕터가 이미 존재하면 요약 결과로 덮어쓰지 않고 공식 챕터 유지
+  ctx.setupChaptersForMedia([{ start_sec: 0, title: "Official Intro" }]);
+  assert.equal(state.liveChapterSource, "official");
+  assert.equal(wrap.classList.contains("is-generated-chapters"), false);
+  assert.equal(label.textContent, "챕터");
+  ctx.applySummaryChaptersIfMissing({
+    generator_mode: "ai",
+    timeline: [{ start_sec: 30, title: "AI Overwrite Attempt" }],
+  });
+  assert.equal(state.liveChapterSource, "official");
+  assert.equal(state.liveChapters[0].title, "Official Intro");
+
+  // 3) AI 생성 챕터 초기화(reset -> null) 시 깔끔하게 비워짐
+  ctx.setupChaptersForMedia([]);
+  ctx.applySummaryChaptersIfMissing({
+    generator_mode: "ai",
+    timeline: [{ start_sec: 10, title: "구간 A" }],
+  });
+  assert.equal(state.liveChapters.length, 1);
+  ctx.applySummaryChaptersIfMissing(null);
+  assert.equal(state.liveChapters.length, 0);
+  assert.equal(state.liveChapterSource, "");
+  assert.equal(wrap.classList.contains("hidden"), true);
+});

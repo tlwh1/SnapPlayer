@@ -84,6 +84,7 @@ const appStore = window.SubstreamStore.createStore({
   ytHlsSourceUrl: "",
   ytHlsFatalRecovered: false,
   liveChapters: [],
+  liveChapterSource: "",
   liveYoutubeSubtitleInfo: null,
   livePlaylist: [],
   livePlaylistIndex: -1,
