@@ -313,6 +313,7 @@ function buildBatchJobPayload(videoPath, formats, { forcePassthrough = false } =
     duration_sec: el("durationSec").value ? Number(el("durationSec").value) : null,
     glossary: el("batchGlossary")?.value || "",
     reflection_pass: forcePassthrough ? false : Boolean(el("batchReflectionPass")?.checked ?? false),
+    preferred_register: el("playerPreferredRegister")?.value || "auto",
     prefer_existing_subtitles: Boolean(el("batchPreferSubtitles")?.checked ?? false),
     prefer_hardsub_ocr: Boolean(el("batchPreferHardsubOcr")?.checked ?? false),
     hardsub_band: el("batchHardsubBand")?.value || "auto",

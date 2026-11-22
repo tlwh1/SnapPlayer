@@ -67,6 +67,7 @@ class CreateJobRequest(BaseModel):
     duration_sec: Optional[float] = None
     glossary: str = ""
     reflection_pass: bool = False
+    preferred_register: str = "auto"
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"

@@ -87,6 +87,7 @@ from core.infra.translation.register_consistency import (
     SpeakerRegisterTracker,
     format_bilingual_context_entry,
 )
+from core.infra.translation.terminology_ko import correct_korean_translation_calques
 from core.infra.translation.registry import TranslatorRegistry
 from core.infra.translation.scheduling import BACKGROUND, WorkCancelled
 from core.logger import get_logger
@@ -1330,6 +1331,7 @@ class LivePlayerSession:
                     draft_subs,
                     target_lang=tgt_lang,
                     speaker_registers=spk_regs,
+                    concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                 )
                 refine_kwargs: dict[str, Any] = {
                     "source_lang": src_lang,
@@ -1363,6 +1365,11 @@ class LivePlayerSession:
                 with self._cond:
                     if self.stop_flag or self.generation_id != epoch_gen:
                         continue
+                    tier2_batch_ctx = " ".join(
+                        part
+                        for part in (str(getattr(self.options, "media_title", "") or "").strip(), *src_texts)
+                        if part
+                    )
                     harmonized_refs = self._register_tracker.resolve_batch_targets(
                         [getattr(s, "speaker", "") for s in draft_subs],
                         src_texts,
@@ -1372,8 +1379,17 @@ class LivePlayerSession:
                         context_before=context_copy,
                     )
                     for orig_sub, raw_ref in zip(draft_subs, harmonized_refs):
+                        sanitized_ref = sanitize_translated_subtitle_text(raw_ref) or (raw_ref or "").strip()
+                        calque_fixed_ref = correct_korean_translation_calques(
+                            orig_sub.source_text,
+                            sanitized_ref or orig_sub.translated_text or orig_sub.source_text,
+                            source_lang=src_lang,
+                            target_lang=tgt_lang,
+                            batch_source_context=tier2_batch_ctx,
+                            custom_glossary=storage_prefix,
+                        )
                         cleaned = wrap_korean_subtitle(
-                            (raw_ref or orig_sub.translated_text or orig_sub.source_text).strip(),
+                            (calque_fixed_ref or orig_sub.translated_text or orig_sub.source_text).strip(),
                             max_line_chars=self.options.max_line_chars,
                             target_lang=tgt_lang,
                         )
@@ -2047,6 +2063,7 @@ class LivePlayerSession:
                     reflection_pass=self.options.reflection_pass,
                     register_tracker=self._register_tracker,
                     concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
+                    video_title=str(getattr(self.options, "media_title", "") or ""),
                     cancel_check=lambda: self._is_stale(epoch_gen),
                     allow_unresolved_fallback=True,
                 )
@@ -2947,6 +2964,7 @@ class LivePlayerSession:
                         defer_cache_write=tier2_async,
                         register_tracker=self._register_tracker,
                         concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
+                        video_title=str(getattr(self.options, "media_title", "") or ""),
                         cancel_check=lambda: self._is_stale(plan.epoch_gen),
                         allow_unresolved_fallback=True,
                     )

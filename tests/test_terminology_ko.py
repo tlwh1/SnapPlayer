@@ -247,3 +247,27 @@ def test_photo_editing_developing_and_luminosity_mask_asr_homophones() -> None:
         )
         == "물리학에서 지구 중력 아래 질량을 계산하는 방법이야."
     )
+
+
+def test_video_title_provides_automatic_domain_context_for_first_chunk(tmp_path) -> None:
+    cache = SqliteTranslationCache(tmp_path / "title_ctx_cache.db")
+    segs = [
+        AsrSegment(1, 0.0, 3.0, "I guide you through my entire image developing process.", language="en"),
+    ]
+
+    class TitleAwareTranslator:
+        def translate_batch(self, texts, **kwargs):
+            return ["내 전체 이미지 개발 과정을 안내해 줄게."]
+
+    out = translate_chunk_with_cache(
+        segs,
+        TitleAwareTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="test-model",
+        use_cache=True,
+        context_before=[],
+        video_title="Iceland Highlands Lightroom & Photoshop Workflow",
+    )
+    assert out[0].translated_text == "내 전체 이미지 보정 과정을 안내해 줄게."

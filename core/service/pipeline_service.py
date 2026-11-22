@@ -141,6 +141,7 @@ class PipelineService:
         glossary: str = "",
         reflection_pass: bool = False,
         register_tracker: Optional[SpeakerRegisterTracker] = None,
+        video_title: str = "",
     ) -> list[SubtitleSegment]:
         """캐시를 우선 조회한 뒤 미스된 대사만 번역기에 전달합니다."""
         return translate_chunk_with_cache(
@@ -156,6 +157,7 @@ class PipelineService:
             glossary=glossary,
             reflection_pass=reflection_pass,
             register_tracker=register_tracker,
+            video_title=video_title,
             work_priority=BATCH,
             allow_unresolved_fallback=True,
         )
@@ -269,7 +271,10 @@ class PipelineService:
         """ASR 또는 기존 자막 세그먼트를 배치 단위로 번역해 진행 이벤트를 발행합니다."""
         batch_size = max(1, options.translate_batch_size)
         total = max(1, len(segments))
-        reg_tracker = SpeakerRegisterTracker()
+        reg_tracker = SpeakerRegisterTracker(
+            preferred_register=getattr(options, "preferred_register", "auto") or "auto"
+        )
+        video_title = str(getattr(options, "media_title", "") or "")
         for start_idx in range(0, len(segments), batch_size):
             check_cancelled()
             chunk = segments[start_idx : start_idx + batch_size]
@@ -289,6 +294,7 @@ class PipelineService:
                 glossary=options.glossary,
                 reflection_pass=options.reflection_pass,
                 register_tracker=reg_tracker,
+                video_title=video_title,
             )
             pct = pct_start + ((start_idx + len(chunk)) / total) * pct_span
             for sub in batch_sub:
@@ -493,7 +499,10 @@ class PipelineService:
                 else max(media_info.duration_sec, 1.0)
             )
             time_offset = float(options.start_sec or 0.0)
-            stream_reg_tracker = SpeakerRegisterTracker()
+            stream_reg_tracker = SpeakerRegisterTracker(
+                preferred_register=getattr(options, "preferred_register", "auto") or "auto"
+            )
+            stream_video_title = str(getattr(options, "media_title", "") or getattr(media_info, "title", "") or "")
 
             prev_text = ""
             consecutive_same = 0
@@ -603,6 +612,7 @@ class PipelineService:
                                 glossary=options.glossary,
                                 reflection_pass=options.reflection_pass,
                                 register_tracker=stream_reg_tracker,
+                                video_title=stream_video_title,
                             )
                             for sub in batch_sub:
                                 translated_segments.append(sub)
@@ -641,6 +651,7 @@ class PipelineService:
                         glossary=options.glossary,
                         reflection_pass=options.reflection_pass,
                         register_tracker=stream_reg_tracker,
+                        video_title=stream_video_title,
                     )
                     for sub in batch_sub:
                         translated_segments.append(sub)

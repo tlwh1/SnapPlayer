@@ -323,6 +323,7 @@ def translate_chunk_with_cache(
     defer_cache_write: bool = False,
     register_tracker: Optional[SpeakerRegisterTracker] = None,
     concise_dubbing: bool = False,
+    video_title: str = "",
     work_priority: int = LIVE,
     cancel_check: Optional[Callable[[], bool]] = None,
     allow_unresolved_fallback: bool = False,
@@ -376,7 +377,11 @@ def translate_chunk_with_cache(
     emitted_lock = threading.Lock()
     register_lock = threading.Lock()
     emitted_indices: set[int] = set()
-    batch_src_context = " ".join(s.text for s in asr_chunk if getattr(s, "text", ""))
+    batch_src_context = " ".join(
+        part
+        for part in (str(video_title or "").strip(), *(getattr(s, "text", "") for s in asr_chunk))
+        if part
+    )
 
     def _apply_calque_fix(indices: list[int], texts: list[str]) -> list[str]:
         return [
@@ -680,6 +685,7 @@ def translate_chunk_with_cache(
                 defer_cache_write=defer_cache_write,
                 register_tracker=register_tracker,
                 concise_dubbing=concise_dubbing,
+                video_title=video_title,
                 work_priority=work_priority, cancel_check=cancel_check,
                 allow_unresolved_fallback=allow_unresolved_fallback,
             )
