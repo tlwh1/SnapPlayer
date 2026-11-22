@@ -432,6 +432,8 @@ class YouTubeResolver:
                 paired_audio=paired_audio,
                 thumbnail=str(payload.get("thumbnail") or ""),
                 uploader=str(payload.get("uploader") or payload.get("channel") or ""),
+                upload_date=str(payload.get("upload_date") or "").strip(),
+                view_count=max(0, int(payload.get("view_count") or 0)) if str(payload.get("view_count") or "").isdigit() else 0,
                 is_live=bool(payload.get("is_live")),
                 video_variants=variants,
                 default_quality=default_quality,

@@ -605,6 +605,13 @@
                   </span>
                 </div>
                 <span id="liveStatusMessage" class="progress-msg" title="영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.">영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.</span>
+                <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
+                  <span id="liveChapterLabel">챕터</span>
+                  <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브·AI 챕터 빠른 이동">
+                    <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
+                    <span class="chapter-btn-caret" aria-hidden="true">▾</span>
+                  </button>
+                </div>
               </div>
               <div id="liveWorkMetaBox" class="live-work-meta" title="진행 상태 (호버 시 경과 · 선행 버퍼 상세 표시)">
                 <span id="liveWorkPercent" class="percent-num">0%</span>
@@ -634,39 +641,37 @@
           </div>
 
           <div class="preview-toolbar preview-toolbar-live">
-            <!-- 단일 행: 문장 쉐도잉 · A/B 반복 (좌) ↔ 유튜브·AI 챕터 (우) -->
+            <!-- 단일 행: 영상 정보 요약 (좌) ↔ 문장 쉐도잉 · A/B 반복 (우) -->
             <div class="preview-controls preview-row-single">
-              <div class="study-ctrl-bar">
-                <div class="shadowing-ctrl-group" role="group" aria-label="문장 단위 쉐도잉 학습">
-                  <button id="livePrevSegBtn" type="button" class="btn btn-secondary btn-xs" title="이전 대사 처음으로 (단축키 ,)">◀대사</button>
-                  <button id="liveReplaySegBtn" type="button" class="btn btn-secondary btn-xs" title="현재 대사 다시 듣기 (단축키 R)">↻</button>
-                  <button id="liveNextSegBtn" type="button" class="btn btn-secondary btn-xs" title="다음 대사 처음으로 (단축키 .)">대사▶</button>
-                  <select id="liveSegRepeatSelect" class="overlay-size-select shadowing-select" title="현재 문장 자동 반복 횟수">
-                    <option value="1" selected>1회</option>
-                    <option value="2">2회</option>
-                    <option value="3">3회</option>
-                    <option value="0">∞반복</option>
-                  </select>
-                  <label class="toggle shadowing-pause-toggle" title="문장 끝에서 자동 일시정지 (단축키 U · 받아쓰기/따라말하기)">
-                    <input id="liveSegAutoPauseChk" type="checkbox">
-                    <span>끝 정지</span>
-                  </label>
-                  <span id="liveShadowBadge" class="pill ab-loop-badge hidden" title="문장 쉐도잉 진행 상태"></span>
-                </div>
-                <div class="ab-loop-group" role="group" aria-label="A-B 쉐도잉 구간 반복">
-                  <button id="liveLoopABtn" type="button" class="btn btn-secondary btn-xs" title="반복 시작점 A 지정 (단축키 [)">A</button>
-                  <button id="liveLoopBBtn" type="button" class="btn btn-secondary btn-xs" title="반복 끝점 B 지정 및 구간 반복 (단축키 ])">B</button>
-                  <button id="liveLoopClearBtn" type="button" class="btn btn-secondary btn-xs hidden" title="A-B 반복 해제 (단축키 \)">해제</button>
-                  <span id="liveLoopBadge" class="pill ab-loop-badge hidden" title="현재 A-B 쉐도잉 반복 구간"></span>
+              <div class="preview-row-cluster preview-row-view-start">
+                <div id="liveMediaMetaBar" class="live-media-meta-bar is-empty" title="영상을 열면 채널·조회수·업로드일·해상도 정보가 표시됩니다.">
+                  <span id="liveMediaMetaText" class="live-media-meta-text">영상 정보 대기 중</span>
                 </div>
               </div>
               <div class="preview-row-cluster preview-row-view-end">
-                <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
-                  <span id="liveChapterLabel">챕터</span>
-                  <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브·AI 챕터 빠른 이동">
-                    <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
-                    <span class="chapter-btn-caret" aria-hidden="true">▾</span>
-                  </button>
+                <div class="study-ctrl-bar">
+                  <div class="shadowing-ctrl-group" role="group" aria-label="문장 단위 쉐도잉 학습">
+                    <button id="livePrevSegBtn" type="button" class="btn btn-secondary btn-xs" title="이전 대사 처음으로 (단축키 ,)">◀대사</button>
+                    <button id="liveReplaySegBtn" type="button" class="btn btn-secondary btn-xs" title="현재 대사 다시 듣기 (단축키 R)">↻</button>
+                    <button id="liveNextSegBtn" type="button" class="btn btn-secondary btn-xs" title="다음 대사 처음으로 (단축키 .)">대사▶</button>
+                    <select id="liveSegRepeatSelect" class="overlay-size-select shadowing-select" title="현재 문장 자동 반복 횟수">
+                      <option value="1" selected>1회</option>
+                      <option value="2">2회</option>
+                      <option value="3">3회</option>
+                      <option value="0">∞반복</option>
+                    </select>
+                    <label class="toggle shadowing-pause-toggle" title="문장 끝에서 자동 일시정지 (단축키 U · 받아쓰기/따라말하기)">
+                      <input id="liveSegAutoPauseChk" type="checkbox">
+                      <span>끝 정지</span>
+                    </label>
+                    <span id="liveShadowBadge" class="pill ab-loop-badge hidden" title="문장 쉐도잉 진행 상태"></span>
+                  </div>
+                  <div class="ab-loop-group" role="group" aria-label="A-B 쉐도잉 구간 반복">
+                    <button id="liveLoopABtn" type="button" class="btn btn-secondary btn-xs" title="반복 시작점 A 지정 (단축키 [)">A</button>
+                    <button id="liveLoopBBtn" type="button" class="btn btn-secondary btn-xs" title="반복 끝점 B 지정 및 구간 반복 (단축키 ])">B</button>
+                    <button id="liveLoopClearBtn" type="button" class="btn btn-secondary btn-xs hidden" title="A-B 반복 해제 (단축키 \)">해제</button>
+                    <span id="liveLoopBadge" class="pill ab-loop-badge hidden" title="현재 A-B 쉐도잉 반복 구간"></span>
+                  </div>
                 </div>
               </div>
             </div>

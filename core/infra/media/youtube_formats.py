@@ -93,6 +93,8 @@ class YouTubeStreamInfo:
     paired_audio: bool = False
     thumbnail: str = ""
     uploader: str = ""
+    upload_date: str = ""
+    view_count: int = 0
     is_live: bool = False
     video_variants: list[Dict[str, Any]] = field(default_factory=list)
     default_quality: str = ""

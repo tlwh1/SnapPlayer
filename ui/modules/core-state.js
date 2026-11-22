@@ -101,6 +101,7 @@ const appStore = window.SubstreamStore.createStore({
   liveNextUpTimer: null,
   liveSubtitleOffsetSec: 0,
   liveMediaTitle: "",
+  liveMediaMeta: null,
   liveAutoGlossaryText: "",
   liveAutoGlossaryHotwords: "",
   liveAutoGlossaryCount: 0,
@@ -169,6 +170,30 @@ function formatCompactBytes(bytes) {
   const mb = kb / 1024;
   if (mb < 1024) return `${mb.toFixed(1)} MB`;
   return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+function formatCompactViewCount(count) {
+  const num = Number(count || 0);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  if (num >= 100000000) {
+    const v = num / 100000000;
+    return `${v >= 10 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")}억회`;
+  }
+  if (num >= 10000) {
+    const v = num / 10000;
+    return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")}만회`;
+  }
+  return `${Math.round(num).toLocaleString("ko-KR")}회`;
+}
+
+function formatUploadDateDot(rawDate) {
+  const clean = String(rawDate || "").trim();
+  if (!clean) return "";
+  const digits = clean.replace(/[^0-9]/g, "");
+  if (digits.length === 8) {
+    return `${digits.slice(0, 4)}.${digits.slice(4, 6)}.${digits.slice(6, 8)}`;
+  }
+  return clean;
 }
 
 function isYouTubeUrl(raw) {

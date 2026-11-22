@@ -388,6 +388,8 @@ def resolve_youtube_media(
         "duration_sec": info.duration_sec,
         "thumbnail": info.thumbnail,
         "uploader": info.uploader,
+        "upload_date": str(getattr(info, "upload_date", "") or ""),
+        "view_count": int(getattr(info, "view_count", 0) or 0),
         "is_live": info.is_live,
         "preview_url": preview_url,
         "stream_base_url": stream_base_url,

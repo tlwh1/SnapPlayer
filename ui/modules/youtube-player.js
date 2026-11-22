@@ -270,6 +270,9 @@ function syncYouTubeQualityUI(switchingLabel = "") {
   } else {
     badge.classList.add("hidden");
   }
+  if (typeof syncLiveMediaMetaBar === "function") {
+    syncLiveMediaMetaBar();
+  }
 }
 
 async function preparePairedAudioForVariant(targetVariant) {

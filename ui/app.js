@@ -170,6 +170,82 @@ function formatLiveStatusLabel(rawStatus) {
   return map[key] || rawStatus || "대기 중";
 }
 
+function syncLiveMediaMetaBar() {
+  const barEl = el("liveMediaMetaBar");
+  const textEl = el("liveMediaMetaText");
+  if (!barEl || !textEl) return;
+
+  const path = String(state.liveVideoPath || "").trim();
+  if (!path) {
+    barEl.classList.add("is-empty");
+    barEl.title = "영상을 열면 채널·조회수·업로드일·해상도 정보가 표시됩니다.";
+    textEl.textContent = "영상 정보 대기 중";
+    return;
+  }
+
+  const video = el("liveVideo");
+  const meta = state.liveMediaMeta && typeof state.liveMediaMeta === "object" ? state.liveMediaMeta : {};
+  const isYt = isYouTubeUrl(path);
+  const durSec = Number(meta.duration_sec || state.liveDurationSec || (video && Number.isFinite(video.duration) ? video.duration : 0) || 0);
+  const items = [];
+
+  if (isYt) {
+    const uploader = String(meta.uploader || "").trim();
+    if (uploader) {
+      items.push({ text: uploader, cls: "is-channel" });
+    }
+    if (meta.is_live) {
+      items.push({ text: "실시간 스트림", cls: "" });
+    } else {
+      const vcText = formatCompactViewCount(meta.view_count);
+      if (vcText) {
+        items.push({ text: `조회수 ${vcText}`, cls: "" });
+      }
+    }
+    const dateText = formatUploadDateDot(meta.upload_date);
+    if (dateText) {
+      items.push({ text: dateText, cls: "" });
+    }
+    const qRaw = String(state.ytActiveQuality || meta.active_quality || "").trim();
+    const qMatch = qRaw.match(/(\d{3,4}p)/i);
+    const qualityLabel = qMatch ? qMatch[1] : video && video.videoHeight > 0 ? `${video.videoHeight}p` : qRaw;
+    if (qualityLabel) {
+      items.push({ text: qualityLabel, cls: "" });
+    }
+    if (durSec > 0 && !meta.is_live) {
+      items.push({ text: formatClock(durSec), cls: "" });
+    }
+  } else {
+    const w = Number(video?.videoWidth || meta.width || 0);
+    const h = Number(video?.videoHeight || meta.height || 0);
+    if (w > 0 && h > 0) {
+      items.push({ text: `${w}×${h}`, cls: "is-channel" });
+    }
+    const baseName = path.split(/[\\/]/).pop() || "";
+    const extMatch = baseName.match(/\.([A-Za-z0-9]{2,5})$/);
+    if (extMatch) {
+      items.push({ text: extMatch[1].toUpperCase(), cls: "" });
+    }
+    if (durSec > 0) {
+      items.push({ text: formatClock(durSec), cls: "" });
+    }
+  }
+
+  if (!items.length) {
+    barEl.classList.add("is-empty");
+    textEl.textContent = isYt ? "유튜브 정보 확인 중..." : (state.liveMediaTitle || path.split(/[\\/]/).pop() || "로컬 영상");
+    barEl.title = textEl.textContent;
+    return;
+  }
+
+  barEl.classList.remove("is-empty");
+  const titlePrefix = state.liveMediaTitle ? `${state.liveMediaTitle} — ` : "";
+  barEl.title = `${titlePrefix}${items.map((it) => it.text).join(" · ")}`;
+  textEl.innerHTML = items
+    .map((it) => `<span class="meta-item${it.cls ? ` ${it.cls}` : ""}">${escapeHtml(it.text)}</span>`)
+    .join('<span class="meta-sep" aria-hidden="true">·</span>');
+}
+
 function setLiveStatusBadge(rawStatus) {
   const label = formatLiveStatusLabel(rawStatus);
   const textEl = el("liveStatusText");
@@ -3557,14 +3633,17 @@ function setupChaptersForMedia(
   }
 
   const hasVariants = Array.isArray(state.liveChapterVariants) && state.liveChapterVariants.length > 0;
+  const progressWrap = el("liveWorkProgressWrap");
   if (!state.liveChapters.length && !hasVariants) {
     wrap.classList.add("hidden");
+    if (progressWrap) progressWrap.classList.remove("has-chapters");
     setChapterStatusBadge("", { visible: false });
     _bufferRenderCache.lastChapterKey = "";
     renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
     return;
   }
   wrap.classList.remove("hidden");
+  if (progressWrap) progressWrap.classList.add("has-chapters");
   _bufferRenderCache.lastChapterKey = "";
   renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
   renderChapterMenuList(0);
@@ -4899,6 +4978,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
     state.livePendingPreviewPlay = false;
     state.liveMediaTitle =
       (mediaMeta && mediaMeta.title) || (videoPath ? String(videoPath).split(/[\\/]/).pop() : "");
+    state.liveMediaMeta = mediaMeta ? { ...mediaMeta } : null;
     state.liveExportSessionId = null;
     state.liveDurationSec = mediaMeta?.duration_sec ? Number(mediaMeta.duration_sec) : 0;
     state.liveIntervals = [];
@@ -4956,6 +5036,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
       state.liveYoutubeSubtitleInfo = mediaMeta.subtitle_info;
     }
     if (mediaMeta) {
+      state.liveMediaMeta = { ...(state.liveMediaMeta || {}), ...mediaMeta };
       const hlsUrl = String(mediaMeta?.hls_url || "").trim();
       const hlsAttached = Boolean(
         hlsUrl && (state.ytHlsSourceUrl === hlsUrl || attachLiveHlsStream(video, videoPath, hlsUrl, mediaMeta))
@@ -4971,6 +5052,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   liveOverlayCtrl.sync();
   renderBufferMap();
   syncPlayerPathDisplay();
+  syncLiveMediaMetaBar();
   return changed;
 }
 
@@ -5832,6 +5914,11 @@ function syncLiveWorkUI() {
   if (msgEl) {
     msgEl.title = msgEl.textContent || "";
   }
+  const pillEl = el("liveStatusPill");
+  if (pillEl && msgEl) {
+    const labelText = (el("liveStatusText")?.textContent || pillEl.textContent || "").trim();
+    pillEl.title = msgEl.textContent ? `${labelText}: ${msgEl.textContent}` : labelText;
+  }
   syncBufferHoverTooltip();
 
   const wrapEl = el("liveWorkProgressWrap");
@@ -5840,6 +5927,7 @@ function syncLiveWorkUI() {
     wrapEl.classList.toggle("is-working", active);
     wrapEl.classList.toggle("is-ready", ready);
     wrapEl.classList.toggle("is-idle", !active && !ready);
+    wrapEl.classList.toggle("has-chapters", Boolean(state.liveChapters && state.liveChapters.length > 0));
     const pctEl = el("liveWorkPercent");
     if (pctEl) pctEl.textContent = `${pct}%`;
     const workFillEl = el("liveWorkFill");
@@ -7417,6 +7505,7 @@ function setupLivePlayerControls() {
   video.addEventListener("loadedmetadata", () => {
     syncMuteButtonUI();
     syncVideoInternalAudioRouting();
+    syncLiveMediaMetaBar();
   });
   video.addEventListener("play", () => {
     syncVideoInternalAudioRouting();
@@ -10222,6 +10311,7 @@ async function resetWorkspaceToInitial() {
   state.livePairedAudioActive = false;
   state.liveVideoPath = "";
   state.liveMediaTitle = "";
+  state.liveMediaMeta = null;
   state.liveDurationSec = 0;
   state.liveExportSessionId = null;
   state.liveIntervals = [];
@@ -10238,6 +10328,7 @@ async function resetWorkspaceToInitial() {
     el("playerVideoPath").value = "";
   }
   syncPlayerPathDisplay();
+  syncLiveMediaMetaBar();
   setupYouTubeQualityForMedia("", null);
   setupChaptersForMedia([]);
   syncPlaylistBarUI();

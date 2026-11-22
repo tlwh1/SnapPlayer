@@ -421,6 +421,8 @@ def test_youtube_endpoints_resolve_stream_and_download(monkeypatch: pytest.Monke
         http_headers={"User-Agent": "Mozilla/5.0"},
         thumbnail="https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg",
         uploader="Channel",
+        upload_date="20250314",
+        view_count=482103,
     )
     monkeypatch.setattr(server.youtube_resolver, "resolve", lambda url, **kwargs: fake_info)
 
@@ -430,6 +432,9 @@ def test_youtube_endpoints_resolve_stream_and_download(monkeypatch: pytest.Monke
     body = res.json()
     assert body["video_id"] == "aqz-KE-bpKQ"
     assert body["title"] == "Sample: Talk Show"
+    assert body["uploader"] == "Channel"
+    assert body["upload_date"] == "20250314"
+    assert body["view_count"] == 482103
     assert "/api/media/youtube-stream?url=" in body["preview_url"]
     assert body["paired_audio"] is False
 

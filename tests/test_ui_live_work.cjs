@@ -118,6 +118,8 @@ function bootUiRuntime({ fetchImpl } = {}) {
     "bufferFallbackFill",
     "bufferTimeline",
     "liveWorkSteps",
+    "liveMediaMetaBar",
+    "liveMediaMetaText",
     "liveTranscriptWrap",
     "liveCountPill",
   ]) {
@@ -838,4 +840,55 @@ test("autoResizeKoEditor prevents clipped multiline transcript text when hidden 
   ctx.autoResizeKoEditor(fakeEditor);
   assert.equal(fakeEditor.style.height, "");
   assert.equal(fakeEditor.rows, 2);
+});
+
+test("syncLiveMediaMetaBar formats YouTube/local metadata and syncLiveWorkUI switches header slot on completion with chapters", () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  const bar = elements.get("liveMediaMetaBar");
+  const text = elements.get("liveMediaMetaText");
+  const progressWrap = elements.get("liveWorkProgressWrap");
+  const pill = elements.get("liveStatusPill");
+  const msg = elements.get("liveStatusMessage");
+
+  // 1) 초기 대기 상태
+  ctx.syncLiveMediaMetaBar();
+  assert.equal(bar.classList.contains("is-empty"), true);
+  assert.equal(text.textContent, "영상 정보 대기 중");
+
+  // 2) 유튜브 메타데이터 (채널 · 조회수 · 업로드일 · 화질 · 길이)
+  state.liveVideoPath = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  state.liveMediaTitle = "Landscape Guide";
+  state.liveMediaMeta = {
+    uploader: "Nigel Danson",
+    view_count: 482103,
+    upload_date: "20250314",
+    duration_sec: 670,
+  };
+  state.ytActiveQuality = "1080p";
+  ctx.syncLiveMediaMetaBar();
+  assert.equal(bar.classList.contains("is-empty"), false);
+  assert.match(text.innerHTML, /Nigel Danson/);
+  assert.match(text.innerHTML, /조회수 48\.2만회/);
+  assert.match(text.innerHTML, /2025\.03\.14/);
+  assert.match(text.innerHTML, /1080p/);
+  assert.match(text.innerHTML, /11:10/);
+
+  // 3) 로컬 영상 파일 (해상도 · 확장자 · 길이)
+  state.liveVideoPath = "C:\\videos\\sample_clip.mp4";
+  state.liveMediaMeta = { duration_sec: 125 };
+  elements.get("liveVideo").videoWidth = 1920;
+  elements.get("liveVideo").videoHeight = 1080;
+  ctx.syncLiveMediaMetaBar();
+  assert.match(text.innerHTML, /1920×1080/);
+  assert.match(text.innerHTML, /MP4/);
+  assert.match(text.innerHTML, /02:05/);
+
+  // 4) 완료 상태 + 챕터 존재 시 has-chapters 토글 및 배지 툴팁 미러링
+  msg.textContent = "저장된 자막 상태 불러옴 (154문장)";
+  ctx.setupChaptersForMedia([{ start_sec: 0, title: "서론" }], { source: "official", skipAutoTranslate: true });
+  ctx.setLiveStatusBadge("completed");
+  ctx.syncLiveWorkUI();
+  assert.equal(progressWrap.classList.contains("is-completed"), true);
+  assert.equal(progressWrap.classList.contains("has-chapters"), true);
+  assert.match(pill.title, /154문장/);
 });
