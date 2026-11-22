@@ -1561,3 +1561,108 @@ test("edge_tts engine voice mapping, gender marks, and UI burden ordering", () =
   }
 });
 
+test("tts-dubber: playTestSample은 영상 미로드/일시정지/음소거 상태 및 tick() 반복 호출에도 끊기지 않고 독립 재생된다", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+
+  const startedSamples = [];
+  const stoppedSamples = [];
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setValueAtTime() {}, setTargetAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.currentTime = 0;
+      this.state = "suspended";
+      this.destination = {};
+      this.resumedCount = 0;
+    }
+    resume() {
+      this.state = "running";
+      this.resumedCount += 1;
+      return Promise.resolve();
+    }
+    createGain() { return new FakeGain(); }
+    createDynamicsCompressor() {
+      return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 }, connect() {} };
+    }
+    createMediaElementSource() { return { connect() {} }; }
+    decodeAudioData() { return Promise.resolve({ duration: 2.8 }); }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start(when, offset) { startedSamples.push({ when, offset, src }); },
+        stop() { stoppedSamples.push(src); },
+      };
+      return src;
+    }
+  }
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "2.80" },
+      arrayBuffer: async () => new ArrayBuffer(16),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const unloadedPausedMutedVideo = {
+      currentTime: 0,
+      paused: true,
+      ended: false,
+      readyState: 0,
+      muted: true,
+      volume: 1,
+      playbackRate: 1,
+    };
+    const phases = [];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => unloadedPausedMutedVideo,
+      getSegments: () => [],
+      engine: "supertonic",
+      voiceId: "M3",
+      ttsVolume: 1.3,
+      onStatus: (info) => phases.push(info?.phase),
+    });
+
+    // AI 더빙이 켜져 있어도(tick 주기 실행 중) 영상 미로드/일시정지 상태에서 테스트 음성이 정지되지 않아야 함
+    dubber.setEnabled(true);
+    const res = await dubber.playTestSample();
+    assert.equal(res.voiceId, "M3");
+    assert.equal(startedSamples.length, 1);
+
+    for (let i = 0; i < 10; i += 1) {
+      dubber.tick();
+    }
+    assert.equal(stoppedSamples.length, 0, "tick()이 영상 일시정지/미로드 이유로 테스트 음성을 끊어서는 안 됨");
+
+    // 종료 콜백 전 AI 더빙 OFF 전환 시에도 진행 중인 테스트 음성은 계속 재생
+    dubber.setEnabled(false);
+    assert.equal(stoppedSamples.length, 0);
+
+    startedSamples[0].src.onended();
+    assert.equal(phases[phases.length - 1], "idle");
+
+    // quickTtsTestBtn / settingsTtsTestBtn이 외부 버튼 .click() 버블링 대신 runTtsVoiceTestSample 직접 호출하는지 확인
+    const appJs = fs.readFileSync(path.join(__dirname, "..", "ui", "app.js"), "utf8");
+    assert.ok(appJs.includes("async function runTtsVoiceTestSample("));
+    assert.ok(!appJs.includes('el("liveTtsTestBtn")?.click()'));
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+

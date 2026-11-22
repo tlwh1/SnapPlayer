@@ -322,7 +322,10 @@
     let videoGain = null;
     let pairedGain = null;
     let ttsGain = null;
+    let testSampleGain = null;
+    let ttsOutputNode = null;
     let activeSource = null;
+    let testSampleSource = null;
     let activeSegKey = "";
     let activeMeta = null; // { idx, segKey, startedPerfMs, bufferDurationSec, startOffsetSec, playbackRate, segVoice }
     let pausedResume = null;
@@ -408,9 +411,11 @@
             limiter.ratio.value = 6;
             limiter.attack.value = 0.003;
             limiter.release.value = 0.08;
+            ttsOutputNode = limiter;
             ttsGain.connect(limiter);
             limiter.connect(audioCtx.destination);
           } else {
+            ttsOutputNode = audioCtx.destination;
             ttsGain.connect(audioCtx.destination);
           }
         } catch {
@@ -482,6 +487,9 @@
       if (ttsGain) {
         const targetT = isMuted ? 0 : Math.max(0, Math.min(2.0, ttsVolume * masterVol));
         ttsGain.gain.setTargetAtTime(targetT, now, 0.02);
+      }
+      if (testSampleGain) {
+        testSampleGain.gain.setTargetAtTime(Math.max(0.2, Math.min(2.0, ttsVolume)), now, 0.02);
       }
     }
 
@@ -613,6 +621,18 @@
       setDucked(false);
       if (shouldNotify) {
         notifySpeakingSegment();
+      }
+    }
+
+    function stopTestSamplePlayback() {
+      if (testSampleSource) {
+        try {
+          testSampleSource.onended = null;
+          testSampleSource.stop();
+        } catch {
+          // 이미 정지됨
+        }
+        testSampleSource = null;
       }
     }
 
@@ -782,7 +802,7 @@
             schedulePrefetch(Number(v.currentTime || 0));
           }
         }
-        if (enabled && !activeSource && inflight.size === 0 && !hadError) {
+        if (enabled && !activeSource && !testSampleSource && inflight.size === 0 && !hadError) {
           emitStatus("더빙 대기 중", "ready");
         }
       }
@@ -926,7 +946,7 @@
 
         setDucked(false);
         notifySpeakingSegment();
-        if (enabled) emitStatus("더빙 대기 중", "ready");
+        if (enabled && !testSampleSource) emitStatus("더빙 대기 중", "ready");
       };
 
       try {
@@ -1266,7 +1286,9 @@
         abortAllInflight();
         triggeredKeys.clear();
         applyGainTargets(true);
-        emitStatus("꺼짐", "idle");
+        if (!testSampleSource) {
+          emitStatus("꺼짐", "idle");
+        }
       }
     }
 
@@ -1387,7 +1409,38 @@
       }
       const arrBuf = await res.arrayBuffer();
       const decoded = await ctx.decodeAudioData(arrBuf);
-      playBufferForSegment("test-sample", decoded, 0, 1.0, `${gMark} ${testVoice}`);
+      if (ctx.state === "suspended") {
+        await ctx.resume().catch(() => {});
+      }
+      // 테스트 샘플은 영상 로드/일시정지/음소거 상태와 무관한 독립 AudioBufferSource로 재생해
+      // tick()의 video.paused 정리 로직에 의해 중단되지 않도록 함
+      stopTestSamplePlayback();
+      if (!testSampleGain && typeof ctx.createGain === "function") {
+        testSampleGain = ctx.createGain();
+        testSampleGain.gain.value = Math.max(0.2, Math.min(2.0, ttsVolume));
+        testSampleGain.connect(ttsOutputNode || ctx.destination);
+      }
+      const sampleSrc = ctx.createBufferSource();
+      sampleSrc.buffer = decoded;
+      const outGain = testSampleGain || ttsGain || ttsOutputNode || ctx.destination;
+      sampleSrc.connect(outGain);
+      if (testSampleGain) {
+        testSampleGain.gain.setTargetAtTime(Math.max(0.2, Math.min(2.0, ttsVolume)), ctx.currentTime, 0.01);
+      }
+      testSampleSource = sampleSrc;
+      emitStatus(`테스트 · ${gMark} ${testVoice}`, "speaking");
+      sampleSrc.onended = () => {
+        if (testSampleSource !== sampleSrc) return;
+        testSampleSource = null;
+        if (!activeSource) {
+          emitStatus(enabled ? "더빙 대기 중" : "꺼짐", enabled ? "ready" : "idle");
+        }
+      };
+      try {
+        sampleSrc.start(0);
+      } catch {
+        stopTestSamplePlayback();
+      }
       return {
         engine,
         voiceId: testVoice,

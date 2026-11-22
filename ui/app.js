@@ -3935,6 +3935,46 @@ function ensureTtsDubber() {
   return liveTtsDubber;
 }
 
+async function runTtsVoiceTestSample(triggerBtn = null) {
+  const dubber = ensureTtsDubber();
+  if (!dubber) return;
+  const ttsEngineSel = el("liveTtsEngine");
+  const ttsVoiceSel = el("liveTtsVoice");
+  const ttsSpeedSel = el("liveTtsSpeed");
+  const liveTestBtn = el("liveTtsTestBtn");
+  const popTestBtn = el("liveTtsMixerTestBtn");
+  const quickTestBtn = el("quickTtsTestBtn");
+  const settingsTestBtn = el("settingsTtsTestBtn");
+  const allBtns = [triggerBtn, liveTestBtn, popTestBtn, quickTestBtn, settingsTestBtn].filter(Boolean);
+  allBtns.forEach((b) => {
+    b.disabled = true;
+  });
+
+  dubber.updateConfig({
+    engine: normalizeTtsEngineChoice(ttsEngineSel?.value || el("settingsTtsEngine")?.value || "supertonic"),
+    voiceId: ttsVoiceSel?.value || el("settingsTtsVoice")?.value || el("quickTtsVoiceSelect")?.value || "auto",
+    speed: Number(ttsSpeedSel?.value || el("settingsTtsSpeed")?.value || el("quickTtsSpeedSelect")?.value || 1.08),
+    lang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto"),
+  });
+
+  try {
+    const res = await dubber.playTestSample();
+    const usedVoice = res.voiceId || ttsVoiceSel?.value || "auto";
+    showToast("AI 더빙 테스트 재생", `${res.engine || "supertonic"} · ${usedVoice} · ${res.durationSec.toFixed(2)}초`);
+  } catch (err) {
+    showToast("AI 더빙 테스트 실패", err?.message || "샘플 합성 오류", true);
+  } finally {
+    const ttsOn = Boolean(el("liveTtsEnabled")?.checked);
+    if (liveTestBtn) liveTestBtn.disabled = !ttsOn;
+    if (popTestBtn) popTestBtn.disabled = !ttsOn;
+    if (quickTestBtn) quickTestBtn.disabled = false;
+    if (settingsTestBtn) settingsTestBtn.disabled = false;
+    if (triggerBtn && ![liveTestBtn, popTestBtn, quickTestBtn, settingsTestBtn].includes(triggerBtn)) {
+      triggerBtn.disabled = false;
+    }
+  }
+}
+
 function syncTtsTickTimer() {
   const active = Boolean(liveTtsDubber?.isEnabled?.());
   if (active && !liveTtsTickTimer) {
@@ -6946,7 +6986,7 @@ function setupLivePlayerControls() {
     });
     el("liveTtsMixerTestBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      ttsTestBtn?.click();
+      void runTtsVoiceTestSample(el("liveTtsMixerTestBtn"));
     });
 
     const bindMixerRange = (rangeId, onPct, wheelStep = null) => {
@@ -7037,20 +7077,8 @@ function setupLivePlayerControls() {
     });
     ttsVoiceSel?.addEventListener("change", () => persistAndApplyTts(null));
     ttsSpeedSel?.addEventListener("change", () => persistAndApplyTts(null));
-    ttsTestBtn?.addEventListener("click", async () => {
-      ttsTestBtn.disabled = true;
-      const popTestBtn = el("liveTtsMixerTestBtn");
-      if (popTestBtn) popTestBtn.disabled = true;
-      try {
-        const res = await dubber.playTestSample();
-        const usedVoice = res.voiceId || ttsVoiceSel?.value || "auto";
-        showToast("AI 더빙 테스트 재생", `${res.engine || "supertonic"} · ${usedVoice} · ${res.durationSec.toFixed(2)}초`);
-      } catch (err) {
-        showToast("AI 더빙 테스트 실패", err?.message || "샘플 합성 오류", true);
-      } finally {
-        ttsTestBtn.disabled = !ttsChk.checked;
-        if (popTestBtn) popTestBtn.disabled = !ttsChk.checked;
-      }
+    ttsTestBtn?.addEventListener("click", () => {
+      void runTtsVoiceTestSample(ttsTestBtn);
     });
   }
 
@@ -7679,8 +7707,9 @@ el("quickTtsSpeedSelect")?.addEventListener("change", () => {
   el("liveTtsSpeed").value = el("quickTtsSpeedSelect").value;
   el("liveTtsSpeed").dispatchEvent(new Event("change"));
 });
-el("quickTtsTestBtn")?.addEventListener("click", () => {
-  el("liveTtsTestBtn")?.click();
+el("quickTtsTestBtn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  void runTtsVoiceTestSample(el("quickTtsTestBtn"));
 });
 el("quickOpenModelsBtn")?.addEventListener("click", () => {
   closeAllToolbarDropdowns();
@@ -7727,8 +7756,9 @@ el("settingsTtsSpeed")?.addEventListener("change", () => {
   el("liveTtsSpeed").value = el("settingsTtsSpeed").value;
   el("liveTtsSpeed").dispatchEvent(new Event("change"));
 });
-el("settingsTtsTestBtn")?.addEventListener("click", () => {
-  el("liveTtsTestBtn")?.click();
+el("settingsTtsTestBtn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  void runTtsVoiceTestSample(el("settingsTtsTestBtn"));
 });
 el("quickOpenFullSettingsBtn")?.addEventListener("click", () => {
   openSettingsModal("quick");
