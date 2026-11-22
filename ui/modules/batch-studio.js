@@ -872,6 +872,15 @@ function _uploadMediaFileWithProgress(file, onProgress) {
   });
 }
 
+function _isLoopbackHost() {
+  try {
+    const host = String(window?.location?.hostname || "").trim().toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) {
   const { filePaths: uriPaths } = _extractDroppedUriPaths(dataTransfer);
   const sampleItems = [];
@@ -927,23 +936,57 @@ async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) 
         });
       }
     } catch {
-      // 로컬 탐색 실패 시 업로드 폴백
+      // 로컬 탐색 실패 처리
     }
   }
 
   const out = [];
+  const unresolvedIndices = [];
   for (let i = 0; i < targetFiles.length; i += 1) {
     const directHit = resolvedMap.get(i);
     if (directHit) {
       out.push(directHit);
-      continue;
+    } else {
+      unresolvedIndices.push(i);
     }
-    const file = targetFiles[i];
+  }
+
+  if (unresolvedIndices.length > 0 && _isLoopbackHost()) {
+    const firstFile = targetFiles[unresolvedIndices[0]];
+    const totalUnresolvedSize = unresolvedIndices.reduce((acc, idx) => acc + Number(targetFiles[idx]?.size || 0), 0);
+    // 로컬 환경에서는 대용량 영사 파일의 의도치 않은 임시 복사 업로드를 차단하고 사용자 확인 시에만 진행
+    if (totalUnresolvedSize > 5 * 1024 * 1024) {
+      const confirmUpload =
+        typeof showAppConfirm === "function"
+          ? await showAppConfirm({
+              title: "원본 경로 자동 찾기 실패",
+              message:
+                `'${firstFile.name}'의 로컬 원본 경로를 자동으로 찾지 못했습니다.\n\n` +
+                "임시 폴더로 복사(업로드)하지 않고 원본 경로에서 바로 재생·처리하려면 [취소] 후 [열기] 버튼을 사용해 주세요.\n" +
+                "(확인 시 임시 폴더로 복사 업로드 후 진행합니다.)",
+              confirmText: "임시 복사 후 열기",
+              cancelText: "취소 (직접 열기)",
+            })
+          : false;
+      if (!confirmUpload) {
+        if (statusEl) {
+          statusEl.textContent = "임시 업로드를 건너뛰었습니다 — 원본 경로 실행을 위해 '열기' 버튼을 사용해 주세요.";
+        }
+        if (typeof showToast === "function") {
+          showToast("원본 경로 자동 찾기 실패", "임시 업로드를 건너뛰었습니다. '열기' 버튼으로 원본 파일을 직접 선택해 주세요.", true);
+        }
+        return out;
+      }
+    }
+  }
+
+  for (const idx of unresolvedIndices) {
+    const file = targetFiles[idx];
     const uploaded = await _uploadMediaFileWithProgress(file, (pct) => {
       if (statusEl) {
         statusEl.textContent =
           targetFiles.length > 1
-            ? `임시 업로드 중 (${i + 1}/${targetFiles.length} · ${pct}%): ${file.name}...`
+            ? `임시 업로드 중 (${idx + 1}/${targetFiles.length} · ${pct}%): ${file.name}...`
             : `임시 업로드 중 (${pct}%): ${file.name}...`;
       }
     });
@@ -1026,7 +1069,9 @@ function bindFileDropZone(zoneEl, onUploaded, { allowMultiple = false, onDropUrl
         onUploaded(resolvedList[0].path, resolvedList[0].filename, resolvedList);
         return true;
       }
-      if (statusEl) statusEl.textContent = prevText;
+      if (statusEl && !String(statusEl.textContent || "").includes("임시 업로드를 건너뛰었습니다")) {
+        statusEl.textContent = prevText;
+      }
     } catch {
       if (statusEl) {
         statusEl.textContent = "드래그 파일 열기 실패 — '열기' 버튼을 사용해 주세요.";

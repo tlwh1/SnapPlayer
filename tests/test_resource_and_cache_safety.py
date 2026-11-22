@@ -117,6 +117,28 @@ def test_resolve_local_media_finds_exact_sample_match_without_upload_and_rejects
     assert bad_res.json()["results"][0]["found"] is False
 
 
+def test_get_open_explorer_locations_decodes_utf8_korean_paths(monkeypatch):
+    import json
+    import subprocess
+    import types
+    from core.infra.file_identity import get_open_explorer_locations
+
+    monkeypatch.setattr("core.infra.file_identity.sys.platform", "win32")
+    payload = {
+        "selected": [r"E:\토렌트\2D\DLDSS-517.mp4"],
+        "folders": [r"E:\토렌트\2D"],
+    }
+    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: types.SimpleNamespace(returncode=0, stdout=encoded),
+    )
+    selected, folders = get_open_explorer_locations()
+    assert [str(p) for p in selected] == [r"E:\토렌트\2D\DLDSS-517.mp4"]
+    assert [str(p) for p in folders] == [r"E:\토렌트\2D"]
+
+
 def test_translation_cache_isolates_context_timing_speakers_and_neighbours(tmp_path):
     cache = SqliteTranslationCache(tmp_path / "cache.db")
 

@@ -88,12 +88,14 @@ def find_identical_file(
     return None
 
 
-def get_open_explorer_locations(timeout_sec: float = 0.85) -> tuple[list[Path], list[Path]]:
-    """현재 열려 있는 Windows 파일 탐색기 창의 선택 파일과 폴더 경로를 조회합니다."""
+def get_open_explorer_locations(timeout_sec: float = 1.8) -> tuple[list[Path], list[Path]]:
+    """현재 열려 있는 Windows 파일 탐색기 창의 선택 파일과 폴더 경로를 UTF-8로 조회합니다."""
     if sys.platform != "win32":
         return ([], [])
     ps_script = (
         "$ErrorActionPreference='SilentlyContinue';"
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+        "$OutputEncoding=[System.Text.Encoding]::UTF8;"
         "$s=@();$f=@();"
         "foreach($w in (New-Object -ComObject Shell.Application).Windows()){"
         "$doc=$w.Document;if(-not $doc){continue};"
@@ -106,17 +108,25 @@ def get_open_explorer_locations(timeout_sec: float = 0.85) -> tuple[list[Path], 
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=timeout_sec,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        if proc.returncode != 0 or not proc.stdout.strip():
+        if proc.returncode != 0 or not proc.stdout:
+            return ([], [])
+        raw_text = ""
+        for enc in ("utf-8-sig", "utf-8", "cp949", "mbcs"):
+            try:
+                raw_text = proc.stdout.decode(enc).strip()
+                break
+            except UnicodeDecodeError:
+                continue
+        if not raw_text:
+            raw_text = proc.stdout.decode("utf-8", errors="replace").strip()
+        if not raw_text:
             return ([], [])
         import json
 
-        payload = json.loads(proc.stdout.strip())
+        payload = json.loads(raw_text)
         raw_sel = payload.get("selected") or []
         raw_dirs = payload.get("folders") or []
         if isinstance(raw_sel, str):
@@ -221,7 +231,7 @@ def resolve_local_media_batch(
     hint_paths: Sequence[str] = (),
     workspace_dir: Optional[Path] = None,
     explorer_lookup_fn=None,
-    time_budget_sec: float = 1.25,
+    time_budget_sec: float = 2.5,
 ) -> list[Optional[Path]]:
     """드래그&드롭된 로컬 미디어의 실제 원본 경로를 파일 복사 없이 고속 샘플 SHA-256으로 검증·탐색합니다."""
     if not items:
