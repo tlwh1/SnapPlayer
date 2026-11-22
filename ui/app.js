@@ -5043,12 +5043,87 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   await startLiveSession({ mediaMeta, loadToken });
 }
 
+let _koEditorResizeRafId = null;
+
+function _supportsNativeFieldSizing() {
+  return Boolean(
+    typeof CSS !== "undefined" &&
+      typeof CSS.supports === "function" &&
+      CSS.supports("field-sizing", "content")
+  );
+}
+
 function autoResizeKoEditor(editor) {
   if (!editor) return;
-  editor.style.height = "auto";
-  if (editor.scrollHeight > 0) {
-    editor.style.height = `${editor.scrollHeight}px`;
+  const rawVal = String(editor.value || "");
+  const explicitLines = Math.max(1, rawVal.split(/\r?\n/).length);
+  try {
+    editor.rows = explicitLines;
+  } catch {
+    // 무시
   }
+  if (_supportsNativeFieldSizing()) {
+    editor.style.height = "";
+    if (editor.dataset) delete editor.dataset.needsResize;
+    return;
+  }
+  editor.style.height = "auto";
+  const sh = Number(editor.scrollHeight || 0);
+  if (sh > 0) {
+    let borderY = 2;
+    try {
+      const cs = typeof window !== "undefined" && window.getComputedStyle ? window.getComputedStyle(editor) : null;
+      if (cs) {
+        const bt = parseFloat(cs.borderTopWidth) || 0;
+        const bb = parseFloat(cs.borderBottomWidth) || 0;
+        if (bt + bb > 0) borderY = bt + bb;
+      }
+    } catch {
+      // 기본 2px 보더 보정 유지
+    }
+    editor.style.height = `${Math.ceil(sh + borderY)}px`;
+    if (editor.dataset) delete editor.dataset.needsResize;
+  } else if (editor.dataset) {
+    editor.dataset.needsResize = "1";
+  }
+}
+
+function resizeAllLiveKoEditors({ onlyPending = false } = {}) {
+  const wrap = el("liveTranscriptWrap");
+  if (!wrap) return;
+  const editors = wrap.querySelectorAll(".ko-editor, .src-editor:not(.hidden)");
+  editors.forEach((editor) => {
+    if (onlyPending && editor.dataset?.needsResize !== "1") return;
+    autoResizeKoEditor(editor);
+  });
+}
+
+function scheduleResizeLiveKoEditors({ onlyPending = false } = {}) {
+  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+    resizeAllLiveKoEditors({ onlyPending });
+    return;
+  }
+  if (_koEditorResizeRafId !== null) return;
+  _koEditorResizeRafId = window.requestAnimationFrame(() => {
+    _koEditorResizeRafId = null;
+    resizeAllLiveKoEditors({ onlyPending });
+  });
+}
+
+if (typeof ResizeObserver === "function" && el("liveTranscriptWrap")) {
+  let _lastTranscriptWrapWidth = 0;
+  const _transcriptWrapResizeObserver = new ResizeObserver((entries) => {
+    const entry = entries[0];
+    const nextW = Math.round(entry?.contentRect?.width || 0);
+    if (nextW > 0 && nextW !== _lastTranscriptWrapWidth) {
+      _lastTranscriptWrapWidth = nextW;
+      scheduleResizeLiveKoEditors();
+    }
+  });
+  _transcriptWrapResizeObserver.observe(el("liveTranscriptWrap"));
+}
+if (typeof document !== "undefined" && document.fonts?.ready?.then) {
+  document.fonts.ready.then(() => scheduleResizeLiveKoEditors()).catch(() => {});
 }
 
 function _cardMatchesSearchQuery(card, q) {
@@ -5079,6 +5154,7 @@ function applyTranscriptSearchFilter() {
     if (matched) matchedCount += 1;
   });
   syncLiveCountPill(q ? matchedCount : null);
+  scheduleResizeLiveKoEditors({ onlyPending: true });
   const toggleBtn = el("liveSearchToggleBtn");
   const bar = el("liveSearchBar");
   if (toggleBtn) {
@@ -10561,10 +10637,13 @@ liveSummaryCtrl = createSummaryController({
   },
   onTabChange: (tabName) => {
     liveAutoScrollCtrl.suppressScrollDetection(700);
-    if (tabName === "primary" && isLiveAutoScrollReady()) {
-      window.requestAnimationFrame?.(() => {
-        if (isLiveAutoScrollReady()) scrollToCurrentLiveCue();
-      });
+    if (tabName === "primary") {
+      scheduleResizeLiveKoEditors();
+      if (isLiveAutoScrollReady()) {
+        window.requestAnimationFrame?.(() => {
+          if (isLiveAutoScrollReady()) scrollToCurrentLiveCue();
+        });
+      }
     }
   },
   onSummaryChange: (summary, extra) => applySummaryChaptersIfMissing(summary, extra),

@@ -811,3 +811,31 @@ test("translation profile buttons stay active without conciseDubbing interferenc
   assert.equal(profileBtns[1].classList.contains("is-active"), true);
   assert.equal(profileBtns[2].classList.contains("is-active"), false);
 });
+
+test("autoResizeKoEditor prevents clipped multiline transcript text when hidden or resized", () => {
+  const { ctx } = bootUiRuntime();
+  const fakeEditor = {
+    value: "그래서 지금 몇 가지 다른 구도를\n가지고 좀 놀아보는 중이에요.",
+    rows: 1,
+    scrollHeight: 0,
+    style: { height: "" },
+    dataset: {},
+  };
+
+  // 1) 요약 탭 등으로 숨겨진 상태(scrollHeight=0)에서도 명시 줄 수(rows=2)와 pending 플래그 보존
+  ctx.autoResizeKoEditor(fakeEditor);
+  assert.equal(fakeEditor.rows, 2);
+  assert.equal(fakeEditor.dataset.needsResize, "1");
+
+  // 2) 다시 보이게 되었을 때 border-box 보더(+2px)를 포함해 전체 높이로 정확히 확장
+  fakeEditor.scrollHeight = 40;
+  ctx.autoResizeKoEditor(fakeEditor);
+  assert.equal(fakeEditor.style.height, "42px");
+  assert.equal(fakeEditor.dataset.needsResize, undefined);
+
+  // 3) 네이티브 field-sizing: content 지원 브라우저에서는 인라인 고정 높이를 비워 브라우저 자동 높이 위임
+  ctx.CSS = { supports: (prop, val) => prop === "field-sizing" && val === "content" };
+  ctx.autoResizeKoEditor(fakeEditor);
+  assert.equal(fakeEditor.style.height, "");
+  assert.equal(fakeEditor.rows, 2);
+});
