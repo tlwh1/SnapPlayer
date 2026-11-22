@@ -245,3 +245,20 @@ def test_retranslate_only_rerun_and_ignore_sidecar(tmp_path) -> None:
     segs = rerun_session.get_segments_sorted()
     assert [s.translated_text for s in segs] == ['좋은 것 같아요.', '이 케이블이 필요해요.']
     assert [s.speaker for s in segs] == ['S1', 'S1']
+
+
+def test_corrupted_glued_latin_saved_session_is_not_restored(tmp_path):
+    """과거 띄어쓰기 유실 버그가 포함된 미편집 저장 세션은 자동 복원하지 않고 새로 생성해야 합니다."""
+    manager, options, _ = make_manager(tmp_path)
+    session = manager.create_session(options, auto_start=False)
+    session.duration_sec = 20.0
+    session._intervals.add(0.0, 20.0)
+    session._segments = [
+        SubtitleSegment(1, 0.5, 4.0, 'Afteralittlebreak,somescouting,andsomedinner,', '잠깐 쉬고 저녁을 먹었어.', 'en', 'ko'),
+    ]
+    session.status = LiveSessionStatus.COMPLETED
+    session._persist_state()
+
+    reopened = manager.create_session(options, auto_start=False)
+    assert reopened.restored_from_save is False
+    assert reopened.get_segments_sorted() == []

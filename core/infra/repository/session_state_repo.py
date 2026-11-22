@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 import zlib
@@ -22,6 +23,21 @@ from core.domain.interfaces import SessionStateRepositoryInterface
 from core.domain.models import LivePlayerOptions, SavedSessionState, SubtitleSegment
 from core.infra.translation.prompt_utils import glossary_digest
 from core.infra.subtitle.source_profile import build_subtitle_input_profile
+
+
+_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def is_glued_latin_subtitle(text: str) -> bool:
+    """과거 단어 경계 버그로 영문 띄어쓰기가 모두 붙어 저장된 오염 자막인지 판별합니다."""
+    s = (text or "").strip()
+    if len(s) < 22 or " " in s or "\n" in s or "\t" in s:
+        return False
+    low = s.lower()
+    if "http://" in low or "https://" in low or "www." in low or _CJK_CHAR_RE.search(s):
+        return False
+    alphas = [ch for ch in low if "a" <= ch <= "z"]
+    return len(alphas) >= 18 and len(set(alphas)) >= 7
 
 
 def _compute_covered_stats(
@@ -204,6 +220,10 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 )
             )
 
+        has_user_edits = bool(data.get("ue", False))
+        if not has_user_edits and any(is_glued_latin_subtitle(seg.source_text) for seg in segments):
+            return None
+
         return SavedSessionState(
             state_key=state_key,
             video_path=str(video_path),
@@ -218,7 +238,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             compressed_bytes=int(compressed_bytes or len(payload_blob)),
             updated_at=str(updated_at or ""),
             media_title=str(data.get("t") or "").strip() or None,
-            has_user_edits=bool(data.get("ue", False)),
+            has_user_edits=has_user_edits,
             subtitle_source_kind=str(data.get("sk") or "").strip(),
             subtitle_source_label=str(data.get("slb") or "").strip(),
         )

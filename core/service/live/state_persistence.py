@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Optional
 
 from core.domain.models import LiveSessionStatus, SavedSessionState, SubtitleSegment
 from core.infra.media.youtube_resolver import sanitize_media_title
+from core.infra.repository.session_state_repo import is_glued_latin_subtitle
 from core.infra.subtitle.extractor import extract_sidecar_subtitle_segments
 from core.infra.subtitle.portable_backup import (
     build_portable_quality_signature,
@@ -109,13 +110,16 @@ class LiveStatePersistence:
 
         if (
             not getattr(effective_saved, "has_user_edits", False)
-            and _has_corrupted_spaceless_korean(
-                effective_saved.segments,
-                effective_saved.detected_language,
+            and (
+                _has_corrupted_spaceless_korean(
+                    effective_saved.segments,
+                    effective_saved.detected_language,
+                )
+                or any(is_glued_latin_subtitle(seg.source_text) for seg in effective_saved.segments)
             )
         ):
             logger.info(
-                "띄어쓰기 누락 구버전 한국어 저장 상태를 감지해 폐기하고 새로 인식합니다 (%s)",
+                "띄어쓰기 누락 구버전 저장 상태를 감지해 폐기하고 새로 인식합니다 (%s)",
                 s.session_id,
             )
             if saved is not None and s._state_repo is not None and s._state_key:

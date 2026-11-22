@@ -19,6 +19,7 @@ from typing import Any, Iterable, Optional
 
 from config import ASR_PRESETS, AppSettings
 from core.domain.models import LivePlayerOptions, PipelineOptions, SavedSessionState, SubtitleSegment
+from core.infra.repository.session_state_repo import is_glued_latin_subtitle
 from core.infra.subtitle.source_profile import build_subtitle_input_profile
 from core.infra.media.youtube_resolver import sanitize_media_title
 from core.infra.translation.prompt_utils import glossary_digest
@@ -350,6 +351,8 @@ def load_substream_backup(
 
     title_val = str(media.get("title") or "").strip() or None
     has_edits = bool(raw.get("has_user_edits", False) or edited_indices)
+    if not has_edits and any(is_glued_latin_subtitle(seg.source_text) for seg in segments):
+        return None
     state = SavedSessionState(
         state_key=state_key,
         video_path=str(video_path.resolve()) if video_path.exists() else str(video_path),
