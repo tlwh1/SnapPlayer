@@ -6379,7 +6379,11 @@ function setupCustomPlayerHud(video) {
   const captionBtn = el("liveHudCaptionBtn");
   const captionModeBtn = el("liveHudCaptionModeBtn");
   const captionPopover = el("liveHudCaptionPopover");
-  const subSizeVal = el("liveHudSubSizeVal");
+  const ttsGroup = el("liveHudTtsGroup");
+  const ttsHudBtn = el("liveHudTtsBtn");
+  const ttsHudLabel = el("liveHudTtsLabel");
+  const ttsHudMenuBtn = el("liveHudTtsMenuBtn");
+  const ttsPopover = el("liveHudTtsPopover");
   const qualitySelect = el("liveQualitySelect");
   const speedBtn = el("liveHudSpeedBtn");
   const burstEl = el("liveStagePlayBurst");
@@ -6478,16 +6482,35 @@ function setupCustomPlayerHud(video) {
       captionModeBtn.classList.toggle("is-active", enabled);
       captionModeBtn.setAttribute("aria-expanded", String(Boolean(captionPopover && !captionPopover.classList.contains("hidden"))));
     }
-    if (captionPopover) {
-      captionPopover.querySelectorAll("[data-hud-caption-action]").forEach((btn) => {
-        const act = btn.dataset.hudCaptionAction;
-        const isActive = act === "off" ? !enabled : (enabled && act === curMode);
-        btn.classList.toggle("is-active", isActive);
-        btn.setAttribute("aria-pressed", String(isActive));
-      });
+    const ttsChkEl = el("liveTtsEnabled");
+    const ttsOn = Boolean(ttsChkEl?.checked);
+    if (ttsHudBtn) {
+      ttsHudBtn.classList.toggle("is-active", ttsOn);
+      ttsHudBtn.setAttribute("aria-pressed", String(ttsOn));
+      let voiceTag = "";
+      if (ttsOn) {
+        const engVal = normalizeTtsEngineChoice(el("liveTtsEngine")?.value || "supertonic");
+        const vSel = el("liveTtsVoice");
+        const vVal = String(vSel?.value || "auto");
+        if (engVal === "qwen3_clone") {
+          voiceTag = "클론";
+        } else if (vVal === "auto") {
+          voiceTag = "자동";
+        } else {
+          const rawTxt = vSel?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim() || vVal;
+          voiceTag = rawTxt.replace(/^(남성|여성)\s*/, "") || vVal;
+        }
+      }
+      if (ttsHudLabel) {
+        ttsHudLabel.textContent = ttsOn ? `더빙 · ${voiceTag}` : "더빙 끔";
+      }
+      ttsHudBtn.title = ttsOn
+        ? `실시간 한국어 AI 더빙 끄기 (우클릭·▾: 성우·엔진·음량 믹서 설정 · 현재: ${voiceTag})`
+        : "실시간 한국어 AI 더빙 켜기 (우클릭·▾: 성우·엔진·음량 믹서 설정)";
     }
-    if (subSizeVal && typeof liveOverlayCtrl?.getScalePercent === "function") {
-      subSizeVal.textContent = `${liveOverlayCtrl.getScalePercent()}%`;
+    if (ttsHudMenuBtn) {
+      ttsHudMenuBtn.classList.toggle("is-active", ttsOn);
+      ttsHudMenuBtn.setAttribute("aria-expanded", String(Boolean(ttsPopover && !ttsPopover.classList.contains("hidden"))));
     }
     if (speedBtn) {
       const rate = Number(video.playbackRate || 1);
@@ -6502,14 +6525,25 @@ function setupCustomPlayerHud(video) {
   };
 
   const isCaptionPopoverOpen = () => Boolean(captionPopover && !captionPopover.classList.contains("hidden"));
+  const isTtsPopoverOpen = () => Boolean(ttsPopover && !ttsPopover.classList.contains("hidden"));
 
   const isAnyHudPopoverOpen = () =>
-    isMixerPopoverOpen() || isCaptionPopoverOpen() || Boolean(qualitySelect && document.activeElement === qualitySelect);
+    isMixerPopoverOpen() ||
+    isCaptionPopoverOpen() ||
+    isTtsPopoverOpen() ||
+    Boolean(qualitySelect && document.activeElement === qualitySelect);
 
   const closeCaptionPopover = () => {
     if (!captionPopover || captionPopover.classList.contains("hidden")) return;
     captionPopover.classList.add("hidden");
     captionModeBtn?.setAttribute("aria-expanded", "false");
+    scheduleHudHide();
+  };
+
+  const closeTtsPopover = () => {
+    if (!ttsPopover || ttsPopover.classList.contains("hidden")) return;
+    ttsPopover.classList.add("hidden");
+    ttsHudMenuBtn?.setAttribute("aria-expanded", "false");
     scheduleHudHide();
   };
 
@@ -6563,7 +6597,9 @@ function setupCustomPlayerHud(video) {
     wakeHud();
     if (
       hud.contains(e.target) ||
+      el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
+      ttsPopover?.contains(e.target) ||
       el("liveSubtitleOverlay")?.contains(e.target) ||
       el("liveEmptyState")?.contains(e.target)
     ) {
@@ -6594,6 +6630,7 @@ function setupCustomPlayerHud(video) {
       hud.contains(e.target) ||
       el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
+      ttsPopover?.contains(e.target) ||
       el("liveSubtitleOverlay")?.contains(e.target) ||
       el("liveEmptyState")?.contains(e.target)
     ) {
@@ -6618,6 +6655,7 @@ function setupCustomPlayerHud(video) {
       hud.contains(e.target) ||
       el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
+      ttsPopover?.contains(e.target) ||
       el("liveSubtitleOverlay")?.contains(e.target) ||
       el("liveEmptyState")?.contains(e.target)
     ) {
@@ -6667,6 +6705,7 @@ function setupCustomPlayerHud(video) {
     const opening = captionPopover.classList.contains("hidden");
     if (opening) {
       closeChapterMenu();
+      closeTtsPopover();
       captionPopover.classList.remove("hidden");
       syncExtraControls();
     } else {
@@ -6695,43 +6734,6 @@ function setupCustomPlayerHud(video) {
     captionPopover.addEventListener("pointerdown", (e) => e.stopPropagation());
     captionPopover.addEventListener("click", (e) => e.stopPropagation());
     captionPopover.addEventListener("dblclick", (e) => e.stopPropagation());
-    captionPopover.querySelectorAll("[data-hud-caption-action]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const act = btn.dataset.hudCaptionAction;
-        const chk = el("liveOverlayEnabled");
-        if (act === "off") {
-          if (chk) {
-            chk.checked = false;
-            chk.dispatchEvent(new Event("change"));
-          }
-          liveOverlayCtrl.sync();
-          liveOverlayCtrl.showHud("영상 자막 꺼짐 (C)");
-        } else {
-          if (chk && !chk.checked) {
-            chk.checked = true;
-            chk.dispatchEvent(new Event("change"));
-          }
-          liveOverlayCtrl.setDisplayMode(act);
-          const lblMap = { translated: "번역", source: "원문", both: "원문+번역" };
-          liveOverlayCtrl.showHud(`자막 표시: ${lblMap[act] || act}`);
-        }
-        syncExtraControls();
-        wakeHud();
-      });
-    });
-    el("liveHudSubSizeDownBtn")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      liveOverlayCtrl.adjustScale(-0.05);
-      syncExtraControls();
-      wakeHud();
-    });
-    el("liveHudSubSizeUpBtn")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      liveOverlayCtrl.adjustScale(0.05);
-      syncExtraControls();
-      wakeHud();
-    });
     el("liveHudSubResetBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       liveOverlayCtrl.resetLayout();
@@ -6745,6 +6747,63 @@ function setupCustomPlayerHud(video) {
     });
     document.addEventListener("keydown", (evt) => {
       if (evt.key === "Escape") closeCaptionPopover();
+    });
+  }
+
+  const toggleHudTtsPopover = () => {
+    if (!ttsPopover) return;
+    const opening = ttsPopover.classList.contains("hidden");
+    if (opening) {
+      closeChapterMenu();
+      closeCaptionPopover();
+      ttsPopover.classList.remove("hidden");
+      syncExtraControls();
+    } else {
+      closeTtsPopover();
+    }
+    ttsHudMenuBtn?.setAttribute("aria-expanded", String(opening));
+    wakeHud();
+  };
+
+  ttsHudBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const chk = el("liveTtsEnabled");
+    if (!chk) return;
+    chk.checked = !chk.checked;
+    chk.dispatchEvent(new Event("change"));
+    syncExtraControls();
+    liveOverlayCtrl.showHud(chk.checked ? "AI 더빙 켜짐" : "AI 더빙 꺼짐");
+    wakeHud();
+  });
+
+  ttsHudMenuBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleHudTtsPopover();
+  });
+
+  ttsGroup?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleHudTtsPopover();
+  });
+
+  if (ttsPopover) {
+    ttsPopover.addEventListener("pointerdown", (e) => e.stopPropagation());
+    ttsPopover.addEventListener("click", (e) => e.stopPropagation());
+    ttsPopover.addEventListener("dblclick", (e) => e.stopPropagation());
+    document.addEventListener("click", (evt) => {
+      if (!ttsPopover || ttsPopover.classList.contains("hidden")) return;
+      if (
+        ttsPopover.contains(evt.target) ||
+        ttsGroup?.contains(evt.target) ||
+        el("liveTtsMixerPopover")?.contains(evt.target)
+      ) {
+        return;
+      }
+      closeTtsPopover();
+    });
+    document.addEventListener("keydown", (evt) => {
+      if (evt.key === "Escape") closeTtsPopover();
     });
   }
 
@@ -7240,6 +7299,7 @@ function setupLivePlayerControls() {
       liveOverlayCtrl.sync();
       syncLiveSpeakerBadges();
       syncSettingsTtsMirrors();
+      window.__syncCustomHudControls?.();
     };
 
     const applyTtsMixerLevels = ({ nextVolume = null, nextDuck = null } = {}) => {

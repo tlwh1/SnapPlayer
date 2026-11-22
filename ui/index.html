@@ -429,6 +429,40 @@
                         aria-expanded="false"
                       >▾</button>
                     </div>
+                    <div id="liveHudTtsGroup" class="cp-caption-split cp-tts-split">
+                      <button
+                        id="liveHudTtsBtn"
+                        type="button"
+                        class="cp-btn cp-pill-btn cp-cc-toggle-btn cp-tts-toggle-btn"
+                        title="실시간 한국어 AI 더빙 켜기/끄기 (우클릭 시 설정 메뉴)"
+                        aria-pressed="false"
+                      >
+                        <span
+                          id="liveTtsStatusBadge"
+                          class="tts-status-indicator"
+                          data-phase="idle"
+                          role="status"
+                          aria-live="polite"
+                          aria-label="더빙 대기"
+                          title="더빙 대기"
+                        >
+                          <span class="tts-status-dot" aria-hidden="true"></span>
+                          <span class="tts-status-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+                          <span class="tts-status-spinner" aria-hidden="true"></span>
+                          <span class="tts-status-err-mark" aria-hidden="true">!</span>
+                        </span>
+                        <span id="liveHudTtsLabel">더빙 끔</span>
+                      </button>
+                      <button
+                        id="liveHudTtsMenuBtn"
+                        type="button"
+                        class="cp-btn cp-pill-btn cp-cc-menu-btn"
+                        title="AI 더빙 엔진·성우·속도·믹서 설정 열기"
+                        aria-label="AI 더빙 설정 메뉴"
+                        aria-haspopup="dialog"
+                        aria-expanded="false"
+                      >▾</button>
+                    </div>
                     <label id="liveQualityWrap" class="cp-quality-wrap hidden" title="유튜브 화질 설정 (자동 승격 또는 수동 고정)">
                       <select id="liveQualitySelect" class="cp-pill-select" aria-label="유튜브 재생 화질">
                         <option value="auto" selected>자동 (최적)</option>
@@ -465,22 +499,82 @@
                 </div>
               </div>
               <div id="liveHudCaptionPopover" class="cp-caption-popover hidden" role="dialog" aria-label="플레이어 자막 빠른 설정">
+                <div class="cp-caption-pop-row cp-pop-head-row">
+                  <label class="toggle" title="영상 위 실시간 자막 켜기/끄기 (단축키 C)">
+                    <input id="liveOverlayEnabled" type="checkbox" checked>
+                    <span>영상 자막 (C)</span>
+                  </label>
+                  <button id="liveHudSubResetBtn" type="button" class="cp-pop-mini-btn" title="현재 화면 크기·위치 초기화 (Shift+R)">위치·크기 초기화</button>
+                </div>
                 <div class="cp-caption-pop-row">
                   <span class="cp-caption-pop-label">표시 (B)</span>
-                  <div class="cp-caption-mode-pills" role="group" aria-label="자막 표시 모드">
-                    <button type="button" class="cp-pop-mode-btn" data-hud-caption-action="off" title="영상 자막 끄기 (C)">끔 (C)</button>
-                    <button type="button" class="cp-pop-mode-btn" data-hud-caption-action="translated" title="번역 자막만 표시">번역</button>
-                    <button type="button" class="cp-pop-mode-btn" data-hud-caption-action="source" title="원문 자막만 표시">원문</button>
-                    <button type="button" class="cp-pop-mode-btn" data-hud-caption-action="both" title="원문과 번역 함께 표시">원+번</button>
+                  <div id="liveOverlayMode" class="overlay-mode-switch cp-overlay-mode-switch" role="group" aria-label="오버레이 자막 표시 모드">
+                    <button type="button" class="overlay-mode-btn is-active" data-overlay-mode="translated" aria-pressed="true" title="번역 자막만 표시">번역</button>
+                    <button type="button" class="overlay-mode-btn" data-overlay-mode="source" aria-pressed="false" title="원문 자막만 표시">원문</button>
+                    <button type="button" class="overlay-mode-btn" data-overlay-mode="both" aria-pressed="false" title="원문과 번역 함께 표시">원문+번역</button>
                   </div>
                 </div>
                 <div class="cp-caption-pop-row">
-                  <span class="cp-caption-pop-label">글자 크기</span>
-                  <div class="cp-caption-size-pills" role="group" aria-label="영상 자막 글자 크기 조절">
-                    <button id="liveHudSubSizeDownBtn" type="button" class="cp-pop-mini-btn" title="자막 작게 (-)">A-</button>
-                    <span id="liveHudSubSizeVal" class="cp-pop-size-val">100%</span>
-                    <button id="liveHudSubSizeUpBtn" type="button" class="cp-pop-mini-btn" title="자막 크게 (+)">A+</button>
-                    <button id="liveHudSubResetBtn" type="button" class="cp-pop-mini-btn" title="현재 화면 크기·위치 초기화 (Shift+R)">초기화</button>
+                  <div id="liveSubSizeCtrl" class="sub-size-ctrl cp-sub-size-ctrl" role="group" aria-label="영상 자막 글자 크기 조절 (일반/전체화면 독립)">
+                    <span class="sub-size-label">크기</span>
+                    <button id="liveSubSizeDownBtn" type="button" class="sub-size-step-btn" title="자막 글자 작게 (단축키 -)">A-</button>
+                    <input id="liveSubSizeSlider" type="range" class="sub-size-slider" min="60" max="200" step="5" value="100" aria-label="영상 자막 크기 퍼센트">
+                    <button id="liveSubSizePctBtn" type="button" class="sub-size-pct-btn" title="클릭 시 현재 화면 크기 100% 초기화 (단축키 Shift+R)">100%</button>
+                    <button id="liveSubSizeUpBtn" type="button" class="sub-size-step-btn" title="자막 글자 크게 (단축키 =/+)">A+</button>
+                  </div>
+                </div>
+              </div>
+              <div id="liveHudTtsPopover" class="cp-caption-popover cp-tts-popover hidden" role="dialog" aria-label="플레이어 AI 더빙 설정">
+                <div id="liveTtsGroup" class="cp-tts-pop-group" role="group" aria-label="실시간 한국어 AI 더빙(TTS)">
+                  <div class="cp-caption-pop-row cp-pop-head-row">
+                    <label class="toggle tts-main-toggle" title="실시간 한국어 AI 더빙 켜기/끄기">
+                      <input id="liveTtsEnabled" type="checkbox">
+                      <span>AI 더빙 (한국어 음성)</span>
+                    </label>
+                    <button id="liveTtsTestBtn" type="button" class="btn btn-secondary btn-xs tts-test-btn" title="선택한 성우 목소리 샘플 미리듣기">테스트</button>
+                  </div>
+                  <div id="liveTtsSubControls" class="tts-sub-controls cp-tts-sub-controls is-disabled">
+                    <div class="cp-caption-pop-row">
+                      <span class="cp-caption-pop-label">엔진</span>
+                      <select id="liveTtsEngine" class="overlay-size-select tts-engine-select" title="더빙 TTS 엔진 선택 (로컬 부담순: Edge-TTS 클라우드 / Supertonic-3 CPU / Qwen3 0.6B GPU)">
+                        <option value="edge_tts">Edge-TTS (클라우드·고음질)</option>
+                        <option value="supertonic" selected>Supertonic-3 (CPU·초고속)</option>
+                        <option value="qwen3">Qwen3 0.6B (성우·GPU)</option>
+                        <option value="qwen3_clone">Qwen3 0.6B (원음 클론)</option>
+                      </select>
+                    </div>
+                    <div class="cp-caption-pop-row">
+                      <span class="cp-caption-pop-label">성우·속도</span>
+                      <div class="cp-tts-voice-row">
+                        <select id="liveTtsVoice" class="overlay-size-select tts-voice-select" title="더빙 성우 목소리 (자동 시 화자 성별·음색 자동 배정)">
+                          <option value="auto" selected>자동 (남·여 매칭)</option>
+                          <option value="F1">여성 F1 (차분)</option>
+                          <option value="F2">여성 F2 (또렷)</option>
+                          <option value="F3">여성 F3 (부드러움)</option>
+                          <option value="F4">여성 F4 (밝음)</option>
+                          <option value="F5">여성 F5 (활기)</option>
+                          <option value="M1">남성 M1 (차분)</option>
+                          <option value="M2">남성 M2 (또렷)</option>
+                          <option value="M3">남성 M3 (부드러움)</option>
+                          <option value="M4">남성 M4 (중저음)</option>
+                          <option value="M5">남성 M5 (묵직함)</option>
+                        </select>
+                        <select id="liveTtsSpeed" class="overlay-size-select tts-speed-select" title="기본 말하기 속도 (자막 길이에 따라 최대 1.48배속 자동 맞춤)">
+                          <option value="1.0">1.0x</option>
+                          <option value="1.08" selected>1.08x</option>
+                          <option value="1.2">1.2x</option>
+                          <option value="1.3">1.3x</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="cp-caption-pop-row">
+                      <span class="cp-caption-pop-label">음량</span>
+                      <button id="liveTtsMixerBtn" type="button" class="tts-mixer-trigger cp-tts-mixer-trigger" aria-haspopup="dialog" aria-expanded="false" title="더빙 목소리(최대 200%) 및 원음 크기 실시간 음량 믹서">
+                        <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                        <span id="liveTtsMixerReadout" class="tts-mixer-readout">더빙 130% · 원음 15%</span>
+                        <span class="tts-mixer-caret" aria-hidden="true">▾</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -544,92 +638,8 @@
           </div>
 
           <div class="preview-toolbar preview-toolbar-live">
-            <!-- 1줄: 시청 · 자막 · 챕터 · 화질 -->
-            <div class="preview-controls preview-row-view">
-              <div class="preview-row-cluster preview-row-view-start">
-                <label class="toggle">
-                  <input id="liveOverlayEnabled" type="checkbox" checked>
-                  <span>영상 자막</span>
-                </label>
-                <div id="liveOverlayMode" class="overlay-mode-switch" role="group" aria-label="오버레이 자막 표시 모드">
-                  <button type="button" class="overlay-mode-btn is-active" data-overlay-mode="translated" aria-pressed="true" title="번역 자막만 표시">번역</button>
-                  <button type="button" class="overlay-mode-btn" data-overlay-mode="source" aria-pressed="false" title="원문 자막만 표시">원문</button>
-                  <button type="button" class="overlay-mode-btn" data-overlay-mode="both" aria-pressed="false" title="원문과 번역 함께 표시">원문+번역</button>
-                </div>
-                <div id="liveSubSizeCtrl" class="sub-size-ctrl" role="group" aria-label="영상 자막 글자 크기 조절 (일반/전체화면 독립)">
-                  <span class="sub-size-label">자막 크기</span>
-                  <button id="liveSubSizeDownBtn" type="button" class="sub-size-step-btn" title="자막 글자 작게 (단축키 -)">A-</button>
-                  <input id="liveSubSizeSlider" type="range" class="sub-size-slider" min="60" max="200" step="5" value="100" aria-label="영상 자막 크기 퍼센트">
-                  <button id="liveSubSizePctBtn" type="button" class="sub-size-pct-btn" title="클릭 시 현재 화면 크기 100% 초기화 (단축키 Shift+R)">100%</button>
-                  <button id="liveSubSizeUpBtn" type="button" class="sub-size-step-btn" title="자막 글자 크게 (단축키 =/+)">A+</button>
-                </div>
-              </div>
-              <div class="preview-row-cluster preview-row-view-end">
-                <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
-                  <span id="liveChapterLabel">챕터</span>
-                  <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브·AI 챕터 빠른 이동">
-                    <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
-                    <span class="chapter-btn-caret" aria-hidden="true">▾</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- 2줄: AI 더빙 · 문장 쉐도잉 · A/B 반복 -->
-            <div class="preview-controls preview-row-studio">
-              <div id="liveTtsGroup" class="tts-dub-group" role="group" aria-label="실시간 한국어 AI 더빙(TTS)">
-                <label class="toggle tts-main-toggle" title="실시간 한국어 AI 더빙 켜기/끄기">
-                  <input id="liveTtsEnabled" type="checkbox">
-                  <span>AI 더빙</span>
-                </label>
-                <div id="liveTtsSubControls" class="tts-sub-controls is-disabled">
-                  <select id="liveTtsEngine" class="overlay-size-select tts-engine-select" title="더빙 TTS 엔진 선택 (로컬 부담순: Edge-TTS 클라우드 / Supertonic-3 CPU / Qwen3 0.6B GPU)">
-                    <option value="edge_tts">Edge-TTS (클라우드·고음질)</option>
-                    <option value="supertonic" selected>Supertonic-3 (CPU·초고속)</option>
-                    <option value="qwen3">Qwen3 0.6B (성우·GPU)</option>
-                    <option value="qwen3_clone">Qwen3 0.6B (원음 클론)</option>
-                  </select>
-                  <select id="liveTtsVoice" class="overlay-size-select tts-voice-select" title="더빙 성우 목소리 (자동 시 화자 성별·음색 자동 배정)">
-                    <option value="auto" selected>자동 (남·여 매칭)</option>
-                    <option value="F1">여성 F1 (차분)</option>
-                    <option value="F2">여성 F2 (또렷)</option>
-                    <option value="F3">여성 F3 (부드러움)</option>
-                    <option value="F4">여성 F4 (밝음)</option>
-                    <option value="F5">여성 F5 (활기)</option>
-                    <option value="M1">남성 M1 (차분)</option>
-                    <option value="M2">남성 M2 (또렷)</option>
-                    <option value="M3">남성 M3 (부드러움)</option>
-                    <option value="M4">남성 M4 (중저음)</option>
-                    <option value="M5">남성 M5 (묵직함)</option>
-                  </select>
-                  <select id="liveTtsSpeed" class="overlay-size-select tts-speed-select" title="기본 말하기 속도 (자막 길이에 따라 최대 1.48배속 자동 맞춤)">
-                    <option value="1.0">1.0x</option>
-                    <option value="1.08" selected>1.08x</option>
-                    <option value="1.2">1.2x</option>
-                    <option value="1.3">1.3x</option>
-                  </select>
-                  <button id="liveTtsMixerBtn" type="button" class="tts-mixer-trigger" aria-haspopup="dialog" aria-expanded="false" title="더빙 목소리(최대 200%) 및 원음 크기 실시간 음량 믹서">
-                    <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-                    <span id="liveTtsMixerReadout" class="tts-mixer-readout">더빙 130% · 원음 15%</span>
-                    <span class="tts-mixer-caret" aria-hidden="true">▾</span>
-                  </button>
-                  <button id="liveTtsTestBtn" type="button" class="btn btn-secondary btn-xs tts-test-btn" title="선택한 성우 목소리 샘플 미리듣기">테스트</button>
-                  <span
-                    id="liveTtsStatusBadge"
-                    class="tts-status-indicator"
-                    data-phase="idle"
-                    role="status"
-                    aria-live="polite"
-                    aria-label="더빙 대기"
-                    title="더빙 대기"
-                  >
-                    <span class="tts-status-dot" aria-hidden="true"></span>
-                    <span class="tts-status-eq" aria-hidden="true"><i></i><i></i><i></i></span>
-                    <span class="tts-status-spinner" aria-hidden="true"></span>
-                    <span class="tts-status-err-mark" aria-hidden="true">!</span>
-                  </span>
-                </div>
-              </div>
+            <!-- 단일 행: 문장 쉐도잉 · A/B 반복 (좌) ↔ 유튜브·AI 챕터 (우) -->
+            <div class="preview-controls preview-row-single">
               <div class="study-ctrl-bar">
                 <div class="shadowing-ctrl-group" role="group" aria-label="문장 단위 쉐도잉 학습">
                   <button id="livePrevSegBtn" type="button" class="btn btn-secondary btn-xs" title="이전 대사 처음으로 (단축키 ,)">◀대사</button>
@@ -652,6 +662,15 @@
                   <button id="liveLoopBBtn" type="button" class="btn btn-secondary btn-xs" title="반복 끝점 B 지정 및 구간 반복 (단축키 ])">B</button>
                   <button id="liveLoopClearBtn" type="button" class="btn btn-secondary btn-xs hidden" title="A-B 반복 해제 (단축키 \)">해제</button>
                   <span id="liveLoopBadge" class="pill ab-loop-badge hidden" title="현재 A-B 쉐도잉 반복 구간"></span>
+                </div>
+              </div>
+              <div class="preview-row-cluster preview-row-view-end">
+                <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
+                  <span id="liveChapterLabel">챕터</span>
+                  <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브·AI 챕터 빠른 이동">
+                    <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
+                    <span class="chapter-btn-caret" aria-hidden="true">▾</span>
+                  </button>
                 </div>
               </div>
             </div>

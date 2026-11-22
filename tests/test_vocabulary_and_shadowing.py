@@ -213,14 +213,13 @@ def test_fullscreen_shadowing_and_vocab_ui_wiring() -> None:
     assert "function showAppAlert(" in js
     assert re.search(r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(", js) is None
 
-    # 좌상단 브랜드 초기화 및 2줄 하단 플레이어 바 구조(1줄 챕터 / 2줄 더빙[맨 앞]→쉐도잉→A/B) 검증
+    # 좌상단 브랜드 초기화 및 HUD 내장(자막·AI 더빙·화질) + 하단 단일 1줄(쉐도잉·A/B 좌 ↔ 챕터 우) 구조 검증
     assert 'id="brandResetBtn"' in html
     assert "async function resetWorkspaceToInitial()" in js
-    assert "preview-row-view" in html and "preview-row-studio" in html
-    assert html.index("liveTtsGroup") < html.index("study-ctrl-bar")
-    assert html.index("shadowing-ctrl-group") < html.index("ab-loop-group")
-    assert html.index("preview-row-view") < html.index("preview-row-studio")
-    assert html.index("liveSubSizeCtrl") < html.index("liveChapterWrap") < html.index("preview-row-view-end") < html.index("liveQualityWrap")
+    assert "preview-row-single" in html
+    assert html.index("liveHudCaptionPopover") < html.index("liveHudTtsPopover") < html.index("study-ctrl-bar")
+    assert html.index("shadowing-ctrl-group") < html.index("ab-loop-group") < html.index("preview-row-view-end")
+    assert html.index("preview-row-view-end") < html.index("liveChapterWrap")
     assert "margin-left: auto;\n  justify-content: flex-end;" in css
 
     # AI 더빙 서브컨트롤 비활성화(dim) 유지 계약: 언체크 시 숨김이 아닌 is-disabled 스타일 적용

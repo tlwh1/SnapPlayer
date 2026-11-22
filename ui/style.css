@@ -1067,6 +1067,78 @@ select:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.cp-tts-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cp-tts-toggle-btn .tts-status-indicator {
+  width: 16px;
+  height: 16px;
+}
+
+.cp-tts-popover {
+  min-width: 288px;
+}
+
+.cp-pop-head-row {
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+}
+
+.cp-pop-head-row .toggle {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.cp-overlay-mode-switch {
+  background: rgba(15, 23, 42, 0.78);
+}
+
+.cp-sub-size-ctrl {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.cp-sub-size-ctrl .sub-size-slider {
+  flex: 1 1 88px;
+}
+
+.cp-tts-pop-group,
+.cp-tts-sub-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.cp-tts-pop-group .overlay-size-select {
+  max-width: none;
+  flex: 1 1 auto;
+}
+
+.cp-tts-voice-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+}
+
+.cp-tts-voice-row .tts-voice-select {
+  flex: 1 1 auto;
+}
+
+.cp-tts-voice-row .tts-speed-select {
+  flex: 0 0 64px;
+}
+
+.cp-tts-mixer-trigger {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
 .cp-audio-ctrl {
   display: inline-flex;
   align-items: center;
@@ -1633,21 +1705,12 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   overflow: hidden;
 }
 
-.preview-row-view,
-.preview-row-studio {
+.preview-row-single {
   justify-content: space-between;
-  padding: 6px 9px;
-  gap: 5px 8px;
-}
-
-.preview-row-view {
-  flex-wrap: nowrap;
   align-items: center;
-}
-
-.preview-row-studio {
-  border-top: 1px solid rgba(51, 65, 85, 0.55);
-  background: rgba(6, 10, 18, 0.34);
+  flex-wrap: wrap;
+  padding: 6px 9px;
+  gap: 6px 10px;
 }
 
 .preview-row-cluster,
