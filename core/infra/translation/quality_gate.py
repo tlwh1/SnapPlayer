@@ -1,0 +1,202 @@
+"""자막 번역 품질 위험 탐지기(Selective Quality Gate) 및 다중 후보 재순위화(MBR-Lite Reranker).
+
+경량 로컬 LLM(E2B / 9B / 12B)의 단일 패스 번역에서 직역투·미번역·어조 이탈·길이 이상 등
+고위험 대사만 O(1) 비용으로 선별한 뒤, 선별된 문장에 한해 2차 검수 및 다중 후보
+재순위화를 적용해 실시간 속도 손실을 최소화하면서 치명적 오역을 자동으로 구제합니다.
+"""
+
+from __future__ import annotations
+
+from difflib import SequenceMatcher
+import re
+from typing import Iterable, Optional, Sequence
+
+from core.infra.translation.register_consistency import detect_korean_register
+
+_STAGE_CUE_RE = re.compile(r"^\[[^\]]{1,24}\]$")
+_HANGUL_SYLLABLE_RE = re.compile(r"[\uac00-\ud7af]")
+_KANA_RE = re.compile(r"[\u3040-\u30ff]")
+_HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
+_LATIN_ALPHA_RE = re.compile(r"[A-Za-z]")
+_LOWER_ENGLISH_WORD_RE = re.compile(r"\b[a-z]{3,}(?:['’][a-z]+)?\b")
+
+_ALLOWED_LOWER_TECH_WORDS: frozenset[str] = frozenset(
+    {
+        "fps", "raw", "hdr", "sdr", "rgb", "lut", "iso", "usb", "led", "lcd", "oled",
+        "ssd", "hdd", "ram", "cpu", "gpu", "npu", "api", "sdk", "app", "web", "url",
+        "mac", "ios", "pro", "max", "min", "ver", "log", "nits", "kbps", "mbps", "gbps",
+        "wav", "mp3", "mp4", "mkv", "srt", "smi", "vtt", "ass", "gguf", "vad", "tts", "asr",
+        "stop", "stops", "mm", "cm", "km", "kg", "ml", "hz", "khz", "mhz", "ghz",
+    }
+)
+
+_STIFF_CALQUE_RE = re.compile(
+    r"(?:하는\s*것입니다|되어지|할\s*수\s*있을\s*것입니다|^그것은\s+|당신들이|당신의|당신이)"
+)
+
+
+def detect_translation_quality_risks(
+    source_text: str,
+    translated_text: str,
+    *,
+    source_lang: str = "en",
+    target_lang: str = "ko",
+    expected_register: Optional[str] = None,
+    glossary_terms: Iterable[str] = (),
+) -> list[str]:
+    """번역문에서 2차 선별 검수가 필요한 품질 위험 신호 목록을 반환합니다(정상일 시 빈 리스트)."""
+    src = str(source_text or "").strip()
+    tgt = str(translated_text or "").strip()
+    if not src or not tgt or _STAGE_CUE_RE.match(src) or _STAGE_CUE_RE.match(tgt):
+        return []
+    tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
+    if tgt_base != "ko":
+        return []
+
+    src_base = (source_lang or "").split("-")[0].strip().lower()
+    if src_base == "ko":
+        return []
+
+    risks: list[str] = []
+    # 1) 원문 그대로 복사
+    if tgt.lower() == src.lower() and len(src.split()) >= 3 and _LATIN_ALPHA_RE.search(src):
+        risks.append("source_copy")
+
+    # 2) 일본어 가나·한자 또는 다수의 소문자 영단어 미번역 잔존
+    if _KANA_RE.search(tgt) or _HANZI_RE.search(tgt):
+        risks.append("untranslated_cjk")
+    else:
+        glossary_low = {str(g or "").strip().lower() for g in glossary_terms if str(g or "").strip()}
+        stray_en = [
+            tok
+            for tok in _LOWER_ENGLISH_WORD_RE.findall(tgt)
+            if tok not in _ALLOWED_LOWER_TECH_WORDS and tok not in glossary_low
+        ]
+        if len(stray_en) >= 2:
+            risks.append("untranslated_english")
+
+    # 3) 원문 대비 극단적 누락/축약 또는 과대 팽창
+    ko_chars = len(_HANGUL_SYLLABLE_RE.findall(tgt))
+    compact_len = len(re.sub(r"\s+", "", tgt))
+    src_words = src.split()
+    if src_base not in {"ja", "zh"} and _LATIN_ALPHA_RE.search(src):
+        if len(src) >= 34 and len(src_words) >= 6 and ko_chars <= max(4, int(len(src) * 0.16)):
+            risks.append("truncated_meaning")
+        elif len(src) <= 18 and len(src_words) <= 4 and compact_len >= 34:
+            risks.append("overexpanded_text")
+    elif src_base in {"ja", "zh"}:
+        src_compact = len(re.sub(r"\s+", "", src))
+        if src_compact >= 14 and ko_chars <= max(3, int(src_compact * 0.30)):
+            risks.append("truncated_meaning")
+
+    # 4) 대표 직역투/어색한 대명사 잔존
+    if _STIFF_CALQUE_RE.search(tgt):
+        if expected_register == "casual" or "당신" not in tgt:
+            risks.append("stiff_calque")
+
+    # 5) 기대 어조(반말/해요체) 충돌
+    exp = (expected_register or "").strip().lower()
+    if exp in {"casual", "polite"}:
+        actual = detect_korean_register(tgt)
+        if actual is not None and actual != exp:
+            risks.append("register_mismatch")
+
+    return risks
+
+
+def score_translation_candidate(
+    source_text: str,
+    candidate: str,
+    *,
+    all_candidates: Sequence[str] = (),
+    source_lang: str = "en",
+    target_lang: str = "ko",
+    expected_register: Optional[str] = None,
+    glossary_terms: Iterable[str] = (),
+) -> tuple[float, list[str]]:
+    """단일 번역 후보의 Reference-Free 종합 품질 점수와 잔여 위험 목록을 계산합니다."""
+    risks = detect_translation_quality_risks(
+        source_text,
+        candidate,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        expected_register=expected_register,
+        glossary_terms=glossary_terms,
+    )
+    score = -3.0 * len(risks)
+
+    exp = (expected_register or "").strip().lower()
+    if exp in {"casual", "polite"}:
+        actual = detect_korean_register(candidate)
+        if actual == exp:
+            score += 1.2
+        elif actual is None:
+            score += 0.2
+
+    src_clean = str(source_text or "").strip()
+    cand_compact = re.sub(r"\s+", "", str(candidate or "").strip())
+    if src_clean and cand_compact:
+        ratio = len(cand_compact) / float(max(1, len(src_clean)))
+        src_base = (source_lang or "").split("-")[0].strip().lower()
+        if src_base not in {"ja", "zh"}:
+            if 0.30 <= ratio <= 1.25:
+                score += 0.6
+        else:
+            if 0.55 <= ratio <= 1.65:
+                score += 0.6
+
+    # 경량 MBR 유사도 보너스: 다른 후보들과 의미/어휘 합의도가 높을수록 가점
+    peers = [re.sub(r"\s+", " ", str(c or "").strip()) for c in all_candidates if str(c or "").strip()]
+    cand_norm = re.sub(r"\s+", " ", str(candidate or "").strip())
+    if len(peers) >= 2 and cand_norm:
+        sims = [
+            SequenceMatcher(None, cand_norm, peer).ratio()
+            for peer in peers
+            if peer != cand_norm
+        ]
+        # 동일 후보가 여러 번 등장한 경우 자체 일치도(1.0) 반영
+        exact_dups = sum(1 for peer in peers if peer == cand_norm) - 1
+        if exact_dups > 0:
+            sims.extend([1.0] * exact_dups)
+        if sims:
+            score += 0.5 * (sum(sims) / float(len(sims)))
+
+    return round(score, 4), risks
+
+
+def select_best_translation_candidate(
+    source_text: str,
+    candidates: Sequence[str],
+    *,
+    source_lang: str = "en",
+    target_lang: str = "ko",
+    expected_register: Optional[str] = None,
+    glossary_terms: Iterable[str] = (),
+) -> str:
+    """여러 번역 후보 중 MBR+QualityGate 종합 점수가 가장 높은 최적 번역문을 선택합니다."""
+    valid = [str(c or "").strip() for c in candidates if str(c or "").strip()]
+    if not valid:
+        return ""
+    if len(valid) == 1:
+        return valid[0]
+
+    best_text = valid[0]
+    best_score = float("-inf")
+    seen: set[str] = set()
+    for cand in valid:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        sc, _ = score_translation_candidate(
+            source_text,
+            cand,
+            all_candidates=valid,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            expected_register=expected_register,
+            glossary_terms=glossary_terms,
+        )
+        if sc > best_score:
+            best_score = sc
+            best_text = cand
+    return best_text

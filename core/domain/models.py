@@ -163,7 +163,9 @@ class PipelineOptions:
     translate_batch_size: int = 8
     asr_batch_size: int = 1  # >1 시 CUDA 환경에서 faster-whisper BatchedInferencePipeline 가속 사용
     glossary: str = ""  # 용어집/인명 사전 텍스트 (예: "원어=번역")
+    auto_glossary: bool = True  # True 시 영상 시작·메타데이터에서 고유명사/전문용어를 자동 추출해 시딩
     reflection_pass: bool = False  # True 시 초벌 번역 후 2단계 Reflection 문맥 검수 수행
+    selective_reflection: bool = True  # True 시 미번역·직역·어조이탈 등 위험 문장만 선별해 2차 구제·재순위화
     preferred_register: str = "auto"  # auto | polite | casual
     concise_dubbing: bool = False  # True 시 TTS/더빙 슬롯에 맞춰 추임새를 정리한 간결 구어체로 번역
     prefer_existing_subtitles: bool = False  # True 시 유튜브 CC/로컬 내장 텍스트 자막 우선 사용(ASR 생략)
@@ -281,7 +283,9 @@ class LivePlayerOptions:
     source_session_id: Optional[str] = None
     ignore_sidecar_subtitles: bool = False
     glossary: str = ""
+    auto_glossary: bool = True
     reflection_pass: bool = False
+    selective_reflection: bool = True
     preferred_register: str = "auto"  # auto | polite | casual
     concise_dubbing: bool = False
     prefer_existing_subtitles: bool = False

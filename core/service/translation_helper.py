@@ -19,6 +19,14 @@ from core.infra.translation.clause_projection import (
     build_clause_merge_plan,
     project_merged_korean_pair,
 )
+from core.infra.translation.quality_gate import (
+    detect_translation_quality_risks,
+    select_best_translation_candidate,
+)
+from core.infra.translation.terminology_ko import (
+    correct_korean_translation_calques,
+    extract_custom_glossary_keys,
+)
 from core.infra.translation.prompt_utils import (
     build_asr_line_hints,
     build_json_dubbing_condense_messages,
@@ -323,6 +331,7 @@ def translate_chunk_with_cache(
     max_line_chars: int = 22,
     glossary: Optional[str] = None,
     reflection_pass: bool = False,
+    selective_reflection: bool = False,
     on_partial_translated: Optional[Callable[[list[SubtitleSegment]], None]] = None,
     default_tier: str = "final",
     defer_cache_write: bool = False,
@@ -444,13 +453,13 @@ def translate_chunk_with_cache(
             return "refined"
         return default_tier
 
-    def _emit_if_ready(chunk_indices: list[int]) -> None:
+    def _emit_if_ready(chunk_indices: list[int], *, force_update: bool = False) -> None:
         if on_partial_translated is None:
             return
         ready_subs: list[SubtitleSegment] = []
         with emitted_lock:
             for c_idx in chunk_indices:
-                if c_idx in emitted_indices:
+                if not force_update and c_idx in emitted_indices:
                     continue
                 seg = asr_chunk[c_idx]
                 txt = translated_map.get(c_idx, seg.text)
@@ -468,7 +477,7 @@ def translate_chunk_with_cache(
                         translated_text=txt,
                         source_lang=source_lang,
                         target_lang=target_lang,
-                        tier=_seg_tier(c_idx),
+                        tier="refined" if force_update else _seg_tier(c_idx),
                         speaker=getattr(seg, "speaker", ""),
                         speaker_gender=getattr(seg, "speaker_gender", ""),
                         voice_id=getattr(seg, "voice_id", ""),
@@ -697,6 +706,121 @@ def translate_chunk_with_cache(
                 if use_cache and not defer_cache_write and cleaned_tgt and idx not in unresolved_indices:
                     cache_repo.put(asr_chunk[idx].text, cleaned_tgt, source_lang, target_lang, storage_keys[idx])
 
+        # Selective Quality Gate: reflection_pass=False일 때도 미번역·직역·어조이탈 등 위험 문장만 선별 구제·재순위화
+        if (
+            not reflection_pass
+            and selective_reflection
+            and not (cancel_check is not None and cancel_check())
+            and callable(getattr(translator, "refine_batch", None))
+        ):
+            glossary_keys = extract_custom_glossary_keys(norm_glossary)
+            risky_positions: list[int] = []
+            risky_srcs: list[str] = []
+            risky_drafts: list[str] = []
+            risky_hints: list[dict[str, Any]] = []
+            risky_regs: list[Optional[str]] = []
+
+            for plan_pos, item in enumerate(plan):
+                if any(i in unresolved_indices for i in item.indices):
+                    continue
+                if not all(i in translated_map for i in item.indices):
+                    continue
+                combined_draft = " ".join(translated_map[i] for i in item.indices).strip()
+                exp_reg = str((call_hints[plan_pos] or {}).get("register") or "").strip().lower() or None
+                risks = detect_translation_quality_risks(
+                    item.source_text,
+                    combined_draft,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    expected_register=exp_reg,
+                    glossary_terms=glossary_keys,
+                )
+                if risks:
+                    risky_positions.append(plan_pos)
+                    risky_srcs.append(item.source_text)
+                    risky_drafts.append(combined_draft)
+                    risky_hints.append(call_hints[plan_pos])
+                    risky_regs.append(exp_reg)
+
+            if risky_positions:
+                sel_kwargs: dict[str, object] = {
+                    "source_lang": source_lang,
+                    "target_lang": target_lang,
+                    "context_before": context_before,
+                }
+                if norm_glossary and _supports_kwarg(translator.refine_batch, "glossary"):
+                    sel_kwargs["glossary"] = norm_glossary
+                if risky_hints and _supports_kwarg(translator.refine_batch, "line_hints"):
+                    sel_kwargs["line_hints"] = risky_hints
+                if _supports_kwarg(translator.refine_batch, "temperature"):
+                    sel_kwargs["temperature"] = 0.38
+                if _supports_kwarg(translator.refine_batch, "work_priority"):
+                    sel_kwargs["work_priority"] = work_priority
+                if _supports_kwarg(translator.refine_batch, "cancel_check"):
+                    sel_kwargs["cancel_check"] = cancel_check
+                try:
+                    sel_refined = translator.refine_batch(risky_srcs, risky_drafts, **sel_kwargs)  # type: ignore[arg-type]
+                except WorkCancelled:
+                    return []
+                except Exception:
+                    sel_refined = None
+
+                if isinstance(sel_refined, list) and len(sel_refined) == len(risky_positions):
+                    upgraded_indices: list[int] = []
+                    for r_idx, (plan_pos, orig_draft, ref_raw, exp_reg) in enumerate(
+                        zip(risky_positions, risky_drafts, sel_refined, risky_regs)
+                    ):
+                        item = plan[plan_pos]
+                        ref_clean = clean_translation_response(ref_raw) or orig_draft
+                        candidates = [orig_draft, ref_clean]
+
+                        # 1차 선별 교정 후에도 위험 신호가 남으면 고온 다양성 후보 1개 추가 후 MBR+QualityGate 재순위화
+                        rem_risks = detect_translation_quality_risks(
+                            item.source_text,
+                            ref_clean,
+                            source_lang=source_lang,
+                            target_lang=target_lang,
+                            expected_register=exp_reg,
+                            glossary_terms=glossary_keys,
+                        )
+                        if rem_risks and _supports_kwarg(translator.refine_batch, "temperature"):
+                            try:
+                                alt_kwargs = dict(sel_kwargs)
+                                alt_kwargs["temperature"] = 0.58
+                                if "line_hints" in alt_kwargs:
+                                    alt_kwargs["line_hints"] = [risky_hints[r_idx]]
+                                alt_res = translator.refine_batch([item.source_text], [orig_draft], **alt_kwargs)  # type: ignore[arg-type]
+                                if isinstance(alt_res, list) and len(alt_res) == 1:
+                                    alt_clean = clean_translation_response(alt_res[0])
+                                    if alt_clean:
+                                        candidates.append(alt_clean)
+                            except WorkCancelled:
+                                return []
+                            except Exception:
+                                pass
+
+                        best_cand = select_best_translation_candidate(
+                            item.source_text,
+                            candidates,
+                            source_lang=source_lang,
+                            target_lang=target_lang,
+                            expected_register=exp_reg,
+                            glossary_terms=glossary_keys,
+                        )
+                        expanded = _expand_plan_output(plan_pos, best_cand)
+                        exp_indices = [p[0] for p in expanded]
+                        exp_texts = _finalize_group_texts(exp_indices, [p[1] for p in expanded])
+                        for c_idx, final_txt in zip(exp_indices, exp_texts):
+                            if final_txt and final_txt != translated_map.get(c_idx):
+                                translated_map[c_idx] = final_txt
+                                upgraded_indices.append(c_idx)
+                                if use_cache and not defer_cache_write:
+                                    cache_repo.put(asr_chunk[c_idx].text, final_txt, source_lang, target_lang, storage_keys[c_idx])
+                    if upgraded_indices:
+                        to_reemit = [i for i in upgraded_indices if i in emitted_indices]
+                        if to_reemit:
+                            _emit_if_ready(to_reemit, force_update=True)
+
     out: list[SubtitleSegment] = []
     for idx, seg in enumerate(asr_chunk):
         translated_text = translated_map[idx]
@@ -725,6 +849,7 @@ def translate_chunk_with_cache(
                 model_cache_key=model_cache_key, use_cache=use_cache,
                 context_before=context_before, max_line_chars=max_line_chars,
                 glossary=norm_glossary, reflection_pass=reflection_pass,
+                selective_reflection=selective_reflection,
                 on_partial_translated=on_partial_translated,
                 default_tier=default_tier,
                 defer_cache_write=defer_cache_write,

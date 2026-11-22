@@ -77,17 +77,28 @@ from core.infra.subtitle.portable_backup import (
     target_backup_json_path,
 )
 from core.infra.subtitle.writers import get_subtitle_writer
+from core.infra.translation.glossary_extractor import (
+    extract_glossary_with_translator,
+    merge_glossary_text,
+)
 from core.infra.translation.prompt_utils import (
     TranslationResponseError,
     build_asr_line_hints,
     normalize_glossary,
     sanitize_translated_subtitle_text,
 )
+from core.infra.translation.quality_gate import (
+    detect_translation_quality_risks,
+    select_best_translation_candidate,
+)
 from core.infra.translation.register_consistency import (
     SpeakerRegisterTracker,
     format_bilingual_context_entry,
 )
-from core.infra.translation.terminology_ko import correct_korean_translation_calques
+from core.infra.translation.terminology_ko import (
+    correct_korean_translation_calques,
+    extract_custom_glossary_keys,
+)
 from core.infra.translation.registry import TranslatorRegistry
 from core.infra.translation.scheduling import BACKGROUND, WorkCancelled
 from core.logger import get_logger
@@ -228,6 +239,11 @@ class LivePlayerSession:
         self._tier2_worker: Optional[threading.Thread] = None
         self._warmup_thread: Optional[threading.Thread] = None
         self._speaker_backfill_thread: Optional[threading.Thread] = None
+        self._auto_glossary_thread: Optional[threading.Thread] = None
+        self._auto_glossary_text: str = ""
+        self._auto_glossary_hotwords: str = ""
+        self._auto_glossary_epoch: int = -1
+        self._auto_glossary_lock = threading.Lock()
         self._persistence_enabled: bool = True
         self._user_edited_indices: set[int] = set()
         self._has_user_edits: bool = False
@@ -1307,9 +1323,121 @@ class LivePlayerSession:
         if wait and worker.is_alive():
             worker.join(timeout=2.0)
 
+    def _effective_glossary(self) -> str:
+        """사용자 용어집과 영상 시작 시 자동 추출된 용어집을 병합해 반환합니다(사용자 우선)."""
+        base = normalize_glossary(self.options.glossary)
+        with self._auto_glossary_lock:
+            auto_txt = self._auto_glossary_text
+        if not auto_txt:
+            return base
+        merged, _ = merge_glossary_text(base, auto_txt.splitlines(), max_entries=30)
+        return merged
+
+    def _effective_asr_hotwords(self) -> str:
+        """메타데이터 기본 핫워드와 자동 용어집 원어 키워드를 중복 없이 결합합니다."""
+        parts: list[str] = []
+        seen: set[str] = set()
+        raw_base = str(getattr(self.options, "asr_hotwords", "") or "").strip()
+        with self._auto_glossary_lock:
+            raw_auto = self._auto_glossary_hotwords
+        for chunk in (raw_base, raw_auto):
+            if not chunk:
+                continue
+            for tok in chunk.split(","):
+                clean = tok.strip()
+                low = clean.lower()
+                if clean and low not in seen:
+                    seen.add(low)
+                    parts.append(clean)
+        joined = ""
+        picked: list[str] = []
+        for item in parts[:14]:
+            cand = ", ".join([*picked, item]) if picked else item
+            if len(cand) > 160:
+                break
+            picked.append(item)
+            joined = cand
+        return joined
+
+    def _maybe_start_auto_glossary(self, translator: Any, epoch_gen: int) -> None:
+        """첫 대사 구간 확보 후 백그라운드에서 1회 고유명사·전문용어 용어집을 자동 추출합니다."""
+        if not bool(getattr(self.options, "auto_glossary", True)):
+            return
+        if getattr(translator, "translator_id", "") == "passthrough":
+            return
+        if not callable(getattr(translator, "complete_chat", None)):
+            return
+        with self._auto_glossary_lock:
+            if self._auto_glossary_epoch == epoch_gen:
+                return
+        with self._cond:
+            if self._is_stale(epoch_gen) or len(self._segments) < 3:
+                return
+            src_lang = self.detected_language
+            tgt_lang = self._effective_target_lang(src_lang)
+            if (src_lang or "").split("-")[0].strip().lower() == (tgt_lang or "").split("-")[0].strip().lower():
+                return
+            sample_lines = [s.source_text.strip() for s in self._segments[:18] if s.source_text.strip()]
+            base_glossary = normalize_glossary(self.options.glossary)
+        sample_text = "\n".join(sample_lines)
+        title_ctx = str(
+            getattr(self.options, "media_context", None)
+            or getattr(self.options, "media_title", "")
+            or ""
+        ).strip()
+        if len(sample_text) < 120:
+            return
+        with self._auto_glossary_lock:
+            if self._auto_glossary_epoch == epoch_gen:
+                return
+            self._auto_glossary_epoch = epoch_gen
+
+        def _worker() -> None:
+            if self._is_stale(epoch_gen):
+                return
+            try:
+                candidates, _, _ = extract_glossary_with_translator(
+                    translator,
+                    sample_text=sample_text,
+                    title=title_ctx,
+                    source_lang=src_lang or "en",
+                    target_lang=tgt_lang or "ko",
+                    existing_glossary=base_glossary,
+                    max_entries=10,
+                )
+            except Exception as exc:
+                logger.debug("백그라운드 자동 용어집 추출 생략: %s", exc)
+                return
+            if not candidates or self._is_stale(epoch_gen):
+                return
+            hw_terms = [
+                re.sub(r"[\"'`()\[\]{}<>!?.,:;]+", " ", entry.split("=", 1)[0]).strip()
+                for entry in candidates
+                if "=" in entry
+            ]
+            hw_terms = [t for t in hw_terms if len(t) >= 2]
+            with self._auto_glossary_lock:
+                if self._auto_glossary_epoch != epoch_gen:
+                    return
+                self._auto_glossary_text = "\n".join(candidates)
+                self._auto_glossary_hotwords = ", ".join(hw_terms[:8])
+            logger.info(
+                "영상 자동 용어집 시딩 완료 (%s · %d항목): %s",
+                self.session_id,
+                len(candidates),
+                ", ".join(candidates[:5]),
+            )
+
+        t = threading.Thread(
+            target=_worker,
+            name=f"live-autoglossary-{self.session_id}",
+            daemon=True,
+        )
+        self._auto_glossary_thread = t
+        t.start()
+
     def _tier2_loop(self) -> None:
         """Tier-1 초벌 자막을 백그라운드에서 문맥·용어집 검수(Tier-2)해 SSE `subtitle_update`로 반영합니다."""
-        storage_prefix = normalize_glossary(self.options.glossary)
         while True:
             item = self._tier2_queue.get()
             try:
@@ -1323,6 +1451,7 @@ class LivePlayerSession:
                 if not callable(refine_fn):
                     continue
 
+                storage_prefix = self._effective_glossary()
                 src_texts = [s.source_text for s in draft_subs]
                 dft_texts = [s.translated_text for s in draft_subs]
                 with self._cond:
@@ -1359,6 +1488,43 @@ class LivePlayerSession:
                     continue
                 if len(refined_list) != len(draft_subs):
                     continue
+
+                glossary_keys = extract_custom_glossary_keys(storage_prefix)
+                if _supports_kwarg(refine_fn, "temperature"):
+                    reranked: list[str] = []
+                    for i, (orig_sub, ref_txt) in enumerate(zip(draft_subs, refined_list)):
+                        cand_ref = (ref_txt or orig_sub.translated_text or orig_sub.source_text).strip()
+                        exp_reg = str((tier2_hints[i] if i < len(tier2_hints) else {}).get("register") or "").strip().lower() or None
+                        risks = detect_translation_quality_risks(
+                            orig_sub.source_text,
+                            cand_ref,
+                            source_lang=src_lang,
+                            target_lang=tgt_lang,
+                            expected_register=exp_reg,
+                            glossary_terms=glossary_keys,
+                        )
+                        if risks and not self._is_stale(epoch_gen):
+                            alt_kwargs = dict(refine_kwargs)
+                            alt_kwargs["temperature"] = 0.52
+                            if "line_hints" in alt_kwargs:
+                                alt_kwargs["line_hints"] = [tier2_hints[i]]
+                            try:
+                                alt_out = refine_fn([orig_sub.source_text], [orig_sub.translated_text], **alt_kwargs)
+                                alt_cands = [orig_sub.translated_text, cand_ref]
+                                if isinstance(alt_out, list) and len(alt_out) == 1 and alt_out[0]:
+                                    alt_cands.append(str(alt_out[0]).strip())
+                                cand_ref = select_best_translation_candidate(
+                                    orig_sub.source_text,
+                                    alt_cands,
+                                    source_lang=src_lang,
+                                    target_lang=tgt_lang,
+                                    expected_register=exp_reg,
+                                    glossary_terms=glossary_keys,
+                                ) or cand_ref
+                            except Exception:
+                                pass
+                        reranked.append(cand_ref)
+                    refined_list = reranked
 
                 cache_writes: list[tuple[str, str, str]] = []
                 updated_events: list[dict[str, Any]] = []
@@ -2066,8 +2232,12 @@ class LivePlayerSession:
                     use_cache=self.options.use_translation_cache,
                     context_before=context_copy,
                     max_line_chars=self.options.max_line_chars,
-                    glossary=self.options.glossary,
+                    glossary=self._effective_glossary(),
                     reflection_pass=self.options.reflection_pass,
+                    selective_reflection=(
+                        not bool(self.options.reflection_pass)
+                        and bool(getattr(self.options, "selective_reflection", True))
+                    ),
                     register_tracker=self._register_tracker,
                     concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                     video_title=str(
@@ -2714,11 +2884,11 @@ class LivePlayerSession:
                 max_line_chars=self.options.max_line_chars,
                 use_translation_cache=self.options.use_translation_cache,
                 asr_batch_size=bulk_asr_batch,
-                glossary=self.options.glossary,
+                glossary=self._effective_glossary(),
                 media_title=self.options.media_title,
                 media_context=getattr(self.options, "media_context", None),
                 asr_initial_prompt=getattr(self.options, "asr_initial_prompt", ""),
-                asr_hotwords=getattr(self.options, "asr_hotwords", ""),
+                asr_hotwords=self._effective_asr_hotwords(),
             )
 
             def on_lang(lang: str, prob: float) -> None:
@@ -2971,8 +3141,13 @@ class LivePlayerSession:
                         use_cache=self.options.use_translation_cache,
                         context_before=context_copy,
                         max_line_chars=self.options.max_line_chars,
-                        glossary=self.options.glossary,
+                        glossary=self._effective_glossary(),
                         reflection_pass=False if tier2_async else self.options.reflection_pass,
+                        selective_reflection=(
+                            not tier2_async
+                            and not bool(self.options.reflection_pass)
+                            and bool(getattr(self.options, "selective_reflection", True))
+                        ),
                         on_partial_translated=lambda subs: _emit_batch_subs(subs, is_final_tail=False),
                         default_tier="draft" if tier2_async else "final",
                         defer_cache_write=tier2_async,
@@ -3025,6 +3200,7 @@ class LivePlayerSession:
                         batch_advanced = True
 
                 self._maybe_persist_incremental(min_interval_sec=4.0)
+                self._maybe_start_auto_glossary(translator, plan.epoch_gen)
 
                 if tier2_async and draft_subs_for_tier2:
                     self._enqueue_tier2(

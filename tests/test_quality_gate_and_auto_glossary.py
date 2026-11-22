@@ -1,0 +1,183 @@
+"""Selective Quality Gate · 다중 후보 MBR 재순위화 · 자동 용어집 백그라운드 시딩 테스트."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from config import AppSettings
+from core.domain.models import AsrSegment, LivePlayerOptions, SubtitleSegment
+from core.infra.repository.sqlite_cache import SqliteTranslationCache
+from core.infra.translation.quality_gate import (
+    detect_translation_quality_risks,
+    select_best_translation_candidate,
+)
+from core.infra.translation.register_consistency import SpeakerRegisterTracker
+from core.service.live_player_service import LivePlayerSession
+from core.service.translation_helper import translate_chunk_with_cache
+
+
+def test_quality_gate_flags_risky_lines_and_ignores_clean_subtitles() -> None:
+    # 1) 깔끔한 한국어 + 허용 약어/용어집 단어는 위험 신호 없음
+    assert (
+        detect_translation_quality_risks(
+            "Now we open Lightroom and check the HDR exposure.",
+            "이제 Lightroom을 켜고 HDR 노출을 확인해 봐.",
+            source_lang="en",
+            target_lang="ko",
+            expected_register="casual",
+            glossary_terms={"lightroom"},
+        )
+        == []
+    )
+
+    # 2) 미번역 영문 잔존, 가나 누수, 어조 불일치, 원문 그대로 복사 탐지
+    assert "untranslated_english" in detect_translation_quality_risks(
+        "You should check the brightness slider before exporting.",
+        "내보내기 전에 check the brightness 조절해.",
+        expected_register="casual",
+    )
+    assert "untranslated_cjk" in detect_translation_quality_risks(
+        "おはようございます",
+        "좋은 아침です",
+        source_lang="ja",
+    )
+    assert "register_mismatch" in detect_translation_quality_risks(
+        "It looks super natural.",
+        "엄청 자연스러워요.",
+        expected_register="casual",
+    )
+    assert "source_copy" in detect_translation_quality_risks(
+        "This camera handles shadows effortlessly.",
+        "This camera handles shadows effortlessly.",
+    )
+    assert "truncated_meaning" in detect_translation_quality_risks(
+        "We walked across the entire glacier before sunrise to catch that warm blue hour glow.",
+        "해 뜨기 전.",
+    )
+
+
+def test_select_best_translation_candidate_prefers_risk_free_and_consistent_candidate() -> None:
+    best = select_best_translation_candidate(
+        "You can adjust the mask opacity right here.",
+        [
+            "여기에서 mask opacity를 조절할 수 있습니다.",
+            "여기서 마스크 투명도를 바로 조절할 수 있어.",
+            "여기서 바로 마스크 투명도를 조절할 수 있어.",
+        ],
+        source_lang="en",
+        target_lang="ko",
+        expected_register="casual",
+    )
+    assert "마스크 투명도" in best
+    assert "mask" not in best
+
+
+def test_selective_reflection_fixes_only_risky_lines_and_reranks_stubborn_cases(tmp_path: Path) -> None:
+    cache = SqliteTranslationCache(tmp_path / "sel_cache.db")
+    segs = [
+        AsrSegment(1, 0.0, 2.5, "Today we are checking color harmony.", language="en", speaker="S1"),
+        AsrSegment(2, 2.7, 5.5, "Adjust the contrast curve carefully before saving.", language="en", speaker="S1"),
+    ]
+    refine_calls: list[tuple[list[str], Optional[float]]] = []
+    partial_updates: list[list[SubtitleSegment]] = []
+
+    class SelectiveMockTranslator:
+        def translate_batch(self, texts, *, on_group_translated=None, **kwargs):
+            # 1번 줄은 완벽한 반말, 2번 줄은 미번역 영단어+존댓말 위험 문장 반환
+            res = [
+                "오늘은 색 조화를 살펴볼 거야.",
+                "저장하기 전에 contrast curve 조심해서 조절하세요.",
+            ]
+            if on_group_translated is not None:
+                on_group_translated([0, 1], res)
+            return res
+
+        def refine_batch(self, texts, drafts, *, temperature=None, **kwargs):
+            refine_calls.append((list(texts), temperature))
+            # 1차 선별 교정에서는 여전히 미번역 2단어(contrast curve)를 남겼다고 가정 -> 2차 diversity sample 유도
+            if temperature is not None and temperature <= 0.45:
+                return ["저장 전에 contrast curve 조심해서 조절해 봐."]
+            return ["저장하기 전에 대비 곡선을 조심해서 조절해 봐."]
+
+    tracker = SpeakerRegisterTracker(preferred_register="casual")
+    out = translate_chunk_with_cache(
+        segs,
+        SelectiveMockTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="test-model",
+        use_cache=True,
+        context_before=[],
+        reflection_pass=False,
+        selective_reflection=True,
+        on_partial_translated=lambda batch: partial_updates.append(list(batch)),
+        register_tracker=tracker,
+    )
+    # 정상인 1번 줄은 건너뛰고 위험한 2번 줄만 선별 검수 + 재순위화됨
+    assert len(refine_calls) == 2
+    assert all(len(c[0]) == 1 and "contrast curve" in c[0][0] for c in refine_calls)
+    assert refine_calls[0][1] == 0.38
+    assert refine_calls[1][1] == 0.58
+    assert out[0].translated_text == "오늘은 색 조화를 살펴볼 거야."
+    assert out[1].translated_text == "저장하기 전에 대비 곡선을 조심해서 조절해 봐."
+    # 스트리밍 partial UI에도 개선된 2번 대사가 후속 업데이트(tier="refined")로 전파됨
+    assert any(
+        sub.index == 2 and sub.translated_text == "저장하기 전에 대비 곡선을 조심해서 조절해 봐."
+        for batch in partial_updates
+        for sub in batch
+    )
+
+
+def test_live_session_auto_glossary_background_seeding_preserves_user_priority(tmp_path: Path) -> None:
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"fake")
+    opts = LivePlayerOptions(
+        video_path=video,
+        glossary="TK9=티케이나인",
+        asr_hotwords="Lightroom",
+        auto_glossary=True,
+    )
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        jobs_dir=tmp_path / "jobs",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+    session = LivePlayerSession(
+        "sess_ag",
+        opts,
+        settings,
+        audio_extractor=None,  # type: ignore[arg-type]
+        asr_registry=None,  # type: ignore[arg-type]
+        translator_registry=None,  # type: ignore[arg-type]
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+    session._segments = [
+        SubtitleSegment(1, 0.0, 4.0, "Using TK9 and RapidMask makes exposure blending simple and clean.", "번역 1"),
+        SubtitleSegment(2, 4.0, 8.0, "Sean Bagshaw demonstrates luminosity masks in Photoshop.", "번역 2"),
+        SubtitleSegment(3, 8.0, 12.0, "Check out the Iceland Highlands complete workflow.", "번역 3"),
+    ]
+    session.detected_language = "en"
+
+    class GlossaryMockTranslator:
+        def complete_chat(self, sys_p, user_p, **kwargs):
+            return "TK9=티케이9\nRapidMask=래피드 마스크\nSean Bagshaw=션 백쇼"
+
+    session._maybe_start_auto_glossary(GlossaryMockTranslator(), session.generation_id)
+    assert session._auto_glossary_thread is not None
+    session._auto_glossary_thread.join(timeout=3.0)
+
+    merged = session._effective_glossary()
+    # 사용자 용어집(TK9=티케이나인)은 우선 유지되고, 새 용어만 병합되어야 함
+    assert "TK9=티케이나인" in merged
+    assert "TK9=티케이9" not in merged
+    assert "RapidMask=래피드 마스크" in merged
+    assert "Sean Bagshaw=션 백쇼" in merged
+
+    hotwords = session._effective_asr_hotwords()
+    assert "Lightroom" in hotwords
+    assert "RapidMask" in hotwords

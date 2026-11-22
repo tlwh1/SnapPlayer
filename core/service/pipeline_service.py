@@ -51,6 +51,7 @@ from core.infra.subtitle.muxer import mux_segments_into_video
 from core.infra.subtitle.portable_backup import save_substream_backup, build_portable_quality_signature
 from core.infra.subtitle.source_profile import build_subtitle_input_profile
 from core.infra.subtitle.writers import get_subtitle_writer
+from core.infra.translation.glossary_extractor import extract_glossary_with_translator
 from core.infra.translation.register_consistency import (
     SpeakerRegisterTracker,
     format_bilingual_context_entry,
@@ -140,6 +141,7 @@ class PipelineService:
         max_line_chars: int = 22,
         glossary: str = "",
         reflection_pass: bool = False,
+        selective_reflection: bool = False,
         register_tracker: Optional[SpeakerRegisterTracker] = None,
         video_title: str = "",
     ) -> list[SubtitleSegment]:
@@ -156,6 +158,7 @@ class PipelineService:
             max_line_chars=max_line_chars,
             glossary=glossary,
             reflection_pass=reflection_pass,
+            selective_reflection=selective_reflection,
             register_tracker=register_tracker,
             video_title=video_title,
             merge_clause_pairs=True,
@@ -276,6 +279,41 @@ class PipelineService:
             preferred_register=getattr(options, "preferred_register", "auto") or "auto"
         )
         video_title = str(getattr(options, "media_context", None) or getattr(options, "media_title", "") or "")
+        eff_target_lang = resolve_effective_target_lang(
+            detected_language,
+            options.target_lang,
+            getattr(options, "korean_target_lang", "ko"),
+        )
+        eff_glossary = options.glossary
+        if (
+            bool(getattr(options, "auto_glossary", True))
+            and getattr(translator, "translator_id", "") != "passthrough"
+            and callable(getattr(translator, "complete_chat", None))
+            and len(segments) >= 5
+            and (detected_language or "").split("-")[0].strip().lower()
+            != (eff_target_lang or "").split("-")[0].strip().lower()
+        ):
+            sample_txt = "\n".join(s.text.strip() for s in segments[:20] if s.text.strip())
+            if len(sample_txt) >= 120:
+                try:
+                    _, merged_glossary, added_terms = extract_glossary_with_translator(
+                        translator,
+                        sample_text=sample_txt,
+                        title=video_title,
+                        source_lang=detected_language or "en",
+                        target_lang=eff_target_lang or "ko",
+                        existing_glossary=eff_glossary or "",
+                        max_entries=10,
+                    )
+                    if added_terms:
+                        eff_glossary = merged_glossary
+                except Exception as exc:
+                    logger.debug("일괄 작업 자동 용어집 추출 생략: %s", exc)
+
+        use_selective = (
+            not bool(options.reflection_pass)
+            and bool(getattr(options, "selective_reflection", True))
+        )
         for start_idx in range(0, len(segments), batch_size):
             check_cancelled()
             chunk = segments[start_idx : start_idx + batch_size]
@@ -283,17 +321,14 @@ class PipelineService:
                 chunk,
                 translator,
                 source_lang=detected_language,
-                target_lang=resolve_effective_target_lang(
-                    detected_language,
-                    options.target_lang,
-                    getattr(options, "korean_target_lang", "ko"),
-                ),
+                target_lang=eff_target_lang,
                 model_cache_key=translator_model_key,
                 use_cache=options.use_translation_cache,
                 context_before=context_history,
                 max_line_chars=options.max_line_chars,
-                glossary=options.glossary,
+                glossary=eff_glossary,
                 reflection_pass=options.reflection_pass,
+                selective_reflection=use_selective,
                 register_tracker=reg_tracker,
                 video_title=video_title,
             )
@@ -617,6 +652,10 @@ class PipelineService:
                                 max_line_chars=options.max_line_chars,
                                 glossary=options.glossary,
                                 reflection_pass=options.reflection_pass,
+                                selective_reflection=(
+                                    not bool(options.reflection_pass)
+                                    and bool(getattr(options, "selective_reflection", True))
+                                ),
                                 register_tracker=stream_reg_tracker,
                                 video_title=stream_video_title,
                             )
@@ -656,6 +695,10 @@ class PipelineService:
                         max_line_chars=options.max_line_chars,
                         glossary=options.glossary,
                         reflection_pass=options.reflection_pass,
+                        selective_reflection=(
+                            not bool(options.reflection_pass)
+                            and bool(getattr(options, "selective_reflection", True))
+                        ),
                         register_tracker=stream_reg_tracker,
                         video_title=stream_video_title,
                     )

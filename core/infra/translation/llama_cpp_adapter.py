@@ -496,12 +496,14 @@ class LlamaCppTranslator(TranslatorInterface):
         response_format: Optional[dict[str, Any]] = None,
         cache_prompt: bool = True,
         allow_length_finish: bool = False,
+        temperature: Optional[float] = None,
     ) -> str:
+        eff_temp = 0.05 if temperature is None else max(0.0, min(1.0, float(temperature)))
         payload: dict[str, Any] = {
             "model": self._model_name,
             "messages": messages,
-            "temperature": 0.05,
-            "top_k": 20,
+            "temperature": eff_temp,
+            "top_k": 20 if eff_temp <= 0.1 else 40,
             "top_p": 0.9,
             "max_tokens": max_tokens,
             "cache_prompt": bool(cache_prompt),
@@ -784,6 +786,7 @@ class LlamaCppTranslator(TranslatorInterface):
         glossary: Optional[str] = None,
         force_plain: bool = False,
         line_hints: Optional[list[dict[str, Any]]] = None,
+        temperature: Optional[float] = None,
         _allow_echo_retry: bool = True,
     ) -> list[str]:
         if not source_lines:
@@ -820,12 +823,14 @@ class LlamaCppTranslator(TranslatorInterface):
                 schema = None
                 max_tokens = min(1024, max(192, len(source_lines) * 96, sum(len(line) for line in draft_lines) // 2))
             try:
-                raw = self._chat_complete(
-                    messages,
-                    max_tokens=max_tokens,
-                    response_format=schema,
-                    cache_prompt=True,
-                )
+                chat_kwargs: dict[str, Any] = {
+                    "max_tokens": max_tokens,
+                    "response_format": schema,
+                    "cache_prompt": True,
+                }
+                if temperature is not None:
+                    chat_kwargs["temperature"] = temperature
+                raw = self._chat_complete(messages, **chat_kwargs)
             except _JsonSchemaUnsupportedError as exc:
                 logger.info("llama-server Reflection JSON Schema 미지원 감지로 번호 모드로 폴백합니다: %s", exc)
                 self._json_schema_supported = False
@@ -838,6 +843,7 @@ class LlamaCppTranslator(TranslatorInterface):
                     glossary=glossary,
                     force_plain=True,
                     line_hints=line_hints,
+                    temperature=temperature,
                     _allow_echo_retry=_allow_echo_retry,
                 )
             except _TranslationCapacityError:
@@ -851,6 +857,7 @@ class LlamaCppTranslator(TranslatorInterface):
                         glossary=glossary,
                         force_plain=force_plain,
                         line_hints=line_hints,
+                        temperature=temperature,
                         _allow_echo_retry=_allow_echo_retry,
                     )
                 raw = None
@@ -899,6 +906,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 glossary=glossary,
                 force_plain=force_plain,
                 line_hints=left_hints,
+                temperature=temperature,
             )
             right_ctx = ((context_before or []) + source_lines[:mid])[-3:]
             right = self._refine_group(
@@ -910,6 +918,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 glossary=glossary,
                 force_plain=force_plain,
                 line_hints=right_hints,
+                temperature=temperature,
             )
             return left + right
 
@@ -1082,6 +1091,7 @@ class LlamaCppTranslator(TranslatorInterface):
         context_before: Optional[list[str]] = None,
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
+        temperature: Optional[float] = None,
     ) -> list[str]:
         if not texts or len(texts) != len(drafts):
             return list(drafts)
@@ -1118,6 +1128,7 @@ class LlamaCppTranslator(TranslatorInterface):
                     context_before=ctx,
                     glossary=glossary,
                     line_hints=h_grp,
+                    temperature=temperature,
                 )
             else:
                 refined_inputs = []
@@ -1135,6 +1146,7 @@ class LlamaCppTranslator(TranslatorInterface):
                                 context_before=item[2],
                                 glossary=glossary,
                                 line_hints=item[3],
+                                temperature=temperature,
                             ),
                         )
                     )
