@@ -53,7 +53,23 @@ _TECH_CTX_RE = re.compile(
 
 
 _COLOR_PHOTO_CTX_RE = re.compile(
-    r"\b(?:color|colors|colour|hue|saturation|luminosity|contrast|tone|tones|lightroom|photoshop|camera|photo|photography|image|white\s+balance|exposure|shadow|shadows|highlight|highlights)\b",
+    r"\b(?:color|colors|colour|hue|saturation|luminosity|contrast|tone|tones|lightroom|photoshop|camera|photo|photos|photography|photographer|image|images|white\s+balance|exposure|shadow|shadows|highlight|highlights|raw|mask|masks|dodge|dodging|burn|burning)\b",
+    re.IGNORECASE,
+)
+_EDITING_DEVELOP_CTX_RE = re.compile(
+    r"\b(?:lightroom|photoshop|capture\s*one|camera\s*raw|raw\s*files?|image|images|photo|photos|photography|photographer|exposure|white\s+balance|luminosity|mask|masks|tonal|contrast|saturation|highlight|highlights|shadow|shadows|dodge|dodging|burn|burning|crop|lens|workflow)\b",
+    re.IGNORECASE,
+)
+_SOFTWARE_DEV_CTX_RE = re.compile(
+    r"\b(?:software|app|apps|web|website|code|coding|programming|developer|api|backend|frontend|server|database|ai|llm|game|react|python|javascript)\b",
+    re.IGNORECASE,
+)
+_PHOTO_EDIT_PLUGIN_CTX_RE = re.compile(
+    r"\b(?:photoshop|lightroom|tk9|tk\d+|actions?|panel|module|gradients?|dodging|burning|chromatic\s+aberration|luminosity|blending|exposure)\b",
+    re.IGNORECASE,
+)
+_PHYSICS_MASS_NEG_CTX_RE = re.compile(
+    r"\b(?:physics|gravity|weight|kilogram|kg|body\s+mass|muscle|black\s+hole|star|planet)\b",
     re.IGNORECASE,
 )
 
@@ -359,6 +375,68 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         r"\bflagship\b",
         r"(?:주력선|기함)",
         src_context_pattern=re.compile(r"\b(?:camera|phone|smartphone|device|model|body|sensor|tech|series|nikon|sony|canon|apple|samsung)\b", re.IGNORECASE),
+    ),
+    # ── 사진 보정 · Lightroom · Photoshop (ASR 동음이의어 'mass'→마스크, 'developing'→보정) ──
+    _rule(
+        "luminosity mask",
+        "휘도 마스크",
+        r"\bluminosity\s+(?:masks?|mass)\b",
+        r"(?:광도|휘도|발광|조도)\s*(?:질량|덩어리|매스)",
+        src_context_pattern=_EDITING_DEVELOP_CTX_RE,
+        prompt_note="휘도 마스크/루미노시티 마스크 (NOT 광도 질량)",
+    ),
+    _rule(
+        "rapid mask",
+        "래피드 마스크",
+        r"\brapid\s+(?:mask|mass)(?:\s*\d+)?\b",
+        r"래피드\s*(?:매스|질량)",
+        src_context_pattern=_PHOTO_EDIT_PLUGIN_CTX_RE,
+        prompt_note="래피드 마스크 (NOT 래피드 매스)",
+    ),
+    _rule(
+        "mask (ASR mass)",
+        "마스크",
+        r"\b(?:refining|modifying|calculating|making|creating)\s+mass\b|\bmass\s+calculations?\b",
+        r"(?<![가-힣])질량(?=(?:\s*(?:을|를|이|가|의|에|계산|수정|조정|생성|정교)|$|\s|[.,?!]))",
+        src_context_pattern=_PHOTO_EDIT_PLUGIN_CTX_RE,
+        negative_src_context_pattern=_PHYSICS_MASS_NEG_CTX_RE,
+        prompt_note="마스크 (Whisper 'mask' 인식오류 보정, NOT 질량)",
+    ),
+    _rule(
+        "image developing",
+        "이미지 보정",
+        r"\bimage\s+develop(?:ing|ment)\b",
+        r"이미지\s*개발",
+        src_context_pattern=_EDITING_DEVELOP_CTX_RE,
+        negative_src_context_pattern=_SOFTWARE_DEV_CTX_RE,
+        prompt_note="이미지 현상/보정 (NOT 개발)",
+    ),
+    _rule(
+        "developing process/portion/steps",
+        "보정",
+        r"\bdeveloping\s+(?:process|portion|steps?|workflow|stage)\b",
+        r"개발(?=\s*(?:과정|단계|부분|절차|스텝|워크플로우))",
+        src_context_pattern=_EDITING_DEVELOP_CTX_RE,
+        negative_src_context_pattern=_SOFTWARE_DEV_CTX_RE,
+        prompt_note="보정/현상 (NOT 개발)",
+    ),
+    _rule(
+        "creative developing",
+        "창의적인 보정",
+        r"\bcreative\s+developing\b",
+        r"창작\s*개발|창의적(?:인)?\s*개발",
+        src_context_pattern=_EDITING_DEVELOP_CTX_RE,
+        negative_src_context_pattern=_SOFTWARE_DEV_CTX_RE,
+        prompt_note="창의적인 보정/현상 (NOT 창작 개발)",
+    ),
+    _rule(
+        "develop image/photo",
+        "사진 보정",
+        r"\bdevelop(?:s|ed|ing)?\s+(?:their\s+|my\s+|your\s+)?(?:images?|photos?|raw\s+files?)\b",
+        r"(?:이미지|사진|원본\s*파일)(?:을|를|들)?\s*개발",
+        src_context_pattern=_EDITING_DEVELOP_CTX_RE,
+        negative_src_context_pattern=_SOFTWARE_DEV_CTX_RE,
+        prompt_note="사진 현상/보정 (NOT 개발)",
     ),
     # ── IT · AI · 소프트웨어 · 게임 ──
     _rule(

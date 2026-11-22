@@ -132,6 +132,22 @@ def _is_past_or_exist_stem(ch: str) -> bool:
     return False
 
 
+# 3음절 이상 토큰에서 종성 없는 모음(ㅏ/ㅐ/ㅓ/ㅔ/ㅕ/ㅘ/ㅝ) + '요'로 끝나는 일반 해체 존댓말 판별
+_OPEN_AEO_JUNGSEONG: frozenset[int] = frozenset({0, 1, 4, 5, 6, 9, 14})
+
+
+def _is_open_aeo_polite_token(token: str) -> bool:
+    if len(token) < 3 or not token.endswith("요"):
+        return False
+    prev_ch = token[-2]
+    code = ord(prev_ch) - 0xAC00
+    if not (0 <= code <= 11171):
+        return False
+    jong = code % 28
+    jung = (code // 28) % 21
+    return jong == 0 and jung in _OPEN_AEO_JUNGSEONG
+
+
 def _detect_clause_register(clause: str) -> Optional[str]:
     clean = (clause or "").strip()
     if not clean or "..." in clean[-4:] or "…" in clean[-2:]:
@@ -153,7 +169,7 @@ def _detect_clause_register(clause: str) -> Optional[str]:
     if last_tok in _NON_CASUAL_CONNECTIVE_TOKENS:
         return None
 
-    if _POLITE_END_RE.fullmatch(last_tok):
+    if _POLITE_END_RE.fullmatch(last_tok) or _is_open_aeo_polite_token(last_tok):
         return "polite"
 
     # '-이야'는 직전 음절에 받침이 있을 때만, '-야'는 받침 없는 명사일 때 서술격 조사 반말로 인정
@@ -373,6 +389,8 @@ def _convert_last_token(last_tok: str, target_register: str) -> Optional[str]:
                 converted = pat.sub(repl, last_tok, count=1)
                 if converted != last_tok:
                     return converted
+        if _is_open_aeo_polite_token(last_tok) and not any(last_tok.endswith(stem) for stem in _NOMINAL_YO_STEMS):
+            return last_tok[:-1]
         return None
 
     return None
@@ -401,7 +419,15 @@ _CASUAL_HUMBLE_PRONOUN_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?<![가-힣])저(한테|에게)(는|도|만|서|까지|조차|라도)(?![가-힣])"), r"나\1\2"),
     (
         re.compile(
-            r"(?<![가-힣])제(?=\s+(?:생각|경험|입장|기준|말|얘기|이야기|느낌|눈|손|머리|머릿속|얼굴|목소리|몸|삶|인생|하루|목표|계획|실수|문제|잘못|모습|경우|의견|일|글|책|그림|작품|마음|스타일|취향|방식|방법|작업|채널|영상|사진|카메라|장비|투어|웹사이트|사이트|블로그|기분|상태|예상|기대|집|방|여행|개인적))"
+            r"(?<![가-힣])저(?=\s+(?:진짜|정말|너무|완전|엄청|되게|꽤|사실|솔직히|개인적으로|원래|평소에|보통|오늘|내일|어제|지금|방금|아까|요즘|최근에|이제|곧|이미|벌써|아직|먼저|일단|바로|혼자|직접|다시|계속|항상|늘|자주|가끔|다행히|확실히|마침|갑자기|어쩌면|혹시|아마))"
+        ),
+        "나",
+    ),
+    (
+        re.compile(
+            r"(?<![가-힣])제(?=\s+(?:"
+            r"새로운|새|최신|최근|전체|모든|온전한|첫|마지막|이전|기존|다음|원래|본래|진짜|실제|유일한|개인적(?:인)?|가장|더|다른|큰|작은|핵심|주요|기본|고급|완전한|창의적(?:인)?|멋진|아름다운|좋은|좋아하는|예전|옛날|"
+            r"생각|경험|입장|기준|말|얘기|이야기|느낌|눈|손|머리|머릿속|얼굴|목소리|몸|삶|인생|하루|목표|계획|실수|문제|잘못|모습|경우|의견|일|글|책|그림|작품|마음|스타일|취향|방식|방법|기법|기술|루틴|프로세스|워크플로우|과정|코스|강의|강좌|튜토리얼|워크숍|가이드|비전|철학|작업|채널|영상|사진|카메라|렌즈|장비|파일|원본|설정|세팅|편집|보정|현상|결과물|포트폴리오|투어|웹사이트|사이트|블로그|기분|상태|예상|기대|집|방|여행|개인|분야|전공|직업|역할|장점|강점|시각|관점|스스로|탓|몫))"
         ),
         "내",
     ),
@@ -450,6 +476,52 @@ _CASUAL_IRREG_SIL_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"([가-힣]*)누르실(?=\s+(?:수\b|거\b|때\b))"), r"\1누를"),
     (re.compile(r"(?<![가-힣])여실(?=\s+(?:수\b|거\b|때\b))"), "열"),
 )
+_CASUAL_HUMBLE_AUX_STEMS = (
+    r"보여|알려|들려|올려|내려|전해|보내|꺼내|만들어|남겨|적어|찍어|읽어|사|도와|찾아|골라|맞춰|바꿔|"
+    r"줄여|늘려|채워|비워|씻어|깎아|덮어|열어|닫아|챙겨|넘겨|던져|가르쳐"
+)
+_CASUAL_HUMBLE_AUX_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    # 반말 내 겸양 보조동사 '보여드릴게/안내해 드릴게/보여드리는/설명해 드려야' -> '보여줄게/안내해 줄게/보여주는/설명해 줘야'
+    (
+        re.compile(
+            rf"(?<![가-힣])((?:{_CASUAL_HUMBLE_AUX_STEMS}|[가-힣]+해)\s*)드릴(게|게요|께|까요|까|수|거|때)?(?=$|[\s.,?!])"
+        ),
+        r"\1줄\2",
+    ),
+    (
+        re.compile(rf"(?<![가-힣])((?:{_CASUAL_HUMBLE_AUX_STEMS}|[가-힣]+해)\s*)드려야(?=$|[\s.,?!])"),
+        r"\1줘야",
+    ),
+    (
+        re.compile(rf"(?<![가-힣])((?:{_CASUAL_HUMBLE_AUX_STEMS}|[가-힣]+해)\s*)드려요(?=$|[\s.,?!])"),
+        r"\1줘",
+    ),
+    (
+        re.compile(rf"(?<![가-힣])((?:{_CASUAL_HUMBLE_AUX_STEMS}|[가-힣]+해)\s*)드려(?=$|[\s.,?!])"),
+        r"\1줘",
+    ),
+    (
+        re.compile(
+            rf"(?<![가-힣])((?:{_CASUAL_HUMBLE_AUX_STEMS}|[가-힣]+해)\s*)드렸(어|어요|지|죠|다|네|는데|거든|잖아|으면|다면)"
+        ),
+        r"\1줬\2",
+    ),
+    (
+        re.compile(rf"(?<![가-힣])((?:{_CASUAL_HUMBLE_AUX_STEMS}|[가-힣]+해)\s*)드리는(?=$|[\s.,?!])"),
+        r"\1주는",
+    ),
+    (
+        re.compile(rf"(?<![가-힣])((?:{_CASUAL_HUMBLE_AUX_STEMS}|[가-힣]+해)\s*)드린(?=$|[\s.,?!])"),
+        r"\1준",
+    ),
+    (
+        re.compile(
+            rf"(?<![가-힣])((?:{_CASUAL_HUMBLE_AUX_STEMS}|[가-힣]+해)\s*)드리(면|고|지|려고|며|니|는|다가)(?=$|[\s.,?!])"
+        ),
+        r"\1주\2",
+    ),
+    (re.compile(r"(?<=[가-힣]{2})분들께(?=$|[\s.,?!])"), "들한테"),
+)
 _CASUAL_HONORIFIC_INFLECT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     # ㄹ불규칙·자음·모음 어간 조건문 '~신다면 / ~시다면' ('마음에 드신다면' -> '마음에 든다면')
     (re.compile(r"(?<![가-힣])드신다면(?=\s|$|[.,?!])"), "든다면"),
@@ -484,21 +556,21 @@ _CASUAL_HONORIFIC_INFLECT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"([가-힣]*)고르시는(?=\s|$|[.,?!])"), r"\1고르는"),
     (re.compile(r"(?<![가-힣])드시는(?=\s|$|[.,?!])"), "드는"),
     (re.compile(rf"([가-힣]*(?:{_CASUAL_OPEN_VERB_STEMS}))시(거든|는데|잖아|니)(?=\s|$|[.,?!])"), r"\1\2"),
-    # 과거 '-셨-/-으셨-' (평서 및 '~다면' 조건 포함)
-    (re.compile(r"(?<![가-힣])보셨(어|지|다|네|구나|다면)"), r"봤\1"),
-    (re.compile(r"(?<![가-힣])주셨(어|지|다|네|구나|다면)"), r"줬\1"),
-    (re.compile(r"(?<![가-힣])쓰셨(어|지|다|네|구나|다면)"), r"썼\1"),
-    (re.compile(r"(?<![가-힣])가셨(어|지|다|네|구나|다면)"), r"갔\1"),
-    (re.compile(r"(?<![가-힣])오셨(어|지|다|네|구나|다면)"), r"왔\1"),
-    (re.compile(r"(?<![가-힣])느끼셨(어|지|다|네|구나|다면)"), r"느꼈\1"),
-    (re.compile(r"(?<![가-힣])즐기셨(어|지|다|네|구나|다면)"), r"즐겼\1"),
-    (re.compile(r"([가-힣]*)하셨(어|지|다|네|구나|다면)"), r"\1했\2"),
-    (re.compile(r"([가-힣]*)되셨(어|지|다|네|구나|다면)"), r"\1됐\2"),
-    (re.compile(r"([가-힣]*)(찍|찾|얻|받|잡|넣|읽|먹|남|닫)으셨(어|지|다|네|구나|다면)"), r"\1\2었\3"),
-    (re.compile(r"([가-힣]*)만드셨(어|지|다|네|구나|다면)"), r"\1만들었\2"),
-    (re.compile(r"(?<![가-힣])즐거우셨(어|지|다|네|구나|다면)"), r"즐거웠\1"),
-    (re.compile(r"(?<![가-힣])어려우셨(어|지|다|네|구나|다면)"), r"어려웠\1"),
-    (re.compile(r"(?<![가-힣])(재미있|재밌|좋)으셨(어|지|다|네|구나|다면)"), r"\1었\2"),
+    # 과거 '-셨-/-으셨-' (복합동사 포함, 평서 및 '~다면/~으면' 조건 포함)
+    (re.compile(r"([가-힣]*)보셨(어|지|다|네|구나|다면|으면)"), r"\1봤\2"),
+    (re.compile(r"([가-힣]*)주셨(어|지|다|네|구나|다면|으면)"), r"\1줬\2"),
+    (re.compile(r"([가-힣]*)쓰셨(어|지|다|네|구나|다면|으면)"), r"\1썼\2"),
+    (re.compile(r"([가-힣]*)가셨(어|지|다|네|구나|다면|으면)"), r"\1갔\2"),
+    (re.compile(r"([가-힣]*)오셨(어|지|다|네|구나|다면|으면)"), r"\1왔\2"),
+    (re.compile(r"([가-힣]*)느끼셨(어|지|다|네|구나|다면|으면)"), r"\1느꼈\2"),
+    (re.compile(r"([가-힣]*)즐기셨(어|지|다|네|구나|다면|으면)"), r"\1즐겼\2"),
+    (re.compile(r"([가-힣]*)하셨(어|지|다|네|구나|다면|으면)"), r"\1했\2"),
+    (re.compile(r"([가-힣]*)되셨(어|지|다|네|구나|다면|으면)"), r"\1됐\2"),
+    (re.compile(r"([가-힣]*)(찍|찾|얻|받|잡|넣|읽|먹|남|닫)으셨(어|지|다|네|구나|다면|으면)"), r"\1\2었\3"),
+    (re.compile(r"([가-힣]*)만드셨(어|지|다|네|구나|다면|으면)"), r"\1만들었\2"),
+    (re.compile(r"(?<![가-힣])즐거우셨(어|지|다|네|구나|다면|으면)"), r"즐거웠\1"),
+    (re.compile(r"(?<![가-힣])어려우셨(어|지|다|네|구나|다면|으면)"), r"어려웠\1"),
+    (re.compile(r"(?<![가-힣])(재미있|재밌|좋)으셨(어|지|다|네|구나|다면|으면)"), r"\1었\2"),
     # '고 계시-' 진행형 높임
     (re.compile(r"(?<=고\s)계신다면(?=\s|$|[.,?!])"), "있다면"),
     (re.compile(r"(?<=고\s)계신(?=\s|$|[.,?!])"), "있는"),
@@ -539,6 +611,8 @@ def _normalize_casual_expressions(text: str) -> str:
     for pat, repl in _CASUAL_HUMBLE_PRONOUN_RULES:
         out = pat.sub(repl, out)
     for pat, repl in _CASUAL_SECOND_PERSON_RULES:
+        out = pat.sub(repl, out)
+    for pat, repl in _CASUAL_HUMBLE_AUX_RULES:
         out = pat.sub(repl, out)
     out = _CASUAL_OPEN_STEM_SIL_RE.sub(_replace_open_stem_sil, out)
     out = _CASUAL_OPEN_STEM_SINDAMYEON_RE.sub(_replace_open_stem_sindamyeon, out)

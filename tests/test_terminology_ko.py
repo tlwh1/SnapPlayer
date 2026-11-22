@@ -186,3 +186,64 @@ def test_color_theory_terms_fix_complimentary_and_saturation_calques() -> None:
         )
         == "색의 채도가 떨어지는 것도 보이지?"
     )
+
+
+def test_photo_editing_developing_and_luminosity_mask_asr_homophones() -> None:
+    # 1) 사진 보정 문맥: developing -> 개발(오역) 대신 보정, Whisper 동음이의어 mass -> 마스크 교정
+    photo_ctx = "Lightroom Photoshop TK9 workflow exposure blending luminosity dodge and burn"
+    assert (
+        correct_korean_translation_calques(
+            "I guide you through my entire image developing process,",
+            "내 전체 이미지 개발 과정을 안내해 줄게.",
+            batch_source_context=photo_ctx,
+        )
+        == "내 전체 이미지 보정 과정을 안내해 줄게."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "masks that I think I'll need for the developing portion.",
+            "내가 개발 단계에서 필요할 것 같은 마스크들.",
+            batch_source_context=photo_ctx,
+        )
+        == "내가 보정 단계에서 필요할 것 같은 마스크들."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "modifying luminosity mass, dodging and burning,",
+            "광도 질량 수정, 도징·버닝 같은 거야.",
+            batch_source_context=photo_ctx,
+        )
+        == "휘도 마스크 수정, 도징·버닝 같은 거야."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "the rapid mass 2 module in the v6 panel",
+            "v6 패널에 있는 '래피드 매스 2' 모듈을 쓰면 돼.",
+            batch_source_context=photo_ctx,
+        )
+        == "v6 패널에 있는 '래피드 마스크 2' 모듈을 쓰면 돼."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "includes methods such as refining mass,",
+            "질량을 정교하게 조정하는 방법도 포함돼.",
+            batch_source_context=photo_ctx,
+        )
+        == "마스크를 정교하게 조정하는 방법도 포함돼."
+    )
+
+    # 2) 오탐 방지: 소프트웨어 개발 / 물리 질량 문맥에서는 원래 '개발' / '질량' 보존
+    assert (
+        correct_korean_translation_calques(
+            "Our app image developing team builds the React frontend API.",
+            "우리 앱 이미지 개발 팀이 React 프론트엔드 API를 구축해.",
+        )
+        == "우리 앱 이미지 개발 팀이 React 프론트엔드 API를 구축해."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "Calculating mass under Earth gravity in physics.",
+            "물리학에서 지구 중력 아래 질량을 계산하는 방법이야.",
+        )
+        == "물리학에서 지구 중력 아래 질량을 계산하는 방법이야."
+    )

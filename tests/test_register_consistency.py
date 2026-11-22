@@ -34,7 +34,7 @@ def test_detect_and_convert_korean_register_preserves_nouns_and_fragments() -> N
     assert detect_korean_register("반짝거려요.") == "polite"
     assert detect_korean_register("정말 멋져요.") == "polite"
     assert detect_korean_register("그 안개 덕도 봤고요.") == "polite"
-    assert convert_korean_register("보여드릴게요.", "casual") == "보여드릴게."
+    assert convert_korean_register("보여드릴게요.", "casual") == "보여줄게."
     assert convert_korean_register("정말 멋진 아침인데요!", "casual") == "정말 멋진 아침인데!"
     assert convert_korean_register("그 안개 덕도 봤고요.", "casual") == "그 안개 덕도 봤고."
 
@@ -375,13 +375,52 @@ def test_casual_pronouns_honorific_si_and_future_spelling_normalization() -> Non
         convert_korean_register("제가 몇 년 동안 배운 큰 사실은요, 제게도 도움이 됐어.", "casual")
         == "내가 몇 년 동안 배운 큰 사실은, 내게도 도움이 됐어."
     )
-    # 존댓말 모드에서는 '당신', '드신다면', '보시는' 등 정중 표현을 그대로 유지
+    # 최근 자막 검수 보고 사례: '제 새로운/제 전체/보여드릴게/안내해 드릴게/기뻐요/저 진짜/사진작가분들께/얻어가셨으면'
     assert (
         convert_korean_register(
-            "당신의 아이디어가 마음에 드신다면 함께 보시는 걸 추천해요.",
+            "여러분, 제 새로운 전체 워크플로우 과정인 '아이슬란드 고원'을 발표하게 돼서 기뻐요.",
+            "casual",
+        )
+        == "여러분, 내 새로운 전체 워크플로우 과정인 '아이슬란드 고원'을 발표하게 돼서 기뻐."
+    )
+    assert (
+        convert_korean_register(
+            "다양한 기법을 활용해서 제 전체 과정을 안내해 드릴게.",
+            "casual",
+        )
+        == "다양한 기법을 활용해서 내 전체 과정을 안내해 줄게."
+    )
+    assert (
+        convert_korean_register(
+            "마스크들을 미리 만드는 방법을 보여드릴게.",
+            "casual",
+        )
+        == "마스크들을 미리 만드는 방법을 보여줄게."
+    )
+    assert (
+        convert_korean_register(
+            "내 사진 편집 과정을 보여드리는 것 외에도, 말했듯이 저 진짜 신나는데.",
+            "casual",
+        )
+        == "내 사진 편집 과정을 보여주는 것 외에도, 말했듯이 나 진짜 신나는데."
+    )
+    assert (
+        convert_korean_register(
+            "모든 수준의 사진작가분들께. 이 강의에서 많은 걸 얻어가셨으면 좋겠어.",
+            "casual",
+        )
+        == "모든 수준의 사진작가들한테. 이 강의에서 많은 걸 얻어갔으면 좋겠어."
+    )
+    # 지시관형사 '저 + 명사'는 '나'로 오탐 치환되지 않아야 함
+    assert convert_korean_register("저 사진이랑 저 산 정말 멋지다.", "casual") == "저 사진이랑 저 산 정말 멋지다."
+    assert convert_korean_register("저 사진이랑 저 산 정말 예뻐요.", "casual") == "저 사진이랑 저 산 정말 예뻐."
+    # 존댓말 모드에서는 '당신', '드신다면', '보시는', '보여드릴게요' 등 정중 표현을 그대로 유지
+    assert (
+        convert_korean_register(
+            "당신의 아이디어가 마음에 드신다면 함께 보시는 걸 추천해요. 바로 보여드릴게요.",
             "polite",
         )
-        == "당신의 아이디어가 마음에 드신다면 함께 보시는 걸 추천해요."
+        == "당신의 아이디어가 마음에 드신다면 함께 보시는 걸 추천해요. 바로 보여드릴게요."
     )
 
     # 프롬프트에 반말 1인칭·2인칭('네가/네')·높임 생략·맞춤법 가이드 포함 검증

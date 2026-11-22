@@ -236,7 +236,7 @@ def format_cue_hints_block(
                 parts.append("Register: polite (~해요/~예요체 필수 유지)")
             elif reg == "casual":
                 parts.append(
-                    "Register: casual (반말 ~어/~야/~지 유지, '나/내·네가/네' 사용, '저/제가/~시-/~요'·'당신' 금지)"
+                    "Register: casual (반말 ~어/~야/~지 유지, '나/내·네가/네·보여줄게' 사용, '저/제가/~시-/~요·보여드릴게'·'당신' 금지)"
                 )
         elif reg in ("polite", "casual"):
             parts.append(f"Tone: {reg}")
@@ -285,9 +285,9 @@ def _language_pair_style_rule(
         reg_clause = (
             "use natural polite speech (~해요/~예요체) consistently for EVERY sentence — NEVER use 반말 (~어/~야/~지/~네) or stiff ~습니다; "
             if register_mode == "polite"
-            else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines): use plain 1st-person pronouns ('나/내가/나랑/우리' — NEVER humble '저/제가/저랑'), for 2nd-person 'you' omit naturally or use '네가/네/너/너한테' (NEVER stiff '당신/당신의/당신이'), omit listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' instead of '보실 수 있을꺼야', '마음에 드신다면'), NEVER use polite endings (~요/~죠/~세요/~습니다), and write standard '-ㄹ 거야' spacing (NEVER '-ㄹ꺼야'); "
+            else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines): use plain 1st-person pronouns ('나/내가/나랑/우리' and '내 새로운/내 전체' — NEVER humble '저/제가/저랑/제 새로운'), for 2nd-person 'you' omit naturally or use '네가/네/너/너한테' (NEVER stiff '당신/당신의/당신이'), use plain helper verbs ('보여줄게/알려줄게/안내해 줄게' — NEVER humble '보여드릴게/안내해 드릴게'), omit listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' instead of '보실 수 있을꺼야', '마음에 드신다면'), NEVER use polite endings (~요/~죠/~세요/~습니다), and write standard '-ㄹ 거야' spacing (NEVER '-ㄹ꺼야'); "
             if register_mode == "casual"
-            else "defaulting consistently to natural casual speech (자연스러운 반말 ~어/~야/~지/~네) with plain 1st-person ('나/내가/나랑' — NEVER humble '저/제가/저랑'), natural 2nd-person ('네가/네/너' or natural omission — NEVER stiff '당신/당신의/당신이'), and without listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' — NEVER '보실 수 있을꺼야', '마음에 드신다면') for vlogs, narration, and casual dialogue — NEVER slip into polite endings (~요/~죠/~세요/~습니다) mid-line or mid-batch unless `Register: polite` or speaker context clearly uses ~해요/~예요; "
+            else "defaulting consistently to natural casual speech (자연스러운 반말 ~어/~야/~지/~네) with plain 1st-person ('나/내가/나랑/내 새로운' — NEVER humble '저/제가/저랑/제'), plain helper verbs ('보여줄게/알려줄게' — NEVER '보여드릴게'), natural 2nd-person ('네가/네/너' or natural omission — NEVER stiff '당신/당신의/당신이'), and without listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' — NEVER '보실 수 있을꺼야', '마음에 드신다면') for vlogs, narration, and casual dialogue — NEVER slip into polite endings (~요/~죠/~세요/~습니다) mid-line or mid-batch unless `Register: polite` or speaker context clearly uses ~해요/~예요; "
         )
         pacing_rule = (
             dub_clause
@@ -908,12 +908,13 @@ def _reflection_register_rule(
     if reg_mode == "casual":
         return (
             "2. Unify EVERY line's Korean endings (including every sentence inside multi-sentence lines) strictly to natural casual speech (반말 ~어/~야/~지/~네): "
-            "use plain 1st-person pronouns ('나/내가/나랑/우리', NEVER '저/제가/저랑'), replace stiff 2nd-person '당신/당신의/당신이' with natural '네가/네/너' or omit naturally, "
+            "use plain 1st-person pronouns ('나/내가/나랑/우리', '내 새로운', NEVER '저/제가/저랑/제 새로운'), replace humble '-드리-' with '-주-' ('보여줄게/안내해 줄게', NEVER '보여드릴게/안내해 드릴게'), "
+            "replace stiff 2nd-person '당신/당신의/당신이' with natural '네가/네/너' or omit naturally, "
             "remove listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면', NEVER '보실 수 있을꺼야', '마음에 드신다면'), "
             "and NEVER slip into ~요/~죠/~세요/~습니다.\n"
         )
     return (
-        "2. Unify each speaker's Korean endings strictly: default to natural casual speech (반말 ~어/~야/~지/~네, '나/내·네가/네' 사용·'저/제가/당신/-시-' 금지) "
+        "2. Unify each speaker's Korean endings strictly: default to natural casual speech (반말 ~어/~야/~지/~네, '나/내·네가/네·보여줄게' 사용·'저/제가/당신/보여드릴게/-시-' 금지) "
         "unless `Register: polite` or ~해요/~예요 speaker context is explicitly established — "
         "NEVER flip between 반말 and 해요체 on consecutive monologue lines; follow `Register:` hints and Korean endings in [Previous Context].\n"
     )
