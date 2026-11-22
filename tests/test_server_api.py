@@ -134,6 +134,14 @@ def test_index_serves_html() -> None:
     assert 'id="livePipBtn"' in resp.text
     assert 'id="liveSearchToggleBtn"' in resp.text
     assert 'id="liveSearchBar"' in resp.text
+    assert 'id="liveHudCaptionGroup"' in resp.text
+    assert 'id="liveHudCaptionModeBtn"' in resp.text
+    assert 'id="liveHudCaptionPopover"' in resp.text
+    hud_block = resp.text.split('id="livePlayerHud"', 1)[1].split('id="liveSubtitleOverlay"', 1)[0]
+    assert 'id="liveQualityWrap"' in hud_block
+    view_end_block = resp.text.split('preview-row-view-end', 1)[1].split('preview-row-studio', 1)[0]
+    assert 'id="liveChapterWrap"' in view_end_block
+    assert 'id="liveQualityWrap"' not in view_end_block
     assert 'nofullscreen' not in resp.text
     assert 'id="liveBatchPill"' not in resp.text
     assert "스마트 처리 단위" not in resp.text
