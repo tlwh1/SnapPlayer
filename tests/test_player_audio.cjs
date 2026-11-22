@@ -116,3 +116,83 @@ test('adjustVolume steps cleanly, clamps 0..1, and unmutes on positive delta', (
   assert.deepEqual(audio.adjustVolume(video, -0.05), { volume: 0, muted: true, percent: 0 });
   assert.deepEqual(audio.adjustVolume(video, 0.05), { volume: 0.05, muted: false, percent: 5 });
 });
+
+function createMockEventVideo(initialPaused = false) {
+  const listeners = new Map();
+  let playCalls = 0;
+  return {
+    paused: initialPaused,
+    ended: false,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    emit(type) {
+      for (const fn of listeners.get(type) || []) fn();
+    },
+    play() {
+      playCalls += 1;
+      this.paused = false;
+      this.emit('play');
+      return Promise.resolve();
+    },
+    getPlayCalls() {
+      return playCalls;
+    },
+  };
+}
+
+test('bindPipPlaybackGuard restores playback when browser auto-pauses on PiP exit (X close or post-leave)', () => {
+  let now = 1000;
+  const scheduled = [];
+  let restoredCalls = 0;
+  const video = createMockEventVideo(false);
+  const guard = audio.bindPipPlaybackGuard(video, {
+    nowFn: () => now,
+    scheduleFn: (fn, ms) => scheduled.push({ fn, ms }),
+    onExitRestored: () => {
+      restoredCalls += 1;
+    },
+  });
+
+  // 1) PiP 창 X 닫기: pause 직후 50ms 내 leavepictureinpicture 발생 -> 자동 재생 복원
+  video.emit('enterpictureinpicture');
+  now += 500;
+  video.paused = true;
+  video.emit('pause');
+  now += 50;
+  video.emit('leavepictureinpicture');
+  assert.equal(video.paused, false);
+  assert.equal(video.getPlayCalls(), 1);
+  assert.ok(restoredCalls >= 1);
+
+  // 2) leavepictureinpicture 직후 지연 pause 발생 시에도 guard 가 자동 복원
+  now += 20;
+  video.paused = true;
+  video.emit('pause');
+  while (scheduled.length) {
+    const job = scheduled.shift();
+    job.fn();
+  }
+  assert.equal(video.paused, false);
+  assert.ok(video.getPlayCalls() >= 2);
+});
+
+test('bindPipPlaybackGuard preserves intentional pause made inside PiP before exit', () => {
+  let now = 2000;
+  const video = createMockEventVideo(false);
+  audio.bindPipPlaybackGuard(video, {
+    nowFn: () => now,
+    scheduleFn: () => {},
+  });
+
+  // PiP 내부에서 사용자가 직접 일시정지 후 2초 뒤 PiP 종료 -> 일시정지 유지
+  video.emit('enterpictureinpicture');
+  now += 300;
+  video.paused = true;
+  video.emit('pause');
+  now += 2000;
+  video.emit('leavepictureinpicture');
+  assert.equal(video.paused, true);
+  assert.equal(video.getPlayCalls(), 0);
+});

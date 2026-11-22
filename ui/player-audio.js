@@ -78,7 +78,121 @@
     }
   }
 
-  const api = { readLaunch, initialPreferences, toggle, adjustVolume, syncPaired };
+  /**
+   * Chromium 계열에서 PiP 창 닫기(X) 또는 PiP 해제 시 브라우저가 자동으로 발생시키는
+   * 순간 일시정지(pause)를 구분해 재생 상태를 매끄럽게 복원합니다.
+   */
+  function bindPipPlaybackGuard(
+    video,
+    {
+      onExitRestored = null,
+      recentPauseWindowMs = 650,
+      postExitGuardMs = 400,
+      nowFn = () => Date.now(),
+      scheduleFn = (fn, ms) => setTimeout(fn, ms),
+    } = {}
+  ) {
+    if (!video || typeof video.addEventListener !== "function") {
+      return { markExiting: () => {}, cancelGuard: () => {}, isGuardingPause: () => false };
+    }
+    let inPip = false;
+    let wasPlayingInPip = false;
+    let lastPipPauseAt = 0;
+    let explicitExitWantPlay = false;
+    let postExitGuardUntil = 0;
+    let restoreAttempts = 0;
+
+    const resumePlayback = () => {
+      if (video.ended) return;
+      if (video.paused && typeof video.play === "function") {
+        Promise.resolve(video.play()).catch(() => {});
+      }
+      if (typeof onExitRestored === "function") {
+        onExitRestored();
+      }
+    };
+
+    video.addEventListener("enterpictureinpicture", () => {
+      inPip = true;
+      wasPlayingInPip = !video.paused && !video.ended;
+      lastPipPauseAt = 0;
+      explicitExitWantPlay = false;
+      postExitGuardUntil = 0;
+    });
+
+    const onPlayLike = () => {
+      if (inPip) {
+        wasPlayingInPip = true;
+        lastPipPauseAt = 0;
+      }
+    };
+    video.addEventListener("play", onPlayLike);
+    video.addEventListener("playing", onPlayLike);
+
+    video.addEventListener("pause", () => {
+      const now = nowFn();
+      if (inPip) {
+        if (lastPipPauseAt === 0) {
+          lastPipPauseAt = now;
+        }
+        return;
+      }
+      if (now < postExitGuardUntil && restoreAttempts < 2) {
+        restoreAttempts += 1;
+        scheduleFn(() => {
+          if (nowFn() <= postExitGuardUntil + 50 && video.paused && !video.ended) {
+            resumePlayback();
+          }
+        }, 16);
+      }
+    });
+
+    video.addEventListener("leavepictureinpicture", () => {
+      const now = nowFn();
+      const recentAutoPause =
+        wasPlayingInPip && lastPipPauseAt > 0 && now - lastPipPauseAt <= recentPauseWindowMs;
+      const shouldResume =
+        !video.ended && (explicitExitWantPlay || !video.paused || recentAutoPause);
+
+      inPip = false;
+      wasPlayingInPip = false;
+      lastPipPauseAt = 0;
+      explicitExitWantPlay = false;
+
+      if (shouldResume) {
+        postExitGuardUntil = now + postExitGuardMs;
+        restoreAttempts = 0;
+        resumePlayback();
+        scheduleFn(() => {
+          if (video.paused && !video.ended && nowFn() <= postExitGuardUntil) {
+            resumePlayback();
+          }
+        }, 60);
+      }
+    });
+
+    return {
+      markExiting() {
+        explicitExitWantPlay = !video.paused && !video.ended;
+      },
+      cancelGuard() {
+        postExitGuardUntil = 0;
+        explicitExitWantPlay = false;
+      },
+      isGuardingPause() {
+        return nowFn() < postExitGuardUntil;
+      },
+    };
+  }
+
+  const api = {
+    readLaunch,
+    initialPreferences,
+    toggle,
+    adjustVolume,
+    syncPaired,
+    bindPipPlaybackGuard,
+  };
   root.SubstreamPlayerAudio = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

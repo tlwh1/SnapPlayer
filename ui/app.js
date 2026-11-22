@@ -1663,6 +1663,9 @@ function createOverlayController(cfg) {
       if (performance.now() < (window.__substreamFsGuardUntil || 0) && wantPlayingAcrossFs) {
         return;
       }
+      if (window.__substreamPipGuard?.isGuardingPause?.()) {
+        return;
+      }
       lastStablePlaying = false;
       stopLoop();
     });
@@ -6356,6 +6359,7 @@ async function toggleLivePip() {
   }
   try {
     if (document.pictureInPictureElement === video) {
+      window.__substreamPipGuard?.markExiting?.();
       await document.exitPictureInPicture();
     } else {
       await video.requestPictureInPicture();
@@ -6423,6 +6427,7 @@ function setupCustomPlayerHud(video) {
       video.play().catch(() => {});
       triggerPlayBurst(true);
     } else {
+      window.__substreamPipGuard?.cancelGuard?.();
       video.pause();
       triggerPlayBurst(false);
     }
@@ -7085,6 +7090,15 @@ function setupLivePlayerControls() {
     pipBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       toggleLivePip();
+    });
+    window.__substreamPipGuard = window.SubstreamPlayerAudio.bindPipPlaybackGuard(video, {
+      onExitRestored: () => {
+        syncVideoInternalAudioRouting();
+        syncPairedAudioNow(!video.paused, true);
+        liveOverlayCtrl.sync();
+        window.__syncCustomHudControls?.();
+        window.__wakeCustomPlayerHud?.();
+      },
     });
     video.addEventListener("enterpictureinpicture", () => pipBtn.classList.add("is-active"));
     video.addEventListener("leavepictureinpicture", () => pipBtn.classList.remove("is-active"));
