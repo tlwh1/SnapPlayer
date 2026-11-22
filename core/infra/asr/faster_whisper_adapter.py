@@ -344,6 +344,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
 
         probe_audio = audio_input[: int(sample_rate * max_scan_sec)]
         speech_clip = probe_audio
+        vad_ran = False
         try:
             from faster_whisper.vad import VadOptions, collect_chunks, get_speech_timestamps
 
@@ -353,24 +354,30 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                 min_silence_duration_ms=int(vad_params.get("min_silence_duration_ms", 250)),
             )
             timestamps = get_speech_timestamps(probe_audio, vad_opts, sampling_rate=sample_rate)
-            if timestamps:
-                picked: list[dict[str, int]] = []
-                acc_samples = 0
-                target_samples = int(sample_rate * max_speech_sec)
-                for ts in timestamps:
-                    picked.append(ts)
-                    acc_samples += max(0, int(ts.get("end", 0)) - int(ts.get("start", 0)))
-                    if acc_samples >= target_samples:
-                        break
-                collected = collect_chunks(probe_audio, picked, sampling_rate=sample_rate)
-                chunks = collected[0] if isinstance(collected, tuple) else collected
-                if isinstance(chunks, list):
-                    valid_chunks = [c for c in chunks if isinstance(c, np.ndarray) and c.size > 0]
-                    gathered = np.concatenate(valid_chunks) if valid_chunks else np.empty(0, dtype=np.float32)
-                else:
-                    gathered = chunks
-                if isinstance(gathered, np.ndarray) and gathered.size >= sample_rate:
-                    speech_clip = gathered
+            vad_ran = True
+            if not timestamps:
+                return None, 0.0
+            picked: list[dict[str, int]] = []
+            acc_samples = 0
+            target_samples = int(sample_rate * max_speech_sec)
+            for ts in timestamps:
+                picked.append(ts)
+                acc_samples += max(0, int(ts.get("end", 0)) - int(ts.get("start", 0)))
+                if acc_samples >= target_samples:
+                    break
+            if acc_samples < int(sample_rate * 1.2):
+                return None, 0.0
+            collected = collect_chunks(probe_audio, picked, sampling_rate=sample_rate)
+            chunks = collected[0] if isinstance(collected, tuple) else collected
+            if isinstance(chunks, list):
+                valid_chunks = [c for c in chunks if isinstance(c, np.ndarray) and c.size > 0]
+                gathered = np.concatenate(valid_chunks) if valid_chunks else np.empty(0, dtype=np.float32)
+            else:
+                gathered = chunks
+            if isinstance(gathered, np.ndarray) and gathered.size >= sample_rate:
+                speech_clip = gathered
+            elif vad_ran:
+                return None, 0.0
         except Exception as exc:
             logger.debug("VAD 언어 프로브 추출 폴백(원본 구간 사용): %s", exc)
 

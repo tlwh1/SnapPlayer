@@ -3055,10 +3055,32 @@ class LivePlayerSession:
                 asr_hotwords=self._effective_asr_hotwords(),
             )
 
+            _rare_halluc_langs = frozenset({
+                "cy", "nn", "la", "mi", "haw", "yi", "sn", "jw", "su", "mg",
+                "sa", "bo", "fo", "lb", "oc", "br", "hy", "war", "mt", "gd",
+            })
+            pending_chunk_lang: Optional[tuple[str, float]] = None
+            chunk_lang_committed = False
+            chunk_emitted_count = 0
+            chunk_speech_chars = 0
+
             def on_lang(lang: str, prob: float) -> None:
+                nonlocal pending_chunk_lang
                 clean_lang = (lang or "").strip().lower()
                 if not clean_lang or clean_lang == "auto":
                     return
+                pending_chunk_lang = (clean_lang, float(prob or 0.0))
+
+            def _commit_chunk_detected_language() -> None:
+                nonlocal chunk_lang_committed
+                if chunk_lang_committed or pending_chunk_lang is None:
+                    return
+                if chunk_emitted_count <= 0 or chunk_speech_chars < 2:
+                    return
+                clean_lang, prob = pending_chunk_lang
+                if clean_lang in _rare_halluc_langs and (prob < 0.85 or chunk_speech_chars < 12):
+                    return
+                chunk_lang_committed = True
                 newly_locked = False
                 should_route_after_lock = False
                 with self._cond:
@@ -3069,7 +3091,7 @@ class LivePlayerSession:
                             len(self._lang_vote_history) >= 2
                             and self._lang_vote_history[-1] == self._lang_vote_history[-2]
                         )
-                        if float(prob or 0.0) >= 0.65 or consecutive_agree:
+                        if prob >= 0.65 or consecutive_agree:
                             self._locked_source_lang = clean_lang
                             newly_locked = True
                             if is_auto_asr_routing_eligible(self.options) and not self._auto_route_resolved:
@@ -3080,7 +3102,7 @@ class LivePlayerSession:
                                         "type": "language_detected",
                                         "detected_language": clean_lang,
                                         "effective_target_lang": self._effective_target_lang(clean_lang),
-                                        "probability": round(float(prob or 0.0), 3),
+                                        "probability": round(prob, 3),
                                         "locked": True,
                                         "resolved_asr_backend": self._active_asr_backend,
                                         "resolved_asr_preset": self._active_asr_preset,
@@ -3092,7 +3114,7 @@ class LivePlayerSession:
                 if should_route_after_lock:
                     decision = resolve_auto_asr_route(
                         clean_lang,
-                        confidence=max(float(prob or 0.0), 0.70),
+                        confidence=max(prob, 0.70),
                         source="asr_detect",
                         detail=f"음성인식 자동 감지({clean_lang})",
                         settings=self._settings,
@@ -3103,7 +3125,7 @@ class LivePlayerSession:
                         "LivePlayerSession %s: 원어 자동 감지 확정 → %s (신뢰도 %.1f%% · 활성 ASR=%s)",
                         self.session_id,
                         clean_lang,
-                        float(prob or 0.0) * 100.0,
+                        prob * 100.0,
                         self._active_asr_preset,
                     )
 
@@ -3468,7 +3490,6 @@ class LivePlayerSession:
                 batch_label="일괄 고속" if plan.use_bulk_pipeline else None,
             )
 
-            chunk_emitted_count = 0
             if plan.use_bulk_pipeline:
                 bulk_segments: list[AsrSegment] = []
                 last_asr_emit_at = time.monotonic()
@@ -3485,6 +3506,8 @@ class LivePlayerSession:
                         continue
                     bulk_segments.append(norm)
                     chunk_emitted_count += 1
+                    chunk_speech_chars += len(norm.text.strip())
+                    _commit_chunk_detected_language()
                     asr_done_sec = max(asr_done_sec, min(float(plan.chunk_end), float(norm.end_sec)))
 
                     now_m = time.monotonic()
@@ -3562,6 +3585,8 @@ class LivePlayerSession:
                     pending_batch.append(norm)
                     pending_chars += len(norm.text)
                     chunk_emitted_count += 1
+                    chunk_speech_chars += len(norm.text.strip())
+                    _commit_chunk_detected_language()
                     asr_done_sec = max(asr_done_sec, min(float(plan.chunk_end), float(norm.end_sec)))
 
                     eff_ahead, paused, pb_pos = current_batch_context()

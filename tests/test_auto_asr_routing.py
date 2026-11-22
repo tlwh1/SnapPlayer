@@ -447,3 +447,76 @@ def test_system_status_and_auto_routing_endpoint(monkeypatch, tmp_path: Path) ->
     finally:
         server.settings.auto_smart_ja_preset = prev_ja
         server.settings.runtime_prefs_path = prev_prefs
+
+
+def test_silent_bgm_chunks_never_lock_hallucinated_language_and_vad_skips_nonspeech(monkeypatch, tmp_path: Path) -> None:
+    """무음/BGM 인트로 청크(0문장)에서 cy/nn 같은 환각 언어로 세션을 잠그지 않고 실제 발화 청크(ja)에서 정확히 고정합니다."""
+    import numpy as np
+    import core.infra.asr.language_detector as ld
+    from core.infra.asr.language_detector import VoxLinguaOnnxLanguageDetector
+
+    # 1) Silero VAD가 0개 발화 구간을 반환하면 BGM/무음으로 간주해 LID 입력 클립을 만들지 않음
+    monkeypatch.setattr(ld, "detect_speech_windows", lambda *a, **kw: [])
+    det = VoxLinguaOnnxLanguageDetector(models_cache_dir=tmp_path, auto_download=False)
+    assert det._extract_speech_clip(np.full(16000 * 5, 0.02, dtype=np.float32)) is None
+
+    # 2) LivePlayerSession: 앞 2개 청크가 BGM(cy, 0문장)이어도 잠그지 않고 3번째 발화 청크(ja, 실대사)에서 ja 고정
+    class _IntroBgmThenJaAsr(AsrEngineInterface):
+        engine_id = "faster_whisper"
+
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def transcribe_stream(
+            self,
+            audio_path: Path,
+            options: PipelineOptions,
+            *,
+            on_detected_language: Optional[Callable[[str, float], None]] = None,
+            cancel_check: Optional[Callable[[], bool]] = None,
+        ) -> Iterator[AsrSegment]:
+            idx = len(self.calls)
+            self.calls.append(options.source_lang)
+            if idx < 2:
+                if on_detected_language:
+                    on_detected_language("cy", 0.82)
+                return
+                yield  # empty generator
+            if on_detected_language:
+                on_detected_language("ja", 0.96)
+            yield AsrSegment(index=1, start_sec=2.4, end_sec=4.1, text="7周年を迎えました。", language="ja")
+
+    vid = tmp_path / "bgm_intro_ja.mp4"
+    vid.write_bytes(b"video")
+    asr = _IntroBgmThenJaAsr()
+    settings = AppSettings(
+        cache_db_path=tmp_path / "cache_bgm.db",
+        temp_dir=tmp_path / "tmp_bgm",
+        player_state_dir=tmp_path / "state_bgm",
+        enable_pre_asr_lid_onnx=False,
+    )
+    sess = LivePlayerSession(
+        "sess_bgm_guard",
+        LivePlayerOptions(
+            video_path=vid,
+            source_lang="auto",
+            asr_backend="faster_whisper",
+            asr_preset="accurate_v3",
+            target_lang="ko",
+            lookahead_sec=90.0,
+            first_chunk_sec=20.0,
+            chunk_sec=25.0,
+            use_saved_state=False,
+        ),
+        settings,
+        audio_extractor=_StubExtractor(duration_sec=80.0),
+        asr_registry=types.SimpleNamespace(get_engine=lambda _b: asr),
+        translator_registry=types.SimpleNamespace(get_translator=lambda _o: _StubTranslator()),
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+    sess.start()
+    try:
+        assert _wait_until(lambda: len(asr.calls) >= 4 and sess.detected_language == "ja", timeout=6.0)
+        assert asr.calls[:4] == ["auto", "auto", "auto", "ja"]
+    finally:
+        sess.stop(persist=False)

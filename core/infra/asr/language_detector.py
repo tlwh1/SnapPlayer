@@ -342,7 +342,7 @@ class VoxLinguaOnnxLanguageDetector:
         sample_rate: int = 16000,
         max_scan_sec: float = 60.0,
         target_speech_sec: float = 12.0,
-        min_speech_sec: float = 1.2,
+        min_speech_sec: float = 1.5,
     ) -> Optional[np.ndarray]:
         if audio_16k.size < int(sample_rate * 0.8):
             return None
@@ -350,6 +350,7 @@ class VoxLinguaOnnxLanguageDetector:
         target_samples = int(sample_rate * target_speech_sec)
         min_samples = int(sample_rate * min_speech_sec)
 
+        vad_ran = False
         try:
             windows = detect_speech_windows(
                 probe,
@@ -364,6 +365,7 @@ class VoxLinguaOnnxLanguageDetector:
                 min_chunk_sec=0.2,
                 pad_sec=0.0,
             )
+            vad_ran = True
             if windows:
                 parts: list[np.ndarray] = []
                 acc = 0
@@ -380,6 +382,10 @@ class VoxLinguaOnnxLanguageDetector:
                     return np.concatenate(parts).astype(np.float32, copy=False)
         except Exception as exc:
             logger.debug("LID용 Silero VAD 추출 폴백(원본 구간 사용): %s", exc)
+
+        # Silero VAD가 정상 동작해 발화 없음(무음·BGM 인트로)으로 판단한 경우 음악을 언어로 오인하지 않도록 건너뜀
+        if vad_ran:
+            return None
 
         fallback_clip = probe[:target_samples]
         rms = float(np.sqrt(np.mean(np.square(fallback_clip)))) if fallback_clip.size else 0.0

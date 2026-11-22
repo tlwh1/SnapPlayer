@@ -217,7 +217,7 @@ class _SequenceLangAsrEngine(AsrEngineInterface):
         if on_detected_language:
             on_detected_language(lang if options.source_lang == "auto" else options.source_lang, 1.0 if options.source_lang != "auto" else prob)
         effective = lang if options.source_lang == "auto" else options.source_lang
-        yield AsrSegment(index=1, start_sec=0.5, end_sec=2.0, text=f"chunk_{call_idx}", language=effective)
+        yield AsrSegment(index=1, start_sec=2.5, end_sec=4.2, text=f"chunk_{call_idx}", language=effective)
 
 
 class _RecordingTranslator(TranslatorInterface):
