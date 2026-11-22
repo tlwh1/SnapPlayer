@@ -218,8 +218,10 @@ def _create_registered_job(req: CreateJobRequest) -> tuple[Any, Path]:
         source_url=resolved.source_url,
         media_key=resolved.media_key,
         media_title=resolved.media_title,
+        media_context=getattr(resolved, "media_context", None),
         media_duration_sec=resolved.media_duration_sec,
         audio_source_url=audio_source,
+        asr_hotwords=str(getattr(resolved, "asr_hotwords", "") or ""),
         subtitle_extractor=sub_extractor,
         mux_source_resolver=mux_source_resolver,
     )

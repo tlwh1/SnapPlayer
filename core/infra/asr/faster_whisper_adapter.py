@@ -126,6 +126,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
             use_word_ts = "kotoba" not in model_name.lower() and bool(preset.get("word_timestamps", False))
             halluc_thresh = None if not use_word_ts else preset.get("hallucination_silence_threshold")
             initial_prompt = self._build_asr_initial_prompt(options)
+            hotwords = self._build_asr_hotwords(options)
 
             transcribe_kwargs: dict[str, Any] = {
                 "language": lang_arg,
@@ -145,6 +146,8 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
             }
             if initial_prompt:
                 transcribe_kwargs["initial_prompt"] = initial_prompt
+            if hotwords:
+                transcribe_kwargs["hotwords"] = hotwords
 
             audio_input = self._load_audio_input(audio_path)
             req_batch = max(1, int(getattr(options, "asr_batch_size", 1) or 1))
@@ -409,6 +412,49 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
         if not terms:
             return None
         return ", ".join(terms)[:160]
+
+    @staticmethod
+    def _build_asr_hotwords(options: PipelineOptions) -> Optional[str]:
+        """타임스탬프·발화를 오염시키지 않는 디코더 빔 바이어싱용 순수 핫워드를 조합합니다."""
+        candidates: list[str] = []
+        seen_low: set[str] = set()
+
+        def _add_term(raw: str) -> None:
+            clean = re.sub(r"[\"'`“”‘’()\[\]{}<>!?.,:;~|\\/]+", " ", str(raw or ""))
+            clean = re.sub(r"\s+", " ", clean).strip()
+            if len(clean) < 2 or clean.isdigit():
+                return
+            low = clean.lower()
+            if low in seen_low:
+                return
+            seen_low.add(low)
+            candidates.append(clean[:36])
+
+        raw_glossary = str(getattr(options, "glossary", "") or "").strip()
+        for row in raw_glossary.splitlines():
+            line = row.strip()
+            if not line or line.startswith("#"):
+                continue
+            left = line.split("=", 1)[0].strip() if "=" in line else line
+            left = re.sub(r"\s*\([^)]*\)\s*$", "", left).strip()
+            _add_term(left)
+
+        raw_hw = str(getattr(options, "asr_hotwords", "") or "").strip()
+        if raw_hw:
+            for item in raw_hw.split(","):
+                _add_term(item)
+
+        if not candidates:
+            return None
+        joined = ""
+        picked: list[str] = []
+        for term in candidates[:12]:
+            cand = ", ".join([*picked, term]) if picked else term
+            if len(cand) > 160:
+                break
+            picked.append(term)
+            joined = cand
+        return joined or None
 
     @staticmethod
     def _aligned_words(words: list[object], *, offset_sec: float = 0.0) -> list[AsrWord]:

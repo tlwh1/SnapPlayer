@@ -14,6 +14,11 @@ from core.logger import get_logger
 from core.domain.interfaces import TranslationCacheRepositoryInterface, TranslatorInterface
 from core.domain.models import AsrSegment, LivePlayerOptions, PipelineOptions, SubtitleSegment
 from core.infra.subtitle.postprocessor import wrap_korean_subtitle
+from core.infra.translation.clause_projection import (
+    ClauseTranslationItem,
+    build_clause_merge_plan,
+    project_merged_korean_pair,
+)
 from core.infra.translation.prompt_utils import (
     build_asr_line_hints,
     build_json_dubbing_condense_messages,
@@ -324,6 +329,7 @@ def translate_chunk_with_cache(
     register_tracker: Optional[SpeakerRegisterTracker] = None,
     concise_dubbing: bool = False,
     video_title: str = "",
+    merge_clause_pairs: bool = False,
     work_priority: int = LIVE,
     cancel_check: Optional[Callable[[], bool]] = None,
     allow_unresolved_fallback: bool = False,
@@ -514,6 +520,39 @@ def translate_chunk_with_cache(
 
     if missing_texts:
         missing_hints = [all_hints[i] for i in missing_indices]
+        plan: list[ClauseTranslationItem] = (
+            build_clause_merge_plan(
+                asr_chunk,
+                missing_indices,
+                all_hints,
+                source_lang=source_lang,
+                target_lang=target_lang,
+            )
+            if merge_clause_pairs
+            else [
+                ClauseTranslationItem(
+                    indices=(idx,),
+                    source_text=asr_chunk[idx].text,
+                    hint=dict(all_hints[idx]) if idx < len(all_hints) else {},
+                )
+                for idx in missing_indices
+            ]
+        )
+        call_texts = [item.source_text for item in plan]
+        call_hints = [item.hint for item in plan]
+
+        def _expand_plan_output(plan_pos: int, text_val: str) -> list[tuple[int, str]]:
+            item = plan[plan_pos]
+            if len(item.indices) == 1:
+                return [(item.indices[0], text_val)]
+            idx_a, idx_b = item.indices
+            part_a, part_b = project_merged_korean_pair(text_val, ratio_a=item.split_ratio)
+            if part_a and part_b:
+                return [(idx_a, part_a), (idx_b, part_b)]
+            return [
+                (idx_a, part_a or text_val),
+                (idx_b, part_b or sanitize_translated_subtitle_text(asr_chunk[idx_b].text) or asr_chunk[idx_b].text.strip()),
+            ]
 
         def _on_group(local_positions: list[int], group_trans: list[str]) -> None:
             if cancel_check is not None and cancel_check():
@@ -523,12 +562,12 @@ def translate_chunk_with_cache(
                 return
             valid_pairs: list[tuple[int, str]] = []
             for loc_pos, trans_txt in zip(local_positions, group_trans):
-                if loc_pos < 0 or loc_pos >= len(missing_indices):
+                if loc_pos < 0 or loc_pos >= len(plan):
                     continue
-                c_idx = missing_indices[loc_pos]
                 cleaned = clean_translation_response(trans_txt)
-                if cleaned:
-                    valid_pairs.append((c_idx, cleaned))
+                if not cleaned:
+                    continue
+                valid_pairs.extend(_expand_plan_output(loc_pos, cleaned))
             if not valid_pairs:
                 return
             grp_c_indices = [p[0] for p in valid_pairs]
@@ -543,8 +582,8 @@ def translate_chunk_with_cache(
 
         try:
             translated_list = _call_translate_batch(
-                translator, missing_texts, source_lang=source_lang, target_lang=target_lang,
-                context_before=context_before, glossary=norm_glossary, line_hints=missing_hints,
+                translator, call_texts, source_lang=source_lang, target_lang=target_lang,
+                context_before=context_before, glossary=norm_glossary, line_hints=call_hints,
                 on_group_translated=_on_group if (on_partial_translated is not None and not reflection_pass) else None,
                 work_priority=work_priority, cancel_check=cancel_check,
             )
@@ -558,21 +597,23 @@ def translate_chunk_with_cache(
 
         responses = translated_list if isinstance(translated_list, list) else []
         recovered: list[str] = []
-        for local_idx, idx in enumerate(missing_indices):
-            value = clean_translation_response(responses[local_idx]) if local_idx < len(responses) else ""
-            value = value or translated_map.get(idx, "")
+        for plan_pos, item in enumerate(plan):
+            first_idx = item.indices[0]
+            value = clean_translation_response(responses[plan_pos]) if plan_pos < len(responses) else ""
+            if not value and all(i in translated_map for i in item.indices):
+                value = " ".join(translated_map[i] for i in item.indices).strip()
             for attempt in range(2):
                 if value:
                     break
                 if cancel_check is not None and cancel_check():
                     return []
-                logger.warning("%d번 대사 번역 응답 재시도 (%d/2)", asr_chunk[idx].index, attempt + 1)
+                logger.warning("%d번 대사 번역 응답 재시도 (%d/2)", asr_chunk[first_idx].index, attempt + 1)
                 try:
                     retry = _call_translate_batch(
-                        translator, [missing_texts[local_idx]], source_lang=source_lang,
+                        translator, [call_texts[plan_pos]], source_lang=source_lang,
                         target_lang=target_lang, context_before=context_before if attempt == 0 else [],
                         glossary=norm_glossary,
-                        line_hints=[missing_hints[local_idx]] if attempt == 0 else None,
+                        line_hints=[call_hints[plan_pos]] if attempt == 0 else None,
                         work_priority=work_priority, cancel_check=cancel_check,
                     )
                 except TranslationResponseError:
@@ -586,17 +627,19 @@ def translate_chunk_with_cache(
             if not value:
                 if not allow_unresolved_fallback:
                     raise TranslationResponseError(
-                        f"{asr_chunk[idx].index}번 대사의 번역 응답을 재시도 후에도 받지 못했습니다. "
+                        f"{asr_chunk[first_idx].index}번 대사의 번역 응답을 재시도 후에도 받지 못했습니다. "
                         "번역 모델 상태를 확인한 뒤 다시 시작해 주세요."
                     )
-                fallback_val = sanitize_translated_subtitle_text(asr_chunk[idx].text) or asr_chunk[idx].text.strip()
-                logger.warning(
-                    "%d번 대사 번역 응답 미수신 — 원문 폴백(%r)으로 유지하고 다음 대사를 계속 진행합니다.",
-                    asr_chunk[idx].index,
-                    asr_chunk[idx].text[:40],
-                )
-                unresolved_indices.add(idx)
-                value = fallback_val
+                for sub_idx in item.indices:
+                    fallback_val = sanitize_translated_subtitle_text(asr_chunk[sub_idx].text) or asr_chunk[sub_idx].text.strip()
+                    logger.warning(
+                        "%d번 대사 번역 응답 미수신 — 원문 폴백(%r)으로 유지하고 다음 대사를 계속 진행합니다.",
+                        asr_chunk[sub_idx].index,
+                        asr_chunk[sub_idx].text[:40],
+                    )
+                    unresolved_indices.add(sub_idx)
+                    translated_map[sub_idx] = fallback_val
+                value = sanitize_translated_subtitle_text(item.source_text) or item.source_text.strip()
             recovered.append(value)
         if allow_unresolved_fallback and missing_indices and len(unresolved_indices) >= len(missing_indices):
             first_failed_idx = missing_indices[0]
@@ -614,31 +657,33 @@ def translate_chunk_with_cache(
             }
             if norm_glossary and _supports_kwarg(translator.refine_batch, "glossary"):
                 refine_kwargs["glossary"] = norm_glossary
-            if missing_hints and _supports_kwarg(translator.refine_batch, "line_hints"):
-                refine_kwargs["line_hints"] = missing_hints
+            if call_hints and _supports_kwarg(translator.refine_batch, "line_hints"):
+                refine_kwargs["line_hints"] = call_hints
             if _supports_kwarg(translator.refine_batch, "work_priority"):
                 refine_kwargs["work_priority"] = work_priority
             if _supports_kwarg(translator.refine_batch, "cancel_check"):
                 refine_kwargs["cancel_check"] = cancel_check
             try:
-                refined_list = translator.refine_batch(missing_texts, drafts, **refine_kwargs)  # type: ignore[arg-type]
+                refined_list = translator.refine_batch(call_texts, drafts, **refine_kwargs)  # type: ignore[arg-type]
             except WorkCancelled:
                 return []
             if cancel_check is not None and cancel_check():
                 return []
-            if isinstance(refined_list, list) and len(refined_list) == len(missing_texts):
+            if isinstance(refined_list, list) and len(refined_list) == len(call_texts):
                 translated_list = [
-                    d if idx in unresolved_indices else (clean_translation_response(r) or d)
-                    for idx, r, d in zip(missing_indices, refined_list, drafts)
+                    d if any(i in unresolved_indices for i in item.indices) else (clean_translation_response(r) or d)
+                    for item, r, d in zip(plan, refined_list, drafts)
                 ]
 
-        raw_tail_pairs: list[tuple[int, str]] = [
-            (idx, tgt_text)
-            for idx, tgt_text in zip(missing_indices, translated_list)
-        ]
-        for idx, tgt_text in raw_tail_pairs:
-            if idx in unresolved_indices:
-                translated_map[idx] = tgt_text
+        raw_tail_pairs: list[tuple[int, str]] = []
+        for plan_pos, tgt_text in enumerate(translated_list):
+            item = plan[plan_pos]
+            if any(i in unresolved_indices for i in item.indices):
+                for sub_idx in item.indices:
+                    if sub_idx in unresolved_indices and sub_idx in translated_map:
+                        raw_tail_pairs.append((sub_idx, translated_map[sub_idx]))
+                continue
+            raw_tail_pairs.extend(_expand_plan_output(plan_pos, tgt_text))
         # _on_group 에서 이미 처리되지 않은 인덱스(또는 reflection_pass 경로)만 어조 일관화 후 기록
         pending_tail = [
             p for p in raw_tail_pairs

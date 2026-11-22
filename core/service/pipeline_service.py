@@ -158,6 +158,7 @@ class PipelineService:
             reflection_pass=reflection_pass,
             register_tracker=register_tracker,
             video_title=video_title,
+            merge_clause_pairs=True,
             work_priority=BATCH,
             allow_unresolved_fallback=True,
         )
@@ -274,7 +275,7 @@ class PipelineService:
         reg_tracker = SpeakerRegisterTracker(
             preferred_register=getattr(options, "preferred_register", "auto") or "auto"
         )
-        video_title = str(getattr(options, "media_title", "") or "")
+        video_title = str(getattr(options, "media_context", None) or getattr(options, "media_title", "") or "")
         for start_idx in range(0, len(segments), batch_size):
             check_cancelled()
             chunk = segments[start_idx : start_idx + batch_size]
@@ -502,7 +503,12 @@ class PipelineService:
             stream_reg_tracker = SpeakerRegisterTracker(
                 preferred_register=getattr(options, "preferred_register", "auto") or "auto"
             )
-            stream_video_title = str(getattr(options, "media_title", "") or getattr(media_info, "title", "") or "")
+            stream_video_title = str(
+                getattr(options, "media_context", None)
+                or getattr(options, "media_title", "")
+                or getattr(media_info, "title", "")
+                or ""
+            )
 
             prev_text = ""
             consecutive_same = 0

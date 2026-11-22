@@ -1367,7 +1367,14 @@ class LivePlayerSession:
                         continue
                     tier2_batch_ctx = " ".join(
                         part
-                        for part in (str(getattr(self.options, "media_title", "") or "").strip(), *src_texts)
+                        for part in (
+                            str(
+                                getattr(self.options, "media_context", None)
+                                or getattr(self.options, "media_title", "")
+                                or ""
+                            ).strip(),
+                            *src_texts,
+                        )
                         if part
                     )
                     harmonized_refs = self._register_tracker.resolve_batch_targets(
@@ -2063,7 +2070,12 @@ class LivePlayerSession:
                     reflection_pass=self.options.reflection_pass,
                     register_tracker=self._register_tracker,
                     concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
-                    video_title=str(getattr(self.options, "media_title", "") or ""),
+                    video_title=str(
+                        getattr(self.options, "media_context", None)
+                        or getattr(self.options, "media_title", "")
+                        or ""
+                    ),
+                    merge_clause_pairs=True,
                     cancel_check=lambda: self._is_stale(epoch_gen),
                     allow_unresolved_fallback=True,
                 )
@@ -2704,7 +2716,9 @@ class LivePlayerSession:
                 asr_batch_size=bulk_asr_batch,
                 glossary=self.options.glossary,
                 media_title=self.options.media_title,
+                media_context=getattr(self.options, "media_context", None),
                 asr_initial_prompt=getattr(self.options, "asr_initial_prompt", ""),
+                asr_hotwords=getattr(self.options, "asr_hotwords", ""),
             )
 
             def on_lang(lang: str, prob: float) -> None:
@@ -2964,7 +2978,12 @@ class LivePlayerSession:
                         defer_cache_write=tier2_async,
                         register_tracker=self._register_tracker,
                         concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
-                        video_title=str(getattr(self.options, "media_title", "") or ""),
+                        video_title=str(
+                            getattr(self.options, "media_context", None)
+                            or getattr(self.options, "media_title", "")
+                            or ""
+                        ),
+                        merge_clause_pairs=True,
                         cancel_check=lambda: self._is_stale(plan.epoch_gen),
                         allow_unresolved_fallback=True,
                     )

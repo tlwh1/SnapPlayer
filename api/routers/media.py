@@ -22,6 +22,7 @@ from api.schemas import (
 from config import BASE_DIR
 from core.domain.models import PipelineOptions
 from core.infra.file_identity import find_identical_file, resolve_local_media_batch
+from core.infra.media.metadata_context import build_media_context_and_hotwords
 from core.infra.media.youtube_resolver import (
     YouTubeResolveError,
     is_youtube_url,
@@ -63,10 +64,12 @@ class _ResolvedMediaInput:
     source_url: Optional[str] = None
     media_key: Optional[str] = None
     media_title: Optional[str] = None
+    media_context: Optional[str] = None
     media_duration_sec: float = 0.0
     audio_source_url: Optional[str] = None
     video_id: Optional[str] = None
     is_live: bool = False
+    asr_hotwords: str = ""
 
 
 def _resolve_media_input(raw_path: str) -> _ResolvedMediaInput:
@@ -89,6 +92,12 @@ def _resolve_media_input(raw_path: str) -> _ResolvedMediaInput:
             if (local_audio and Path(local_audio).exists())
             else (info.audio_url or info.playback_url)
         )
+        media_ctx, media_hotwords = build_media_context_and_hotwords(
+            title=info.title,
+            description=str(getattr(info, "description", "") or ""),
+            tags=list(getattr(info, "tags", ()) or ()),
+            chapters=list(getattr(info, "chapters", ()) or ()),
+        )
         if info.local_fallback_path and not info.playback_url:
             audio_src = resolved_audio_src if resolved_audio_src != str(info.local_fallback_path) else None
             return _ResolvedMediaInput(
@@ -96,10 +105,12 @@ def _resolve_media_input(raw_path: str) -> _ResolvedMediaInput:
                 source_url=info.webpage_url,
                 media_key=f"youtube:{info.video_id}",
                 media_title=info.title,
+                media_context=media_ctx or None,
                 media_duration_sec=info.duration_sec,
                 audio_source_url=audio_src,
                 video_id=info.video_id,
                 is_live=info.is_live,
+                asr_hotwords=media_hotwords,
             )
 
         virtual_path = settings.resolve_path(settings.output_dir) / f"{safe_stem}.mp4"
@@ -108,16 +119,23 @@ def _resolve_media_input(raw_path: str) -> _ResolvedMediaInput:
             source_url=info.webpage_url,
             media_key=f"youtube:{info.video_id}",
             media_title=info.title,
+            media_context=media_ctx or None,
             media_duration_sec=info.duration_sec,
             audio_source_url=resolved_audio_src,
             video_id=info.video_id,
             is_live=info.is_live,
+            asr_hotwords=media_hotwords,
         )
 
     video_path = Path(raw).resolve()
     if not video_path.is_file():
         raise HTTPException(status_code=400, detail=f"영상 파일을 찾을 수 없습니다: {video_path}")
-    return _ResolvedMediaInput(video_path=video_path)
+    local_ctx, local_hotwords = build_media_context_and_hotwords(filename=video_path.stem)
+    return _ResolvedMediaInput(
+        video_path=video_path,
+        media_context=local_ctx or None,
+        asr_hotwords=local_hotwords,
+    )
 
 
 def _guess_chapter_source_lang(titles: list[str], configured: str) -> str:

@@ -440,6 +440,12 @@ class YouTubeResolver:
                 hls_variants=hls_variants,
                 hls_audio_url=hls_audio_url,
                 language=video_lang,
+                description=str(payload.get("description") or "")[:3000],
+                tags=[
+                    str(t).strip()
+                    for t in (payload.get("tags") or [])[:25]
+                    if isinstance(t, (str, int, float)) and str(t).strip()
+                ],
                 chapters=_extract_chapters(payload),
             )
             info.info_json_path = self._save_info_json(video_id, payload)

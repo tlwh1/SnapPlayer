@@ -174,9 +174,11 @@ class PipelineOptions:
     source_url: Optional[str] = None
     media_key: Optional[str] = None
     media_title: Optional[str] = None
+    media_context: Optional[str] = None
     media_duration_sec: float = 0.0
     audio_source_url: Optional[str] = None
     asr_initial_prompt: str = ""
+    asr_hotwords: str = ""
     subtitle_extractor: Optional[Callable[[], Any]] = field(
         default=None,
         repr=False,
@@ -292,9 +294,11 @@ class LivePlayerOptions:
     source_url: Optional[str] = None
     media_key: Optional[str] = None
     media_title: Optional[str] = None
+    media_context: Optional[str] = None
     media_duration_sec: float = 0.0
     audio_source_url: Optional[str] = None
     asr_initial_prompt: str = ""
+    asr_hotwords: str = ""
     subtitle_extractor: Optional[Callable[[], Any]] = field(
         default=None,
         repr=False,

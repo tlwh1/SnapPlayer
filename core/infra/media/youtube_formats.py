@@ -101,6 +101,8 @@ class YouTubeStreamInfo:
     hls_variants: list[Dict[str, Any]] = field(default_factory=list)
     hls_audio_url: str = ""
     language: str = ""
+    description: str = ""
+    tags: list[str] = field(default_factory=list)
     chapters: list[Dict[str, Any]] = field(default_factory=list)
     local_audio_path: Optional[Path] = None
     local_fallback_path: Optional[Path] = None
