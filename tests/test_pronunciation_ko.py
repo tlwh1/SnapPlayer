@@ -1,0 +1,99 @@
+"""한국어 TTS 구어체 숫자·단위·약어 발음 정규화 및 외부 JSON 규칙 관리 테스트."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from core.infra.tts.korean_number_reader import (
+    decimal_to_sino_ko,
+    int_to_native_ko,
+    int_to_sino_ko,
+)
+from core.infra.tts.pronunciation_ko import (
+    get_pronunciation_rules,
+    normalize_ko_tts_pronunciation,
+)
+from core.service.tts_dubbing_service import normalize_tts_text
+
+
+def test_korean_number_primitives() -> None:
+    assert int_to_sino_ko(0) == "영"
+    assert int_to_sino_ko(1) == "일"
+    assert int_to_sino_ko(10) == "십"
+    assert int_to_sino_ko(251) == "이백오십일"
+    assert int_to_sino_ko(1000) == "천"
+    assert int_to_sino_ko(1600) == "천육백"
+    assert int_to_sino_ko(2024) == "이천이십사"
+    assert int_to_sino_ko(10000) == "만"
+    assert int_to_sino_ko(12500) == "만 이천오백"
+    assert int_to_sino_ko(100000000) == "일억"
+    assert int_to_sino_ko(-5) == "마이너스 오"
+
+    assert int_to_native_ko(1, determiner=True) == "한"
+    assert int_to_native_ko(2, determiner=True) == "두"
+    assert int_to_native_ko(3, determiner=True) == "세"
+    assert int_to_native_ko(4, determiner=True) == "네"
+    assert int_to_native_ko(20, determiner=True) == "스무"
+    assert int_to_native_ko(21, determiner=True) == "스물한"
+    assert int_to_native_ko(100, determiner=True) == "백"
+
+    assert decimal_to_sino_ko("8", "3") == "팔 점 삼"
+    assert decimal_to_sino_ko("0", "05") == "영 점 영오"
+    assert decimal_to_sino_ko("1,234", "56") == "천이백삼십사 점 오육"
+
+
+def test_page_and_counter_spoken_korean_normalization() -> None:
+    # 사용자 보고 사례: 251페이지 -> 이백오십일 페이지 (오독 [이오십일페이지] 방지)
+    assert normalize_tts_text("251페이지 봐봐.") == "이백오십일 페이지 봐봐."
+    assert normalize_tts_text("251페이지를 열어줘.") == "이백오십일 페이지를 열어줘."
+    assert normalize_tts_text("251 페이지에서 확인해.") == "이백오십일 페이지에서 확인해."
+
+    # 고유어 수사 vs 한자어 수사 구분 및 '3개월' vs '3개' prefix 충돌 방지
+    assert normalize_tts_text("3개월 동안 3개를 20살에 2시간 30분씩 먹었어.") == (
+        "삼 개월 동안 세 개를 스무 살에 두 시간 삼십 분씩 먹었어."
+    )
+    assert normalize_tts_text("1번째는 쉽고 2번째는 100개야.") == "첫 번째는 쉽고 두 번째는 백 개야."
+
+    # 한국어 달력 고유 발음 예외 (6월 -> 유월, 10월 -> 시월)
+    assert normalize_tts_text("2024년 6월 10일과 10월 3일에 만나자.") == (
+        "이천이십사 년 유월 십 일과 시월 삼 일에 만나자."
+    )
+
+    # 화면비 · 시각 · 비율 · 분수 · 금액 · 온도 · 해상도 · 배속
+    assert normalize_tts_text("80/20 분포와 16:9 화면비, 3:45에 만나자.") == (
+        "팔십 대 이십 분포와 십육 대 구 화면비, 세 시 사십오 분에 만나자."
+    )
+    assert normalize_tts_text("12,500원짜리 커피를 3/4만 마셨어.") == (
+        "만 이천오백 원짜리 커피를 사 분의 삼만 마셨어."
+    )
+    assert normalize_tts_text("기온은 -5℃이고 1920x1080 해상도에서 2x 속도로 돌려.") == (
+        "기온은 마이너스 오 도이고 천구백이십 바이 천팔십 해상도에서 두 배 속도로 돌려."
+    )
+    assert normalize_tts_text("1.5x 배속으로 251쪽을 보면서 30대 직장인 자동차 2대를 비교했어.") == (
+        "일 점 오 배속으로 이백오십일 쪽을 보면서 삼십 대 직장인 자동차 두 대를 비교했어."
+    )
+
+
+def test_external_json_override_rules_extensibility(tmp_path: Path) -> None:
+    override_json = tmp_path / "tts_pronunciation_overrides.json"
+    override_json.write_text(
+        json.dumps(
+            {
+                "acronyms": {"BRAW": "비로우"},
+                "brand_terms": {"substream": "서브스트림"},
+                "units": {"nits": "니트"},
+                "sino_counters": ["니트", "스레드"],
+                "custom_overrides": {"ProRes RAW": "프로레스 로우"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    rules = get_pronunciation_rules(override_path=override_json)
+    out = normalize_ko_tts_pronunciation(
+        "Substream은 BRAW와 ProRes RAW를 1000nits, 16스레드로 처리해.",
+        rules=rules,
+    )
+    assert out == "서브스트림은 비로우와 프로레스 로우를 천 니트, 십육 스레드로 처리해."

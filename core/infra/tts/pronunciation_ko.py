@@ -1,26 +1,34 @@
-"""한국어 더빙(TTS) 전용 발음 정규화(G2P 전처리) 및 실시간 비동기 고유명사 발음 사전.
+"""한국어 더빙(TTS) 전용 발음 정규화(G2P/TN) 및 실시간 비동기 고유명사 발음 사전.
 
-화면 자막 텍스트(예: "니콘 Z9 II 8.3K 60fps")는 그대로 유지한 채,
-TTS 합성 직전 텍스트만 자연스러운 한국어 구어체 발음("니콘 지나인 투 8.3케이 60프레임")으로
+화면 자막 텍스트(예: "니콘 Z9 II 251페이지 8.3K 60fps")는 그대로 유지한 채,
+TTS 합성 직전 텍스트만 자연스러운 한국어 구어체 발음
+("니콘 지나인 투 이백오십일 페이지 팔 점 삼 케이 육십 프레임")으로
 0ms 지연으로 치환합니다.
+
+유지보수·확장 구조:
+- 기본 사전: `core/infra/tts/pronunciation_rules_ko.json`
+- 사용자 오버라이드 사전(선택): `data/tts_pronunciation_overrides.json`
+  (파일 수정 시 mtime 자동 감지로 서버 재시작 없이 즉시 반영)
+- 숫자·날짜·시각·비율·단위 구어체 변환: `core/infra/tts/korean_number_reader.py`
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import json
+from pathlib import Path
 import re
 import threading
 from typing import Any, Callable, Mapping, Optional
 
-from core.infra.korean_josa import (
-    _JOSA_PAIR_TABLE,
-    _JOSA_SUFFIX_RE,
-    detect_korean_batchim,
-    fix_korean_josa,
-    sub_with_korean_josa,
-)
+from core.infra.korean_josa import sub_with_korean_josa
+from core.infra.tts.korean_number_reader import convert_korean_numbers_for_tts
 from core.logger import get_logger
 
 logger = get_logger("substream.tts.pronunciation_ko")
+
+_DEFAULT_RULES_PATH = Path(__file__).resolve().with_name("pronunciation_rules_ko.json")
+_DEFAULT_USER_OVERRIDE_PATH = Path(__file__).resolve().parents[3] / "data" / "tts_pronunciation_overrides.json"
 
 _ALPHA_KO_MAP: dict[str, str] = {
     "A": "에이",
@@ -77,117 +85,144 @@ _ROMAN_NUMERAL_MAP: dict[str, str] = {
     "X": "텐",
 }
 
-# 대문자 약어 -> 한국어 관용 발음 (단독 토큰일 때만 치환)
-_ACRONYM_KO_MAP: dict[str, str] = {
-    "AI": "에이아이",
-    "UI": "유아이",
-    "UX": "유엑스",
-    "API": "에이피아이",
-    "CPU": "씨피유",
-    "GPU": "지피유",
-    "VRAM": "브이램",
-    "RAM": "램",
-    "ROM": "롬",
-    "SSD": "에스에스디",
-    "HDD": "에이치디디",
-    "OLED": "올레드",
-    "AMOLED": "아몰레드",
-    "QLED": "큐엘이디",
-    "LCD": "엘씨디",
-    "LED": "엘이디",
-    "HDR": "에이치디알",
-    "SDR": "에스디알",
-    "RAW": "로우",
-    "RGB": "알지비",
-    "HSL": "에이치에스엘",
-    "LUT": "러트",
-    "EVF": "이브이에프",
-    "IBIS": "아이비스",
-    "AF": "에이에프",
-    "MF": "엠에프",
-    "ND": "엔디",
-    "CPL": "씨피엘",
-    "FPS": "에프피에스",
-    "HDMI": "에이치디엠아이",
-    "USB": "유에스비",
-    "URL": "유알엘",
-    "PDF": "피디에프",
-    "TTS": "티티에스",
-    "ASR": "에이에스알",
-    "LLM": "엘엘엠",
-    "OCR": "오씨알",
-    "CEO": "씨이오",
-    "SNS": "에스엔에스",
-    "BGM": "비지엠",
-    "SFX": "에스에프엑스",
-    "MP4": "엠피포",
-    "MKV": "엠케이브이",
-    "SRT": "에스알티",
-    "SMI": "에스엠아이",
-    "VTT": "브이티티",
-    "ISO": "아이에스오",
-    "DX": "디엑스",
-    "FX": "에프엑스",
-    "VR": "브이알",
-    "AR": "에이알",
-    "PC": "피씨",
-    "TV": "티비",
-    "OS": "오에스",
-    "RTX": "알티엑스",
-    "GTX": "지티엑스",
-    "EOS": "이오에스",
-    "OMD": "오엠디",
-    "GFX": "지에프엑스",
-    "XCD": "엑스씨디",
-    "CF": "씨에프",
-    "SD": "에스디",
-}
+_FALLBACK_SHORT_UPPER_EXCLUSIONS: frozenset[str] = frozenset(
+    {"IS", "IN", "ON", "AT", "TO", "OF", "OR", "BY", "IT", "WE", "HE", "NO", "OK", "AM", "PM", "AN", "AS", "SO", "IF", "UP", "DO", "GO", "MY", "ME"}
+)
 
-# 대소문자 무관 자주 등장하는 브랜드·고유명사·기술 용어 사전
-_BRAND_TERM_KO_MAP: dict[str, str] = {
-    "nikon": "니콘",
-    "canon": "캐논",
-    "sony": "소니",
-    "fujifilm": "후지필름",
-    "fuji": "후지",
-    "leica": "라이카",
-    "sigma": "시그마",
-    "tamron": "탐론",
-    "lumix": "루믹스",
-    "panasonic": "파나소닉",
-    "olympus": "올림푸스",
-    "hasselblad": "핫셀블라드",
-    "pentax": "펜탁스",
-    "kodak": "코닥",
-    "ricoh": "리코",
-    "dji": "디제이아이",
-    "gopro": "고프로",
-    "insta360": "인스타 360",
-    "cfexpress": "씨에프익스프레스",
-    "squarespace": "스퀘어스페이스",
-    "lightroom": "라이트룸",
-    "photoshop": "포토샵",
-    "premiere": "프리미어",
-    "davinci": "다빈치",
-    "resolve": "리졸브",
-    "youtube": "유튜브",
-    "google": "구글",
-    "apple": "애플",
-    "iphone": "아이폰",
-    "ipad": "아이패드",
-    "macbook": "맥북",
-    "windows": "윈도우",
-    "nvidia": "엔비디아",
-    "intel": "인텔",
-    "amd": "에이엠디",
-    "prores": "프로레스",
-    "expeed": "엑스피드",
-    "nikkor": "니코르",
-    "bokeh": "보케",
-    "alpha": "알파",
-    "mark": "마크",
-    "snapplayer": "스냅플레이어",
-}
+
+@dataclass(frozen=True)
+class PronunciationRuleSet:
+    """외부 JSON 사전에서 로드·병합된 불변 한국어 TTS 발음 규칙 스냅샷."""
+
+    acronyms: dict[str, str]
+    brand_terms: dict[str, str]
+    units: dict[str, str]
+    native_counters: tuple[str, ...]
+    sino_counters: tuple[str, ...]
+    custom_overrides: dict[str, str]
+    unit_regex: re.Pattern[str]
+
+
+_RULES_LOCK = threading.Lock()
+_CACHED_RULES: Optional[PronunciationRuleSet] = None
+_CACHED_MTIMES: tuple[float, float] = (-1.0, -1.0)
+
+
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime if path.exists() else -1.0
+    except OSError:
+        return -1.0
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:
+        logger.warning("TTS 발음 규칙 JSON 로드 실패 (%s): %s", path, exc)
+        return {}
+
+
+def _build_unit_regex(units: Mapping[str, str]) -> re.Pattern[str]:
+    ordered = sorted((k for k in units.keys() if k), key=len, reverse=True)
+    if not ordered:
+        ordered = ["mm", "cm", "km", "gb", "tb", "mb", "kb", "hz"]
+    alt = "|".join(re.escape(u) for u in ordered)
+    return re.compile(
+        rf"(\d+(?:\.\d+)?)\s*({alt})(?=$|[\s.,?!~·/()가-힣])",
+        re.IGNORECASE,
+    )
+
+
+def _load_rule_set_unlocked(
+    base_path: Path = _DEFAULT_RULES_PATH,
+    override_path: Path = _DEFAULT_USER_OVERRIDE_PATH,
+) -> PronunciationRuleSet:
+    base = _read_json_dict(base_path)
+    over = _read_json_dict(override_path)
+
+    acronyms: dict[str, str] = {
+        str(k).strip(): str(v).strip()
+        for k, v in (base.get("acronyms") or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+    for k, v in (over.get("acronyms") or {}).items():
+        if str(k).strip() and str(v).strip():
+            acronyms[str(k).strip()] = str(v).strip()
+
+    brand_terms: dict[str, str] = {
+        str(k).strip().lower(): str(v).strip()
+        for k, v in (base.get("brand_terms") or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+    for k, v in (over.get("brand_terms") or {}).items():
+        if str(k).strip() and str(v).strip():
+            brand_terms[str(k).strip().lower()] = str(v).strip()
+
+    units: dict[str, str] = {
+        str(k).strip().lower(): str(v).strip()
+        for k, v in (base.get("units") or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+    for k, v in (over.get("units") or {}).items():
+        if str(k).strip() and str(v).strip():
+            units[str(k).strip().lower()] = str(v).strip()
+
+    native_list = list(base.get("native_counters") or []) + list(over.get("native_counters") or [])
+    sino_list = list(base.get("sino_counters") or []) + list(over.get("sino_counters") or [])
+    native_counters = tuple(dict.fromkeys(str(c).strip() for c in native_list if str(c).strip()))
+    sino_counters = tuple(dict.fromkeys(str(c).strip() for c in sino_list if str(c).strip()))
+
+    custom_overrides: dict[str, str] = {
+        str(k).strip(): str(v).strip()
+        for k, v in (over.get("custom_overrides") or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+
+    return PronunciationRuleSet(
+        acronyms=acronyms,
+        brand_terms=brand_terms,
+        units=units,
+        native_counters=native_counters,
+        sino_counters=sino_counters,
+        custom_overrides=custom_overrides,
+        unit_regex=_build_unit_regex(units),
+    )
+
+
+def get_pronunciation_rules(
+    *,
+    base_path: Path = _DEFAULT_RULES_PATH,
+    override_path: Path = _DEFAULT_USER_OVERRIDE_PATH,
+    force_reload: bool = False,
+) -> PronunciationRuleSet:
+    """기본 JSON + 사용자 오버라이드 JSON을 mtime 캐시로 로드해 반환합니다."""
+    global _CACHED_RULES, _CACHED_MTIMES
+    is_default = (base_path == _DEFAULT_RULES_PATH and override_path == _DEFAULT_USER_OVERRIDE_PATH)
+    if not is_default:
+        return _load_rule_set_unlocked(base_path, override_path)
+
+    mtimes = (_safe_mtime(base_path), _safe_mtime(override_path))
+    with _RULES_LOCK:
+        if force_reload or _CACHED_RULES is None or mtimes != _CACHED_MTIMES:
+            _CACHED_RULES = _load_rule_set_unlocked(base_path, override_path)
+            _CACHED_MTIMES = mtimes
+        return _CACHED_RULES
+
+
+def reload_pronunciation_rules() -> PronunciationRuleSet:
+    """외부 JSON 발음 규칙을 즉시 다시 읽어 캐시를 갱신합니다."""
+    return get_pronunciation_rules(force_reload=True)
+
+
+# 하위 호환성 유지용 모듈 상수 (초기 JSON 스냅샷 기준)
+_INIT_RULES = get_pronunciation_rules()
+_ACRONYM_KO_MAP: dict[str, str] = _INIT_RULES.acronyms
+_BRAND_TERM_KO_MAP: dict[str, str] = _INIT_RULES.brand_terms
+_UNIT_KO_MAP: dict[str, str] = _INIT_RULES.units
 
 # 영문/기호 토큰 경계 (앞은 비영문숫자, 뒤는 공백/문장부호/한글조사/끝)
 _TOKEN_BOUNDARY_RIGHT = r"(?=$|[\s.,?!~·:;/()\[\]가-힣])"
@@ -197,19 +232,23 @@ _USB_TYPE_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}USB[\-\s]?([A-C]){_TOKEN_BOUN
 _WIFI_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}Wi[\-\s]?Fi(?:\s*(\d+[A-Za-z]?))?{_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
 _LOG_PROFILE_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}([NSCV])[\-\s]?Log(\d*){_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
 _CODEC_H26X_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}H\.?(264|265){_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
-_SHUTTER_FRAC_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}1\s*/\s*(\d+)\s*(?:s|sec|초)?{_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
+_SHUTTER_FRAC_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}1\s*/\s*(\d+)\s*(?:s|sec|초){_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
 _APERTURE_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}[fF]\s*/?\s*(\d+(?:\.\d+)?){_TOKEN_BOUNDARY_RIGHT}")
 _RESOLUTION_K_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}(\d+(?:\.\d+)?)\s*[Kk]{_TOKEN_BOUNDARY_RIGHT}")
 _RESOLUTION_P_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}(24|25|30|48|50|60|100|120|240|360|480|720|1080|1440|2160)\s*p{_TOKEN_BOUNDARY_RIGHT}")
 _FPS_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}(\d+(?:\.\d+)?)\s*fps{_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
-_RANGE_UNIT_RE = re.compile(rf"(\d+(?:\.\d+)?)\s*[\-~–—]\s*(\d+(?:\.\d+)?)\s*(mm|cm|km|m|kg|g|GB|TB|MB|Hz|fps|%)?(?=$|[\s.,?!가-힣])", re.IGNORECASE)
-_UNIT_RE = re.compile(
-    rf"(\d+(?:\.\d+)?)\s*(mm|cm|km|GB|TB|MB|KB|Mbps|Gbps|GHz|MHz|Hz|MP|dB|kg|ml|mg)(?=$|[\s.,?!~·/()가-힣])",
+_TEMP_C_RE = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*(?:℃|°\s*C)(?=$|[\s.,?!~·/()가-힣])", re.IGNORECASE)
+_TEMP_F_RE = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*(?:℉|°\s*F)(?=$|[\s.,?!~·/()가-힣])", re.IGNORECASE)
+_RESOLUTION_XY_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}(\d{{3,4}})\s*[xX×]\s*(\d{{3,4}}){_TOKEN_BOUNDARY_RIGHT}")
+_MULTIPLIER_X_BEFORE_BAE_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}(\d+(?:\.\d+)?)\s*[xX×](?=\s*배)")
+_MULTIPLIER_X_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}(\d+(?:\.\d+)?)\s*[xX×](?=$|[\s.,?!~·/()가-힣])")
+_RANGE_UNIT_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*[\-~–—]\s*(\d+(?:\.\d+)?)\s*(mm|cm|km|m|kg|g|GB|TB|MB|Hz|fps|%)?(?=$|[\s.,?!가-힣])",
     re.IGNORECASE,
 )
 _DIM_G_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}([2-5])\s*([DG]){_TOKEN_BOUNDARY_RIGHT}")
 
-# 모델명: 대문자 1~2자 + 숫자 (예: Z9, Z8, A7R, M4, S25, X100, X100VI)
+# 모델명: 대문자 1~3자 + 숫자 (예: Z9, Z8, A7R, M4, S25, X100, X100VI)
 _MODEL_ROMAN_ATTACHED_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}([A-Z]{{1,3}})(\d{{1,3}})(VIII|VII|VI|IV|IX|III|II|X|V)(?=$|[\s.,?!가-힣])"
 )
@@ -227,26 +266,6 @@ _ROMAN_CONTEXT_RE = re.compile(
 
 _ASCII_WORD_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}([A-Za-z][A-Za-z0-9'\-]{{1,28}})(?=$|[\s.,?!~·/()가-힣])")
 _LATIN_EXTRACT_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9'\-]{1,28}\b")
-
-_UNIT_KO_MAP: dict[str, str] = {
-    "mm": "미리",
-    "cm": "센티미터",
-    "km": "킬로미터",
-    "gb": "기가바이트",
-    "tb": "테라바이트",
-    "mb": "메가바이트",
-    "kb": "킬로바이트",
-    "mbps": "메가비피에스",
-    "gbps": "기가비피에스",
-    "ghz": "기가헤르츠",
-    "mhz": "메가헤르츠",
-    "hz": "헤르츠",
-    "mp": "메가픽셀",
-    "db": "데시벨",
-    "kg": "킬로그램",
-    "ml": "밀리리터",
-    "mg": "밀리그램",
-}
 
 
 def _spell_letters_ko(letters: str) -> str:
@@ -287,22 +306,12 @@ def _apply_custom_pronunciations(text: str, custom_map: Optional[Mapping[str, st
     return out
 
 
-def normalize_ko_tts_pronunciation(
-    text: str,
-    *,
-    custom_pronunciations: Optional[Mapping[str, str]] = None,
-) -> str:
-    """한국어 TTS 합성 직전 영문 모델명·로마 숫자·단위·약어를 자연스러운 구어체 한국어 발음과 받침 조사로 변환합니다."""
-    if not text:
-        return ""
-
-    out = _apply_custom_pronunciations(text, custom_pronunciations)
-
-    # 1) 복합 표기 (USB-C, Wi-Fi, N-Log, H.264, 2D/3D/5G)
+def _stage_compound_tech(text: str) -> str:
+    """Stage 1: USB-C, Wi-Fi, N-Log, H.264/265, 2D/3D/5G 같은 복합 기술 표기를 구어체로 변환합니다."""
     out = sub_with_korean_josa(
         _USB_TYPE_RE,
         lambda m: f"유에스비 {_ALPHA_KO_MAP.get(m.group(1).upper(), m.group(1))}",
-        out,
+        text,
     )
     out = sub_with_korean_josa(
         _WIFI_RE,
@@ -324,9 +333,12 @@ def normalize_ko_tts_pronunciation(
         lambda m: f"{_SINGLE_DIGIT_EN_MAP.get(m.group(1), m.group(1))}{'디' if m.group(2) == 'D' else '지'}",
         out,
     )
+    return out
 
-    # 2) 카메라·영상 단위 (셔터 분수, 조리개 f/1.4, 해상도 K/p, fps, 범위 단위)
-    out = sub_with_korean_josa(_SHUTTER_FRAC_RE, lambda m: f"{m.group(1)}분의 1초", out)
+
+def _stage_media_and_units(text: str, rules: PronunciationRuleSet) -> str:
+    """Stage 2: 셔터 속도·조리개·해상도·fps·온도·범위·물리 단위를 한국어 단위로 변환합니다."""
+    out = sub_with_korean_josa(_SHUTTER_FRAC_RE, lambda m: f"{m.group(1)}분의 1초", text)
     out = sub_with_korean_josa(_APERTURE_RE, lambda m: f"에프 {m.group(1)}", out)
     out = sub_with_korean_josa(
         _RESOLUTION_K_RE,
@@ -339,6 +351,11 @@ def normalize_ko_tts_pronunciation(
     )
     out = sub_with_korean_josa(_RESOLUTION_P_RE, lambda m: f"{m.group(1)}피", out)
     out = sub_with_korean_josa(_FPS_RE, lambda m: f"{m.group(1)}프레임", out)
+    out = sub_with_korean_josa(_TEMP_C_RE, lambda m: f"{m.group(1)}도", out)
+    out = sub_with_korean_josa(_TEMP_F_RE, lambda m: f"화씨 {m.group(1)}도", out)
+    out = sub_with_korean_josa(_RESOLUTION_XY_RE, lambda m: f"{m.group(1)} 바이 {m.group(2)}", out)
+    out = _MULTIPLIER_X_BEFORE_BAE_RE.sub(r"\1", out)
+    out = sub_with_korean_josa(_MULTIPLIER_X_RE, lambda m: f"{m.group(1)}배", out)
     out = sub_with_korean_josa(
         _RANGE_UNIT_RE,
         lambda m: (
@@ -346,30 +363,35 @@ def normalize_ko_tts_pronunciation(
             + (
                 "퍼센트"
                 if (m.group(3) or "") == "%"
-                else ("프레임" if (m.group(3) or "").lower() == "fps" else _UNIT_KO_MAP.get((m.group(3) or "").lower(), m.group(3) or ""))
+                else (
+                    "프레임"
+                    if (m.group(3) or "").lower() == "fps"
+                    else rules.units.get((m.group(3) or "").lower(), m.group(3) or "")
+                )
             )
         ),
         out,
     )
     out = sub_with_korean_josa(
-        _UNIT_RE,
-        lambda m: f"{m.group(1)}{_UNIT_KO_MAP.get(m.group(2).lower(), m.group(2))}",
+        rules.unit_regex,
+        lambda m: f"{m.group(1)}{rules.units.get(m.group(2).lower(), m.group(2))}",
         out,
     )
+    return out
 
-    # 3) 모델명 + 붙은 로마숫자 (X100VI -> 엑스 100 식스) / 일반 모델명 (Z9 -> 지나인, A7R -> 에이세븐 알)
+
+def _stage_models_and_romans(text: str) -> str:
+    """Stage 3: 모델 코드(Z9, X100VI)와 세대 로마 숫자(II, IV)를 구어체로 변환합니다."""
     out = sub_with_korean_josa(
         _MODEL_ROMAN_ATTACHED_RE,
         lambda m: f"{_format_model_code_ko(m.group(1), m.group(2))} {_ROMAN_NUMERAL_MAP.get(m.group(3), m.group(3))}",
-        out,
+        text,
     )
     out = sub_with_korean_josa(
         _MODEL_ALNUM_RE,
         lambda m: _format_model_code_ko(m.group(1), m.group(2), m.group(3) or ""),
         out,
     )
-
-    # 4) 로마 숫자 세대 표기 (Z9 II -> 지나인 투, Mark IV -> 마크 포)
     out = sub_with_korean_josa(
         _ROMAN_MULTI_RE,
         lambda m: _ROMAN_NUMERAL_MAP.get(m.group(1), m.group(1)),
@@ -380,21 +402,62 @@ def normalize_ko_tts_pronunciation(
         lambda m: f"{m.group(1)}{_ROMAN_NUMERAL_MAP.get(m.group(2), m.group(2))}",
         out,
     )
+    return out
 
-    # 5) 대문자 약어 및 내장 브랜드·용어 사전 치환
+
+def _stage_acronyms_and_brands(text: str, rules: PronunciationRuleSet) -> str:
+    """Stage 4: 대문자 약어 및 브랜드·외래어 사전을 적용합니다."""
     def _replace_word(match: re.Match[str]) -> str:
         word = match.group(1)
-        if word in _ACRONYM_KO_MAP:
-            return _ACRONYM_KO_MAP[word]
+        if word in rules.acronyms:
+            return rules.acronyms[word]
         low = word.lower()
-        if low in _BRAND_TERM_KO_MAP:
-            return _BRAND_TERM_KO_MAP[low]
-        # 2~4자 순수 대문자 약어 폴백 (예: EV, AF 등)
-        if word.isupper() and 2 <= len(word) <= 4 and word.isalpha() and word not in {"IS", "IN", "ON", "AT", "TO", "OF", "OR", "BY", "IT", "WE", "HE", "NO", "OK"}:
-            return " ".join(_ALPHA_KO_MAP.get(ch, ch) for ch in word) if len(word) == 2 and word in {"AI"} else "".join(_ALPHA_KO_MAP.get(ch, ch) for ch in word)
+        if low in rules.brand_terms:
+            return rules.brand_terms[low]
+        if (
+            word.isupper()
+            and 2 <= len(word) <= 4
+            and word.isalpha()
+            and word not in _FALLBACK_SHORT_UPPER_EXCLUSIONS
+        ):
+            return "".join(_ALPHA_KO_MAP.get(ch, ch) for ch in word)
         return word
 
-    out = sub_with_korean_josa(_ASCII_WORD_RE, _replace_word, out)
+    return sub_with_korean_josa(_ASCII_WORD_RE, _replace_word, text)
+
+
+def normalize_ko_tts_pronunciation(
+    text: str,
+    *,
+    custom_pronunciations: Optional[Mapping[str, str]] = None,
+    rules: Optional[PronunciationRuleSet] = None,
+    convert_numbers: bool = True,
+) -> str:
+    """한국어 TTS 합성 직전 영문 모델명·약어·단위·숫자를 자연스러운 구어체 한국어 발음으로 변환합니다."""
+    if not text:
+        return ""
+
+    active_rules = rules or get_pronunciation_rules()
+
+    # Stage 0: 사용자 파일 오버라이드 + 세션별 커스텀 발음 사전 (세션 우선)
+    merged_custom: dict[str, str] = dict(active_rules.custom_overrides)
+    if custom_pronunciations:
+        merged_custom.update(custom_pronunciations)
+    out = _apply_custom_pronunciations(text, merged_custom)
+
+    # Stage 1~4: 기술 표기 · 단위 · 모델명/로마숫자 · 약어/브랜드
+    out = _stage_compound_tech(out)
+    out = _stage_media_and_units(out, active_rules)
+    out = _stage_models_and_romans(out)
+    out = _stage_acronyms_and_brands(out, active_rules)
+
+    # Stage 5: 한국어 숫자·날짜·시각·비율·소수·고유어/한자어 수사 구어체 변환
+    if convert_numbers:
+        out = convert_korean_numbers_for_tts(
+            out,
+            native_counters=active_rules.native_counters,
+            sino_counters=active_rules.sino_counters,
+        )
     return out
 
 
@@ -402,6 +465,7 @@ def extract_unhandled_latin_tokens(normalized_text: str) -> list[str]:
     """1계층 정규화 이후에도 남아 있는 3자 이상 영문 고유명사·외래어 토큰을 추출합니다."""
     if not normalized_text:
         return []
+    rules = get_pronunciation_rules()
     tokens: list[str] = []
     seen: set[str] = set()
     for tok in _LATIN_EXTRACT_RE.findall(normalized_text):
@@ -409,7 +473,7 @@ def extract_unhandled_latin_tokens(normalized_text: str) -> list[str]:
         if len(clean) < 3:
             continue
         low = clean.lower()
-        if low in seen or low in _BRAND_TERM_KO_MAP or clean in _ACRONYM_KO_MAP:
+        if low in seen or low in rules.brand_terms or clean in rules.acronyms:
             continue
         seen.add(low)
         tokens.append(clean)
@@ -546,7 +610,6 @@ class SessionPronunciationResolver:
             translator = self._translator_getter(opts)
             if translator is None:
                 return
-            # E2B/TranslateGemma 번역 특화 모델은 translate_batch로 단어 음역을 요청하고, 일반 LLM은 complete_chat 활용
             model_name = str(getattr(opts, "translator_model", "") or "")
             low_model = model_name.lower()
             if "translategemma" in low_model.replace("-", "") or "sub-e2b" in low_model:

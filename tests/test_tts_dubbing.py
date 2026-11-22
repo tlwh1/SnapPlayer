@@ -69,7 +69,7 @@ def test_normalize_and_trim_silence_wav_roundtrip() -> None:
     assert normalize_tts_text("[효과음] ... !!") == ""
     assert (
         normalize_tts_text("인공지능(AI) 성능 50% 향상… 가격 $100 · v2.1 → 최고 (웃음)")
-        == "인공지능 성능 50퍼센트 향상, 가격 100달러 버전 2.1에서 최고"
+        == "인공지능 성능 오십 퍼센트 향상, 가격 백 달러 버전 이 점 일에서 최고"
     )
     assert (
         normalize_tts_text("퀸지(quinzee)를 하나 짓 봐야겠어.")
@@ -733,20 +733,20 @@ def test_ko_tts_pronunciation_normalization_and_session_cache() -> None:
     )
     assert (
         normalize_tts_text("Nikon Z9 II는 8.3K 60fps와 35mm f/1.4 렌즈, USB-C, CFexpress를 지원합니다.")
-        == "니콘 지나인 투는 8.3케이 60프레임과 35미리 에프 1.4 렌즈, 유에스비 씨, 씨에프익스프레스를 지원합니다."
+        == "니콘 지나인 투는 팔 점 삼 케이 육십 프레임과 삼십오 미리 에프 일 점 사 렌즈, 유에스비 씨, 씨에프익스프레스를 지원합니다."
     )
     # 발음 치환 후 받침 유무에 따른 한국어 조사 자동 보정 검증 (예: Z9가 -> 지나인이, Z9로 -> 지나인으로, HDR로 -> 에이치디알로)
     assert (
         normalize_tts_text("원래 Nikon Z9가 도착한 지 벌써 4년 정도 됐어요.")
-        == "원래 니콘 지나인이 도착한 지 벌써 4년 정도 됐어요."
+        == "원래 니콘 지나인이 도착한 지 벌써 사 년 정도 됐어요."
     )
     assert (
         normalize_tts_text("Z9는 Z9로 업그레이드되고, Z9 II가 등장하며 HDR으로 기록하고 $100이 필요합니다.")
-        == "지나인은 지나인으로 업그레이드되고, 지나인 투가 등장하며 에이치디알로 기록하고 100달러가 필요합니다."
+        == "지나인은 지나인으로 업그레이드되고, 지나인 투가 등장하며 에이치디알로 기록하고 백 달러가 필요합니다."
     )
     assert (
         normalize_tts_text("Sony Alpha VII과 Canon Mark IV, X100VI, 24-70mm, 1/1000s, ISO 1600, 4K OLED HDR")
-        == "소니 알파 세븐과 캐논 마크 포, 엑스 100 식스, 24에서 70미리, 1000분의 1초, 아이에스오 1600, 포케이 올레드 에이치디알"
+        == "소니 알파 세븐과 캐논 마크 포, 엑스 백 식스, 이십사에서 칠십 미리, 천 분의 일 초, 아이에스오 천육백, 포케이 올레드 에이치디알"
     )
     # 1인칭 영어 대명사 I는 문맥상 모델명 뒤가 아니면 원형 유지
     assert normalize_tts_text("I love photography") == "I love photography"
