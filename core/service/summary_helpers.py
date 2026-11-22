@@ -48,6 +48,12 @@ _STOPWORDS = frozenset(
     }
 )
 
+_HAS_HANGUL_RE = re.compile(r"[가-힣]")
+_HAS_JP_KANA_KANJI_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+_HAS_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_HAS_NON_KO_WORD_RE = re.compile(r"[A-Za-z]{2,}|[\u3040-\u30ff\u4e00-\u9fff]{2,}")
+_HAS_LATIN_WORD_RE = re.compile(r"[A-Za-z]{3,}")
+
 _SINGLE_PASS_TOKEN_BUDGET = 500
 _MAP_CHUNK_TOKEN_BUDGET = 430
 _REDUCE_NOTES_TOKEN_BUDGET = 470
@@ -139,7 +145,7 @@ def compute_summary_key(
 ) -> str:
     """미디어 식별자·목표 언어·자막 출처·자막 내용 기반 고유 요약 캐시 키를 생성합니다."""
     hasher = hashlib.sha256()
-    hasher.update(b"summary-v3|")
+    hasher.update(b"summary-v4|")
     hasher.update(str(summary_source or "translated_subtitles").strip().lower().encode("utf-8"))
     hasher.update(b"|")
     hasher.update(str(media_identity or "").strip().lower().encode("utf-8"))
@@ -705,6 +711,91 @@ def _translate_strings_for_summary(
     return texts
 
 
+def needs_target_script_localization(text: str, target_lang: str) -> bool:
+    """목표 언어가 비라틴 문자권(한/일/중)일 때 제목·말머리가 원문(영문 등)으로만 남아있는지 판별합니다."""
+    clean = str(text or "").strip()
+    if not clean:
+        return False
+    tgt_base = _normalize_target_lang_base(target_lang)
+    if tgt_base == "ko":
+        return not _HAS_HANGUL_RE.search(clean) and bool(_HAS_NON_KO_WORD_RE.search(clean))
+    if tgt_base == "ja":
+        return not _HAS_JP_KANA_KANJI_RE.search(clean) and bool(_HAS_LATIN_WORD_RE.search(clean))
+    if tgt_base == "zh":
+        return not _HAS_CJK_RE.search(clean) and bool(_HAS_LATIN_WORD_RE.search(clean))
+    return False
+
+
+def _infer_heading_source_lang(texts: Sequence[str], target_lang: str) -> str:
+    joined = " ".join(str(t or "") for t in texts)
+    tgt_base = _normalize_target_lang_base(target_lang)
+    if tgt_base != "ja" and re.search(r"[\u3040-\u30ff]", joined):
+        return "ja"
+    if tgt_base != "ko" and _HAS_HANGUL_RE.search(joined):
+        return "ko"
+    if _HAS_LATIN_WORD_RE.search(joined) or re.search(r"[A-Za-z]{2,}", joined):
+        return "en"
+    return "auto"
+
+
+def localize_summary_headings(
+    translator: Optional[TranslatorInterface],
+    *,
+    title: str,
+    items: Sequence[TimelineSummaryItem],
+    target_lang: str,
+    fallback_translator: Optional[TranslatorInterface] = None,
+) -> str:
+    """AI 요약 제목과 타임라인 말머리 중 목표 언어 문자가 누락된 항목만 선별해 일괄 현지화합니다."""
+    tgt_base = _normalize_target_lang_base(target_lang)
+    title_str = str(title or "").strip()
+    targets: list[tuple[int, str]] = []  # -1 == title, >= 0 == items[idx]
+    if needs_target_script_localization(title_str, tgt_base):
+        targets.append((-1, title_str))
+    for idx, item in enumerate(items):
+        sec_title = str(getattr(item, "title", "") or "").strip()
+        if needs_target_script_localization(sec_title, tgt_base):
+            targets.append((idx, sec_title))
+
+    if not targets:
+        return title_str
+
+    translators: list[TranslatorInterface] = []
+    for cand in (translator, fallback_translator):
+        if cand is not None and all(cand is not prev for prev in translators):
+            translators.append(cand)
+    if not translators:
+        return title_str
+
+    resolved: dict[int, str] = {slot: orig for slot, orig in targets}
+    for tr in translators:
+        pending_slots = [
+            (slot, resolved[slot])
+            for slot, _ in targets
+            if needs_target_script_localization(resolved[slot], tgt_base)
+        ]
+        if not pending_slots:
+            break
+        pending_texts = [txt for _, txt in pending_slots]
+        inferred_src = _infer_heading_source_lang(pending_texts, tgt_base)
+        translated = _translate_strings_for_summary(
+            tr,
+            pending_texts,
+            source_lang=inferred_src,
+            target_lang=tgt_base,
+        )
+        for (slot, orig), out in zip(pending_slots, translated):
+            clean_out = re.sub(r"\s+", " ", str(out or "")).strip().strip('"').strip("'")
+            if clean_out and clean_out != orig and not needs_target_script_localization(clean_out, tgt_base):
+                resolved[slot] = clean_out
+
+    localized_title = resolved.get(-1, title_str) or title_str
+    for idx, item in enumerate(items):
+        if idx in resolved and resolved[idx]:
+            item.title = resolved[idx]
+    return localized_title
+
+
 def _pick_informative_line(texts: Sequence[str], *, fallback_idx: int = 0) -> str:
     """짧은 추임새('그렇긴 하지만', 'Yeah' 등)를 피하고 가장 정보가 풍부한 대표 문장을 고릅니다."""
     if not texts:
@@ -879,6 +970,13 @@ def _build_extractive_summary(
                 re.sub(r"^[#\s]+", "", translated[kw_start + k_idx]).strip() or orig_kw
                 for k_idx, orig_kw in enumerate(keywords)
             ]
+
+    clean_title = localize_summary_headings(
+        translator,
+        title=clean_title,
+        items=timeline,
+        target_lang=target_lang,
+    )
 
     overview = tpl["overview"].format(
         count=len(valid_segs),

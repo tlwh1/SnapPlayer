@@ -734,3 +734,116 @@ def test_index_translate_9b_uses_coresident_sidecar_without_swap(tmp_path: Path,
     assert schema_captured[0]["type"] == "json_schema"
     # 4096 슬롯에서는 원문+번역 이중 컨텍스트가 포함됨
     assert "=>" in prompt_captured[0]
+
+
+def test_ko_summary_prompt_and_heading_localization(tmp_path: Path) -> None:
+    captured_sys: list[str] = []
+    captured_user: list[str] = []
+    batch_calls: list[list[str]] = []
+
+    class _MixedHeadingLLM(TranslatorInterface):
+        translator_id = "qwen3_4b_stub"
+        max_prompt_token_budget = 4096
+
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            batch_calls.append(list(texts))
+            mapping = {
+                "Cinematic Prompt Techniques Using Foyege Malfo's Method": "포이제 말포 기법을 활용한 시네마틱 프롬프트 기술",
+                "Visual Layering Structure": "시각적 레이어링 구조",
+                "Loop Lighting Technique": "루프 라이팅 기법",
+            }
+            return [mapping.get(t, f"번역:{t}") for t in texts]
+
+        def complete_chat(self, system_prompt, user_prompt, *, max_tokens=384, work_priority=20, response_format=None):
+            captured_sys.append(system_prompt)
+            captured_user.append(user_prompt)
+            return json.dumps(
+                {
+                    "title": "Cinematic Prompt Techniques Using Foyege Malfo's Method",
+                    "category": "튜토리얼",
+                    "overview": "**레이어링**과 **루프 라이팅**으로 시네마틱 프롬프트를 구성합니다.",
+                    "keywords": ["시네마틱 프롬프트", "레이어링", "루프 라이팅"],
+                    "timeline": [
+                        {
+                            "start_time": "0:00",
+                            "title": "Visual Layering Structure",
+                            "summary": "전경·중경·배경을 분리해 깊이감을 만듭니다.",
+                            "key_points": ["A1/A2/A3 코드로 카메라 위치 지정"],
+                        },
+                        {
+                            "start_time": "2:15",
+                            "title": "Loop Lighting Technique",
+                            "summary": "30~45도 눈높이 조명으로 입체감을 형성합니다.",
+                            "key_points": [],
+                        },
+                    ],
+                    "takeaways": ["층위와 조명을 구조화하면 일관된 장면을 얻습니다."],
+                },
+                ensure_ascii=False,
+            )
+
+    svc = VideoSummaryService(
+        settings=AppSettings(models_cache_dir=str(tmp_path)),
+        translator_registry=_StubRegistry(_MixedHeadingLLM()),  # type: ignore[arg-type]
+        summary_repo=SqliteSummaryRepository(tmp_path / "ko_heading.db"),
+    )
+    res = svc.generate_summary(
+        segments=_sample_segments(6),
+        media_identity="ko_heading_test.mp4",
+        media_title="Cinematic Prompt Techniques",
+        duration_sec=245.0,
+        target_lang="ko",
+        translator_backend="llm_local",
+        translator_model="unsloth/Qwen3-4B-Instruct-2507-GGUF",
+    )
+
+    assert captured_sys and "짧은 한국어 명사구 소제목" in captured_sys[0]
+    assert "short noun topic" not in captured_sys[0]
+    assert captured_user and "제목:" in captured_user[0] and "Window " not in captured_user[0]
+
+    assert len(batch_calls) == 1
+    assert len(batch_calls[0]) == 3
+    summary = res["summary"]
+    assert summary["title"] == "포이제 말포 기법을 활용한 시네마틱 프롬프트 기술"
+    assert [sec["title"] for sec in summary["timeline"]] == ["시각적 레이어링 구조", "루프 라이팅 기법"]
+
+
+def test_extractive_summary_localizes_english_title_when_subtitles_are_korean(tmp_path: Path) -> None:
+    from core.service.summary_helpers import _build_extractive_summary, compute_summary_key
+
+    class _TitleOnlyTranslator(TranslatorInterface):
+        translator_id = "title_tr"
+
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            return [f"[KO]{t}" for t in texts]
+
+    segs = [
+        SubtitleSegment(index=1, start_sec=0.0, end_sec=12.0, source_text="Intro", translated_text="레이어링의 기본 개념을 설명합니다."),
+        SubtitleSegment(index=2, start_sec=12.0, end_sec=30.0, source_text="Loop", translated_text="루프 라이팅 각도와 효과를 다룹니다."),
+    ]
+    key = compute_summary_key(media_identity="ext.mp4", target_lang="ko", segments=segs)
+    res = _build_extractive_summary(
+        segs,
+        summary_key=key,
+        media_title="Lighting Tutorial",
+        duration_sec=30.0,
+        target_lang="ko",
+        translator=_TitleOnlyTranslator(),
+    )
+    # 번역기 반환에 한글이 포함되지 않은 더미([KO]...)가 아니라 실제 한글 제목일 때 반영되므로 한글 반환을 검증
+    class _KoTitleTranslator(TranslatorInterface):
+        translator_id = "ko_title_tr"
+
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            return ["조명 튜토리얼" if t == "Lighting Tutorial" else t for t in texts]
+
+    res2 = _build_extractive_summary(
+        segs,
+        summary_key=key,
+        media_title="Lighting Tutorial",
+        duration_sec=30.0,
+        target_lang="ko",
+        translator=_KoTitleTranslator(),
+    )
+    assert res.title == "Lighting Tutorial"
+    assert res2.title == "조명 튜토리얼"

@@ -59,6 +59,7 @@ from core.service.summary_helpers import (
     compute_target_section_bounds,
     format_summary_markdown,
     format_timestamp_clock,
+    localize_summary_headings,
     parse_timestamp_to_sec,
     segment_transcript_by_topics,
 )
@@ -323,8 +324,10 @@ class VideoSummaryService:
         summary_source: str = "translated_subtitles",
         summary_source_label: str = "",
         work_priority: int = BACKGROUND,
+        fallback_translator: Optional[TranslatorInterface] = None,
     ) -> VideoSummaryResult:
         eff_dur = max(duration_sec, segments[-1].end_sec if segments else 0.0)
+        tgt_base = _normalize_target_lang_base(target_lang)
         tgt_lang_name = resolve_llm_language_name(target_lang, LANGUAGE_MAP, default="Korean")
         clean_title, hashtag_hints = clean_summary_media_title(media_title, fallback="영상 요약 타임라인")
         min_sections, max_sections = compute_target_section_bounds(eff_dur, len(segments), chapters)
@@ -350,8 +353,9 @@ class VideoSummaryService:
                 chapters=(),
             )
             if len(topic_buckets) >= 2:
+                window_prefix = "구간" if tgt_base == "ko" else "Window"
                 chap_hint = "\n".join(
-                    f"[{format_timestamp_clock(b_start)}] Window {i}"
+                    f"[{format_timestamp_clock(b_start)}] {window_prefix} {i}"
                     for i, (b_start, _be, _bt, _grp) in enumerate(topic_buckets, start=1)
                 )
 
@@ -383,36 +387,60 @@ class VideoSummaryService:
                 target_anchors=target_anchors,
             )
 
-        cat_examples = (
-            "튜토리얼|강의|리뷰|인터뷰|정보|대화"
-            if _normalize_target_lang_base(target_lang) == "ko"
-            else f"short label in {tgt_lang_name}"
-        )
-        reduce_sys = (
-            f"Summarize the timestamped transcript in natural {tgt_lang_name} as structured JSON ONLY.\n"
-            "Schema:\n"
-            "{\n"
-            '  "title": "clean main topic title without #hashtags",\n'
-            f'  "category": "{cat_examples}",\n'
-            '  "overview": "concise 2-sentence dense overview (**bold** key terms)",\n'
-            '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
-            '  "timeline": [\n'
-            '    {"start_time": "M:SS", "title": "short noun topic", "summary": "1 crisp mechanism/claim sentence (**bold** key terms)", "key_points": ["distinct fact or [] if none"]}\n'
-            "  ],\n"
-            '  "takeaways": ["insight 1", "insight 2"]\n'
-            "}\n"
-            f"Rules: Create {min_sections}-{max_sections} chronological topic sections covering start to end using ONLY provided timestamps. "
-            "NEVER split short clips line-by-line. Never repeat title words in summary or restate summary in key_points (use [] when no extra concrete spec/number/fact). "
-            "Pack real named entities, numbers, causal links, and speaker stance."
-        )
-
-        user_parts = [
-            f"Title: {clean_title[:80]} | Duration: {format_timestamp_clock(eff_dur)}",
-        ]
-        if chap_trimmed:
-            label = "Chapters" if chapters else "Topic Windows"
-            user_parts.append(f"[{label}]\n{chap_trimmed}")
-        user_parts.append(f"[Transcript]\n{fitted_context}")
+        if tgt_base == "ko":
+            reduce_sys = (
+                "타임스탬프가 포함된 영상 대본을 자연스러운 한국어 JSON 객체로만 요약하십시오.\n"
+                "JSON 스키마:\n"
+                "{\n"
+                '  "title": "#해시태그 없는 깔끔한 한국어 주제 제목 (입력 제목이 영어여도 한국어로 작성)",\n'
+                '  "category": "튜토리얼|강의|리뷰|인터뷰|정보|대화",\n'
+                '  "overview": "핵심 용어를 **굵게** 강조한 간결한 2문장 한국어 전체 요약",\n'
+                '  "keywords": ["한국어_키워드1", "한국어_키워드2", "한국어_키워드3", "한국어_키워드4"],\n'
+                '  "timeline": [\n'
+                '    {"start_time": "M:SS", "title": "짧은 한국어 명사구 소제목", "summary": "핵심 원리·주장을 **굵게** 강조한 1문장 한국어 요약", "key_points": ["추가 구체 수치·사실 (없으면 [])"]}\n'
+                "  ],\n"
+                '  "takeaways": ["한국어 핵심 결론 1", "한국어 핵심 결론 2"]\n'
+                "}\n"
+                f"규칙: 시작부터 끝까지 제공된 타임스탬프만 사용하여 {min_sections}~{max_sections}개의 시간순 주제 구간을 생성하십시오. "
+                "짧은 클립을 대사 한 줄씩 쪼개지 마십시오. "
+                "제목(title)·구간 말머리(timeline[].title)를 포함한 모든 JSON 텍스트 값은 영어 소제목으로 남기지 말고 반드시 자연스러운 한국어로 작성하십시오(고유명사·모델 코드명 제외). "
+                "summary는 title 단어를 반복하지 말고, key_points는 summary를 되풀이하지 마십시오(추가 수치·스펙·사례가 없으면 []). "
+                "실제 인물/도구명, 수치, 인과관계, 화자의 핵심 관점을 정확히 담으십시오."
+            )
+            user_parts = [
+                f"제목: {clean_title[:80]} | 길이: {format_timestamp_clock(eff_dur)}",
+            ]
+            if chap_trimmed:
+                label = "챕터" if chapters else "주제 구간"
+                user_parts.append(f"[{label}]\n{chap_trimmed}")
+            user_parts.append(f"[대본]\n{fitted_context}")
+        else:
+            cat_examples = f"short label in {tgt_lang_name}"
+            reduce_sys = (
+                f"Summarize the timestamped transcript in natural {tgt_lang_name} as structured JSON ONLY.\n"
+                "Schema:\n"
+                "{\n"
+                f'  "title": "clean main topic title in {tgt_lang_name} without #hashtags",\n'
+                f'  "category": "{cat_examples}",\n'
+                f'  "overview": "concise 2-sentence dense overview in {tgt_lang_name} (**bold** key terms)",\n'
+                '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
+                '  "timeline": [\n'
+                f'    {{"start_time": "M:SS", "title": "short noun topic in {tgt_lang_name}", "summary": "1 crisp mechanism/claim sentence in {tgt_lang_name} (**bold** key terms)", "key_points": ["distinct fact or [] if none"]}}\n'
+                "  ],\n"
+                f'  "takeaways": ["insight 1 in {tgt_lang_name}", "insight 2 in {tgt_lang_name}"]\n'
+                "}\n"
+                f"Rules: Create {min_sections}-{max_sections} chronological topic sections covering start to end using ONLY provided timestamps. "
+                f"Write EVERY field value (including title, timeline[].title, overview, keywords, summary, key_points, takeaways) in natural {tgt_lang_name}; do NOT leave English titles or headings when {tgt_lang_name} is not English. "
+                "NEVER split short clips line-by-line. Never repeat title words in summary or restate summary in key_points (use [] when no extra concrete spec/number/fact). "
+                "Pack real named entities, numbers, causal links, and speaker stance."
+            )
+            user_parts = [
+                f"Title: {clean_title[:80]} | Duration: {format_timestamp_clock(eff_dur)}",
+            ]
+            if chap_trimmed:
+                label = "Chapters" if chapters else "Topic Windows"
+                user_parts.append(f"[{label}]\n{chap_trimmed}")
+            user_parts.append(f"[Transcript]\n{fitted_context}")
         user_prompt = "\n\n".join(user_parts)
 
         schema_obj = build_summary_json_schema(min_sections=min_sections, max_sections=max_sections)
@@ -468,6 +496,14 @@ class VideoSummaryService:
         if not overview:
             overview = f"{clean_title}의 주요 흐름을 {len(timeline_items)}개 핵심 타임라인으로 정리한 요약입니다."
         parsed_title, _ = clean_summary_media_title(str(parsed.get("title") or ""), fallback=clean_title)
+        parsed_title = localize_summary_headings(
+            translator,
+            title=parsed_title,
+            items=timeline_items,
+            target_lang=target_lang,
+            fallback_translator=fallback_translator,
+        )
+        parsed_title, _ = clean_summary_media_title(parsed_title, fallback=clean_title)
 
         return VideoSummaryResult(
             summary_key=summary_key,
@@ -590,6 +626,7 @@ class VideoSummaryService:
                         summary_source=summary_source,
                         summary_source_label=summary_source_label,
                         work_priority=LIVE if interactive else BACKGROUND,
+                        fallback_translator=fallback_translator,
                     )
                 except Exception as exc:
                     fallback_reason = str(exc)
