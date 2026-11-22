@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from api.schemas import (
+    AutoRoutingConfigUpdateRequest,
     CacheConfigUpdateRequest,
     ClearCacheRequest,
     DeleteSavedVideosRequest,
@@ -21,6 +22,7 @@ from api.schemas import (
 )
 from config import save_runtime_prefs
 from config import ASR_PRESETS, BASE_DIR, LANGUAGE_MAP, RECOMMENDED_ASR_PRESET_BY_LANG
+from core.infra.asr.language_detector import build_auto_routing_summary
 from core.runtime_env import get_gpu_status
 
 
@@ -184,10 +186,12 @@ def system_status() -> dict[str, Any]:
         "presets": ASR_PRESETS,
         "recommended_preset_by_lang": RECOMMENDED_ASR_PRESET_BY_LANG,
         "languages": LANGUAGE_MAP,
+        "auto_routing": build_auto_routing_summary(settings),
         "translation_resources": srv.shared_translator_registry.scheduler.snapshot(),
         "defaults": {
             "asr_backend": settings.default_asr_backend,
             "asr_preset": settings.default_asr_preset,
+            "auto_smart_ja_preset": settings.auto_smart_ja_preset,
             "source_lang": settings.default_source_lang,
             "target_lang": settings.default_target_lang,
             "translator": settings.default_translator,
@@ -343,6 +347,16 @@ def update_youtube_auth_config(req: YoutubeAuthConfigUpdateRequest) -> dict[str,
     )
     srv.youtube_resolver.clear_memory_cache()
     return _build_youtube_auth_snapshot(srv.settings)
+
+
+@router.post("/api/system/auto-routing")
+def update_auto_routing_config(req: AutoRoutingConfigUpdateRequest) -> dict[str, Any]:
+    """자동 스마트 언어 감지 시 일본어 우선 ASR 프리셋을 영구 저장합니다."""
+    import server as srv
+
+    srv.settings.auto_smart_ja_preset = req.ja_preset
+    save_runtime_prefs(srv.settings, {"auto_smart_ja_preset": req.ja_preset})
+    return {"ok": True, "auto_routing": build_auto_routing_summary(srv.settings)}
 
 
 @router.get("/api/system/clipboard")

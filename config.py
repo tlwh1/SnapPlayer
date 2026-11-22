@@ -53,6 +53,9 @@ class AppSettings(BaseSettings):
     default_source_lang: str = Field(default="auto")
     default_compute_type: str = Field(default="float16")
     default_device: str = Field(default="cuda")
+    enable_pre_asr_lid_onnx: bool = Field(default=True)
+    pre_asr_lid_model_repo: str = Field(default="christopherthompson81/voxlingua107-lid-onnx")
+    auto_smart_ja_preset: str = Field(default="accurate_v3")  # accurate_v3 | jav_noise_robust | anime_whisper
 
     # 번역 기본 설정 (RTX 4080 실측 승자: llama.cpp CUDA + Gemma-3 12B Q4_K_M GGUF, bnb-4bit 대비 ~10x 고속)
     default_translator: str = Field(default="llm_local")
@@ -170,7 +173,7 @@ ASR_PRESETS: dict[str, dict] = {
     "accurate_v3": {
         "label": "자동·통합 초정밀 · Large-v3 공통 추천 (일·영·다국어)",
         "short_label": "Large-v3 통합 추천",
-        "description": "일어·영어·중국어 등 모든 언어에 공통 적용되는 Whisper Large-v3 + VAD 발화 기반 언어 자동 고정 + 균형 VAD(0.33) + 단어 단위 정밀 싱크 기본 프리셋",
+        "description": "원본 언어 '자동 감지' 시 유튜브 원어 트랙·초경량 무VRAM 음성 LID로 초반 언어를 먼저 판별해 영어·유럽어는 Parakeet v3(무VRAM), 일본어·다국어는 최적 모델로 스왑 없이 바로 실행합니다.",
         "recommended": True,
         "recommended_langs": ["auto", "ja", "en", "zh"],
         "model": "Systran/faster-whisper-large-v3",
@@ -406,6 +409,10 @@ def apply_runtime_prefs(settings: AppSettings) -> None:
             settings.youtube_cookie_browser = cbrowser
     if isinstance(raw.get("youtube_cookies_path"), str) and raw["youtube_cookies_path"].strip():
         settings.youtube_cookies_path = Path(raw["youtube_cookies_path"].strip())
+    if isinstance(raw.get("auto_smart_ja_preset"), str):
+        ja_pref = raw["auto_smart_ja_preset"].strip().lower()
+        if ja_pref in {"accurate_v3", "jav_noise_robust", "anime_whisper"}:
+            settings.auto_smart_ja_preset = ja_pref
 
 
 def save_runtime_prefs(settings: AppSettings, updates: dict[str, Any]) -> Path:

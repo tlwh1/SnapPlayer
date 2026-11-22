@@ -343,3 +343,9 @@ class YoutubeAuthConfigUpdateRequest(BaseModel):
     cookies_path: str = ""
     cookies_content: Optional[str] = None
     clear_cookies_file: bool = False
+
+
+class AutoRoutingConfigUpdateRequest(BaseModel):
+    """자동 스마트 ASR 언어별 라우팅 선호 모델 설정 요청."""
+
+    ja_preset: Literal["accurate_v3", "jav_noise_robust", "anime_whisper"] = "accurate_v3"

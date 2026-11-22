@@ -206,6 +206,8 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         media_context=getattr(resolved, "media_context", None),
         media_duration_sec=resolved.media_duration_sec,
         audio_source_url=resolved.audio_source_url,
+        media_language_hint=str(getattr(resolved, "media_language_hint", "") or ""),
+        info_json_path=getattr(resolved, "info_json_path", None),
         asr_hotwords=str(getattr(resolved, "asr_hotwords", "") or ""),
         audio_url_refresher=refresher,
         audio_source_resolver=audio_resolver,

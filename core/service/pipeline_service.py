@@ -12,6 +12,8 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
+from dataclasses import replace
+
 from config import ASR_PRESETS, AppSettings
 from core.domain.interfaces import (
     AudioExtractorInterface,
@@ -27,6 +29,12 @@ from core.domain.models import (
     ProgressEvent,
     SavedSessionState,
     SubtitleSegment,
+)
+from core.infra.asr.language_detector import (
+    get_shared_language_detector,
+    is_auto_asr_routing_eligible,
+    probe_language_from_youtube_info,
+    resolve_auto_asr_route,
 )
 from core.infra.asr.registry import AsrEngineRegistry
 from core.infra.asr.segment_coalescer import coalesce_asr_segments, coalesce_if_fragmented
@@ -499,14 +507,63 @@ class PipelineService:
 
             check_cancelled()
 
+            # 자동 스마트 모드(source_lang=auto + accurate_v3) 시 ASR 적재 전 무스왑 초반 언어 판별
+            asr_run_options = options
+            if is_auto_asr_routing_eligible(options):
+                probe = probe_language_from_youtube_info(
+                    getattr(options, "info_json_path", None),
+                    video_language_hint=str(getattr(options, "media_language_hint", "") or ""),
+                )
+                if probe is None or probe.confidence < 0.65:
+                    lid = get_shared_language_detector(self._settings)
+                    if lid is not None and isinstance(audio_input, Path):
+                        lid_res = lid.probe_from_wav(audio_input)
+                        if lid_res is not None and lid_res.confidence >= 0.65:
+                            probe = lid_res
+                if probe is not None and probe.confidence >= 0.65:
+                    decision = resolve_auto_asr_route(
+                        probe.language,
+                        confidence=probe.confidence,
+                        source=probe.source,
+                        detail=probe.detail,
+                        settings=self._settings,
+                    )
+                    if decision.routed and decision.detected_language:
+                        detected_lang_holder[0] = decision.detected_language
+                        asr_run_options = replace(
+                            options,
+                            asr_backend=decision.asr_backend,
+                            asr_preset=decision.asr_preset,
+                            source_lang=decision.detected_language,
+                        )
+                        logger.info(
+                            "PipelineService %s: 초반 언어 인지(%s · %s) → %s (%s) 자동 선택",
+                            active_job_id,
+                            decision.detected_language,
+                            decision.detail,
+                            decision.asr_preset,
+                            decision.asr_backend,
+                        )
+                        self._emit(
+                            on_event,
+                            job_id=active_job_id,
+                            stage=JobStage.LOADING_ASR,
+                            percent=11.0,
+                            message=(
+                                f"언어 자동 인지 ({decision.detected_language} · {decision.detail}) "
+                                f"→ {decision.preset_label} 자동 선택"
+                            ),
+                            detected_language=decision.detected_language,
+                        )
+
             # ASR 엔진 로드 및 스트리밍 인식
-            asr_engine = self._asr_registry.get_engine(options.asr_backend)
+            asr_engine = self._asr_registry.get_engine(asr_run_options.asr_backend)
             self._emit(
                 on_event,
                 job_id=active_job_id,
                 stage=JobStage.LOADING_ASR,
                 percent=12.0,
-                message=f"ASR 엔진 준비 중 ({options.asr_backend} / {options.asr_preset})...",
+                message=f"ASR 엔진 준비 중 ({asr_run_options.asr_backend} / {asr_run_options.asr_preset})...",
             )
 
             def handle_lang(lang: str, prob: float) -> None:
@@ -561,7 +618,7 @@ class PipelineService:
             try:
                 for seg in asr_engine.transcribe_stream(
                     audio_input,
-                    options,
+                    asr_run_options,
                     on_detected_language=handle_lang,
                     cancel_check=cancel_check,
                 ):

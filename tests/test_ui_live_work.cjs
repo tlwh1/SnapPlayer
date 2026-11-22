@@ -682,3 +682,41 @@ test("applySpeakerBadge renders single 남자/여자 button with gender color on
   assert.equal(body.enable_speaker_diarization, true);
   assert.equal(body.speaker_diarization_mode, "gender_fixed");
 });
+
+test("renderAutoRoutingBar and summary chips display live auto-routed ASR model cleanly", () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  state.presets = {
+    accurate_v3: { label: "자동·통합 초정밀 · Large-v3", short_label: "Large-v3 통합 추천", recommended: true, word_timestamps: true },
+    english_fast: { label: "영어·유럽어 · Parakeet v3", short_label: "Parakeet v3 · 무VRAM", recommended: true, word_timestamps: true },
+  };
+  state.autoRouting = {
+    parakeet_ready: true,
+    ja_preset: "accurate_v3",
+    ja_effective_preset: "accurate_v3",
+  };
+  elements.get("playerSourceLang").value = "auto";
+  elements.get("playerAsrPreset").value = "accurate_v3";
+  elements.get("playerTranslatorBackend").value = "llm_local";
+  state.localLlmModel = "IndexTeam/Index-Translate-9B-GGUF";
+
+  const bar = ctx.document.getElementById("playerAutoRouteBar");
+  ctx.renderAutoRoutingBar();
+  assert.equal(bar.classList.contains("hidden"), false);
+  assert.equal(bar.children.length, 4);
+
+  // 수동 언어 고정 시 자동 라우팅 안내 바 숨김
+  elements.get("playerSourceLang").value = "ja";
+  ctx.renderAutoRoutingBar();
+  assert.equal(bar.classList.contains("hidden"), true);
+
+  // 자동 스마트 실행 중 영어 -> Parakeet v3 라우팅 확정 시 상단 칩/요약 즉시 반영
+  elements.get("playerSourceLang").value = "auto";
+  state.liveDetectedLanguage = "en";
+  state.liveResolvedAsrPreset = "english_fast";
+  state.liveLangDetectDetail = "유튜브 원어 자동자막(en-orig)";
+  ctx.updatePlayerSettingSummary();
+
+  assert.match(ctx.document.getElementById("playerSettingSummaryText").textContent, /자동 \(영어\) · Parakeet 무VRAM/);
+  assert.match(ctx.document.getElementById("playerQuickProfileChipText").textContent, /🎤 영어·Parakeet/);
+  assert.match(ctx.document.getElementById("playerQuickProfileBtn").title, /en-orig/);
+});

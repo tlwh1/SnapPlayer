@@ -1,0 +1,449 @@
+"""초반 언어 자동 인지(유튜브 원어 트랙 + 무VRAM CPU ONNX LID) 및 무스왑 ASR 자동 라우팅 테스트."""
+
+from __future__ import annotations
+
+import json
+import time
+import types
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+from fastapi.testclient import TestClient
+
+import server
+from config import AppSettings
+from core.domain.interfaces import AsrEngineInterface, AudioExtractorInterface, TranslatorInterface
+from core.domain.models import AsrSegment, LivePlayerOptions, MediaInfo, PipelineOptions
+from core.infra.asr.language_detector import (
+    LanguageProbeResult,
+    is_auto_asr_routing_eligible,
+    normalize_detected_lang_code,
+    probe_language_from_youtube_info,
+    resolve_auto_asr_route,
+)
+from core.infra.repository.sqlite_cache import SqliteTranslationCache
+from core.service.live_player_service import LivePlayerSession
+from core.service.pipeline_service import PipelineService
+
+
+def test_normalize_and_youtube_info_probe_prefers_orig_auto_caption(tmp_path: Path) -> None:
+    assert normalize_detected_lang_code("en-orig") == "en"
+    assert normalize_detected_lang_code("zh-Hans-orig") == "zh"
+    assert normalize_detected_lang_code("jpn") == "ja"
+    assert normalize_detected_lang_code("und") == ""
+
+    info_path = tmp_path / ".vid123.info.json"
+    info_path.write_text(
+        json.dumps(
+            {
+                "language": "ko",  # 업로더 오기입 시뮬레이션
+                "automatic_captions": {
+                    "en-orig": [{"ext": "json3", "url": "https://example.com/en.json3"}],
+                    "ko": [{"ext": "json3", "url": "https://example.com/ko.json3"}],
+                },
+                "subtitles": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    res = probe_language_from_youtube_info(info_path, video_language_hint="ko")
+    assert res is not None
+    assert res.language == "en"
+    assert res.source == "youtube_auto_caption"
+    assert res.confidence >= 0.9
+
+    # -orig 없고 language 메타데이터 + 자동자막 일치 시 youtube_metadata로 판별
+    info_meta = tmp_path / ".vid456.info.json"
+    info_meta.write_text(
+        json.dumps(
+            {
+                "language": "ja",
+                "automatic_captions": {"ja": [{"ext": "vtt", "url": "https://example.com/ja.vtt"}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_meta = probe_language_from_youtube_info(info_meta)
+    assert res_meta is not None
+    assert res_meta.language == "ja"
+    assert res_meta.source == "youtube_metadata"
+    assert res_meta.confidence >= 0.85
+
+    # -orig/language 없고 공식 자막이 단일 언어(fr)일 때
+    info_sub = tmp_path / ".vid789.info.json"
+    info_sub.write_text(
+        json.dumps(
+            {
+                "language": "und",
+                "subtitles": {"fr": [{"ext": "vtt", "url": "https://example.com/fr.vtt"}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_sub = probe_language_from_youtube_info(info_sub)
+    assert res_sub is not None
+    assert res_sub.language == "fr"
+    assert res_sub.source == "youtube_subtitle_track"
+
+
+def test_resolve_auto_asr_route_handles_en_eu_ja_other_and_uninstalled_fallback(tmp_path: Path) -> None:
+    settings = AppSettings(models_cache_dir=tmp_path)
+
+    # 영어 + 유럽어 -> Parakeet 설치 시 english_fast (무VRAM)
+    en_route = resolve_auto_asr_route(
+        "en",
+        confidence=0.95,
+        source="youtube_auto_caption",
+        settings=settings,
+        installed_checker=lambda pid: pid == "english_fast",
+    )
+    assert en_route.routed is True
+    assert en_route.asr_backend == "parakeet_onnx"
+    assert en_route.asr_preset == "english_fast"
+
+    de_route = resolve_auto_asr_route(
+        "de",
+        confidence=0.91,
+        source="audio_lid_onnx",
+        settings=settings,
+        installed_checker=lambda pid: pid == "english_fast",
+    )
+    assert de_route.asr_backend == "parakeet_onnx"
+    assert de_route.asr_preset == "english_fast"
+
+    # Parakeet 미설치 시 accurate_v3로 안전 폴백
+    en_fallback = resolve_auto_asr_route(
+        "en",
+        confidence=0.95,
+        source="youtube_auto_caption",
+        settings=settings,
+        installed_checker=lambda _pid: False,
+    )
+    assert en_fallback.asr_backend == "faster_whisper"
+    assert en_fallback.asr_preset == "accurate_v3"
+
+    # 일본어 -> 기본 accurate_v3, Kotoba 선호 설정 + 설치 시 jav_noise_robust
+    ja_default = resolve_auto_asr_route(
+        "ja",
+        confidence=0.92,
+        source="audio_lid_onnx",
+        settings=settings,
+        installed_checker=lambda _pid: True,
+    )
+    assert ja_default.asr_preset == "accurate_v3"
+
+    settings_kotoba = AppSettings(models_cache_dir=tmp_path, auto_smart_ja_preset="jav_noise_robust")
+    ja_kotoba = resolve_auto_asr_route(
+        "ja",
+        confidence=0.92,
+        source="audio_lid_onnx",
+        settings=settings_kotoba,
+        installed_checker=lambda pid: pid == "jav_noise_robust",
+    )
+    assert ja_kotoba.asr_backend == "faster_whisper"
+    assert ja_kotoba.asr_preset == "jav_noise_robust"
+
+    # 중국어 등 기타 다국어 및 저신뢰도 -> accurate_v3
+    zh_route = resolve_auto_asr_route(
+        "zh",
+        confidence=0.96,
+        source="audio_lid_onnx",
+        settings=settings,
+        installed_checker=lambda _pid: True,
+    )
+    assert zh_route.asr_preset == "accurate_v3"
+    assert zh_route.routed is True
+
+    low_conf = resolve_auto_asr_route(
+        "en",
+        confidence=0.45,
+        source="audio_lid_onnx",
+        settings=settings,
+        installed_checker=lambda _pid: True,
+    )
+    assert low_conf.routed is False
+    assert low_conf.asr_preset == "accurate_v3"
+
+    assert is_auto_asr_routing_eligible(LivePlayerOptions(video_path=tmp_path / "a.mp4", source_lang="auto", asr_preset="accurate_v3")) is True
+    assert is_auto_asr_routing_eligible(LivePlayerOptions(video_path=tmp_path / "a.mp4", source_lang="ja", asr_preset="accurate_v3")) is False
+    assert is_auto_asr_routing_eligible(LivePlayerOptions(video_path=tmp_path / "a.mp4", source_lang="auto", asr_preset="jav_noise_robust")) is False
+
+
+class _StubExtractor(AudioExtractorInterface):
+    def __init__(self, duration_sec: float = 25.0) -> None:
+        self.duration_sec = duration_sec
+
+    def probe(self, media_path: Path) -> MediaInfo:
+        return MediaInfo(path=media_path, duration_sec=self.duration_sec, has_audio=True, audio_codec="aac", video_codec="h264")
+
+    def extract_wav(
+        self,
+        media_path: Path,
+        output_wav_path: Path,
+        *,
+        sample_rate: int = 16000,
+        audio_filter: Optional[str] = None,
+        start_sec: Optional[float] = None,
+        duration_sec: Optional[float] = None,
+    ) -> Path:
+        output_wav_path.parent.mkdir(parents=True, exist_ok=True)
+        output_wav_path.write_bytes(b"RIFFstub")
+        return output_wav_path
+
+
+class _RecordingAsrEngine(AsrEngineInterface):
+    def __init__(self, engine_id: str) -> None:
+        self.engine_id = engine_id
+        self.calls: list[tuple[str, str, str]] = []
+
+    def transcribe_stream(
+        self,
+        audio_path: Path,
+        options: PipelineOptions,
+        *,
+        on_detected_language: Optional[Callable[[str, float], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Iterator[AsrSegment]:
+        self.calls.append((options.asr_backend, options.asr_preset, options.source_lang))
+        if on_detected_language:
+            on_detected_language(options.source_lang or "en", 1.0)
+        yield AsrSegment(index=1, start_sec=0.5, end_sec=2.0, text="Hello world.", language=options.source_lang or "en")
+
+
+class _StubTranslator(TranslatorInterface):
+    translator_id = "stub_tr"
+
+    def translate_batch(
+        self,
+        texts: list[str],
+        *,
+        source_lang: str,
+        target_lang: str,
+        context_before: Optional[list[str]] = None,
+    ) -> list[str]:
+        return [f"ko:{t}" for t in texts]
+
+
+def _wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+def test_live_player_session_zero_swap_youtube_auto_caption_routes_to_parakeet(monkeypatch, tmp_path: Path) -> None:
+    """유튜브 en-orig 원어 트랙이 있으면 faster_whisper를 단 한 번도 적재하지 않고 Parakeet v3로 직행합니다."""
+    import core.infra.asr.language_detector as ld
+
+    monkeypatch.setattr(ld, "is_preset_ready_locally", lambda pid, _cfg=None: pid in ("english_fast", "accurate_v3"))
+
+    info_path = tmp_path / ".yt_en.info.json"
+    info_path.write_text(
+        json.dumps(
+            {
+                "language": "en",
+                "automatic_captions": {"en-orig": [{"ext": "json3", "url": "https://example.com/en.json3"}]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    vid = tmp_path / "yt_en.mp4"
+    vid.write_bytes(b"video")
+
+    requested_backends: list[str] = []
+    parakeet_eng = _RecordingAsrEngine("parakeet_onnx")
+    whisper_eng = _RecordingAsrEngine("faster_whisper")
+
+    def _get_engine(backend: str) -> AsrEngineInterface:
+        requested_backends.append(backend)
+        return parakeet_eng if backend == "parakeet_onnx" else whisper_eng
+
+    settings = AppSettings(
+        cache_db_path=tmp_path / "cache.db",
+        temp_dir=tmp_path / "tmp",
+        player_state_dir=tmp_path / "state",
+    )
+    sess = LivePlayerSession(
+        "sess_yt_zero_swap",
+        LivePlayerOptions(
+            video_path=vid,
+            source_lang="auto",
+            asr_backend="faster_whisper",
+            asr_preset="accurate_v3",
+            target_lang="ko",
+            use_saved_state=False,
+            info_json_path=info_path,
+            media_language_hint="en",
+        ),
+        settings,
+        audio_extractor=_StubExtractor(duration_sec=20.0),
+        asr_registry=types.SimpleNamespace(get_engine=_get_engine),
+        translator_registry=types.SimpleNamespace(get_translator=lambda _o: _StubTranslator()),
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+    _snap, sub_q = sess.subscribe_with_snapshot()
+    sess.start()
+    try:
+        assert _wait_until(lambda: len(parakeet_eng.calls) >= 1, timeout=5.0)
+        assert "faster_whisper" not in requested_backends
+        assert requested_backends == ["parakeet_onnx"]
+        assert parakeet_eng.calls[0] == ("parakeet_onnx", "english_fast", "en")
+
+        events = []
+        while not sub_q.empty():
+            ev = sub_q.get_nowait()
+            if ev:
+                events.append(ev)
+        assert any(
+            e.get("type") == "language_detected"
+            and e.get("detected_language") == "en"
+            and e.get("resolved_asr_preset") == "english_fast"
+            and e.get("detection_source") == "youtube_auto_caption"
+            for e in events
+        )
+    finally:
+        sess.stop(persist=False)
+
+
+def test_live_player_session_zero_swap_audio_lid_routes_local_file(monkeypatch, tmp_path: Path) -> None:
+    """로컬 파일은 첫 WAV 추출 직후 무VRAM CPU LID로 판별해 Whisper 적재 없이 Parakeet v3로 직행합니다."""
+    import core.infra.asr.language_detector as ld
+    import core.service.live_player_service as lps
+
+    monkeypatch.setattr(ld, "is_preset_ready_locally", lambda pid, _cfg=None: pid in ("english_fast", "accurate_v3"))
+
+    class _FakeLid:
+        def probe_from_wav(self, _wav: Path) -> Optional[LanguageProbeResult]:
+            return LanguageProbeResult(
+                language="en",
+                confidence=0.94,
+                source="audio_lid_onnx",
+                detail="초경량 음성 LID(en · 94%)",
+            )
+
+    monkeypatch.setattr(lps, "get_shared_language_detector", lambda _cfg=None: _FakeLid())
+
+    vid = tmp_path / "local_en.mp4"
+    vid.write_bytes(b"video")
+
+    requested_backends: list[str] = []
+    parakeet_eng = _RecordingAsrEngine("parakeet_onnx")
+    whisper_eng = _RecordingAsrEngine("faster_whisper")
+
+    def _get_engine(backend: str) -> AsrEngineInterface:
+        requested_backends.append(backend)
+        return parakeet_eng if backend == "parakeet_onnx" else whisper_eng
+
+    settings = AppSettings(
+        cache_db_path=tmp_path / "cache_local.db",
+        temp_dir=tmp_path / "tmp_local",
+        player_state_dir=tmp_path / "state_local",
+    )
+    sess = LivePlayerSession(
+        "sess_local_zero_swap",
+        LivePlayerOptions(
+            video_path=vid,
+            source_lang="auto",
+            asr_backend="faster_whisper",
+            asr_preset="accurate_v3",
+            target_lang="ko",
+            use_saved_state=False,
+        ),
+        settings,
+        audio_extractor=_StubExtractor(duration_sec=20.0),
+        asr_registry=types.SimpleNamespace(get_engine=_get_engine),
+        translator_registry=types.SimpleNamespace(get_translator=lambda _o: _StubTranslator()),
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+    sess.start()
+    try:
+        assert _wait_until(lambda: len(parakeet_eng.calls) >= 1, timeout=5.0)
+        assert "faster_whisper" not in requested_backends
+        assert parakeet_eng.calls[0] == ("parakeet_onnx", "english_fast", "en")
+    finally:
+        sess.stop(persist=False)
+
+
+def test_pipeline_service_zero_swap_routes_batch_job_to_parakeet(monkeypatch, tmp_path: Path) -> None:
+    """일괄 자막 생성(PipelineService)에서도 auto+accurate_v3 영어 영상은 스왑 없이 Parakeet v3로 실행됩니다."""
+    import core.infra.asr.language_detector as ld
+    import core.service.pipeline_service as ps
+
+    monkeypatch.setattr(ld, "is_preset_ready_locally", lambda pid, _cfg=None: pid in ("english_fast", "accurate_v3"))
+
+    class _FakeLid:
+        def probe_from_wav(self, _wav: Path) -> Optional[LanguageProbeResult]:
+            return LanguageProbeResult(
+                language="en",
+                confidence=0.93,
+                source="audio_lid_onnx",
+                detail="초경량 음성 LID(en · 93%)",
+            )
+
+    monkeypatch.setattr(ps, "get_shared_language_detector", lambda _cfg=None: _FakeLid())
+
+    vid = tmp_path / "batch_en.mp4"
+    vid.write_bytes(b"video")
+
+    requested_backends: list[str] = []
+    parakeet_eng = _RecordingAsrEngine("parakeet_onnx")
+    whisper_eng = _RecordingAsrEngine("faster_whisper")
+
+    def _get_engine(backend: str) -> AsrEngineInterface:
+        requested_backends.append(backend)
+        return parakeet_eng if backend == "parakeet_onnx" else whisper_eng
+
+    settings = AppSettings(
+        cache_db_path=tmp_path / "cache_batch.db",
+        temp_dir=tmp_path / "tmp_batch",
+        output_dir=tmp_path / "out_batch",
+    )
+    svc = PipelineService(
+        settings=settings,
+        audio_extractor=_StubExtractor(duration_sec=15.0),
+        asr_registry=types.SimpleNamespace(get_engine=_get_engine),
+        translator_registry=types.SimpleNamespace(get_translator=lambda _o: _StubTranslator()),
+        cache_repo=SqliteTranslationCache(settings.cache_db_path),
+    )
+    res = svc.run(
+        PipelineOptions(
+            video_path=vid,
+            output_dir=tmp_path / "out_batch",
+            output_formats=["srt"],
+            source_lang="auto",
+            asr_backend="faster_whisper",
+            asr_preset="accurate_v3",
+            target_lang="ko",
+            auto_glossary=False,
+            selective_reflection=False,
+        )
+    )
+    assert res.detected_language == "en"
+    assert requested_backends == ["parakeet_onnx"]
+    assert parakeet_eng.calls[0] == ("parakeet_onnx", "english_fast", "en")
+
+
+def test_system_status_and_auto_routing_endpoint(monkeypatch, tmp_path: Path) -> None:
+    """/api/system/status 및 POST /api/system/auto-routing이 일본어 자동 라우팅 선호 설정을 반영하는지 검증합니다."""
+    prev_ja = server.settings.auto_smart_ja_preset
+    prev_prefs = server.settings.runtime_prefs_path
+    server.settings.runtime_prefs_path = tmp_path / "runtime_prefs.json"
+    try:
+        client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50002))
+        st = client.get("/api/system/status")
+        assert st.status_code == 200
+        body = st.json()
+        assert "auto_routing" in body
+        assert body["auto_routing"]["enabled_for_auto"] is True
+
+        upd = client.post("/api/system/auto-routing", json={"ja_preset": "jav_noise_robust"})
+        assert upd.status_code == 200
+        upd_body = upd.json()
+        assert upd_body["ok"] is True
+        assert upd_body["auto_routing"]["ja_preset"] == "jav_noise_robust"
+        assert server.settings.auto_smart_ja_preset == "jav_noise_robust"
+    finally:
+        server.settings.auto_smart_ja_preset = prev_ja
+        server.settings.runtime_prefs_path = prev_prefs

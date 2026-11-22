@@ -2342,6 +2342,49 @@ function syncLangProfileButtons() {
   syncModelInstallBadges();
 }
 
+function renderAutoRoutingBar() {
+  const bar = el("playerAutoRouteBar");
+  if (!bar) return;
+  const langVal = el("playerSourceLang")?.value || "auto";
+  const presetVal = el("playerAsrPreset")?.value || "accurate_v3";
+  const isAutoSmart = langVal === "auto" && presetVal === "accurate_v3";
+  bar.classList.toggle("hidden", !isAutoSmart);
+  if (!isAutoSmart) {
+    bar.innerHTML = "";
+    return;
+  }
+  const routing = state.autoRouting || {};
+  const jaSelVal = el("playerAutoSmartJaPreset")?.value || routing.ja_effective_preset || routing.ja_preset || "accurate_v3";
+  const parakeetMeta = findCatalogModelByPreset("english_fast");
+  const parakeetReady = parakeetMeta ? Boolean(parakeetMeta.installed) : (routing.parakeet_ready !== false);
+  const enLabel = parakeetReady ? "Parakeet v3 (무VRAM)" : "Large-v3";
+  const jaMap = {
+    accurate_v3: "Large-v3",
+    jav_noise_robust: "Kotoba v2",
+    anime_whisper: "Anime-Whisper",
+  };
+  const jaMeta = jaSelVal !== "accurate_v3" ? findCatalogModelByPreset(jaSelVal) : null;
+  const jaEffective = jaMeta && jaMeta.installed === false ? "Large-v3 (폴백)" : (jaMap[jaSelVal] || "Large-v3");
+
+  bar.innerHTML = "";
+  const title = document.createElement("span");
+  title.className = "auto-route-title";
+  title.textContent = "자동 라우팅";
+  bar.appendChild(title);
+
+  const items = [
+    { lang: "영·유럽어", model: enLabel, zeroVram: parakeetReady },
+    { lang: "일본어", model: jaEffective, zeroVram: false },
+    { lang: "기타 다국어", model: "Large-v3", zeroVram: false },
+  ];
+  items.forEach((it) => {
+    const chip = document.createElement("span");
+    chip.className = `auto-route-chip${it.zeroVram ? " is-zero-vram" : ""}`;
+    chip.innerHTML = `${it.lang} → <strong>${it.model}</strong>`;
+    bar.appendChild(chip);
+  });
+}
+
 function updatePlayerPresetDescription() {
   const key = el("playerAsrPreset")?.value;
   const info = state.presets[key];
@@ -2380,12 +2423,22 @@ function updatePlayerPresetDescription() {
       });
     }
   }
+  renderAutoRoutingBar();
   syncLangProfileButtons();
 }
 
 function updatePlayerSettingSummary() {
   const btn = el("playerSettingSummaryBtn");
-  const langMap = { ja: "일본어", en: "영어", zh: "중국어", ko: "한국어", auto: "자동 스마트" };
+  const langMap = {
+    ja: "일본어",
+    en: "영어",
+    zh: "중국어",
+    ko: "한국어",
+    es: "스페인어",
+    fr: "프랑스어",
+    de: "독일어",
+    auto: "자동 스마트",
+  };
   const langCode = el("playerSourceLang")?.value || "auto";
   const detectedCode = String(state.liveDetectedLanguage || "").trim().toLowerCase();
   let langLabel = langMap[langCode] || langCode;
@@ -2394,13 +2447,18 @@ function updatePlayerSettingSummary() {
     langLabel = `자동 (${detName})`;
   }
 
-  const presetKey = el("playerAsrPreset")?.value || "accurate_v3";
+  const configuredPresetKey = el("playerAsrPreset")?.value || "accurate_v3";
+  const presetKey =
+    langCode === "auto" && configuredPresetKey === "accurate_v3" && state.liveResolvedAsrPreset
+      ? state.liveResolvedAsrPreset
+      : configuredPresetKey;
   const presetInfo = state.presets[presetKey];
   const presetShortMap = {
-    accurate_v3: "Large-v3 통합",
+    accurate_v3: langCode === "auto" && !state.liveResolvedAsrPreset ? "모델 자동" : "Large-v3 통합",
     english_fast: "Parakeet 무VRAM",
     realtime_turbo: "Turbo 고속",
     jav_noise_robust: "Kotoba 노이즈특화",
+    anime_whisper: "Anime-Whisper",
   };
   const presetLabel =
     presetShortMap[presetKey] || presetInfo?.short_label || (presetInfo ? presetInfo.label.split("(")[0].trim() : presetKey);
@@ -2429,19 +2487,40 @@ function updateQuickProfileChipText() {
   const quickChipText = el("playerQuickProfileChipText");
   if (!quickChipText) return;
 
-  // 1) 인식 (소스 아이콘 + 언어)
+  // 1) 인식 (소스 아이콘 + 언어 + 자동 라우팅된 ASR 엔진 약칭)
   const hardsub = Boolean(el("playerPreferHardsubOcr")?.checked);
   const sidecar = Boolean(el("playerPreferSubtitles")?.checked);
   const srcIcon = hardsub ? "🎞" : sidecar ? "📄" : "🎤";
   const langCode = el("playerSourceLang")?.value || "auto";
+  const detectedCode = String(state.liveDetectedLanguage || "").trim().toLowerCase();
   const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
-  const srcShort = langShortMap[langCode] || langCode;
+  let srcShort = langShortMap[langCode] || langCode;
+  let routeSuffix = "";
+  if (!hardsub && !sidecar && langCode === "auto" && detectedCode && detectedCode !== "auto") {
+    srcShort = langShortMap[detectedCode] || detectedCode.toUpperCase();
+    const routedShortMap = {
+      english_fast: "Parakeet",
+      accurate_v3: "Large-v3",
+      jav_noise_robust: "Kotoba",
+      anime_whisper: "Anime",
+    };
+    const routedShort = routedShortMap[state.liveResolvedAsrPreset || ""];
+    if (routedShort) {
+      routeSuffix = `·${routedShort}`;
+    }
+  }
   const effKoTgt = getEffectiveKoreanTargetLang();
   const koOutBadge =
     effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
       ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
       : "";
-  const asrPart = `${srcIcon} ${srcShort}${koOutBadge}`;
+  const asrPart = `${srcIcon} ${srcShort}${routeSuffix}${koOutBadge}`;
+  const quickBtn = el("playerQuickProfileBtn");
+  if (quickBtn) {
+    quickBtn.title = state.liveLangDetectDetail
+      ? `인식 · 번역 · 스피커 빠른 파이프라인 설정 (자동 판별: ${state.liveLangDetectDetail})`
+      : "인식 · 번역 · 스피커 빠른 파이프라인 설정";
+  }
 
   // 2) 번역 (모델 + 말투 + 미설치 경고)
   const backend = el("playerTranslatorBackend")?.value || "llm_local";
@@ -2825,8 +2904,16 @@ async function loadSystemStatus() {
     }
 
     state.presets = data.presets || {};
+    state.autoRouting = data.auto_routing || null;
     if (data.recommended_preset_by_lang) {
       state.recommendedPresetByLang = data.recommended_preset_by_lang;
+    }
+    if (el("playerAutoSmartJaPreset")) {
+      const jaPref =
+        (data.auto_routing && data.auto_routing.ja_preset)
+        || (data.defaults && data.defaults.auto_smart_ja_preset)
+        || "accurate_v3";
+      el("playerAutoSmartJaPreset").value = jaPref;
     }
     state.defaultAsrPreset = (data.defaults && data.defaults.asr_preset) || "accurate_v3";
     if (data.defaults && data.defaults.source_lang) {
@@ -5619,6 +5706,9 @@ async function startLiveSession(opts = {}) {
         : null;
 
     state.liveDetectedLanguage = null;
+    state.liveResolvedAsrPreset = "";
+    state.liveResolvedAsrLabel = "";
+    state.liveLangDetectDetail = "";
     state.liveTtsManualKoreanOverride = false;
     syncLiveAutoGlossaryState({});
     updateLiveSubtitleSourceBar({
@@ -5819,6 +5909,11 @@ async function startLiveSession(opts = {}) {
             restoredFromSave: Boolean(msg.restored_from_save),
           });
         }
+        if (msg.resolved_asr_preset) {
+          state.liveResolvedAsrPreset = String(msg.resolved_asr_preset);
+          state.liveResolvedAsrLabel = String(msg.resolved_asr_label || "");
+          state.liveLangDetectDetail = String(msg.detection_detail || "");
+        }
         if (msg.detected_language && msg.detected_language !== "auto") {
           state.liveDetectedLanguage = msg.detected_language;
           syncLiveTtsForSourceLang(msg.detected_language, msg.effective_target_lang || null);
@@ -6014,6 +6109,18 @@ async function startLiveSession(opts = {}) {
         const detLang = String(msg.detected_language).trim().toLowerCase();
         if (detLang && detLang !== "auto") {
           state.liveDetectedLanguage = detLang;
+          if (msg.resolved_asr_preset) {
+            state.liveResolvedAsrPreset = String(msg.resolved_asr_preset);
+            state.liveResolvedAsrLabel = String(msg.resolved_asr_label || "");
+            state.liveLangDetectDetail = String(msg.detection_detail || "");
+          }
+          if (msg.subtitle_source_label || msg.subtitle_source_kind) {
+            updateLiveSubtitleSourceBar({
+              kind: msg.subtitle_source_kind || "asr",
+              label: msg.subtitle_source_label || "",
+              restoredFromSave: false,
+            });
+          }
           syncLiveTtsForSourceLang(detLang, msg.effective_target_lang || null);
           updatePlayerSettingSummary();
           const langKoMap = { ja: "일본어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
@@ -6021,7 +6128,9 @@ async function startLiveSession(opts = {}) {
           if (el("liveStatusMessage")) {
             const effTgt = String(msg.effective_target_lang || resolvePlayerTargetLangForSource(detLang)).toLowerCase();
             const tgtSuffix = detLang === "ko" && effTgt !== "ko" ? ` → ${langKoMap[effTgt] || effTgt.toUpperCase()} 번역·더빙` : "";
-            el("liveStatusMessage").textContent = `원어 자동 인식 완료: ${detLabel} (${detLang})${tgtSuffix} — 세션 고정`;
+            const modelSuffix = msg.resolved_asr_label ? ` → ${msg.resolved_asr_label} 자동 선택` : " — 세션 고정";
+            const srcNote = msg.detection_detail ? ` (${msg.detection_detail})` : "";
+            el("liveStatusMessage").textContent = `원어 자동 인지 완료: ${detLabel} (${detLang})${tgtSuffix}${modelSuffix}${srcNote}`;
           }
         }
       } else if (msg.type === "auto_glossary_ready") {
@@ -7684,10 +7793,29 @@ el("playerSourceLang").addEventListener("change", () => {
     if (state.presets?.[rec] && el("playerAsrPreset").value !== rec) {
       el("playerAsrPreset").value = rec;
       renderPresetOptions();
-      updatePlayerPresetDescription();
     }
   }
+  updatePlayerPresetDescription();
   onPlayerSettingChanged("full_asr");
+});
+el("playerAutoSmartJaPreset")?.addEventListener("change", async () => {
+  const jaPreset = el("playerAutoSmartJaPreset")?.value || "accurate_v3";
+  renderAutoRoutingBar();
+  try {
+    const res = await fetch("/api/system/auto-routing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ja_preset: jaPreset }),
+    });
+    const data = await res.json();
+    if (res.ok && data?.auto_routing) {
+      state.autoRouting = data.auto_routing;
+      renderAutoRoutingBar();
+      showToast("자동 스마트 일본어 모델 변경", `일본어 감지 시 ${data.auto_routing.ja_label}로 자동 선택됩니다.`);
+    }
+  } catch {
+    // 네트워크 일시 오류 무시
+  }
 });
 el("playerAutoLangPreset")?.addEventListener("change", () => {
   if (el("playerAutoLangPreset").checked && el("playerAsrPreset")) {
@@ -9375,6 +9503,9 @@ async function resetWorkspaceToInitial() {
   state.liveExportSessionId = null;
   state.liveIntervals = [];
   state.liveDetectedLanguage = null;
+  state.liveResolvedAsrPreset = "";
+  state.liveResolvedAsrLabel = "";
+  state.liveLangDetectDetail = "";
   state.liveYoutubeSubtitleInfo = null;
   state.livePlaylist = [];
   state.livePlaylistIndex = -1;

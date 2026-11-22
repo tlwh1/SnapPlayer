@@ -846,7 +846,7 @@
             <div class="lang-profile-grid lang-profile-grid-compact" role="group" aria-label="일괄 자막 언어 특화 프리셋">
               <button type="button" class="lang-profile-btn" data-batch-lang-profile="auto" data-preset="accurate_v3">
                 <strong>자동 스마트</strong>
-                <span>일·영·중 통합</span>
+                <span>언어 인지 · 모델 자동</span>
               </button>
               <button type="button" class="lang-profile-btn" data-batch-lang-profile="ja" data-preset="accurate_v3">
                 <strong>일본어 고정</strong>
@@ -1319,7 +1319,7 @@
                   <div class="pipe-seg-3" role="group" aria-label="플레이어 언어 특화 프리셋">
                     <button type="button" class="pipe-choice-btn" data-lang-profile="auto" data-preset="accurate_v3">
                       <strong>자동 스마트</strong>
-                      <span>일·영·중 통합</span>
+                      <span>언어 인지 · 모델 자동</span>
                     </button>
                     <button type="button" class="pipe-choice-btn" data-lang-profile="ja" data-preset="accurate_v3">
                       <strong>일본어 고정</strong>
@@ -1350,11 +1350,20 @@
                 </div>
 
                 <div id="playerPresetSpecPills" class="preset-spec-pills"></div>
+                <div id="playerAutoRouteBar" class="auto-route-bar hidden" aria-live="polite"></div>
                 <p id="playerPresetDesc" class="hint-text pipe-compact-hint"></p>
 
                 <details class="pipe-details">
-                  <summary>세부 인식 옵션 (한국어→외국어 · OCR 위치)</summary>
+                  <summary>세부 인식 옵션 (자동 일본어 모델 · 한국어→외국어 · OCR)</summary>
                   <div class="pipe-details-body">
+                    <div class="field-group">
+                      <label for="playerAutoSmartJaPreset">자동 스마트 · 일본어 우선 모델</label>
+                      <select id="playerAutoSmartJaPreset">
+                        <option value="accurate_v3" selected>Large-v3 (정밀 단어 싱크 · 권장)</option>
+                        <option value="jav_noise_robust">Kotoba v2 (일본어 대화·잡음 특화)</option>
+                        <option value="anime_whisper">Anime-Whisper (애니메이션·성우 특화)</option>
+                      </select>
+                    </div>
                     <label class="pipe-check-row" title="원본 언어를 바꿀 때 추천 ASR 프리셋을 자동으로 연결">
                       <span>언어 변경 시 추천 ASR 자동 맞춤</span>
                       <input id="playerAutoLangPreset" type="checkbox" checked>

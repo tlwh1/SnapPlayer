@@ -55,6 +55,10 @@ const appStore = window.SubstreamStore.createStore({
   liveUndoStack: [],
   // 모델 저장소 / 용량 관리 상태
   modelsData: null,
+  autoRouting: null,
+  liveResolvedAsrPreset: "",
+  liveResolvedAsrLabel: "",
+  liveLangDetectDetail: "",
   modelPollTimer: null,
   recentServerItems: [],
   liveSearchQuery: "",

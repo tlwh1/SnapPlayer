@@ -31,6 +31,13 @@ from core.domain.models import (
     SavedSessionState,
     SubtitleSegment,
 )
+from core.infra.asr.language_detector import (
+    AsrRouteDecision,
+    get_shared_language_detector,
+    is_auto_asr_routing_eligible,
+    probe_language_from_youtube_info,
+    resolve_auto_asr_route,
+)
 from core.infra.asr.registry import AsrEngineRegistry
 from core.infra.asr.segment_coalescer import (
     coalesce_asr_segments,
@@ -203,6 +210,18 @@ class LivePlayerSession:
             None if options.source_lang in ("", "auto") else options.source_lang
         )
         self._lang_vote_history: list[str] = []
+        self._active_asr_backend: str = options.asr_backend
+        self._active_asr_preset: str = options.asr_preset
+        _init_preset_meta = ASR_PRESETS.get(options.asr_preset, {})
+        self._active_asr_label: str = str(
+            _init_preset_meta.get("short_label")
+            or _init_preset_meta.get("label")
+            or options.asr_preset
+            or "ASR"
+        ).strip()
+        self._lang_detect_source: str = ""
+        self._lang_detect_detail: str = ""
+        self._auto_route_resolved: bool = not is_auto_asr_routing_eligible(options)
         self.error: Optional[str] = None
         self.current_chunk: Optional[tuple[float, float]] = None
         self.restored_from_save: bool = False
@@ -1008,6 +1027,11 @@ class LivePlayerSession:
             "segments": [s.to_dict() for s in self._segments],
             "detected_language": self.detected_language,
             "effective_target_lang": self._effective_target_lang(),
+            "resolved_asr_backend": self._active_asr_backend,
+            "resolved_asr_preset": self._active_asr_preset,
+            "resolved_asr_label": self._active_asr_label,
+            "detection_source": self._lang_detect_source,
+            "detection_detail": self._lang_detect_detail,
             "restored_from_save": self.restored_from_save,
             "subtitle_source_kind": self.subtitle_source_kind,
             "subtitle_source_label": self.subtitle_source_label,
@@ -1152,6 +1176,53 @@ class LivePlayerSession:
         if uncovered[1] >= self.duration_sec - 0.1 and gap >= 0.5:
             return True
         return gap >= self._wake_threshold_locked()
+
+    def _apply_auto_asr_route(self, decision: AsrRouteDecision, *, publish_event: bool = True) -> bool:
+        """확정된 초반 언어 기반 ASR 라우팅 결과를 세션 상태에 반영하고 필요 시 미사용 GPU ASR을 해제합니다."""
+        if not decision.routed or not decision.detected_language:
+            return False
+        prev_backend = ""
+        with self._cond:
+            prev_backend = self._active_asr_backend
+            self.detected_language = decision.detected_language
+            self._locked_source_lang = decision.detected_language
+            self._active_asr_backend = decision.asr_backend
+            self._active_asr_preset = decision.asr_preset
+            self._active_asr_label = decision.preset_label or decision.asr_preset
+            self._lang_detect_source = decision.source
+            self._lang_detect_detail = decision.detail
+            self._auto_route_resolved = True
+            self.subtitle_source_kind = "asr"
+            self.subtitle_source_label = f"음성인식 (자동 · {self._active_asr_label})"
+            if publish_event:
+                self._publish_locked(
+                    {
+                        "type": "language_detected",
+                        "detected_language": decision.detected_language,
+                        "effective_target_lang": self._effective_target_lang(decision.detected_language),
+                        "probability": round(float(decision.confidence or 0.0), 3),
+                        "locked": True,
+                        "detection_source": decision.source,
+                        "detection_detail": decision.detail,
+                        "resolved_asr_backend": decision.asr_backend,
+                        "resolved_asr_preset": decision.asr_preset,
+                        "resolved_asr_label": self._active_asr_label,
+                        "subtitle_source_kind": self.subtitle_source_kind,
+                        "subtitle_source_label": self.subtitle_source_label,
+                    }
+                )
+
+        if prev_backend == "faster_whisper" and decision.asr_backend == "parakeet_onnx":
+            try:
+                get_loaded = getattr(self._asr_registry, "get_loaded_instances", None)
+                if callable(get_loaded):
+                    for old_eng in get_loaded():
+                        if getattr(old_eng, "engine_id", "") == "faster_whisper" and getattr(old_eng, "_model", None) is not None:
+                            old_eng.unload()
+                            release_cuda_memory()
+            except Exception:
+                pass
+        return True
 
     def _supports_bulk_ramp(self) -> bool:
         """Full 모드에서 대용량 일괄 청크 확장을 적용할 장편 영상(>210초) 여부를 반환합니다."""
@@ -2468,12 +2539,40 @@ class LivePlayerSession:
                     chunk_percent=6,
                 )
 
-            asr_engine = self._asr_registry.get_engine(self.options.asr_backend)
+            # 자동 스마트 모드(source_lang=auto + accurate_v3) 시 유튜브 원어 트랙/메타데이터로 0ms 사전 언어 판별
+            if is_auto_asr_routing_eligible(self.options) and not self._auto_route_resolved:
+                yt_probe = probe_language_from_youtube_info(
+                    getattr(self.options, "info_json_path", None),
+                    video_language_hint=str(getattr(self.options, "media_language_hint", "") or ""),
+                )
+                if yt_probe is not None and yt_probe.confidence >= 0.65:
+                    decision = resolve_auto_asr_route(
+                        yt_probe.language,
+                        confidence=yt_probe.confidence,
+                        source=yt_probe.source,
+                        detail=yt_probe.detail,
+                        settings=self._settings,
+                    )
+                    if self._apply_auto_asr_route(decision):
+                        logger.info(
+                            "LivePlayerSession %s: 초반 메타 언어 인지(%s · %s) → %s (%s) 무스왑 자동 선택",
+                            self.session_id,
+                            decision.detected_language,
+                            decision.detail,
+                            decision.asr_preset,
+                            decision.asr_backend,
+                        )
+
+            asr_engine = (
+                self._asr_registry.get_engine(self._active_asr_backend)
+                if self._auto_route_resolved
+                else None
+            )
             translator = self._translator_registry.get_translator(
                 PipelineOptions(
                     video_path=video_path,
-                    asr_backend=self.options.asr_backend,
-                    asr_preset=self.options.asr_preset,
+                    asr_backend=self._active_asr_backend,
+                    asr_preset=self._active_asr_preset,
                     asr_model=self.options.asr_model,
                     source_lang=self.options.source_lang,
                     target_lang=self._effective_target_lang(self.detected_language),
@@ -2565,11 +2664,14 @@ class LivePlayerSession:
                 chunk_percent=8,
             )
 
-            preset = ASR_PRESETS.get(self.options.asr_preset, ASR_PRESETS["accurate_v3"])
-            preset_label = str(preset.get("label") or self.options.asr_preset or "ASR").strip()
+            preset = ASR_PRESETS.get(self._active_asr_preset, ASR_PRESETS["accurate_v3"])
+            preset_label = str(preset.get("label") or self._active_asr_preset or "ASR").strip()
             with self._cond:
                 self.subtitle_source_kind = "asr"
-                self.subtitle_source_label = f"음성인식 ({preset_label})"
+                if self._auto_route_resolved and is_auto_asr_routing_eligible(self.options):
+                    self.subtitle_source_label = f"음성인식 (자동 · {self._active_asr_label})"
+                else:
+                    self.subtitle_source_label = f"음성인식 ({preset_label})"
             audio_filter = preset.get("audio_filter") if self.options.apply_audio_filter else None
             model_cache_key = translation_cache_identity(self.options, self._settings)
             temp_dir = self._settings.resolve_path(self._settings.temp_dir) / f"live_{self.session_id}"
@@ -2718,7 +2820,15 @@ class LivePlayerSession:
                                 chunk_exc,
                             )
                             self._force_single_stream_asr = True
-                            for eng in (translator, asr_engine):
+                            active_asr_for_unload = asr_engine
+                            if active_asr_for_unload is None:
+                                try:
+                                    active_asr_for_unload = self._asr_registry.get_engine(self._active_asr_backend)
+                                except Exception:
+                                    active_asr_for_unload = None
+                            for eng in (translator, active_asr_for_unload):
+                                if eng is None:
+                                    continue
                                 try:
                                     eng.unload()
                                 except Exception:
@@ -2890,13 +3000,41 @@ class LivePlayerSession:
                     else 1
                 )
             )
+            # 자동 스마트 모드에서 메타데이터로 확정되지 않았다면, 첫 WAV 추출 직후 무VRAM CPU ONNX LID 1회 실행
+            if is_auto_asr_routing_eligible(self.options) and not self._auto_route_resolved:
+                lid = get_shared_language_detector(self._settings)
+                if lid is not None:
+                    lid_probe = lid.probe_from_wav(wav_path)
+                    if lid_probe is not None and lid_probe.confidence >= 0.65:
+                        decision = resolve_auto_asr_route(
+                            lid_probe.language,
+                            confidence=lid_probe.confidence,
+                            source=lid_probe.source,
+                            detail=lid_probe.detail,
+                            settings=self._settings,
+                        )
+                        if self._apply_auto_asr_route(decision):
+                            logger.info(
+                                "LivePlayerSession %s: 초반 음성 LID(%s · %s) → %s (%s) 무스왑 자동 선택",
+                                self.session_id,
+                                decision.detected_language,
+                                decision.detail,
+                                decision.asr_preset,
+                                decision.asr_backend,
+                            )
+
             with self._cond:
                 effective_source_lang = self._locked_source_lang or self.options.source_lang
+                active_asr_backend = self._active_asr_backend
+                active_asr_preset = self._active_asr_preset
+
+            if asr_engine is None or getattr(asr_engine, "engine_id", "") != active_asr_backend:
+                asr_engine = self._asr_registry.get_engine(active_asr_backend)
 
             asr_opts = PipelineOptions(
                 video_path=video_path,
-                asr_backend=self.options.asr_backend,
-                asr_preset=self.options.asr_preset,
+                asr_backend=active_asr_backend,
+                asr_preset=active_asr_preset,
                 asr_model=self.options.asr_model,
                 source_lang=effective_source_lang,
                 target_lang=self._effective_target_lang(self.detected_language),
@@ -2922,6 +3060,7 @@ class LivePlayerSession:
                 if not clean_lang or clean_lang == "auto":
                     return
                 newly_locked = False
+                should_route_after_lock = False
                 with self._cond:
                     self.detected_language = clean_lang
                     if self._locked_source_lang is None:
@@ -2933,21 +3072,39 @@ class LivePlayerSession:
                         if float(prob or 0.0) >= 0.65 or consecutive_agree:
                             self._locked_source_lang = clean_lang
                             newly_locked = True
-                            self._publish_locked(
-                                {
-                                    "type": "language_detected",
-                                    "detected_language": clean_lang,
-                                    "effective_target_lang": self._effective_target_lang(clean_lang),
-                                    "probability": round(float(prob or 0.0), 3),
-                                    "locked": True,
-                                }
-                            )
+                            if is_auto_asr_routing_eligible(self.options) and not self._auto_route_resolved:
+                                should_route_after_lock = True
+                            else:
+                                self._publish_locked(
+                                    {
+                                        "type": "language_detected",
+                                        "detected_language": clean_lang,
+                                        "effective_target_lang": self._effective_target_lang(clean_lang),
+                                        "probability": round(float(prob or 0.0), 3),
+                                        "locked": True,
+                                        "resolved_asr_backend": self._active_asr_backend,
+                                        "resolved_asr_preset": self._active_asr_preset,
+                                        "resolved_asr_label": self._active_asr_label,
+                                        "subtitle_source_kind": self.subtitle_source_kind,
+                                        "subtitle_source_label": self.subtitle_source_label,
+                                    }
+                                )
+                if should_route_after_lock:
+                    decision = resolve_auto_asr_route(
+                        clean_lang,
+                        confidence=max(float(prob or 0.0), 0.70),
+                        source="asr_detect",
+                        detail=f"음성인식 자동 감지({clean_lang})",
+                        settings=self._settings,
+                    )
+                    self._apply_auto_asr_route(decision, publish_event=True)
                 if newly_locked:
                     logger.info(
-                        "LivePlayerSession %s: 원어 자동 감지 확정 → %s (신뢰도 %.1f%%)",
+                        "LivePlayerSession %s: 원어 자동 감지 확정 → %s (신뢰도 %.1f%% · 활성 ASR=%s)",
                         self.session_id,
                         clean_lang,
                         float(prob or 0.0) * 100.0,
+                        self._active_asr_preset,
                     )
 
             pending_batch: list[AsrSegment] = []

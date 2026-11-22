@@ -213,6 +213,17 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             is_active_default=(getattr(settings, "default_tts_engine", "") == "qwen3_clone"),
             recommended=True,
         ),
+        ModelCatalogSpec(
+            model_id="christopherthompson81/voxlingua107-lid-onnx",
+            category="other",
+            title="VoxLingua107 ECAPA-TDNN ONNX (초경량 언어 판별 · 무VRAM)",
+            languages="107개 언어 초반 자동 판별 (CPU ONNX)",
+            description="자동 스마트 모드에서 GPU ASR 모델을 적재·스왑하기 전에 초반 발화 언어를 0.1초 만에 판별하는 경량 CPU ONNX 모델입니다.",
+            approx_gb=0.08,
+            preset_id=None,
+            is_active_default=bool(getattr(settings, "enable_pre_asr_lid_onnx", True)),
+            recommended=True,
+        ),
     ]
     return specs
 

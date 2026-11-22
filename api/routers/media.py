@@ -70,6 +70,8 @@ class _ResolvedMediaInput:
     video_id: Optional[str] = None
     is_live: bool = False
     asr_hotwords: str = ""
+    media_language_hint: str = ""
+    info_json_path: Optional[Path] = None
 
 
 def _resolve_media_input(raw_path: str) -> _ResolvedMediaInput:
@@ -111,6 +113,8 @@ def _resolve_media_input(raw_path: str) -> _ResolvedMediaInput:
                 video_id=info.video_id,
                 is_live=info.is_live,
                 asr_hotwords=media_hotwords,
+                media_language_hint=str(getattr(info, "language", "") or "").strip(),
+                info_json_path=getattr(info, "info_json_path", None),
             )
 
         virtual_path = settings.resolve_path(settings.output_dir) / f"{safe_stem}.mp4"
@@ -125,6 +129,8 @@ def _resolve_media_input(raw_path: str) -> _ResolvedMediaInput:
             video_id=info.video_id,
             is_live=info.is_live,
             asr_hotwords=media_hotwords,
+            media_language_hint=str(getattr(info, "language", "") or "").strip(),
+            info_json_path=getattr(info, "info_json_path", None),
         )
 
     video_path = Path(raw).resolve()

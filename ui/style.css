@@ -2960,6 +2960,49 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   margin-bottom: 6px;
 }
 
+.auto-route-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(14, 165, 233, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.auto-route-title {
+  color: #7dd3fc;
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+.auto-route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.auto-route-chip strong {
+  color: #e2e8f0;
+  font-weight: 700;
+}
+
+.auto-route-chip.is-zero-vram {
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #a7f3d0;
+}
+
 .settings-desc {
   margin: 0 0 10px;
   line-height: 1.48;
