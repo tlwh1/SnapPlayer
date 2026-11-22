@@ -216,3 +216,140 @@ test('requireManualIntent ignores layout/resize/tab-switch scroll events and onl
   assert.equal(ctrl.notifyManualScroll(), true);
   assert.equal(ctrl.getSnapshot().paused, true);
 });
+
+test('overlay controller keeps tracking active segment for feed auto-scroll even when video subtitle overlay is unchecked', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'ui', 'app.js'), 'utf8');
+  const fnStart = appSrc.indexOf('function createOverlayController(cfg) {');
+  const fnEnd = appSrc.indexOf('\n// ============================================================================\n// 파일 / 결과 로딩', fnStart);
+  const altEnd = appSrc.indexOf('\nfunction scrollCardIntoView', fnStart);
+  const sliceEnd = fnEnd > fnStart ? fnEnd : (altEnd > fnStart ? altEnd : appSrc.indexOf('\nfunction ', fnStart + 40));
+  assert.ok(fnStart >= 0 && sliceEnd > fnStart, 'createOverlayController definition must be located');
+
+  // 중괄호 균형으로 createOverlayController 함수 본문을 정확히 추출
+  let depth = 0;
+  let endIdx = -1;
+  for (let i = appSrc.indexOf('{', fnStart); i < appSrc.length; i += 1) {
+    const ch = appSrc[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        endIdx = i + 1;
+        break;
+      }
+    }
+  }
+  assert.ok(endIdx > fnStart);
+  const controllerSrc = appSrc.slice(fnStart, endIdx);
+
+  function makeClassList(initial = []) {
+    const set = new Set(initial);
+    return {
+      add: (...cls) => cls.forEach((c) => set.add(c)),
+      remove: (...cls) => cls.forEach((c) => set.delete(c)),
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (set.has(c)) set.delete(c);
+          else set.add(c);
+        } else if (force) set.add(c);
+        else set.delete(c);
+      },
+      contains: (c) => set.has(c),
+    };
+  }
+
+  function makeNode(initialClasses = []) {
+    return {
+      classList: makeClassList(initialClasses),
+      className: '',
+      dataset: {},
+      style: { setProperty: () => {} },
+      textContent: '',
+      children: [],
+      appendChild(child) {
+        this.children.push(child);
+        if (child && typeof child.textContent === 'string') {
+          this.textContent += child.textContent;
+        }
+      },
+    };
+  }
+
+  const sandbox = {
+    OVERLAY_LAYOUT_STORAGE_KEY: 'k1',
+    OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY: 'k2',
+    OVERLAY_DISPLAY_MODES: ['translated', 'source', 'both'],
+    loadSavedOverlayLayout: () => ({ scale: 1, bottomPct: null }),
+    saveOverlayLayout: () => {},
+    loadSavedOverlayMode: () => 'translated',
+    saveOverlayMode: () => {},
+    findActiveSegmentInList: (list, t) =>
+      list.find((s) => t >= s.start_sec && t <= s.end_sec) || null,
+    normalizeComparableSubtitleText: (s) => String(s || '').trim().toLowerCase(),
+    hasMultipleSpeakers: () => false,
+    formatOverlaySpeakerPrefix: () => '',
+    speakerColorClass: () => '',
+    document: {
+      fullscreenElement: null,
+      pictureInPictureElement: null,
+      createElement: () => makeNode(),
+      createTextNode: (txt) => ({ textContent: String(txt) }),
+    },
+    window: {},
+    performance: { now: () => 0 },
+  };
+
+  vm.runInNewContext(`${controllerSrc}; this.createOverlayController = createOverlayController;`, sandbox);
+
+  const segments = [
+    { index: 1, start_sec: 0.0, end_sec: 3.0, source_text: 'Hello', translated_text: '안녕' },
+    { index: 2, start_sec: 3.5, end_sec: 6.5, source_text: 'World', translated_text: '세상' },
+  ];
+  const videoEl = { currentTime: 1.2, paused: false, ended: false, textTracks: [] };
+  const overlayEl = makeNode(['hidden']);
+  const speakerEl = makeNode(['hidden']);
+  const koEl = makeNode();
+  const srcEl = makeNode(['hidden']);
+  const enabledEl = { checked: false }; // 영상 자막 언체크 상태
+  const activeHistory = [];
+
+  const ctrl = sandbox.createOverlayController({
+    videoEl,
+    overlayEl,
+    speakerEl,
+    koEl,
+    srcEl,
+    enabledEl,
+    modeStorageKey: 'test.mode',
+    getSegments: () => segments,
+    isVisible: () => true,
+    onActiveSegment: (idx) => activeHistory.push(idx),
+  });
+
+  // 1) 영상 자막이 꺼져 있어도 1번 세그먼트가 활성 추적되어야 하고, 오버레이는 숨김 유지
+  ctrl.sync();
+  assert.equal(activeHistory.at(-1), 1);
+  assert.equal(overlayEl.classList.contains('hidden'), true);
+
+  // 2) 다음 세그먼트로 재생 시간이 이동하면 영상 자막이 꺼져 있어도 2번 세그먼트로 활성 이동(자동 스크롤 트리거)
+  videoEl.currentTime = 4.2;
+  ctrl.sync();
+  assert.equal(activeHistory.at(-1), 2);
+  assert.equal(overlayEl.classList.contains('hidden'), true);
+
+  // 3) 영상 자막을 다시 체크하면 오버레이가 즉시 표시됨
+  enabledEl.checked = true;
+  ctrl.sync();
+  assert.equal(overlayEl.classList.contains('hidden'), false);
+  assert.equal(koEl.textContent, '세상');
+
+  // 4) 영상 자막을 다시 언체크해도 오버레이만 숨겨지고 활성 세그먼트가 null로 리셋되지 않음
+  enabledEl.checked = false;
+  ctrl.sync();
+  assert.equal(overlayEl.classList.contains('hidden'), true);
+  assert.equal(activeHistory.at(-1), 2);
+});

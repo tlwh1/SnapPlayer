@@ -1375,23 +1375,28 @@ function createOverlayController(cfg) {
     }
   }
 
+  function hideOverlay(reasonKey) {
+    if (lastRenderKey === reasonKey) return;
+    lastRenderKey = reasonKey;
+    cfg.overlayEl?.classList.add("hidden");
+    cfg.overlayEl?.classList.remove("is-bilingual", "is-source-only");
+    if (cfg.speakerEl) {
+      cfg.speakerEl.textContent = "";
+      cfg.speakerEl.className = "overlay-speaker hidden";
+    }
+    syncNativeFallbackTrack(null, "", "", false);
+  }
+
   function sync() {
     const { videoEl, overlayEl, koEl, srcEl, speakerEl, enabledEl } = cfg;
-    if (!overlayEl || !videoEl || !enabledEl.checked || !cfg.isVisible()) {
-      if (lastRenderKey !== "__hidden__") {
-        lastRenderKey = "__hidden__";
-        overlayEl?.classList.add("hidden");
-        overlayEl?.classList.remove("is-bilingual", "is-source-only");
-        if (speakerEl) {
-          speakerEl.textContent = "";
-          speakerEl.className = "overlay-speaker hidden";
-        }
-        syncNativeFallbackTrack(null, "", "", false);
-        cfg.onActiveSegment(null);
-      }
+    if (!videoEl || !cfg.isVisible()) {
+      hideOverlay("__hidden__");
+      cfg.onActiveSegment(null);
       return;
     }
 
+    // 활성 세그먼트 추적은 영상 위 자막 오버레이 표시 여부(enabledEl.checked)와 무관하게 항상 수행
+    // (영상 자막을 꺼도 자막 피드 하이라이트·자동 스크롤·이전/다음 대사 기준이 정상 동작해야 함)
     const sizeVal = "md";
     const timeOffsetSec = cfg.getTimeOffsetSec ? Number(cfg.getTimeOffsetSec() || 0) : 0;
     const effectiveTime = Math.max(0, Number(videoEl.currentTime || 0) - timeOffsetSec);
@@ -1399,17 +1404,15 @@ function createOverlayController(cfg) {
     const overrideSeg = cfg.getOverrideSegment ? cfg.getOverrideSegment(segmentsList, effectiveTime) : null;
     const seg = overrideSeg || findActiveSegmentInList(segmentsList, effectiveTime);
     if (!seg) {
-      if (lastRenderKey !== "__empty__") {
-        lastRenderKey = "__empty__";
-        overlayEl.classList.add("hidden");
-        overlayEl.classList.remove("is-bilingual", "is-source-only");
-        if (speakerEl) {
-          speakerEl.textContent = "";
-          speakerEl.className = "overlay-speaker hidden";
-        }
-        syncNativeFallbackTrack(null, "", "", false);
-        cfg.onActiveSegment(null);
-      }
+      hideOverlay("__empty__");
+      cfg.onActiveSegment(null);
+      return;
+    }
+
+    cfg.onActiveSegment(seg.index);
+
+    if (!overlayEl || !enabledEl?.checked) {
+      hideOverlay("__hidden__");
       return;
     }
 
@@ -1425,17 +1428,7 @@ function createOverlayController(cfg) {
         ? sourceText
         : "";
     if (!primaryText) {
-      if (lastRenderKey !== "__empty__") {
-        lastRenderKey = "__empty__";
-        overlayEl.classList.add("hidden");
-        overlayEl.classList.remove("is-bilingual", "is-source-only");
-        if (speakerEl) {
-          speakerEl.textContent = "";
-          speakerEl.className = "overlay-speaker hidden";
-        }
-        syncNativeFallbackTrack(null, "", "", false);
-        cfg.onActiveSegment(null);
-      }
+      hideOverlay("__empty__");
       return;
     }
 
@@ -1476,7 +1469,6 @@ function createOverlayController(cfg) {
       overlayEl.classList.toggle("is-source-only", displayMode === "source");
       overlayEl.classList.remove("hidden");
       syncNativeFallbackTrack(seg, primaryText, secondaryText, true, spkPrefix);
-      cfg.onActiveSegment(seg.index);
     }
   }
 
