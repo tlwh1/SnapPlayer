@@ -329,8 +329,62 @@ def test_casual_pronouns_honorific_si_and_future_spelling_normalization() -> Non
         == "저랑 같이 보실 수 있을 거예요."
     )
     assert sanitize_translated_subtitle_text("곧 다시 만날 수 있을꺼야.") == "곧 다시 만날 수 있을 거야."
+    assert sanitize_translated_subtitle_text("곧 다시 만날 수 있을꺼에요.") == "곧 다시 만날 수 있을 거예요."
 
-    # 프롬프트에 반말 1인칭·높임 생략·맞춤법 가이드 포함 검증
+    # 사용자 보고 사례(2인칭 '당신' -> '네가/네/너/너희', '마음에 드신다면' 등 잔여 '-시-', '것들요/은요')
+    assert (
+        convert_korean_register(
+            "어쩌면 당신이 정말 찍고 싶어서 영감을 받은 곳을 방문하고 있을 수도 있고.",
+            "casual",
+        )
+        == "어쩌면 네가 정말 찍고 싶어서 영감을 받은 곳을 방문하고 있을 수도 있고."
+    )
+    assert (
+        convert_korean_register(
+            "당신의 대담한 아이디어를 믿고 당신에게 맞는 스타일을 찾아봐.",
+            "casual",
+        )
+        == "네 대담한 아이디어를 믿고 너한테 맞는 스타일을 찾아봐."
+    )
+    assert (
+        convert_korean_register(
+            "당신들이 함께 찍는다면 당신 것보다 훨씬 나을 거야.",
+            "casual",
+        )
+        == "너희가 함께 찍는다면 네 것보다 훨씬 나을 거야."
+    )
+    assert (
+        convert_korean_register(
+            "내 사진 스타일이나 접근 방식이 마음에 드신다면, 워크숍에 함께해 보는 건 어때?",
+            "casual",
+        )
+        == "내 사진 스타일이나 접근 방식이 마음에 든다면, 워크숍에 함께해 보는 건 어때?"
+    )
+    assert (
+        convert_korean_register(
+            "여기 색상 선택기에서 보시는 것처럼 즐거우셨다면 정말 좋겠어.",
+            "casual",
+        )
+        == "여기 색상 선택기에서 보는 것처럼 즐거웠다면 정말 좋겠어."
+    )
+    assert (
+        convert_korean_register("특히 제가 주목받고 싶지 않은 것들요.", "casual")
+        == "특히 내가 주목받고 싶지 않은 것들."
+    )
+    assert (
+        convert_korean_register("제가 몇 년 동안 배운 큰 사실은요, 제게도 도움이 됐어.", "casual")
+        == "내가 몇 년 동안 배운 큰 사실은, 내게도 도움이 됐어."
+    )
+    # 존댓말 모드에서는 '당신', '드신다면', '보시는' 등 정중 표현을 그대로 유지
+    assert (
+        convert_korean_register(
+            "당신의 아이디어가 마음에 드신다면 함께 보시는 걸 추천해요.",
+            "polite",
+        )
+        == "당신의 아이디어가 마음에 드신다면 함께 보시는 걸 추천해요."
+    )
+
+    # 프롬프트에 반말 1인칭·2인칭('네가/네')·높임 생략·맞춤법 가이드 포함 검증
     msgs = build_json_translation_messages(
         ["You'll be able to see it with me."],
         src_name="English",
@@ -338,5 +392,7 @@ def test_casual_pronouns_honorific_si_and_future_spelling_normalization() -> Non
         line_hints=[{"register": "casual"}],
     )
     assert "나/내가/나랑" in msgs[0]["content"]
+    assert "네가/네/너" in msgs[0]["content"]
     assert "볼 수 있을 거야" in msgs[0]["content"]
     assert "저/제가/~시-" in msgs[1]["content"]
+    assert "당신" in msgs[1]["content"]
