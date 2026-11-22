@@ -76,14 +76,61 @@ class VideoSummaryService:
         settings: AppSettings,
         translator_registry: TranslatorRegistry,
         summary_repo: Optional[SummaryRepositoryInterface] = None,
+        chapter_repo: Any = None,
         has_local_model_fn: Optional[Callable[[str], bool]] = None,
     ) -> None:
         self._settings = settings
         self._translator_registry = translator_registry
         self._summary_repo = summary_repo
+        self._chapter_repo = chapter_repo
         self._has_local_model_fn = has_local_model_fn
         self._inflight_guard = threading.Lock()
         self._inflight_locks: dict[str, threading.Lock] = {}
+
+    def _persist_chapters_from_summary(
+        self,
+        result: VideoSummaryResult,
+        *,
+        media_identity: str,
+        media_title: str = "",
+        only_if_missing: bool = False,
+    ) -> None:
+        """생성 또는 캐시 히트된 요약 타임라인의 챕터 트랙을 전용 다국어 챕터 저장소에 동기화합니다."""
+        if self._chapter_repo is None or not result.timeline:
+            return
+        source_kind = "ai_summary" if result.generator_mode == "ai" else "extractive_summary"
+        lang = result.target_lang or "ko"
+        try:
+            if only_if_missing and self._chapter_repo.get(media_identity, source_kind=source_kind, lang=lang) is not None:
+                return
+            chapters_payload = [
+                {
+                    "start_sec": item.start_sec,
+                    "end_sec": item.end_sec,
+                    "title": item.title,
+                    "translated_title": "",
+                    "summary": item.summary,
+                }
+                for item in result.timeline
+            ]
+            self._chapter_repo.put(
+                media_identity,
+                source_kind=source_kind,
+                lang=lang,
+                chapters=chapters_payload,
+                media_title=media_title or result.title,
+                model_name=result.model_name,
+            )
+        except Exception as exc:
+            logger.debug("요약 챕터 영구 저장 생략: %s", exc)
+
+    def _list_chapter_variants(self, media_identity: str) -> list[dict[str, Any]]:
+        if self._chapter_repo is None:
+            return []
+        try:
+            return list(self._chapter_repo.list_variants(media_identity) or [])
+        except Exception:
+            return []
 
     def _get_key_lock(self, key: str) -> threading.Lock:
         with self._inflight_guard:
@@ -566,8 +613,9 @@ class VideoSummaryService:
             raise ValueError("요약할 자막 또는 번역 결과가 아직 없습니다.")
 
         eff_dur = max(float(duration_sec or 0.0), float(valid_segments[-1].end_sec or 0.0))
+        eff_identity = media_identity or media_title or "session"
         summary_key = compute_summary_key(
-            media_identity=media_identity or media_title or "session",
+            media_identity=eff_identity,
             target_lang=target_lang or "ko",
             segments=valid_segments,
             summary_source=summary_source,
@@ -576,10 +624,17 @@ class VideoSummaryService:
         if not force_refresh and self._summary_repo is not None:
             cached = self._summary_repo.get(summary_key)
             if cached is not None:
+                self._persist_chapters_from_summary(
+                    cached,
+                    media_identity=eff_identity,
+                    media_title=media_title,
+                    only_if_missing=True,
+                )
                 return {
                     "ok": True,
                     "cached": True,
                     "summary": cached.to_dict(),
+                    "chapter_variants": self._list_chapter_variants(eff_identity),
                 }
 
         if cache_only:
@@ -587,6 +642,7 @@ class VideoSummaryService:
                 "ok": True,
                 "cached": False,
                 "summary": None,
+                "chapter_variants": self._list_chapter_variants(eff_identity),
             }
 
         key_lock = self._get_key_lock(summary_key)
@@ -594,10 +650,17 @@ class VideoSummaryService:
             if not force_refresh and self._summary_repo is not None:
                 cached = self._summary_repo.get(summary_key)
                 if cached is not None:
+                    self._persist_chapters_from_summary(
+                        cached,
+                        media_identity=eff_identity,
+                        media_title=media_title,
+                        only_if_missing=True,
+                    )
                     return {
                         "ok": True,
                         "cached": True,
                         "summary": cached.to_dict(),
+                        "chapter_variants": self._list_chapter_variants(eff_identity),
                     }
 
             translator, model_label, fallback_translator = self._resolve_summary_translator(
@@ -651,10 +714,17 @@ class VideoSummaryService:
                 # AI 요약은 항상 영구 캐시, extractive 폴백은 AI 재시도 여지를 남기되 일단 캐시 저장 가능
                 if result.generator_mode == "ai":
                     self._summary_repo.put(result)
+            self._persist_chapters_from_summary(
+                result,
+                media_identity=eff_identity,
+                media_title=media_title,
+                only_if_missing=False,
+            )
 
             return {
                 "ok": True,
                 "cached": False,
                 "fallback_reason": fallback_reason,
                 "summary": result.to_dict(),
+                "chapter_variants": self._list_chapter_variants(eff_identity),
             }

@@ -12,6 +12,8 @@ from fastapi.responses import Response
 
 from api.routers.player import _edit_items_to_segments
 from api.schemas import (
+    ChapterGenerateRequest,
+    ChapterTranslateRequest,
     DictionaryUserEntryRequest,
     GlossaryExtractRequest,
     ModelActionRequest,
@@ -19,6 +21,11 @@ from api.schemas import (
     VideoSummaryRequest,
     VocabularySaveRequest,
     VocabularyUpdateRequest,
+)
+from core.infra.repository.chapter_repo import (
+    canonical_chapter_media_key,
+    normalize_chapter_lang,
+    normalize_chapter_source_kind,
 )
 from core.domain.models import (
     JobStage,
@@ -532,6 +539,202 @@ async def generate_summary_from_segments(req: VideoSummaryRequest) -> dict[str, 
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"요약 타임라인 생성 실패: {exc}") from exc
+
+
+@router.get("/api/chapters")
+def get_saved_chapters(
+    media_identity: str = Query(..., min_length=1),
+    video_id: str = Query(""),
+    lang: str = Query("ko"),
+    source_kind: str = Query(""),
+    prefer_official: bool = Query(False),
+) -> dict[str, Any]:
+    """영상에 저장된 다국어·다소스 챕터 목록과 조건에 맞는 즉시 로드용 트랙을 반환합니다."""
+    import server as srv
+
+    variants = srv.chapter_repo.list_variants(media_identity, video_id=video_id)
+    active_track = srv.chapter_repo.get_best_track(
+        media_identity,
+        target_lang=lang,
+        source_kind=source_kind,
+        prefer_official=prefer_official,
+        video_id=video_id,
+    )
+    return {
+        "ok": True,
+        "media_key": canonical_chapter_media_key(media_identity, video_id=video_id),
+        "variants": variants,
+        "active_track": active_track,
+    }
+
+
+@router.post("/api/chapters/generate")
+async def generate_or_retry_chapters(req: ChapterGenerateRequest) -> dict[str, Any]:
+    """특정 (영상, 출처, 언어) 챕터를 생성하거나 기존 저장본을 재사용·개별 재시도합니다."""
+    import server as srv
+    from api.routers.media import translate_youtube_chapters
+
+    source_kind = normalize_chapter_source_kind(req.source_kind, default="ai_summary")
+    tgt_lang = normalize_chapter_lang(req.target_lang or "ko", default="ko")
+    media_id = str(req.media_identity or "").strip()
+    video_id = str(req.video_id or "").strip()
+
+    if not req.force_refresh:
+        existing = srv.chapter_repo.get(media_id, source_kind=source_kind, lang=tgt_lang, video_id=video_id)
+        if existing is not None:
+            return {
+                "ok": True,
+                "cached": True,
+                "track": existing,
+                "variants": srv.chapter_repo.list_variants(media_id, video_id=video_id),
+            }
+
+    if source_kind == "official":
+        raw_chaps = [ch.model_dump() for ch in (req.chapters or []) if str(ch.title or "").strip()]
+        if not raw_chaps:
+            saved_official = srv.chapter_repo.get_best_track(
+                media_id,
+                target_lang=tgt_lang,
+                source_kind="official",
+                video_id=video_id,
+            )
+            if saved_official and saved_official.get("chapters"):
+                raw_chaps = list(saved_official["chapters"])
+        if not raw_chaps and is_youtube_url(media_id):
+            try:
+                info = await asyncio.to_thread(srv.youtube_resolver.resolve, media_id)
+                raw_chaps = list(getattr(info, "chapters", []) or [])
+            except Exception:
+                raw_chaps = []
+        if not raw_chaps:
+            raise HTTPException(status_code=400, detail="번역할 유튜브 공식 챕터가 없습니다.")
+
+        tr_res = await translate_youtube_chapters(
+            ChapterTranslateRequest(
+                titles=[str(ch.get("title") or "") for ch in raw_chaps],
+                chapter_starts=[float(ch.get("start_sec") or 0.0) for ch in raw_chaps],
+                media_identity=media_id,
+                video_id=video_id,
+                media_title=req.media_title,
+                source_lang=req.source_lang or "auto",
+                target_lang=tgt_lang,
+                translator_backend=req.translator_backend or "llm_local",
+                translator_model=req.translator_model or "",
+                llm_base_url=req.llm_base_url or "",
+                llm_api_key=req.llm_api_key or "",
+                force_refresh=bool(req.force_refresh),
+            )
+        )
+        track = tr_res.get("track") or srv.chapter_repo.get(
+            media_id, source_kind="official", lang=tgt_lang, video_id=video_id
+        )
+        return {
+            "ok": True,
+            "cached": bool(tr_res.get("saved_hit")),
+            "track": track,
+            "variants": tr_res.get("variants") or srv.chapter_repo.list_variants(media_id, video_id=video_id),
+        }
+
+    session = srv.player_manager.get_session(req.session_id) if req.session_id else None
+    opts = session.options if session is not None else None
+    session_segs = session.get_segments_sorted() if session is not None else []
+    is_completed = getattr(session, "status", None) == LiveSessionStatus.COMPLETED if session is not None else bool(req.segments)
+    is_streaming = (
+        getattr(session, "status", None) in (LiveSessionStatus.LOADING, LiveSessionStatus.STREAMING, LiveSessionStatus.SEEKING)
+        if session is not None
+        else False
+    )
+    source_url = (opts.source_url if opts is not None else None) or (media_id if is_youtube_url(media_id) else None)
+    local_path = (opts.video_path if opts is not None else None) or (
+        Path(media_id).expanduser() if media_id and not is_youtube_url(media_id) else None
+    )
+
+    try:
+        segments, summary_source, summary_source_label = await asyncio.to_thread(
+            _resolve_summary_segments_with_source,
+            explicit_segments=req.segments,
+            session_segments=session_segs,
+            is_completed=is_completed,
+            source_url=source_url,
+            video_path=local_path,
+            source_lang=req.source_lang or (opts.source_lang if opts else "auto"),
+            target_lang=tgt_lang,
+            allow_cc_fallback=bool(req.allow_cc_fallback),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        sum_res = await asyncio.to_thread(
+            srv.summary_service.generate_summary,
+            segments=segments,
+            media_identity=media_id or (str(opts.media_key or opts.source_url or opts.video_path) if opts else "chapter-gen"),
+            media_title=req.media_title or (opts.media_title if opts else "") or "영상 챕터",
+            duration_sec=float(req.duration_sec or (session.duration_sec if session else 0.0) or 0.0),
+            source_lang=req.source_lang or (opts.source_lang if opts else "auto"),
+            target_lang=tgt_lang,
+            translator_backend=req.translator_backend or (opts.translator_backend if opts else "llm_local"),
+            translator_model=req.translator_model if req.translator_model is not None else (opts.translator_model if opts else None),
+            llm_base_url=req.llm_base_url if req.llm_base_url is not None else (opts.llm_base_url if opts else None),
+            llm_api_key=req.llm_api_key if req.llm_api_key is not None else (opts.llm_api_key if opts else None),
+            chapters=[ch.model_dump() for ch in (req.chapters or [])],
+            summary_source=summary_source,
+            summary_source_label=summary_source_label,
+            interactive=True,
+            allow_model_swap=not is_streaming,
+            force_refresh=bool(req.force_refresh),
+            cache_only=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI 챕터 생성 실패: {exc}") from exc
+
+    summary_dict = sum_res.get("summary") or {}
+    gen_mode = summary_dict.get("generator_mode")
+    saved_kind = "ai_summary" if gen_mode == "ai" else "extractive_summary"
+    track = srv.chapter_repo.get(media_id, source_kind=saved_kind, lang=tgt_lang, video_id=video_id)
+    if track is None and summary_dict.get("timeline"):
+        track = srv.chapter_repo.put(
+            media_id,
+            source_kind=saved_kind,
+            lang=tgt_lang,
+            chapters=summary_dict["timeline"],
+            media_title=req.media_title or summary_dict.get("title") or "",
+            model_name=str(summary_dict.get("model_name") or ""),
+            video_id=video_id,
+        )
+    return {
+        "ok": True,
+        "cached": bool(sum_res.get("cached")),
+        "track": track,
+        "summary": summary_dict,
+        "fallback_reason": sum_res.get("fallback_reason", ""),
+        "variants": srv.chapter_repo.list_variants(media_id, video_id=video_id),
+    }
+
+
+@router.delete("/api/chapters")
+def delete_saved_chapters(
+    media_identity: str = Query(..., min_length=1),
+    video_id: str = Query(""),
+    source_kind: str = Query(""),
+    lang: str = Query(""),
+) -> dict[str, Any]:
+    """특정 언어·출처의 챕터 트랙 또는 해당 영상의 전체 챕터를 개별 삭제합니다."""
+    import server as srv
+
+    deleted = srv.chapter_repo.delete(
+        media_identity,
+        source_kind=source_kind,
+        lang=lang,
+        video_id=video_id,
+    )
+    return {
+        "ok": True,
+        "deleted_count": deleted,
+        "variants": srv.chapter_repo.list_variants(media_identity, video_id=video_id),
+    }
 
 
 @router.get("/api/models")

@@ -847,3 +847,153 @@ def test_extractive_summary_localizes_english_title_when_subtitles_are_korean(tm
     )
     assert res.title == "Lighting Tutorial"
     assert res2.title == "조명 튜토리얼"
+
+
+def test_chapter_repo_multilang_and_persistence_endpoints(tmp_path: Path, monkeypatch) -> None:
+    import server
+    from core.infra.repository.chapter_repo import (
+        SqliteChapterRepository,
+        canonical_chapter_media_key,
+    )
+
+    assert canonical_chapter_media_key("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s") == "yt:dQw4w9WgXcQ".lower()
+    assert canonical_chapter_media_key("https://youtu.be/dQw4w9WgXcQ") == "yt:dqw4w9wgxcq"
+
+    chap_repo = SqliteChapterRepository(tmp_path / "chapter_cache.db")
+    sum_repo = SqliteSummaryRepository(tmp_path / "summary_cache.db")
+    monkeypatch.setattr(server, "chapter_repo", chap_repo)
+    monkeypatch.setattr(server, "summary_repo", sum_repo)
+    monkeypatch.setattr(server.summary_service, "_chapter_repo", chap_repo)
+    monkeypatch.setattr(server.summary_service, "_summary_repo", sum_repo)
+    monkeypatch.setattr(server.storage_cache_service, "_chapter_repo", chap_repo)
+    monkeypatch.setattr(server.storage_cache_service, "_summary_repo", sum_repo)
+
+    translate_calls: list[list[str]] = []
+
+    class _FakeChapterTranslator(TranslatorInterface):
+        translator_id = "fake_ch_tr"
+        max_prompt_token_budget = 4096
+
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            translate_calls.append(list(texts))
+            if target_lang == "ja":
+                return [f"JA:{t}" for t in texts]
+            return [f"한글:{t}" for t in texts]
+
+        def complete_chat(self, system_prompt, user_prompt, *, max_tokens=384, work_priority=20, response_format=None):
+            lang_marker = "日本語" if "Japanese" in system_prompt else "한국어"
+            return json.dumps(
+                {
+                    "title": f"{lang_marker} 챕터 요약",
+                    "category": "정보",
+                    "overview": f"{lang_marker} 전체 개요입니다.",
+                    "keywords": ["챕터", "다국어"],
+                    "timeline": [
+                        {"start_time": "0:00", "title": f"{lang_marker} 도입", "summary": "도입 요약", "key_points": []},
+                        {"start_time": "1:30", "title": f"{lang_marker} 본론", "summary": "본론 요약", "key_points": []},
+                    ],
+                    "takeaways": ["결론"],
+                },
+                ensure_ascii=False,
+            )
+
+    monkeypatch.setattr(
+        server.player_manager._translator_registry,
+        "get_translator",
+        lambda opts: _FakeChapterTranslator(),
+    )
+    monkeypatch.setattr(
+        server.summary_service,
+        "_resolve_summary_translator",
+        lambda **kwargs: (_FakeChapterTranslator(), "fake-llm", None),
+    )
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+
+    # 1) 첫 유튜브 공식 챕터 번역 -> 저장소에 영구 저장
+    tr1 = client.post(
+        "/api/youtube/chapters/translate",
+        json={
+            "titles": ["Intro Scene", "Core Lighting"],
+            "chapter_starts": [0.0, 95.0],
+            "media_identity": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=15s",
+            "target_lang": "ko",
+            "translator_backend": "llm_local",
+        },
+    )
+    assert tr1.status_code == 200
+    body1 = tr1.json()
+    assert body1["saved_hit"] is False
+    assert body1["translated_titles"] == ["한글:Intro Scene", "한글:Core Lighting"]
+    assert len(translate_calls) == 1
+
+    # 2) 버퍼·번역 캐시 비우기를 실행한 뒤 단축 URL로 다시 불러와도 챕터 저장본 즉시 히트 (LLM 미호출!)
+    server.storage_cache_service.clear("buffer", include_downloaded_media=False)
+    tr2 = client.post(
+        "/api/youtube/chapters/translate",
+        json={
+            "titles": ["Intro Scene", "Core Lighting"],
+            "chapter_starts": [0.0, 95.0],
+            "media_identity": "https://youtu.be/dQw4w9WgXcQ",
+            "target_lang": "ko",
+            "translator_backend": "llm_local",
+        },
+    )
+    assert tr2.status_code == 200
+    assert tr2.json()["saved_hit"] is True
+    assert tr2.json()["translated_titles"] == ["한글:Intro Scene", "한글:Core Lighting"]
+    assert len(translate_calls) == 1
+
+    # 3) 개별 언어(일본어) AI 챕터 추가 생성 -> 한국어 공식 + 일본어 AI 함께 보관됨
+    gen_ja = client.post(
+        "/api/chapters/generate",
+        json={
+            "media_identity": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "media_title": "Test Video",
+            "duration_sec": 180.0,
+            "source_kind": "ai_summary",
+            "target_lang": "ja",
+            "segments": [
+                {"index": 1, "start_sec": 0.0, "end_sec": 30.0, "source_text": "Hello", "translated_text": "안녕하세요"},
+                {"index": 2, "start_sec": 90.0, "end_sec": 140.0, "source_text": "Lighting", "translated_text": "조명 설명"},
+            ],
+        },
+    )
+    assert gen_ja.status_code == 200
+    ja_body = gen_ja.json()
+    assert len(ja_body["variants"]) == 2
+    assert {(v["source_kind"], v["lang"]) for v in ja_body["variants"]} == {
+        ("official", "ko"),
+        ("ai_summary", "ja"),
+    }
+
+    # 4) 개별 재시도(force_refresh=True) 시 번역 호출 수행
+    tr_retry = client.post(
+        "/api/youtube/chapters/translate",
+        json={
+            "titles": ["Intro Scene", "Core Lighting"],
+            "chapter_starts": [0.0, 95.0],
+            "media_identity": "https://youtu.be/dQw4w9WgXcQ",
+            "target_lang": "ko",
+            "force_refresh": True,
+        },
+    )
+    assert tr_retry.status_code == 200
+    assert tr_retry.json()["saved_hit"] is False
+    assert len(translate_calls) == 2
+
+    # 5) 개별 트랙(official + ko) 삭제 시 ai_summary + ja 트랙은 유지
+    del_resp = client.delete(
+        "/api/chapters",
+        params={"media_identity": "https://youtu.be/dQw4w9WgXcQ", "source_kind": "official", "lang": "ko"},
+    )
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted_count"] == 1
+    assert [(v["source_kind"], v["lang"]) for v in del_resp.json()["variants"]] == [("ai_summary", "ja")]
+
+    # 6) state 전체 초기화 시 함께 정리
+    stats_before = server.storage_cache_service.get_stats()
+    assert stats_before["chapter_cache"]["count"] == 1
+    clr_state = server.storage_cache_service.clear("state", include_downloaded_media=False)
+    assert clr_state["cleared_chapters"] == 1
+    assert server.storage_cache_service.get_stats()["chapter_cache"]["count"] == 0

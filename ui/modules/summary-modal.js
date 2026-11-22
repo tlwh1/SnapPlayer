@@ -306,7 +306,7 @@ function createSummaryController({
         ctrl._setBadge(itemCount ? `${itemCount}구간` : "완료", { loading: false, visible: true });
         if (typeof onSummaryChange === "function") {
           try {
-            onSummaryChange(ctrl.summary);
+            onSummaryChange(ctrl.summary, data);
           } catch {
             // 챕터 동기화 콜백 예외 격리
           }

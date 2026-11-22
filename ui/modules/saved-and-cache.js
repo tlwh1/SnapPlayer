@@ -5,15 +5,19 @@ function renderSystemCacheStats(stats) {
   if (!summaryEl || !stats) return;
   const st = stats.session_state || {};
   const tr = stats.translation_cache || {};
+  const ch = stats.chapter_cache || {};
   const yt = stats.youtube_cache || {};
   const totalBufBytes = Number(stats.total_buffer_bytes || 0);
   const stCount = Number(st.count || 0);
   const stCompleted = Number(st.completed_count || 0);
   const stBytes = Number(st.compressed_bytes || st.db_bytes || 0);
   const trCount = Number(tr.count || 0);
+  const chCount = Number(ch.count || 0);
+  const chBytes = Number(ch.compressed_bytes || ch.db_bytes || 0);
+  const chPart = chCount > 0 ? ` · 챕터 ${chCount}건(${formatCompactBytes(chBytes)})` : "";
   summaryEl.textContent =
     `저장된 작업 ${stCount}건(완료 ${stCompleted}건 · ${formatCompactBytes(stBytes)})` +
-    ` · 번역 캐시 ${trCount}건 · 버퍼·임시 ${formatCompactBytes(totalBufBytes)}`;
+    `${chPart} · 번역 캐시 ${trCount}건 · 버퍼·임시 ${formatCompactBytes(totalBufBytes)}`;
 
   const previewBytes = Number(stats.preview_cache?.bytes || 0);
   const ytBytes = Number(yt.disk_bytes || 0);
@@ -439,6 +443,21 @@ function renderSavedVideosList() {
       compVerBadge.textContent = "이전 완료본 있음";
       compVerBadge.title = "현재 설정 작업은 미완료 상태이지만, 다른 옵션/모델로 완료된 이전 버전이 있습니다.";
       titleRow.appendChild(compVerBadge);
+    }
+
+    if (Array.isArray(item.chapter_variants) && item.chapter_variants.length > 0) {
+      const chLangs = Array.from(
+        new Set(
+          item.chapter_variants
+            .map((v) => String(v?.lang || "").trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+      const chBadge = document.createElement("span");
+      chBadge.className = "saved-mini-pill";
+      chBadge.textContent = chLangs.length ? `📑 챕터 ${chLangs.join("·")}` : `📑 챕터 ${item.chapter_variants.length}`;
+      chBadge.title = "영구 저장된 챕터 트랙(언어) — 영상 열면 중복 처리 없이 즉시 로드됩니다.";
+      titleRow.appendChild(chBadge);
     }
 
     if (currentPath && item.video_path.toLowerCase() === currentPath) {

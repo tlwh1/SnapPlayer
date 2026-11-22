@@ -128,6 +128,7 @@ from core.infra.media.hls_proxy import YouTubeHlsProxy
 from core.infra.media.preview_transcoder import MediaPreviewService
 from core.infra.media.stream_proxy import UpstreamMediaStreamProxy
 from core.infra.media.youtube_resolver import YouTubeResolver
+from core.infra.repository.chapter_repo import SqliteChapterRepository
 from core.infra.repository.summary_repo import SqliteSummaryRepository
 from core.infra.translation.registry import TranslatorRegistry
 from core.infra.tts.pronunciation_ko import SessionPronunciationResolver
@@ -299,6 +300,7 @@ model_manager = ModelStorageService(
     busy_check=_is_processing_busy,
 )
 summary_repo = SqliteSummaryRepository(settings.resolve_path(settings.summary_db_path))
+chapter_repo = SqliteChapterRepository(settings.resolve_path(settings.chapter_db_path))
 
 
 def _is_local_model_installed(model_id: str) -> bool:
@@ -317,6 +319,7 @@ summary_service = VideoSummaryService(
     settings=settings,
     translator_registry=shared_translator_registry,
     summary_repo=summary_repo,
+    chapter_repo=chapter_repo,
     has_local_model_fn=_is_local_model_installed,
 )
 storage_cache_service = StorageCacheService(
@@ -326,6 +329,7 @@ storage_cache_service = StorageCacheService(
     youtube_resolver=youtube_resolver,
     preview_service=preview_service,
     summary_repo=summary_repo,
+    chapter_repo=chapter_repo,
     active_job_ids_fn=_active_job_ids,
     busy_check_fn=_is_processing_busy,
 )

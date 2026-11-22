@@ -5393,6 +5393,98 @@ button.speaker-badge:hover,
   border-color: rgba(148, 163, 184, 0.45);
 }
 
+.chapter-popover-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #1e293b;
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.chapter-src-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chapter-src-tab {
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.72);
+  color: #cbd5e1;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.chapter-src-tab:hover:not(:disabled) {
+  border-color: rgba(148, 163, 184, 0.65);
+  color: #f8fafc;
+}
+
+.chapter-src-tab.is-active {
+  border-color: rgba(96, 165, 250, 0.75);
+  background: rgba(37, 99, 235, 0.28);
+  color: #e0f2fe;
+}
+
+.chapter-src-tab[data-chapter-src="ai_summary"].is-active {
+  border-color: rgba(167, 139, 250, 0.8);
+  background: rgba(124, 58, 237, 0.28);
+  color: #ede9fe;
+}
+
+.chapter-popover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.chapter-lang-select {
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  font-size: 11px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.chapter-act-btn {
+  border: 1px solid #334155;
+  background: rgba(30, 41, 59, 0.8);
+  color: #cbd5e1;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+
+.chapter-act-btn:hover:not(:disabled) {
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.chapter-act-btn.is-danger:hover:not(:disabled) {
+  border-color: #f87171;
+  color: #fecaca;
+}
+
+.chapter-act-btn:disabled,
+.chapter-src-tab:disabled,
+.chapter-lang-select:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 .chapter-control-wrap.is-generated-chapters #liveChapterLabel {
   color: #c4b5fd;
   font-weight: 700;

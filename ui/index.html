@@ -1194,10 +1194,29 @@
     </div>
   </div>
 
-  <div id="liveChapterMenu" class="chapter-popover hidden" role="listbox" aria-label="유튜브 챕터 목록">
+  <div id="liveChapterMenu" class="chapter-popover hidden" role="listbox" aria-label="유튜브·AI 챕터 목록">
     <div class="chapter-popover-head">
       <span id="liveChapterMenuTitle" class="chapter-pop-title">유튜브 챕터</span>
       <span id="liveChapterTranslateState" class="chapter-pop-status hidden">번역 중...</span>
+    </div>
+    <div id="liveChapterControls" class="chapter-popover-controls">
+      <div id="liveChapterSrcTabs" class="chapter-src-tabs" role="group" aria-label="챕터 방식 선택">
+        <button type="button" id="liveChapterSrcOfficialBtn" class="chapter-src-tab hidden" data-chapter-src="official" title="유튜브 공식 챕터 보기">공식</button>
+        <button type="button" id="liveChapterSrcAiBtn" class="chapter-src-tab" data-chapter-src="ai_summary" title="AI 생성 챕터 보기 또는 새로 생성">✨ AI</button>
+      </div>
+      <div class="chapter-popover-actions">
+        <select id="liveChapterLangSelect" class="chapter-lang-select" aria-label="챕터 언어 선택" title="언어별 저장된 챕터 즉시 전환 또는 새 언어 생성">
+          <option value="ko">한국어</option>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          <option value="zh">中文</option>
+          <option value="es">Español</option>
+          <option value="fr">Français</option>
+          <option value="de">Deutsch</option>
+        </select>
+        <button type="button" id="liveChapterRetryBtn" class="chapter-act-btn" title="현재 선택된 방식·언어 챕터만 개별 재시도">↻</button>
+        <button type="button" id="liveChapterDeleteBtn" class="chapter-act-btn is-danger hidden" title="현재 저장된 언어 챕터만 삭제">✕</button>
+      </div>
     </div>
     <div id="liveChapterMenuList" class="chapter-popover-list"></div>
   </div>

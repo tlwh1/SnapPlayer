@@ -217,19 +217,25 @@ def get_system_cache_stats() -> dict[str, Any]:
 
 @router.get("/api/system/saved-videos")
 def list_saved_videos(limit: int = Query(200, ge=1, le=500)) -> dict[str, Any]:
-    """저장된 영상 목록과 현재 디스크 캐시 통계를 함께 반환합니다."""
+    """저장된 영상 목록과 현재 디스크 캐시·저장된 챕터 통계를 함께 반환합니다."""
     import server as srv
 
+    items = srv.player_manager.list_saved_videos(limit=limit)
+    variants_map = srv.chapter_repo.list_media_variants_map(
+        [str(it.get("video_path") or "") for it in items]
+    )
+    for item in items:
+        item["chapter_variants"] = variants_map.get(str(item.get("video_path") or ""), [])
     return {
         "ok": True,
-        "items": srv.player_manager.list_saved_videos(limit=limit),
+        "items": items,
         "stats": srv.storage_cache_service.get_stats(),
     }
 
 
 @router.post("/api/system/saved-videos/delete")
 def delete_saved_videos(req: DeleteSavedVideosRequest) -> dict[str, Any]:
-    """선택한 영상들의 저장된 자막·진행 작업 상태를 개별 또는 일괄 삭제합니다."""
+    """선택한 영상들의 저장된 자막·진행 작업 상태·챕터 캐시를 개별 또는 일괄 삭제합니다."""
     import server as srv
 
     deleted_count = 0
@@ -242,14 +248,21 @@ def delete_saved_videos(req: DeleteSavedVideosRequest) -> dict[str, Any]:
             continue
         seen.add(low)
         removed = int(srv.player_manager.delete_recent_session(video_path=clean) or 0)
+        removed_ch = int(srv.chapter_repo.delete(clean) or 0)
         deleted_count += removed
-        if removed > 0:
+        if removed > 0 or removed_ch > 0:
             deleted_paths.append(clean)
+    items = srv.player_manager.list_saved_videos(limit=200)
+    variants_map = srv.chapter_repo.list_media_variants_map(
+        [str(it.get("video_path") or "") for it in items]
+    )
+    for item in items:
+        item["chapter_variants"] = variants_map.get(str(item.get("video_path") or ""), [])
     return {
         "ok": True,
         "deleted_count": deleted_count,
         "deleted_paths": deleted_paths,
-        "items": srv.player_manager.list_saved_videos(limit=200),
+        "items": items,
         "stats": srv.storage_cache_service.get_stats(),
     }
 

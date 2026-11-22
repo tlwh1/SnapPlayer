@@ -113,6 +113,7 @@ class StorageCacheService:
         youtube_resolver: Any = None,
         preview_service: Any = None,
         summary_repo: Any = None,
+        chapter_repo: Any = None,
         active_job_ids_fn: Optional[Callable[[], set[str]]] = None,
         busy_check_fn: Optional[Callable[[], bool]] = None,
     ) -> None:
@@ -122,6 +123,7 @@ class StorageCacheService:
         self._youtube_resolver = youtube_resolver
         self._preview_service = preview_service
         self._summary_repo = summary_repo
+        self._chapter_repo = chapter_repo
         self._active_job_ids_fn = active_job_ids_fn
         self._busy_check_fn = busy_check_fn
 
@@ -207,12 +209,19 @@ class StorageCacheService:
             + int(temp_stats["bytes"])
         )
         busy = bool(self._busy_check_fn()) if callable(self._busy_check_fn) else False
+        chapter_stats_fn = getattr(self._chapter_repo, "get_stats", None)
+        chapter_stats = (
+            dict(chapter_stats_fn())
+            if callable(chapter_stats_fn)
+            else {"count": 0, "media_count": 0, "compressed_bytes": 0, "db_bytes": 0}
+        )
 
         return {
             "ok": True,
             "busy": busy,
             "session_state": session_state,
             "translation_cache": translation_cache,
+            "chapter_cache": chapter_stats,
             "stream_proxy": stream_proxy_stats,
             "youtube_cache": youtube_stats,
             "preview_cache": preview_stats,
@@ -232,6 +241,7 @@ class StorageCacheService:
             raise ValueError(f"지원하지 않는 초기화 범위입니다: {scope}")
 
         cleared_states = 0
+        cleared_chapters = 0
         stopped_active_sessions = False
         cleared_translation_entries = 0
         cleared_proxy_blocks = 0
@@ -249,6 +259,9 @@ class StorageCacheService:
             clear_summary_fn = getattr(self._summary_repo, "clear_all", None)
             if callable(clear_summary_fn):
                 clear_summary_fn()
+            clear_chapters_fn = getattr(self._chapter_repo, "clear_all", None)
+            if callable(clear_chapters_fn):
+                cleared_chapters = int(clear_chapters_fn() or 0)
 
         if normalized in {"translation", "buffer", "all"}:
             clear_tr_fn = getattr(self._player_manager, "clear_translation_cache", None)
@@ -291,6 +304,7 @@ class StorageCacheService:
             "scope": normalized,
             "include_downloaded_media": bool(include_downloaded_media),
             "cleared_states": cleared_states,
+            "cleared_chapters": cleared_chapters,
             "stopped_active_sessions": stopped_active_sessions,
             "cleared_translation_entries": cleared_translation_entries,
             "cleared_proxy_blocks": cleared_proxy_blocks,

@@ -241,6 +241,10 @@ class PlayerExportRequest(BaseModel):
 
 class ChapterTranslateRequest(BaseModel):
     titles: list[str] = Field(default_factory=list, max_length=250)
+    chapter_starts: list[float] = Field(default_factory=list, max_length=250)
+    media_identity: str = ""
+    video_id: str = ""
+    media_title: str = ""
     source_lang: str = "auto"
     target_lang: str = "ko"
     korean_target_lang: str = "ko"
@@ -248,6 +252,26 @@ class ChapterTranslateRequest(BaseModel):
     translator_model: str = ""
     llm_base_url: str = ""
     llm_api_key: str = ""
+    force_refresh: bool = False
+
+
+class ChapterGenerateRequest(BaseModel):
+    media_identity: str
+    video_id: str = ""
+    media_title: str = ""
+    duration_sec: float = 0.0
+    source_kind: str = "ai_summary"  # official | ai_summary
+    source_lang: str = "auto"
+    target_lang: str = "ko"
+    chapters: list[SummaryChapterHint] = Field(default_factory=list)
+    segments: Optional[list[SegmentEditItem]] = None
+    session_id: str = ""
+    translator_backend: str = "llm_local"
+    translator_model: Optional[str] = None
+    llm_base_url: Optional[str] = None
+    llm_api_key: Optional[str] = None
+    allow_cc_fallback: bool = True
+    force_refresh: bool = False
 
 
 class PlayerMuxRequest(BaseModel):

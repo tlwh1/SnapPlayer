@@ -28,6 +28,10 @@ from core.infra.media.youtube_resolver import (
     is_youtube_url,
     sanitize_media_title,
 )
+from core.infra.repository.chapter_repo import (
+    canonical_chapter_media_key,
+    normalize_chapter_lang,
+)
 from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
 from core.infra.translation.terminology_ko import correct_korean_translation_calques
 from core.logger import get_logger
@@ -398,14 +402,41 @@ def resolve_youtube_media(
 
 @router.post("/api/youtube/chapters/translate")
 async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, Any]:
-    """유튜브 영상 챕터 제목 목록을 현재 번역 엔진 및 캐시를 이용해 대상 언어로 번역합니다."""
+    """유튜브 영상 챕터 제목 목록을 현재 번역 엔진 및 영구 챕터 저장소를 이용해 대상 언어로 번역합니다."""
     import server as srv
 
     raw_titles = [str(t or "").strip() for t in (req.titles or [])]
     if not raw_titles:
-        return {"ok": True, "translated_titles": [], "translated_count": 0, "cache_hits": 0}
+        return {"ok": True, "translated_titles": [], "translated_count": 0, "cache_hits": 0, "saved_hit": False, "variants": []}
 
-    target_lang = (req.target_lang or "ko").strip().lower() or "ko"
+    target_lang = normalize_chapter_lang(req.target_lang or "ko", default="ko")
+    media_id = str(req.media_identity or "").strip()
+    video_id = str(req.video_id or "").strip()
+    media_key = canonical_chapter_media_key(media_id, video_id=video_id)
+    origin_sig = hashlib.sha256("\n".join(raw_titles).encode("utf-8")).hexdigest()[:16]
+    chapter_repo = getattr(srv, "chapter_repo", None)
+
+    if not req.force_refresh and media_key and chapter_repo is not None:
+        saved_track = chapter_repo.get(media_id, source_kind="official", lang=target_lang, video_id=video_id)
+        if (
+            saved_track is not None
+            and len(saved_track.get("chapters") or []) == len(raw_titles)
+            and (not saved_track.get("origin_sig") or saved_track.get("origin_sig") == origin_sig)
+        ):
+            saved_titles = [
+                str(ch.get("translated_title") or ch.get("title") or orig).strip() or orig
+                for ch, orig in zip(saved_track["chapters"], raw_titles)
+            ]
+            return {
+                "ok": True,
+                "translated_titles": saved_titles,
+                "translated_count": sum(1 for a, b in zip(raw_titles, saved_titles) if b != a),
+                "cache_hits": len(raw_titles),
+                "saved_hit": True,
+                "track": saved_track,
+                "variants": chapter_repo.list_variants(media_id, video_id=video_id),
+            }
+
     effective_src = _guess_chapter_source_lang(raw_titles, req.source_lang)
     options = PipelineOptions(
         video_path=Path("youtube_chapters.mp4"),
@@ -429,9 +460,9 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
     for idx, title in enumerate(raw_titles):
         if not title:
             continue
-        if target_lang.startswith("ko") and re.search(r"[가-힣]", title):
+        if target_lang == "ko" and re.search(r"[가-힣]", title):
             continue
-        if cache_repo is not None:
+        if not req.force_refresh and cache_repo is not None:
             cached = cache_repo.get(title, effective_src, target_lang, storage_key)
             if cached:
                 cleaned_cached = sanitize_translated_subtitle_text(cached) or cached
@@ -478,11 +509,41 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
         except Exception as exc:
             logger.debug("유튜브 챕터 번역 생략(원문 유지): %s", exc)
 
+    saved_track_out = None
+    variants_out: list[dict[str, Any]] = []
+    if media_key and chapter_repo is not None:
+        starts = list(req.chapter_starts or [])
+        chapter_rows = []
+        for idx, (orig, tr_title) in enumerate(zip(raw_titles, results)):
+            st_sec = float(starts[idx]) if idx < len(starts) else float(idx)
+            chapter_rows.append(
+                {
+                    "start_sec": st_sec,
+                    "end_sec": float(starts[idx + 1]) if idx + 1 < len(starts) else st_sec,
+                    "title": orig,
+                    "translated_title": tr_title if tr_title != orig else "",
+                }
+            )
+        saved_track_out = chapter_repo.put(
+            media_id,
+            source_kind="official",
+            lang=target_lang,
+            chapters=chapter_rows,
+            media_title=req.media_title,
+            model_name=req.translator_model or req.translator_backend,
+            origin_sig=origin_sig,
+            video_id=video_id,
+        )
+        variants_out = chapter_repo.list_variants(media_id, video_id=video_id)
+
     return {
         "ok": True,
         "translated_titles": results,
         "translated_count": translated_count,
         "cache_hits": cache_hits,
+        "saved_hit": False,
+        "track": saved_track_out,
+        "variants": variants_out,
     }
 
 

@@ -3202,6 +3202,119 @@ function renderChapterTicks(dur) {
 }
 
 let _chapterTranslateToken = 0;
+let _chapterRestoreToken = 0;
+
+const _CHAPTER_LANG_OPTIONS = [
+  ["ko", "한국어"],
+  ["en", "English"],
+  ["ja", "日本語"],
+  ["zh", "中文"],
+  ["es", "Español"],
+  ["fr", "Français"],
+  ["de", "Deutsch"],
+];
+
+function normalizeChapterLangClient(lang, fallback = "ko") {
+  const raw = String(lang || "").trim().toLowerCase();
+  if (!raw || raw === "auto") return fallback;
+  return raw.split(/[-_]/)[0] || fallback;
+}
+
+function resolvePreferredChapterLang() {
+  const activeSrcLang = state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto";
+  const outputLang = resolvePlayerTargetLangForSource(activeSrcLang);
+  if (typeof resolveSummaryTargetLang === "function") {
+    return normalizeChapterLangClient(resolveSummaryTargetLang(outputLang), "ko");
+  }
+  return normalizeChapterLangClient(outputLang, "ko");
+}
+
+function getEffectiveChapterSourceKind() {
+  const raw = String(state.liveChapterSource || "").trim();
+  if (raw === "official" || raw === "ai_summary" || raw === "extractive_summary") {
+    return raw;
+  }
+  if (Array.isArray(state.liveOfficialChapters) && state.liveOfficialChapters.length > 0) {
+    return "official";
+  }
+  return "ai_summary";
+}
+
+function hasSavedChapterVariant(sourceKind, lang) {
+  const variants = Array.isArray(state.liveChapterVariants) ? state.liveChapterVariants : [];
+  const normLang = normalizeChapterLangClient(lang, "ko");
+  const wantGen = sourceKind === "ai_summary" || sourceKind === "extractive_summary";
+  return variants.some((v) => {
+    const vLang = normalizeChapterLangClient(v?.lang, "");
+    if (vLang !== normLang) return false;
+    const vSrc = String(v?.source_kind || "");
+    if (wantGen) return vSrc === "ai_summary" || vSrc === "extractive_summary";
+    return vSrc === sourceKind;
+  });
+}
+
+function setChapterStatusBadge(text, { mode = "status", visible = true } = {}) {
+  const badgeEl = el("liveChapterTranslateState");
+  if (!badgeEl) return;
+  badgeEl.classList.remove("is-ai-generated", "is-extractive-generated");
+  if (mode === "ai_summary") {
+    badgeEl.classList.add("is-ai-generated");
+  } else if (mode === "extractive_summary") {
+    badgeEl.classList.add("is-extractive-generated");
+  }
+  badgeEl.classList.add("chapter-pop-status");
+  badgeEl.textContent = text;
+  badgeEl.classList.toggle("hidden", !visible || !text);
+}
+
+function syncChapterPopoverControls() {
+  const offBtn = el("liveChapterSrcOfficialBtn");
+  const aiBtn = el("liveChapterSrcAiBtn");
+  const langSelect = el("liveChapterLangSelect");
+  const retryBtn = el("liveChapterRetryBtn");
+  const delBtn = el("liveChapterDeleteBtn");
+
+  const variants = Array.isArray(state.liveChapterVariants) ? state.liveChapterVariants : [];
+  const hasOfficial =
+    (Array.isArray(state.liveOfficialChapters) && state.liveOfficialChapters.length > 0) ||
+    variants.some((v) => v?.source_kind === "official");
+  const curSrc = getEffectiveChapterSourceKind();
+  const curLang = normalizeChapterLangClient(state.liveChapterLang || resolvePreferredChapterLang(), "ko");
+  const busy = Boolean(state.liveChapterBusy);
+
+  if (offBtn) {
+    offBtn.classList.toggle("hidden", !hasOfficial);
+    offBtn.classList.toggle("is-active", curSrc === "official");
+    offBtn.disabled = busy;
+  }
+  if (aiBtn) {
+    const isAi = curSrc === "ai_summary" || curSrc === "extractive_summary";
+    aiBtn.classList.toggle("is-active", isAi);
+    aiBtn.disabled = busy;
+  }
+  if (langSelect) {
+    const activeSrcForCheck = curSrc === "extractive_summary" ? "ai_summary" : curSrc;
+    Array.from(langSelect.options || []).forEach((opt) => {
+      const code = normalizeChapterLangClient(opt.value, "ko");
+      const baseEntry = _CHAPTER_LANG_OPTIONS.find(([c]) => c === code);
+      const baseLabel = baseEntry ? baseEntry[1] : opt.value;
+      const savedSameSrc = hasSavedChapterVariant(activeSrcForCheck, code);
+      opt.textContent = savedSameSrc ? `${baseLabel} ✓` : baseLabel;
+    });
+    if (Array.from(langSelect.options || []).some((o) => o.value === curLang)) {
+      langSelect.value = curLang;
+    }
+    langSelect.disabled = busy;
+  }
+  if (retryBtn) {
+    retryBtn.disabled = busy || !state.liveVideoPath;
+  }
+  if (delBtn) {
+    const hasCurSaved = hasSavedChapterVariant(curSrc, curLang);
+    delBtn.classList.toggle("hidden", !hasCurSaved);
+    delBtn.disabled = busy;
+  }
+}
 
 function closeChapterMenu() {
   const menu = el("liveChapterMenu");
@@ -3250,15 +3363,31 @@ function renderChapterMenuList(activeIdx = 0) {
       : `유튜브 챕터 (${chapters.length}개)`;
   }
   if (badgeEl && isGen) {
-    badgeEl.textContent = isAiGen ? "AI 요약 자동 생성" : "구간 요약 자동 생성";
-    badgeEl.classList.add("chapter-pop-status");
-    badgeEl.classList.toggle("is-ai-generated", isAiGen);
-    badgeEl.classList.toggle("is-extractive-generated", isExtGen);
-    badgeEl.classList.remove("hidden");
+    setChapterStatusBadge(
+      state.liveChapterRestored
+        ? isAiGen
+          ? "저장본 · AI 챕터"
+          : "저장본 · 구간 요약"
+        : isAiGen
+        ? "AI 요약 자동 생성"
+        : "구간 요약 자동 생성",
+      { mode: chapSource, visible: true }
+    );
   } else if (badgeEl && !isGen) {
     badgeEl.classList.remove("is-ai-generated", "is-extractive-generated");
   }
+  syncChapterPopoverControls();
   listEl.innerHTML = "";
+  if (!chapters.length) {
+    const empty = document.createElement("div");
+    empty.className = "chapter-menu-empty";
+    empty.style.cssText = "padding:14px 12px;font-size:12px;color:#94a3b8;text-align:center;";
+    empty.textContent = state.liveChapterBusy
+      ? "선택한 언어로 챕터를 생성하고 있습니다..."
+      : "표시할 챕터가 없습니다. 상단의 ✨ AI 또는 ↻ 버튼으로 바로 생성할 수 있습니다.";
+    listEl.appendChild(empty);
+    return;
+  }
   chapters.forEach((ch, idx) => {
     const startSec = Number(ch.start_sec || 0);
     const disp = getChapterDisplayTitle(ch, idx);
@@ -3309,29 +3438,30 @@ function renderChapterMenuList(activeIdx = 0) {
   });
 }
 
-async function translateLiveChaptersAsync(token) {
+async function translateLiveChaptersAsync(token, { targetLang = "", forceRefresh = false } = {}) {
   if (isGeneratedChapterSource(state.liveChapterSource)) return;
   const chapters = Array.isArray(state.liveChapters) ? state.liveChapters : [];
   if (!chapters.length) return;
-  const activeSrcLang = state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto";
-  const targetLang = resolvePlayerTargetLangForSource(activeSrcLang);
-  const needsTranslate = chapters.some((ch) => {
-    const t = String(ch.title || "").trim();
-    if (!t) return false;
-    if (targetLang === "ko") return !/[가-힣]/.test(t);
-    return /[가-힣\u3040-\u30ff\u4e00-\u9fff]/.test(t);
-  });
-  const badge = el("liveChapterTranslateState");
+  const resolvedLang = normalizeChapterLangClient(targetLang || resolvePreferredChapterLang(), "ko");
+  state.liveChapterLang = resolvedLang;
+  const needsTranslate =
+    forceRefresh ||
+    chapters.some((ch) => {
+      const t = String(ch.title || "").trim();
+      if (!t) return false;
+      if (resolvedLang === "ko") return !/[가-힣]/.test(t);
+      if (resolvedLang === "ja") return !/[\u3040-\u30ff]/.test(t);
+      if (resolvedLang === "zh") return !/[\u4e00-\u9fff]/.test(t);
+      return /[가-힣\u3040-\u30ff\u4e00-\u9fff]/.test(t) || resolvedLang !== "en";
+    });
   if (!needsTranslate) {
-    if (badge) badge.classList.add("hidden");
+    setChapterStatusBadge("", { visible: false });
+    syncChapterPopoverControls();
     return;
   }
   const tgtLabelMap = { ko: "한국어", en: "영어", ja: "일본어", zh: "중국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
-  const tgtLabel = tgtLabelMap[targetLang] || targetLang.toUpperCase();
-  if (badge) {
-    badge.textContent = `${tgtLabel} 번역 중...`;
-    badge.classList.remove("hidden");
-  }
+  const tgtLabel = tgtLabelMap[resolvedLang] || resolvedLang.toUpperCase();
+  setChapterStatusBadge(`${tgtLabel} 번역 중...`, { visible: true });
   try {
     const translator = el("playerTranslatorBackend")?.value || "llm_local";
     const translatorModel =
@@ -3343,19 +3473,27 @@ async function translateLiveChaptersAsync(token) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         titles: chapters.map((ch) => String(ch.title || "")),
+        chapter_starts: chapters.map((ch) => Number(ch.start_sec || 0)),
+        media_identity: state.liveVideoPath || "",
+        video_id: state.liveChapterVideoId || "",
+        media_title: state.liveMediaTitle || "",
         source_lang: el("playerSourceLang")?.value || "auto",
-        target_lang: targetLang,
+        target_lang: resolvedLang,
         translator_backend: translator,
         translator_model: translatorModel,
         llm_base_url: el("playerLlmBaseUrl")?.value.trim() || "",
+        force_refresh: Boolean(forceRefresh),
       }),
     });
     if (!res.ok || token !== _chapterTranslateToken) {
-      if (badge && token === _chapterTranslateToken) badge.classList.add("hidden");
+      if (token === _chapterTranslateToken) setChapterStatusBadge("", { visible: false });
       return;
     }
     const data = await res.json();
     if (token !== _chapterTranslateToken) return;
+    if (Array.isArray(data.variants)) {
+      state.liveChapterVariants = data.variants;
+    }
     const trList = Array.isArray(data.translated_titles) ? data.translated_titles : [];
     let anyTranslated = false;
     trList.forEach((trTitle, idx) => {
@@ -3364,32 +3502,37 @@ async function translateLiveChaptersAsync(token) {
       if (cleanTr && cleanTr !== state.liveChapters[idx].title) {
         state.liveChapters[idx].translated_title = cleanTr;
         anyTranslated = true;
+      } else if (forceRefresh) {
+        state.liveChapters[idx].translated_title = "";
       }
     });
-    if (badge) {
-      if (anyTranslated) {
-        badge.textContent = "한국어 번역됨";
-        badge.classList.remove("hidden");
-      } else {
-        badge.classList.add("hidden");
-      }
+    if (anyTranslated) {
+      state.liveChapterRestored = true;
+      setChapterStatusBadge(data.saved_hit ? "저장본 즉시 로드" : `${tgtLabel} 번역 저장됨`, { visible: true });
+    } else {
+      setChapterStatusBadge("", { visible: false });
     }
     _bufferRenderCache.lastChapterKey = "";
     renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
-    if (anyTranslated) {
+    if (anyTranslated || forceRefresh) {
       const curActiveIdx = Number(el("liveChapterBtn")?.dataset.activeIdx || 0);
       renderChapterMenuList(curActiveIdx);
       positionChapterMenu();
+    } else {
+      syncChapterPopoverControls();
     }
     syncCurrentChapterUI(el("liveVideo")?.currentTime || 0);
   } catch {
-    if (badge && token === _chapterTranslateToken) {
-      badge.classList.add("hidden");
+    if (token === _chapterTranslateToken) {
+      setChapterStatusBadge("", { visible: false });
     }
   }
 }
 
-function setupChaptersForMedia(chapters, { source = "" } = {}) {
+function setupChaptersForMedia(
+  chapters,
+  { source = "", lang = "", restored = false, variants = null, skipAutoTranslate = false } = {}
+) {
   _chapterTranslateToken += 1;
   const curToken = _chapterTranslateToken;
   closeChapterMenu();
@@ -3402,10 +3545,16 @@ function setupChaptersForMedia(chapters, { source = "" } = {}) {
     source: String(ch?.source || inferredSource || "official"),
   }));
   state.liveChapterSource = state.liveChapters.length ? inferredSource : "";
+  state.liveChapterRestored = Boolean(restored && state.liveChapters.length > 0);
+  if (Array.isArray(variants)) {
+    state.liveChapterVariants = variants;
+  }
+  if (lang) {
+    state.liveChapterLang = normalizeChapterLangClient(lang, "ko");
+  }
 
   const wrap = el("liveChapterWrap");
   const labelEl = el("liveChapterLabel");
-  const badgeEl = el("liveChapterTranslateState");
   const isGen = isGeneratedChapterSource(state.liveChapterSource);
   if (wrap) {
     wrap.classList.toggle("is-generated-chapters", isGen);
@@ -3422,9 +3571,10 @@ function setupChaptersForMedia(chapters, { source = "" } = {}) {
     return;
   }
 
-  if (!state.liveChapters.length) {
+  const hasVariants = Array.isArray(state.liveChapterVariants) && state.liveChapterVariants.length > 0;
+  if (!state.liveChapters.length && !hasVariants) {
     wrap.classList.add("hidden");
-    if (badgeEl) badgeEl.classList.add("hidden");
+    setChapterStatusBadge("", { visible: false });
     _bufferRenderCache.lastChapterKey = "";
     renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
     return;
@@ -3434,19 +3584,271 @@ function setupChaptersForMedia(chapters, { source = "" } = {}) {
   renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
   renderChapterMenuList(0);
   syncCurrentChapterUI(el("liveVideo")?.currentTime || 0);
-  if (state.liveChapterSource === "official") {
-    void translateLiveChaptersAsync(curToken);
+  if (state.liveChapterSource === "official" && state.liveChapters.length > 0 && !skipAutoTranslate) {
+    void translateLiveChaptersAsync(curToken, { targetLang: state.liveChapterLang });
   }
 }
 
-function applySummaryChaptersIfMissing(summary) {
-  // 유튜브 공식 챕터가 이미 있는 영상은 원 챕터를 유지
-  if (state.liveChapterSource === "official" && Array.isArray(state.liveChapters) && state.liveChapters.length > 0) {
+async function restoreSavedChaptersForMedia(videoPath, mediaMeta = null) {
+  if (!videoPath || typeof fetch !== "function") return;
+  const token = ++_chapterRestoreToken;
+  const prefLang = resolvePreferredChapterLang();
+  const hasOfficial = Array.isArray(mediaMeta?.chapters) && mediaMeta.chapters.length > 0;
+  const videoId = String(mediaMeta?.video_id || state.liveChapterVideoId || "");
+  try {
+    const qs = new URLSearchParams({
+      media_identity: videoPath,
+      video_id: videoId,
+      lang: prefLang,
+      prefer_official: hasOfficial ? "true" : "false",
+    });
+    const res = await fetch(`/api/chapters?${qs.toString()}`);
+    if (!res.ok || token !== _chapterRestoreToken || state.liveVideoPath !== videoPath) return;
+    const data = await res.json();
+    if (token !== _chapterRestoreToken || state.liveVideoPath !== videoPath) return;
+
+    const variants = Array.isArray(data.variants) ? data.variants : [];
+    state.liveChapterVariants = variants;
+    const track = data.active_track;
+    if (track && Array.isArray(track.chapters) && track.chapters.length > 0) {
+      if (hasOfficial && track.source_kind === "official" && track.chapters.length === mediaMeta.chapters.length) {
+        const mergedOfficial = mediaMeta.chapters.map((origCh, idx) => ({
+          ...origCh,
+          translated_title: String(track.chapters[idx]?.translated_title || origCh.translated_title || ""),
+          source: "official",
+        }));
+        setupChaptersForMedia(mergedOfficial, {
+          source: "official",
+          lang: track.lang || prefLang,
+          restored: true,
+          variants,
+          skipAutoTranslate: normalizeChapterLangClient(track.lang) === prefLang,
+        });
+        setChapterStatusBadge("저장본 즉시 로드", { visible: true });
+      } else {
+        setupChaptersForMedia(track.chapters, {
+          source: track.source_kind || "ai_summary",
+          lang: track.lang || prefLang,
+          restored: true,
+          variants,
+          skipAutoTranslate: true,
+        });
+      }
+    } else {
+      syncChapterPopoverControls();
+    }
+  } catch {
+    // 저장 챕터 조회 실패는 재생 흐름에 영향 주지 않음
+  }
+}
+
+async function switchOrGenerateChapters({ sourceKind = "", targetLang = "", forceRefresh = false } = {}) {
+  if (!state.liveVideoPath || state.liveChapterBusy) return;
+  const effSrc = sourceKind || getEffectiveChapterSourceKind();
+  const effLang = normalizeChapterLangClient(targetLang || state.liveChapterLang || resolvePreferredChapterLang(), "ko");
+
+  if (!forceRefresh && effSrc === "official" && hasSavedChapterVariant("official", effLang) === false && Array.isArray(state.liveOfficialChapters) && state.liveOfficialChapters.length > 0) {
+    // 공식 원문 챕터로 되돌릴 수 있으므로 일단 세팅 후 번역 시도
+    setupChaptersForMedia(state.liveOfficialChapters, {
+      source: "official",
+      lang: effLang,
+      restored: false,
+      variants: state.liveChapterVariants,
+      skipAutoTranslate: true,
+    });
+    await translateLiveChaptersAsync(++_chapterTranslateToken, { targetLang: effLang, forceRefresh: false });
+    return;
+  }
+
+  state.liveChapterBusy = true;
+  state.liveChapterLang = effLang;
+  syncChapterPopoverControls();
+  renderChapterMenuList(Number(el("liveChapterBtn")?.dataset.activeIdx || 0));
+  const tgtLabelMap = { ko: "한국어", en: "영어", ja: "일본어", zh: "중국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
+  const tgtLabel = tgtLabelMap[effLang] || effLang.toUpperCase();
+  setChapterStatusBadge(`${tgtLabel} ${forceRefresh ? "재생성 중..." : "처리 중..."}`, {
+    mode: effSrc === "ai_summary" ? "ai_summary" : "status",
+    visible: true,
+  });
+
+  try {
+    if (!forceRefresh && hasSavedChapterVariant(effSrc, effLang)) {
+      const qs = new URLSearchParams({
+        media_identity: state.liveVideoPath,
+        video_id: state.liveChapterVideoId || "",
+        lang: effLang,
+        source_kind: effSrc,
+      });
+      const getRes = await fetch(`/api/chapters?${qs.toString()}`);
+      if (getRes.ok) {
+        const getData = await getRes.json();
+        if (getData.active_track && Array.isArray(getData.active_track.chapters) && getData.active_track.chapters.length) {
+          const loaded = getData.active_track;
+          setupChaptersForMedia(loaded.chapters, {
+            source: loaded.source_kind || effSrc,
+            lang: loaded.lang || effLang,
+            restored: true,
+            variants: Array.isArray(getData.variants) ? getData.variants : state.liveChapterVariants,
+            skipAutoTranslate: true,
+          });
+          return;
+        }
+      }
+    }
+
+    const translator = el("playerTranslatorBackend")?.value || "llm_local";
+    const translatorModel =
+      translator === "llm_local"
+        ? state.localLlmModel || null
+        : translator === "openai_compat"
+        ? el("playerRemoteLlmModel")?.value?.trim() || el("playerLlmModel")?.value?.trim() || null
+        : null;
+    const payload = {
+      media_identity: state.liveVideoPath,
+      video_id: state.liveChapterVideoId || "",
+      media_title: state.liveMediaTitle || "",
+      duration_sec: Number(state.liveDurationSec || el("liveVideo")?.duration || 0),
+      source_kind: effSrc === "extractive_summary" ? "ai_summary" : effSrc,
+      source_lang: state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto",
+      target_lang: effLang,
+      chapters: Array.isArray(state.liveOfficialChapters) ? state.liveOfficialChapters : [],
+      session_id: state.liveSessionId || state.liveExportSessionId || "",
+      translator_backend: translator,
+      translator_model: translatorModel,
+      llm_base_url: el("playerLlmBaseUrl")?.value?.trim() || "",
+      allow_cc_fallback: true,
+      force_refresh: Boolean(forceRefresh),
+    };
+    if (!payload.session_id && Array.isArray(state.liveSegments) && state.liveSegments.length) {
+      payload.segments = state.liveSegments.map((s, idx) => ({
+        index: Number(s.index || idx + 1),
+        start_sec: Number(s.start_sec || 0),
+        end_sec: Number(s.end_sec || 0),
+        source_text: String(s.source_text || ""),
+        translated_text: String(s.translated_text || ""),
+      }));
+    }
+
+    const res = await fetch("/api/chapters/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "챕터 생성에 실패했습니다.");
+    }
+    const track = data.track;
+    const variants = Array.isArray(data.variants) ? data.variants : state.liveChapterVariants;
+    if (track && Array.isArray(track.chapters) && track.chapters.length) {
+      setupChaptersForMedia(track.chapters, {
+        source: track.source_kind || effSrc,
+        lang: track.lang || effLang,
+        restored: true,
+        variants,
+        skipAutoTranslate: true,
+      });
+    } else {
+      state.liveChapterVariants = variants;
+    }
+    if (data.summary && typeof liveSummaryCtrl !== "undefined" && liveSummaryCtrl) {
+      const sumTarget = normalizeChapterLangClient(
+        typeof resolveSummaryTargetLang === "function"
+          ? resolveSummaryTargetLang(resolvePlayerTargetLangForSource(state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto"))
+          : effLang
+      );
+      if (effLang === sumTarget) {
+        liveSummaryCtrl.summary = data.summary;
+        liveSummaryCtrl.lastCached = Boolean(data.cached);
+        liveSummaryCtrl.markdown = buildClientSummaryMarkdown(data.summary);
+        liveSummaryCtrl.render?.();
+      }
+    }
+    showToast(
+      forceRefresh ? "챕터 재생성 완료" : "챕터 저장 · 적용",
+      `${tgtLabel} 챕터(${track?.chapters?.length || 0}개)를 저장해 바로 적용했습니다.`
+    );
+  } catch (err) {
+    showToast("챕터 처리 실패", err?.message || "요청을 완료하지 못했습니다.", true);
+    setChapterStatusBadge("", { visible: false });
+  } finally {
+    state.liveChapterBusy = false;
+    syncChapterPopoverControls();
+    renderChapterMenuList(Number(el("liveChapterBtn")?.dataset.activeIdx || 0));
+  }
+}
+
+async function deleteCurrentSavedChapterTrack() {
+  if (!state.liveVideoPath || state.liveChapterBusy) return;
+  const curSrc = getEffectiveChapterSourceKind();
+  const curLang = normalizeChapterLangClient(state.liveChapterLang || resolvePreferredChapterLang(), "ko");
+  state.liveChapterBusy = true;
+  syncChapterPopoverControls();
+  try {
+    const qs = new URLSearchParams({
+      media_identity: state.liveVideoPath,
+      video_id: state.liveChapterVideoId || "",
+      source_kind: curSrc,
+      lang: curLang,
+    });
+    const res = await fetch(`/api/chapters?${qs.toString()}`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "챕터 삭제 실패");
+    const variants = Array.isArray(data.variants) ? data.variants : [];
+    state.liveChapterVariants = variants;
+    if (variants.length > 0) {
+      const nextVar = variants[0];
+      const nextQs = new URLSearchParams({
+        media_identity: state.liveVideoPath,
+        video_id: state.liveChapterVideoId || "",
+        lang: nextVar.lang || "ko",
+        source_kind: nextVar.source_kind || "",
+      });
+      const nextRes = await fetch(`/api/chapters?${nextQs.toString()}`);
+      const nextData = nextRes.ok ? await nextRes.json() : null;
+      if (nextData?.active_track?.chapters?.length) {
+        setupChaptersForMedia(nextData.active_track.chapters, {
+          source: nextData.active_track.source_kind,
+          lang: nextData.active_track.lang,
+          restored: true,
+          variants,
+          skipAutoTranslate: true,
+        });
+      }
+    } else if (Array.isArray(state.liveOfficialChapters) && state.liveOfficialChapters.length > 0) {
+      setupChaptersForMedia(state.liveOfficialChapters, {
+        source: "official",
+        lang: curLang,
+        restored: false,
+        variants: [],
+        skipAutoTranslate: true,
+      });
+    } else {
+      setupChaptersForMedia([], { source: "", variants: [] });
+    }
+    showToast("챕터 삭제 완료", `${curLang.toUpperCase()} 저장 챕터를 삭제했습니다.`);
+  } catch (err) {
+    showToast("챕터 삭제 실패", err?.message || "처리 중 오류가 발생했습니다.", true);
+  } finally {
+    state.liveChapterBusy = false;
+    syncChapterPopoverControls();
+    renderChapterMenuList(Number(el("liveChapterBtn")?.dataset.activeIdx || 0));
+  }
+}
+
+function applySummaryChaptersIfMissing(summary, extra = null) {
+  if (extra && Array.isArray(extra.chapter_variants)) {
+    state.liveChapterVariants = extra.chapter_variants;
+    syncChapterPopoverControls();
+  }
+  const hasOfficial = state.liveChapterSource === "official" && Array.isArray(state.liveChapters) && state.liveChapters.length > 0;
+  // 유튜브 공식 챕터가 이미 활성화되어 있고 사용자가 공식 챕터를 보는 중이면 원 챕터를 유지
+  if (hasOfficial) {
     return;
   }
   const timeline = Array.isArray(summary?.timeline) ? summary.timeline : [];
   if (!timeline.length) {
-    if (isGeneratedChapterSource(state.liveChapterSource)) {
+    if (!state.liveChapterRestored && isGeneratedChapterSource(state.liveChapterSource)) {
       setupChaptersForMedia([], { source: "" });
     }
     return;
@@ -3460,7 +3862,12 @@ function applySummaryChaptersIfMissing(summary) {
     summary: String(item?.summary || "").replace(/\*\*/g, "").trim(),
     source: srcKind,
   }));
-  setupChaptersForMedia(generated, { source: srcKind });
+  setupChaptersForMedia(generated, {
+    source: srcKind,
+    lang: summary?.target_lang || state.liveChapterLang || "ko",
+    restored: false,
+    variants: Array.isArray(extra?.chapter_variants) ? extra.chapter_variants : null,
+  });
 }
 
 function syncCurrentChapterUI(curSec) {
@@ -4534,9 +4941,21 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
     }
     attachPairedAudioMeta(video, pairedAudio, hlsAttached ? null : mediaMeta);
     setupYouTubeQualityForMedia(videoPath, mediaMeta);
-    setupChaptersForMedia(mediaMeta?.chapters || []);
+    state.liveOfficialChapters = Array.isArray(mediaMeta?.chapters)
+      ? mediaMeta.chapters.map((c) => ({ ...c, source: "official" }))
+      : [];
+    state.liveChapterVideoId = String(mediaMeta?.video_id || "");
+    state.liveChapterVariants = [];
+    state.liveChapterRestored = false;
+    state.liveChapterLang = resolvePreferredChapterLang();
+    setupChaptersForMedia(mediaMeta?.chapters || [], {
+      source: state.liveOfficialChapters.length ? "official" : "",
+      lang: state.liveChapterLang,
+      variants: [],
+    });
     state.liveYoutubeSubtitleInfo = mediaMeta?.subtitle_info || null;
     rebuildLiveTranscript([]);
+    void restoreSavedChaptersForMedia(videoPath, mediaMeta);
     setBufferedAheadLabel(0);
     setLiveStatusBadge("idle");
     el("liveStatusMessage").textContent = mediaMeta?.title
@@ -7149,6 +7568,33 @@ function setupLivePlayerControls() {
     menu.classList.remove("hidden");
     btn.setAttribute("aria-expanded", "true");
     positionChapterMenu();
+  });
+  el("liveChapterSrcOfficialBtn")?.addEventListener("click", (evt) => {
+    evt.stopPropagation();
+    void switchOrGenerateChapters({ sourceKind: "official", targetLang: state.liveChapterLang });
+  });
+  el("liveChapterSrcAiBtn")?.addEventListener("click", (evt) => {
+    evt.stopPropagation();
+    void switchOrGenerateChapters({ sourceKind: "ai_summary", targetLang: state.liveChapterLang });
+  });
+  el("liveChapterLangSelect")?.addEventListener("change", (evt) => {
+    const newLang = normalizeChapterLangClient(evt.target?.value, "ko");
+    void switchOrGenerateChapters({
+      sourceKind: getEffectiveChapterSourceKind(),
+      targetLang: newLang,
+    });
+  });
+  el("liveChapterRetryBtn")?.addEventListener("click", (evt) => {
+    evt.stopPropagation();
+    void switchOrGenerateChapters({
+      sourceKind: getEffectiveChapterSourceKind(),
+      targetLang: state.liveChapterLang,
+      forceRefresh: true,
+    });
+  });
+  el("liveChapterDeleteBtn")?.addEventListener("click", (evt) => {
+    evt.stopPropagation();
+    void deleteCurrentSavedChapterTrack();
   });
   document.addEventListener("click", (evt) => {
     const menu = el("liveChapterMenu");
@@ -10154,7 +10600,7 @@ liveSummaryCtrl = createSummaryController({
       });
     }
   },
-  onSummaryChange: (summary) => applySummaryChaptersIfMissing(summary),
+  onSummaryChange: (summary, extra) => applySummaryChaptersIfMissing(summary, extra),
 });
 
 batchSummaryCtrl = createSummaryController({

@@ -720,3 +720,64 @@ test("renderAutoRoutingBar and summary chips display live auto-routed ASR model 
   assert.match(ctx.document.getElementById("playerQuickProfileChipText").textContent, /🎤 영어·Parakeet/);
   assert.match(ctx.document.getElementById("playerQuickProfileBtn").title, /en-orig/);
 });
+
+test("restoreSavedChaptersForMedia restores persisted chapters cleanly and skips duplicate official translation", async () => {
+  const fetchCalls = [];
+  const { ctx, state, elements } = bootUiRuntime({
+    fetchImpl: async (url) => {
+      fetchCalls.push(String(url));
+      if (String(url).startsWith("/api/chapters?")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            variants: [
+              { source_kind: "official", lang: "ko", chapter_count: 2 },
+              { source_kind: "ai_summary", lang: "ja", chapter_count: 2 },
+            ],
+            active_track: {
+              source_kind: "official",
+              lang: "ko",
+              chapters: [
+                { start_sec: 0, title: "Intro", translated_title: "저장된 도입" },
+                { start_sec: 120, title: "Lighting", translated_title: "저장된 조명" },
+              ],
+            },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+
+  state.liveVideoPath = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  state.liveDurationSec = 300;
+  state.liveOfficialChapters = [
+    { start_sec: 0, title: "Intro" },
+    { start_sec: 120, title: "Lighting" },
+  ];
+
+  await ctx.restoreSavedChaptersForMedia(state.liveVideoPath, {
+    video_id: "dQw4w9WgXcQ",
+    chapters: state.liveOfficialChapters,
+  });
+
+  assert.equal(state.liveChapterRestored, true);
+  assert.equal(state.liveChapterVariants.length, 2);
+  assert.equal(state.liveChapters[0].translated_title, "저장된 도입");
+  assert.equal(state.liveChapters[1].translated_title, "저장된 조명");
+  assert.equal(fetchCalls.some((u) => u.includes("/api/youtube/chapters/translate")), false);
+
+  // 디스크 캐시 현황에 챕터 저장 통계가 함께 표시됨
+  ctx.renderSystemCacheStats({
+    session_state: { count: 2, completed_count: 2, compressed_bytes: 1024 },
+    translation_cache: { count: 10 },
+    chapter_cache: { count: 4, compressed_bytes: 2048 },
+    youtube_cache: { disk_bytes: 0, limit_mb: 1024, usage_percent: 0 },
+    preview_cache: { bytes: 0 },
+    temp_files: { bytes: 0 },
+    total_buffer_bytes: 0,
+  });
+  assert.match(elements.get("cacheStatsSummary").textContent, /챕터 4건/);
+});
