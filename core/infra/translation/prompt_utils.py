@@ -287,7 +287,7 @@ def _language_pair_style_rule(
             if register_mode == "polite"
             else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines): use plain 1st-person pronouns ('나/내가/나랑/우리' and '내 새로운/내 전체' — NEVER humble '저/제가/저랑/제 새로운'), for 2nd-person 'you' omit naturally or use '네가/네/너/너한테' (NEVER stiff '당신/당신의/당신이'), use plain helper verbs ('보여줄게/알려줄게/안내해 줄게' — NEVER humble '보여드릴게/안내해 드릴게'), omit listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' instead of '보실 수 있을꺼야', '마음에 드신다면'), NEVER use polite endings (~요/~죠/~세요/~습니다), and write standard '-ㄹ 거야' spacing (NEVER '-ㄹ꺼야'); "
             if register_mode == "casual"
-            else "defaulting consistently to natural casual speech (자연스러운 반말 ~어/~야/~지/~네) with plain 1st-person ('나/내가/나랑/내 새로운' — NEVER humble '저/제가/저랑/제'), plain helper verbs ('보여줄게/알려줄게' — NEVER '보여드릴게'), natural 2nd-person ('네가/네/너' or natural omission — NEVER stiff '당신/당신의/당신이'), and without listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' — NEVER '보실 수 있을꺼야', '마음에 드신다면') for vlogs, narration, and casual dialogue — NEVER slip into polite endings (~요/~죠/~세요/~습니다) mid-line or mid-batch unless `Register: polite` or speaker context clearly uses ~해요/~예요; "
+            else "choose ONE consistent speech register matching the video's tone and [Previous Context] (use natural polite ~해요/~예요 for tutorials, lectures, reviews, and calm narration, OR natural casual 반말 ~어/~야/~지 with plain '나/내·네가/네·보여줄게' and no '-시-' for fast vlogs, chatter, and peer dialogue) — NEVER alternate between polite (~요/~죠/~습니다) and casual (~어/~야) for the same speaker; "
         )
         pacing_rule = (
             dub_clause

@@ -188,6 +188,11 @@ class PipelineOptions:
         repr=False,
         compare=False,
     )
+    reference_subtitle_extractor: Optional[Callable[[], Any]] = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
     mux_source_resolver: Optional[Callable[[], Path]] = field(
         default=None,
         repr=False,
@@ -308,6 +313,11 @@ class LivePlayerOptions:
     asr_initial_prompt: str = ""
     asr_hotwords: str = ""
     subtitle_extractor: Optional[Callable[[], Any]] = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
+    reference_subtitle_extractor: Optional[Callable[[], Any]] = field(
         default=None,
         repr=False,
         compare=False,

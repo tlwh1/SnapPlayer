@@ -103,6 +103,7 @@ from core.infra.translation.register_consistency import (
     SpeakerRegisterTracker,
     format_bilingual_context_entry,
 )
+from core.infra.translation.register_policy import decide_auto_register_from_media
 from core.infra.translation.terminology_ko import (
     correct_korean_translation_calques,
     extract_custom_glossary_keys,
@@ -270,6 +271,7 @@ class LivePlayerSession:
         self._register_tracker = SpeakerRegisterTracker(
             preferred_register=getattr(options, "preferred_register", "auto") or "auto"
         )
+        self._auto_register_probed: bool = False
         self._retranslate_subtitles: Optional[ExtractedSubtitles] = preloaded_retranslate_subtitles
         self._speaker_refs: dict[str, dict[str, Any]] = {}
         self._speaker_cluster_refs: dict[str, list[dict[str, Any]]] = {}
@@ -285,6 +287,92 @@ class LivePlayerSession:
             self._restore_saved_state()
         if self._locked_source_lang:
             self._lang_lock_tracker.force_lock(self._locked_source_lang)
+
+    def _ensure_auto_register_resolved(
+        self,
+        *,
+        reference_segments: Optional[Sequence[Any]] = None,
+        fallback_segments: Optional[Sequence[Any]] = None,
+        source_lang: Optional[str] = None,
+        sample_source: str = "reference_subtitles",
+    ) -> None:
+        """자동 말투(`auto`) 모드일 때 참고 자막·발화 밀도·메타데이터로 세션 말투를 1회 사전 확정합니다."""
+        pref = str(getattr(self.options, "preferred_register", "auto") or "auto").strip().lower()
+        if pref in ("polite", "casual"):
+            return
+        with self._cond:
+            if self._register_tracker.auto_decision is not None:
+                return
+            already_probed = self._auto_register_probed
+            eff_src = str(source_lang or self.detected_language or self.options.source_lang or "en")
+            eff_tgt = self._effective_target_lang(eff_src)
+        if not (eff_tgt or "ko").strip().lower().startswith("ko"):
+            return
+
+        chosen_segs: list[Any] = list(reference_segments or ())
+        chosen_source = sample_source
+
+        if not chosen_segs and not already_probed:
+            with self._cond:
+                self._auto_register_probed = True
+            ref_fn = getattr(self.options, "reference_subtitle_extractor", None)
+            if callable(ref_fn):
+                try:
+                    extracted_ref = ref_fn()
+                    if extracted_ref is not None and getattr(extracted_ref, "segments", None):
+                        if len(extracted_ref.segments) >= 4:
+                            chosen_segs = list(extracted_ref.segments)
+                            chosen_source = "reference_subtitles"
+                except Exception as exc:
+                    logger.debug("자동 말투 참고 유튜브 자막 조회 생략: %s", exc)
+            elif self.options.video_path.is_file():
+                has_sidecar = any(
+                    self.options.video_path.with_suffix(ext).is_file()
+                    for ext in (".srt", ".vtt", ".smi", ".ass", ".ssa")
+                )
+                if has_sidecar:
+                    try:
+                        extracted_local = extract_local_subtitle_segments(
+                            self.options.video_path,
+                            source_lang=self.options.source_lang,
+                            target_lang=eff_tgt,
+                            prefer_existing_subtitles=True,
+                            prefer_hardsub_ocr=False,
+                            ignore_sidecar=False,
+                            ffmpeg_bin=self._settings.ffmpeg_bin,
+                            ffprobe_bin=self._settings.ffprobe_bin,
+                        )
+                        if extracted_local is not None and getattr(extracted_local, "segments", None):
+                            if len(extracted_local.segments) >= 4:
+                                chosen_segs = list(extracted_local.segments)
+                                chosen_source = "reference_subtitles"
+                    except Exception as exc:
+                        logger.debug("자동 말투 참고 로컬 자막 조회 생략: %s", exc)
+
+        if not chosen_segs and fallback_segments:
+            chosen_segs = list(fallback_segments)
+            chosen_source = "first_asr_chunk"
+        elif not chosen_segs:
+            chosen_source = "metadata_only"
+
+        decision = decide_auto_register_from_media(
+            chosen_segs,
+            source_lang=eff_src,
+            media_title=str(getattr(self.options, "media_title", "") or self.options.video_path.stem or ""),
+            media_context=str(getattr(self.options, "media_context", "") or ""),
+            sample_source=chosen_source,
+        )
+        with self._cond:
+            if self._register_tracker.auto_decision is None:
+                self._register_tracker.apply_auto_decision(decision)
+                logger.info(
+                    "실시간 세션 %s 자동 말투 확정: %s (polite=%.2f, casual=%.2f, lock=%s)",
+                    self.session_id,
+                    decision.reason,
+                    decision.polite_score,
+                    decision.casual_score,
+                    decision.lock_session,
+                )
 
     def _apply_restored_snapshot_in_memory(self, snap: SavedSessionState) -> None:
         """소스 전환 전 보관해 둔 직전 작업본을 재추론 없이 즉시 복원합니다."""
@@ -2340,6 +2428,11 @@ class LivePlayerSession:
                     continue
 
             eff_tgt_ext = self._effective_target_lang(self.detected_language)
+            self._ensure_auto_register_resolved(
+                reference_segments=segs,
+                source_lang=self.detected_language,
+                sample_source="reference_subtitles",
+            )
             try:
                 translated = translate_chunk_with_cache(
                     batch_segs,
@@ -3340,6 +3433,11 @@ class LivePlayerSession:
                                 }
                             )
 
+                self._ensure_auto_register_resolved(
+                    fallback_segments=batch_segs,
+                    source_lang=self.detected_language,
+                    sample_source="first_asr_chunk",
+                )
                 try:
                     translate_chunk_with_cache(
                         batch_segs,

@@ -14,17 +14,15 @@ from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
 from core.infra.translation.prompt_utils import normalize_korean_future_spelling
+from core.infra.translation.register_policy import (
+    JA_CASUAL_END_RE as _JA_CASUAL_END_RE,
+    JA_POLITE_END_RE as _JA_POLITE_END_RE,
+    RegisterDecision,
+    detect_explicit_source_register,
+)
 
 _STAGE_TAG_ONLY_RE = re.compile(r"^[\[(].*[\])]$")
 _TRAILING_PUNCT_RE = re.compile(r"(?P<body>.*?)(?P<punct>[.?!~\s\"”’\)\]]*)$", re.DOTALL)
-
-# 일본어 원문이 명확한 정중체(です/ます) 또는 단정 반말(だ/じゃん)인지 판별
-_JA_POLITE_END_RE = re.compile(
-    r"(?:です|ます|ません|でした|ましょう|でしょうか|でございます|ください|なさい|ませんか)[かとねよな]?[。．.?!~！？」』\s]*$"
-)
-_JA_CASUAL_END_RE = re.compile(
-    r"(?:だ|だろ|だろう|じゃん|ぜ|ぞ|かな|だわ|だよ|だね|ちゃう|てる|てた)[。．.?!！？」』\s]*$"
-)
 
 # 한국어 요체 종결 중 명사 어근('-요') 오탐 방지 목록
 _NOMINAL_YO_STEMS = (
@@ -212,16 +210,8 @@ def detect_korean_register(text: str) -> Optional[str]:
 
 
 def source_marked_register(source_text: str, source_lang: str = "en") -> Optional[str]:
-    """원문 자체에 명시적인 존대/반말 문법 표지가 있는 경우(현재 일본어)만 반환합니다."""
-    lang = (source_lang or "").split("-")[0].strip().lower()
-    src = (source_text or "").strip()
-    if not src or lang != "ja":
-        return None
-    if _JA_POLITE_END_RE.search(src):
-        return "polite"
-    if _JA_CASUAL_END_RE.search(src):
-        return "casual"
-    return None
+    """원문 자체에 명시적인 존대/반말 문법 표지가 있는 경우(일본어·중국어·유럽어) 반환합니다."""
+    return detect_explicit_source_register(source_text, source_lang)
 
 
 # 순서 중요: 구체적 어미부터 일반 어미 순으로 변환
@@ -709,11 +699,13 @@ def convert_korean_register(
 
 @dataclass
 class SpeakerRegisterTracker:
-    """화자별 한국어 말투(존댓말/반말) 누적 빈도를 추적하고 일정 신뢰도 이상 시 고정합니다."""
+    """화자별 한국어 말투(존댓말/반말) 일관성 잠금 및 사전 정책 결정(`RegisterDecision`) 유지 관리자."""
 
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     locked: dict[str, str] = field(default_factory=dict)
     preferred_register: str = "auto"
+    auto_decision: Optional[RegisterDecision] = None
+    session_locked_register: Optional[str] = None
 
     def _normalized_pref(self) -> Optional[str]:
         pref = (self.preferred_register or "auto").strip().lower()
@@ -724,23 +716,47 @@ class SpeakerRegisterTracker:
         clean = (speaker or "").strip()
         return clean if clean else "_default"
 
+    def apply_auto_decision(self, decision: RegisterDecision) -> None:
+        """참고 자막·발화 밀도·메타데이터 기반 사전 결정(`RegisterDecision`)을 트래커에 반영합니다."""
+        if self._normalized_pref() is not None:
+            return
+        if decision.register not in ("polite", "casual"):
+            return
+        self.auto_decision = decision
+        if decision.lock_session:
+            self.session_locked_register = decision.register
+            self.locked["_default"] = decision.register
+
+    def get_decision_reason(self) -> str:
+        pref = self._normalized_pref()
+        if pref == "polite":
+            return "사용자 수동 고정: 해요체"
+        if pref == "casual":
+            return "사용자 수동 고정: 반말"
+        if self.auto_decision is not None:
+            return self.auto_decision.reason
+        return ""
+
     def get_register_hint(self, speaker: str = "") -> Optional[str]:
-        """화자에게 확정된 말투가 있으면 반환하고, 없으면 가장 일관된 다수 우세 어조를 반환합니다."""
+        """화자에게 확정된 말투가 있으면 반환하고, 없으면 사전 결정 또는 누적 우세 어조를 반환합니다."""
         pref = self._normalized_pref()
         if pref is not None:
             return pref
+        if self.session_locked_register in ("polite", "casual"):
+            return self.session_locked_register
         key = self._norm_speaker(speaker)
         if key in self.locked:
             return self.locked[key]
         bucket = self.counts.get(key)
-        if not bucket:
-            return None
-        p_cnt = bucket.get("polite", 0)
-        c_cnt = bucket.get("casual", 0)
-        if p_cnt > c_cnt:
-            return "polite"
-        if c_cnt > p_cnt:
-            return "casual"
+        if bucket:
+            p_cnt = bucket.get("polite", 0)
+            c_cnt = bucket.get("casual", 0)
+            if p_cnt > c_cnt:
+                return "polite"
+            if c_cnt > p_cnt:
+                return "casual"
+        if self.auto_decision is not None and self.auto_decision.register in ("polite", "casual"):
+            return self.auto_decision.register
         return None
 
     def resolve_batch_targets(
@@ -753,11 +769,11 @@ class SpeakerRegisterTracker:
         target_lang: str = "ko",
         context_before: Optional[Sequence[str]] = None,
     ) -> list[str]:
-        """배치 내 동일 화자의 번역문을 우세/고정 어조로 일관화하고 누적 잠금을 갱신합니다."""
+        """배치 내 동일 화자의 번역문을 세션 확정 또는 우세 어조로 일관화하고 누적 잠금을 갱신합니다."""
         if not translated_texts or not (target_lang or "ko").strip().lower().startswith("ko"):
             return list(translated_texts)
 
-        # 배치 내 화자별 표본 집계 (원문에 명확한 존대/반말 표지가 있으면 별도 기록)
+        # 배치 내 화자별 표본 집계
         batch_counts: dict[str, dict[str, int]] = {}
         first_seen: dict[str, str] = {}
         for idx, ko_txt in enumerate(translated_texts):
@@ -770,15 +786,15 @@ class SpeakerRegisterTracker:
 
         ctx_reg: Optional[str] = None
         for c in reversed(list(context_before or [])):
-            # `SRC => KO` 또는 한국어 문장에서 직전 문맥 어조 추출
             part = c.split("=>", 1)[-1].strip() if "=>" in c else c
             det = detect_korean_register(part)
             if det in ("polite", "casual"):
                 ctx_reg = det
                 break
 
-        src_code = (source_lang or "en").split("-")[0].strip().lower()
         pref = self._normalized_pref()
+        session_lock = self.session_locked_register if pref is None else None
+        prior_reg = self.auto_decision.register if (pref is None and self.auto_decision is not None) else None
         speaker_target: dict[str, str] = {}
         all_keys = {
             self._norm_speaker(speakers[i] if i < len(speakers) else "")
@@ -788,6 +804,10 @@ class SpeakerRegisterTracker:
             if pref is not None:
                 speaker_target[key] = pref
                 self.locked[key] = pref
+                continue
+            if session_lock in ("polite", "casual"):
+                speaker_target[key] = session_lock
+                self.locked[key] = session_lock
                 continue
             if key in self.locked:
                 speaker_target[key] = self.locked[key]
@@ -800,10 +820,11 @@ class SpeakerRegisterTracker:
                 chosen = "polite"
             elif tot_c > tot_p:
                 chosen = "casual"
+            elif prior_reg in ("polite", "casual"):
+                chosen = prior_reg
             elif ctx_reg in ("polite", "casual"):
                 chosen = ctx_reg
             else:
-                # 명시적 존대 우세가 없으면 브이로그/혼잣말/나레이션에 자연스러운 반말(casual)을 기본 채택
                 chosen = "casual"
             speaker_target[key] = chosen
 
@@ -812,12 +833,14 @@ class SpeakerRegisterTracker:
             src_txt = source_texts[idx] if idx < len(source_texts) else ""
             key = self._norm_speaker(speakers[idx] if idx < len(speakers) else "")
             target_reg = speaker_target.get(key)
-            src_mark = None if pref is not None else source_marked_register(src_txt, source_lang)
+            # 사용자 고정 또는 세션 단일 잠금(단일 호스트·시청자 대면)일 때는 혼용 방지를 최우선으로 적용
+            allow_src_override = pref is None and session_lock is None
+            src_mark = source_marked_register(src_txt, source_lang) if allow_src_override else None
 
-            # 일본어 등에서 원문 종결이 명확하게 다른 어조면 원문 존비어를 우선 존중
             eff_target = src_mark if src_mark is not None else target_reg
+            harmonize_formal = eff_target == "polite" and (pref == "polite" or session_lock == "polite")
             harmonized = (
-                convert_korean_register(ko_txt, eff_target, harmonize_formal=(pref == "polite"))
+                convert_korean_register(ko_txt, eff_target, harmonize_formal=harmonize_formal)
                 if eff_target
                 else ko_txt
             )
@@ -828,7 +851,7 @@ class SpeakerRegisterTracker:
                 hist_b = self.counts.setdefault(key, {"polite": 0, "casual": 0})
                 hist_b[final_reg] += 1
 
-        # 표본 >= 3 및 우위 차이 >= 2 확보 시 해당 화자 어조 영구 잠금
+        # 표본 >= 3 및 우위 차이 >= 2 확보 시 해당 화자 어조 잠금
         for key in all_keys:
             if key in self.locked:
                 continue
@@ -843,11 +866,15 @@ class SpeakerRegisterTracker:
         return out
 
     def snapshot_hints(self) -> dict[str, str]:
-        """현재 화자별 고정/우세 어조 사전을 스레드 안전 스냅샷으로 반환합니다."""
+        """현재 화자별 고정/사전결정/우세 어조 사전을 스레드 안전 스냅샷으로 반환합니다."""
         out: dict[str, str] = {}
         pref = self._normalized_pref()
         if pref is not None:
             out["_default"] = pref
+        elif self.session_locked_register in ("polite", "casual"):
+            out["_default"] = self.session_locked_register
+        elif self.auto_decision is not None and self.auto_decision.register in ("polite", "casual"):
+            out["_default"] = self.auto_decision.register
         for key in set(self.counts.keys()) | set(self.locked.keys()):
             reg = self.get_register_hint(key if key != "_default" else "")
             if reg:

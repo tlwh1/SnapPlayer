@@ -124,6 +124,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
     audio_resolver = None
     chunk_extractor = None
     sub_extractor = None
+    ref_sub_extractor = None
     if resolved.source_url:
         src_url = resolved.source_url
         refresher = lambda: yt.resolve(src_url, force_refresh=True).audio_url
@@ -139,12 +140,13 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
                 audio_filter=audio_filter,
             )
         )
+        ref_sub_extractor = lambda: yt.extract_existing_subtitles(
+            src_url,
+            source_lang=req.source_lang,
+            target_lang=req.target_lang,
+        )
         if req.prefer_existing_subtitles:
-            sub_extractor = lambda: yt.extract_existing_subtitles(
-                src_url,
-                source_lang=req.source_lang,
-                target_lang=req.target_lang,
-            )
+            sub_extractor = ref_sub_extractor
 
     custom_sub_path: Optional[Path] = None
     if req.custom_subtitle_path:
@@ -213,6 +215,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         audio_source_resolver=audio_resolver,
         chunk_audio_extractor=chunk_extractor,
         subtitle_extractor=sub_extractor,
+        reference_subtitle_extractor=ref_sub_extractor,
     )
     try:
         session = pm.create_session(options)

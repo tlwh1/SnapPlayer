@@ -169,13 +169,16 @@ def _create_registered_job(req: CreateJobRequest) -> tuple[Any, Path]:
             logger.warning("배치 작업 오디오 프리페치 실패 (직접 스트림 폴백): %s", exc)
 
     sub_extractor = None
-    if req.prefer_existing_subtitles and resolved.source_url:
+    ref_sub_extractor = None
+    if resolved.source_url:
         src_url_job = resolved.source_url
-        sub_extractor = lambda: yt.extract_existing_subtitles(
+        ref_sub_extractor = lambda: yt.extract_existing_subtitles(
             src_url_job,
             source_lang=req.source_lang,
             target_lang=req.target_lang,
         )
+        if req.prefer_existing_subtitles:
+            sub_extractor = ref_sub_extractor
 
     mux_source_resolver = None
     if resolved.source_url:
@@ -227,6 +230,7 @@ def _create_registered_job(req: CreateJobRequest) -> tuple[Any, Path]:
         info_json_path=getattr(resolved, "info_json_path", None),
         asr_hotwords=str(getattr(resolved, "asr_hotwords", "") or ""),
         subtitle_extractor=sub_extractor,
+        reference_subtitle_extractor=ref_sub_extractor,
         mux_source_resolver=mux_source_resolver,
     )
     job = srv.JobState(job_id=job_id, video_path=video_path, options=options)

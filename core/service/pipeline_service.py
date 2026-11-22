@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 from dataclasses import replace
 
@@ -64,6 +64,7 @@ from core.infra.translation.register_consistency import (
     SpeakerRegisterTracker,
     format_bilingual_context_entry,
 )
+from core.infra.translation.register_policy import decide_auto_register_from_media
 from core.infra.translation.registry import TranslatorRegistry
 from core.service.translation_helper import (
     resolve_effective_target_lang,
@@ -292,6 +293,26 @@ class PipelineService:
             options.target_lang,
             getattr(options, "korean_target_lang", "ko"),
         )
+        if (
+            (getattr(options, "preferred_register", "auto") or "auto").strip().lower() == "auto"
+            and (eff_target_lang or "ko").strip().lower().startswith("ko")
+            and segments
+        ):
+            reg_decision = decide_auto_register_from_media(
+                segments,
+                source_lang=detected_language or options.source_lang or "en",
+                media_title=str(getattr(options, "media_title", "") or options.video_path.stem or ""),
+                media_context=str(getattr(options, "media_context", "") or ""),
+                sample_source="reference_subtitles",
+            )
+            reg_tracker.apply_auto_decision(reg_decision)
+            logger.info(
+                "일괄 작업 자동 말투 확정: %s (polite=%.2f, casual=%.2f, lock=%s)",
+                reg_decision.reason,
+                reg_decision.polite_score,
+                reg_decision.casual_score,
+                reg_decision.lock_session,
+            )
         eff_glossary = options.glossary
         if (
             bool(getattr(options, "auto_glossary", True))
@@ -714,15 +735,40 @@ class PipelineService:
                         pending_batch.append(adjusted_seg)
                         if len(pending_batch) >= max(1, options.translate_batch_size):
                             coalesced_batch = coalesce_asr_segments(pending_batch)
+                            stream_tgt_lang = resolve_effective_target_lang(
+                                detected_lang_holder[0],
+                                options.target_lang,
+                                getattr(options, "korean_target_lang", "ko"),
+                            )
+                            if (
+                                stream_reg_tracker.auto_decision is None
+                                and (getattr(options, "preferred_register", "auto") or "auto").strip().lower() == "auto"
+                                and (stream_tgt_lang or "ko").strip().lower().startswith("ko")
+                            ):
+                                ref_segs: Sequence[Any] = coalesced_batch
+                                ref_src = "first_asr_chunk"
+                                ref_fn = getattr(options, "reference_subtitle_extractor", None)
+                                if callable(ref_fn):
+                                    try:
+                                        ext_ref = ref_fn()
+                                        if ext_ref is not None and len(getattr(ext_ref, "segments", ()) or ()) >= 4:
+                                            ref_segs = ext_ref.segments
+                                            ref_src = "reference_subtitles"
+                                    except Exception:
+                                        pass
+                                s_dec = decide_auto_register_from_media(
+                                    ref_segs,
+                                    source_lang=detected_lang_holder[0] or options.source_lang or "en",
+                                    media_title=str(getattr(options, "media_title", "") or options.video_path.stem or ""),
+                                    media_context=str(getattr(options, "media_context", "") or ""),
+                                    sample_source=ref_src,
+                                )
+                                stream_reg_tracker.apply_auto_decision(s_dec)
                             batch_sub = self._translate_chunk_with_cache(
                                 coalesced_batch,
                                 translator,
                                 source_lang=detected_lang_holder[0],
-                                target_lang=resolve_effective_target_lang(
-                                    detected_lang_holder[0],
-                                    options.target_lang,
-                                    getattr(options, "korean_target_lang", "ko"),
-                                ),
+                                target_lang=stream_tgt_lang,
                                 model_cache_key=translator_model_key,
                                 use_cache=options.use_translation_cache,
                                 context_before=context_history,

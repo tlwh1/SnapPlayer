@@ -435,3 +435,156 @@ def test_casual_pronouns_honorific_si_and_future_spelling_normalization() -> Non
     assert "볼 수 있을 거야" in msgs[0]["content"]
     assert "저/제가/~시-" in msgs[1]["content"]
     assert "당신" in msgs[1]["content"]
+
+
+def test_register_policy_calm_tutorial_chooses_polite_and_locks_session() -> None:
+    from core.infra.translation.register_policy import decide_auto_register_from_media
+
+    # 차분하고 느린 발화(~95 WPM, 여백 ~42%) + 튜토리얼/안내 화행 -> 해요체 + 세션 전체 100% 고정
+    ref_segs = [
+        AsrSegment(1, 0.0, 4.0, "Welcome back to this tutorial.", language="en"),
+        AsrSegment(2, 6.8, 11.2, "Today I will explain step one clearly.", language="en"),
+        AsrSegment(3, 14.5, 19.0, "As you can see, the shadow stays soft.", language="en"),
+        AsrSegment(4, 22.0, 26.5, "Keep in mind that light angle matters.", language="en"),
+        AsrSegment(5, 30.0, 34.0, "Thank you for watching this guide.", language="en"),
+    ]
+    decision = decide_auto_register_from_media(
+        ref_segs,
+        source_lang="en",
+        media_title="Cinematic Lighting Tutorial for Beginners",
+        sample_source="reference_subtitles",
+    )
+    assert decision.register == "polite"
+    assert decision.lock_session is True
+    assert decision.polite_score > decision.casual_score
+    assert "해요체" in decision.reason
+
+    tracker = SpeakerRegisterTracker(preferred_register="auto")
+    tracker.apply_auto_decision(decision)
+    assert tracker.snapshot_hints().get("_default") == "polite"
+
+    # 번역기가 중간에 반말을 섞어도 세션 전체 100% 해요체 일관 유지 (혼용 0건)
+    out = tracker.resolve_batch_targets(
+        ["", "", ""],
+        ["Welcome back.", "Look at this.", "It is very soft."],
+        ["다시 돌아왔어.", "이걸 봐.", "정말 부드러워요."],
+        source_lang="en",
+    )
+    assert all(detect_korean_register(x) == "polite" for x in out)
+
+
+def test_register_policy_fast_dense_chatter_chooses_casual_and_locks_session() -> None:
+    from core.infra.translation.register_policy import decide_auto_register_from_media
+
+    # 빠르고 쉼 없는 고밀도 발화(180+ WPM, 여백 ~5%) + 친근 수다/브이로그 -> 반말 + 세션 전체 100% 고정
+    ref_segs = [
+        AsrSegment(1, 0.0, 3.0, "Hey guys what's up honestly I'm literally gonna try this crazy stuff right now.", language="en"),
+        AsrSegment(2, 3.1, 6.1, "Dude no way this is super cool I gotta show you guys how wild this looks.", language="en"),
+        AsrSegment(3, 6.2, 9.2, "Bro wait oh my god I kinda wanna hang out here all day it's insane.", language="en"),
+        AsrSegment(4, 9.3, 12.3, "Seriously man I'm gonna grab another one cause this vibe is freaking awesome.", language="en"),
+    ]
+    decision = decide_auto_register_from_media(
+        ref_segs,
+        source_lang="en",
+        media_title="Tokyo Street Food Vlog Day in My Life",
+        sample_source="reference_subtitles",
+    )
+    assert decision.register == "casual"
+    assert decision.lock_session is True
+    assert decision.evidence.speech_rate >= 148.0
+    assert decision.casual_score > decision.polite_score
+
+    tracker = SpeakerRegisterTracker(preferred_register="auto")
+    tracker.apply_auto_decision(decision)
+    assert tracker.snapshot_hints().get("_default") == "casual"
+
+    # 번역기가 중간에 해요체를 섞어도 세션 전체 100% 반말 일관 유지 (혼용 0건)
+    out = tracker.resolve_batch_targets(
+        ["", "", ""],
+        ["Hey guys.", "This is wild.", "Let's go."],
+        ["얘들아 안녕하세요.", "이거 진짜 대박이에요.", "가자."],
+        source_lang="en",
+    )
+    assert out[0] == "얘들아 안녕해." or detect_korean_register(out[0]) == "casual"
+    assert out[1] == "이거 진짜 대박이야."
+
+
+def test_register_policy_japanese_grammar_and_mixed_multi_speaker_dialogue() -> None:
+    from core.infra.translation.register_policy import (
+        decide_auto_register_from_media,
+        detect_explicit_source_register,
+    )
+
+    # 잘린 연결절 '言ってる'는 구두점 없으면 반말 오탐 방지, 경어 'ございます/いたします'는 polite 인정
+    assert detect_explicit_source_register("今話してる", "ja") is None
+    assert detect_explicit_source_register("今話してる。", "ja") == "casual"
+    assert detect_explicit_source_register("ご紹介いたします。", "ja") == "polite"
+
+    # 일본어 다화자 극 대화(상사/부하 존대·반말 혼재) -> lock_session=False 로 화자별 말투 분리 허용
+    drama_segs = [
+        AsrSegment(1, 0.0, 2.5, "本日はよろしくお願いいたします。", language="ja", speaker="S1"),
+        AsrSegment(2, 2.8, 4.8, "おお、よく来たな、最高じゃん。", language="ja", speaker="S2"),
+        AsrSegment(3, 5.2, 7.6, "はい、頑張ります。", language="ja", speaker="S1"),
+        AsrSegment(4, 8.0, 10.0, "マジでヤバいだろ。", language="ja", speaker="S2"),
+    ]
+    dec = decide_auto_register_from_media(drama_segs, source_lang="ja", media_title="Anime Drama Clip")
+    assert dec.lock_session is False
+    assert dec.evidence.multi_speaker_detected is True
+
+
+def test_live_session_auto_register_uses_reference_subtitles_in_asr_mode(tmp_path) -> None:
+    from types import SimpleNamespace
+    from config import AppSettings
+    from core.domain.models import LivePlayerOptions
+    from core.service.live_player_service import LivePlayerSession
+
+    dummy_video = tmp_path / "lecture.mp4"
+    dummy_video.write_bytes(b"fake")
+
+    ref_called = {"n": 0}
+
+    def _ref_extractor():
+        ref_called["n"] += 1
+        return SimpleNamespace(
+            segments=[
+                AsrSegment(1, 0.0, 4.2, "Welcome to this lecture on architecture.", language="en"),
+                AsrSegment(2, 7.0, 11.5, "Today we will explain step one in detail.", language="en"),
+                AsrSegment(3, 14.5, 19.0, "As you can see, the layers stay separated.", language="en"),
+                AsrSegment(4, 22.0, 26.5, "Thank you for watching this guide.", language="en"),
+            ]
+        )
+
+    opts = LivePlayerOptions(
+        video_path=dummy_video,
+        source_lang="en",
+        target_lang="ko",
+        preferred_register="auto",
+        prefer_existing_subtitles=False,
+        media_title="Clean Architecture Tutorial",
+        reference_subtitle_extractor=_ref_extractor,
+    )
+    sess = LivePlayerSession(
+        session_id="reg-probe-1",
+        options=opts,
+        settings=AppSettings(
+            output_dir=tmp_path / "out",
+            cache_db_path=tmp_path / "cache.db",
+            jobs_dir=tmp_path / "jobs",
+            temp_dir=tmp_path / "tmp",
+            models_cache_dir=tmp_path / "models",
+            enable_speaker_embedding_onnx=False,
+        ),
+        asr_registry=SimpleNamespace(),
+        translator_registry=SimpleNamespace(),
+        audio_extractor=SimpleNamespace(),
+        cache_repo=SimpleNamespace(),
+        state_repo=None,
+    )
+    sess._ensure_auto_register_resolved(source_lang="en", sample_source="first_asr_chunk")
+    assert ref_called["n"] == 1
+    assert sess._register_tracker.auto_decision is not None
+    assert sess._register_tracker.session_locked_register == "polite"
+    assert sess._register_tracker.snapshot_hints()["_default"] == "polite"
+    # 2차 호출 시 중복 프로브 없이 즉시 스킵
+    sess._ensure_auto_register_resolved(source_lang="en", sample_source="first_asr_chunk")
+    assert ref_called["n"] == 1
