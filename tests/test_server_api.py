@@ -162,7 +162,7 @@ def test_system_status_returns_gpu_and_presets() -> None:
     assert "accurate_v3" in data["presets"]
     assert "english_fast" in data["presets"]
     assert "realtime_turbo" in data["presets"]
-    assert "jav_noise_robust" in data["presets"]
+    assert "jav_noise_robust" not in data["presets"]
     recommended_keys = [k for k, v in data["presets"].items() if v.get("recommended") is True]
     assert recommended_keys == ["accurate_v3", "english_fast"]
     assert data["recommended_preset_by_lang"]["ja"] == "accurate_v3"

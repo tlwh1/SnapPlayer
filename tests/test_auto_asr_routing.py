@@ -122,7 +122,7 @@ def test_resolve_auto_asr_route_handles_en_eu_ja_other_and_uninstalled_fallback(
     assert en_fallback.asr_backend == "faster_whisper"
     assert en_fallback.asr_preset == "accurate_v3"
 
-    # 일본어 -> 기본 accurate_v3, Kotoba 선호 설정 + 설치 시 jav_noise_robust
+    # 일본어 -> 기본 accurate_v3, Anime-Whisper 선호 설정 + 설치 시 anime_whisper
     ja_default = resolve_auto_asr_route(
         "ja",
         confidence=0.92,
@@ -132,16 +132,16 @@ def test_resolve_auto_asr_route_handles_en_eu_ja_other_and_uninstalled_fallback(
     )
     assert ja_default.asr_preset == "accurate_v3"
 
-    settings_kotoba = AppSettings(models_cache_dir=tmp_path, auto_smart_ja_preset="jav_noise_robust")
-    ja_kotoba = resolve_auto_asr_route(
+    settings_anime = AppSettings(models_cache_dir=tmp_path, auto_smart_ja_preset="anime_whisper")
+    ja_anime = resolve_auto_asr_route(
         "ja",
         confidence=0.92,
         source="audio_lid_onnx",
-        settings=settings_kotoba,
-        installed_checker=lambda pid: pid == "jav_noise_robust",
+        settings=settings_anime,
+        installed_checker=lambda pid: pid == "anime_whisper",
     )
-    assert ja_kotoba.asr_backend == "faster_whisper"
-    assert ja_kotoba.asr_preset == "jav_noise_robust"
+    assert ja_anime.asr_backend == "faster_whisper"
+    assert ja_anime.asr_preset == "anime_whisper"
 
     # 중국어 등 기타 다국어 및 저신뢰도 -> accurate_v3
     zh_route = resolve_auto_asr_route(
@@ -166,7 +166,7 @@ def test_resolve_auto_asr_route_handles_en_eu_ja_other_and_uninstalled_fallback(
 
     assert is_auto_asr_routing_eligible(LivePlayerOptions(video_path=tmp_path / "a.mp4", source_lang="auto", asr_preset="accurate_v3")) is True
     assert is_auto_asr_routing_eligible(LivePlayerOptions(video_path=tmp_path / "a.mp4", source_lang="ja", asr_preset="accurate_v3")) is False
-    assert is_auto_asr_routing_eligible(LivePlayerOptions(video_path=tmp_path / "a.mp4", source_lang="auto", asr_preset="jav_noise_robust")) is False
+    assert is_auto_asr_routing_eligible(LivePlayerOptions(video_path=tmp_path / "a.mp4", source_lang="auto", asr_preset="anime_whisper")) is False
 
 
 class _StubExtractor(AudioExtractorInterface):
@@ -438,12 +438,14 @@ def test_system_status_and_auto_routing_endpoint(monkeypatch, tmp_path: Path) ->
         assert "auto_routing" in body
         assert body["auto_routing"]["enabled_for_auto"] is True
 
-        upd = client.post("/api/system/auto-routing", json={"ja_preset": "jav_noise_robust"})
+        assert "jav_noise_robust" not in body["presets"]
+
+        upd = client.post("/api/system/auto-routing", json={"ja_preset": "anime_whisper"})
         assert upd.status_code == 200
         upd_body = upd.json()
         assert upd_body["ok"] is True
-        assert upd_body["auto_routing"]["ja_preset"] == "jav_noise_robust"
-        assert server.settings.auto_smart_ja_preset == "jav_noise_robust"
+        assert upd_body["auto_routing"]["ja_preset"] == "anime_whisper"
+        assert server.settings.auto_smart_ja_preset == "anime_whisper"
     finally:
         server.settings.auto_smart_ja_preset = prev_ja
         server.settings.runtime_prefs_path = prev_prefs

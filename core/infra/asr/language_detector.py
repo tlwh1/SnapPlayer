@@ -33,7 +33,6 @@ _VOXLINGUA_LANG_MAP_FILE = "lang_map.json"
 
 ALLOWED_AUTO_SMART_JA_PRESETS: tuple[str, ...] = (
     "accurate_v3",
-    "jav_noise_robust",
     "anime_whisper",
 )
 

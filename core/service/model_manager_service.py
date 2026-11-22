@@ -148,17 +148,6 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             recommended=False,
         ),
         ModelCatalogSpec(
-            model_id="kotoba-tech/kotoba-whisper-v2.0-faster",
-            category="asr",
-            title="Kotoba-Whisper v2.0 (일본어 대화 특화)",
-            languages="일본어 전용",
-            description="jav_noise_robust 프리셋용 일본어 대화 특화 모델입니다. 필요 시에만 다운로드해 사용하세요.",
-            approx_gb=1.4,
-            preset_id="jav_noise_robust",
-            is_active_default=("kotoba-tech/kotoba-whisper-v2.0-faster" == default_asr_model),
-            recommended=False,
-        ),
-        ModelCatalogSpec(
             model_id="quantumcookie/anime-whisper-ct2-fp16",
             category="asr",
             title="Anime-Whisper CT2 FP16 (애니메이션·성우 발성 특화)",

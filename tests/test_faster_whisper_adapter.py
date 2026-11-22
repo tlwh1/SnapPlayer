@@ -58,7 +58,12 @@ def test_unaligned_model_never_invents_subsegment_timestamps(tmp_path: Path, mon
 
     adapter = FasterWhisperAsrAdapter()
     monkeypatch.setattr(adapter, "_get_or_load_model", lambda *args: Model())
-    segments = list(adapter.transcribe_stream(wav_path, PipelineOptions(video_path=wav_path, asr_preset="jav_noise_robust")))
+    monkeypatch.setitem(
+        ASR_PRESETS,
+        "test_unaligned",
+        {**ASR_PRESETS["accurate_v3"], "word_timestamps": False},
+    )
+    segments = list(adapter.transcribe_stream(wav_path, PipelineOptions(video_path=wav_path, asr_preset="test_unaligned")))
     assert len(segments) == 1
     assert (segments[0].start_sec, segments[0].end_sec) == (0.75, 29.6)
 
@@ -125,7 +130,7 @@ def test_distilled_kotoba_model_disables_word_timestamps_and_passes_ndarray(
         ASR_PRESETS,
         "test_word_ts",
         {
-            **ASR_PRESETS["jav_noise_robust"],
+            **ASR_PRESETS["accurate_v3"],
             "word_timestamps": True,
             "hallucination_silence_threshold": 1.5,
         },
@@ -259,7 +264,7 @@ def test_asr_batch_size_uses_batched_pipeline_and_falls_back_on_error(
     opts = PipelineOptions(
         video_path=wav_path,
         asr_model="Systran/faster-whisper-large-v3",
-        asr_preset="jav_noise_robust",
+        asr_preset="accurate_v3",
         asr_batch_size=4,
     )
     segs_ok = list(adapter.transcribe_stream(wav_path, opts))
@@ -334,7 +339,7 @@ def test_batched_generator_cuda_oom_unloads_and_recovers_single_stream(
     opts = PipelineOptions(
         video_path=wav_path,
         asr_model="Systran/faster-whisper-large-v3",
-        asr_preset="jav_noise_robust",
+        asr_preset="accurate_v3",
         asr_batch_size=4,
     )
     segs = list(adapter.transcribe_stream(wav_path, opts))

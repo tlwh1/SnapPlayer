@@ -55,7 +55,7 @@ class AppSettings(BaseSettings):
     default_device: str = Field(default="cuda")
     enable_pre_asr_lid_onnx: bool = Field(default=True)
     pre_asr_lid_model_repo: str = Field(default="christopherthompson81/voxlingua107-lid-onnx")
-    auto_smart_ja_preset: str = Field(default="accurate_v3")  # accurate_v3 | jav_noise_robust | anime_whisper
+    auto_smart_ja_preset: str = Field(default="accurate_v3")  # accurate_v3 | anime_whisper
 
     # 번역 기본 설정 (RTX 4080 실측 승자: llama.cpp CUDA + Gemma-3 12B Q4_K_M GGUF, bnb-4bit 대비 ~10x 고속)
     default_translator: str = Field(default="llm_local")
@@ -247,30 +247,6 @@ ASR_PRESETS: dict[str, dict] = {
         "word_timestamps": True,
         "audio_filter": "highpass=f=80,lowpass=f=7800",
     },
-    "jav_noise_robust": {
-        "label": "WhisperJAV 노이즈 억제 (일본어 대화 특화 · Kotoba v2)",
-        "description": "kotoba-whisper-v2.0 기반 배경 잡음/발성 억제 프리셋 (단어 타임스탬프 미지원으로 구간 경계가 다소 넓을 수 있음)",
-        "recommended": False,
-        "model": "kotoba-tech/kotoba-whisper-v2.0-faster",
-        "vad_filter": True,
-        "vad_parameters": {
-            "threshold": 0.55,
-            "min_speech_duration_ms": 250,
-            "max_speech_duration_s": 8.0,
-            "min_silence_duration_ms": 400,
-            "speech_pad_ms": 200,
-        },
-        "beam_size": 5,
-        "condition_on_previous_text": False,
-        "repetition_penalty": 1.15,
-        "no_repeat_ngram_size": 3,
-        "no_speech_threshold": 0.65,
-        "compression_ratio_threshold": 2.1,
-        "log_prob_threshold": -1.0,
-        "hallucination_silence_threshold": None,
-        "word_timestamps": False,
-        "audio_filter": "highpass=f=80,lowpass=f=7500",
-    },
     "high_accuracy_v3": {
         "label": "초정밀 Large-v3 (다국어 최고 정확도)",
         "description": "긴 문맥과 다국어/혼합 발화에 가장 높은 정확도를 제공하는 Large-v3 프리셋",
@@ -411,7 +387,7 @@ def apply_runtime_prefs(settings: AppSettings) -> None:
         settings.youtube_cookies_path = Path(raw["youtube_cookies_path"].strip())
     if isinstance(raw.get("auto_smart_ja_preset"), str):
         ja_pref = raw["auto_smart_ja_preset"].strip().lower()
-        if ja_pref in {"accurate_v3", "jav_noise_robust", "anime_whisper"}:
+        if ja_pref in {"accurate_v3", "anime_whisper"}:
             settings.auto_smart_ja_preset = ja_pref
 
 

@@ -475,7 +475,7 @@ class PipelineService:
                 )
 
             # 오디오 추출 단계
-            preset = ASR_PRESETS.get(options.asr_preset, ASR_PRESETS["jav_noise_robust"])
+            preset = ASR_PRESETS.get(options.asr_preset, ASR_PRESETS["accurate_v3"])
             audio_filter = preset.get("audio_filter") if options.apply_audio_filter else None
             temp_wav = self._settings.resolve_path(self._settings.temp_dir) / f"{active_job_id}.wav"
 

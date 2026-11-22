@@ -2360,7 +2360,6 @@ function renderAutoRoutingBar() {
   const enLabel = parakeetReady ? "Parakeet v3 (무VRAM)" : "Large-v3";
   const jaMap = {
     accurate_v3: "Large-v3",
-    jav_noise_robust: "Kotoba v2",
     anime_whisper: "Anime-Whisper",
   };
   const jaMeta = jaSelVal !== "accurate_v3" ? findCatalogModelByPreset(jaSelVal) : null;
@@ -2457,7 +2456,6 @@ function updatePlayerSettingSummary() {
     accurate_v3: langCode === "auto" && !state.liveResolvedAsrPreset ? "모델 자동" : "Large-v3 통합",
     english_fast: "Parakeet 무VRAM",
     realtime_turbo: "Turbo 고속",
-    jav_noise_robust: "Kotoba 노이즈특화",
     anime_whisper: "Anime-Whisper",
   };
   const presetLabel =
@@ -2501,7 +2499,6 @@ function updateQuickProfileChipText() {
     const routedShortMap = {
       english_fast: "Parakeet",
       accurate_v3: "Large-v3",
-      jav_noise_robust: "Kotoba",
       anime_whisper: "Anime",
     };
     const routedShort = routedShortMap[state.liveResolvedAsrPreset || ""];
@@ -2914,6 +2911,9 @@ async function loadSystemStatus() {
         || (data.defaults && data.defaults.auto_smart_ja_preset)
         || "accurate_v3";
       el("playerAutoSmartJaPreset").value = jaPref;
+      if (!el("playerAutoSmartJaPreset").value) {
+        el("playerAutoSmartJaPreset").value = "accurate_v3";
+      }
     }
     state.defaultAsrPreset = (data.defaults && data.defaults.asr_preset) || "accurate_v3";
     if (data.defaults && data.defaults.source_lang) {

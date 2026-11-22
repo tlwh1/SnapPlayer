@@ -56,7 +56,7 @@ def test_list_models_tracks_catalog_and_custom_cache(tmp_path: Path) -> None:
     assert "Systran/faster-distil-whisper-large-v3" not in by_id
 
     assert by_id["deepdml/faster-whisper-large-v3-turbo-ct2"]["recommended"] is False
-    assert by_id["kotoba-tech/kotoba-whisper-v2.0-faster"]["recommended"] is False
+    assert "kotoba-tech/kotoba-whisper-v2.0-faster" not in by_id
     assert by_id["quantumcookie/anime-whisper-ct2-fp16"]["recommended"] is False
     assert by_id["Qwen/Qwen3-ASR-0.6B-hf"]["recommended"] is False
     assert by_id["Qwen/Qwen3-ASR-1.7B-hf"]["recommended"] is False
@@ -133,7 +133,7 @@ def test_delete_and_prune_respects_busy_check_and_unloads(tmp_path: Path) -> Non
     default_dir = _create_fake_hf_cache(models_dir, "Systran/faster-whisper-large-v3", b"1" * 500)
     _create_fake_hf_cache(models_dir, "unsloth/gemma-3-12b-it-GGUF", b"2" * 600)
     turbo_dir = _create_fake_hf_cache(models_dir, "deepdml/faster-whisper-large-v3-turbo-ct2", b"3" * 700)
-    kotoba_dir = _create_fake_hf_cache(models_dir, "kotoba-tech/kotoba-whisper-v2.0-faster", b"4" * 800)
+    anime_dir = _create_fake_hf_cache(models_dir, "quantumcookie/anime-whisper-ct2-fp16", b"4" * 800)
 
     busy = True
     unloaded_calls = 0
@@ -155,12 +155,12 @@ def test_delete_and_prune_respects_busy_check_and_unloads(tmp_path: Path) -> Non
     prune_res = svc.prune_non_default_models()
     assert set(prune_res["deleted_models"]) == {
         "deepdml/faster-whisper-large-v3-turbo-ct2",
-        "kotoba-tech/kotoba-whisper-v2.0-faster",
+        "quantumcookie/anime-whisper-ct2-fp16",
     }
     assert prune_res["freed_bytes"] == 700 + 800
     assert unloaded_calls == 2
     assert not turbo_dir.exists()
-    assert not kotoba_dir.exists()
+    assert not anime_dir.exists()
     # 기본 프리셋 2개는 유지됨
     assert default_dir.exists()
     assert (models_dir / "models--unsloth--gemma-3-12b-it-GGUF").exists()

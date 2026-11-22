@@ -112,7 +112,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
         on_detected_language: Optional[Callable[[str, float], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Iterator[AsrSegment]:
-        preset = ASR_PRESETS.get(options.asr_preset, ASR_PRESETS["jav_noise_robust"])
+        preset = ASR_PRESETS.get(options.asr_preset, ASR_PRESETS["accurate_v3"])
         model_name = options.asr_model or preset["model"]
 
         with self._lock:

@@ -348,4 +348,4 @@ class YoutubeAuthConfigUpdateRequest(BaseModel):
 class AutoRoutingConfigUpdateRequest(BaseModel):
     """자동 스마트 ASR 언어별 라우팅 선호 모델 설정 요청."""
 
-    ja_preset: Literal["accurate_v3", "jav_noise_robust", "anime_whisper"] = "accurate_v3"
+    ja_preset: Literal["accurate_v3", "anime_whisper"] = "accurate_v3"
