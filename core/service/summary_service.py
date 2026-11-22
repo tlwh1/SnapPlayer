@@ -444,12 +444,13 @@ class VideoSummaryService:
                 '  "overview": "핵심 용어를 **굵게** 강조한 간결한 2문장 한국어 전체 요약",\n'
                 '  "keywords": ["한국어_키워드1", "한국어_키워드2", "한국어_키워드3", "한국어_키워드4"],\n'
                 '  "timeline": [\n'
-                '    {"start_time": "M:SS", "title": "짧은 한국어 명사구 소제목", "summary": "핵심 원리·주장을 **굵게** 강조한 1문장 한국어 요약", "key_points": ["추가 구체 수치·사실 (없으면 [])"]}\n'
+                '    {"start_time": "M:SS", "title": "짧은 한국어 명사구 소제목 (문장 금지)", "summary": "핵심 원리·주장을 **굵게** 강조한 1문장 한국어 요약", "key_points": ["추가 구체 수치·사실 (없으면 [])"]}\n'
                 "  ],\n"
                 '  "takeaways": ["한국어 핵심 결론 1", "한국어 핵심 결론 2"]\n'
                 "}\n"
                 f"규칙: 시작부터 끝까지 제공된 타임스탬프만 사용하여 {min_sections}~{max_sections}개의 시간순 주제 구간을 생성하십시오. "
                 "짧은 클립을 대사 한 줄씩 쪼개지 마십시오. "
+                "구간 말머리(timeline[].title)는 '~요/~다/~네/~하는 경우' 같은 문장 어미 없이 목차형 핵심 명사구 조합으로 작성하십시오. "
                 "제목(title)·구간 말머리(timeline[].title)를 포함한 모든 JSON 텍스트 값은 영어 소제목으로 남기지 말고 반드시 자연스러운 한국어로 작성하십시오(고유명사·모델 코드명 제외). "
                 "summary는 title 단어를 반복하지 말고, key_points는 summary를 되풀이하지 마십시오(추가 수치·스펙·사례가 없으면 []). "
                 "실제 인물/도구명, 수치, 인과관계, 화자의 핵심 관점을 정확히 담으십시오."
@@ -472,11 +473,12 @@ class VideoSummaryService:
                 f'  "overview": "concise 2-sentence dense overview in {tgt_lang_name} (**bold** key terms)",\n'
                 '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
                 '  "timeline": [\n'
-                f'    {{"start_time": "M:SS", "title": "short noun topic in {tgt_lang_name}", "summary": "1 crisp mechanism/claim sentence in {tgt_lang_name} (**bold** key terms)", "key_points": ["distinct fact or [] if none"]}}\n'
+                f'    {{"start_time": "M:SS", "title": "concise noun-phrase heading in {tgt_lang_name} (no full sentence)", "summary": "1 crisp mechanism/claim sentence in {tgt_lang_name} (**bold** key terms)", "key_points": ["distinct fact or [] if none"]}}\n'
                 "  ],\n"
                 f'  "takeaways": ["insight 1 in {tgt_lang_name}", "insight 2 in {tgt_lang_name}"]\n'
                 "}\n"
                 f"Rules: Create {min_sections}-{max_sections} chronological topic sections covering start to end using ONLY provided timestamps. "
+                "Format every timeline[].title as a compact noun-phrase TOC label (2-6 words), NEVER a conversational or full sentence. "
                 f"Write EVERY field value (including title, timeline[].title, overview, keywords, summary, key_points, takeaways) in natural {tgt_lang_name}; do NOT leave English titles or headings when {tgt_lang_name} is not English. "
                 "NEVER split short clips line-by-line. Never repeat title words in summary or restate summary in key_points (use [] when no extra concrete spec/number/fact). "
                 "Pack real named entities, numbers, causal links, and speaker stance."

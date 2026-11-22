@@ -32,6 +32,10 @@ from core.infra.repository.chapter_repo import (
     canonical_chapter_media_key,
     normalize_chapter_lang,
 )
+from core.infra.translation.chapter_heading import (
+    normalize_chapter_heading,
+    translate_chapter_headings_with_llm,
+)
 from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
 from core.infra.translation.terminology_ko import correct_korean_translation_calques
 from core.logger import get_logger
@@ -413,7 +417,7 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
     media_id = str(req.media_identity or "").strip()
     video_id = str(req.video_id or "").strip()
     media_key = canonical_chapter_media_key(media_id, video_id=video_id)
-    origin_sig = hashlib.sha256("\n".join(raw_titles).encode("utf-8")).hexdigest()[:16]
+    origin_sig = "heading-v2:" + hashlib.sha256("\n".join(raw_titles).encode("utf-8")).hexdigest()[:16]
     chapter_repo = getattr(srv, "chapter_repo", None)
 
     if not req.force_refresh and media_key and chapter_repo is not None:
@@ -448,7 +452,7 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
         llm_api_key=req.llm_api_key or None,
     )
     cache_id = translation_cache_identity(options, srv.settings)
-    storage_key = f"{translation_storage_key(cache_id)}|chapter-v1"
+    storage_key = f"{translation_storage_key(cache_id)}|chapter-v2"
     cache_repo = getattr(srv.player_manager, "_cache", None)
 
     results: list[str] = list(raw_titles)
@@ -473,6 +477,7 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
                     target_lang=target_lang,
                     batch_source_context=chapter_ctx,
                 )
+                cleaned_cached = normalize_chapter_heading(cleaned_cached, target_lang) or cleaned_cached
                 results[idx] = cleaned_cached
                 cache_hits += 1
                 continue
@@ -482,13 +487,43 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
     translated_count = 0
     if missing_inputs:
         try:
-            translator = srv.player_manager._translator_registry.get_translator(options)
-            batch_out = await asyncio.to_thread(
-                translator.translate_batch,
-                missing_inputs,
-                source_lang=effective_src,
-                target_lang=target_lang,
-            )
+            instruct_tr = None
+            summary_svc = getattr(srv, "summary_service", None)
+            if summary_svc is not None and callable(getattr(summary_svc, "_resolve_summary_translator", None)):
+                try:
+                    instruct_tr, _lbl, _fb = summary_svc._resolve_summary_translator(
+                        translator_backend=options.translator_backend,
+                        translator_model=options.translator_model,
+                        llm_base_url=options.llm_base_url,
+                        llm_api_key=options.llm_api_key,
+                        source_lang=effective_src,
+                        target_lang=target_lang,
+                        allow_model_swap=False,
+                    )
+                except Exception:
+                    instruct_tr = None
+
+            llm_headings: Optional[list[str]] = None
+            if instruct_tr is not None:
+                llm_headings = await asyncio.to_thread(
+                    translate_chapter_headings_with_llm,
+                    instruct_tr,
+                    missing_inputs,
+                    source_lang=effective_src,
+                    target_lang=target_lang,
+                    media_title=req.media_title,
+                )
+
+            if isinstance(llm_headings, list) and len(llm_headings) == len(missing_inputs):
+                batch_out = llm_headings
+            else:
+                translator = srv.player_manager._translator_registry.get_translator(options)
+                batch_out = await asyncio.to_thread(
+                    translator.translate_batch,
+                    missing_inputs,
+                    source_lang=effective_src,
+                    target_lang=target_lang,
+                )
             for idx, tr_txt in zip(missing_indices, batch_out):
                 orig = raw_titles[idx]
                 cleaned = sanitize_translated_subtitle_text(tr_txt or "")
@@ -500,6 +535,7 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
                         target_lang=target_lang,
                         batch_source_context=chapter_ctx,
                     )
+                    cleaned = normalize_chapter_heading(cleaned, target_lang) or cleaned
                 final_txt = cleaned or orig
                 results[idx] = final_txt
                 if final_txt != orig:

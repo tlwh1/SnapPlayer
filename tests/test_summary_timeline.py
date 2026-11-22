@@ -861,8 +861,12 @@ def test_chapter_repo_multilang_and_persistence_endpoints(tmp_path: Path, monkey
 
     chap_repo = SqliteChapterRepository(tmp_path / "chapter_cache.db")
     sum_repo = SqliteSummaryRepository(tmp_path / "summary_cache.db")
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+
+    tr_cache = SqliteTranslationCache(tmp_path / "trans_cache.db")
     monkeypatch.setattr(server, "chapter_repo", chap_repo)
     monkeypatch.setattr(server, "summary_repo", sum_repo)
+    monkeypatch.setattr(server.player_manager, "_cache", tr_cache)
     monkeypatch.setattr(server.summary_service, "_chapter_repo", chap_repo)
     monkeypatch.setattr(server.summary_service, "_summary_repo", sum_repo)
     monkeypatch.setattr(server.storage_cache_service, "_chapter_repo", chap_repo)
@@ -997,3 +1001,87 @@ def test_chapter_repo_multilang_and_persistence_endpoints(tmp_path: Path, monkey
     clr_state = server.storage_cache_service.clear("state", include_downloaded_media=False)
     assert clr_state["cleared_chapters"] == 1
     assert server.storage_cache_service.get_stats()["chapter_cache"]["count"] == 0
+
+
+def test_chapter_heading_normalization_and_llm_toc_endpoint(tmp_path: Path, monkeypatch) -> None:
+    import server
+    from core.infra.repository.chapter_repo import SqliteChapterRepository
+    from core.infra.translation.chapter_heading import normalize_chapter_heading
+
+    # 1) 서술·구어체 어미 -> 간결한 명사구/키워드 조합 말머리 정규화
+    assert normalize_chapter_heading("잘못된 렌즈나 초점 거리를 사용하는 경우", "ko") == "잘못된 렌즈·초점 거리 사용"
+    assert normalize_chapter_heading("하늘 때문에 주의를 빼앗기지 마세요", "ko") == "하늘 시선 분산 주의"
+    assert normalize_chapter_heading("강력한 피사체가 없는 경우", "ko") == "강력한 피사체 부재"
+    assert normalize_chapter_heading("깊이가 부족하네", "ko") == "깊이감 부족"
+    assert normalize_chapter_heading("넣으면 안 될 요소까지 들어가 있잖아", "ko") == "불필요한 요소 포함"
+    assert normalize_chapter_heading("1. 선명도가 떨어지네요.", "ko") == "선명도 저하"
+    assert normalize_chapter_heading("한글:Intro Scene", "ko") == "한글:Intro Scene"
+
+    chap_repo = SqliteChapterRepository(tmp_path / "chap_toc.db")
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+
+    monkeypatch.setattr(server, "chapter_repo", chap_repo)
+    monkeypatch.setattr(server.player_manager, "_cache", SqliteTranslationCache(tmp_path / "toc_trans_cache.db"))
+    monkeypatch.setattr(server.summary_service, "_chapter_repo", chap_repo)
+    monkeypatch.setattr(server.storage_cache_service, "_chapter_repo", chap_repo)
+
+    batch_calls: list[list[str]] = []
+    chat_calls: list[str] = []
+
+    class _TocInstructLLM(TranslatorInterface):
+        translator_id = "qwen3_toc_stub"
+        max_prompt_token_budget = 4096
+
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            batch_calls.append(list(texts))
+            return [f"폴백:{t}" for t in texts]
+
+        def complete_chat(self, system_prompt, user_prompt, *, max_tokens=384, work_priority=20, response_format=None):
+            chat_calls.append(system_prompt)
+            return json.dumps(
+                {
+                    "headings": [
+                        "서론",
+                        "잘못된 렌즈·초점 거리 사용",
+                        "하늘 때문에 주의를 빼앗기지 마세요",
+                        "깊이가 부족하네",
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+    monkeypatch.setattr(
+        server.summary_service,
+        "_resolve_summary_translator",
+        lambda **kwargs: (_TocInstructLLM(), "Qwen3-4B-TOC", None),
+    )
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    resp = client.post(
+        "/api/youtube/chapters/translate",
+        json={
+            "titles": [
+                "Introduction",
+                "Using the wrong lens or focal length",
+                "Don't let the sky distract you",
+                "Lacking depth",
+            ],
+            "chapter_starts": [0.0, 56.0, 161.0, 330.0],
+            "media_identity": "https://www.youtube.com/watch?v=jCd5FbeBO18",
+            "target_lang": "ko",
+            "translator_backend": "llm_local",
+            "force_refresh": True,
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(chat_calls) == 1
+    assert len(batch_calls) == 0
+    assert data["translated_titles"] == [
+        "서론",
+        "잘못된 렌즈·초점 거리 사용",
+        "하늘 시선 분산 주의",
+        "깊이감 부족",
+    ]
+    assert str((data.get("track") or {}).get("origin_sig") or "").startswith("heading-v2:")
+

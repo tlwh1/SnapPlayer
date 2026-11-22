@@ -18,6 +18,7 @@ from core.domain.models import (
     TimelineSummaryItem,
     VideoSummaryResult,
 )
+from core.infra.translation.chapter_heading import normalize_chapter_heading
 from core.infra.translation.prompt_utils import (
     is_lightweight_translation_model,
     is_translategemma_model,
@@ -757,43 +758,44 @@ def localize_summary_headings(
         if needs_target_script_localization(sec_title, tgt_base):
             targets.append((idx, sec_title))
 
-    if not targets:
-        return title_str
+    if targets:
+        translators: list[TranslatorInterface] = []
+        for cand in (translator, fallback_translator):
+            if cand is not None and all(cand is not prev for prev in translators):
+                translators.append(cand)
+        if translators:
+            resolved: dict[int, str] = {slot: orig for slot, orig in targets}
+            for tr in translators:
+                pending_slots = [
+                    (slot, resolved[slot])
+                    for slot, _ in targets
+                    if needs_target_script_localization(resolved[slot], tgt_base)
+                ]
+                if not pending_slots:
+                    break
+                pending_texts = [txt for _, txt in pending_slots]
+                inferred_src = _infer_heading_source_lang(pending_texts, tgt_base)
+                translated = _translate_strings_for_summary(
+                    tr,
+                    pending_texts,
+                    source_lang=inferred_src,
+                    target_lang=tgt_base,
+                )
+                for (slot, orig), out in zip(pending_slots, translated):
+                    clean_out = re.sub(r"\s+", " ", str(out or "")).strip().strip('"').strip("'")
+                    if clean_out and clean_out != orig and not needs_target_script_localization(clean_out, tgt_base):
+                        resolved[slot] = clean_out
 
-    translators: list[TranslatorInterface] = []
-    for cand in (translator, fallback_translator):
-        if cand is not None and all(cand is not prev for prev in translators):
-            translators.append(cand)
-    if not translators:
-        return title_str
+            title_str = resolved.get(-1, title_str) or title_str
+            for idx, item in enumerate(items):
+                if idx in resolved and resolved[idx]:
+                    item.title = resolved[idx]
 
-    resolved: dict[int, str] = {slot: orig for slot, orig in targets}
-    for tr in translators:
-        pending_slots = [
-            (slot, resolved[slot])
-            for slot, _ in targets
-            if needs_target_script_localization(resolved[slot], tgt_base)
-        ]
-        if not pending_slots:
-            break
-        pending_texts = [txt for _, txt in pending_slots]
-        inferred_src = _infer_heading_source_lang(pending_texts, tgt_base)
-        translated = _translate_strings_for_summary(
-            tr,
-            pending_texts,
-            source_lang=inferred_src,
-            target_lang=tgt_base,
-        )
-        for (slot, orig), out in zip(pending_slots, translated):
-            clean_out = re.sub(r"\s+", " ", str(out or "")).strip().strip('"').strip("'")
-            if clean_out and clean_out != orig and not needs_target_script_localization(clean_out, tgt_base):
-                resolved[slot] = clean_out
-
-    localized_title = resolved.get(-1, title_str) or title_str
-    for idx, item in enumerate(items):
-        if idx in resolved and resolved[idx]:
-            item.title = resolved[idx]
-    return localized_title
+    for item in items:
+        sec_t = str(getattr(item, "title", "") or "").strip()
+        if sec_t:
+            item.title = normalize_chapter_heading(sec_t, tgt_base) or sec_t
+    return title_str
 
 
 def _pick_informative_line(texts: Sequence[str], *, fallback_idx: int = 0) -> str:
