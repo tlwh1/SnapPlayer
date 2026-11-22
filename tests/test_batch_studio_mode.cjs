@@ -68,8 +68,6 @@ function loadBatchStudioHarness() {
     bilingualCheck: createStubElement("bilingualCheck", { checked: true }),
     applyAudioFilter: createStubElement("applyAudioFilter", { checked: true }),
     hallucinationFilter: createStubElement("hallucinationFilter", { checked: true }),
-    enableDiarization: createStubElement("enableDiarization", { checked: false }),
-    diarizationMode: createStubElement("diarizationMode", { value: "gender_fixed" }),
     startSec: createStubElement("startSec", { value: "" }),
     durationSec: createStubElement("durationSec", { value: "" }),
     batchGlossary: createStubElement("batchGlossary", { value: "" }),
@@ -148,4 +146,6 @@ test("buildBatchJobPayload supports forcePassthrough without mutating translator
   const normalPayload = ctx.buildBatchJobPayload("demo.mp4", ["smi"], { forcePassthrough: false });
   assert.equal(normalPayload.auto_glossary, true);
   assert.equal(normalPayload.selective_reflection, true);
+  assert.equal(normalPayload.enable_speaker_diarization, true);
+  assert.equal(normalPayload.speaker_diarization_mode, "gender_fixed");
 });

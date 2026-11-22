@@ -999,17 +999,6 @@
                   <input id="hallucinationFilter" type="checkbox" checked>
                   <span>WhisperJAV 환각 루프 필터</span>
                 </label>
-                <label class="toggle" title="음색·피치 기반으로 발화자(화자 1, 화자 2...)를 구분합니다 (선택 옵션 · 기본 OFF)">
-                  <input id="enableDiarization" type="checkbox">
-                  <span>경량 화자 분리 (선택)</span>
-                </label>
-                <label class="toggle" title="성별 고정은 남성 1인·여성 1인으로 묶어 오분할을 방지합니다">
-                  <span>화자 매칭</span>
-                  <select id="diarizationMode" class="overlay-size-select">
-                    <option value="gender_fixed" selected>남1·여1 성별 고정</option>
-                    <option value="multi_speaker">다화자 세분화</option>
-                  </select>
-                </label>
               </div>
             </div>
           </details>
@@ -1611,23 +1600,12 @@
                 </div>
 
                 <details class="pipe-details">
-                  <summary>더빙 문체 · 화자 분리 규칙</summary>
+                  <summary>더빙 문체 규칙</summary>
                   <div class="pipe-details-body">
                     <label class="pipe-check-row" title="영어 군더더기 추임새를 정리해 AI 더빙 급가속 빈도를 완화합니다">
                       <span>더빙 맞춤 간결 구어체 (추임새 정리)</span>
                       <input id="playerConciseDubbing" type="checkbox">
                     </label>
-                    <label class="pipe-check-row" title="실시간 스트리밍 중 음색·피치 기반으로 화자 1/화자 2 라벨을 부여합니다">
-                      <span>실시간 화자 분리 (다중 화자 색상·성별)</span>
-                      <input id="playerDiarization" type="checkbox">
-                    </label>
-                    <div class="field-group">
-                      <label for="playerDiarizationMode">화자 목소리 고정 방식</label>
-                      <select id="playerDiarizationMode" class="overlay-size-select">
-                        <option value="gender_fixed" selected>남1·여1 성별 고정 (권장)</option>
-                        <option value="multi_speaker">다화자 자동 세분화</option>
-                      </select>
-                    </div>
                   </div>
                 </details>
               </section>

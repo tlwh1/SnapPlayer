@@ -1306,16 +1306,52 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   text-shadow: none;
 }
 
+.overlay-speaker-inline.gender-male {
+  color: #93c5fd;
+  background: rgba(30, 58, 138, 0.72);
+  border-color: rgba(96, 165, 250, 0.62);
+}
+
+.overlay-speaker-inline.gender-female {
+  color: #f9a8d4;
+  background: rgba(131, 24, 67, 0.65);
+  border-color: rgba(244, 114, 182, 0.62);
+}
+
+.overlay-speaker-inline.gender-unset {
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(148, 163, 184, 0.38);
+}
+
 .speaker-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1.4;
   border: 1px solid transparent;
   vertical-align: middle;
+}
+
+.speaker-badge.gender-male {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(96, 165, 250, 0.48);
+}
+
+.speaker-badge.gender-female {
+  color: #f9a8d4;
+  background: rgba(236, 72, 153, 0.16);
+  border-color: rgba(244, 114, 182, 0.48);
+}
+
+.speaker-badge.gender-unset {
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.32);
 }
 
 .spk-1 {

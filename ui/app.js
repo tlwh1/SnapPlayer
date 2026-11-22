@@ -998,37 +998,35 @@ function hasMultipleSpeakers(segments) {
 }
 
 function formatSpeakerLabel(speaker, speakerGender = "") {
-  const clean = String(speaker || "").trim().toUpperCase();
-  if (!clean) return "";
-  let base = clean;
-  if (clean.startsWith("S") && /^\d+$/.test(clean.slice(1))) {
-    base = `화자 ${Number(clean.slice(1))}`;
-  }
   const g = String(speakerGender || "").trim().toLowerCase();
-  if (g === "female") return `${base} ♀`;
-  if (g === "male") return `${base} ♂`;
-  return base;
+  if (g === "female") return "여자";
+  if (g === "male") return "남자";
+  return "";
 }
 
 function formatOverlaySpeakerPrefix(seg, segments = []) {
   if (window.SubstreamOverlaySpeaker?.formatOverlaySpeakerPrefix) {
     return window.SubstreamOverlaySpeaker.formatOverlaySpeakerPrefix(seg, segments);
   }
-  return formatSpeakerLabel(seg?.speaker, seg?.speaker_gender);
+  const g = String(seg?.speaker_gender || "").trim().toLowerCase();
+  if (g === "female") return "여";
+  if (g === "male") return "남";
+  return "";
 }
 
 function shouldShowOverlaySpeakerPrefix(opts) {
   if (window.SubstreamOverlaySpeaker?.shouldShowOverlaySpeakerPrefix) {
     return window.SubstreamOverlaySpeaker.shouldShowOverlaySpeakerPrefix(opts);
   }
-  return hasMultipleSpeakers(opts?.segments || []);
+  const ttsOk = Boolean(opts?.ttsEnabled) && String(opts?.ttsVoiceId || "auto").trim().toLowerCase() === "auto";
+  return ttsOk && hasMultipleSpeakers(opts?.segments || []);
 }
 
 function shouldShowTranscriptSpeakerBadge(opts) {
   if (window.SubstreamOverlaySpeaker?.shouldShowTranscriptSpeakerBadge) {
     return window.SubstreamOverlaySpeaker.shouldShowTranscriptSpeakerBadge(opts);
   }
-  return Boolean(opts && opts.diarizationEnabled);
+  return Boolean(opts?.ttsEnabled) && String(opts?.ttsVoiceId || "auto").trim().toLowerCase() === "auto";
 }
 
 function isLiveSpeakerBadgeEnabled() {
@@ -1037,35 +1035,36 @@ function isLiveSpeakerBadgeEnabled() {
     ? Boolean(ttsChk.checked)
     : Boolean(typeof liveTtsDubber !== "undefined" && liveTtsDubber?.isEnabled?.());
   return shouldShowTranscriptSpeakerBadge({
-    diarizationEnabled: Boolean(el("playerDiarization")?.checked ?? false),
     ttsEnabled,
     ttsEngine: String(el("liveTtsEngine")?.value || "supertonic"),
     ttsVoiceId: String(el("liveTtsVoice")?.value || "auto"),
   });
 }
 
-function speakerColorClass(speaker) {
+function speakerColorClass(speaker, speakerGender = "") {
   if (window.SubstreamOverlaySpeaker?.speakerColorClass) {
-    return window.SubstreamOverlaySpeaker.speakerColorClass(speaker);
+    return window.SubstreamOverlaySpeaker.speakerColorClass(speaker, speakerGender);
   }
-  const clean = String(speaker || "").trim().toUpperCase();
-  if (clean.startsWith("S") && /^\d+$/.test(clean.slice(1))) {
-    const idx = ((Number(clean.slice(1)) - 1) % 6) + 1;
-    return `spk-${idx}`;
-  }
-  return "spk-1";
+  const g = String(speakerGender || "").trim().toLowerCase();
+  if (g === "male") return "gender-male";
+  if (g === "female") return "gender-female";
+  return "gender-unset";
 }
 
 function applySpeakerBadge(containerEl, speaker, show, speakerGender = "", voiceId = "", interactive = false) {
   if (!containerEl) return;
   let badge = containerEl.querySelector(".speaker-badge");
-  let genderBtn = containerEl.querySelector(".speaker-gender-btn");
+  const legacyGenderBtn = containerEl.querySelector(".speaker-gender-btn");
+  if (legacyGenderBtn) legacyGenderBtn.remove();
+
   const cleanSpk = String(speaker || "").trim().toUpperCase();
+  const g = String(speakerGender || "").trim().toLowerCase();
+  const genderLabel = formatSpeakerLabel(cleanSpk, g);
+  const colorClass = speakerColorClass(cleanSpk, g);
+  const v = String(voiceId || "").trim().toUpperCase();
 
   if (!interactive) {
-    if (genderBtn) genderBtn.remove();
-    const label = show ? formatSpeakerLabel(cleanSpk, speakerGender) : "";
-    if (!label) {
+    if (!show || !genderLabel) {
       if (badge) badge.remove();
       return;
     }
@@ -1074,49 +1073,33 @@ function applySpeakerBadge(containerEl, speaker, show, speakerGender = "", voice
       badge = document.createElement("span");
       containerEl.appendChild(badge);
     }
-    badge.className = `speaker-badge ${speakerColorClass(cleanSpk)}`;
-    badge.textContent = label;
-    const g = String(speakerGender || "").trim().toLowerCase();
-    const gKo = g === "female" ? "여성" : g === "male" ? "남성" : "";
-    const v = String(voiceId || "").trim().toUpperCase();
-    const metaParts = [gKo, v ? `자동 성우 ${v}` : ""].filter(Boolean);
-    badge.title = metaParts.join(" · ");
+    badge.className = `speaker-badge ${colorClass}`;
+    badge.textContent = genderLabel;
+    badge.title = [genderLabel, v ? `자동 성우 ${v}` : ""].filter(Boolean).join(" · ");
     return;
   }
 
-  // 실시간 플레이어 인라인 토글 모드: [화자 1] [♂] 형태로 클릭 즉시 순환 전환
-  const spkLabel = cleanSpk ? formatSpeakerLabel(cleanSpk, "") : (show ? "화자 지정" : "화자 +");
+  if (!show) {
+    if (badge) badge.remove();
+    return;
+  }
+
+  // AI 더빙 자동(남·여 매칭) 활성 시 단일 [남자] / [여자] 버튼으로 클릭 즉시 성별 전환
   if (!badge || badge.tagName !== "BUTTON") {
     if (badge) badge.remove();
     badge = document.createElement("button");
     badge.type = "button";
     containerEl.appendChild(badge);
   }
-  const spkClass = cleanSpk ? speakerColorClass(cleanSpk) : "spk-unassigned";
-  badge.className = `speaker-badge ${spkClass}`;
-  badge.textContent = spkLabel;
-  badge.title = cleanSpk
-    ? "클릭: 화자 번호 즉시 전환 (Shift+클릭: 새 화자 추가)"
-    : "클릭: 화자 1 즉시 지정";
-
-  if (!cleanSpk) {
-    if (genderBtn) genderBtn.remove();
-    return;
-  }
-
-  if (!genderBtn || genderBtn.tagName !== "BUTTON") {
-    if (genderBtn) genderBtn.remove();
-    genderBtn = document.createElement("button");
-    genderBtn.type = "button";
-    badge.insertAdjacentElement("afterend", genderBtn);
-  }
-  const g = String(speakerGender || "").trim().toLowerCase();
-  const gClass = g === "male" ? "gender-male" : g === "female" ? "gender-female" : "gender-unset";
-  genderBtn.className = `speaker-gender-btn ${gClass}`;
-  genderBtn.textContent = g === "male" ? "♂" : g === "female" ? "♀" : "♂/♀";
-  const gKo = g === "male" ? "남성" : g === "female" ? "여성" : "성별 미지정";
-  const v = String(voiceId || "").trim().toUpperCase();
-  genderBtn.title = [gKo, v ? `성우 ${v}` : "", "클릭: 성별 즉시 전환 (♂ ↔ ♀)"].filter(Boolean).join(" · ");
+  badge.className = `speaker-badge ${colorClass}`;
+  badge.textContent = genderLabel || "성별 미지정";
+  const actionHint =
+    g === "male"
+      ? "남자 · 클릭 시 여자로 전환"
+      : g === "female"
+        ? "여자 · 클릭 시 남자로 전환"
+        : "성별 미지정 · 클릭 시 남자/여자 지정";
+  badge.title = [actionHint, v ? `자동 성우 ${v}` : ""].filter(Boolean).join(" · ");
 }
 
 /**
@@ -1436,7 +1419,7 @@ function createOverlayController(cfg) {
       ? Boolean(cfg.shouldShowSpeakerPrefix(segmentsList, seg))
       : hasMultipleSpeakers(segmentsList);
     const spkPrefix = allowSpkPrefix ? formatOverlaySpeakerPrefix(seg, segmentsList) : "";
-    const spkColor = spkPrefix ? speakerColorClass(seg.speaker) : "";
+    const spkColor = spkPrefix ? speakerColorClass(seg.speaker, seg.speaker_gender) : "";
     const renderKey = `${seg.index}|${displayMode}|${sizeVal}|${spkPrefix}|${spkColor}|${primaryText}|${secondaryText}`;
     if (renderKey !== lastRenderKey) {
       lastRenderKey = renderKey;
@@ -2688,8 +2671,6 @@ function savePlayerSettings() {
       preferSubtitles: Boolean(el("playerPreferSubtitles")?.checked ?? false),
       preferHardsubOcr: Boolean(el("playerPreferHardsubOcr")?.checked ?? false),
       hardsubBand: el("playerHardsubBand")?.value || "auto",
-      speakerDiarization: Boolean(el("playerDiarization")?.checked ?? false),
-      speakerDiarizationMode: el("playerDiarizationMode")?.value || "gender_fixed",
       preferredRegister: el("playerPreferredRegister")?.value || "auto",
       conciseDubbing: Boolean(el("playerConciseDubbing")?.checked ?? false),
       summaryLangMode: getSummaryLanguageConfig().mode,
@@ -2774,12 +2755,6 @@ function loadSavedPlayerSettings() {
     }
     if (saved.hardsubBand && el("playerHardsubBand")) {
       el("playerHardsubBand").value = saved.hardsubBand;
-    }
-    if (typeof saved.speakerDiarization === "boolean" && el("playerDiarization")) {
-      el("playerDiarization").checked = saved.speakerDiarization;
-    }
-    if (saved.speakerDiarizationMode && el("playerDiarizationMode")) {
-      el("playerDiarizationMode").value = saved.speakerDiarizationMode;
     }
     if (saved.preferredRegister && el("playerPreferredRegister")) {
       el("playerPreferredRegister").value = saved.preferredRegister;
@@ -3581,7 +3556,6 @@ const liveOverlayCtrl = createOverlayController({
       segments: segmentsList,
       ttsEnabled: Boolean(el("liveTtsEnabled")?.checked ?? liveTtsDubber?.isEnabled?.()),
       ttsVoiceId: String(el("liveTtsVoice")?.value || "auto"),
-      diarizationEnabled: Boolean(el("playerDiarization")?.checked ?? false),
     }),
   getOverrideSegment: (segmentsList, effectiveTime) => {
     if (!liveTtsDubber || !liveTtsDubber.isEnabled || !liveTtsDubber.isEnabled() || !Array.isArray(segmentsList)) {
@@ -3920,8 +3894,8 @@ function scheduleSpeakerBackfillPoll(sessionId, attempt = 0) {
 
 function ensureActiveSessionSpeakerAnalysis(forceEnable = false) {
   const sid = state.liveSessionId;
-  if (!sid || (!forceEnable && !isAutoTtsRequested() && !el("playerDiarization")?.checked)) return;
-  const mode = el("playerDiarizationMode")?.value || "gender_fixed";
+  if (!sid || (!forceEnable && !isAutoTtsRequested())) return;
+  const mode = "gender_fixed";
   fetch(
     `/api/player/sessions/${encodeURIComponent(sid)}/enable-speaker-analysis?mode=${encodeURIComponent(mode)}`,
     {
@@ -4616,14 +4590,13 @@ function syncLiveSpeakerBadges() {
   const wrap = el("liveTranscriptWrap");
   if (!wrap) return;
   const badgeEnabled = isLiveSpeakerBadgeEnabled();
-  const showMulti = badgeEnabled && hasMultipleSpeakers(state.liveSegments);
   state.liveSegments.forEach((item) => {
     const card = wrap.querySelector(`.transcript-card[data-index="${item.index}"]`);
     if (card) {
       applySpeakerBadge(
         card.querySelector(".transcript-card-meta"),
         badgeEnabled ? item.speaker : "",
-        showMulti,
+        badgeEnabled,
         badgeEnabled ? item.speaker_gender : "",
         badgeEnabled ? item.voice_id : "",
         badgeEnabled
@@ -4832,39 +4805,46 @@ async function undoLastLiveEdit() {
 }
 
 const inlineSpeakerToggleCtrl = (() => {
-  function collectSpeakerPool() {
-    const map = new Map();
-    state.liveSegments.forEach((s) => {
-      const spk = String(s.speaker || "").trim().toUpperCase();
-      if (!spk) return;
-      const g = String(s.speaker_gender || "").trim().toLowerCase();
-      if (!map.has(spk)) {
-        map.set(spk, g);
-      } else if (!map.get(spk) && g) {
-        map.set(spk, g);
+  function resolveGenderIdentity(targetGender) {
+    const resolvedGender = targetGender === "female" ? "female" : "male";
+    const matchedSeg = state.liveSegments.find(
+      (s) => String(s?.speaker_gender || "").trim().toLowerCase() === resolvedGender
+    );
+    let nextSpeaker = String(matchedSeg?.speaker || "").trim().toUpperCase();
+    if (!nextSpeaker) {
+      const oppSpeaker = String(
+        state.liveSegments.find((s) => {
+          const g = String(s?.speaker_gender || "").trim().toLowerCase();
+          return g && g !== resolvedGender && String(s?.speaker || "").trim();
+        })?.speaker || ""
+      )
+        .trim()
+        .toUpperCase();
+      if (resolvedGender === "male") {
+        nextSpeaker = oppSpeaker === "S1" ? "S2" : "S1";
+      } else {
+        nextSpeaker = oppSpeaker === "S2" ? "S1" : "S2";
       }
-    });
-    // 최소 화자 1 · 화자 2는 항상 1클릭 전환 후보에 포함
-    if (!map.has("S1")) map.set("S1", "");
-    if (!map.has("S2")) map.set("S2", "");
-    return Array.from(map.entries())
-      .sort((a, b) => {
-        const na = /^S(\d+)$/.test(a[0]) ? Number(a[0].slice(1)) : 99;
-        const nb = /^S(\d+)$/.test(b[0]) ? Number(b[0].slice(1)) : 99;
-        return na - nb || a[0].localeCompare(b[0]);
-      })
-      .map(([speaker, gender]) => ({ speaker, gender }));
+    }
+    const existingVoice = String(
+      state.liveSegments.find(
+        (s) =>
+          String(s?.speaker_gender || "").trim().toLowerCase() === resolvedGender &&
+          String(s?.voice_id || "").trim()
+      )?.voice_id || ""
+    ).trim();
+    const resolvedVoice = existingVoice || (resolvedGender === "male" ? "M3" : "F1");
+    return { nextSpeaker, resolvedGender, resolvedVoice };
   }
 
-  function applyChange(card, seg, nextSpeaker, nextGender) {
+  function applyChange(card, seg, targetGender) {
     const prevSnapshot = {
       speaker: String(seg.speaker || ""),
       speaker_gender: String(seg.speaker_gender || ""),
       voice_id: String(seg.voice_id || ""),
     };
     const prevUserEdited = card?.dataset.userEdited === "1";
-    const resolvedGender = String(nextGender || "").trim().toLowerCase();
-    const resolvedVoice = resolvedGender === "male" ? "M3" : resolvedGender === "female" ? "F1" : "";
+    const { nextSpeaker, resolvedGender, resolvedVoice } = resolveGenderIdentity(targetGender);
 
     pushLiveUndoEntry({
       kind: "speaker",
@@ -4897,51 +4877,18 @@ const inlineSpeakerToggleCtrl = (() => {
     );
   }
 
-  function cycleSpeaker(card, { addNew = false } = {}) {
-    if (!card) return;
-    const segIdx = Number(card.dataset.index || 0);
-    const seg = state.liveSegments.find((s) => s.index === segIdx);
-    if (!seg) return;
-
-    const pool = collectSpeakerPool();
-    const curSpk = String(seg.speaker || "").trim().toUpperCase();
-    let targetSpk = "S1";
-    let targetGender = String(seg.speaker_gender || "").trim().toLowerCase();
-
-    if (!curSpk) {
-      targetSpk = "S1";
-      const match = pool.find((p) => p.speaker === "S1");
-      if (match?.gender) targetGender = match.gender;
-    } else if (addNew) {
-      const existingSet = new Set(pool.map((p) => p.speaker));
-      let n = 1;
-      while (existingSet.has(`S${n}`) && n < 20) n += 1;
-      targetSpk = `S${n}`;
-    } else {
-      const curPos = pool.findIndex((p) => p.speaker === curSpk);
-      const nextItem = pool[(curPos + 1) % pool.length] || { speaker: "S1", gender: "" };
-      targetSpk = nextItem.speaker;
-      if (nextItem.gender) {
-        targetGender = nextItem.gender;
-      }
-    }
-
-    applyChange(card, seg, targetSpk, targetGender);
-  }
-
   function toggleGender(card) {
     if (!card) return;
     const segIdx = Number(card.dataset.index || 0);
     const seg = state.liveSegments.find((s) => s.index === segIdx);
     if (!seg) return;
 
-    const curSpk = String(seg.speaker || "").trim().toUpperCase() || "S1";
     const curG = String(seg.speaker_gender || "").trim().toLowerCase();
     const nextG = curG === "male" ? "female" : "male";
-    applyChange(card, seg, curSpk, nextG);
+    applyChange(card, seg, nextG);
   }
 
-  return { cycleSpeaker, toggleGender };
+  return { toggleGender };
 })();
 
 function upsertLiveTranscriptCard(seg) {
@@ -5007,16 +4954,10 @@ function upsertLiveTranscriptCard(seg) {
       jumpLiveVideoTo(targetStart, true);
     });
     card.querySelector(".transcript-card-meta")?.addEventListener("click", (metaEvt) => {
-      const genderBtn = metaEvt.target.closest?.(".speaker-gender-btn");
-      if (genderBtn) {
+      const badgeOrGender = metaEvt.target.closest?.(".speaker-badge, .speaker-gender-btn");
+      if (badgeOrGender) {
         metaEvt.stopPropagation();
         inlineSpeakerToggleCtrl.toggleGender(card);
-        return;
-      }
-      const badge = metaEvt.target.closest?.(".speaker-badge");
-      if (badge) {
-        metaEvt.stopPropagation();
-        inlineSpeakerToggleCtrl.cycleSpeaker(card, { addNew: Boolean(metaEvt.shiftKey) });
       }
     });
     card.querySelector(".live-star-btn")?.addEventListener("click", (btnEvt) => {
@@ -5192,7 +5133,7 @@ function upsertLiveTranscriptCard(seg) {
   applySpeakerBadge(
     card.querySelector(".transcript-card-meta"),
     badgeEnabled ? effectiveSeg.speaker : "",
-    badgeEnabled && hasMultiSpeakerNow,
+    badgeEnabled,
     badgeEnabled ? effectiveSeg.speaker_gender : "",
     badgeEnabled ? effectiveSeg.voice_id : "",
     badgeEnabled
@@ -5783,8 +5724,8 @@ async function startLiveSession(opts = {}) {
             ? Number(opts.embeddedStreamIndex)
             : null,
         restore_previous_source: Boolean(opts.restorePreviousSource || sourceOverride === "restore_prev"),
-        enable_speaker_diarization: Boolean(el("playerDiarization")?.checked ?? false) || isAutoTtsRequested(),
-        speaker_diarization_mode: el("playerDiarizationMode")?.value || "gender_fixed",
+        enable_speaker_diarization: true,
+        speaker_diarization_mode: "gender_fixed",
       }),
     });
     const data = await res.json();
@@ -5900,19 +5841,13 @@ async function startLiveSession(opts = {}) {
         }
         if (msg.status === "completed") {
           markLiveSessionCompleted(msg);
-          if (
-            isAutoTtsRequested() &&
-            state.liveSegments.some((s) => !(s.speaker_gender || s.voice_id))
-          ) {
-            ensureActiveSessionSpeakerAnalysis();
+          if (state.liveSegments.some((s) => !(s.speaker_gender || s.voice_id))) {
+            ensureActiveSessionSpeakerAnalysis(true);
           }
           return;
         }
-        if (
-          isAutoTtsRequested() &&
-          state.liveSegments.some((s) => !(s.speaker_gender || s.voice_id))
-        ) {
-          ensureActiveSessionSpeakerAnalysis();
+        if (state.liveSegments.some((s) => !(s.speaker_gender || s.voice_id))) {
+          ensureActiveSessionSpeakerAnalysis(true);
         }
         if (msg.restored_from_save) {
           const kb =
@@ -7963,8 +7898,6 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   if (el("playerAutoGlossary")) el("playerAutoGlossary").checked = true;
   if (el("playerReflectionPass")) el("playerReflectionPass").checked = false;
   if (el("playerSelectiveReflection")) el("playerSelectiveReflection").checked = true;
-  if (el("playerDiarization")) el("playerDiarization").checked = false;
-  if (el("playerDiarizationMode")) el("playerDiarizationMode").value = "gender_fixed";
   if (el("playerPreferredRegister")) el("playerPreferredRegister").value = "auto";
   if (el("playerKoreanForeignEnabled")) el("playerKoreanForeignEnabled").checked = false;
   if (el("playerKoreanForeignLang")) el("playerKoreanForeignLang").value = "en";
@@ -8004,15 +7937,6 @@ el("playerSelectiveReflection")?.addEventListener("change", () => onPlayerSettin
 el("playerPreferSubtitles")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
 el("playerPreferHardsubOcr")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
 el("playerHardsubBand")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
-el("playerDiarization")?.addEventListener("change", () => {
-  onPlayerSettingChanged("full_asr");
-  liveOverlayCtrl.sync();
-  syncLiveSpeakerBadges();
-});
-el("playerDiarizationMode")?.addEventListener("change", () => {
-  onPlayerSettingChanged("retranslate_only");
-  ensureActiveSessionSpeakerAnalysis(false);
-});
 el("playerPreferredRegister")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 el("playerKoreanForeignEnabled")?.addEventListener("change", () => {
   syncKoreanForeignUiDisabledState();

@@ -601,3 +601,84 @@ test("applySummaryChaptersIfMissing populates distinguishable AI chapters only w
   assert.equal(state.liveChapterSource, "");
   assert.equal(wrap.classList.contains("hidden"), true);
 });
+
+test("applySpeakerBadge renders single 남자/여자 button with gender color only during TTS auto gender match, and session always enables gender_fixed", async () => {
+  const fetchCalls = [];
+  const { ctx, state, elements } = bootUiRuntime({
+    fetchImpl: async (url, init) => {
+      fetchCalls.push({ url, method: init?.method || "GET", body: init?.body || "" });
+      if (String(url).startsWith("/api/player/sessions")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ session_id: "sess_gender_always", status: "queued" }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  state.localLlmModel = "translate_gemma4_sub-E2B-Q4_K_XL.gguf";
+  ctx.syncPlayerSettingTabs = () => {};
+  ctx.attachLiveVideo = () => {};
+  ctx.showToast = () => {};
+
+  const ttsChk = ctx.document.getElementById("liveTtsEnabled");
+  const ttsVoice = ctx.document.getElementById("liveTtsVoice");
+
+  ttsChk.checked = false;
+  ttsVoice.value = "auto";
+  assert.equal(ctx.isLiveSpeakerBadgeEnabled(), false);
+
+  ttsChk.checked = true;
+  ttsVoice.value = "M3";
+  assert.equal(ctx.isLiveSpeakerBadgeEnabled(), false);
+
+  ttsChk.checked = true;
+  ttsVoice.value = "auto";
+  assert.equal(ctx.isLiveSpeakerBadgeEnabled(), true);
+
+  const meta = {
+    children: [],
+    appendChild(child) {
+      child.remove = () => {
+        this.children = this.children.filter((c) => c !== child);
+      };
+      this.children.push(child);
+    },
+    querySelector(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1) : sel;
+      return this.children.find((c) => String(c.className || "").split(/\s+/).includes(cls)) || null;
+    },
+  };
+  ctx.applySpeakerBadge(meta, "S2", true, "male", "M3", true);
+  assert.equal(meta.children.length, 1);
+  assert.equal(meta.children[0].className, "speaker-badge gender-male");
+  assert.equal(meta.children[0].textContent, "남자");
+  assert.equal(meta.querySelector(".speaker-gender-btn"), null);
+
+  ctx.applySpeakerBadge(meta, "S1", true, "female", "F1", true);
+  assert.equal(meta.children.length, 1);
+  assert.equal(meta.children[0].className, "speaker-badge gender-female");
+  assert.equal(meta.children[0].textContent, "여자");
+
+  ctx.applySpeakerBadge(meta, "S1", false, "female", "F1", true);
+  assert.equal(meta.children.length, 0);
+
+  ttsChk.checked = false;
+  elements.get("playerVideoPath").value = "https://www.youtube.com/watch?v=ZmAApzHc8Mo";
+  await ctx.startLiveSession({
+    mediaMeta: {
+      video_id: "ZmAApzHc8Mo",
+      webpage_url: "https://www.youtube.com/watch?v=ZmAApzHc8Mo",
+      stream_url: "/api/youtube/media/ZmAApzHc8Mo",
+      title: "Demo",
+      duration_sec: 120,
+      chapters: [],
+    },
+  });
+  const sessionCall = fetchCalls.find((c) => c.url === "/api/player/sessions" && c.method === "POST");
+  assert.ok(sessionCall);
+  const body = JSON.parse(sessionCall.body);
+  assert.equal(body.enable_speaker_diarization, true);
+  assert.equal(body.speaker_diarization_mode, "gender_fixed");
+});
