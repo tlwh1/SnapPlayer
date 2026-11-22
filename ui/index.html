@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261122_9">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_10">
 </head>
 <body>
   <div class="app-shell">
@@ -141,46 +141,114 @@
           <span class="toolbar-group-sep" aria-hidden="true"></span>
           <div class="toolbar-util-group">
             <div class="toolbar-popover-wrap" id="playerQuickProfileWrap">
-              <button id="playerQuickProfileBtn" type="button" class="btn btn-secondary btn-sm toolbar-menu-btn quick-profile-btn" aria-haspopup="true" aria-expanded="false" title="원클릭 번역 프로필 · 말투 · 빠른 AI 설정">
-                <span id="playerQuickProfileChipText">⚡ E2B · 자동</span>
+              <button id="playerQuickProfileBtn" type="button" class="btn btn-secondary btn-sm toolbar-menu-btn quick-profile-btn" aria-haspopup="true" aria-expanded="false" title="인식 · 번역 · 스피커 빠른 파이프라인 설정">
+                <span id="playerQuickProfileChipText">🎤 자동 · ⚡ E2B · 🔇</span>
                 <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </button>
-            <div id="playerQuickProfilePopover" class="toolbar-dropdown-menu quick-profile-popover hidden" role="dialog" aria-label="빠른 AI 설정">
-              <div class="quick-pop-section">
-                <div class="quick-pop-label">번역 프로필</div>
-                <div class="quick-pop-grid-3">
-                  <button type="button" class="quick-pop-pill" data-translation-profile="e2b_fast">⚡ E2B 초고속</button>
-                  <button type="button" class="quick-pop-pill" data-translation-profile="index9b_balanced">🚀 9B 균형</button>
-                  <button type="button" class="quick-pop-pill" data-translation-profile="gemma12b_balanced">💎 12B 정밀</button>
+            <div id="playerQuickProfilePopover" class="toolbar-dropdown-menu quick-profile-popover hidden" role="dialog" aria-label="인식 · 번역 · 스피커 빠른 설정">
+              <div class="quick-pop-stage">
+                <div class="quick-pop-stage-head">
+                  <span class="quick-stage-num">1</span>
+                  <span class="quick-pop-label">인식 · 자막 소스 &amp; 언어</span>
+                </div>
+                <div class="quick-pop-seg" role="group" aria-label="빠른 자막 소스 선택">
+                  <button type="button" class="quick-seg-btn is-active" data-quick-source="asr">🎤 AI인식</button>
+                  <button type="button" class="quick-seg-btn" data-quick-source="sidecar">📄 기존자막</button>
+                  <button type="button" class="quick-seg-btn" data-quick-source="hardsub_ocr">🎞 화면OCR</button>
+                </div>
+                <div class="quick-pop-seg" role="group" aria-label="빠른 언어 및 ASR 프리셋">
+                  <button type="button" class="quick-seg-btn" data-lang-profile="auto" data-preset="accurate_v3">
+                    <span class="quick-btn-main">자동</span>
+                  </button>
+                  <button type="button" class="quick-seg-btn" data-lang-profile="ja" data-preset="accurate_v3">
+                    <span class="quick-btn-main">일본어</span>
+                  </button>
+                  <button type="button" class="quick-seg-btn" data-lang-profile="en" data-preset="english_fast">
+                    <span class="quick-btn-main">영어고속</span>
+                  </button>
                 </div>
               </div>
-              <div class="quick-pop-section">
-                <div class="quick-pop-label">한국어 말투</div>
+
+              <div class="quick-pop-stage">
+                <div class="quick-pop-stage-head">
+                  <span class="quick-stage-num">2</span>
+                  <span class="quick-pop-label">번역 · 로컬 모델 &amp; 말투</span>
+                </div>
+                <div class="quick-pop-grid-3" role="group" aria-label="번역 모델 프로필">
+                  <button type="button" class="quick-pop-pill" data-translation-profile="e2b_fast">
+                    <span class="quick-btn-main">⚡ E2B</span>
+                  </button>
+                  <button type="button" class="quick-pop-pill" data-translation-profile="index9b_balanced">
+                    <span class="quick-btn-main">🚀 9B</span>
+                  </button>
+                  <button type="button" class="quick-pop-pill" data-translation-profile="gemma12b_balanced">
+                    <span class="quick-btn-main">💎 12B</span>
+                  </button>
+                </div>
                 <div class="quick-pop-seg" role="group" aria-label="빠른 말투 선택">
                   <button type="button" class="quick-seg-btn" data-register-choice="auto">자동</button>
                   <button type="button" class="quick-seg-btn" data-register-choice="polite">해요체</button>
                   <button type="button" class="quick-seg-btn" data-register-choice="casual">반말</button>
                 </div>
+                <label class="quick-pop-toggle">
+                  <input id="quickConciseDubbingChk" type="checkbox">
+                  <span>더빙용 간결 구어체 (추임새 정리)</span>
+                </label>
               </div>
-              <div class="quick-pop-section">
-                <div class="quick-pop-label">원본 언어 · 인식</div>
-                <div class="quick-pop-seg" role="group" aria-label="빠른 언어 선택">
-                  <button type="button" class="quick-seg-btn" data-lang-profile="auto" data-preset="accurate_v3">자동</button>
-                  <button type="button" class="quick-seg-btn" data-lang-profile="ja" data-preset="accurate_v3">일본어</button>
-                  <button type="button" class="quick-seg-btn" data-lang-profile="en" data-preset="english_fast">영어고속</button>
+
+              <div class="quick-pop-stage">
+                <div class="quick-pop-stage-head quick-pop-stage-head-between">
+                  <div class="quick-pop-stage-title">
+                    <span class="quick-stage-num">3</span>
+                    <span class="quick-pop-label">스피커 · AI 더빙</span>
+                  </div>
+                  <div class="quick-pop-tts-actions">
+                    <button id="quickTtsTestBtn" type="button" class="btn btn-secondary btn-xs quick-tts-mini-btn" title="현재 성우 목소리 미리듣기">🔊 테스트</button>
+                    <label class="quick-tts-master-toggle" title="실시간 AI 더빙 켜기/끄기">
+                      <input id="quickTtsEnabledChk" type="checkbox">
+                      <span>더빙</span>
+                    </label>
+                  </div>
+                </div>
+                <div id="quickTtsSubControls" class="quick-pop-tts-sub">
+                  <div class="quick-pop-grid-4" role="group" aria-label="TTS 스피커 엔진">
+                    <button type="button" class="quick-seg-btn" data-quick-tts-engine="supertonic">
+                      <span class="quick-btn-main">Supertonic</span>
+                    </button>
+                    <button type="button" class="quick-seg-btn" data-quick-tts-engine="edge_tts">
+                      <span class="quick-btn-main">Edge</span>
+                    </button>
+                    <button type="button" class="quick-seg-btn" data-quick-tts-engine="qwen3">
+                      <span class="quick-btn-main">Qwen3</span>
+                    </button>
+                    <button type="button" class="quick-seg-btn" data-quick-tts-engine="qwen3_clone">
+                      <span class="quick-btn-main">클론</span>
+                    </button>
+                  </div>
+                  <div class="quick-pop-tts-selects">
+                    <select id="quickTtsVoiceSelect" class="overlay-size-select" aria-label="빠른 성우 목소리 선택"></select>
+                    <select id="quickTtsSpeedSelect" class="overlay-size-select" aria-label="빠른 말하기 속도 선택">
+                      <option value="1.0">1.0x</option>
+                      <option value="1.08" selected>1.08x</option>
+                      <option value="1.2">1.2x</option>
+                      <option value="1.3">1.3x</option>
+                    </select>
+                  </div>
                 </div>
               </div>
-              <label class="quick-pop-toggle">
-                <input id="quickConciseDubbingChk" type="checkbox">
-                <span>더빙용 간결 구어체 (추임새 정리)</span>
-              </label>
+
               <div class="dropdown-menu-divider"></div>
               <div class="quick-pop-footer">
-                <button id="quickOpenFullSettingsBtn" type="button" class="dropdown-action-item">
-                  <span>⚙ 상세 설정 팝업 열기…</span>
-                </button>
+                <div class="quick-pop-footer-row">
+                  <button id="quickOpenFullSettingsBtn" type="button" class="dropdown-action-item">
+                    <span>⚙ 상세 설정…</span>
+                  </button>
+                  <button id="quickOpenModelsBtn" type="button" class="dropdown-action-item">
+                    <span>📦 모델 설치·관리…</span>
+                  </button>
+                </div>
                 <button id="quickReapplyVideoBtn" type="button" class="dropdown-action-item quick-reapply-item hidden">
-                  <span>↻ 바꾼 설정으로 현재 영상 재번역</span>
+                  <span>↻ 바꾼 설정으로 현재 영상 재적용</span>
                 </button>
               </div>
             </div>
@@ -2082,10 +2150,10 @@
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261119_1"></script>
   <script src="/static/modules/batch-studio.js?v=20261119_1"></script>
-  <script src="/static/modules/model-manager.js?v=20261122_1"></script>
+  <script src="/static/modules/model-manager.js?v=20261122_2"></script>
   <script src="/static/modules/dict-and-vocab.js?v=20261119_1"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
-  <script src="/static/app.js?v=20261122_6"></script>
+  <script src="/static/app.js?v=20261122_7"></script>
 </body>
 </html>

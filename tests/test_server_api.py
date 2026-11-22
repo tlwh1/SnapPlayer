@@ -117,6 +117,11 @@ def test_index_serves_html() -> None:
     assert 'data-sub-size-preset="115"' in resp.text
     assert 'data-translation-profile="e2b_fast"' in resp.text
     assert 'id="playerQuickProfileBtn"' in resp.text
+    assert 'data-quick-source="asr"' in resp.text
+    assert 'data-quick-tts-engine="supertonic"' in resp.text
+    assert 'id="quickTtsEnabledChk"' in resp.text
+    assert 'id="quickTtsVoiceSelect"' in resp.text
+    assert 'id="quickOpenModelsBtn"' in resp.text
     assert 'data-lang-profile="ja"' in resp.text
     assert 'data-lang-profile="en"' in resp.text
     assert 'id="playerAutoLangPreset"' in resp.text

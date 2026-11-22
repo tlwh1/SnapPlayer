@@ -90,6 +90,9 @@ async function refreshModelsState(renderModal = false) {
       btn.textContent = `📦 모델 ${data.total_used_gb} GB`;
     }
     renderPresetOptions();
+    if (typeof syncModelInstallBadges === "function") {
+      syncModelInstallBadges();
+    }
 
     const modal = el("modelManagerModal");
     const isModalOpen = modal && !modal.classList.contains("hidden");

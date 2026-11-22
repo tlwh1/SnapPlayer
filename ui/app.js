@@ -1952,6 +1952,11 @@ function syncSettingsControlMirrors() {
   document.querySelectorAll('input[name="playerSourcePriority"]').forEach((r) => {
     r.checked = r.value === srcPriority;
   });
+  document.querySelectorAll("[data-quick-source]").forEach((btn) => {
+    const active = btn.dataset.quickSource === srcPriority;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
 
   const bufVal = el("playerLookaheadSec")?.value === "full" ? "full" : "180";
   document.querySelectorAll('input[name="playerBufferStrategy"]').forEach((r) => {
@@ -1966,9 +1971,11 @@ function syncSettingsTtsMirrors() {
   const liveEngine = el("liveTtsEngine");
   const liveVoice = el("liveTtsVoice");
   const liveSpeed = el("liveTtsSpeed");
+  const isTtsOn = Boolean(liveEnabled?.checked);
+  const activeEngine = normalizeTtsEngineChoice(liveEngine?.value || "supertonic");
 
   if (el("settingsTtsEnabled") && liveEnabled) {
-    el("settingsTtsEnabled").checked = Boolean(liveEnabled.checked);
+    el("settingsTtsEnabled").checked = isTtsOn;
   }
   if (el("settingsTtsEngine") && liveEngine) {
     el("settingsTtsEngine").value = liveEngine.value;
@@ -1982,18 +1989,147 @@ function syncSettingsTtsMirrors() {
   if (el("settingsTtsSpeed") && liveSpeed) {
     el("settingsTtsSpeed").value = liveSpeed.value;
   }
+
+  // 빠른 설정 팝오버(#playerQuickProfilePopover) 3단계 스피커 동기화
+  if (el("quickTtsEnabledChk") && liveEnabled) {
+    el("quickTtsEnabledChk").checked = isTtsOn;
+  }
+  if (el("quickTtsSubControls")) {
+    el("quickTtsSubControls").classList.toggle("is-off", !isTtsOn);
+  }
+  document.querySelectorAll("[data-quick-tts-engine]").forEach((btn) => {
+    const active = normalizeTtsEngineChoice(btn.dataset.quickTtsEngine) === activeEngine;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  if (el("quickTtsVoiceSelect") && liveVoice) {
+    if (el("quickTtsVoiceSelect").innerHTML !== liveVoice.innerHTML) {
+      el("quickTtsVoiceSelect").innerHTML = liveVoice.innerHTML;
+    }
+    el("quickTtsVoiceSelect").value = liveVoice.value;
+  }
+  if (el("quickTtsSpeedSelect") && liveSpeed) {
+    el("quickTtsSpeedSelect").value = liveSpeed.value;
+  }
+
   if (typeof syncTtsMixerUI === "function") {
     syncTtsMixerUI();
   }
   syncSettingsPipelineSummary();
+  updateQuickProfileChipText();
+}
+
+function getShortLocalModelLabel(modelId) {
+  const id = String(modelId || "").trim();
+  const map = {
+    "17slever17/translate-gemma-4-sub-e2b-GGUF": "E2B",
+    "IndexTeam/Index-Translate-9B-GGUF": "Index-9B",
+    "unsloth/gemma-3-12b-it-GGUF": "Gemma-12B",
+    "bullerwins/translategemma-12b-it-GGUF": "TransGemma-12B",
+  };
+  if (map[id]) return map[id];
+  const optText = el("playerLocalLlmModel")?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim();
+  return optText || id || "로컬 LLM";
+}
+
+function findCatalogModelById(modelId) {
+  if (!modelId || !state.modelsData || !Array.isArray(state.modelsData.models)) return null;
+  return state.modelsData.models.find((m) => m.model_id === modelId) || null;
+}
+
+function findCatalogModelByPreset(presetId) {
+  if (!presetId || !state.modelsData || !Array.isArray(state.modelsData.models)) return null;
+  return state.modelsData.models.find((m) => m.preset_id === presetId) || null;
+}
+
+function _applyInstallBadgeToButton(btn, installedState, modelTitle = "") {
+  if (!btn) return;
+  const isUnknown = installedState === null || installedState === undefined;
+  const isInstalled = isUnknown ? true : Boolean(installedState);
+  btn.classList.toggle("is-uninstalled", !isInstalled);
+  btn.dataset.installed = isUnknown ? "unknown" : isInstalled ? "true" : "false";
+
+  let badge = btn.querySelector(".model-inst-badge");
+  if (isUnknown) {
+    if (badge) badge.remove();
+    return;
+  }
+  // 빠른 팝오버/설정 모달 모두 미설치 모델은 항상 '미설치' 배지로 명확히 구분,
+  // 번역 프로필 버튼은 설치됨/미설치 둘 다 표기해 삭제된 모델과 즉시 대비되도록 함
+  const showInstalledTag = Boolean(btn.dataset.translationProfile);
+  if (!isInstalled || showInstalledTag) {
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "model-inst-badge";
+      btn.appendChild(badge);
+    }
+    badge.classList.toggle("is-installed", isInstalled);
+    badge.classList.toggle("is-uninstalled", !isInstalled);
+    badge.textContent = isInstalled ? "설치됨" : "미설치";
+  } else if (badge) {
+    badge.remove();
+  }
+
+  if (!isInstalled) {
+    btn.title = `${modelTitle || "모델"} 미설치 · 클릭 시 모델 관리에서 설치할 수 있습니다`;
+  } else if (modelTitle) {
+    btn.title = `${modelTitle} (설치됨)`;
+  }
+}
+
+function syncModelInstallBadges() {
+  const hasCatalog = Boolean(state.modelsData && Array.isArray(state.modelsData.models));
+
+  // 1) 번역 프로필 버튼 (빠른 팝오버 + 설정 모달 STEP 2 공통)
+  document.querySelectorAll("[data-translation-profile]").forEach((btn) => {
+    const preset = TRANSLATION_OPTIMIZED_PRESETS[btn.dataset.translationProfile];
+    if (!preset) return;
+    if (!hasCatalog) {
+      _applyInstallBadgeToButton(btn, null);
+      return;
+    }
+    const meta = findCatalogModelById(preset.modelId);
+    const installed = meta ? meta.installed !== false : null;
+    _applyInstallBadgeToButton(btn, installed, meta?.title || preset.modelId);
+  });
+
+  // 2) 언어 · ASR 프리셋 버튼 (Distil-Whisper 등 미설치 구분)
+  document.querySelectorAll("[data-lang-profile]").forEach((btn) => {
+    const presetId = btn.dataset.preset || "";
+    if (!hasCatalog || !presetId) {
+      _applyInstallBadgeToButton(btn, null);
+      return;
+    }
+    const meta = findCatalogModelByPreset(presetId);
+    const installed = meta ? meta.installed !== false : null;
+    _applyInstallBadgeToButton(btn, installed, meta?.title || presetId);
+  });
+
+  // 3) 스피커 TTS 엔진 버튼 (Qwen3 / Qwen3 클론 로컬 모델 미설치 구분)
+  document.querySelectorAll("[data-quick-tts-engine]").forEach((btn) => {
+    const eng = normalizeTtsEngineChoice(btn.dataset.quickTtsEngine);
+    if (eng === "supertonic" || eng === "edge_tts") {
+      _applyInstallBadgeToButton(btn, null);
+      return;
+    }
+    if (!hasCatalog) {
+      _applyInstallBadgeToButton(btn, null);
+      return;
+    }
+    const meta = findCatalogModelByPreset(eng);
+    const installed = meta ? meta.installed !== false : null;
+    _applyInstallBadgeToButton(btn, installed, meta?.title || eng);
+  });
+
+  updateQuickProfileChipText();
 }
 
 function syncSettingsPipelineSummary() {
   // 1단계: 음성인식 / 자막 소스 요약
   const asrSumEl = el("pipeSummaryAsr");
   if (asrSumEl) {
-    const prio = document.querySelector('input[name="playerSourcePriority"]:checked')?.value || "auto";
-    const modeLabel = prio === "subtitles" ? "CC우선" : prio === "ocr" ? "하드섭" : "ASR";
+    const prio = document.querySelector('input[name="playerSourcePriority"]:checked')?.value || "asr";
+    const modeLabel = prio === "sidecar" ? "기존자막" : prio === "hardsub_ocr" ? "하드섭" : "ASR";
     const presetVal = el("playerAsrPreset")?.value || "accurate_v3";
     const asrShortMap = {
       accurate_v3: "Whisper v3",
@@ -2023,15 +2159,8 @@ function syncSettingsPipelineSummary() {
       if (backend === "openai_compat") {
         modelLabel = (el("playerLlmModel")?.value || "외부 LLM").trim();
       } else {
-        const localVal = el("playerLocalLlmModel")?.value || "";
-        const localShortMap = {
-          index_translate_9b: "Index-9B",
-          gemma_3_12b: "Gemma-12B",
-          translategemma_12b: "TransGemma-12B",
-          translategemma_4b_e2b: "E2B-Fast",
-        };
-        const optText = el("playerLocalLlmModel")?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim();
-        modelLabel = localShortMap[localVal] || optText || localVal || "로컬 LLM";
+        const localVal = state.localLlmModel || el("playerLocalLlmModel")?.value || "";
+        modelLabel = getShortLocalModelLabel(localVal);
       }
       const regVal = el("playerPreferredRegister")?.value || "auto";
       const regMap = { auto: "자동말투", casual: "반말", polite: "해요체", formal: "격식체" };
@@ -2197,6 +2326,15 @@ function syncTranslationProfileButtons() {
 function applyTranslationProfile(profileId) {
   const preset = TRANSLATION_OPTIMIZED_PRESETS[profileId];
   if (!preset) return;
+  const modelMeta = findCatalogModelById(preset.modelId);
+  if (modelMeta && modelMeta.installed === false) {
+    showToast(`${preset.toastTitle} — 미설치 모델`, "모델 관리 창에서 먼저 다운로드한 뒤 선택해 주세요.", true);
+    closeAllToolbarDropdowns();
+    if (typeof openModelManagerModal === "function") {
+      openModelManagerModal();
+    }
+    return;
+  }
   if (el("playerTranslatorBackend")) {
     el("playerTranslatorBackend").value = preset.backend;
     updatePlayerTranslatorFields();
@@ -2206,11 +2344,6 @@ function applyTranslationProfile(profileId) {
   if (el("playerReflectionPass")) el("playerReflectionPass").checked = preset.reflectionPass;
   if (el("playerConciseDubbing")) el("playerConciseDubbing").checked = preset.conciseDubbing;
   onPlayerSettingChanged();
-  const modelMeta = state.modelsData?.models?.find((m) => m.model_id === preset.modelId);
-  if (modelMeta && modelMeta.installed === false) {
-    showToast(`${preset.toastTitle} (미설치 모델)`, "모델 다운로드·관리에서 해당 모델을 먼저 다운로드해 주세요.", true);
-    return;
-  }
   showToast(preset.toastTitle, preset.toastDesc);
 }
 
@@ -2231,6 +2364,7 @@ function syncLangProfileButtons() {
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
   syncTranslationProfileButtons();
+  syncModelInstallBadges();
 }
 
 function updatePlayerPresetDescription() {
@@ -2313,30 +2447,66 @@ function updatePlayerSettingSummary() {
     settingsBadge.textContent = text;
   }
   syncSettingsPipelineSummary();
+  updateQuickProfileChipText();
+}
 
+function updateQuickProfileChipText() {
   const quickChipText = el("playerQuickProfileChipText");
-  if (quickChipText) {
-    const backend = el("playerTranslatorBackend")?.value || "llm_local";
-    const regMap = { auto: "자동말투", polite: "해요체", casual: "반말" };
-    const regLabel = regMap[el("playerPreferredRegister")?.value || "auto"] || "자동말투";
-    let modelShort = "원문";
-    if (backend === "llm_local") {
-      if (state.localLlmModel === "17slever17/translate-gemma-4-sub-e2b-GGUF") modelShort = "⚡ E2B";
-      else if (state.localLlmModel === "IndexTeam/Index-Translate-9B-GGUF") modelShort = "🚀 9B";
-      else if (state.localLlmModel === "unsloth/gemma-3-12b-it-GGUF") modelShort = "💎 12B";
-      else modelShort = "로컬 LLM";
-    } else if (backend === "openai_compat") {
-      modelShort = "외부 LLM";
-    }
-    const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
-    const srcShort = langShortMap[langCode] || langCode;
-    const effKoTgt = getEffectiveKoreanTargetLang();
-    const koOutBadge =
-      effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
-        ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
-        : "";
-    quickChipText.textContent = `${modelShort} · ${srcShort}${koOutBadge} · ${regLabel}`;
+  if (!quickChipText) return;
+
+  // 1) 인식 (소스 아이콘 + 언어)
+  const hardsub = Boolean(el("playerPreferHardsubOcr")?.checked);
+  const sidecar = Boolean(el("playerPreferSubtitles")?.checked);
+  const srcIcon = hardsub ? "🎞" : sidecar ? "📄" : "🎤";
+  const langCode = el("playerSourceLang")?.value || "auto";
+  const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
+  const srcShort = langShortMap[langCode] || langCode;
+  const effKoTgt = getEffectiveKoreanTargetLang();
+  const koOutBadge =
+    effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
+      ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
+      : "";
+  const asrPart = `${srcIcon} ${srcShort}${koOutBadge}`;
+
+  // 2) 번역 (모델 + 말투 + 미설치 경고)
+  const backend = el("playerTranslatorBackend")?.value || "llm_local";
+  const regMap = { auto: "", polite: "(해요)", casual: "(반말)" };
+  const regSuffix = regMap[el("playerPreferredRegister")?.value || "auto"] || "";
+  let transPart = "원문";
+  if (backend === "llm_local") {
+    const modelId = state.localLlmModel || el("playerLocalLlmModel")?.value || "";
+    const meta = findCatalogModelById(modelId);
+    const missingMark = meta && meta.installed === false ? "⚠" : "";
+    let modelShort = getShortLocalModelLabel(modelId);
+    if (modelId === "17slever17/translate-gemma-4-sub-e2b-GGUF") modelShort = "⚡E2B";
+    else if (modelId === "IndexTeam/Index-Translate-9B-GGUF") modelShort = "🚀9B";
+    else if (modelId === "unsloth/gemma-3-12b-it-GGUF") modelShort = "💎12B";
+    else if (modelId === "bullerwins/translategemma-12b-it-GGUF") modelShort = "💎TG12B";
+    transPart = `${missingMark}${modelShort}${regSuffix}`;
+  } else if (backend === "openai_compat") {
+    transPart = `외부LLM${regSuffix}`;
   }
+
+  // 3) 스피커 (더빙 ON/OFF + 성우/엔진 약칭)
+  const ttsOn = Boolean((el("liveTtsEnabled") || el("settingsTtsEnabled"))?.checked);
+  let ttsPart = "🔇";
+  if (ttsOn) {
+    const engVal = normalizeTtsEngineChoice(el("liveTtsEngine")?.value || el("settingsTtsEngine")?.value || "supertonic");
+    const voiceSel = el("liveTtsVoice") || el("settingsTtsVoice");
+    const voiceVal = String(voiceSel?.value || "auto");
+    let voiceShort = "자동";
+    if (engVal === "qwen3_clone") {
+      voiceShort = "클론";
+    } else if (voiceVal !== "auto") {
+      const rawText = voiceSel?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim() || voiceVal;
+      voiceShort = rawText.replace(/^(남성|여성)\s*/, "") || voiceVal;
+    }
+    const ttsMeta = engVal === "qwen3" || engVal === "qwen3_clone" ? findCatalogModelByPreset(engVal) : null;
+    const ttsWarn = ttsMeta && ttsMeta.installed === false ? "⚠" : "";
+    ttsPart = `🔊${ttsWarn}${voiceShort}`;
+  }
+
+  quickChipText.textContent = `${asrPart} · ${transPart} · ${ttsPart}`;
 }
 
 function normalizeComparableSubtitleText(text) {
@@ -7422,6 +7592,13 @@ document.querySelectorAll("[data-lang-profile]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const lang = btn.dataset.langProfile || "auto";
     const preset = btn.dataset.preset || getRecommendedPresetForLang(lang);
+    const asrMeta = findCatalogModelByPreset(preset);
+    if (asrMeta && asrMeta.installed === false) {
+      showToast(`${asrMeta.title || preset} — 미설치 모델`, "모델 관리 창에서 먼저 다운로드한 뒤 선택해 주세요.", true);
+      closeAllToolbarDropdowns();
+      if (typeof openModelManagerModal === "function") openModelManagerModal();
+      return;
+    }
     if (el("playerSourceLang")) el("playerSourceLang").value = lang;
     if (el("playerAsrPreset") && state.presets?.[preset]) {
       el("playerAsrPreset").value = preset;
@@ -7459,6 +7636,59 @@ el("quickConciseDubbingChk")?.addEventListener("change", () => {
     el("playerConciseDubbing").checked = Boolean(el("quickConciseDubbingChk").checked);
   }
   onPlayerSettingChanged("retranslate_only");
+});
+document.querySelectorAll("[data-quick-source]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const val = btn.dataset.quickSource || "asr";
+    if (el("playerPreferSubtitles")) el("playerPreferSubtitles").checked = val === "sidecar";
+    if (el("playerPreferHardsubOcr")) el("playerPreferHardsubOcr").checked = val === "hardsub_ocr";
+    onPlayerSettingChanged("full_asr");
+    const labelMap = { asr: "AI 음성인식(ASR)", sidecar: "기존 자막 우선", hardsub_ocr: "화면 하드섭 OCR" };
+    showToast("자막 추출 방식 변경", labelMap[val] || val);
+  });
+});
+el("quickTtsEnabledChk")?.addEventListener("change", () => {
+  if (!el("liveTtsEnabled")) return;
+  el("liveTtsEnabled").checked = Boolean(el("quickTtsEnabledChk").checked);
+  el("liveTtsEnabled").dispatchEvent(new Event("change"));
+});
+document.querySelectorAll("[data-quick-tts-engine]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const eng = normalizeTtsEngineChoice(btn.dataset.quickTtsEngine);
+    if (eng === "qwen3" || eng === "qwen3_clone") {
+      const meta = findCatalogModelByPreset(eng);
+      if (meta && meta.installed === false) {
+        showToast(`${meta.title || eng} — 미설치 모델`, "모델 관리 창에서 먼저 설치한 뒤 선택해 주세요.", true);
+        closeAllToolbarDropdowns();
+        if (typeof openModelManagerModal === "function") openModelManagerModal();
+        return;
+      }
+    }
+    if (!el("liveTtsEngine")) return;
+    el("liveTtsEngine").value = eng;
+    el("liveTtsEngine").dispatchEvent(new Event("change"));
+  });
+});
+el("quickTtsVoiceSelect")?.addEventListener("change", () => {
+  if (!el("liveTtsVoice")) return;
+  el("liveTtsVoice").value = el("quickTtsVoiceSelect").value;
+  el("liveTtsVoice").dispatchEvent(new Event("change"));
+});
+el("quickTtsSpeedSelect")?.addEventListener("change", () => {
+  if (!el("liveTtsSpeed")) return;
+  el("liveTtsSpeed").value = el("quickTtsSpeedSelect").value;
+  el("liveTtsSpeed").dispatchEvent(new Event("change"));
+});
+el("quickTtsTestBtn")?.addEventListener("click", () => {
+  el("liveTtsTestBtn")?.click();
+});
+el("quickOpenModelsBtn")?.addEventListener("click", () => {
+  closeAllToolbarDropdowns();
+  if (typeof openModelManagerModal === "function") {
+    openModelManagerModal();
+  } else {
+    el("modelManagerBtn")?.click();
+  }
 });
 document.querySelectorAll('input[name="playerSourcePriority"]').forEach((radio) => {
   radio.addEventListener("change", () => {
