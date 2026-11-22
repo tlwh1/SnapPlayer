@@ -235,7 +235,7 @@ def format_cue_hints_block(
             if reg == "polite":
                 parts.append("Register: polite (~해요/~예요체 필수 유지)")
             elif reg == "casual":
-                parts.append("Register: casual (반말 ~어/~야/~지 유지, ~요/~죠 금지)")
+                parts.append("Register: casual (반말 ~어/~야/~지 유지, '나/내' 사용, '저/제가/~시-/~요' 금지)")
         elif reg in ("polite", "casual"):
             parts.append(f"Tone: {reg}")
         if parts:
@@ -283,9 +283,9 @@ def _language_pair_style_rule(
         reg_clause = (
             "use natural polite speech (~해요/~예요체) consistently for EVERY sentence — NEVER use 반말 (~어/~야/~지/~네) or stiff ~습니다; "
             if register_mode == "polite"
-            else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines) — NEVER use polite endings (~요/~죠/~세요/~습니다); "
+            else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines): use plain 1st-person pronouns ('나/내가/나랑/우리' — NEVER humble '저/제가/저랑'), omit listener honorific '-시-' ('볼 수 있을 거야' instead of '보실 수 있을꺼야'), NEVER use polite endings (~요/~죠/~세요/~습니다), and write standard '-ㄹ 거야' spacing (NEVER '-ㄹ꺼야'); "
             if register_mode == "casual"
-            else "defaulting consistently to natural casual speech (자연스러운 반말 ~어/~야/~지/~네) for vlogs, narration, and casual dialogue — NEVER slip into polite endings (~요/~죠/~세요/~습니다) mid-line or mid-batch unless `Register: polite` or speaker context clearly uses ~해요/~예요; "
+            else "defaulting consistently to natural casual speech (자연스러운 반말 ~어/~야/~지/~네) with plain 1st-person pronouns ('나/내가/나랑' — NEVER humble '저/제가/저랑' inside 반말) and without listener honorific '-시-' ('볼 수 있을 거야', NEVER '보실 수 있을꺼야') for vlogs, narration, and casual dialogue — NEVER slip into polite endings (~요/~죠/~세요/~습니다) mid-line or mid-batch unless `Register: polite` or speaker context clearly uses ~해요/~예요; "
         )
         pacing_rule = (
             dub_clause
@@ -509,6 +509,25 @@ _NOISE_GLYPH_RE = re.compile(r"[♪♫★☆※]+")
 _PURE_STAGE_ONLY_RE = re.compile(r"^\[[^\]]{1,24}\]$")
 
 
+_FUTURE_KKOYA_RE = re.compile(r"([가-힣])꺼(야|예요|에요|지|거든|잖아|고|서|다|니|네|요|면)")
+
+
+def normalize_korean_future_spelling(text: str) -> str:
+    """로컬 LLM이 관형사형 '-ㄹ 것'을 '-ㄹ꺼야/-을꺼야'로 잘못 붙여 쓴 비문을 표준 '-ㄹ 거야/-을 거야'로 교정합니다."""
+    if not text or "꺼" not in text:
+        return text
+
+    def _repl(match: re.Match[str]) -> str:
+        stem_ch = match.group(1)
+        code = ord(stem_ch) - 0xAC00
+        # 받침이 'ㄹ'(종성 인덱스 8)인 한글 음절 뒤의 '꺼야/꺼예요...'만 치환 ('내 꺼야' 등은 보존)
+        if 0 <= code <= 11171 and (code % 28) == 8:
+            return f"{stem_ch} 거{match.group(2)}"
+        return match.group(0)
+
+    return _FUTURE_KKOYA_RE.sub(_repl, text)
+
+
 def sanitize_translated_subtitle_text(text: str) -> str:
     """번역 자막에 섞여 든 JSON 파편(`(}), {`, `)), `), 화살표(`>>`), 장식선(`ㅡㅡ`), 깨진 문자(\ufffd) 등을 제거합니다."""
     cleaned = str(text or "").replace("\ufffd", "").strip()
@@ -550,6 +569,7 @@ def sanitize_translated_subtitle_text(text: str) -> str:
     cleaned = _TRAILING_MULTI_PUNCT_RE.sub(r"\1", cleaned)
     cleaned = re.sub(r"([?!])[,]+", r"\1", cleaned)
     cleaned = re.sub(r"\.{2}(?!\.)", ".", cleaned)
+    cleaned = normalize_korean_future_spelling(cleaned)
     return cleaned.strip()
 
 
@@ -882,11 +902,12 @@ def _reflection_register_rule(
         )
     if reg_mode == "casual":
         return (
-            "2. Unify EVERY line's Korean endings (including every sentence inside multi-sentence lines) strictly to natural casual speech (반말 ~어/~야/~지/~네) — "
-            "NEVER slip into ~요/~죠/~세요/~습니다.\n"
+            "2. Unify EVERY line's Korean endings (including every sentence inside multi-sentence lines) strictly to natural casual speech (반말 ~어/~야/~지/~네): "
+            "use plain 1st-person pronouns ('나/내가/나랑/우리', NEVER '저/제가/저랑'), remove listener honorific '-시-' ('볼 수 있을 거야', NEVER '보실 수 있을꺼야'), "
+            "and NEVER slip into ~요/~죠/~세요/~습니다.\n"
         )
     return (
-        "2. Unify each speaker's Korean endings strictly: default to natural casual speech (반말 ~어/~야/~지/~네) "
+        "2. Unify each speaker's Korean endings strictly: default to natural casual speech (반말 ~어/~야/~지/~네, '나/내' 사용·'저/제가/-시-' 금지) "
         "unless `Register: polite` or ~해요/~예요 speaker context is explicitly established — "
         "NEVER flip between 반말 and 해요체 on consecutive monologue lines; follow `Register:` hints and Korean endings in [Previous Context].\n"
     )

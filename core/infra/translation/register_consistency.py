@@ -13,6 +13,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
+from core.infra.translation.prompt_utils import normalize_korean_future_spelling
+
 _STAGE_TAG_ONLY_RE = re.compile(r"^[\[(].*[\])]$")
 _TRAILING_PUNCT_RE = re.compile(r"(?P<body>.*?)(?P<punct>[.?!~\s\"”’\)\]]*)$", re.DOTALL)
 
@@ -388,6 +390,76 @@ _FORMAL_TO_HAEYO_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
 
 _SENTENCE_SPLIT_RE = re.compile(r"([.?!,]+(?:\s+|\n+))")
 
+# 반말(casual) 어조에서 부자연스럽게 섞여 나온 겸양 1인칭 대명사 안전 치환 테이블
+_CASUAL_HUMBLE_PRONOUN_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?<![가-힣])저희(가|는|도|를|랑|와|한테|에게|보다|처럼|만|끼리)?(?![가-힣])"), r"우리\1"),
+    (re.compile(r"(?<![가-힣])제가(?![가-힣])"), "내가"),
+    (re.compile(r"(?<![가-힣])저(랑|와|도|는|를|한테|에게|보다|처럼|만큼|만|부터|까지|라도|조차)(?![가-힣])"), r"나\1"),
+    (re.compile(r"(?<![가-힣])저(한테|에게)(는|도|만|서|까지|조차|라도)(?![가-힣])"), r"나\1\2"),
+    (
+        re.compile(
+            r"(?<![가-힣])제(?=\s+(?:생각|경험|입장|기준|말|얘기|이야기|느낌|눈|손|마음|스타일|취향|방식|작업|채널|영상|사진|카메라|장비))"
+        ),
+        "내",
+    ),
+)
+
+# 반말 내 불필요한 청자/주체 높임 선어말어미 '-시-' 안전 제거 패턴
+_CASUAL_OPEN_STEM_SIL_RE = re.compile(
+    r"([가-힣]*(?:하|보|쓰|주|가|오|되|느끼|만나|즐기|바꾸|나누|키우|줄이|높이|낮추|살피|챙기|배우))실"
+    r"(?=\s+(?:수(?:가|는|도|만|밖)?(?:\s+(?:있|없)|[,.\s]|$)|거(?:야|지|든|니|네|라고|면서)?\b|때(?:가|는|도|마다|문)?\b|줄\b|뿐))"
+)
+_CASUAL_CONS_STEM_EUSIL_RE = re.compile(
+    r"([가-힣]*(?:찾|얻|받|찍|잡|넣|읽|입|적|먹|남|막|뽑|닫|믿|앉|웃|씻|깎|섞|꺾|엮|닦|덮|접|굽))으실"
+    r"(?=\s+(?:수(?:가|는|도|만|밖)?(?:\s+(?:있|없)|[,.\s]|$)|거(?:야|지|든|니|네)?\b|때\b))"
+)
+_CASUAL_IRREG_SIL_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"([가-힣]*)들으실(?=\s+(?:수\b|거\b|때\b))"), r"\1들을"),
+    (re.compile(r"([가-힣]*)만드실(?=\s+(?:수\b|거\b|때\b))"), r"\1만들"),
+    (re.compile(r"([가-힣]*)고르실(?=\s+(?:수\b|거\b|때\b))"), r"\1고를"),
+    (re.compile(r"([가-힣]*)누르실(?=\s+(?:수\b|거\b|때\b))"), r"\1누를"),
+    (re.compile(r"(?<![가-힣])여실(?=\s+(?:수\b|거\b|때\b))"), "열"),
+)
+_CASUAL_HONORIFIC_INFLECT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?<![가-힣])(하|보|쓰|주|가|오|되)시면(?=\s|$|[.,?!])"), r"\1면"),
+    (re.compile(r"([가-힣]+하)시면(?=\s|$|[.,?!])"), r"\1면"),
+    (re.compile(r"([가-힣]*)(찾|얻|받|찍|잡|넣|읽|먹|남|닫)으시면(?=\s|$|[.,?!])"), r"\1\2으면"),
+    (re.compile(r"(?<![가-힣])보셨(어|지|다|네|구나)"), r"봤\1"),
+    (re.compile(r"([가-힣]*)하셨(어|지|다|네|구나)"), r"\1했\2"),
+    (re.compile(r"([가-힣]*)되셨(어|지|다|네|구나)"), r"\1됐\2"),
+    (re.compile(r"(?<=고\s)계신(?=\s|$|[.,?!])"), "있는"),
+    (re.compile(r"(?<=고\s)계셔(?=\s|$|[.,?!])"), "있어"),
+    (re.compile(r"(?<=고\s)계시면(?=\s|$|[.,?!])"), "있으면"),
+    (re.compile(r"(?<=고\s)계실(?=\s|$|[.,?!])"), "있을"),
+    (re.compile(r"(?<=고\s)계셨(어|지|다|네)"), r"있었\1"),
+)
+
+
+def _replace_open_stem_sil(match: re.Match[str]) -> str:
+    stem = match.group(1)
+    if not stem:
+        return match.group(0)
+    last_ch = stem[-1]
+    code = ord(last_ch) - 0xAC00
+    # 직전 음절에 받침이 없을 때만 ㄹ받침(+8) 결합 ('보실' -> '볼', '하실' -> '할')
+    if 0 <= code <= 11171 and (code % 28) == 0:
+        return f"{stem[:-1]}{chr(ord(last_ch) + 8)}"
+    return match.group(0)
+
+
+def _normalize_casual_expressions(text: str) -> str:
+    """반말 문장 내부의 1인칭 겸양 대명사('저랑/제가') 및 과잉 높임('-시-')을 자연스러운 반말 표현으로 정제합니다."""
+    out = text
+    for pat, repl in _CASUAL_HUMBLE_PRONOUN_RULES:
+        out = pat.sub(repl, out)
+    out = _CASUAL_OPEN_STEM_SIL_RE.sub(_replace_open_stem_sil, out)
+    out = _CASUAL_CONS_STEM_EUSIL_RE.sub(r"\1을", out)
+    for pat, repl in _CASUAL_IRREG_SIL_RULES:
+        out = pat.sub(repl, out)
+    for pat, repl in _CASUAL_HONORIFIC_INFLECT_RULES:
+        out = pat.sub(repl, out)
+    return out
+
 
 def _convert_single_clause(
     clause_text: str,
@@ -442,14 +514,18 @@ def convert_korean_register(
 ) -> str:
     """문장 끝 및 다중 문장 내 각 절의 어조가 `target_register`(`polite`|`casual`)와 반대일 때 자연스럽게 어미를 교정합니다."""
     if target_register not in ("polite", "casual"):
-        return text
+        return normalize_korean_future_spelling(text)
     raw = (text or "").strip()
     if not raw:
         return text
 
-    parts = _SENTENCE_SPLIT_RE.split(raw)
+    work = normalize_korean_future_spelling(text)
+    if target_register == "casual":
+        work = _normalize_casual_expressions(work)
+
+    parts = _SENTENCE_SPLIT_RE.split(work.strip())
     if len(parts) <= 1:
-        return _convert_single_clause(text, target_register, harmonize_formal=harmonize_formal)
+        return _convert_single_clause(work, target_register, harmonize_formal=harmonize_formal)
 
     rebuilt: list[str] = []
     for idx, chunk in enumerate(parts):

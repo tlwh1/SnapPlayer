@@ -293,3 +293,50 @@ def test_multiline_and_multi_clause_casual_register_consistency() -> None:
     assert convert_korean_register("2017년에 이 사진을 찍었을 때요.", "casual") == "2017년에 이 사진을 찍었을 때."
     assert convert_korean_register("80/20 분포 같은 거요.", "casual") == "80/20 분포 같은 거야."
     assert detect_korean_register("여기선 정의가 꽤 명확하죠.\n차가운 색은 파란색 쪽으로 기울고.") == "polite"
+
+
+def test_casual_pronouns_honorific_si_and_future_spelling_normalization() -> None:
+    from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
+
+    # 사용자 보고 사례: 반말 속 '저랑' / '보실 수 있을꺼야' 자연 교정
+    assert (
+        convert_korean_register("저랑 같이 멋진 색감을 보실 수 있을꺼야.", "casual")
+        == "나랑 같이 멋진 색감을 볼 수 있을 거야."
+    )
+    assert (
+        convert_korean_register("제가 찍은 사진으로 직접 확인하실 수 있을꺼야!", "casual")
+        == "내가 찍은 사진으로 직접 확인할 수 있을 거야!"
+    )
+    assert (
+        convert_korean_register("제 생각에는 저도 같이 찾으실 수 있을꺼야.", "casual")
+        == "내 생각에는 나도 같이 찾을 수 있을 거야."
+    )
+    assert (
+        convert_korean_register("지금 보고 계신 화면에서 클릭하시면 잘 보셨어.", "casual")
+        == "지금 보고 있는 화면에서 클릭하면 잘 봤어."
+    )
+    assert convert_korean_register("저희가 만든 툴을 쓰실 때 편해.", "casual") == "우리가 만든 툴을 쓸 때 편해."
+
+    # 정상 명사·부사('저녁', '시간', '시작', '제대로', '제일', '내 꺼야') 오탐 방지
+    assert (
+        convert_korean_register("저녁 시간 시작할 때 제일 먼저 제대로 봐. 내 꺼야.", "casual")
+        == "저녁 시간 시작할 때 제일 먼저 제대로 봐. 내 꺼야."
+    )
+
+    # 존댓말 모드에서는 1인칭 겸양/높임 '-시-'를 유지하되 '-ㄹ꺼예요' 오탈자만 교정
+    assert (
+        convert_korean_register("저랑 같이 보실 수 있을꺼예요.", "polite")
+        == "저랑 같이 보실 수 있을 거예요."
+    )
+    assert sanitize_translated_subtitle_text("곧 다시 만날 수 있을꺼야.") == "곧 다시 만날 수 있을 거야."
+
+    # 프롬프트에 반말 1인칭·높임 생략·맞춤법 가이드 포함 검증
+    msgs = build_json_translation_messages(
+        ["You'll be able to see it with me."],
+        src_name="English",
+        tgt_name="Korean",
+        line_hints=[{"register": "casual"}],
+    )
+    assert "나/내가/나랑" in msgs[0]["content"]
+    assert "볼 수 있을 거야" in msgs[0]["content"]
+    assert "저/제가/~시-" in msgs[1]["content"]
