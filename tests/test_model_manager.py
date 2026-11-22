@@ -49,10 +49,11 @@ def test_list_models_tracks_catalog_and_custom_cache(tmp_path: Path) -> None:
     assert default_asr["recommended"] is True
     assert default_asr["installed_bytes"] == 1024
 
-    distil = by_id["Systran/faster-distil-whisper-large-v3"]
-    assert distil["installed"] is False
-    assert distil["preset_id"] == "english_fast"
-    assert distil["recommended"] is True
+    parakeet = by_id["istupakov/parakeet-tdt-0.6b-v3-onnx"]
+    assert parakeet["installed"] is False
+    assert parakeet["preset_id"] == "english_fast"
+    assert parakeet["recommended"] is True
+    assert "Systran/faster-distil-whisper-large-v3" not in by_id
 
     assert by_id["deepdml/faster-whisper-large-v3-turbo-ct2"]["recommended"] is False
     assert by_id["kotoba-tech/kotoba-whisper-v2.0-faster"]["recommended"] is False
@@ -95,16 +96,16 @@ def test_start_download_and_duplicate_guard(tmp_path: Path) -> None:
 
     svc = ModelStorageService(settings, downloader_fn=fake_downloader)
 
-    first = svc.start_download("Systran/faster-distil-whisper-large-v3")
+    first = svc.start_download("istupakov/parakeet-tdt-0.6b-v3-onnx")
     assert first == {
-        "model_id": "Systran/faster-distil-whisper-large-v3",
+        "model_id": "istupakov/parakeet-tdt-0.6b-v3-onnx",
         "state": "downloading",
         "started": True,
     }
     assert started_evt.wait(timeout=2.0)
 
     # 진행 중 중복 요청은 started=False
-    second = svc.start_download("Systran/faster-distil-whisper-large-v3")
+    second = svc.start_download("istupakov/parakeet-tdt-0.6b-v3-onnx")
     assert second["started"] is False
     assert second["state"] == "downloading"
 
@@ -115,7 +116,7 @@ def test_start_download_and_duplicate_guard(tmp_path: Path) -> None:
     while time.monotonic() < deadline:
         listing = svc.list_models()
         by_id = {m["model_id"]: m for m in listing["models"]}
-        item = by_id["Systran/faster-distil-whisper-large-v3"]
+        item = by_id["istupakov/parakeet-tdt-0.6b-v3-onnx"]
         if item["download_state"] == "completed":
             final_item = item
             break

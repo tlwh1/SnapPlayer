@@ -162,7 +162,12 @@ def test_distil_model_with_auto_lang_forces_english(monkeypatch, tmp_path: Path)
     monkeypatch.setattr(adapter, "_get_or_load_model", lambda *a, **kw: _MockDistilModel())
     monkeypatch.setattr(adapter, "_load_audio_input", lambda *a, **kw: wave)
 
-    opts = PipelineOptions(video_path=tmp_path / "v.mp4", asr_preset="english_fast", source_lang="auto")
+    opts = PipelineOptions(
+        video_path=tmp_path / "v.mp4",
+        asr_preset="english_fast",
+        asr_model="Systran/faster-distil-whisper-large-v3",
+        source_lang="auto",
+    )
     list(adapter.transcribe_stream(tmp_path / "a.wav", opts))
     assert captured_kwargs["language"] == "en"
 

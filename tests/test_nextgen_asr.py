@@ -315,3 +315,127 @@ def test_qwen3_asr_load_audio_decodes_non_16k_stereo_via_ffmpeg(tmp_path: Path) 
     assert arr.dtype == np.float32
     assert arr.ndim == 1
     assert 15500 <= len(arr) <= 16500
+
+
+def test_parakeet_preset_backend_and_int8_download_filter(tmp_path: Path, monkeypatch) -> None:
+    english = ASR_PRESETS["english_fast"]
+    assert english["model"] == "istupakov/parakeet-tdt-0.6b-v3-onnx"
+    assert english["backend"] == "parakeet_onnx"
+    assert resolve_asr_backend("faster_whisper", "english_fast") == "parakeet_onnx"
+    assert resolve_asr_backend("whisperjav_cli", "english_fast") == "whisperjav_cli"
+
+    from core.infra.asr.parakeet_adapter import PARAKEET_INT8_ALLOW_PATTERNS, ParakeetOnnxAsrAdapter
+    from core.infra.asr.registry import AsrEngineRegistry
+
+    registry = AsrEngineRegistry(models_cache_dir=tmp_path)
+    engine = registry.get_engine("parakeet_onnx")
+    assert isinstance(engine, ParakeetOnnxAsrAdapter)
+
+    snapshot_calls: list[tuple[str, str, list[str] | None]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "faster_whisper.utils",
+        SimpleNamespace(download_model=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not call ct2"))),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "huggingface_hub",
+        SimpleNamespace(
+            snapshot_download=lambda repo_id, cache_dir=None, allow_patterns=None: (
+                snapshot_calls.append((repo_id, str(cache_dir), allow_patterns)) or str(tmp_path)
+            ),
+            hf_hub_download=lambda **_kw: None,
+        ),
+    )
+
+    ModelStorageService._default_download("istupakov/parakeet-tdt-0.6b-v3-onnx", "asr", tmp_path)
+    assert len(snapshot_calls) == 1
+    assert snapshot_calls[0][0] == "istupakov/parakeet-tdt-0.6b-v3-onnx"
+    assert snapshot_calls[0][2] == list(PARAKEET_INT8_ALLOW_PATTERNS)
+
+
+def test_parakeet_tokens_to_words_and_transcribe_stream(tmp_path: Path, monkeypatch) -> None:
+    from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter, tokens_to_words
+
+    words = tokens_to_words(
+        ["\u2581Hello", ",", "\u2581world", "!"],
+        [0.10, 0.35, 0.42, 0.78],
+        offset_sec=1.0,
+        max_end_sec=2.0,
+    )
+    assert [w.text for w in words] == ["Hello,", "world!"]
+    assert words[0].start_sec == 1.1
+    assert words[1].end_sec <= 2.0
+
+    wav_path = tmp_path / "en_sample.wav"
+    _write_pcm16_wav(wav_path, np.zeros(16000 * 3, dtype=np.float32), sr=16000)
+    monkeypatch.setattr(
+        "faster_whisper.vad.get_speech_timestamps",
+        lambda audio, vad_options=None, sampling_rate=16000: [{"start": 0, "end": 32000}],
+    )
+
+    class _FakeParakeetModel:
+        def recognize(self, audio, sample_rate=16000):
+            return SimpleNamespace(
+                text="Hello, world! Testing Parakeet.",
+                tokens=["\u2581Hello", ",", "\u2581world", "!", "\u2581Test", "ing", "\u2581Parakeet", "."],
+                timestamps=[0.1, 0.3, 0.4, 0.7, 0.9, 1.0, 1.2, 1.6],
+            )
+
+    adapter = ParakeetOnnxAsrAdapter(models_cache_dir=tmp_path)
+    monkeypatch.setattr(adapter, "_get_or_load_model", lambda model_name: _FakeParakeetModel())
+
+    detected: list[tuple[str, float]] = []
+    options = PipelineOptions(
+        video_path=wav_path,
+        asr_backend="parakeet_onnx",
+        asr_preset="english_fast",
+        source_lang="en",
+    )
+    segments = list(
+        adapter.transcribe_stream(
+            wav_path,
+            options,
+            on_detected_language=lambda lang, prob: detected.append((lang, prob)),
+        )
+    )
+    assert detected == [("en", 1.0)]
+    assert len(segments) >= 1
+    joined = " ".join(seg.text for seg in segments)
+    assert "Hello, world!" in joined
+    assert "Testing Parakeet." in joined
+    assert all(seg.language == "en" for seg in segments)
+    adapter.unload()
+
+
+def test_parakeet_load_audio_decodes_non_16k_stereo_via_ffmpeg(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        pytest.skip("ffmpeg 바이너리가 없어 비표준 WAV 디코딩 테스트를 건너뜁니다.")
+
+    stereo48 = tmp_path / "stereo48.wav"
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1.0:sample_rate=48000",
+            "-ac",
+            "2",
+            str(stereo48),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    arr = ParakeetOnnxAsrAdapter._load_audio_array(stereo48)
+    assert arr.dtype == np.float32
+    assert arr.ndim == 1
+    assert 15500 <= len(arr) <= 16500

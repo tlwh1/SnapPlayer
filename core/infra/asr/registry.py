@@ -7,6 +7,7 @@ import threading
 
 from core.domain.interfaces import AsrEngineInterface
 from core.infra.asr.faster_whisper_adapter import FasterWhisperAsrAdapter
+from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter
 from core.infra.asr.qwen3_asr_adapter import Qwen3AsrAdapter
 from core.infra.asr.whisperjav_cli_adapter import WhisperJavCliAsrAdapter
 
@@ -31,6 +32,8 @@ class AsrEngineRegistry:
 
         if key == "faster_whisper":
             engine: AsrEngineInterface = FasterWhisperAsrAdapter(models_cache_dir=self._models_cache_dir)
+        elif key == "parakeet_onnx":
+            engine = ParakeetOnnxAsrAdapter(models_cache_dir=self._models_cache_dir)
         elif key == "qwen3_asr":
             engine = Qwen3AsrAdapter(models_cache_dir=self._models_cache_dir)
         elif key == "whisperjav_cli":

@@ -2085,7 +2085,7 @@ function syncModelInstallBadges() {
     _applyInstallBadgeToButton(btn, installed, meta?.title || preset.modelId);
   });
 
-  // 2) 언어 · ASR 프리셋 버튼 (Distil-Whisper 등 미설치 구분)
+  // 2) 언어 · ASR 프리셋 버튼 (Parakeet v3 등 미설치 구분)
   document.querySelectorAll("[data-lang-profile]").forEach((btn) => {
     const presetId = btn.dataset.preset || "";
     if (!hasCatalog || !presetId) {
@@ -2125,7 +2125,7 @@ function syncSettingsPipelineSummary() {
     const presetVal = el("playerAsrPreset")?.value || "accurate_v3";
     const asrShortMap = {
       accurate_v3: "Whisper v3",
-      english_fast: "Distil-v3",
+      english_fast: "Parakeet v3",
       turbo: "Turbo",
       medium: "Medium",
       small: "Small",
@@ -2415,7 +2415,7 @@ function updatePlayerSettingSummary() {
   const presetInfo = state.presets[presetKey];
   const presetShortMap = {
     accurate_v3: "Large-v3 통합",
-    english_fast: "Distil 영어초고속",
+    english_fast: "Parakeet 무VRAM",
     realtime_turbo: "Turbo 고속",
     jav_noise_robust: "Kotoba 노이즈특화",
   };
@@ -7699,7 +7699,7 @@ document.querySelectorAll("[data-lang-profile]").forEach((btn) => {
     onPlayerSettingChanged("full_asr");
     const labelMap = {
       auto: "자동 스마트 통합 (일·영·다국어 Large-v3 · VAD 언어 자동고정)",
-      en: "영어 특화 (Distil-Large-v3 초고속)",
+      en: "영어·유럽어 초고속 (Parakeet v3 · 무VRAM)",
       ja: "일본어 고정 (Large-v3 초정밀)",
     };
     showToast("언어 · 프리셋 적용", labelMap[lang] || labelMap.auto);

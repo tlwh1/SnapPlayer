@@ -18,7 +18,10 @@ from core.runtime_env import release_cuda_memory
 logger = get_logger("substream.service.model_manager")
 
 _REPO_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-_RETIRED_MODEL_IDS = frozenset({"mradermacher/translategemma-4b-it-GGUF"})
+_RETIRED_MODEL_IDS = frozenset({
+    "mradermacher/translategemma-4b-it-GGUF",
+    "Systran/faster-distil-whisper-large-v3",
+})
 
 
 class ModelBusyError(RuntimeError):
@@ -101,14 +104,15 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             recommended=True,
         ),
         ModelCatalogSpec(
-            model_id="Systran/faster-distil-whisper-large-v3",
+            model_id="istupakov/parakeet-tdt-0.6b-v3-onnx",
             category="asr",
-            title="Distil-Whisper Large-v3 (영어 초고속)",
-            languages="영어 전용",
-            description="영어 영상 시청 시 추론 속도를 크게 높여주는 경량 증류 모델(english_fast 프리셋). 필요할 때만 받아 쓰세요.",
-            approx_gb=1.5,
+            title="Parakeet-TDT 0.6B v3 (영어·유럽어 초고속 · ONNX)",
+            languages="영어 · 유럽 25개국어 (일·중·한 미지원)",
+            description="NVIDIA FastConformer-TDT INT8 ONNX 엔진(english_fast 프리셋). GPU VRAM 0MB로 동작해 번역 LLM과 경합이 없으며 정확도·구두점이 우수합니다.",
+            approx_gb=0.64,
             preset_id="english_fast",
-            is_active_default=("Systran/faster-distil-whisper-large-v3" == default_asr_model),
+            is_active_default=("istupakov/parakeet-tdt-0.6b-v3-onnx" == default_asr_model),
+            recommended=True,
         ),
         ModelCatalogSpec(
             model_id="Systran/faster-whisper-medium",
@@ -273,11 +277,16 @@ class ModelStorageService:
 
     @staticmethod
     def _default_download(model_id: str, category: str, cache_dir: Path) -> None:
-        if category == "asr" and "qwen3-asr" not in model_id.lower():
+        low_id = model_id.lower()
+        if "parakeet" in low_id:
+            from core.infra.asr.parakeet_adapter import download_parakeet_int8_snapshot
+
+            download_parakeet_int8_snapshot(model_id, cache_dir=cache_dir)
+        elif category == "asr" and "qwen3-asr" not in low_id:
             from faster_whisper.utils import download_model
 
             download_model(model_id, cache_dir=str(cache_dir))
-        elif "gguf" in model_id.lower():
+        elif "gguf" in low_id:
             from huggingface_hub import hf_hub_download
             from core.infra.translation.llama_cpp_adapter import infer_gguf_filename
 

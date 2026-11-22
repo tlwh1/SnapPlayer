@@ -78,8 +78,8 @@
 ### 5. 영상 하드섭(30fps RapidOCR) · ASR 정밀 분할 · 사전/단어장/병합
 - **30fps 하드섭 OCR 추출 (`core/infra/subtitle/hardsub_ocr.py`, 에이전트 스킬 `.agents/skills/hardsub-smi-extractor`)**:
   - 화면 하단 고정 자막을 프레임 단위로 추출해 한/영 통합 `.smi`(KRCC+ENCC) 및 `.ko.smi`/`.en.smi`/`.srt` 생성
-- **ASR 프리셋 (`faster_whisper_adapter.py`, `qwen3_asr_adapter.py`, `segment_coalescer.py`)**:
-  - Whisper `Large-v3` (다국어 기본), `Distil-Large-v3` (영어 고속), `Kotoba-Whisper v2.0`, `Qwen3-ASR` 지원
+- **ASR 프리셋 (`faster_whisper_adapter.py`, `parakeet_adapter.py`, `qwen3_asr_adapter.py`, `segment_coalescer.py`)**:
+  - Whisper `Large-v3` (다국어 기본), `Parakeet-TDT 0.6B v3` (영어·유럽 25개국어 초고속 · INT8 ONNX 무VRAM), `Kotoba-Whisper v2.0`, `Qwen3-ASR` 지원
 - **단어 클릭 사전 & 어학 단어장 (`lookup_service.py`, `vocabulary_repo.py`)**: Jisho / Free Dictionary API 조회, Anki/CSV/TSV 내보내기, 용어집 일괄 반영
 
 ---
@@ -91,7 +91,7 @@
 | 분야 | 모델 / 런타임 | 저장 위치 |
 | :--- | :--- | :--- |
 | **번역 LLM** | `unsloth/gemma-3-12b-it-GGUF`, `IndexTeam/Index-Translate-9B-GGUF`, `17slever17/translate-gemma-4-sub-e2b-GGUF`, `llama.cpp` CUDA | `data/models/`, `data/runtime/llama_cpp/` |
-| **음성 인식 (ASR)** | `Systran/faster-whisper-large-v3`, `faster-distil-whisper-large-v3`, `kotoba-whisper-v2.0-faster` | `data/models/` |
+| **음성 인식 (ASR)** | `Systran/faster-whisper-large-v3`, `istupakov/parakeet-tdt-0.6b-v3-onnx`, `kotoba-whisper-v2.0-faster` | `data/models/` |
 | **영상 글자인식 (OCR)** | `en_PP-OCRv3_rec_infer.onnx`, `RapidOCR PP-OCRv4 Det / Cls` | `data/runtime/models/`, `.venv/.../rapidocr_onnxruntime/models/` |
 | **AI 더빙 (TTS)** | `supertonic3` (ONNX), `edge-tts` (온라인 신경망), `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`, `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `data/models/`, `data/runtime/qwen_tts_venv/` |
 | **화자 · 성별 분석** | `w2v2_age_gender_6`, `voice_gender_onnx_q8`, `wespeaker_campplus_onnx` | `data/models/` |
