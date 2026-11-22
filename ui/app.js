@@ -2426,10 +2426,52 @@ function applySummaryToolbarSelectChange(selectedValue) {
 }
 
 const DEFAULT_SUBTITLE_TRANSLATED_COLOR = "#fde68a";
+const DEFAULT_SUBTITLE_BG_STYLE = "solid";
+const DEFAULT_SUBTITLE_OUTLINE = "normal";
 
 function normalizeSubtitleHexColor(rawColor) {
   const clean = String(rawColor || "").trim().toLowerCase();
   return /^#[0-9a-f]{6}$/.test(clean) ? clean : DEFAULT_SUBTITLE_TRANSLATED_COLOR;
+}
+
+function normalizeSubtitleBgStyle(rawStyle) {
+  const clean = String(rawStyle || "").trim().toLowerCase();
+  return clean === "clear" || clean === "soft" || clean === "solid" ? clean : DEFAULT_SUBTITLE_BG_STYLE;
+}
+
+function normalizeSubtitleOutline(rawOutline) {
+  const clean = String(rawOutline || "").trim().toLowerCase();
+  return clean === "strong" || clean === "normal" ? clean : DEFAULT_SUBTITLE_OUTLINE;
+}
+
+function applySubtitleStyleSettings(bgStyle = null, outlineStyle = null) {
+  const resolvedBg = normalizeSubtitleBgStyle(bgStyle ?? document.documentElement.dataset.subBgStyle);
+  const resolvedOutline = normalizeSubtitleOutline(outlineStyle ?? document.documentElement.dataset.subOutline);
+  document.documentElement.dataset.subBgStyle = resolvedBg;
+  document.documentElement.dataset.subOutline = resolvedOutline;
+
+  document.querySelectorAll(".sub-style-chip[data-sub-bg-style]").forEach((btn) => {
+    const active = btn.dataset.subBgStyle === resolvedBg;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  document.querySelectorAll(".sub-style-chip[data-sub-outline]").forEach((btn) => {
+    const active = btn.dataset.subOutline === resolvedOutline;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function syncSubSizePresetButtons() {
+  const curPct = Math.round(Number(el("liveSubSizeSlider")?.value || 100));
+  const previewScale = Math.max(0.82, Math.min(1.18, curPct / 100));
+  document.documentElement.style.setProperty("--preview-sub-scale", previewScale.toFixed(2));
+  document.querySelectorAll(".sub-style-chip[data-sub-size-preset]").forEach((btn) => {
+    const targetPct = Math.round(Number(btn.dataset.subSizePreset || 100));
+    const active = Math.abs(curPct - targetPct) <= 2;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
 }
 
 function applySubtitleColorSettings(colorHex = null, bilingualOnly = null) {
@@ -2467,6 +2509,8 @@ function savePlayerSettings() {
       koreanForeignLang: el("playerKoreanForeignLang")?.value || "en",
       subTranslatedColor: normalizeSubtitleHexColor(el("playerSubColorPicker")?.value),
       subColorBilingualOnly: Boolean(el("playerSubColorBilingualOnly")?.checked ?? true),
+      subBgStyle: normalizeSubtitleBgStyle(document.documentElement.dataset.subBgStyle),
+      subOutlineStyle: normalizeSubtitleOutline(document.documentElement.dataset.subOutline),
       autoLangPreset: Boolean(el("playerAutoLangPreset")?.checked ?? true),
       autoLangDefaultApplied: true,
       translatorBackend: el("playerTranslatorBackend")?.value || "llm_local",
@@ -2588,6 +2632,11 @@ function loadSavedPlayerSettings() {
       saved.subTranslatedColor || DEFAULT_SUBTITLE_TRANSLATED_COLOR,
       typeof saved.subColorBilingualOnly === "boolean" ? saved.subColorBilingualOnly : true
     );
+    applySubtitleStyleSettings(
+      saved.subBgStyle || DEFAULT_SUBTITLE_BG_STYLE,
+      saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE
+    );
+    syncSubSizePresetButtons();
     if (typeof saved.conciseDubbing === "boolean" && el("playerConciseDubbing")) {
       el("playerConciseDubbing").checked = saved.conciseDubbing;
     }
@@ -7510,6 +7559,7 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   if (el("playerSummaryFixedLang")) el("playerSummaryFixedLang").value = "ko";
   syncSummaryLangUiDisabledState();
   applySubtitleColorSettings(DEFAULT_SUBTITLE_TRANSLATED_COLOR, true);
+  applySubtitleStyleSettings(DEFAULT_SUBTITLE_BG_STYLE, DEFAULT_SUBTITLE_OUTLINE);
   if (el("playerConciseDubbing")) el("playerConciseDubbing").checked = false;
   if (el("playerGlossary")) el("playerGlossary").value = "";
   _settingsModalLastReapplyScope = "retranslate_only";
@@ -7606,6 +7656,32 @@ el("playerSubColorPicker")?.addEventListener("input", (e) => {
 el("playerSubColorBilingualOnly")?.addEventListener("change", () => {
   applySubtitleColorSettings(null, Boolean(el("playerSubColorBilingualOnly")?.checked ?? true));
   savePlayerSettings();
+});
+document.querySelectorAll(".sub-style-chip[data-sub-bg-style]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applySubtitleStyleSettings(btn.dataset.subBgStyle, null);
+    savePlayerSettings();
+  });
+});
+document.querySelectorAll(".sub-style-chip[data-sub-outline]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applySubtitleStyleSettings(null, btn.dataset.subOutline);
+    savePlayerSettings();
+  });
+});
+document.querySelectorAll(".sub-style-chip[data-sub-size-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const pct = Math.round(Number(btn.dataset.subSizePreset || 100));
+    const slider = el("liveSubSizeSlider");
+    if (slider) {
+      slider.value = String(pct);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    syncSubSizePresetButtons();
+  });
+});
+el("liveSubSizeSlider")?.addEventListener("input", () => {
+  syncSubSizePresetButtons();
 });
 
 function syncAbLoopUi() {
@@ -9202,6 +9278,18 @@ applySubtitleColorSettings(
     }
   })()
 );
+(() => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(PLAYER_SETTINGS_STORAGE_KEY) || "{}");
+    applySubtitleStyleSettings(
+      saved.subBgStyle || DEFAULT_SUBTITLE_BG_STYLE,
+      saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE
+    );
+  } catch {
+    applySubtitleStyleSettings(DEFAULT_SUBTITLE_BG_STYLE, DEFAULT_SUBTITLE_OUTLINE);
+  }
+  syncSubSizePresetButtons();
+})();
 loadSystemStatus();
 refreshVocabularyCount();
 refreshSystemCacheStats();

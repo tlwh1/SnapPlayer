@@ -18,7 +18,12 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence, Union
 
 from core.domain.models import AsrSegment, AsrWord, SubtitleSegment
-from core.infra.asr.vad_segmenter import is_cjk_language, is_spaceless_cjk, split_words_to_cues
+from core.infra.asr.vad_segmenter import (
+    find_en_dangling_tail_count,
+    is_cjk_language,
+    is_spaceless_cjk,
+    split_words_to_cues,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -267,10 +272,13 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
 
     raw_tokens.sort(key=lambda item: item[1])
     words: list[AsrWord] = []
+    word_dur_cap = 0.38 if not cjk else 0.34
     for i, (tok, ws, ev_end) in enumerate(raw_tokens):
         if i + 1 < len(raw_tokens):
             nxt_s = raw_tokens[i + 1][1]
-            we = min(ws + 0.55, max(ws + 0.05, nxt_s - 0.01))
+            # 어절 사이 간격이 0.65초 이상이면 실제 호흡/문장 휴지가 보존되도록 단어 길이를 자연스럽게 제한
+            eff_cap = word_dur_cap if (nxt_s - ws) >= 0.65 else 0.55
+            we = min(ws + eff_cap, max(ws + 0.05, nxt_s - 0.01))
         else:
             we = min(ws + 0.55, max(ws + 0.12, ev_end))
         words.append(
@@ -290,7 +298,7 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
         pause_gap=0.45,
         max_chars=38 if cjk else 96,
     )
-    return [
+    segments = [
         AsrSegment(
             index=idx,
             start_sec=st,
@@ -301,6 +309,67 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
         )
         for idx, (st, ed, txt, _prob, w_list) in enumerate(cues, start=1)
     ]
+    if not cjk and len(segments) >= 2:
+        segments = _rebalance_punctuationless_cc_segments(segments)
+    return segments
+
+
+def _rebalance_punctuationless_cc_segments(segments: list[AsrSegment]) -> list[AsrSegment]:
+    """구두점 없는 영문 유튜브 자동 CC에서 세그먼트 끝 불완전 꼬리(`as it`, `that we`, `and` 등)를
+    다음 세그먼트 첫머리로 타임스탬프와 함께 이관해 자연스러운 절 단위를 유지합니다."""
+    if len(segments) < 2:
+        return segments
+    punct_ended = sum(1 for seg in segments if (seg.text or "").rstrip().endswith((".", "!", "?")))
+    if punct_ended / len(segments) >= 0.25:
+        return segments
+
+    work = [
+        AsrSegment(
+            index=seg.index,
+            start_sec=seg.start_sec,
+            end_sec=seg.end_sec,
+            text=seg.text,
+            language=seg.language,
+            words=list(seg.words or []),
+        )
+        for seg in segments
+    ]
+
+    for i in range(len(work) - 1):
+        cur = work[i]
+        nxt = work[i + 1]
+        if not cur.words or not nxt.words:
+            continue
+        if len(cur.words) < 4:
+            continue
+        if (nxt.start_sec - cur.end_sec) > 0.85:
+            continue
+        toks = [w.text.strip() for w in cur.words if (w.text or "").strip()]
+        tail_cnt = find_en_dangling_tail_count(toks)
+        if tail_cnt <= 0 or len(cur.words) - tail_cnt < 2:
+            continue
+        moved = cur.words[-tail_cnt:]
+        rem = cur.words[:-tail_cnt]
+        cur.words = rem
+        cur.text = " ".join(w.text.strip() for w in rem if (w.text or "").strip()).strip()
+        cur.end_sec = round(max(cur.start_sec + 0.05, rem[-1].end_sec), 3)
+
+        # 이관된 첫 토큰 앞 공백 정리 후 다음 세그먼트 앞에 결합
+        new_nxt_words = [
+            AsrWord(
+                text=w.text.strip() if idx == 0 else f" {w.text.strip()}",
+                start_sec=w.start_sec,
+                end_sec=w.end_sec,
+                probability=w.probability,
+            )
+            for idx, w in enumerate(moved + nxt.words)
+            if (w.text or "").strip()
+        ]
+        nxt.words = new_nxt_words
+        nxt.text = " ".join(w.text.strip() for w in new_nxt_words).strip()
+        nxt.start_sec = round(new_nxt_words[0].start_sec, 3)
+
+    return [seg for seg in work if seg.text]
 
 
 def slice_asr_segments(

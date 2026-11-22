@@ -308,6 +308,101 @@ _CLAUSE_SPLIT_CONJUNCTIONS = frozenset({
     "and", "but", "or", "so", "because", "although", "while", "since",
     "if", "when", "where", "which", "instead", "unless", "whereas",
 })
+# 구두점 없는 자동 자막에서 절 끝(tail)에 2단어로 매달리기 쉬운 접속사+주어/관사 쌍
+_EN_DANGLING_PAIR_HEADS = frozenset({
+    "as", "because", "when", "while", "if", "unless", "until", "since",
+    "although", "though", "whereas", "that", "so", "and", "but", "or", "which",
+})
+_EN_DANGLING_PAIR_TAILS = frozenset({
+    "it", "he", "she", "we", "they", "you", "i",
+    "this", "that", "these", "those", "there",
+    "is", "are", "was", "were", "can", "will", "would", "could", "should",
+    "a", "an", "the", "my", "your", "his", "her", "our", "their",
+})
+_EN_BACKTRACK_CLAUSE_STARTERS = _CLAUSE_SPLIT_CONJUNCTIONS | frozenset({
+    "as", "also", "however", "therefore", "then", "now", "actually", "basically",
+    "otherwise", "meanwhile", "furthermore", "moreover",
+})
+
+
+def find_en_dangling_tail_count(tokens: Sequence[str]) -> int:
+    """영문 토큰 열 끝에 매달려 다음 절로 넘겨야 할 불완전 꼬리 토큰 수(0~2)를 반환합니다."""
+    if len(tokens) < 2:
+        return 0
+    last = tokens[-1].strip().lower().rstrip(",;:")
+    prev = tokens[-2].strip().lower().rstrip(",;:")
+    if not last or ends_with_sentence_punct(tokens[-1].rstrip()):
+        return 0
+    if prev in _EN_DANGLING_PAIR_HEADS and last in _EN_DANGLING_PAIR_TAILS:
+        return 2
+    if last in EN_DANGLING_TAIL_WORDS:
+        return 1
+    return 0
+
+
+def _split_group_at_clean_boundary(
+    cur: list[tuple[str, float, float, float]],
+    *,
+    is_cjk: bool,
+    spaceless: bool,
+    preserve_subword_spaces: bool,
+    min_left_chars: int,
+    prefer_backtrack: bool,
+) -> tuple[list[tuple[str, float, float, float]], list[tuple[str, float, float, float]]]:
+    """구두점 없는 긴 큐 분할 시 불완전 꼬리(예: `as it`)를 뒤로 넘기고 자연스러운 절 경계로 역추적합니다."""
+    if is_cjk or len(cur) < 4:
+        return cur, []
+
+    def _left_len(split_idx: int) -> int:
+        return len(
+            _join_word_group_text(
+                cur[:split_idx],
+                spaceless=spaceless,
+                preserve_subword_spaces=preserve_subword_spaces,
+            )
+        )
+
+    # 1) 끝 1~2토큰이 `as it`, `that we`, `and`, `the` 등 불완전 꼬리면 즉시 다음 큐로 넘김
+    tok_strs = [x[0].strip() for x in cur]
+    tail_cnt = find_en_dangling_tail_count(tok_strs)
+    if tail_cnt > 0 and len(cur) - tail_cnt >= 2:
+        cand_idx = len(cur) - tail_cnt
+        if _left_len(cand_idx) >= min_left_chars:
+            return cur[:cand_idx], cur[cand_idx:]
+
+    if not prefer_backtrack or len(cur) < 6:
+        return cur, []
+
+    # 2) 길이 초과 분할 시 뒤쪽 절반 안에서 내부 휴지(>=0.24s) 또는 절 접속사 경계 탐색
+    best_pause_idx = -1
+    best_pause_gap = 0.0
+    best_clause_idx = -1
+    start_scan = max(2, len(cur) // 2 - 1)
+    for k in range(len(cur) - 2, start_scan - 1, -1):
+        prev_tok = tok_strs[k - 1].lower().rstrip(",;:")
+        if prev_tok in EN_DANGLING_TAIL_WORDS:
+            continue
+        if k >= 2 and find_en_dangling_tail_count(tok_strs[:k]) > 0:
+            continue
+        if _left_len(k) < min_left_chars:
+            continue
+        internal_gap = cur[k][1] - cur[k - 1][2]
+        if internal_gap >= 0.24 and internal_gap > best_pause_gap:
+            best_pause_gap = internal_gap
+            best_pause_idx = k
+        w_low = tok_strs[k].lower().rstrip(".,!?;:")
+        nxt_low = tok_strs[k + 1].lower().rstrip(".,!?;:") if k + 1 < len(tok_strs) else ""
+        is_two_word_starter = (w_low in {"this", "that", "it", "here", "there"} and nxt_low in {"is", "was", "means"}) or (
+            w_low in {"we", "you"} and nxt_low in {"also", "can", "need", "have", "should"}
+        )
+        if best_clause_idx < 0 and (w_low in _EN_BACKTRACK_CLAUSE_STARTERS or is_two_word_starter):
+            best_clause_idx = k
+
+    if best_pause_idx > 0:
+        return cur[:best_pause_idx], cur[best_pause_idx:]
+    if best_clause_idx > 0:
+        return cur[:best_clause_idx], cur[best_clause_idx:]
+    return cur, []
 _STANDALONE_SHORT_UTTERANCES = frozenset({
     "yes", "no", "yeah", "yep", "nope", "nah", "ok", "okay", "alright",
     "right", "sure", "wait", "stop", "hey", "hi", "hello", "bye",
@@ -503,7 +598,13 @@ def split_words_to_cues(
                     near_sent_end = True
                     break
 
-            dangling_en_tail = (not is_cjk) and prev_low.rstrip(",;:") in EN_DANGLING_TAIL_WORDS
+            dangling_en_tail = (not is_cjk) and (
+                prev_low.rstrip(",;:") in EN_DANGLING_TAIL_WORDS
+                or (
+                    len(cur) >= 2
+                    and find_en_dangling_tail_count([x[0].strip() for x in cur[-2:]]) > 0
+                )
+            )
             next_cont = w_clean.startswith(CONTINUATION_PREFIXES)
 
             # 긴 문장은 쉼표/접속사에서 균형 있게 분할 (남은 문장이 너무 짧지 않을 때만)
@@ -574,8 +675,20 @@ def split_words_to_cues(
                     groups.append(cur)
                     cur = reanchored
                 else:
-                    groups.append(cur)
-                    cur = []
+                    if not prev_punct and (length_limit or (acoustic_pause and not hard_acoustic_pause)):
+                        left_grp, carry_grp = _split_group_at_clean_boundary(
+                            cur,
+                            is_cjk=is_cjk,
+                            spaceless=spaceless,
+                            preserve_subword_spaces=preserve_subword_spaces,
+                            min_left_chars=min_hard_len,
+                            prefer_backtrack=bool(length_limit),
+                        )
+                        groups.append(left_grp)
+                        cur = carry_grp
+                    else:
+                        groups.append(cur)
+                        cur = []
 
         cur.append(item)
 

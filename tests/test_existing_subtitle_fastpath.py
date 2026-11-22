@@ -391,6 +391,43 @@ def test_youtube_extractor_prefers_json3_with_word_timestamps_and_clause_split(t
     assert len(res.segments) >= 2
 
 
+def test_parse_youtube_json3_punctuationless_pulls_back_dangling_clause_tail() -> None:
+    """구두점 없는 유튜브 자동 CC(json3)에서 `as it` 같은 2단어 불완전 꼬리가 앞 세그먼트 끝에 매달리지 않고 다음 절로 넘어간다."""
+    from core.infra.subtitle.extractor import parse_youtube_json3_to_asr_segments
+
+    words = [
+        ("and", 0), ("warm", 220), ("colors", 480), ("gravitate", 780),
+        ("towards", 1120), ("orange", 1420),
+        ("this", 2050), ("is", 2280), ("very", 2480), ("important", 2750),
+        ("to", 3120), ("understand", 3320), ("in", 3740), ("photography", 3940),
+        ("as", 4400), ("it", 4600), ("affects", 4820), ("the", 5120),
+        ("mood", 5300), ("of", 5580), ("your", 5760), ("shot", 6020),
+    ]
+    payload = json.dumps(
+        {
+            "events": [
+                {
+                    "tStartMs": 10000,
+                    "dDurationMs": 6800,
+                    "segs": [{"utf8": w if i == 0 else f" {w}", "tOffsetMs": off} for i, (w, off) in enumerate(words)],
+                }
+            ]
+        }
+    )
+
+    segs = parse_youtube_json3_to_asr_segments(payload, language="en")
+    assert len(segs) >= 2
+    for seg in segs[:-1]:
+        low = seg.text.lower().strip()
+        assert not low.endswith(" as it"), f"앞 세그먼트 끝에 불완전 꼬리 잔존: {seg.text!r}"
+        assert not low.endswith(" as"), f"앞 세그먼트 끝에 전치사/접속사 잔존: {seg.text!r}"
+    joined = " ".join(s.text for s in segs)
+    assert "affects the mood of your shot" in joined
+    assert all(s.end_sec > s.start_sec for s in segs)
+    for prev, cur in zip(segs, segs[1:]):
+        assert cur.start_sec >= prev.end_sec - 0.05
+
+
 def test_preextracted_subtitles_loop_assigns_speaker_gender_when_diarization_enabled(tmp_path: Path) -> None:
     import wave
     import numpy as np

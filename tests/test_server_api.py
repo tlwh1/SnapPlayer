@@ -111,6 +111,10 @@ def test_index_serves_html() -> None:
     assert 'id="playerOpenMenuBtn"' in resp.text
     assert 'id="playerBrowseFolderBtn"' in resp.text
     assert 'settings-storage-grid' in resp.text
+    assert 'batch-step-card' in resp.text
+    assert 'data-sub-bg-style="clear"' in resp.text
+    assert 'data-sub-outline="strong"' in resp.text
+    assert 'data-sub-size-preset="115"' in resp.text
     assert 'data-translation-profile="e2b_fast"' in resp.text
     assert 'id="playerQuickProfileBtn"' in resp.text
     assert 'data-lang-profile="ja"' in resp.text
@@ -768,7 +772,7 @@ def test_clipboard_paste_start_and_tts_ducking_options(monkeypatch) -> None:
     assert 'id="settingsTtsDucking"' not in html
     assert 'id="liveTtsMixerPopover"' in html
     assert 'id="liveTtsMixerBtn"' in html
-    assert 'id="liveHudTtsMixerBtn"' in html
+    assert 'id="settingsPipeTtsCard"' in html
     for range_id, expected_max in (
         ('id="liveTtsVolumeRange"', 'max="200"'),
         ('id="settingsTtsVolumeRange"', 'max="200"'),
