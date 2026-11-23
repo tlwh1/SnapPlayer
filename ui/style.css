@@ -3027,7 +3027,110 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 }
 
 .player-grid.is-wide-mode .live-video-stage {
-  max-height: clamp(400px, calc(100vh - 245px), 860px);
+  max-height: clamp(430px, calc(100vh - 172px), 930px);
+}
+
+.wide-only-ctrl {
+  display: none;
+}
+
+.app-shell.is-wide-mode .topbar {
+  display: none;
+}
+
+.app-shell.is-wide-mode .wide-only-ctrl {
+  display: inline-flex;
+}
+
+.app-shell.is-wide-mode .wide-util-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.app-shell.is-wide-mode .player-media-bar {
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 5px 8px;
+}
+
+.app-shell.is-wide-mode .player-path-group {
+  flex: 1 1 240px;
+  min-width: 170px;
+  gap: 5px;
+}
+
+.app-shell.is-wide-mode .player-path-wrap input[type="text"] {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.app-shell.is-wide-mode .player-toolbar-actions {
+  flex: 0 0 auto;
+  gap: 5px;
+}
+
+.app-shell.is-wide-mode .toolbar-exec-group,
+.app-shell.is-wide-mode .toolbar-util-group {
+  gap: 5px;
+}
+
+.app-shell.is-wide-mode .toolbar-group-sep {
+  height: 18px;
+  margin: 0 1px;
+}
+
+.app-shell.is-wide-mode .player-media-bar .btn-sm {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.app-shell.is-wide-mode .wide-brand-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 2px;
+  border-radius: 8px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.app-shell.is-wide-mode .wide-brand-btn:hover {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.34);
+}
+
+.app-shell.is-wide-mode .wide-icon-btn {
+  padding: 5px 7px;
+  min-width: 28px;
+  justify-content: center;
+}
+
+.app-shell.is-wide-mode .wide-exit-btn {
+  border-color: rgba(59, 130, 246, 0.42);
+  color: #bfdbfe;
+}
+
+.app-shell.is-wide-mode .wide-exit-btn:hover {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.65);
+}
+
+@media (max-width: 1320px) {
+  .app-shell.is-wide-mode .paste-play-btn span,
+  .app-shell.is-wide-mode .split-open-main span,
+  .app-shell.is-wide-mode .export-menu-btn span {
+    display: none;
+  }
+}
+
+@media (max-width: 980px) {
+  .app-shell.is-wide-mode .player-media-bar {
+    flex-wrap: wrap;
+  }
 }
 
 @media (max-width: 1120px) {

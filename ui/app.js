@@ -49,6 +49,12 @@ function syncWideModeSubtitleScale() {
   overlay.style.setProperty("--wide-sub-scale", String(clamped));
 }
 
+function syncAppShellWideClass() {
+  const shell = el("appShell");
+  if (!shell) return;
+  shell.classList.toggle("is-wide-mode", Boolean(state.playerWideMode) && state.mode !== "batch");
+}
+
 function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {}) {
   const isWide = Boolean(enabled);
   const stage = el("liveVideoStage");
@@ -62,6 +68,7 @@ function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {})
 
   const grid = el("playerGrid");
   if (grid) grid.classList.toggle("is-wide-mode", isWide);
+  syncAppShellWideClass();
 
   const wideLabel = isWide
     ? "기본 보기 · 자막 사이드바 열기 (단축키 T)"
@@ -2432,6 +2439,7 @@ function switchMode(mode) {
   if (el("modeBadge")) {
     el("modeBadge").textContent = badgeMap[state.mode] || "실시간 플레이어";
   }
+  syncAppShellWideClass();
 }
 
 function getRecommendedPresetForLang(langCode) {
@@ -10800,6 +10808,19 @@ async function resetWorkspaceToInitial() {
     el("liveStatusMessage").textContent = "영상을 열어 실시간 자막을 시작하세요.";
   }
 }
+
+el("wideBrandBtn")?.addEventListener("click", () => {
+  el("brandResetBtn")?.click();
+});
+el("wideVocabBtn")?.addEventListener("click", () => {
+  el("vocabModalBtn")?.click();
+});
+el("wideSettingsBtn")?.addEventListener("click", () => {
+  el("tabSettingsBtn")?.click();
+});
+el("wideExitBtn")?.addEventListener("click", () => {
+  setPlayerWideMode(false, { persist: true, focusScroll: true });
+});
 
 el("brandResetBtn")?.addEventListener("click", () => {
   void resetWorkspaceToInitial();

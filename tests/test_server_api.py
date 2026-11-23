@@ -764,9 +764,15 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
         "liveHudWideBtn",
         "liveStagePlayBurst",
         "liveInlineFullscreenBtn",
+        "appShell",
+        "wideBrandBtn",
+        "wideVocabBtn",
+        "wideSettingsBtn",
+        "wideExitBtn",
     ):
         assert f'id="{elem_id}"' in html
 
+    assert ".app-shell.is-wide-mode .topbar" in css
     assert ".cp-hud" in css
     assert ".live-video-stage.is-empty:hover .cp-hud" in css
     assert ".buffer-panel.is-completed .live-work-head" in css

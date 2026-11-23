@@ -1137,3 +1137,34 @@ test("liveAutoScrollCtrl pauses auto-resume while video is paused and resumes on
   (liveVideo.listeners.get("pause") || []).forEach((fn) => fn());
   assert.match(resumeBtn.textContent, /일시정지 · 수동 스크롤 중/);
 });
+
+test("setPlayerWideMode toggles appShell single-row cinema header on player mode and restores topbar in batch mode", () => {
+  const { ctx, state } = bootUiRuntime();
+  ctx.requestAnimationFrame = (fn) => {
+    if (typeof fn === "function") fn();
+    return 1;
+  };
+  const getEl = (id) => ctx.document.getElementById(id);
+  const appShell = getEl("appShell");
+  const playerGrid = getEl("playerGrid");
+  const wideExitBtn = getEl("wideExitBtn");
+
+  state.mode = "player";
+  ctx.setPlayerWideMode(true, { persist: false, focusScroll: false });
+  assert.equal(appShell.classList.contains("is-wide-mode"), true);
+  assert.equal(playerGrid.classList.contains("is-wide-mode"), true);
+
+  // 일괄 자막 탭에서는 상단바(.topbar)를 다시 표시해야 하므로 appShell.is-wide-mode 해제
+  ctx.switchMode("batch");
+  assert.equal(appShell.classList.contains("is-wide-mode"), false);
+
+  // 플레이어 탭 복귀 시 와이드 1줄 시네마 바 유지
+  ctx.switchMode("player");
+  assert.equal(appShell.classList.contains("is-wide-mode"), true);
+
+  // 상단 1줄 바의 '기본' 버튼 클릭 시 와이드 모드 해제
+  wideExitBtn.listeners.get("click")[0]();
+  assert.equal(state.playerWideMode, false);
+  assert.equal(appShell.classList.contains("is-wide-mode"), false);
+  assert.equal(playerGrid.classList.contains("is-wide-mode"), false);
+});

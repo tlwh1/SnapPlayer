@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/style.css?v=20261123_1">
 </head>
 <body>
-  <div class="app-shell">
+  <div id="appShell" class="app-shell">
     <header class="topbar">
       <div class="topbar-left">
         <button type="button" id="brandResetBtn" class="brand brand-reset-btn" title="클릭 시 로드된 영상 비우기 · 초기 화면으로" aria-label="SnapPlayer 초기 화면으로 돌아가기">
@@ -76,6 +76,20 @@
     <section id="playerWorkspace" class="player-workspace">
       <div class="panel player-media-bar">
         <div class="player-path-group">
+          <button id="wideBrandBtn" type="button" class="wide-only-ctrl wide-brand-btn" title="클릭 시 로드된 영상 비우기 · 초기 화면으로" aria-label="SnapPlayer 초기 화면으로 돌아가기">
+            <svg width="24" height="24" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <linearGradient id="wideBrandGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#3b82f6"/>
+                  <stop offset="100%" stop-color="#06b6d4"/>
+                </linearGradient>
+              </defs>
+              <rect width="40" height="40" rx="10" fill="url(#wideBrandGrad)"/>
+              <path d="M16 10.5L26.5 17L16 23.5V10.5Z" fill="#ffffff"/>
+              <rect x="9.5" y="27.5" width="21" height="3" rx="1.5" fill="#ffffff"/>
+              <rect x="13" y="32.5" width="14" height="2.4" rx="1.2" fill="#ffffff" fill-opacity="0.65"/>
+            </svg>
+          </button>
           <div id="playerPathWrap" class="player-path-wrap">
             <input id="playerVideoPath" type="text" autocomplete="off" placeholder="클릭해 최근 재생 선택 · 로컬 경로 또는 유튜브 URL 입력..." title="클릭하면 최근 재생 목록이 열립니다 · 로컬 영상 경로 또는 유튜브 URL 입력">
             <div id="playerPathDisplay" class="player-path-display hidden" aria-hidden="true">
@@ -292,11 +306,24 @@
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>.SRT 자막 저장</span>
               </button>
-              <button id="playerMuxVideoBtn" type="button" class="dropdown-action-item export-btn" disabled role="menuitem" title="현재 자막을 원본 영상에 재인코딩 없이 무손실 병합 저장 (.mp4/.mkv)">
-                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3V9z"/></svg>
-                <span>영상+자막 무손실 병합 (.mp4/.mkv)</span>
-              </button>
+                <button id="playerMuxVideoBtn" type="button" class="dropdown-action-item export-btn" disabled role="menuitem" title="현재 자막을 원본 영상에 재인코딩 없이 무손실 병합 저장 (.mp4/.mkv)">
+                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3V9z"/></svg>
+                  <span>영상+자막 무손실 병합 (.mp4/.mkv)</span>
+                </button>
+              </div>
             </div>
+            <span class="toolbar-group-sep wide-only-ctrl" aria-hidden="true"></span>
+            <div class="wide-only-ctrl wide-util-group">
+              <button id="wideVocabBtn" type="button" class="btn btn-secondary btn-sm wide-icon-btn" title="저장한 단어 · 문장 단어장 열기" aria-label="단어장 열기">
+                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              </button>
+              <button id="wideSettingsBtn" type="button" class="btn btn-secondary btn-sm wide-icon-btn" title="플레이어 · AI 환경 설정 열기 (Ctrl+,)" aria-label="설정 열기">
+                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+              <button id="wideExitBtn" type="button" class="btn btn-secondary btn-sm wide-exit-btn" title="기본 보기 · 자막 사이드바 열기 (단축키 T)" aria-label="기본 보기로 돌아가기">
+                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/><polyline points="11 9 8 12 11 15"/></svg>
+                <span>기본</span>
+              </button>
             </div>
           </div>
         </div>
