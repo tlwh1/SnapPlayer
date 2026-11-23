@@ -167,20 +167,12 @@
               <div class="quick-pop-stage">
                 <div class="quick-pop-stage-head">
                   <span class="quick-stage-num">1</span>
-                  <span class="quick-pop-label">인식 · 자막 소스 &amp; 언어</span>
+                  <span class="quick-pop-label">인식 · 자막 소스</span>
                 </div>
                 <div class="quick-pop-seg" role="group" aria-label="빠른 자막 소스 선택">
                   <button type="button" class="quick-seg-btn is-active" data-quick-source="asr">🎤 AI인식</button>
                   <button type="button" class="quick-seg-btn" data-quick-source="sidecar">📄 기존자막</button>
                   <button type="button" class="quick-seg-btn" data-quick-source="hardsub_ocr">🎞 화면OCR</button>
-                </div>
-                <div class="quick-pop-seg" role="group" aria-label="빠른 언어 및 ASR 프리셋">
-                  <button type="button" class="quick-seg-btn" data-lang-profile="auto" data-preset="accurate_v3">
-                    <span class="quick-btn-main">자동 스마트</span>
-                  </button>
-                  <button type="button" class="quick-seg-btn" data-lang-profile="en" data-preset="english_fast">
-                    <span class="quick-btn-main">영·유럽어 고속</span>
-                  </button>
                 </div>
               </div>
 
@@ -992,20 +984,6 @@
             <input id="batchPreferHardsubOcr" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
           </div>
 
-          <div id="batchLangPresetGroup" class="field-group compact-field-group">
-            <label>빠른 언어 맞춤</label>
-            <div class="lang-profile-grid lang-profile-grid-compact lang-profile-grid-2" role="group" aria-label="일괄 자막 언어 특화 프리셋">
-              <button type="button" class="lang-profile-btn" data-batch-lang-profile="auto" data-preset="accurate_v3">
-                <strong>자동 스마트</strong>
-                <span>언어 인지 · 모델 자동</span>
-              </button>
-              <button type="button" class="lang-profile-btn" data-batch-lang-profile="en" data-preset="english_fast">
-                <strong>영·유럽어 초고속</strong>
-                <span>Parakeet v3 · 무VRAM</span>
-              </button>
-            </div>
-          </div>
-
           <div id="batchLangAsrRow" class="two-col">
             <div class="field-group compact-field-group">
               <label id="sourceLangLabel" for="sourceLang">원본 음성 언어</label>
@@ -1480,20 +1458,6 @@
                   </div>
                   <input id="playerPreferSubtitles" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
                   <input id="playerPreferHardsubOcr" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
-                </div>
-
-                <div class="field-group">
-                  <label>빠른 언어 맞춤</label>
-                  <div class="pipe-seg-2" role="group" aria-label="플레이어 언어 특화 프리셋">
-                    <button type="button" class="pipe-choice-btn" data-lang-profile="auto" data-preset="accurate_v3">
-                      <strong>자동 스마트</strong>
-                      <span>언어 인지 · 모델 자동</span>
-                    </button>
-                    <button type="button" class="pipe-choice-btn" data-lang-profile="en" data-preset="english_fast">
-                      <strong>영·유럽어 초고속</strong>
-                      <span>Parakeet v3 · 무VRAM</span>
-                    </button>
-                  </div>
                 </div>
 
                 <div class="two-col">
@@ -2423,6 +2387,6 @@
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
   <script src="/static/modules/bgm-preserver.js?v=20261124_4"></script>
-  <script src="/static/app.js?v=20261124_4"></script>
+  <script src="/static/app.js?v=20261124_5"></script>
 </body>
 </html>

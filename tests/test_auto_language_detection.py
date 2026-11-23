@@ -49,8 +49,8 @@ def test_default_config_and_ui_use_auto_smart_preset(tmp_path: Path) -> None:
     assert data["defaults"]["asr_preset"] == "accurate_v3"
 
     index_html = (Path(__file__).resolve().parent.parent / "ui" / "index.html").read_text(encoding="utf-8")
-    assert 'data-lang-profile="auto" data-preset="accurate_v3"' in index_html
-    assert 'data-batch-lang-profile="auto" data-preset="accurate_v3"' in index_html
+    assert 'data-lang-profile="en"' not in index_html
+    assert 'data-batch-lang-profile="en"' not in index_html
     assert '<option value="auto" selected>' in index_html
 
 

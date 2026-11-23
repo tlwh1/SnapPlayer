@@ -3050,6 +3050,7 @@ function savePlayerSettings() {
       subOutlineStyle: normalizeSubtitleOutline(document.documentElement.dataset.subOutline),
       autoLangPreset: Boolean(el("playerAutoLangPreset")?.checked ?? true),
       autoLangDefaultApplied: true,
+      autoUnifiedDefaultApplied: true,
       translatorBackend: el("playerTranslatorBackend")?.value || "llm_local",
       localLlmModel: state.localLlmModel,
       lookaheadSec: el("playerLookaheadSec")?.value || "180",
@@ -3090,11 +3091,14 @@ function loadSavedPlayerSettings() {
     if (typeof saved.autoLangPreset === "boolean" && el("playerAutoLangPreset")) {
       el("playerAutoLangPreset").checked = saved.autoLangPreset;
     }
-    // 구버전 기본값(ja/en 수동 전환) 사용자는 통합 '자동 스마트' 모드로 1회 마이그레이션
+    // 기존 수동 '영·유럽어 고속(en + english_fast)' 포함 중복 옵션을 통합 '자동 스마트(auto)'로 일원화
     const legacyPreset = saved.asrPreset;
     const shouldMigrateToAuto =
-      !saved.autoLangDefaultApplied &&
-      (!legacyPreset || legacyPreset === "accurate_v3" || legacyPreset === "english_fast");
+      (!saved.autoLangDefaultApplied &&
+        (!legacyPreset || legacyPreset === "accurate_v3" || legacyPreset === "english_fast")) ||
+      (!saved.autoUnifiedDefaultApplied &&
+        saved.sourceLang === "en" &&
+        (!legacyPreset || legacyPreset === "english_fast"));
     if (shouldMigrateToAuto) {
       if (el("playerSourceLang")) el("playerSourceLang").value = "auto";
       if (el("playerAsrPreset")) el("playerAsrPreset").value = getRecommendedPresetForLang("auto");

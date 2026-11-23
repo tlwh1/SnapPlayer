@@ -122,8 +122,8 @@ def test_index_serves_html() -> None:
     assert 'id="quickTtsEnabledChk"' in resp.text
     assert 'id="quickTtsVoiceSelect"' in resp.text
     assert 'id="quickOpenModelsBtn"' in resp.text
-    assert 'data-lang-profile="auto"' in resp.text
-    assert 'data-lang-profile="en"' in resp.text
+    assert 'data-lang-profile="en"' not in resp.text
+    assert 'data-batch-lang-profile="en"' not in resp.text
     assert 'data-lang-profile="ja"' not in resp.text
     assert 'data-batch-lang-profile="ja"' not in resp.text
     assert 'id="playerAutoLangPreset"' in resp.text
