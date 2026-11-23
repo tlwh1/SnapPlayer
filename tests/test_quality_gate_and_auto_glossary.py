@@ -487,3 +487,47 @@ def test_cross_line_shift_and_missing_negation_detected_and_rescued(tmp_path: Pa
     assert has_cross_line_translation_overlap(
         s9, rescued[0].translated_text, s10, rescued[1].translated_text
     ) is False
+
+
+def test_selective_gate_skips_redundant_isolated_retranslate_when_refine_already_fixed(tmp_path: Path) -> None:
+    cache = SqliteTranslationCache(tmp_path / "no_redundant_3rd_pass.db")
+    segs = [
+        AsrSegment(1, 0.0, 2.5, "I'm not really trying to focus on the whole waterfall,", language="en", speaker="S1"),
+        AsrSegment(2, 2.7, 5.5, "Just the little sections that I find to be the most interesting.", language="en", speaker="S1"),
+    ]
+    translate_calls: list[list[str]] = []
+
+    class FastRefineFixesAllTranslator:
+        def translate_batch(self, texts, *, on_group_translated=None, **kwargs):
+            translate_calls.append(list(texts))
+            res = [
+                "내가 제일 마음에 드는 작은 부분들만,",
+                "내가 제일 재밌다고 생각하는 작은 부분들만 골랐어.",
+            ]
+            if on_group_translated is not None:
+                on_group_translated([0, 1], res)
+            return res
+
+        def refine_batch(self, sources, drafts, **kwargs):
+            # 1차 선별 교정에서 부정어 누락 + 중복을 즉시 깨끗이 고친 경우
+            return [
+                "폭포 전체에 집중하려는 건 아니고," if "waterfall" in src else dft
+                for src, dft in zip(sources, drafts)
+            ]
+
+    out = translate_chunk_with_cache(
+        segs,
+        FastRefineFixesAllTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="fast-refine-model",
+        use_cache=False,
+        context_before=[],
+        reflection_pass=False,
+        selective_reflection=True,
+        register_tracker=SpeakerRegisterTracker(preferred_register="casual"),
+    )
+    # 1차 refine_batch가 이미 해결했으므로 불필요한 3차 단문 재번역 호출 없이 1회 배치 번역으로 종료되어야 함
+    assert len(translate_calls) == 1
+    assert out[0].translated_text == "폭포 전체에 집중하려는 건 아니고,"

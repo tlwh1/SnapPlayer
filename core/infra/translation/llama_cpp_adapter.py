@@ -191,6 +191,7 @@ class LlamaCppTranslator(TranslatorInterface):
         self._loaded_key: Optional[tuple[str, str]] = None
         self._json_schema_supported: bool = True
         self._schema_pattern_supported: bool = True
+        self._peg_retry_failures: int = 0
         self._state_lock = threading.RLock()
         self._translate_lock = threading.RLock()
 
@@ -373,6 +374,7 @@ class LlamaCppTranslator(TranslatorInterface):
         self._active_fit_target_mb = eff_fit
         self._active_gpu_layers = eff_ngl
         self._active_hybrid_mode = bool(device == "cuda" and is_hybrid)
+        self._peg_retry_failures = 0
 
         cmd = [
             str(exe_path),
@@ -527,27 +529,39 @@ class LlamaCppTranslator(TranslatorInterface):
         for attempt in range(2):
             client, base_url = self._ensure_started()
             try:
-                # Count the actual Gemma chat template, including special tokens.
-                # Reserve output space as well: accepting only the input can
-                # silently truncate the last numbered subtitle during generation.
-                template = client.post(f"{base_url}/apply-template", json={
-                    "messages": messages, "add_generation_prompt": True,
-                })
-                template.raise_for_status()
-                tokens = client.post(f"{base_url}/tokenize", json={
-                    "content": template.json()["prompt"], "add_special": True, "parse_special": True,
-                })
-                tokens.raise_for_status()
-                prompt_tokens = len(tokens.json()["tokens"])
                 ctx_limit = max(512, int(self._active_ctx_per_slot or self._ctx_per_slot))
-                available_out = ctx_limit - prompt_tokens - 32
-                if allow_length_finish and available_out >= 320:
-                    eff_max_tokens = min(max_tokens, available_out)
-                    payload["max_tokens"] = eff_max_tokens
-                elif prompt_tokens + max_tokens + 32 > ctx_limit:
-                    raise _TranslationCapacityError(
-                        f"번역 문맥 분할 필요: 입력 {prompt_tokens} + 출력 {max_tokens} > {ctx_limit} 토큰"
-                    )
+                # 실전 llama-server 기동 시 전체 메시지가 컨텍스트 여유 한도 이내로 명백히 짧으면
+                # /apply-template + /tokenize 2회 선행 HTTP 왕복을 생략해 슬롯 지연을 줄입니다.
+                approx_chars = sum(len(str(m.get("content") or "")) for m in messages)
+                skip_preflight = bool(
+                    self._proc is not None
+                    and messages
+                    and not allow_length_finish
+                    and (approx_chars * 1.15 + 160 + max_tokens + 64) <= ctx_limit
+                )
+                if not skip_preflight:
+                    # Count the actual Gemma chat template, including special tokens.
+                    # Reserve output space as well: accepting only the input can
+                    # silently truncate the last numbered subtitle during generation.
+                    template = client.post(f"{base_url}/apply-template", json={
+                        "messages": messages, "add_generation_prompt": True,
+                    })
+                    template.raise_for_status()
+                    tokens = client.post(f"{base_url}/tokenize", json={
+                        "content": template.json()["prompt"], "add_special": True, "parse_special": True,
+                    })
+                    tokens.raise_for_status()
+                    prompt_tokens = len(tokens.json()["tokens"])
+                    available_out = ctx_limit - prompt_tokens - 32
+                    if allow_length_finish and available_out >= 320:
+                        payload["max_tokens"] = min(max_tokens, available_out)
+                    elif available_out >= max(160, int(max_tokens * 0.7)):
+                        # 출력 여유 공간이 70%(최소 160토큰) 이상이면 불필요한 이진 분할 대신 max_tokens를 슬롯 여유에 맞춰 클램프
+                        payload["max_tokens"] = min(max_tokens, available_out)
+                    else:
+                        raise _TranslationCapacityError(
+                            f"번역 문맥 분할 필요: 입력 {prompt_tokens} + 출력 {max_tokens} > {ctx_limit} 토큰"
+                        )
 
                 resp = client.post(f"{base_url}/v1/chat/completions", json=payload)
                 if resp.status_code in {400, 413, 422}:
@@ -654,9 +668,15 @@ class LlamaCppTranslator(TranslatorInterface):
 
         schema = self._build_subtitle_schema(len(lines), tgt_code or tgt_name) if use_json else None
         extra_json_tokens = 96 if use_json else 0
+        src_char_sum = sum(len(line) for line in lines)
+        per_line_tokens = 56 if use_json else 48
         max_tokens = min(
-            1280 if use_json else 1024,
-            max(192 + extra_json_tokens, len(lines) * 96 + extra_json_tokens, sum(len(line) for line in lines) // 2 + extra_json_tokens),
+            1024 if use_json else 768,
+            max(
+                160 + extra_json_tokens,
+                len(lines) * per_line_tokens + extra_json_tokens,
+                int(src_char_sum * 0.9) + extra_json_tokens,
+            ),
         )
         try:
             chat_kwargs: dict[str, Any] = {
@@ -669,7 +689,10 @@ class LlamaCppTranslator(TranslatorInterface):
             try:
                 raw = self._chat_complete(messages, **chat_kwargs)
             except _TranslationOutputLimitError:
-                # Preserve the complete utterance before falling back to splitting it.
+                if len(lines) > 1:
+                    # 다중 줄 그룹의 출력 한도 초과는 반복/폭주 가능성이 높으므로 토큰 2배 재대기 대신 즉시 이진 분할
+                    raise
+                # Preserve the complete single utterance before falling back to splitting it.
                 retry_kwargs = dict(chat_kwargs)
                 retry_kwargs["max_tokens"] = min(2048, max_tokens * 2)
                 raw = self._chat_complete(messages, **retry_kwargs)
@@ -690,7 +713,17 @@ class LlamaCppTranslator(TranslatorInterface):
                 _allow_echo_retry=_allow_echo_retry,
             )
         except _ResponseFormatRetryError as exc:
-            logger.info("llama-server 구조화 출력 파서 오류로 해당 그룹만 일반 모드로 재시도합니다: %s", exc)
+            with self._state_lock:
+                self._peg_retry_failures += 1
+                peg_fails = self._peg_retry_failures
+                if peg_fails >= 2 and self._json_schema_supported:
+                    logger.warning(
+                        "llama-server 구조화 출력 파서 오류가 반복(%d회)되어 이후 그룹을 고속 번호 모드로 자동 전환합니다.",
+                        peg_fails,
+                    )
+                    self._json_schema_supported = False
+                else:
+                    logger.info("llama-server 구조화 출력 파서 오류로 해당 그룹만 일반 모드로 재시도합니다: %s", exc)
             return self._translate_group(
                 lines,
                 src_name=src_name,
@@ -923,7 +956,17 @@ class LlamaCppTranslator(TranslatorInterface):
                     _allow_echo_retry=_allow_echo_retry,
                 )
             except _ResponseFormatRetryError as exc:
-                logger.info("llama-server Reflection 구조화 출력 파서 오류로 해당 그룹만 일반 모드로 재시도합니다: %s", exc)
+                with self._state_lock:
+                    self._peg_retry_failures += 1
+                    peg_fails = self._peg_retry_failures
+                    if peg_fails >= 2 and self._json_schema_supported:
+                        logger.warning(
+                            "llama-server Reflection 구조화 출력 파서 오류가 반복(%d회)되어 이후 그룹을 고속 번호 모드로 자동 전환합니다.",
+                            peg_fails,
+                        )
+                        self._json_schema_supported = False
+                    else:
+                        logger.info("llama-server Reflection 구조화 출력 파서 오류로 해당 그룹만 일반 모드로 재시도합니다: %s", exc)
                 return self._refine_group(
                     source_lines,
                     draft_lines,

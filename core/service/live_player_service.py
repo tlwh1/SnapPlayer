@@ -3770,8 +3770,15 @@ class LivePlayerSession:
                 bulk_segments = coalesce_asr_segments(bulk_segments)
                 is_local_llm = getattr(translator, "translator_id", "") == "llm_local"
                 if is_local_llm:
-                    g_size = max(1, int(getattr(self._settings, "live_full_llm_group_size", 12)))
-                    p_groups = max(1, int(getattr(self._settings, "live_full_llm_parallel_groups", 4)))
+                    base_tr = getattr(translator, "delegate", translator)
+                    tr_group = getattr(base_tr, "_group_size", None)
+                    tr_par = (
+                        getattr(base_tr, "_active_parallel_groups", None)
+                        or getattr(base_tr, "_parallel_groups", None)
+                    )
+                    g_size = max(1, int(tr_group if tr_group else getattr(self._settings, "live_gguf_group_size", 6)))
+                    p_groups = max(1, int(tr_par if tr_par else getattr(self._settings, "live_full_llm_parallel_groups", 6)))
+                    # 실제 어댑터 group_size(GGUF=6) × parallel_groups(6) = 36문장 1웨이브로 정렬해 슬롯 유휴·블로킹 제거
                     wave_size = g_size * p_groups
                 else:
                     wave_size = 16
@@ -3780,7 +3787,7 @@ class LivePlayerSession:
                     curr_ahead = self._intervals.buffered_ahead(self.playback_sec)
                     is_playing_tight = (not plan.is_backfill) and (not self.is_paused) and curr_ahead < 75.0
                 if is_playing_tight:
-                    wave_size = min(wave_size, max(16, (wave_size + 1) // 2))
+                    wave_size = min(wave_size, max(12, (wave_size + 1) // 2))
 
                 for w_start in range(0, len(bulk_segments), wave_size):
                     if self._is_stale(plan.epoch_gen):

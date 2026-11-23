@@ -938,9 +938,8 @@ def has_cross_line_translation_overlap(
     no_en_overlap = not (en_a and en_b and (en_a & en_b))
     if (
         no_en_overlap
-        and len(shared_stems) >= 2
-        and stem_ratio >= 0.55
-        and _shared_hangul_bigrams_count(norm_t_a, norm_t_b) >= 3
+        and _shared_hangul_bigrams_count(norm_t_a, norm_t_b) >= 4
+        and (len(shared_stems) >= 3 or (len(shared_stems) >= 2 and stem_ratio >= 0.62))
     ):
         return True
 

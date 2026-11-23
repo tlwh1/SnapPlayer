@@ -894,3 +894,81 @@ def test_http_500_peg_native_error_retries_plain_without_disabling_schema(monkey
             tr._chat_complete([{"role": "user", "content": "hi"}], max_tokens=64)
 
 
+def test_http_500_peg_native_auto_disables_schema_after_repeated_failures(monkeypatch: Any) -> None:
+    import json
+    import httpx
+
+    tr = LlamaCppTranslator(model_name="IndexTeam/Index-Translate-9B-GGUF", group_size=2)
+    payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/apply-template":
+            return httpx.Response(200, json={"prompt": "template"})
+        if request.url.path == "/tokenize":
+            return httpx.Response(200, json={"tokens": [1] * 24})
+        body = json.loads(request.content.decode("utf-8"))
+        payloads.append(body)
+        if "response_format" in body:
+            return httpx.Response(
+                500,
+                json={"error": {"code": 500, "message": "The model produced output that does not match the expected peg-native format"}},
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "1. 첫째 줄\n2. 둘째 줄"}, "finish_reason": "stop"}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(tr, "_ensure_started", lambda: (client, "http://test"))
+        for _ in range(2):
+            out = tr.translate_batch(["one", "two"], source_lang="en", target_lang="ko")
+            assert out == ["첫째 줄", "둘째 줄"]
+        assert tr._json_schema_supported is False
+        before_third = len(payloads)
+        out3 = tr.translate_batch(["three", "four"], source_lang="en", target_lang="ko")
+        assert out3 == ["첫째 줄", "둘째 줄"]
+        # 3번째 호출부터는 500 실패 없이 단 1회 요청으로 즉시 성공해야 함
+        assert len(payloads) - before_third == 1
+        assert "response_format" not in payloads[-1]
+
+
+def test_multigroup_output_limit_splits_immediately_and_preflight_fastpath(monkeypatch: Any) -> None:
+    import json
+    import httpx
+    from core.infra.translation.llama_cpp_adapter import _TranslationOutputLimitError
+
+    # 1) 다중 줄(_translate_group)에서 OutputLimit 발생 시 max_tokens*2 재시도 없이 즉시 2분할
+    tr = LlamaCppTranslator(model_name="IndexTeam/Index-Translate-9B-GGUF", group_size=2)
+    calls: list[list[str]] = []
+
+    def fake_chat(messages: list[dict[str, str]], **kwargs: Any) -> str:
+        prompt = messages[-1]["content"]
+        if "[Lines to translate (2)]" in prompt:
+            calls.append(["group2"])
+            raise _TranslationOutputLimitError("length")
+        calls.append(["single"])
+        target_part = prompt.split("[Lines to translate", 1)[-1]
+        idx = "첫째" if "alpha" in target_part else "둘째"
+        return json.dumps({"translations": [{"id": 1, "text": idx}]}, ensure_ascii=False)
+
+    monkeypatch.setattr(tr, "_chat_complete", fake_chat)
+    out = tr.translate_batch(["alpha", "beta"], source_lang="en", target_lang="ko")
+    assert out == ["첫째", "둘째"]
+    assert calls == [["group2"], ["single"], ["single"]]
+
+    # 2) 실전 프로세스(_proc is not None)에서는 짧은 요청의 /apply-template·/tokenize HTTP 선행 호출을 생략
+    tr2 = LlamaCppTranslator(model_name="IndexTeam/Index-Translate-9B-GGUF", group_size=2)
+    seen_paths: list[str] = []
+
+    def fast_handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "1. 안녕"}, "finish_reason": "stop"}]})
+
+    tr2._proc = object()  # type: ignore[assignment]
+    try:
+        with httpx.Client(transport=httpx.MockTransport(fast_handler)) as client:
+            monkeypatch.setattr(tr2, "_ensure_started", lambda: (client, "http://test"))
+            res = tr2._chat_complete([{"role": "user", "content": "hello world"}], max_tokens=192)
+            assert res == "1. 안녕"
+            assert seen_paths == ["/v1/chat/completions"]
+    finally:
+        tr2._proc = None
+
+

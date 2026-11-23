@@ -944,6 +944,10 @@ def translate_chunk_with_cache(
                     sel_refined = list(risky_drafts) if (has_any_bleed or any(risky_tags_list)) else None
 
                 if isinstance(sel_refined, list) and len(sel_refined) == len(risky_positions):
+                    refined_clean_map = {
+                        r_pos: (clean_translation_response(r_val) or o_dft)
+                        for r_pos, o_dft, r_val in zip(risky_positions, risky_drafts, sel_refined)
+                    }
                     upgraded_indices: list[int] = []
                     for r_idx, (plan_pos, orig_draft, ref_raw, exp_reg) in enumerate(
                         zip(risky_positions, risky_drafts, sel_refined, risky_regs)
@@ -951,11 +955,14 @@ def translate_chunk_with_cache(
                         item = plan[plan_pos]
                         orig_tags = risky_tags_list[r_idx]
                         nb_pairs = [
-                            (plan[nb_pos].source_text, _plan_draft_text(nb_pos))
+                            (
+                                plan[nb_pos].source_text,
+                                refined_clean_map.get(nb_pos) or _plan_draft_text(nb_pos),
+                            )
                             for nb_pos in (plan_pos - 1, plan_pos + 1)
-                            if _plan_draft_text(nb_pos)
+                            if (refined_clean_map.get(nb_pos) or _plan_draft_text(nb_pos))
                         ] or risky_neighbors_list[r_idx]
-                        ref_clean = clean_translation_response(ref_raw) or orig_draft
+                        ref_clean = refined_clean_map.get(plan_pos) or (clean_translation_response(ref_raw) or orig_draft)
                         candidates = [orig_draft]
                         if ref_clean != orig_draft:
                             candidates.append(ref_clean)
@@ -974,7 +981,14 @@ def translate_chunk_with_cache(
                             for n_src, n_tgt in nb_pairs
                         ):
                             rem_risks.append("neighbor_duplicate")
-                        if rem_risks and has_custom_refine and _supports_kwarg(translator.refine_batch, "temperature"):
+                        changed_by_refine = bool(ref_clean and ref_clean != orig_draft)
+                        need_isolated_retranslate = (
+                            "untranslated_cjk" in rem_risks
+                            or "missing_negation" in rem_risks
+                            or "neighbor_duplicate" in rem_risks
+                            or (not changed_by_refine and "missing_negation" in orig_tags)
+                        )
+                        if rem_risks and not need_isolated_retranslate and has_custom_refine and _supports_kwarg(translator.refine_batch, "temperature"):
                             try:
                                 alt_kwargs = dict(sel_kwargs)
                                 alt_kwargs["temperature"] = 0.58
@@ -989,13 +1003,6 @@ def translate_chunk_with_cache(
                                 return []
                             except Exception:
                                 pass
-                        need_isolated_retranslate = (
-                            "untranslated_cjk" in rem_risks
-                            or "missing_negation" in orig_tags
-                            or "neighbor_duplicate" in orig_tags
-                            or "missing_negation" in rem_risks
-                            or "neighbor_duplicate" in rem_risks
-                        )
                         if (
                             need_isolated_retranslate
                             and item.source_text not in orig_draft
@@ -1097,8 +1104,8 @@ def translate_chunk_with_cache(
                     target_lang=target_lang,
                     glossary=norm_glossary,
                     cancel_check=cancel_check,
-                    tolerance_ratio=1.38,
-                    min_excess_chars=4,
+                    tolerance_ratio=1.55,
+                    min_excess_chars=8,
                     use_slot_gap=True,
                 )
                 changed_pos = [pos for pos, (old_t, new_t) in enumerate(zip(fit_drafts, condensed_batch)) if new_t != old_t]

@@ -28,7 +28,9 @@ _ALLOWED_LOWER_TECH_WORDS: frozenset[str] = frozenset(
     {
         "fps", "raw", "hdr", "sdr", "rgb", "lut", "iso", "usb", "led", "lcd", "oled",
         "ssd", "hdd", "ram", "cpu", "gpu", "npu", "api", "sdk", "app", "web", "url",
-        "mac", "ios", "pro", "max", "min", "ver", "log", "nits", "kbps", "mbps", "gbps",
+        "mac", "ios", "pro", "max", "min", "mini", "nano", "plus", "air", "beta", "alpha",
+        "ver", "log", "nits", "kbps", "mbps", "gbps", "llm", "ide", "cli", "json", "yaml",
+        "sql", "git", "html", "css", "saas", "cloud", "agent", "token", "chat", "slack",
         "wav", "mp3", "mp4", "mkv", "srt", "smi", "vtt", "ass", "gguf", "vad", "tts", "asr",
         "stop", "stops", "mm", "cm", "km", "kg", "ml", "hz", "khz", "mhz", "ghz",
     }
