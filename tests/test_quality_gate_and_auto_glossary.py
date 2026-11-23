@@ -531,3 +531,36 @@ def test_selective_gate_skips_redundant_isolated_retranslate_when_refine_already
     # 1차 refine_batch가 이미 해결했으므로 불필요한 3차 단문 재번역 호출 없이 1회 배치 번역으로 종료되어야 함
     assert len(translate_calls) == 1
     assert out[0].translated_text == "폭포 전체에 집중하려는 건 아니고,"
+
+
+def test_cross_line_proper_noun_leak_detection_and_rescue(tmp_path: Path) -> None:
+    from core.infra.translation.prompt_utils import (
+        detect_context_echo_or_shift,
+        has_cross_line_translation_overlap,
+    )
+
+    # 실제 사례(#260/#283): 앞 줄 뒷절("They have to stay premium...")을 누락하고 다음 줄 영문 고유명사('OpenAI', 'DeepSeek')를 앞당긴 경우
+    s260 = "So they have to eat that cost. They have to stay premium for some amount of time"
+    t260_leak = "그러니까 그 비용을 감당해야 하는 거지. OpenAI나 DeepSeek,"
+    s283 = "until OpenAI or or Deep Seek or"
+    t283 = "OpenAI나 DeepSeek나,"
+    assert has_cross_line_translation_overlap(s260, t260_leak, s283, t283) is True
+    assert detect_context_echo_or_shift([s260, s283], [t260_leak, t283]) is True
+
+    # 실제 사례(#650/#651): 다음 줄 'Deep Seek V44.1'을 앞줄에 끌어온 경우도 탐지
+    s650 = "There was almost no difference between GPT Astra and"
+    t650_leak = "GPT Astra랑 Deep Seek V44.1 플래시 버전이 거의 똑같았어."
+    s651 = "Deep Seek V44.1 flash, like it was the same,"
+    t651 = "완전 같을 정도였지,"
+    assert has_cross_line_translation_overlap(s650, t650_leak, s651, t651) is True
+
+    # 정상 분할 번역에는 오탐이 없어야 함 (자기 원문에 포함된 DeepSeek/OpenAI는 정상)
+    t260_clean = "그래서 그 비용을 감당하면서 당분간 프리미엄을 유지해야 하지."
+    assert has_cross_line_translation_overlap(s260, t260_clean, s283, t283) is False
+    assert detect_context_echo_or_shift([s260, s283], [t260_clean, t283]) is False
+    assert has_cross_line_translation_overlap(
+        "I use OpenAI API every day.",
+        "나는 매일 OpenAI API를 사용해.",
+        "Sometimes I also compare DeepSeek models.",
+        "가끔은 DeepSeek 모델도 비교해 봐.",
+    ) is False

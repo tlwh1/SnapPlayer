@@ -491,3 +491,42 @@ def test_parakeet_recovers_undecoded_speech_tail_when_decoder_stops_early(tmp_pa
     assert len(calls) >= 2
     assert "First half sentence." in joined
     assert "Second recovered sentence." in joined
+
+
+def test_parakeet_strips_tdt_silence_burst_hallucination_while_preserving_voiced_tail(tmp_path: Path, monkeypatch) -> None:
+    import numpy as np
+    from types import SimpleNamespace
+    from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter
+
+    sr = 16000
+    # 0.0~0.50초: "I think" 유성음, 0.55~1.05초: 완전 무음
+    audio = np.zeros(int(1.05 * sr), dtype=np.float32)
+    t_speech = np.arange(int(0.45 * sr), dtype=np.float32) / float(sr)
+    audio[int(0.05 * sr) : int(0.50 * sr)] = (0.18 * np.sin(2.0 * np.pi * 210.0 * t_speech)).astype(np.float32)
+
+    class _FakeWin:
+        start_sec = 487.530
+        end_sec = 488.580
+        def __init__(self, arr: np.ndarray) -> None:
+            self.audio = arr
+
+    class _BurstParakeetModel:
+        def recognize(self, arr, sample_rate=16000):
+            return SimpleNamespace(
+                text="I think it's a very good thing.",
+                tokens=["\u2581I", "\u2581think", "\u2581it's", "\u2581a", "\u2581very", "\u2581good", "\u2581thing."],
+                timestamps=[0.24, 0.40, 0.88, 0.88, 0.88, 0.88, 0.89],
+            )
+
+    adapter = ParakeetOnnxAsrAdapter(models_cache_dir=tmp_path)
+    raw_text, words = adapter._recognize_window_with_recovery(_BurstParakeetModel(), _FakeWin(audio))
+    assert raw_text == "I think"
+    assert [w.text for w in words] == ["I", "think"]
+
+    # 반대로 뒤쪽 꼬리에 실제 음성 에너지가 존재하면 빠른 발화여도 보존해야 함
+    voiced_audio = audio.copy()
+    t_tail = np.arange(int(0.30 * sr), dtype=np.float32) / float(sr)
+    voiced_audio[int(0.70 * sr) : int(1.00 * sr)] = (0.15 * np.sin(2.0 * np.pi * 190.0 * t_tail)).astype(np.float32)
+    raw_voiced, words_voiced = adapter._recognize_window_with_recovery(_BurstParakeetModel(), _FakeWin(voiced_audio))
+    assert "good" in raw_voiced
+    assert len(words_voiced) == 7

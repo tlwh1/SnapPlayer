@@ -372,6 +372,48 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
                 active_frames += 1
         return (active_frames * 0.01) >= min_active_sec
 
+    @staticmethod
+    def _strip_tdt_silence_burst_tail(
+        words: list[AsrWord],
+        window: Any,
+    ) -> list[AsrWord]:
+        """Parakeet TDT가 발화 직후 무음 패딩 프레임에서 단 0.04~0.16s 안에 3+단어를 쏟아내는 꼬리 환각을 절단합니다."""
+        if len(words) < 4:
+            return words
+        audio = getattr(window, "audio", None)
+        win_start = float(getattr(window, "start_sec", 0.0) or 0.0)
+        if audio is None or len(audio) == 0:
+            return words
+        win_peak = float(np.max(np.abs(audio)))
+        silence_rms_ceil = max(0.0028, win_peak * 0.03)
+
+        for i in range(1, len(words) - 2):
+            # 연속 3단어(이상)가 물리적으로 불가능한 <= 0.16s(또는 꼬리 전체 <= 0.22s / <= 0.045s per word) 안에 뭉친 지점 탐색
+            head_span = float(words[i + 2].end_sec) - float(words[i].start_sec)
+            tail_cnt = len(words) - i
+            tail_span = float(words[-1].end_sec) - float(words[i].start_sec)
+            is_burst = head_span <= 0.16 or (tail_cnt >= 4 and tail_span / float(tail_cnt) <= 0.045)
+            if not is_burst:
+                continue
+
+            s_rel = max(0, int(round((float(words[i].start_sec) - win_start - 0.02) * _SAMPLE_RATE)))
+            e_rel = min(len(audio), int(round((float(words[-1].end_sec) - win_start + 0.04) * _SAMPLE_RATE)))
+            if e_rel <= s_rel:
+                continue
+            tail_slice = audio[s_rel:e_rel]
+            tail_rms = float(np.sqrt(np.mean(np.square(tail_slice)))) if len(tail_slice) else 0.0
+            if tail_rms <= silence_rms_ceil:
+                logger.debug(
+                    "Parakeet TDT 무음 꼬리 폭주 환각 제거(win=%.2f~%.2f, rms=%.4f<=%.4f): %r",
+                    win_start,
+                    float(getattr(window, "end_sec", win_start) or win_start),
+                    tail_rms,
+                    silence_rms_ceil,
+                    " ".join(w.text for w in words[i:]),
+                )
+                return words[:i]
+        return words
+
     def _recognize_window_with_recovery(
         self,
         model: Any,
@@ -464,6 +506,12 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
             tail_txt = str(getattr(tail_res, "text", "") or "").strip()
             if tail_txt:
                 raw_text = f"{raw_text} {tail_txt}".strip() if raw_text else tail_txt
+
+        if words:
+            trimmed_words = self._strip_tdt_silence_burst_tail(words, window)
+            if len(trimmed_words) < len(words):
+                words = trimmed_words
+                raw_text = " ".join(w.text.strip() for w in words if w.text.strip()).strip()
 
         return raw_text, words
 

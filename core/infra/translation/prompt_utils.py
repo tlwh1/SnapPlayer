@@ -755,8 +755,9 @@ _KO_STOPWORDS_FOR_OVERLAP: frozenset[str] = frozenset(
 )
 _KO_PARTICLE_TAIL_RE = re.compile(
     r"(?:에서|에게|한테|처럼|만큼|보다|부터|까지|마저|조차|이라도|라고|다고|다는|라는|거든|"
-    r"면서|지만|니까|인데|은데|는데|이고|이며|이자|이야|이나|일|은|는|이|가|을|를|의|에|로|으로|와|과|도|만|께|야)$"
+    r"면서|지만|니까|인데|은데|는데|이고|이며|이자|이야|이나|나|일|은|는|이|가|을|를|의|에|로|으로|와|과|도|만|께|야)$"
 )
+_LATIN_PROPER_IN_TR_RE = re.compile(r"[A-Za-z][A-Za-z0-9.+-]{1,}")
 _EN_NEGATION_RE = re.compile(
     r"\b(?:not|never|don['’]t|doesn['’]t|didn['’]t|can['’]t|couldn['’]t|won['’]t|"
     r"wouldn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|"
@@ -840,13 +841,14 @@ def _meaningful_ko_tokens(text: str) -> set[str]:
 
 
 def _meaningful_ko_stems(text: str) -> set[str]:
-    """한국어 어절에서 조사·보조어미를 떼어낸 2음절 이상 핵심 어근 집합을 추출합니다."""
+    """한국어 어절·영한 혼합 토큰에서 조사·보조어미를 떼어낸 2음절 이상 핵심 어근 집합을 추출합니다."""
     cleaned = re.sub(r"[.,?!'\"“”‘’…·—–~:;()\[\]{}/\\|<>]+", " ", str(text or ""))
     stems: set[str] = set()
     for tok in cleaned.split():
-        if len(tok) < 2 or tok in _KO_STOPWORDS_FOR_OVERLAP:
+        low_tok = tok.lower()
+        if len(low_tok) < 2 or low_tok in _KO_STOPWORDS_FOR_OVERLAP:
             continue
-        stem = tok
+        stem = low_tok
         if len(stem) >= 3:
             stripped = _KO_PARTICLE_TAIL_RE.sub("", stem)
             if len(stripped) >= 2:
@@ -854,6 +856,26 @@ def _meaningful_ko_stems(text: str) -> set[str]:
         if len(stem) >= 2 and stem not in _KO_STOPWORDS_FOR_OVERLAP:
             stems.add(stem)
     return stems
+
+
+def _extract_foreign_proper_leak_overlap(src_a: str, tgt_a: str, src_b: str, tgt_b: str) -> bool:
+    """한 줄의 번역(tgt_a)에 자기 원문(src_a)에는 없고 이웃 줄(src_b/tgt_b)에만 있는 영문 고유명사가 앞당겨 유출됐는지 검사합니다."""
+    compact_sa = re.sub(r"\s+", "", src_a.lower())
+    compact_sb = re.sub(r"\s+", "", src_b.lower())
+    toks_ta = {m.group(0).lower() for m in _LATIN_PROPER_IN_TR_RE.finditer(tgt_a)}
+    toks_tb = {m.group(0).lower() for m in _LATIN_PROPER_IN_TR_RE.finditer(tgt_b)}
+    # 일반 2글자 영문 불용어/접속사 등 제외 (최소 3자 이상 고유명사/브랜드 대상)
+    toks_ta = {t for t in toks_ta if len(t) >= 3}
+    toks_tb = {t for t in toks_tb if len(t) >= 3}
+    if toks_ta and compact_sb:
+        leaked_to_a = {t for t in toks_ta if t not in compact_sa and (t in compact_sb or t in toks_tb)}
+        if leaked_to_a and (leaked_to_a & toks_tb or len(leaked_to_a) >= 2):
+            return True
+    if toks_tb and compact_sa:
+        leaked_to_b = {t for t in toks_tb if t not in compact_sb and (t in compact_sa or t in toks_ta)}
+        if leaked_to_b and (leaked_to_b & toks_ta or len(leaked_to_b) >= 2):
+            return True
+    return False
 
 
 def _shared_hangul_bigrams_count(norm_a: str, norm_b: str) -> int:
@@ -941,6 +963,9 @@ def has_cross_line_translation_overlap(
         and _shared_hangul_bigrams_count(norm_t_a, norm_t_b) >= 4
         and (len(shared_stems) >= 3 or (len(shared_stems) >= 2 and stem_ratio >= 0.62))
     ):
+        return True
+
+    if _extract_foreign_proper_leak_overlap(s_a, t_a, s_b, t_b):
         return True
 
     if (
