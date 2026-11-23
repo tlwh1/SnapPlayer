@@ -7,8 +7,9 @@ ASR 단어 분할이나 유튜브 롤링 자막(VTT)에서 0.0~0.35초 간격으
 
 from __future__ import annotations
 
+from dataclasses import replace
 import re
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from core.domain.models import AsrSegment, AsrWord
 from core.infra.asr.vad_segmenter import (
@@ -103,19 +104,119 @@ _EN_CONT_STARTERS = (
 )
 
 
+_CONTINUATION_FOLLOW_WORDS = frozenset({
+    "is", "are", "was", "were", "be", "been", "has", "have", "had",
+    "can", "could", "will", "would", "should", "may", "might", "must",
+    "that", "which", "who", "whom", "whose", "where", "when",
+    "to", "in", "on", "for", "with", "at", "by", "from", "of",
+    "and", "but", "or", "so", "than", "as",
+})
+
+
 def _strip_adjacent_phrase_overlap(p_txt: str, c_txt: str) -> str:
-    """두 인접 비CJK 발화 경계에서 2~5단어가 그대로 중복될 때 뒤 조각의 선두 중복 구를 제거합니다."""
+    """두 인접 비CJK 발화 경계에서 2~6단어가 그대로 중복될 때 뒤 조각의 선두 중복 구를 제거합니다."""
     p_words = p_txt.split()
     c_words = c_txt.split()
     if len(p_words) < 2 or len(c_words) < 3:
         return c_txt
-    max_k = min(5, len(p_words), len(c_words) - 1)
+    max_k = min(6, len(p_words), len(c_words) - 1)
     for k in range(max_k, 1, -1):
         tail_norm = [w.strip(".,!?;:\"'").lower() for w in p_words[-k:]]
         head_norm = [w.strip(".,!?;:\"'").lower() for w in c_words[:k]]
         if tail_norm == head_norm and all(tail_norm):
             return " ".join(c_words[k:]).strip()
     return c_txt
+
+
+def trim_adjacent_phrase_overlap_pair(
+    prev_text: str,
+    prev_end_sec: float,
+    cur_seg: AsrSegment,
+    *,
+    max_gap_sec: float = 0.65,
+) -> tuple[Optional[str], AsrSegment]:
+    """인접 발화를 합치지 않을 때도 경계 중복 구절(2~6단어)을 뒷 세그먼트 머리에서 제거하고 가짜 마침표를 완화합니다."""
+    p_txt = (prev_text or "").strip()
+    c_txt = (cur_seg.text or "").strip()
+    if not p_txt or not c_txt:
+        return None, cur_seg
+    gap = float(cur_seg.start_sec) - float(prev_end_sec)
+    if gap < -0.45 or gap > max_gap_sec:
+        return None, cur_seg
+
+    combined = f"{p_txt} {c_txt}"
+    if is_spaceless_cjk(cur_seg.language, combined):
+        return None, cur_seg
+
+    p_words = p_txt.split()
+    c_words = c_txt.split()
+    if len(p_words) < 2 or len(c_words) < 4:
+        return None, cur_seg
+
+    prev_ended_period = p_txt.rstrip().endswith(".") and ends_with_sentence_punct(p_txt)
+    if (not prev_ended_period) and ends_with_sentence_punct(p_txt):
+        return None, cur_seg
+    if prev_ended_period and gap > 0.35:
+        return None, cur_seg
+
+    min_k = 3 if prev_ended_period else 2
+    max_k = min(6, len(p_words), len(c_words) - 2)
+    if max_k < min_k:
+        return None, cur_seg
+
+    for k in range(max_k, min_k - 1, -1):
+        tail_norm = [w.strip(".,!?;:\"'").lower() for w in p_words[-k:]]
+        head_norm = [w.strip(".,!?;:\"'").lower() for w in c_words[:k]]
+        if tail_norm != head_norm or not all(tail_norm):
+            continue
+        if len("".join(head_norm)) < (10 if prev_ended_period else 5):
+            continue
+        rem_words = c_words[k:]
+        rem_text = " ".join(rem_words).strip()
+        if len(rem_words) < 2 or len(rem_text) < 8:
+            continue
+        first_rem_norm = rem_words[0].strip(".,!?;:\"'").lower()
+        is_cont_follow = rem_words[0][:1].islower() or first_rem_norm in _CONTINUATION_FOLLOW_WORDS
+        if prev_ended_period and k == 3 and not is_cont_follow:
+            continue
+
+        updated_prev: Optional[str] = None
+        if prev_ended_period and is_cont_follow:
+            updated_prev = p_txt.rstrip()[:-1] + ","
+
+        new_words = cur_seg.words
+        if new_words and len(new_words) >= len(c_words):
+            word_head = [str(getattr(w, "text", "") or "").strip(".,!?;:\"' ").lower() for w in new_words[:k]]
+            if word_head == head_norm:
+                new_words = list(new_words[k:])
+        return updated_prev, replace(cur_seg, text=rem_text, words=new_words)
+
+    return None, cur_seg
+
+
+def trim_batch_leading_overlap_against_prev(
+    prev_seg: Optional[Any],
+    batch_segs: Sequence[AsrSegment],
+    *,
+    max_gap_sec: float = 0.65,
+) -> list[AsrSegment]:
+    """새 청크의 첫 ASR 세그먼트가 직전 확정 세그먼트 꼬리 구절을 중복 포함할 때 선두 중복만 도려냅니다."""
+    segs = list(batch_segs or [])
+    if not segs or prev_seg is None:
+        return segs
+    prev_txt = str(getattr(prev_seg, "source_text", None) or getattr(prev_seg, "text", "") or "").strip()
+    prev_end = float(getattr(prev_seg, "end_sec", 0.0) or 0.0)
+    if not prev_txt:
+        return segs
+    _updated_prev, trimmed_first = trim_adjacent_phrase_overlap_pair(
+        prev_txt,
+        prev_end,
+        segs[0],
+        max_gap_sec=max_gap_sec,
+    )
+    if trimmed_first is not segs[0]:
+        segs[0] = trimmed_first
+    return segs
 
 
 def _merge_two_segments(prev: AsrSegment, cur: AsrSegment, *, spaceless: bool) -> AsrSegment:
@@ -185,14 +286,13 @@ def _should_coalesce_pair(
     spaceless = is_spaceless_cjk(lang_hint, combined_text)
     max_chars = max_cjk_chars if is_cjk else max_latin_chars
     sep_len = 0 if spaceless else 1
-    c_dedup_txt = _strip_adjacent_phrase_overlap(p_txt, c_txt) if not spaceless else c_txt
-    c_dedup_len = len(c_dedup_txt)
-    has_edge_overlap = (not spaceless) and (c_dedup_txt != c_txt)
-    combined_len = len(p_txt) + sep_len + c_dedup_len
-
     prev_dur = max(0.0, float(prev.end_sec) - float(prev.start_sec))
     cur_dur = max(0.0, float(cur.end_sec) - float(cur.start_sec))
     prev_done = ends_with_sentence_punct(p_txt)
+    c_dedup_txt = _strip_adjacent_phrase_overlap(p_txt, c_txt) if (not spaceless and not prev_done) else c_txt
+    c_dedup_len = len(c_dedup_txt)
+    has_edge_overlap = (not spaceless) and (not prev_done) and (c_dedup_txt != c_txt)
+    combined_len = len(p_txt) + sep_len + c_dedup_len
 
     p_tokens = p_txt.rstrip(".,!?;:\"' ").split()
     last_token = p_tokens[-1].lower() if p_tokens else ""
@@ -505,7 +605,15 @@ def coalesce_asr_segments(
             spaceless = is_spaceless_cjk(prev.language or item.language, f"{prev.text}{item.text}")
             coalesced[-1] = _merge_two_segments(prev, item, spaceless=spaceless)
         else:
-            coalesced.append(item)
+            updated_prev_txt, trimmed_item = trim_adjacent_phrase_overlap_pair(
+                prev.text,
+                float(prev.end_sec),
+                item,
+                max_gap_sec=max(max_gap_sec, 0.55),
+            )
+            if updated_prev_txt is not None:
+                coalesced[-1] = replace(prev, text=updated_prev_txt)
+            coalesced.append(trimmed_item)
 
     deduped = deduplicate_consecutive_stage_cues(coalesced)
     reindexed: list[AsrSegment] = []

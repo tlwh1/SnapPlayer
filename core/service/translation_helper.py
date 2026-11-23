@@ -734,11 +734,14 @@ def translate_chunk_with_cache(
             has_foreign_script_bleed(translated_map.get(i, ""), target_lang=target_lang)
             for i in missing_indices
         )
+        has_custom_refine = callable(getattr(translator, "refine_batch", None)) and (
+            getattr(type(translator), "refine_batch", None) is not TranslatorInterface.refine_batch
+        )
         if (
             not reflection_pass
             and (selective_reflection or has_any_bleed)
             and not (cancel_check is not None and cancel_check())
-            and callable(getattr(translator, "refine_batch", None))
+            and has_custom_refine
         ):
             glossary_keys = extract_custom_glossary_keys(norm_glossary)
             risky_positions: list[int] = []
@@ -834,7 +837,11 @@ def translate_chunk_with_cache(
                                 return []
                             except Exception:
                                 pass
-                        if "untranslated_cjk" in rem_risks:
+                        if (
+                            "untranslated_cjk" in rem_risks
+                            and _supports_kwarg(translator.refine_batch, "temperature")
+                            and item.source_text not in orig_draft
+                        ):
                             try:
                                 fresh_out = _call_translate_batch(
                                     translator,

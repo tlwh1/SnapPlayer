@@ -294,3 +294,58 @@ def test_coalesce_merges_english_incomplete_clauses_and_strips_edge_overlap() ->
     assert len(out) == 2
     assert out[0].text == "these comments come from people who don't really understand what photography can be."
     assert out[1].text == "there's also a small subset of comments that falls in this category."
+
+
+def test_coalesce_and_chunk_seam_strip_leading_phrase_overlap_without_merging_long_lines() -> None:
+    """긴 두 세그먼트를 억지로 7초+ 장문으로 합치지 않고도 경계 중복 구절과 가짜 마침표를 정제해야 한다."""
+    from core.domain.models import SubtitleSegment
+    from core.infra.asr.segment_coalescer import trim_batch_leading_overlap_against_prev
+
+    segs = [
+        AsrSegment(
+            index=1,
+            start_sec=12.0,
+            end_sec=14.0,
+            text="Composition in landscape photography are its basic and most fundamental.",
+            language="en",
+        ),
+        AsrSegment(
+            index=2,
+            start_sec=14.0,
+            end_sec=19.0,
+            text="Basic and most fundamental is placing four lines in a frame around a scene that we see",
+            language="en",
+        ),
+    ]
+    out = coalesce_asr_segments(segs)
+    assert len(out) == 2
+    assert out[0].text == "Composition in landscape photography are its basic and most fundamental,"
+    assert out[1].text == "is placing four lines in a frame around a scene that we see"
+
+    # 실시간 스트리밍 청크가 갈라진 경우에도(직전 청크 SubtitleSegment 기준) 뒷 청크 선두 중복 구절을 제거해야 함
+    prev_sub = SubtitleSegment(
+        index=1,
+        start_sec=12.0,
+        end_sec=14.0,
+        source_text="Composition in landscape photography are its basic and most fundamental.",
+        translated_text="랜드스케이프 사진에서 구도는 가장 기본적이고 핵심적인 요소야.",
+    )
+    chunk_2 = [
+        AsrSegment(
+            index=1,
+            start_sec=14.0,
+            end_sec=19.0,
+            text="Basic and most fundamental is placing four lines in a frame around a scene that we see",
+            language="en",
+        )
+    ]
+    trimmed_chunk = trim_batch_leading_overlap_against_prev(prev_sub, chunk_2)
+    assert trimmed_chunk[0].text == "is placing four lines in a frame around a scene that we see"
+
+    # 정당한 짧은 2단어 재시작('You know. / You know I love this.')은 훼손하지 않아야 함
+    safe_segs = [
+        AsrSegment(index=1, start_sec=1.0, end_sec=2.0, text="So you know.", language="en"),
+        AsrSegment(index=2, start_sec=2.2, end_sec=4.0, text="You know I love photography.", language="en"),
+    ]
+    safe_out = coalesce_asr_segments(safe_segs)
+    assert [s.text for s in safe_out] == ["So you know.", "You know I love photography."]

@@ -45,6 +45,7 @@ from core.infra.asr.segment_coalescer import (
     coalesce_if_fragmented,
     is_stitch_orphan_segment,
     normalize_stage_cue_key,
+    trim_batch_leading_overlap_against_prev,
 )
 from core.infra.asr.speaker_diarizer import OnlineSpeakerClusterer
 from core.infra.asr.speaker_gender_classifier import get_shared_speaker_embedder
@@ -2427,6 +2428,13 @@ class LivePlayerSession:
                 if self.stop_flag or self.generation_id != epoch_gen:
                     continue
 
+            if batch_segs:
+                with self._cond:
+                    cc_first_st = float(batch_segs[0].start_sec)
+                    cc_prev_cands = [s for s in self._segments if float(s.end_sec) <= cc_first_st + 0.45]
+                    cc_prev_seg = max(cc_prev_cands, key=lambda s: float(s.end_sec)) if cc_prev_cands else None
+                batch_segs = trim_batch_leading_overlap_against_prev(cc_prev_seg, batch_segs)
+
             eff_tgt_ext = self._effective_target_lang(self.detected_language)
             self._ensure_auto_register_resolved(
                 reference_segments=segs,
@@ -3328,7 +3336,11 @@ class LivePlayerSession:
                 if not batch_segs:
                     return
                 with self._cond:
+                    first_st = float(batch_segs[0].start_sec)
+                    prev_cands = [s for s in self._segments if float(s.end_sec) <= first_st + 0.45]
+                    prev_pub_seg = max(prev_cands, key=lambda s: float(s.end_sec)) if prev_cands else None
                     context_copy = list(self._context_history[-6:])
+                batch_segs = trim_batch_leading_overlap_against_prev(prev_pub_seg, batch_segs)
                 batch_used = len(batch_segs)
                 batch_end = max(
                     trans_done_sec,
