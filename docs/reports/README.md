@@ -1,6 +1,6 @@
 # SnapPlayer 기술 검토 · 벤치마크 아카이브 (`docs/reports/`)
 
-SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리포트 모음입니다. 전체 유지보수 가이드는 [`../MAINTENANCE.md`](../MAINTENANCE.md), 프로젝트 개요는 [`../../README.md`](../../README.md)를 참고하세요.
+SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리포트 모음입니다. 아키텍처 개요는 [`../ARCHITECTURE.md`](../ARCHITECTURE.md), 전체 유지보수 가이드는 [`../MAINTENANCE.md`](../MAINTENANCE.md), 프로젝트 개요는 [`../../README.md`](../../README.md)를 참고하세요.
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
