@@ -1536,6 +1536,48 @@ def test_merge_preserves_sequential_short_contraction_cues_and_applies_refined_u
     assert segments[1].tier == "refined"
 
 
+def test_merge_preserves_long_preceding_cue_when_short_next_cue_arrives_first() -> None:
+    from core.domain.models import SubtitleSegment
+    from core.service.live.overlap_merger import merge_candidate_segments
+
+    # 실사례(etrC9bplAbA 78.9~86.8s): 짧은 후속 대사(#27)가 선방출된 뒤 0.24초 겹치는 긴 앞 대사(81.8~85.65s)가 늦게 합류해도 통째 삭제되지 않아야 함
+    segments: list[SubtitleSegment] = []
+    added_next, next_id = merge_candidate_segments(
+        segments,
+        27,
+        [
+            SubtitleSegment(
+                index=27,
+                start_sec=85.41,
+                end_sec=86.85,
+                source_text="across multiple projects.",
+                translated_text="여러 프로젝트에 걸쳐서 말이야.",
+                tier="final",
+            )
+        ],
+    )
+    assert len(added_next) == 1
+
+    added_prev, next_id = merge_candidate_segments(
+        segments,
+        next_id,
+        [
+            SubtitleSegment(
+                index=2,
+                start_sec=81.81,
+                end_sec=85.65,
+                source_text="At level two, we're stepping things up where we can run multiple agents across multiple.",
+                translated_text="레벨 2에서는 업그레이드해서 여러 에이전트를 여러 프로젝트에 걸쳐 실행할 수 있게 돼.",
+                tier="final",
+            )
+        ],
+    )
+    assert len(added_prev) == 1
+    assert "stepping things up" in added_prev[0].source_text
+    assert added_prev[0].end_sec == 85.39
+    assert len(segments) == 2
+
+
 
 
 

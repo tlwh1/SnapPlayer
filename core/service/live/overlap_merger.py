@@ -133,11 +133,19 @@ def _analyze_overlap_duplicate(
         substring_hit = len(shorter) >= 8 and shorter in longer
 
         # 시작·종료 시점이 모두 어긋난 연속 문장 이음매는 기능어 우연 중복으로 병합하지 않음
-        # 단, 직전 문장 꼬리를 3개 이하 새 단어와 함께 짧게(<=8어절) 되풀이한 이음매 에코는 중복으로 간주
+        # (예: 앞 문장 '81.81->85.65'가 뒤쪽 짧은 문장 '#27 85.41->86.85'보다 늦게 병합될 때 끝부분 2단어 겹침만으로 통째 삭제 방지)
         disjoint_continuation = (
             sequentially_disjoint
-            or (cand_start > ex_s + 1.20 and cand_end > ex_e + 1.20)
-            or (ex_s > cand_start + 1.20 and ex_e > cand_end + 1.20)
+            or (cand_start >= ex_s + 1.00 and cand_end >= ex_e + 0.25)
+            or (ex_s >= cand_start + 1.00 and ex_e >= cand_end + 0.25)
+        )
+        # 시점이 >=1.0초 떨어져 있고 후보가 4개 이상(50%+) 새로운 내용어를 담고 있으면 꼬리 겹침으로 삭제하지 않음
+        novel_cand_cnt = len(cand_content - ex_content) if cand_content else 0
+        has_rich_novel_content = (
+            abs(cand_start - ex_s) >= 1.00
+            and not substring_hit
+            and novel_cand_cnt >= 4
+            and (novel_cand_cnt / max(1, len(cand_content))) >= 0.50
         )
         is_short_tail_continuation = False
         if disjoint_continuation and len(ex_words) >= 4 and len(cand_words) <= 8:
@@ -145,9 +153,15 @@ def _analyze_overlap_duplicate(
             probe_words = cand_words if cand_start >= ex_s else ex_words
             novel_tail_words = [w for w in probe_words if w not in tail_window]
             is_short_tail_continuation = len(novel_tail_words) <= 3
-        token_hit = (not disjoint_continuation or is_short_tail_continuation) and token_ov >= ov_threshold
+        token_hit = (
+            not disjoint_continuation or is_short_tail_continuation
+        ) and (not has_rich_novel_content) and token_ov >= ov_threshold
 
-        if token_hit or seq_ratio >= (0.78 if sequentially_disjoint else 0.64) or substring_hit:
+        if (
+            token_hit
+            or (not has_rich_novel_content and seq_ratio >= (0.78 if sequentially_disjoint else 0.64))
+            or substring_hit
+        ):
             return True, cand_is_fuller
 
     # 3) 발화 시작 시점이 0.38초 미만으로 사실상 동일한 두 세그먼트(0.35초 겹침 플래시 방지)
