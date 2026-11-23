@@ -252,8 +252,15 @@ _DIM_G_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}([2-5])\s*([DG]){_TOKEN_BOUNDARY
 _MODEL_ROMAN_ATTACHED_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}([A-Z]{{1,3}})(\d{{1,3}})(VIII|VII|VI|IV|IX|III|II|X|V)(?=$|[\s.,?!가-힣])"
 )
+# 모델 코드 + 공백/하이픈 + 세대 숫자 (예: A7R 5, A7R 6, A7R5, A7S 3, Z6 3, R5 2)
+_MODEL_ALNUM_WITH_GEN_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}([A-Z]{{1,3}})[\- ]?(\d{{1,3}})(?:([A-Z]{{1,2}})[\- ]?([1-9])|[\- ]+([1-9]))(?=$|[\s.,?!~·/()가-힣])"
+)
 _MODEL_ALNUM_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}([A-Z]{{1,3}})[\- ]?(\d{{1,4}})([A-Z])?(?=$|[\s.,?!~·/()가-힣])"
+)
+_HANGUL_PRODUCT_GEN_RE = re.compile(
+    r"(알파|마크|프로|맥스|울트라|미니|에어|아이폰|아이패드|맥북|갤럭시|픽셀|고프로|라이카|젬마|큐원|클로드|스위치|플레이스테이션)\s+([1-9])(?!(?:\s*(?:개|대|명|번|번째|층|시|분|초|년|월|일|주|달|살|권|장|잔|병|마리|쪽|배|회|차|가지|종류)))(?=$|[\s.,?!~·/()가-힣])"
 )
 # 대소문자 혼합 브랜드·모델 + 숫자 (예: Pro2, Pro3, Gemma3, Qwen3, iPhone 16)
 _NAMED_MODEL_ALNUM_RE = re.compile(
@@ -315,7 +322,7 @@ def _format_named_model_ko(
             return f"{base} {_ALPHA_KO_MAP.get(suffix.upper(), suffix)}"
         return base
 
-    known_brand = rules.brand_terms.get(low)
+    known_brand = rules.brand_terms.get(low) or rules.acronyms.get(name.upper())
     attached_titlecase = (not sep or sep == "-") and name[:1].isupper()
     if not known_brand and not attached_titlecase:
         return raw_full
@@ -460,8 +467,21 @@ def _stage_models_and_romans(text: str, rules: Optional[PronunciationRuleSet] = 
         out,
     )
     out = sub_with_korean_josa(
+        _MODEL_ALNUM_WITH_GEN_RE,
+        lambda m: (
+            f"{_format_model_code_ko(m.group(1), m.group(2), m.group(3) or '')} "
+            f"{_SINGLE_DIGIT_EN_MAP.get(m.group(4) or m.group(5) or '', m.group(4) or m.group(5) or '')}"
+        ),
+        out,
+    )
+    out = sub_with_korean_josa(
         _MODEL_ALNUM_RE,
         lambda m: _format_model_code_ko(m.group(1), m.group(2), m.group(3) or ""),
+        out,
+    )
+    out = sub_with_korean_josa(
+        _HANGUL_PRODUCT_GEN_RE,
+        lambda m: f"{m.group(1)} {_SINGLE_DIGIT_EN_MAP.get(m.group(2), m.group(2))}",
         out,
     )
     out = sub_with_korean_josa(

@@ -82,6 +82,7 @@ function makeMockElement(id = "") {
     setAttribute() {},
     removeAttribute() {},
     getAttribute() { return ""; },
+    hasAttribute() { return false; },
     getBoundingClientRect() { return { width: 800, height: 450, left: 0, top: 0, right: 800, bottom: 450 }; },
     closest() { return null; },
     play: async () => {},
@@ -133,6 +134,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
 
   let nowMs = 1000;
   const timers = new Set();
+  const docListeners = new Map();
   const sandbox = {
     console,
     setTimeout,
@@ -176,7 +178,10 @@ function bootUiRuntime({ fetchImpl } = {}) {
       getElementById: (id) => getOrCreateEl(id),
       querySelectorAll: () => [],
       querySelector: () => null,
-      addEventListener: () => {},
+      addEventListener: (ev, fn) => {
+        if (!docListeners.has(ev)) docListeners.set(ev, []);
+        docListeners.get(ev).push(fn);
+      },
       createElement: (tag) => makeMockElement(tag),
       createDocumentFragment: () => makeMockElement("fragment"),
       activeElement: null,
@@ -223,7 +228,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
     vm.runInContext(fs.readFileSync(path.join(rootDir, rel), "utf8"), ctx, { filename: rel });
   }
   vm.runInContext("window.__testState = state;", ctx);
-  return { ctx, state: ctx.__testState, elements, timers };
+  return { ctx, state: ctx.__testState, elements, timers, docListeners };
 }
 
 test("setLiveWorkProgress and syncLiveWorkUI render elapsedSec/chunkPct and hover tooltips without ReferenceError", () => {
@@ -933,4 +938,74 @@ test("translateLiveMediaTitleAsync and syncLiveHeaderTitle display output-langua
   await ctx.translateLiveMediaTitleAsync();
   assert.equal(fetchCalls, 1);
   assert.equal(titleEl.textContent, "니콘 Z8 풍경 사진 실전 가이드");
+});
+
+test("YouTube link paste boots thumbnail overlay, waiting skeleton, and global paste shortcut immediately", async () => {
+  const { ctx, state, elements, docListeners } = bootUiRuntime();
+  const bootOverlay = ctx.document.getElementById("liveYoutubeBootOverlay");
+  const bootBg = ctx.document.getElementById("liveYoutubeBootBg");
+  const stageEl = ctx.document.getElementById("liveVideoStage");
+  const transcriptWrap = ctx.document.getElementById("liveTranscriptWrap");
+
+  let releaseResolve = null;
+  ctx.fetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith("/api/media/youtube/resolve")) {
+      await new Promise((r) => {
+        releaseResolve = r;
+      });
+      return {
+        ok: true,
+        async json() {
+          return {
+            webpage_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            video_id: "dQw4w9WgXcQ",
+            title: "Test YouTube Video",
+            duration_sec: 120,
+            preview_url: "https://example.com/preview.mp4",
+          };
+        },
+      };
+    }
+    if (u === "/api/player/sessions") {
+      return {
+        ok: true,
+        async json() {
+          return { session_id: "yt-boot-test", status: "running" };
+        },
+      };
+    }
+    return { ok: true, async json() { return {}; } };
+  };
+
+  // 1) 전역 paste 이벤트로 유튜브 URL 붙여넣기 즉시 부트 오버레이 + 썸네일 + 스켈레톤 대기 카드가 표시됨
+  for (const modalId of ["settingsModal", "savedVideosModal", "modelManagerModal", "vocabModal", "appDialogModal"]) {
+    ctx.document.getElementById(modalId).classList.add("hidden");
+  }
+  state.mode = "player";
+  let prevented = false;
+  const pasteHandlers = docListeners.get("paste") || [];
+  assert.ok(pasteHandlers.length >= 1);
+  pasteHandlers[pasteHandlers.length - 1]({
+    clipboardData: { getData: () => "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(prevented, true);
+  assert.equal(state.liveBooting, true);
+  assert.equal(stageEl.classList.contains("is-booting"), true);
+  assert.equal(bootOverlay.classList.contains("hidden"), false);
+  assert.match(bootBg.src, /i\.ytimg\.com\/vi\/dQw4w9WgXcQ\/hqdefault\.jpg/);
+  assert.equal(state.liveWorkActive, true);
+  assert.match(transcriptWrap.innerHTML, /live-waiting-skeleton/);
+
+  // 2) resolve 완료 후 attachLiveVideo 호출 시 부트 오버레이 정리
+  if (releaseResolve) releaseResolve();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(state.liveBooting, false);
+  assert.equal(bootOverlay.classList.contains("hidden"), true);
+  assert.equal(stageEl.classList.contains("is-booting"), false);
 });

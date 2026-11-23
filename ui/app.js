@@ -5095,6 +5095,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   const pairedAudio = el("livePairedAudio");
   const changed = state.liveVideoPath !== videoPath;
   if (changed) {
+    hideYouTubeBootOverlay();
     state.liveVideoPath = videoPath;
     state.livePreviewPrepToken = (state.livePreviewPrepToken || 0) + 1;
     state.livePendingPreviewPlay = false;
@@ -5185,6 +5186,58 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   return changed;
 }
 
+function showYouTubeBootOverlay(rawUrl) {
+  const overlay = el("liveYoutubeBootOverlay");
+  const stage = el("liveVideoStage");
+  const bg = el("liveYoutubeBootBg");
+  const titleEl = el("liveYoutubeBootTitle");
+  state.liveBooting = true;
+  if (stage) stage.classList.add("is-booting");
+  if (!overlay) return;
+  const vidId = extractYouTubeVideoIdClient(rawUrl);
+  if (bg) {
+    if (vidId) {
+      bg.onerror = () => bg.classList.add("hidden");
+      bg.src = `https://i.ytimg.com/vi/${encodeURIComponent(vidId)}/hqdefault.jpg`;
+      bg.classList.remove("hidden");
+    } else {
+      bg.removeAttribute("src");
+      bg.classList.add("hidden");
+    }
+  }
+  if (titleEl) {
+    titleEl.textContent = "유튜브 영상 정보 및 고화질 스트림 분석 중...";
+  }
+  updateYouTubeBootStage("link");
+  const elapsedEl = el("liveYoutubeBootElapsed");
+  if (elapsedEl) elapsedEl.textContent = "0.0초";
+  overlay.classList.remove("hidden");
+  overlay.setAttribute("aria-hidden", "false");
+}
+
+function updateYouTubeBootStage(stepName, customTitle = null) {
+  const titleEl = el("liveYoutubeBootTitle");
+  if (customTitle && titleEl) titleEl.textContent = customTitle;
+  const stepsWrap = el("liveYoutubeBootSteps");
+  if (!stepsWrap) return;
+  const order = ["link", "stream", "audio"];
+  const curIdx = order.indexOf(stepName);
+  stepsWrap.querySelectorAll(".yt-boot-step").forEach((node) => {
+    const idx = order.indexOf(node.dataset?.bootStep || "");
+    node.classList.toggle("is-done", idx >= 0 && idx < curIdx);
+    node.classList.toggle("is-active", idx === curIdx);
+  });
+}
+
+function hideYouTubeBootOverlay() {
+  state.liveBooting = false;
+  el("liveVideoStage")?.classList.remove("is-booting");
+  const overlay = el("liveYoutubeBootOverlay");
+  if (!overlay) return;
+  overlay.classList.add("hidden");
+  overlay.setAttribute("aria-hidden", "true");
+}
+
 async function loadAndStartLiveVideo(videoPath, opts = {}) {
   const cleanPath = (videoPath || "").trim();
   if (!cleanPath) return;
@@ -5216,33 +5269,63 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
     }
   }
 
+  const isYtTarget = isYouTubeUrl(cleanPath);
   el("playerVideoPath").value = cleanPath;
   syncPlayerPathDisplay();
   state.liveResolving = true;
   let resolvedPath = cleanPath;
   let mediaMeta = null;
   try {
-    await stopLiveSession(true);
-    if (loadToken !== state.liveLoadToken) return;
-    if (isYouTubeUrl(cleanPath)) {
+    if (isYtTarget) {
+      showYouTubeBootOverlay(cleanPath);
+      if (state.liveVideoPath !== cleanPath) {
+        rebuildLiveTranscript([]);
+      }
       setLiveStatusBadge("loading");
       el("liveStatusMessage").textContent = "유튜브 영상 정보 및 실시간 스트림 분석 중...";
+      setLiveWorkProgress({
+        active: true,
+        phase: "probe",
+        percent: 2,
+        chunkPercent: 5,
+        message: "유튜브 링크 확인 · 스트림 연결 중...",
+        resetClock: true,
+      });
+    }
+    await stopLiveSession(true, { preserveBootUi: isYtTarget });
+    if (loadToken !== state.liveLoadToken) {
+      hideYouTubeBootOverlay();
+      return;
+    }
+    if (isYtTarget) {
       try {
         mediaMeta = await resolveYouTubeMetadata(cleanPath);
-        if (loadToken !== state.liveLoadToken) return;
+        if (loadToken !== state.liveLoadToken) {
+          hideYouTubeBootOverlay();
+          return;
+        }
         resolvedPath = mediaMeta.webpage_url || cleanPath;
+        updateYouTubeBootStage(
+          "stream",
+          mediaMeta?.title ? `${mediaMeta.title} · 첫 자막 준비 중...` : "유튜브 스트림 연결 완료 · 첫 자막 준비 중..."
+        );
         el("playerVideoPath").value = resolvedPath;
         recordRecentTitle(resolvedPath, mediaMeta.title);
         syncPlayerPathDisplay();
       } catch (err) {
         if (loadToken !== state.liveLoadToken) return;
+        hideYouTubeBootOverlay();
+        setLiveWorkProgress({ active: false, phase: "idle", percent: 0, chunkPercent: 0, message: "" });
         setLiveStatusBadge("failed");
         el("liveStatusMessage").textContent = err.message;
         showToast("유튜브 로드 실패", err.message, true);
         return;
       }
     }
-    if (loadToken !== state.liveLoadToken) return;
+    if (loadToken !== state.liveLoadToken) {
+      hideYouTubeBootOverlay();
+      return;
+    }
     attachLiveVideo(resolvedPath, mediaMeta);
   } finally {
     if (loadToken === state.liveLoadToken) {
@@ -6071,6 +6154,11 @@ function syncLiveWorkUI() {
     _applyStepClasses(el("liveWorkSteps"), ready ? "ready" : active ? state.liveWorkPhase : "idle");
   }
 
+  const bootElapsedEl = el("liveYoutubeBootElapsed");
+  if (bootElapsedEl && state.liveBooting) {
+    bootElapsedEl.textContent = `${elapsedSec}초`;
+  }
+
   if (state.liveSegments.length === 0) {
     const transcriptWrap = el("liveTranscriptWrap");
     if (active) {
@@ -6091,8 +6179,22 @@ function syncLiveWorkUI() {
             <div class="progress-track">
               <div class="progress-fill live-work-fill live-waiting-fill" style="width: 0%;"></div>
             </div>
-            <div class="live-waiting-tip">
-              최초 1회 GPU 모델 로드(Large-v3 + Gemma-3 12B)에 약 15초가 소요되며, 이후 구간/스킵은 약 2~3초 만에 표시됩니다.
+            <div class="live-waiting-tip"></div>
+            <div class="live-waiting-skeleton" aria-hidden="true">
+              <div class="live-skel-card">
+                <div class="live-skel-line is-short"></div>
+                <div class="live-skel-line is-long"></div>
+                <div class="live-skel-line is-mid"></div>
+              </div>
+              <div class="live-skel-card">
+                <div class="live-skel-line is-short"></div>
+                <div class="live-skel-line is-mid"></div>
+                <div class="live-skel-line is-long"></div>
+              </div>
+              <div class="live-skel-card">
+                <div class="live-skel-line is-short"></div>
+                <div class="live-skel-line is-long"></div>
+              </div>
             </div>
           </div>
         `;
@@ -6101,6 +6203,17 @@ function syncLiveWorkUI() {
       card.querySelector(".live-waiting-elapsed").textContent = `경과 ${elapsedSec}초`;
       card.querySelector(".live-waiting-msg").textContent =
         state.liveWorkMessage || "GPU 파이프라인 준비 중...";
+      const titleEl = card.querySelector(".live-waiting-title");
+      if (titleEl) {
+        const label = state.liveResolving ? "유튜브 연결 및 준비 중..." : "첫 자막 생성 중...";
+        titleEl.innerHTML = `<span class="live-pulse-dot"></span>${label}`;
+      }
+      const tipEl = card.querySelector(".live-waiting-tip");
+      if (tipEl) {
+        tipEl.textContent = state.liveResolving
+          ? "유튜브 스트림 연결이 끝나면 바로 영상이 재생되고 첫 자막부터 순서대로 나타납니다."
+          : "첫 자막 생성 후 이후 구간과 타임라인 스킵은 약 2~3초 만에 빠르게 이어집니다.";
+      }
       card.querySelector(".live-waiting-fill").style.width = `${chunkPct}%`;
       _applyStepClasses(card.querySelector(".live-waiting-steps"), state.liveWorkPhase);
     } else if (!transcriptWrap.querySelector(".empty-transcript")) {
@@ -6238,7 +6351,8 @@ async function sendLiveHeartbeat() {
   }
 }
 
-async function stopLiveSession(notifyServer = true) {
+async function stopLiveSession(notifyServer = true, opts = {}) {
+  const preserveBootUi = Boolean(opts.preserveBootUi);
   stopSpeakerBackfillPoll();
   clearInterval(state.liveHeartbeatTimer);
   state.liveHeartbeatTimer = null;
@@ -6256,20 +6370,23 @@ async function stopLiveSession(notifyServer = true) {
   if (typeof clearAbLoop === "function") clearAbLoop({ silent: true });
   el("playerStartBtn").disabled = false;
   el("playerStopBtn").disabled = true;
-  if (notifyServer && sid) {
+  if (!preserveBootUi && notifyServer && sid) {
     setLiveStatusBadge("stopped");
     el("liveStatusMessage").textContent =
       state.liveSegments.length > 0
         ? `세션이 중지되었습니다 (${state.liveSegments.length}개 자막 보관 중 · .SMI/.SRT 저장 가능)`
         : "세션이 중지되었습니다.";
   }
-  setLiveWorkProgress({
-    active: false,
-    phase: "idle",
-    percent: 0,
-    chunkPercent: 0,
-    message: "",
-  });
+  if (!preserveBootUi) {
+    hideYouTubeBootOverlay();
+    setLiveWorkProgress({
+      active: false,
+      phase: "idle",
+      percent: 0,
+      chunkPercent: 0,
+      message: "",
+    });
+  }
 
   if (notifyServer && sid) {
     await fetch(`/api/player/sessions/${sid}/stop`, { method: "POST" }).catch(() => {});
@@ -6397,7 +6514,7 @@ async function startLiveSession(opts = {}) {
   try {
     recordRecentVideo(videoPath);
     syncPlayerReprocessBtn();
-    await stopLiveSession(true);
+    await stopLiveSession(true, { preserveBootUi: Boolean(state.liveBooting) });
     const pathChanged = attachLiveVideo(videoPath, mediaMeta);
     rebuildLiveTranscript([]);
     state.liveIntervals = [];
@@ -6482,7 +6599,7 @@ async function startLiveSession(opts = {}) {
           : ignoreSavedState
           ? "저장 상태 초기화 후 영상 오디오 트랙 확인 중..."
           : "세션 초기화 및 저장된 작업 상태 확인 중...",
-      resetClock: true,
+      resetClock: !state.liveWorkStartedAt,
     });
 
     const res = await fetch("/api/player/sessions", {
@@ -9467,6 +9584,26 @@ el("playerVideoPath").addEventListener("input", () => {
   const filterText = raw && raw !== state.liveVideoPath ? raw : "";
   openRecentVideosMenu({ filterText, refresh: false });
 });
+function _looksLikeDirectMediaPaste(val) {
+  const s = String(val || "").trim();
+  if (!s) return false;
+  if (isYouTubeUrl(s) || isMultiSourceOrPlaylistInput(s)) return true;
+  if (/^https?:\/\/\S+/i.test(s)) return true;
+  if (/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(s)) return true;
+  return /\.(mp4|mkv|webm|mov|avi|m4v|ts|m3u8|flv)(\?.*)?$/i.test(s);
+}
+el("playerVideoPath").addEventListener("paste", (e) => {
+  const rawClip = e.clipboardData?.getData("text") || "";
+  const pasted = cleanClipboardMediaInput(rawClip);
+  if (!_looksLikeDirectMediaPaste(pasted)) return;
+  e.preventDefault();
+  el("playerVideoPath").value = pasted;
+  state.liveLastCommittedInput = pasted;
+  syncPlayerPathDisplay();
+  closeRecentVideosMenu();
+  el("playerVideoPath").blur();
+  void loadAndStartLiveVideo(pasted, { forceReplace: true });
+});
 el("playerVideoPath").addEventListener("change", () => {
   syncPlayerPathDisplay();
   const nextPath = el("playerVideoPath").value.trim();
@@ -10581,6 +10718,28 @@ document.addEventListener("keydown", (e) => {
       openSettingsModal("shortcuts");
     }
   }
+});
+
+document.addEventListener("paste", (e) => {
+  if (state.mode !== "player") return;
+  const active = document.activeElement;
+  const tag = String(active?.tagName || "").toUpperCase();
+  const editingField = tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || active?.isContentEditable;
+  if (editingField) return;
+  const blockingModalIds = ["settingsModal", "savedVideosModal", "modelManagerModal", "vocabModal", "appDialogModal"];
+  if (blockingModalIds.some((id) => el(id) && !el(id).classList.contains("hidden"))) return;
+  const rawClip = e.clipboardData?.getData("text") || "";
+  const pasted = cleanClipboardMediaInput(rawClip);
+  if (!_looksLikeDirectMediaPaste(pasted)) return;
+  e.preventDefault();
+  const inputEl = el("playerVideoPath");
+  if (inputEl) {
+    inputEl.value = pasted;
+    syncPlayerPathDisplay();
+  }
+  state.liveLastCommittedInput = pasted;
+  closeRecentVideosMenu();
+  void loadAndStartLiveVideo(pasted, { forceReplace: true });
 });
 
 

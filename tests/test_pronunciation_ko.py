@@ -115,4 +115,11 @@ def test_mixed_case_camera_and_ai_model_numbers() -> None:
     assert normalize_tts_text("insta360과 X 시리즈와 Z 마운트를 함께 써봐.") == (
         "인스타 삼육공과 엑스 시리즈와 지 마운트를 함께 써봐."
     )
+    assert (
+        normalize_tts_text("내 소니 A7R 5랑 A7R 6에도 잘 맞거든.")
+        == "내 소니 에이세븐 알 파이브랑 에이세븐 알 식스에도 잘 맞거든."
+    )
+    assert normalize_tts_text("GPT 5와 알파 7이랑 아이폰 6도 지원하고 아이폰 3대를 샀어.") == (
+        "지피티파이브와 알파 세븐이랑 아이폰 식스도 지원하고 아이폰 세 대를 샀어."
+    )
     assert normalize_tts_text("I love photography") == "I love photography"
