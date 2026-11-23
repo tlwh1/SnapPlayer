@@ -428,3 +428,116 @@ def test_lexicon_api_endpoints_and_live_session_side_effect(tmp_path: Path, monk
         assert res_del.json()["total"] == 0
     finally:
         set_default_lexicon_service(prev_default)
+
+
+def test_lexicon_auto_hangul_translit_and_session_apply_hits(tmp_path: Path) -> None:
+    from core.domain.models import LivePlayerOptions, SubtitleSegment
+    from core.service.live_player_service import LivePlayerSession
+
+    repo = SqliteLexiconRepository(tmp_path / "lex_auto.db")
+    svc = LexiconService(repo)
+
+    # 오역 금지어(avoid_variants)를 비워둔 채 등록한 영->한 용어
+    gemini_entry = repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Gemini",
+        subtitle_target="제미나이",
+        tts_target="제미나이",
+        avoid_variants=[],
+    )
+    claude_entry = repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Claude",
+        subtitle_target="클로드",
+        tts_target="클로드",
+        avoid_variants=[],
+    )
+    g4_entry = repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Gemini 4",
+        subtitle_target="제미나이 4",
+        tts_target="제미나이 포",
+        avoid_variants=[],
+    )
+
+    # 1) 실제 사례(#8): 'Gemini -> 제미나이'만으로 이미 번역된 '제미니의' -> '제미나이의' 즉시 교정
+    changed_ids: list[int] = []
+    fixed, _ = svc.apply_subtitle_corrections(
+        "Generative AI ecosystems. He is steering the development of Gemini",
+        "생성형 AI 생태계요. 그는 지금 제미니의 네 번째 버전을 개발하고 있으며,",
+        source_lang="en",
+        target_lang="ko",
+        changed_ids_out=changed_ids,
+    )
+    assert fixed == "생성형 AI 생태계요. 그는 지금 제미나이의 네 번째 버전을 개발하고 있으며,"
+    assert gemini_entry.id in changed_ids
+
+    # 2) '클러드'는 '클로드'로 교정하되, 유사하지만 별개 단어인 '클라우드'나 일반 한국어 어휘는 오탐하지 않아야 함
+    fixed_claude, _ = svc.apply_subtitle_corrections(
+        "Claude runs well in cloud storage.",
+        "클러드는 클라우드 스토리지에서 잘 동작합니다.",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert fixed_claude == "클로드는 클라우드 스토리지에서 잘 동작합니다."
+
+    # 3) 숫자 포함 용어('Gemini 4 -> 제미나이 4'): 다른 숫자('제미나이 3')를 덮어쓰지 않고, '제미니4'만 교정해야 함
+    fixed_num, _ = svc.apply_subtitle_corrections(
+        "Gemini 4 beats Gemini 3 in benchmarks.",
+        "벤치마크에서 제미니4가 제미나이 3을 앞섭니다.",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert fixed_num == "벤치마크에서 제미나이 4가 제미나이 3을 앞섭니다."
+
+    # 4) LivePlayerSession.apply_lexicon_to_segments 호출 시 기존 자막 즉시 교정 + hit_count 누적 검증
+    from config import AppSettings
+
+    sess = LivePlayerSession(
+        "lex-sess-1",
+        LivePlayerOptions(
+            video_path=tmp_path / "sample.mp4",
+            source_lang="en",
+            target_lang="ko",
+            use_saved_state=False,
+        ),
+        AppSettings(data_dir=tmp_path / "data"),
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+    )
+    sess.detected_language = "en"
+    sess._segments = [
+        SubtitleSegment(
+            index=8,
+            start_sec=39.0,
+            end_sec=43.0,
+            source_text="Generative AI ecosystems. He is steering the development of Gemini",
+            translated_text="생성형 AI 생태계요. 그는 지금\n제미니의 네 번째 버전을 개발하고 있으며,",
+            source_lang="en",
+            target_lang="ko",
+        ),
+        SubtitleSegment(
+            index=9,
+            start_sec=43.0,
+            end_sec=46.0,
+            source_text="Using Claude for coding.",
+            translated_text="코딩에 클러드를 쓰고 있습니다.",
+            source_lang="en",
+            target_lang="ko",
+        ),
+    ]
+    applied = sess.apply_lexicon_to_segments(svc)
+    assert applied["updated_indices"] == [8, 9]
+    assert "제미나이의" in sess._segments[0].translated_text
+    assert "클로드" in sess._segments[1].translated_text
+    assert applied["tts_invalidate_indices"] == [8, 9]
+
+    items_by_id = {it.id: it for it in repo.list_entries()}
+    assert items_by_id[gemini_entry.id].hit_count >= 1
+    assert items_by_id[claude_entry.id].hit_count >= 1
+    assert g4_entry.id in items_by_id

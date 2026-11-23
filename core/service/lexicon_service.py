@@ -20,10 +20,147 @@ from core.infra.korean_josa import sub_with_korean_josa
 
 _LATIN_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+_HANGUL_RE = re.compile(r"[가-힣]")
+_TERM_SPAN_TOKEN_RE = re.compile(r"[가-힣A-Za-z0-9]+")
 _PROPER_PHRASE_RE = re.compile(
     r"\b(?:[A-Z][A-Za-z0-9+\-']*(?:\s+(?:[A-Z0-9][A-Za-z0-9+\-.']*|v?\d+(?:\.\d+)*)){0,2}|[A-Z]{2,}[0-9]*)\b"
 )
-_KO_TRAILING_JOSA_RE = re.compile(r"(에서|에게|으로|이야|은|는|이|가|을|를|의|에|로|와|과|도|만|야)$")
+_KO_TRAILING_JOSA_RE = re.compile(
+    r"(에서|에게|으로|이야|이랑|부터|까지|처럼|보다|은|는|이|가|을|를|의|에|로|와|과|도|만|야|랑)$"
+)
+_KO_CHOSUNG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_KO_JUNGSUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+_KO_JONGSUNG = ("",) + tuple("ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ")
+_KO_PHONETIC_NORM: dict[str, str] = {
+    "ㄲ": "ㄱ",
+    "ㅋ": "ㄱ",
+    "ㄸ": "ㄷ",
+    "ㅌ": "ㄷ",
+    "ㅃ": "ㅂ",
+    "ㅍ": "ㅂ",
+    "ㅆ": "ㅅ",
+    "ㅉ": "ㅈ",
+    "ㅊ": "ㅈ",
+    "ㅐ": "ㅔ",
+    "ㅒ": "ㅖ",
+    "ㅘ": "ㅗㅏ",
+    "ㅙ": "ㅗㅔ",
+    "ㅚ": "ㅗㅣ",
+    "ㅝ": "ㅜㅓ",
+    "ㅞ": "ㅜㅔ",
+    "ㅟ": "ㅜㅣ",
+    "ㅢ": "ㅡㅣ",
+}
+
+
+def _decompose_korean_phonetic(text: str) -> tuple[str, str, str]:
+    """한글·영숫자 어절을 (음운 자모 시퀀스, 자음·영숫자 뼈대, 숫자 시퀀스)로 정규화합니다."""
+    jamo_parts: list[str] = []
+    skel_parts: list[str] = []
+    digit_parts: list[str] = []
+    for ch in text:
+        if ch.isspace():
+            continue
+        code = ord(ch)
+        if 0xAC00 <= code <= 0xD7A3:
+            idx = code - 0xAC00
+            c = _KO_CHOSUNG[idx // 588]
+            j = _KO_JUNGSUNG[(idx % 588) // 28]
+            g = _KO_JONGSUNG[idx % 28]
+            if c != "ㅇ":
+                nc = _KO_PHONETIC_NORM.get(c, c)
+                jamo_parts.append(nc)
+                skel_parts.append(nc)
+            jamo_parts.append(_KO_PHONETIC_NORM.get(j, j))
+            if g:
+                ng = _KO_PHONETIC_NORM.get(g, g)
+                jamo_parts.append(ng)
+                skel_parts.append(ng)
+        else:
+            low = ch.lower()
+            jamo_parts.append(low)
+            skel_parts.append(low)
+            if ch.isdigit():
+                digit_parts.append(ch)
+    return "".join(jamo_parts), "".join(skel_parts), "".join(digit_parts)
+
+
+def _extract_hangul_translit_variants(text: str, target_rep: str) -> list[str]:
+    """원문에 사전 용어가 있으나 번역문에 오역 금지어가 비어 있을 때, 한글 음차·띄어쓰기 변형 어간을 안전하게 추출합니다."""
+    target_clean = str(target_rep or "").strip()
+    target_compact = re.sub(r"\s+", "", target_clean)
+    target_hangul_cnt = len(_HANGUL_RE.findall(target_compact))
+    if len(target_compact) < 3 or target_hangul_cnt < 2:
+        return []
+
+    t_jamo, t_skel, t_digits = _decompose_korean_phonetic(target_compact)
+    if len(t_skel) < 3 and not (target_hangul_cnt >= 3 and len(t_skel) >= 2):
+        return []
+
+    tokens = list(_TERM_SPAN_TOKEN_RE.finditer(text))
+    if not tokens:
+        return []
+
+    max_words = min(len(tokens), max(1, len(target_clean.split())) + 1, 4)
+    matched_variants: dict[str, str] = {}
+    len_tol = max(1, len(target_compact) // 5)
+
+    for k in range(max_words, 0, -1):
+        for i in range(0, len(tokens) - k + 1):
+            span_toks = tokens[i : i + k]
+            contiguous = True
+            for idx_t in range(len(span_toks) - 1):
+                gap = text[span_toks[idx_t].end() : span_toks[idx_t + 1].start()]
+                if not re.fullmatch(r"\s+", gap):
+                    contiguous = False
+                    break
+            if not contiguous:
+                continue
+
+            raw_span = text[span_toks[0].start() : span_toks[-1].end()]
+            if not _HANGUL_RE.search(raw_span):
+                continue
+            if raw_span.strip().lower() == target_clean.lower():
+                continue
+
+            cand_compact = re.sub(r"\s+", "", raw_span)
+            # 조사 제거 전 원표기 자체가 이미 목표 표기와 동일하면 교체 불필요
+            if cand_compact.lower() == target_compact.lower():
+                matched_variants.setdefault(raw_span.lower(), raw_span)
+                continue
+
+            m_josa = _KO_TRAILING_JOSA_RE.search(raw_span)
+            raw_stem = raw_span[: m_josa.start()] if m_josa else raw_span
+            stem_compact = re.sub(r"\s+", "", raw_stem) if raw_stem else ""
+
+            candidates: list[tuple[str, str]] = []
+            if m_josa and stem_compact and len(stem_compact) >= 2 and _HANGUL_RE.search(stem_compact):
+                if stem_compact.lower() == target_compact.lower():
+                    if raw_stem.strip().lower() != target_clean.lower():
+                        matched_variants.setdefault(raw_stem.lower(), raw_stem)
+                    continue
+                candidates.append((raw_stem, stem_compact))
+            candidates.append((raw_span, cand_compact))
+
+            for variant_raw, variant_compact in candidates:
+                if abs(len(target_compact) - len(variant_compact)) > len_tol:
+                    continue
+                c_jamo, c_skel, c_digits = _decompose_korean_phonetic(variant_compact)
+                if t_digits != c_digits or len(c_skel) < 2:
+                    continue
+                first_compat = (
+                    (bool(c_jamo and t_jamo) and c_jamo[0] == t_jamo[0])
+                    or (bool(c_skel and t_skel) and c_skel[0] == t_skel[0])
+                )
+                jamo_sim = SequenceMatcher(None, t_jamo, c_jamo).ratio()
+                if not first_compat and jamo_sim < 0.90:
+                    continue
+                skel_sim = SequenceMatcher(None, t_skel, c_skel).ratio()
+                if jamo_sim >= 0.83 and skel_sim >= 0.80:
+                    matched_variants.setdefault(variant_raw.lower(), variant_raw)
+                    break
+
+    return sorted(matched_variants.values(), key=len, reverse=True)
 _EN_SENTENCE_STARTERS = frozenset(
     {
         "i", "we", "you", "they", "he", "she", "it",
@@ -202,6 +339,16 @@ class LexiconService:
         digest = hashlib.sha256(raw_sig.encode("utf-8")).hexdigest()[:10]
         return hints, digest
 
+    def record_entry_hits(self, entry_ids: Sequence[int]) -> None:
+        """지정한 사전 항목 ID들의 실제 적용 횟수(hit_count)를 누적 기록합니다."""
+        clean_ids = [int(eid) for eid in entry_ids if int(eid) > 0]
+        if not clean_ids:
+            return
+        try:
+            self._repo.increment_hits(clean_ids)
+        except Exception:
+            pass
+
     def apply_subtitle_corrections(
         self,
         source_text: str,
@@ -211,8 +358,9 @@ class LexiconService:
         target_lang: Optional[str] = "ko",
         media_identity: str = "",
         record_hits: bool = True,
+        changed_ids_out: Optional[list[int]] = None,
     ) -> tuple[str, list[int]]:
-        """원문에 매칭된 사전 항목 기준으로 오역 금지어·미번역 원문을 자막 표기(subtitle_target)로 교정합니다."""
+        """원문에 매칭된 사전 항목 기준으로 오역 금지어·미번역 원문·한글 음차 변형을 자막 표기(subtitle_target)로 교정합니다."""
         src = str(source_text or "").strip()
         tgt = str(translated_text or "").strip()
         if not src or not tgt:
@@ -270,14 +418,26 @@ class LexiconService:
                     fixed = rule.src_in_tgt_pattern.sub(target_rep, fixed)
                 changed = True
 
+            # 3) 오역 금지어가 비어 있어도 한국어 번역문 속 한글 음차·띄어쓰기 변형('제미니' -> '제미나이')을 자동 보정
+            if is_ko_tgt and entry.source_term.strip().lower() != target_rep.lower():
+                for auto_var in _extract_hangul_translit_variants(fixed, target_rep):
+                    var_pat = _build_term_pattern(auto_var, allow_korean_josa_tail=True)
+                    if var_pat.search(fixed):
+                        fixed = sub_with_korean_josa(
+                            var_pat,
+                            lambda _m, rep=target_rep: rep,
+                            fixed,
+                        )
+                        changed = True
+
+            if changed and changed_ids_out is not None:
+                changed_ids_out.append(entry.id)
+
             if changed or (target_rep.lower() in fixed.lower()):
                 hit_ids.append(entry.id)
 
         if record_hits and hit_ids:
-            try:
-                self._repo.increment_hits(hit_ids)
-            except Exception:
-                pass
+            self.record_entry_hits(hit_ids)
         return fixed, hit_ids
 
     def build_tts_pronunciation_map(

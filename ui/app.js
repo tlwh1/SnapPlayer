@@ -11315,7 +11315,7 @@ el("videoPreview")?.addEventListener("timeupdate", () => {
 });
 
 window.SubstreamLexicon?.initLexiconManager?.({
-  getActiveSessionId: () => state.liveSessionId || null,
+  getActiveSessionId: () => state.liveSessionId || state.liveExportSessionId || null,
   getCurrentMediaIdentity: () => state.liveVideoPath || "",
   getDefaultSourceLang: () => {
     const raw = String(state.liveDetectedLanguage || el("playerSourceLang")?.value || "en").trim().toLowerCase();

@@ -1572,10 +1572,12 @@ class LivePlayerSession:
 
         updated_subs: list[SubtitleSegment] = []
         tts_invalidate: list[int] = []
+        changed_hit_ids: list[int] = []
         with self._cond:
             for seg in self._segments:
                 orig_ko = str(seg.translated_text or "")
                 flat_ko = re.sub(r"\s*\n\s*", " ", orig_ko).strip()
+                seg_changed_ids: list[int] = []
                 fixed_flat, hit_ids = lexicon_service.apply_subtitle_corrections(
                     seg.source_text,
                     flat_ko,
@@ -1583,6 +1585,7 @@ class LivePlayerSession:
                     target_lang=seg.target_lang or tgt_lang,
                     media_identity=media_id,
                     record_hits=False,
+                    changed_ids_out=seg_changed_ids,
                 )
                 wrapped = wrap_korean_subtitle(
                     fixed_flat,
@@ -1593,6 +1596,7 @@ class LivePlayerSession:
                     seg.translated_text = wrapped
                     updated_subs.append(seg)
                     tts_invalidate.append(int(seg.index))
+                    changed_hit_ids.extend(seg_changed_ids)
                 elif hit_ids or any(k in flat_ko.lower() or k in str(seg.source_text or "").lower() for k in tts_keys_low):
                     tts_invalidate.append(int(seg.index))
 
@@ -1604,6 +1608,8 @@ class LivePlayerSession:
                         "segment": upd.to_dict(),
                     }
                 )
+        if changed_hit_ids and hasattr(lexicon_service, "record_entry_hits"):
+            lexicon_service.record_entry_hits(changed_hit_ids)
         if updated_subs:
             self._maybe_persist_incremental(min_interval_sec=0.0)
         return {

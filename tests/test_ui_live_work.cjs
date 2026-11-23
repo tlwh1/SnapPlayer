@@ -1179,8 +1179,9 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
   assert.equal(appJs.includes("state.liveDetectedLang "), false);
   assert.equal(appJs.includes("liveTtsEngineSelect"), false);
   assert.match(appJs, /upsertLiveTranscriptCard\(seg\)/);
-  assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=20261123_2/);
-  assert.match(indexHtml, /\/static\/app\.js\?v=20261123_2/);
+  assert.match(appJs, /state\.liveSessionId\s*\|\|\s*state\.liveExportSessionId\s*\|\|\s*null/);
+  assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=20261123_3/);
+  assert.match(indexHtml, /\/static\/app\.js\?v=20261123_3/);
 
   const elems = new Map();
   const getElem = (id) => {

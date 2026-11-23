@@ -20,6 +20,15 @@
       .replace(/"/g, "&quot;");
   }
 
+  function applySessionEffect(applied) {
+    if (!applied) return;
+    try {
+      _ctx?.onAppliedToSession?.(applied);
+    } catch (applyErr) {
+      console.warn("[Lexicon] 세션 UI 즉시 반영 중 예외 무시:", applyErr);
+    }
+  }
+
   function setStatus(msg, isError = false) {
     const node = el("lexiconModalStatus");
     if (!node) return;
@@ -301,13 +310,7 @@
         throw new Error(data.detail || "사전 저장에 실패했습니다.");
       }
       updateCountBadges(data.enabled_total ?? data.total ?? 0);
-      if (data.applied) {
-        try {
-          _ctx?.onAppliedToSession?.(data.applied);
-        } catch (applyErr) {
-          console.warn("[Lexicon] 세션 UI 즉시 반영 중 예외 무시:", applyErr);
-        }
-      }
+      applySessionEffect(data.applied);
       const updCnt = Array.isArray(data.applied?.updated_indices) ? data.applied.updated_indices.length : 0;
       const ttsCnt = Array.isArray(data.applied?.tts_invalidate_indices) ? data.applied.tts_invalidate_indices.length : 0;
       const extra =
@@ -438,9 +441,7 @@
           if (!saveRes.ok) return;
           const saved = await saveRes.json();
           updateCountBadges(saved.enabled_total ?? saved.total ?? 0);
-          if (saved.applied) {
-            _ctx?.onAppliedToSession?.(saved.applied);
-          }
+          applySessionEffect(saved.applied);
           _ctx?.showToast?.("통합 사전에 저장됨", `${srcTerm} → 자막 '${subTgt}' / 발음 '${ttsTgt || subTgt}'`);
           bar.remove();
         } catch {
@@ -504,7 +505,7 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || "가져오기 실패");
-        if (data.applied) _ctx?.onAppliedToSession?.(data.applied);
+        applySessionEffect(data.applied);
         setStatus(`✓ JSON 팩 가져오기 완료 (${data.imported}개 등록, ${data.skipped}개 건너뜀)`);
         await refreshList();
       } catch (err) {
@@ -538,7 +539,7 @@
           });
           if (res.ok) {
             const data = await res.json();
-            if (data.applied) _ctx?.onAppliedToSession?.(data.applied);
+            applySessionEffect(data.applied);
             await refreshList();
           }
         } catch {
