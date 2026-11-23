@@ -490,6 +490,44 @@ def test_gpu_tts_activity_yield_and_live_hybrid_vram_reconfigure(monkeypatch: An
         runtime_env.reset_gpu_tts_activity_for_tests()
 
 
+def test_cpu_tts_profile_maximizes_gpu_parallel_slots_without_hybrid_throttle(monkeypatch: Any) -> None:
+    from types import SimpleNamespace
+    import server
+    from core import runtime_env
+
+    runtime_env.reset_gpu_tts_activity_for_tests()
+    monkeypatch.setattr(server, "get_system_ram_mb", lambda: (32480, 16000))
+    monkeypatch.setattr(server.tts_registry, "has_gpu_loaded", lambda: False)
+    monkeypatch.setattr(server.player_manager, "has_loaded_asr", lambda: False)
+
+    # 1) CPU TTS + 여유 VRAM 충분(11GB) 시 6슬롯 풀 GPU + 2048 ctx + 최소 유보(1920MB)
+    monkeypatch.setattr(
+        server,
+        "get_gpu_status",
+        lambda refresh=True: SimpleNamespace(cuda_available=True, total_vram_mb=16376, free_vram_mb=11000, used_vram_mb=5376),
+    )
+    prof_high = server._build_live_translator_profile()
+    assert prof_high is not None
+    assert prof_high["parallel_groups"] == 6
+    assert prof_high["ctx_per_slot"] == 2048
+    assert prof_high["hybrid_mode"] is False
+    assert prof_high["gpu_layers"] is None
+    assert prof_high["fit_target_mb"] <= 2048
+
+    # 2) ASR 로드 상태(free=6800MB)에서도 불필요하게 하이브리드로 떨어지지 않고 4슬롯 풀 GPU 유지
+    monkeypatch.setattr(server.player_manager, "has_loaded_asr", lambda: True)
+    monkeypatch.setattr(
+        server,
+        "get_gpu_status",
+        lambda refresh=True: SimpleNamespace(cuda_available=True, total_vram_mb=16376, free_vram_mb=6800, used_vram_mb=9576),
+    )
+    prof_mid = server._build_live_translator_profile()
+    assert prof_mid is not None
+    assert prof_mid["parallel_groups"] == 4
+    assert prof_mid["hybrid_mode"] is False
+    assert prof_mid["fit_target_mb"] == 1280
+
+
 def test_tts_clone_speaker_ref_filters_bgm_and_clusters_same_voice(tmp_path: Path, monkeypatch: Any) -> None:
     import math
     import wave

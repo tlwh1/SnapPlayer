@@ -450,7 +450,7 @@ def translate_chunk_with_cache(
             for t in harmonized
         ]
         finalized = _apply_calque_fix(indices, sanitized)
-        if concise_dubbing or timing_fit:
+        if concise_dubbing:
             condensed = _condense_overbudget_translations(
                 [asr_chunk[i] for i in indices],
                 finalized,
@@ -460,9 +460,9 @@ def translate_chunk_with_cache(
                 target_lang=target_lang,
                 glossary=norm_glossary,
                 cancel_check=cancel_check,
-                tolerance_ratio=1.25 if concise_dubbing else 1.38,
-                min_excess_chars=3 if concise_dubbing else 4,
-                use_slot_gap=not concise_dubbing,
+                tolerance_ratio=1.25,
+                min_excess_chars=3,
+                use_slot_gap=False,
             )
             cond_sanitized = [
                 sanitize_korean_mixed_script_bleed(
@@ -896,6 +896,51 @@ def translate_chunk_with_cache(
                         to_reemit = [i for i in upgraded_indices if i in emitted_indices]
                         if to_reemit:
                             _emit_if_ready(to_reemit, force_update=True)
+
+        # timing_fit(비-concise 기본 모드): 서브그룹별 직렬 왕복 대신 배치 전체 초과 대사만 1회 병렬 웨이브로 압축
+        if (
+            timing_fit
+            and not concise_dubbing
+            and missing_indices
+            and not (cancel_check is not None and cancel_check())
+        ):
+            fit_indices = [i for i in missing_indices if i not in unresolved_indices and i in translated_map]
+            if fit_indices:
+                fit_segs = [asr_chunk[i] for i in fit_indices]
+                fit_drafts = [translated_map[i] for i in fit_indices]
+                fit_hints = [all_hints[i] for i in fit_indices]
+                condensed_batch = _condense_overbudget_translations(
+                    fit_segs,
+                    fit_drafts,
+                    fit_hints,
+                    translator,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    glossary=norm_glossary,
+                    cancel_check=cancel_check,
+                    tolerance_ratio=1.38,
+                    min_excess_chars=4,
+                    use_slot_gap=True,
+                )
+                changed_pos = [pos for pos, (old_t, new_t) in enumerate(zip(fit_drafts, condensed_batch)) if new_t != old_t]
+                if changed_pos:
+                    chg_indices = [fit_indices[pos] for pos in changed_pos]
+                    chg_texts = [
+                        sanitize_korean_mixed_script_bleed(
+                            sanitize_translated_subtitle_text(t) or t,
+                            target_lang=target_lang,
+                        )
+                        for t in _harmonize_indices(chg_indices, [condensed_batch[pos] for pos in changed_pos])
+                    ]
+                    chg_texts = _apply_calque_fix(chg_indices, chg_texts)
+                    for c_idx, new_txt in zip(chg_indices, chg_texts):
+                        if new_txt and new_txt != translated_map.get(c_idx):
+                            translated_map[c_idx] = new_txt
+                            if use_cache and not defer_cache_write:
+                                cache_repo.put(asr_chunk[c_idx].text, new_txt, source_lang, target_lang, storage_keys[c_idx])
+                    reemit_fit = [i for i in chg_indices if i in emitted_indices]
+                    if reemit_fit:
+                        _emit_if_ready(reemit_fit, force_update=True)
 
     out: list[SubtitleSegment] = []
     for idx, seg in enumerate(asr_chunk):

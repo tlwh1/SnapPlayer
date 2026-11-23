@@ -104,10 +104,23 @@ class TranslatorRegistry:
                 with self._lock:
                     others = [inst for key, inst in self._instances.items()
                               if key != cache_key and key[0] == "llm_local"]
+                    sidecars = [inst for key, inst in self._instances.items() if key[0] == "llm_sidecar"]
                 for other in others:
                     raw = other.delegate if isinstance(other, ScheduledTranslator) else other
                     if getattr(raw, "is_loaded", False):
                         raw.unload()
+                # 요약 사이드카가 유휴 상태이고 여유 VRAM이 부족(<10.5GB)하면 내려 주력 번역기 GPU 병렬 슬롯을 확보
+                if sidecars and not self._sidecar_scheduler.snapshot().get("active", False):
+                    try:
+                        from core.runtime_env import get_gpu_status
+                        free_mb = int(getattr(get_gpu_status(refresh=True), "free_vram_mb", 0) or 0)
+                    except Exception:
+                        free_mb = 0
+                    if 0 < free_mb < 10500:
+                        for sc in sidecars:
+                            raw_sc = sc.delegate if isinstance(sc, ScheduledTranslator) else sc
+                            if getattr(raw_sc, "is_loaded", False):
+                                raw_sc.unload()
 
             translator = ScheduledTranslator(delegate, self.scheduler, before_work)
         self._instances[cache_key] = translator

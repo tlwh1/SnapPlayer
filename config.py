@@ -80,9 +80,9 @@ class AppSettings(BaseSettings):
     live_full_chunk_sec: float = Field(default=180.0)  # Full 모드 기본 대용량 청크 길이 (3분 단위)
     live_full_long_chunk_sec: float = Field(default=360.0)  # 10분 초과 장편 영상 Full 안정화 청크 (6분 단위)
     live_full_asr_batch_size: int = Field(default=4)  # Full/대용량 청크 BatchedInferencePipeline GPU 배치 크기 (16GB VRAM 공존 안전값)
-    live_gguf_group_size: int = Field(default=4)  # GGUF llama.cpp 프롬프트당 묶음 문장 수 (문맥·어조 일관성 유지 + 줄 수 불일치 시 자동 이진 분할)
+    live_gguf_group_size: int = Field(default=6)  # GGUF llama.cpp 프롬프트당 묶음 문장 수 (시스템 프롬프트 프리필 절감 + 줄 수 불일치 시 자동 이진 분할)
     live_full_llm_group_size: int = Field(default=10)  # Transformers 폴백 시 서브그룹 문장 수
-    live_full_llm_parallel_groups: int = Field(default=4)  # 로컬 LLM 동시 병렬 슬롯 수 (llama.cpp -np 4)
+    live_full_llm_parallel_groups: int = Field(default=6)  # 로컬 LLM 최대 동시 병렬 슬롯 수 (가용 VRAM에 따라 동적 상한 조정)
     live_chunk_overlap_sec: float = Field(default=1.5)
     live_adaptive_batch_schedule: list[int] = Field(default_factory=lambda: [2, 4, 8])
     retained_player_sessions: int = Field(default=8, ge=2, le=100)

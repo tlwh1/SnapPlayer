@@ -755,6 +755,8 @@ def test_index_translate_9b_filename_and_thinking_disabled_launch(tmp_path: Path
     assert "--reasoning" in cmd and cmd[cmd.index("--reasoning") + 1] == "off"
     assert "--reasoning-budget" in cmd and cmd[cmd.index("--reasoning-budget") + 1] == "0"
     assert "--chat-template-kwargs" in cmd and cmd[cmd.index("--chat-template-kwargs") + 1] == '{"enable_thinking":false}'
+    assert "-b" in cmd and cmd[cmd.index("-b") + 1] == "2048"
+    assert "-ub" in cmd and cmd[cmd.index("-ub") + 1] == "1024"
 
 
 def test_detect_context_echo_catches_partial_clause_leak_without_false_positive() -> None:
@@ -779,4 +781,34 @@ def test_detect_context_echo_catches_partial_clause_leak_without_false_positive(
         )
         is False
     )
+
+
+def test_registry_before_work_evicts_idle_summary_sidecar_under_tight_vram(tmp_path: Path, monkeypatch: Any) -> None:
+    from types import SimpleNamespace
+    from config import AppSettings
+    from core.domain.models import PipelineOptions
+    from core.infra.translation.registry import TranslatorRegistry
+
+    settings = AppSettings(models_cache_dir=str(tmp_path))
+    reg = TranslatorRegistry(settings)
+    monkeypatch.setattr("core.runtime_env.get_gpu_status", lambda refresh=True: SimpleNamespace(cuda_available=True, free_vram_mb=6100))
+
+    sidecar = reg.get_summary_sidecar("unsloth/Qwen3-4B-Instruct-2507-GGUF")
+    evict_calls: list[str] = []
+    monkeypatch.setattr(type(sidecar.delegate), "is_loaded", property(lambda self: True))
+    monkeypatch.setattr(sidecar.delegate, "unload", lambda: evict_calls.append("sidecar"))
+
+    main_tr = reg.get_translator(
+        PipelineOptions(
+            video_path=tmp_path / "v.mp4",
+            translator_backend="llm_local",
+            translator_model="IndexTeam/Index-Translate-9B-GGUF",
+        )
+    )
+    monkeypatch.setattr(main_tr.delegate, "translate_batch", lambda texts, **kw: ["번역됨" for _ in texts])
+
+    res = main_tr.translate_batch(["Hello."], source_lang="en", target_lang="ko")
+    assert res == ["번역됨"]
+    assert evict_calls == ["sidecar"]
+
 

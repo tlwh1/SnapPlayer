@@ -182,19 +182,30 @@ def _build_live_translator_profile() -> Optional[dict[str, Any]]:
             "hybrid_mode": True,
         }
 
-    # 일반 실시간 모드에서도 중간 Qwen3 전환 여지를 위해 슬롯·컨텍스트를 적정 유지
-    if int(getattr(gpu, "free_vram_mb", 0) or 0) < 9000:
+    # CPU 더빙(Supertonic/Edge) 사용 중에는 Qwen3용 4.5GB 유보를 해제해 9B/12B 병렬 슬롯과 풀 GPU 상주를 극대화
+    fresh_gpu = get_gpu_status(refresh=True)
+    free_vram = int(getattr(fresh_gpu, "free_vram_mb", 0) or getattr(gpu, "free_vram_mb", 0) or 0)
+    max_par = max(1, int(settings.live_full_llm_parallel_groups))
+    if free_vram < 5600:
         return {
-            "parallel_groups": 2,
+            "parallel_groups": min(max_par, 2),
             "ctx_per_slot": 1536,
-            "fit_target_mb": 4600,
+            "fit_target_mb": 2048,
             "gpu_layers": 40,
             "hybrid_mode": True,
         }
+    if free_vram >= 9200:
+        target_par = min(max_par, 6)
+    elif free_vram >= 7200:
+        target_par = min(max_par, 5)
+    elif free_vram >= 6000:
+        target_par = min(max_par, 4)
+    else:
+        target_par = min(max_par, 3)
     return {
-        "parallel_groups": min(int(settings.live_full_llm_parallel_groups), 3),
-        "ctx_per_slot": 1536,
-        "fit_target_mb": 4500,
+        "parallel_groups": target_par,
+        "ctx_per_slot": 2048 if free_vram >= 7200 else 1536,
+        "fit_target_mb": 1280 if asr_loaded else 1920,
         "gpu_layers": None,
         "hybrid_mode": False,
     }
