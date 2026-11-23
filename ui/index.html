@@ -215,6 +215,10 @@
                   </div>
                   <div class="quick-pop-tts-actions">
                     <button id="quickTtsTestBtn" type="button" class="btn btn-secondary btn-xs quick-tts-mini-btn" title="현재 성우 목소리 미리듣기">🔊 테스트</button>
+                    <label class="quick-tts-master-toggle" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 더빙합니다">
+                      <input id="quickTtsPreserveBgmChk" type="checkbox">
+                      <span>BGM 유지</span>
+                    </label>
                     <label class="quick-tts-master-toggle" title="실시간 AI 더빙 켜기/끄기">
                       <input id="quickTtsEnabledChk" type="checkbox">
                       <span>더빙</span>
@@ -2417,6 +2421,7 @@
   <script src="/static/modules/lexicon-modal.js?v=20261123_3"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
-  <script src="/static/app.js?v=20261124_1"></script>
+  <script src="/static/modules/bgm-preserver.js?v=20261124_1"></script>
+  <script src="/static/app.js?v=20261124_2"></script>
 </body>
 </html>

@@ -126,6 +126,13 @@ class AppSettings(BaseSettings):
     speaker_embedding_model_repo: str = Field(default="Wespeaker/wespeaker-voxceleb-campplus-LM")
     speaker_embedding_model_file: str = Field(default="voxceleb_CAM++_LM.onnx")
 
+    # 음원 분리(BGM/SFX 보존 AI 더빙) 및 음성 향상(ClearerVoice) 설정
+    vocal_separation_backend: str = Field(default="auto")  # auto | mel_band_roformer | ffmpeg_center_cancel
+    vocal_separation_model: str = Field(default="model_bs_roformer_ep_317_sdr_12.9755.ckpt")
+    vocal_separation_cache_mb: int = Field(default=512, ge=64, le=8192)
+    enable_speech_enhancer: bool = Field(default=False)
+    speech_enhancer_model: str = Field(default="MossFormer2_SE_48K")
+
     # 디렉터리 및 데이터 저장소 경로
     output_dir: Path = Field(default=BASE_DIR / "output")
     cache_db_path: Path = Field(default=BASE_DIR / "data" / "translation_cache.db")

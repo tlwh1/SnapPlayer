@@ -213,6 +213,17 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             is_active_default=bool(getattr(settings, "enable_pre_asr_lid_onnx", True)),
             recommended=True,
         ),
+        ModelCatalogSpec(
+            model_id="KimberleyJensen/Mel-Band-RoFormer-Vocal-Separation",
+            category="other",
+            title="Mel-Band RoFormer (배경음·효과음 보존 보컬 분리 SOTA)",
+            languages="모든 언어 · BGM/SFX 보존 AI 더빙",
+            description="arXiv:2310.01809 기반 SOTA 음원 분리 모델입니다. AI 더빙 시 원어 화자 목소리만 제거하고 배경음악·효과음을 유지합니다(audio-separator 연동).",
+            approx_gb=0.87,
+            preset_id="vocal_separation",
+            is_active_default=False,
+            recommended=True,
+        ),
     ]
     return specs
 

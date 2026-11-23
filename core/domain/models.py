@@ -458,3 +458,50 @@ class VideoSummaryResult:
         )
 
 
+@dataclass(frozen=True)
+class VocalSeparationResult:
+    """음원 분리(보컬 제거 · BGM/SFX 보존) 결과 메타데이터."""
+
+    stem_id: str
+    vocals_path: Optional[Path]
+    instrumental_path: Path
+    backend_id: str
+    model_name: str = ""
+    duration_sec: float = 0.0
+    cached: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "stem_id": self.stem_id,
+            "vocals_ready": bool(self.vocals_path and self.vocals_path.is_file()),
+            "instrumental_ready": bool(self.instrumental_path and self.instrumental_path.is_file()),
+            "backend_id": self.backend_id,
+            "model_name": self.model_name,
+            "duration_sec": round(max(0.0, float(self.duration_sec)), 3),
+            "cached": bool(self.cached),
+        }
+
+
+@dataclass(frozen=True)
+class VisualContextSnapshot:
+    """영상 키프레임(OCR/VLM)에서 추출한 화면 고유명사·장면 맥락 스냅샷."""
+
+    terms: tuple[str, ...] = field(default_factory=tuple)
+    glossary_hints: tuple[str, ...] = field(default_factory=tuple)
+    scene_summary: str = ""
+    backend_id: str = "rapidocr"
+    frames_sampled: int = 0
+    raw_lines: tuple[str, ...] = field(default_factory=tuple)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "terms": list(self.terms),
+            "glossary_hints": list(self.glossary_hints),
+            "scene_summary": self.scene_summary,
+            "backend_id": self.backend_id,
+            "frames_sampled": int(self.frames_sampled),
+            "raw_lines_count": len(self.raw_lines),
+        }
+
+
+

@@ -456,3 +456,14 @@ class LexiconImportRequest(BaseModel):
 
     pack: dict[str, Any]
     apply_to_session_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class VocalSeparationStartRequest(BaseModel):
+    """배경음(BGM/SFX) 보존 AI 더빙용 음원 분리 시작 요청."""
+
+    session_id: Optional[str] = Field(default=None, max_length=128)
+    video_path: Optional[str] = Field(default=None, max_length=2048)
+    backend: str = Field(default="auto", max_length=48)
+    start_sec: Optional[float] = Field(default=None, ge=0.0)
+    duration_sec: Optional[float] = Field(default=None, gt=0.0, le=14400.0)
+

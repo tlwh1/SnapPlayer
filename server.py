@@ -127,6 +127,7 @@ from core.infra.local_access import LocalAccessMiddleware
 from core.infra.media.hls_proxy import YouTubeHlsProxy
 from core.infra.media.preview_transcoder import MediaPreviewService
 from core.infra.media.stream_proxy import UpstreamMediaStreamProxy
+from core.infra.media.vocal_separator import VocalSeparatorRegistry
 from core.infra.media.youtube_resolver import YouTubeResolver
 from core.infra.repository.chapter_repo import SqliteChapterRepository
 from core.infra.repository.lexicon_repo import SqliteLexiconRepository
@@ -149,6 +150,7 @@ from core.service.pipeline_service import PipelineService
 from core.service.storage_cache_service import StorageCacheService
 from core.service.summary_service import VideoSummaryService
 from core.service.tts_dubbing_service import TtsDubbingService
+from core.service.vocal_separation_service import VocalSeparationService
 
 
 logger = get_logger("substream.server")
@@ -258,6 +260,19 @@ tts_dubbing_service = TtsDubbingService(
     tts_registry,
     max_cache_bytes=settings.tts_cache_max_bytes,
 )
+vocal_separator_registry = VocalSeparatorRegistry(
+    model_dir=settings.resolve_path(settings.models_cache_dir) / "vocal_separation",
+    roformer_model=settings.vocal_separation_model,
+    enhancer_model=settings.speech_enhancer_model,
+    ffmpeg_bin=settings.ffmpeg_bin,
+    ffprobe_bin=settings.ffprobe_bin,
+)
+vocal_separation_service = VocalSeparationService(
+    registry=vocal_separator_registry,
+    cache_dir=settings.resolve_path(settings.temp_dir) / "vocal_stems",
+    ffmpeg_bin=settings.ffmpeg_bin,
+    max_cache_bytes=int(settings.vocal_separation_cache_mb) * 1024 * 1024,
+)
 
 
 def _resolve_pronunciation_translator(live_opts: Any) -> Any:
@@ -288,6 +303,7 @@ def _unload_non_tts_gpu_models() -> None:
 def _unload_all_cached_models() -> None:
     _unload_non_tts_gpu_models()
     tts_registry.unload_all()
+    vocal_separator_registry.unload_all()
 
 
 def _is_processing_busy() -> bool:

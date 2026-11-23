@@ -1,0 +1,284 @@
+/**
+ * SnapPlayer 배경음(BGM/SFX) 보존 AI 더빙 컨트롤러.
+ *
+ * 원음 보컬을 제거한 반주 스템(/api/audio/separation/{stem_id}/instrumental)을
+ * 비동기 생성·폴링한 뒤 <video> 재생 위치·배속과 동기화해
+ * AI 더빙 발화 중에도 영화·강의의 BGM/효과음을 자연스럽게 유지합니다.
+ */
+(function initSnapPlayerBgmPreserver(globalScope) {
+  "use strict";
+
+  const STORAGE_KEY = "snapplayer.tts.preserve_bgm";
+  const POLL_INTERVAL_MS = 1200;
+  const DRIFT_TOLERANCE_SEC = 0.22;
+
+  function loadPreserveBgmPref() {
+    try {
+      return globalScope.localStorage?.getItem(STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function savePreserveBgmPref(enabled) {
+    try {
+      globalScope.localStorage?.setItem(STORAGE_KEY, enabled ? "1" : "0");
+    } catch {
+      // 스토리지 접근 불가 환경에서는 무시
+    }
+  }
+
+  function createBgmPreserver(opts = {}) {
+    const getVideo = opts.getVideo || (() => null);
+    const getSessionId = opts.getSessionId || (() => "");
+    const getVideoPath = opts.getVideoPath || (() => "");
+    const isTtsEnabled = opts.isTtsEnabled || (() => false);
+    const onStatus = opts.onStatus || (() => {});
+    const onRestoreRouting = opts.onRestoreRouting || (() => {});
+
+    let enabled = loadPreserveBgmPref();
+    let audioEl = null;
+    let activeKey = "";
+    let activeStemId = "";
+    let readyUrl = "";
+    let pollTimer = null;
+    let syncTimer = null;
+    let videoWasMutedBeforeBgm = false;
+    let controllingMute = false;
+    let destroyed = false;
+
+    function ensureAudioElement() {
+      if (audioEl || typeof document === "undefined") return audioEl;
+      let existing = document.getElementById("liveBgmAudio");
+      if (!existing) {
+        existing = document.createElement("audio");
+        existing.id = "liveBgmAudio";
+        existing.preload = "auto";
+        existing.style.display = "none";
+        document.body.appendChild(existing);
+      }
+      audioEl = existing;
+      return audioEl;
+    }
+
+    function clearTimers() {
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (syncTimer) {
+        clearInterval(syncTimer);
+        syncTimer = null;
+      }
+    }
+
+    function releaseAudioAndMute() {
+      clearTimers();
+      if (audioEl) {
+        try {
+          audioEl.pause();
+        } catch {
+          // ignore
+        }
+      }
+      const video = getVideo();
+      if (video && controllingMute) {
+        video.muted = videoWasMutedBeforeBgm;
+        controllingMute = false;
+        onRestoreRouting();
+      }
+    }
+
+    function syncPlayback(forceSeek = false) {
+      if (!enabled || !isTtsEnabled() || !readyUrl || !audioEl) return;
+      const video = getVideo();
+      if (!video) return;
+
+      if (!controllingMute) {
+        videoWasMutedBeforeBgm = Boolean(video.muted);
+        controllingMute = true;
+      }
+      if (!video.muted) {
+        video.muted = true;
+      }
+
+      const targetRate = Number(video.playbackRate || 1.0);
+      if (Math.abs((audioEl.playbackRate || 1.0) - targetRate) > 0.01) {
+        try {
+          audioEl.playbackRate = targetRate;
+        } catch {
+          // ignore
+        }
+      }
+
+      const targetVol = Math.max(0, Math.min(1, Number(video.volume ?? 1.0) * 0.82));
+      if (Math.abs((audioEl.volume ?? 1.0) - targetVol) > 0.02) {
+        audioEl.volume = targetVol;
+      }
+
+      const targetTime = Number(video.currentTime || 0);
+      if (forceSeek || Math.abs((audioEl.currentTime || 0) - targetTime) > DRIFT_TOLERANCE_SEC) {
+        try {
+          if (!Number.isNaN(targetTime) && Number.isFinite(targetTime)) {
+            audioEl.currentTime = Math.max(0, targetTime);
+          }
+        } catch {
+          // 메타데이터 로드 전 탐색은 다음 tick에서 보정
+        }
+      }
+
+      if (video.paused || video.ended) {
+        if (!audioEl.paused) {
+          audioEl.pause();
+        }
+      } else if (audioEl.paused) {
+        audioEl.play().catch(() => {});
+      }
+    }
+
+    function activateReadyStem(url, backendId) {
+      readyUrl = url;
+      const el = ensureAudioElement();
+      if (!el) return;
+      if (el.getAttribute("src") !== url) {
+        el.src = url;
+        el.load();
+      }
+      onStatus({ phase: "ready", backendId, stemId: activeStemId });
+      syncPlayback(true);
+      if (!syncTimer) {
+        syncTimer = setInterval(() => syncPlayback(false), 180);
+      }
+    }
+
+    async function pollJob(stemId, key) {
+      if (destroyed || !enabled || !isTtsEnabled() || key !== activeKey) return;
+      try {
+        const res = await fetch(`/api/audio/separation/${encodeURIComponent(stemId)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) return;
+
+        if (data.status === "completed" && data.instrumental_url) {
+          activateReadyStem(data.instrumental_url, data.backend_id || "auto");
+          return;
+        }
+        if (data.status === "failed") {
+          onStatus({ phase: "error", error: data.error || "음원 분리 실패" });
+          releaseAudioAndMute();
+          return;
+        }
+        pollTimer = setTimeout(() => pollJob(stemId, key), POLL_INTERVAL_MS);
+      } catch (err) {
+        onStatus({ phase: "error", error: err?.message || "상태 조회 실패" });
+        releaseAudioAndMute();
+      }
+    }
+
+    async function ensureSeparationStarted() {
+      if (!enabled || !isTtsEnabled()) {
+        releaseAudioAndMute();
+        onStatus({ phase: "idle" });
+        return;
+      }
+      const sessionId = String(getSessionId() || "").trim();
+      const videoPath = String(getVideoPath() || "").trim();
+      if (!sessionId && !videoPath) {
+        onStatus({ phase: "idle" });
+        return;
+      }
+
+      const key = `${sessionId}|${videoPath}`;
+      if (key === activeKey && readyUrl) {
+        activateReadyStem(readyUrl, "cached");
+        return;
+      }
+      if (key === activeKey && activeStemId && pollTimer) {
+        return;
+      }
+
+      activeKey = key;
+      activeStemId = "";
+      readyUrl = "";
+      clearTimers();
+      onStatus({ phase: "separating" });
+
+      try {
+        const res = await fetch("/api/audio/separation/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: sessionId || null,
+            video_path: videoPath || null,
+            backend: "auto",
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) return;
+        activeStemId = data.stem_id || "";
+        if (data.status === "completed" && data.instrumental_url) {
+          activateReadyStem(data.instrumental_url, data.backend_id || "auto");
+        } else if (activeStemId) {
+          pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_INTERVAL_MS);
+        }
+      } catch (err) {
+        onStatus({ phase: "error", error: err?.message || "음원 분리 요청 실패" });
+        releaseAudioAndMute();
+      }
+    }
+
+    function setEnabled(nextEnabled) {
+      enabled = Boolean(nextEnabled);
+      savePreserveBgmPref(enabled);
+      if (enabled && isTtsEnabled()) {
+        ensureSeparationStarted();
+      } else {
+        releaseAudioAndMute();
+        onStatus({ phase: "idle" });
+      }
+    }
+
+    function resetMedia() {
+      activeKey = "";
+      activeStemId = "";
+      readyUrl = "";
+      releaseAudioAndMute();
+      if (audioEl) {
+        audioEl.removeAttribute("src");
+        try {
+          audioEl.load();
+        } catch {
+          // ignore
+        }
+      }
+      onStatus({ phase: "idle" });
+    }
+
+    return {
+      isEnabled: () => enabled,
+      setEnabled,
+      syncState: () => {
+        if (enabled && isTtsEnabled()) {
+          ensureSeparationStarted();
+        } else {
+          releaseAudioAndMute();
+        }
+      },
+      syncPlayback,
+      resetMedia,
+      destroy: () => {
+        destroyed = true;
+        resetMedia();
+      },
+    };
+  }
+
+  globalScope.SnapPlayerBgmPreserver = {
+    createBgmPreserver,
+    loadPreserveBgmPref,
+    savePreserveBgmPref,
+  };
+})(typeof window !== "undefined" ? window : globalThis);

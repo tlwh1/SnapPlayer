@@ -2282,6 +2282,12 @@ function syncSettingsTtsMirrors() {
   if (el("quickTtsEnabledChk") && liveEnabled) {
     el("quickTtsEnabledChk").checked = isTtsOn;
   }
+  if (el("quickTtsPreserveBgmChk") && window.SnapPlayerBgmPreserver) {
+    const bgmCtrl = ensureBgmPreserver();
+    if (bgmCtrl) {
+      el("quickTtsPreserveBgmChk").checked = bgmCtrl.isEnabled();
+    }
+  }
   if (el("quickTtsSubControls")) {
     el("quickTtsSubControls").classList.toggle("is-off", !isTtsOn);
   }
@@ -4863,6 +4869,30 @@ function ensureTtsDubber() {
   return liveTtsDubber;
 }
 
+let liveBgmPreserver = null;
+
+function ensureBgmPreserver() {
+  if (liveBgmPreserver || !window.SnapPlayerBgmPreserver) return liveBgmPreserver;
+  liveBgmPreserver = window.SnapPlayerBgmPreserver.createBgmPreserver({
+    getVideo: () => el("liveVideo"),
+    getSessionId: () => state.liveSessionId || "",
+    getVideoPath: () => state.liveVideoPath || el("playerVideoPath")?.value || "",
+    isTtsEnabled: () => Boolean(liveTtsDubber?.isEnabled?.()),
+    onStatus: (info) => {
+      if (!info) return;
+      if (info.phase === "separating") {
+        showToast("BGM 보존 준비 중", "영상에서 보컬을 분리해 배경음 트랙을 생성하고 있습니다…");
+      } else if (info.phase === "ready") {
+        showToast("BGM 보존 활성화", `원음 보컬을 제거하고 배경음(${info.backendId || "auto"})을 유지합니다.`);
+      } else if (info.phase === "error" && info.error) {
+        showToast("BGM 분리 폴백", `${info.error} (기본 원음 오토 더킹 유지)`, true);
+      }
+    },
+    onRestoreRouting: () => syncVideoInternalAudioRouting(),
+  });
+  return liveBgmPreserver;
+}
+
 async function runTtsVoiceTestSample(triggerBtn = null) {
   const dubber = ensureTtsDubber();
   if (!dubber) return;
@@ -4911,6 +4941,7 @@ function syncTtsTickTimer() {
     clearInterval(liveTtsTickTimer);
     liveTtsTickTimer = null;
   }
+  ensureBgmPreserver()?.syncState();
 }
 
 /**
@@ -5239,6 +5270,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
     state.liveNextUpTimer = null;
     clearSwapSnapshot(true);
     liveTtsDubber?.resetMedia();
+    liveBgmPreserver?.resetMedia();
     state.liveSubtitleOffsetSec = 0;
     video.pause();
     video.dataset.h264FallbackApplied = "";
@@ -9265,6 +9297,15 @@ el("quickTtsEnabledChk")?.addEventListener("change", () => {
   if (!el("liveTtsEnabled")) return;
   el("liveTtsEnabled").checked = Boolean(el("quickTtsEnabledChk").checked);
   el("liveTtsEnabled").dispatchEvent(new Event("change"));
+});
+el("quickTtsPreserveBgmChk")?.addEventListener("change", () => {
+  const bgmCtrl = ensureBgmPreserver();
+  if (!bgmCtrl) return;
+  const nextVal = Boolean(el("quickTtsPreserveBgmChk").checked);
+  bgmCtrl.setEnabled(nextVal);
+  if (nextVal && !liveTtsDubber?.isEnabled?.()) {
+    showToast("BGM 유지 예약", "AI 더빙을 켜면 배경음 보존 트랙이 자동으로 동기화됩니다.");
+  }
 });
 document.querySelectorAll("[data-quick-tts-engine]").forEach((btn) => {
   btn.addEventListener("click", () => {

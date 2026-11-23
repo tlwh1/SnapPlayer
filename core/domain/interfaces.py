@@ -17,6 +17,8 @@ from core.domain.models import (
     SavedSessionState,
     SubtitleSegment,
     VideoSummaryResult,
+    VisualContextSnapshot,
+    VocalSeparationResult,
 )
 
 
@@ -232,5 +234,67 @@ class SummaryRepositoryInterface(ABC):
     @abstractmethod
     def clear_all(self) -> int:
         """모든 요약 캐시를 삭제하고 삭제 건수를 반환합니다."""
+
+
+class VocalSeparatorInterface(ABC):
+    """음원 분리(보컬 vs 배경음/효과음 BGM 스템 분리) 백엔드 어댑터 인터페이스."""
+
+    backend_id: str = "base"
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """현재 런타임 환경에서 해당 음원 분리 백엔드가 즉시 실행 가능한지 반환합니다."""
+
+    @abstractmethod
+    def separate(
+        self,
+        input_audio_path: Path,
+        output_dir: Path,
+        *,
+        stem_id: str,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> VocalSeparationResult:
+        """입력 오디오를 보컬/배경음(instrumental) 스템으로 분리합니다."""
+
+    def unload(self) -> None:
+        """GPU/메모리에 적재된 분리 모델을 해제합니다."""
+        return None
+
+
+class SpeechEnhancerInterface(ABC):
+    """음성 향상/잡음 제거(ClearerVoice-Studio MossFormer2/FRCRN 등) 전처리 인터페이스."""
+
+    backend_id: str = "base"
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """해당 음성 향상 엔진이 현재 환경에서 사용 가능한지 반환합니다."""
+
+    @abstractmethod
+    def enhance(self, input_wav_path: Path, output_wav_path: Path) -> Path:
+        """음성 WAV에서 배경 잡음·잔향을 제거해 정제된 WAV를 생성합니다."""
+
+
+class VisualContextExtractorInterface(ABC):
+    """영상 키프레임에서 화면 텍스트·제품명·장면 맥락을 추출하는 멀티모달 인터페이스."""
+
+    backend_id: str = "base"
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """해당 시각 맥락 추출 백엔드가 사용 가능한지 반환합니다."""
+
+    @abstractmethod
+    def extract_context(
+        self,
+        video_path: Union[Path, str],
+        *,
+        max_frames: int = 8,
+        source_lang: str = "auto",
+        media_title: str = "",
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> VisualContextSnapshot:
+        """영상 키프레임을 샘플링해 화면 고유명사·용어 힌트·장면 요약을 반환합니다."""
+
 
 
