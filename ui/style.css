@@ -2338,6 +2338,10 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   background: rgba(59, 130, 246, 0.16);
 }
 
+.sub-table tr.recent-seg td {
+  background: rgba(148, 163, 184, 0.12);
+}
+
 .time-btn {
   background: transparent;
   border: none;
@@ -4475,6 +4479,12 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   border-color: #3b82f6;
   background: rgba(37, 99, 235, 0.16);
   box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.25), 0 4px 14px rgba(37, 99, 235, 0.14);
+}
+
+.transcript-card.recent-seg {
+  border-color: #64748b;
+  background: rgba(148, 163, 184, 0.11);
+  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.22);
 }
 
 .transcript-card.is-draft-tier {

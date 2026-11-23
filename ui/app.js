@@ -97,12 +97,15 @@ function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {})
     }
   }
 
-  if (!isWide && focusScroll && state.liveActiveSegIndex !== null && isLiveAutoScrollReady()) {
-    window.requestAnimationFrame(() => {
-      const wrap = el("liveTranscriptWrap");
-      const curr = wrap?.querySelector(`.transcript-card[data-index="${state.liveActiveSegIndex}"]`);
-      if (wrap && curr) scrollLiveCardToCenter(wrap, curr);
-    });
+  if (!isWide && focusScroll && isLiveAutoScrollReady()) {
+    const focusSegIdx = state.liveActiveSegIndex ?? state.liveRecentSegIndex;
+    if (focusSegIdx !== null) {
+      window.requestAnimationFrame(() => {
+        const wrap = el("liveTranscriptWrap");
+        const curr = wrap?.querySelector(`.transcript-card[data-index="${focusSegIdx}"]`);
+        if (wrap && curr) scrollLiveCardToCenter(wrap, curr);
+      });
+    }
   }
 }
 
@@ -1308,6 +1311,88 @@ function applySpeakerBadge(containerEl, speaker, show, speakerGender = "", voice
 }
 
 /**
+ * 현재 재생 시각(effectiveTime) 기준 이미 시작·통과한 가장 최근 자막 index를 반환합니다.
+ * 아직 첫 자막 시작 전 구간이면 null을 반환합니다.
+ */
+function findLastPassedSegmentIndex(segmentsList, effectiveTime) {
+  if (!Array.isArray(segmentsList) || !segmentsList.length) return null;
+  const t = Number(effectiveTime || 0);
+  let bestSeg = null;
+  for (let i = segmentsList.length - 1; i >= 0; i -= 1) {
+    const seg = segmentsList[i];
+    if (!seg) continue;
+    const startSec = Number(seg.start_sec || 0);
+    if (startSec <= t + 0.05) {
+      if (!bestSeg || startSec > Number(bestSeg.start_sec || 0)) {
+        bestSeg = seg;
+      }
+    }
+  }
+  return bestSeg ? bestSeg.index : null;
+}
+
+/**
+ * 자막 카드/행 목록에 상호 배타적 active-seg(재생 중 파랑)·recent-seg(대기/일시정지 회색) 마킹을 적용합니다.
+ */
+function updateSegmentHighlightClasses({
+  containerEl,
+  itemSelector,
+  activeKey,
+  recentKey,
+  segIndex,
+  meta = null,
+  segmentsList = [],
+  onActivated = null,
+}) {
+  const isPlaying = meta && typeof meta.isPlaying === "boolean" ? meta.isPlaying : true;
+  const isVisible = meta && typeof meta.isVisible === "boolean" ? meta.isVisible : true;
+  const nextActive = isVisible && segIndex !== null && isPlaying ? segIndex : null;
+  let nextRecent = null;
+  if (nextActive === null && isVisible) {
+    if (segIndex !== null) {
+      nextRecent = segIndex;
+    } else if (meta && Number.isFinite(meta.effectiveTime)) {
+      nextRecent = findLastPassedSegmentIndex(segmentsList, meta.effectiveTime);
+    }
+  }
+
+  const prevActive = state[activeKey];
+  const prevRecent = state[recentKey];
+  if (prevActive === nextActive && prevRecent === nextRecent) {
+    return { changed: false, nextActive, nextRecent };
+  }
+
+  if (containerEl) {
+    if (prevActive !== null && prevActive !== nextActive) {
+      containerEl.querySelector(`${itemSelector}[data-index="${prevActive}"]`)?.classList.remove("active-seg");
+    }
+    if (prevRecent !== null && prevRecent !== nextRecent) {
+      containerEl.querySelector(`${itemSelector}[data-index="${prevRecent}"]`)?.classList.remove("recent-seg");
+    }
+    if (nextActive !== null) {
+      const activeEl = containerEl.querySelector(`${itemSelector}[data-index="${nextActive}"]`);
+      if (activeEl) {
+        activeEl.classList.remove("recent-seg");
+        activeEl.classList.add("active-seg");
+        if (prevActive !== nextActive && typeof onActivated === "function") {
+          onActivated(activeEl, nextActive);
+        }
+      }
+    } else if (nextRecent !== null) {
+      const recentEl = containerEl.querySelector(`${itemSelector}[data-index="${nextRecent}"]`);
+      if (recentEl) {
+        recentEl.classList.remove("active-seg");
+        recentEl.classList.add("recent-seg");
+      }
+    }
+  }
+
+  state[activeKey] = nextActive;
+  state[recentKey] = nextRecent;
+  return { changed: true, nextActive, nextRecent };
+}
+
+/**
  * Phase 1 / Phase 2 플레이어 공용 하단 자막 오버레이 & 프레임 동기화 컨트롤러.
  */
 function createOverlayController(cfg) {
@@ -1581,7 +1666,13 @@ function createOverlayController(cfg) {
     const { videoEl, overlayEl, koEl, srcEl, speakerEl, enabledEl } = cfg;
     if (!videoEl || !cfg.isVisible()) {
       hideOverlay("__hidden__");
-      cfg.onActiveSegment(null);
+      cfg.onActiveSegment(null, {
+        seg: null,
+        effectiveTime: 0,
+        isPlaying: false,
+        isVisible: false,
+        segmentsList: [],
+      });
       return;
     }
 
@@ -1590,16 +1681,29 @@ function createOverlayController(cfg) {
     const sizeVal = "md";
     const timeOffsetSec = cfg.getTimeOffsetSec ? Number(cfg.getTimeOffsetSec() || 0) : 0;
     const effectiveTime = Math.max(0, Number(videoEl.currentTime || 0) - timeOffsetSec);
+    const isActivelyPlaying = Boolean(!videoEl.ended && (!videoEl.paused || lastStablePlaying));
     const segmentsList = cfg.getSegments();
     const overrideSeg = cfg.getOverrideSegment ? cfg.getOverrideSegment(segmentsList, effectiveTime) : null;
     const seg = overrideSeg || findActiveSegmentInList(segmentsList, effectiveTime);
     if (!seg) {
       hideOverlay("__empty__");
-      cfg.onActiveSegment(null);
+      cfg.onActiveSegment(null, {
+        seg: null,
+        effectiveTime,
+        isPlaying: isActivelyPlaying,
+        isVisible: true,
+        segmentsList,
+      });
       return;
     }
 
-    cfg.onActiveSegment(seg.index);
+    cfg.onActiveSegment(seg.index, {
+      seg,
+      effectiveTime,
+      isPlaying: isActivelyPlaying,
+      isVisible: true,
+      segmentsList,
+    });
 
     if (!overlayEl || !enabledEl?.checked) {
       hideOverlay("__hidden__");
@@ -1858,10 +1962,12 @@ function createOverlayController(cfg) {
     const v = cfg.videoEl;
     v.addEventListener("play", () => {
       lastStablePlaying = true;
+      sync();
       startLoop();
     });
     v.addEventListener("playing", () => {
       lastStablePlaying = true;
+      sync();
       startLoop();
     });
     v.addEventListener("pause", () => {
@@ -3182,18 +3288,16 @@ const batchOverlayCtrl = createOverlayController({
   fullscreenBtnEl: el("fullscreenStageBtn"),
   getSegments: () => state.segments,
   isVisible: () => !el("previewBox").classList.contains("hidden"),
-  onActiveSegment: (segIndex) => {
-    if (state.activeSegIndex === segIndex) return;
-    const tbody = el("subtitleBody");
-    if (state.activeSegIndex !== null) {
-      const prev = tbody.querySelector(`tr[data-index="${state.activeSegIndex}"]`);
-      if (prev) prev.classList.remove("active-seg");
-    }
-    if (segIndex !== null) {
-      const curr = tbody.querySelector(`tr[data-index="${segIndex}"]`);
-      if (curr) curr.classList.add("active-seg");
-    }
-    state.activeSegIndex = segIndex;
+  onActiveSegment: (segIndex, meta = null) => {
+    updateSegmentHighlightClasses({
+      containerEl: el("subtitleBody"),
+      itemSelector: "tr",
+      activeKey: "activeSegIndex",
+      recentKey: "recentSegIndex",
+      segIndex,
+      meta,
+      segmentsList: meta?.segmentsList || state.segments,
+    });
   },
 });
 
@@ -4167,8 +4271,9 @@ function syncAutoScrollStatusUi(snap) {
 function scrollToCurrentLiveCue() {
   const wrap = el("liveTranscriptWrap");
   if (!wrap || !state.liveSegments.length) return;
-  if (state.liveActiveSegIndex !== null) {
-    const curr = wrap.querySelector(`.transcript-card[data-index="${state.liveActiveSegIndex}"]`);
+  const focusSegIdx = state.liveActiveSegIndex ?? state.liveRecentSegIndex;
+  if (focusSegIdx !== null) {
+    const curr = wrap.querySelector(`.transcript-card[data-index="${focusSegIdx}"]`);
     if (curr) {
       scrollLiveCardToCenter(wrap, curr);
       return;
@@ -4306,23 +4411,22 @@ const liveOverlayCtrl = createOverlayController({
     const v = el("liveVideo");
     if (v) syncPairedAudioNow(!v.paused, false);
   },
-  onActiveSegment: (segIndex) => {
-    if (state.liveActiveSegIndex === segIndex) return;
+  onActiveSegment: (segIndex, meta = null) => {
     const wrap = el("liveTranscriptWrap");
-    if (state.liveActiveSegIndex !== null) {
-      const prev = wrap.querySelector(`.transcript-card[data-index="${state.liveActiveSegIndex}"]`);
-      if (prev) prev.classList.remove("active-seg");
-    }
-    if (segIndex !== null) {
-      const curr = wrap.querySelector(`.transcript-card[data-index="${segIndex}"]`);
-      if (curr) {
-        curr.classList.add("active-seg");
+    updateSegmentHighlightClasses({
+      containerEl: wrap,
+      itemSelector: ".transcript-card",
+      activeKey: "liveActiveSegIndex",
+      recentKey: "liveRecentSegIndex",
+      segIndex,
+      meta,
+      segmentsList: meta?.segmentsList || state.liveSegments,
+      onActivated: (curr) => {
         if (isLiveAutoScrollReady()) {
           scrollLiveCardToCenter(wrap, curr);
         }
-      }
-    }
-    state.liveActiveSegIndex = segIndex;
+      },
+    });
   },
 });
 
@@ -6116,6 +6220,10 @@ function upsertLiveTranscriptCard(seg) {
     card.classList.remove("is-search-hidden");
     syncLiveCountPill(null);
   }
+  const isActiveCard = state.liveActiveSegIndex === effectiveSeg.index;
+  const isRecentCard = !isActiveCard && state.liveRecentSegIndex === effectiveSeg.index;
+  card.classList.toggle("active-seg", isActiveCard);
+  card.classList.toggle("recent-seg", isRecentCard);
   if (typeof appStore !== "undefined" && appStore) {
     appStore.emit("segments", { segIndex: effectiveSeg.index, tier });
   } else {
@@ -6285,6 +6393,7 @@ function setLiveWorkProgress({
 function rebuildLiveTranscript(segments) {
   state.liveSegments = [];
   state.liveActiveSegIndex = null;
+  state.liveRecentSegIndex = null;
   state.livePendingEdits.clear();
   state.liveHasSavedState = false;
   state.liveUndoStack = [];

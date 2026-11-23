@@ -1181,7 +1181,8 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
   assert.match(appJs, /upsertLiveTranscriptCard\(seg\)/);
   assert.match(appJs, /state\.liveSessionId\s*\|\|\s*state\.liveExportSessionId\s*\|\|\s*null/);
   assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=20261123_3/);
-  assert.match(indexHtml, /\/static\/app\.js\?v=20261123_3/);
+  assert.match(indexHtml, /\/static\/app\.js\?v=20261124_1/);
+  assert.match(indexHtml, /\/static\/style\.css\?v=20261124_1/);
 
   const elems = new Map();
   const getElem = (id) => {
@@ -1271,4 +1272,82 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
   assert.equal(getElem("lexSourceTermInput").value, "");
   assert.equal(fetchCalls.some((c) => c.url === "/api/lexicon" && c.method === "POST"), true);
   assert.equal(fetchCalls.some((c) => c.url.startsWith("/api/lexicon?") && c.method === "GET"), true);
+});
+
+test("liveOverlayCtrl marks active playing subtitle blue (.active-seg) and last-spoken/paused subtitle gray (.recent-seg) mutually exclusively", () => {
+  const { ctx, state } = bootUiRuntime();
+  ctx.requestAnimationFrame = () => 1;
+  ctx.cancelAnimationFrame = () => {};
+  const getEl = (id) => ctx.document.getElementById(id);
+  const video = getEl("liveVideo");
+  const wrap = getEl("liveTranscriptWrap");
+  video.getAttribute = (k) => (k === "src" ? "/media/test.mp4" : "");
+  video.paused = false;
+  video.ended = false;
+
+  const cardsByIdx = new Map();
+  wrap.querySelector = (sel) => {
+    const m = String(sel || "").match(/data-index="(\d+)"/);
+    return m ? (cardsByIdx.get(Number(m[1])) || null) : null;
+  };
+  [845, 846, 847].forEach((idx) => {
+    const c = makeMockElement(`card-${idx}`);
+    c.dataset.index = String(idx);
+    cardsByIdx.set(idx, c);
+  });
+
+  state.liveSegments = [
+    { index: 845, start_sec: 1602, end_sec: 1603, source_text: "And there are like", translated_text: "그리고 그런 것들이..." },
+    { index: 846, start_sec: 1617, end_sec: 1618, source_text: "Um but I also", translated_text: "음, 근데 내가 또," },
+    { index: 847, start_sec: 1618.1, end_sec: 1620, source_text: "to give the impression", translated_text: "적어도 이런 인상은" },
+  ];
+
+  const assertExclusive = (expectedActive, expectedRecent) => {
+    assert.equal(state.liveActiveSegIndex, expectedActive);
+    assert.equal(state.liveRecentSegIndex, expectedRecent);
+    for (const [idx, card] of cardsByIdx.entries()) {
+      const hasActive = card.classList.contains("active-seg");
+      const hasRecent = card.classList.contains("recent-seg");
+      assert.equal(hasActive && hasRecent, false, `card ${idx} must never have both active-seg and recent-seg`);
+      assert.equal(hasActive, idx === expectedActive, `card ${idx} active-seg`);
+      assert.equal(hasRecent, idx === expectedRecent, `card ${idx} recent-seg`);
+    }
+  };
+
+  const fireSync = () => (video.listeners.get("timeupdate") || []).forEach((fn) => fn());
+
+  // 1) 첫 자막 #845 재생 중 -> 파랑(active-seg)
+  video.currentTime = 1602.5;
+  (video.listeners.get("play") || []).forEach((fn) => fn());
+  assertExclusive(845, null);
+
+  // 2) 긴 침묵 구간(1603 ~ 1617) 진입 -> #845 파랑 해제 후 회색(recent-seg)으로 전환
+  video.currentTime = 1609.0;
+  fireSync();
+  assertExclusive(null, 845);
+
+  // 3) 다음 대사 #846 시작 -> #845 회색 해제, #846 파랑
+  video.currentTime = 1617.5;
+  fireSync();
+  assertExclusive(846, null);
+
+  // 4) 연속 발화(#846 -> #847) -> 회색 거치지 않고 바로 #847 파랑
+  video.currentTime = 1618.5;
+  fireSync();
+  assertExclusive(847, null);
+
+  // 5) 재생 중 일시정지 -> #847 파랑에서 즉시 회색으로 전환
+  video.paused = true;
+  (video.listeners.get("pause") || []).forEach((fn) => fn());
+  assertExclusive(null, 847);
+
+  // 6) 다시 재생 -> #847 회색에서 즉시 파랑으로 복귀
+  video.paused = false;
+  (video.listeners.get("play") || []).forEach((fn) => fn());
+  assertExclusive(847, null);
+
+  // 7) 첫 자막 이전 인트로 구간(10s)으로 탐색 -> 파랑·회색 모두 없음
+  video.currentTime = 10.0;
+  fireSync();
+  assertExclusive(null, null);
 });
