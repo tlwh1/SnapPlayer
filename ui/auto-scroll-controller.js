@@ -20,6 +20,7 @@
 
     let enabled = options.initialEnabled !== undefined ? Boolean(options.initialEnabled) : true;
     let paused = false;
+    let mediaPaused = Boolean(options.initialMediaPaused);
     let resumeAtMs = 0;
     let programmaticUntilMs = 0;
     let manualIntentUntilMs = 0;
@@ -49,12 +50,14 @@
     }
 
     function getSnapshot() {
-      const remainingMs = paused ? Math.max(0, resumeAtMs - nowFn()) : 0;
+      const hasCountdown = paused && !mediaPaused && resumeAtMs > 0;
+      const remainingMs = hasCountdown ? Math.max(0, resumeAtMs - nowFn()) : 0;
       return {
         enabled,
         paused,
+        mediaPaused,
         remainingMs,
-        remainingSec: paused ? Math.max(1, Math.ceil(remainingMs / 1000)) : 0,
+        remainingSec: hasCountdown ? Math.max(1, Math.ceil(remainingMs / 1000)) : 0,
         resumeNoticeVisible,
       };
     }
@@ -156,14 +159,20 @@
       _clearFlashTimer();
       resumeNoticeVisible = false;
       paused = true;
-      resumeAtMs = nowFn() + resumeDelayMs;
       _clearTimers();
+      // 영상이 일시정지 상태이면 5초 자동 복귀 카운트다운을 돌리지 않고 수동 탐색을 유지한다.
+      if (mediaPaused) {
+        resumeAtMs = 0;
+        _emit();
+        return true;
+      }
+      resumeAtMs = nowFn() + resumeDelayMs;
       resumeTimerId = setTimer(() => {
         resumeTimerId = null;
         resumeNow({ showNotice: true, triggerScroll: true });
       }, resumeDelayMs);
       countdownTimerId = setIntervalFn(() => {
-        if (!paused) {
+        if (!paused || mediaPaused) {
           _clearTimers();
           return;
         }
@@ -171,6 +180,25 @@
       }, 250);
       _emit();
       return true;
+    }
+
+    function setMediaPaused(nextPaused) {
+      const next = Boolean(nextPaused);
+      if (mediaPaused === next) return;
+      mediaPaused = next;
+      if (mediaPaused) {
+        // 재생 중 수동 스크롤 카운트다운 도중 일시정지되면 타이머를 멈춰 스크롤 튕김을 방지한다.
+        _clearTimers();
+        resumeAtMs = 0;
+        _emit();
+        return;
+      }
+      // 일시정지 중 수동 스크롤 상태였다면 재생 재개 시 자동 스크롤 체크가 켜져 있을 때 즉시 복귀한다.
+      if (enabled && paused) {
+        resumeNow({ showNotice: true, triggerScroll: true });
+        return;
+      }
+      _emit();
     }
 
     function handleScrollEvent() {
@@ -231,6 +259,7 @@
       handleScrollEvent,
       resumeNow,
       setEnabled,
+      setMediaPaused,
       reset,
     };
   }

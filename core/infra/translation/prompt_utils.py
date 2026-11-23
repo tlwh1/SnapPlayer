@@ -732,6 +732,39 @@ _CONTEXT_PREFIX_STRIP_RE = re.compile(
     re.IGNORECASE,
 )
 _COMPARE_NORM_RE = re.compile(r"[\s\W_]+", re.UNICODE)
+_EN_WORD_FOR_SIM_RE = re.compile(r"\b[a-z]{3,}(?:['’][a-z]+)?\b")
+_EN_STOPWORDS_FOR_SIM: frozenset[str] = frozenset(
+    {
+        "the", "and", "for", "that", "this", "with", "are", "was", "were", "have", "has", "had",
+        "not", "but", "you", "your", "just", "very", "more", "most", "like", "can", "will",
+        "would", "could", "should", "from", "into", "about", "here", "there", "what", "when",
+        "where", "which", "they", "them", "then", "than", "been", "being", "some", "only",
+        "also", "even", "much", "many", "make", "get", "got", "all", "one", "two", "way",
+        "out", "use", "try", "trying", "find", "look", "thing", "things", "kind", "sort",
+        "really", "actually", "little", "going",
+    }
+)
+_KO_STOPWORDS_FOR_OVERLAP: frozenset[str] = frozenset(
+    {
+        "내가", "나는", "제가", "저는", "우리는", "우리가", "그거", "이거", "그냥", "그래서",
+        "그런데", "그리고", "하지만", "정말", "진짜", "약간", "조금", "있는", "하는", "되는",
+        "같은", "거야", "있어", "해요", "예요", "있어요", "할게", "같아",
+    }
+)
+_EN_NEGATION_RE = re.compile(
+    r"\b(?:not|never|don['’]t|doesn['’]t|didn['’]t|can['’]t|couldn['’]t|won['’]t|"
+    r"wouldn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|"
+    r"hadn['’]t|ain['’]t)\b",
+    re.IGNORECASE,
+)
+_EN_NEGATION_IDIOM_RE = re.compile(
+    r"\b(?:not\s+(?:only|just|bad|to\s+mention)|never\s+mind|no\s+matter|don['’]t\s+worry|can['’]t\s+wait)\b",
+    re.IGNORECASE,
+)
+_KO_NEGATION_CUE_RE = re.compile(
+    r"(?:(?:^|\s)(?:안\s*|못\s*|아니))|않|없|말아|말고|마[.\s!?]|절대|별로|전혀|그만|피하|불가|금지|"
+    r"글쎄|모르|몰라|실패|부족|제외|빼고|대신|덜\s*|멈추|어렵|어려|힘들|아니라|아닌|아냐|아니야|아닙니다|아니에요|아닐|말지"
+)
 _ANCHOR_CODE_RE = re.compile(r"\b(?:f\d+|\d{2,}(?:\.\d+)?)\b", re.IGNORECASE)
 _EN_NUM_WORD_MAP: dict[str, str] = {
     "sixteen": "16",
@@ -780,6 +813,97 @@ def format_readonly_context_block(context_before: Optional[list[str]], max_items
 
 def _norm_compare_text(text: str) -> str:
     return _COMPARE_NORM_RE.sub("", str(text or "").lower())
+
+
+def _meaningful_en_tokens(text: str) -> set[str]:
+    lower = str(text or "").lower()
+    return {
+        tok
+        for tok in _EN_WORD_FOR_SIM_RE.findall(lower)
+        if tok not in _EN_STOPWORDS_FOR_SIM
+    }
+
+
+def _meaningful_ko_tokens(text: str) -> set[str]:
+    cleaned = re.sub(r"[.,?!'\"“”‘’…·—–~:;()\[\]{}/\\|<>]+", " ", str(text or ""))
+    return {
+        tok
+        for tok in cleaned.split()
+        if len(tok) >= 2 and tok not in _KO_STOPWORDS_FOR_OVERLAP
+    }
+
+
+def has_source_negation_omission(
+    source_text: str,
+    translated_text: str,
+    *,
+    min_words: int = 6,
+) -> bool:
+    """영어 원문에 명확한 부정 표현이 있으나 한국어 번역문에 부정·반대 표지가 전혀 없는지 검사합니다."""
+    src = str(source_text or "").strip()
+    tgt = str(translated_text or "").strip()
+    if not src or not tgt:
+        return False
+    if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", src):
+        return False
+    if len(src.split()) < min_words:
+        return False
+    cleaned_idioms = _EN_NEGATION_IDIOM_RE.sub(" ", src)
+    if not _EN_NEGATION_RE.search(cleaned_idioms):
+        return False
+    return not bool(_KO_NEGATION_CUE_RE.search(tgt))
+
+
+def has_cross_line_translation_overlap(
+    src_a: str,
+    tgt_a: str,
+    src_b: str,
+    tgt_b: str,
+) -> bool:
+    """서로 다른 원문을 가진 인접·문맥 두 대사 사이에 번역 핵심 구절 중복 또는 앞당겨진 shift가 있는지 탐지합니다."""
+    s_a = str(src_a or "").strip()
+    s_b = str(src_b or "").strip()
+    t_a = str(tgt_a or "").strip()
+    t_b = str(tgt_b or "").strip()
+    if not s_a or not s_b or not t_a or not t_b:
+        return False
+    norm_s_a = _norm_compare_text(s_a)
+    norm_s_b = _norm_compare_text(s_b)
+    if not norm_s_a or not norm_s_b or norm_s_a == norm_s_b:
+        return False
+
+    en_a = _meaningful_en_tokens(s_a)
+    en_b = _meaningful_en_tokens(s_b)
+    if en_a and en_b:
+        en_overlap = len(en_a & en_b) / float(max(1, min(len(en_a), len(en_b))))
+        if en_overlap >= 0.35:
+            return False
+    if SequenceMatcher(None, norm_s_a, norm_s_b).ratio() >= 0.55:
+        return False
+
+    norm_t_a = _norm_compare_text(t_a)
+    norm_t_b = _norm_compare_text(t_b)
+    if len(norm_t_a) < 8 or len(norm_t_b) < 8:
+        return False
+
+    longest = SequenceMatcher(None, norm_t_a, norm_t_b).find_longest_match(
+        0, len(norm_t_a), 0, len(norm_t_b)
+    ).size
+    ko_a = _meaningful_ko_tokens(t_a)
+    ko_b = _meaningful_ko_tokens(t_b)
+    shared = ko_a & ko_b
+    shared_ratio = len(shared) / float(max(1, min(len(ko_a), len(ko_b)))) if (ko_a and ko_b) else 0.0
+
+    if len(shared) >= 2 and shared_ratio >= 0.45 and longest >= 5:
+        return True
+    if len(shared) >= 3 and longest >= 4:
+        return True
+    if (
+        has_source_negation_omission(s_a, t_a, min_words=5)
+        or has_source_negation_omission(s_b, t_b, min_words=5)
+    ) and (len(shared) >= 2 or longest >= 5):
+        return True
+    return False
 
 
 def _extract_anchor_tokens(text: str) -> set[str]:
@@ -869,6 +993,8 @@ def detect_context_echo_or_shift(
                             norm_cl = _norm_compare_text(raw_cl)
                             if len(norm_cl) >= 8 and norm_cl in norm_tr and len(norm_tr) >= len(norm_cl) + 6:
                                 return True
+                    if has_cross_line_translation_overlap(c_src, c_tgt, src_line, tr_line):
+                        return True
 
             if not same_as_any_ctx_src and ctx_anchors:
                 src_anchors = _extract_anchor_tokens(src_line)
@@ -920,6 +1046,8 @@ def detect_context_echo_or_shift(
                     and SequenceMatcher(None, norm_tr_i, norm_tr_j).ratio() >= 0.80
                 ):
                     return True
+                if has_cross_line_translation_overlap(src_i, tr_i, source_lines[j], translated_lines[j]):
+                    return True
 
     return False
 
@@ -958,7 +1086,7 @@ def _build_static_translation_system_prefix(
         f"1. Translate ONLY the target lines smoothly into natural conversational {tgt_name} subtitles.{pair_rule}\n"
         f"{rule2}"
         f"{rule3}"
-        "4. Preserve exact 1:1 cue boundaries: NEVER translate, repeat, or shift any line from [Previous Context - do NOT translate]; output `id=1` MUST translate line `1.` under [Lines to translate], `id=2` MUST translate line `2.`, and if source line `id=k` is an incomplete clause or half-sentence, translate ONLY what is inside line `id=k` and NEVER pull, merge, or borrow words from `id=k+1` or `id=k-1`.\n"
+        "4. Preserve exact 1:1 cue boundaries: NEVER translate, repeat, or shift any line from [Previous Context - do NOT translate]; output `id=1` MUST translate line `1.` under [Lines to translate], `id=2` MUST translate line `2.`, and if source line `id=k` is an incomplete clause or half-sentence, translate ONLY the words/negations inside line `id=k` and NEVER pull, duplicate, or borrow phrases/meanings from `id=k+1` or `id=k-1`.\n"
         '5. Return a JSON object matching `{"translations": [{"id": 1, "text": "..."}, ...]}` with one object per input `id` and no notes or angle brackets.'
         f"{glossary_block}"
     )
@@ -1056,7 +1184,7 @@ def build_json_reflection_messages(
         f"{fidelity_rule}"
         f"{reg_rule}"
         f"3. Enforce [Glossary] if provided; eliminate ALL stray untranslated source characters (keep only standard acronyms like GPU/AI or proper names); remove any parenthetical original-language glosses.\n"
-        "4. Judge each line strictly from its own SRC — NEVER repeat [Previous Context] and NEVER borrow words or pull clauses from neighboring lines; if DRAFT merged the next line into id=k, split it back so every id matches its own SRC 1:1.\n"
+        "4. Judge each line strictly from its own SRC — NEVER repeat [Previous Context] and NEVER pull, duplicate, or borrow phrases from neighboring lines (`id=k+1` or `id=k-1`); if DRAFT dropped its own SRC clause/negation or duplicated/pulled meaning from the next/previous line, rewrite it cleanly so every id matches its own SRC 1:1 without cross-line duplication.\n"
         "5. Output ONLY ONE final choice per id (NEVER write alternatives like '(or ...)' and NEVER emit double punctuation like '?.').\n"
         '6. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering every input id strictly 1:1.'
         f"{glossary_block}"

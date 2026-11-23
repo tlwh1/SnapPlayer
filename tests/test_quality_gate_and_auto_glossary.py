@@ -343,3 +343,91 @@ def test_hanzi_bleed_holds_premature_emit_repairs_via_complete_chat_and_heals_st
     assert out[0].translated_text == "그건 개념적인 차이야."
     assert partial_emits == ["그건 개념적인 차이야."]
     assert cache.get(stale_src, "en", "ko", cache_key) == "그건 개념적인 차이야."
+
+
+def test_cross_line_shift_and_missing_negation_detected_and_rescued(tmp_path: Path) -> None:
+    from core.infra.translation.prompt_utils import (
+        detect_context_echo_or_shift,
+        has_cross_line_translation_overlap,
+    )
+
+    src_lines = [
+        "I'm not really trying to focus on the whole waterfall,",
+        "Just the little sections that I find to be the most interesting.",
+    ]
+    shifted_translations = [
+        "내가 제일 마음에 드는 작은 부분들만,",
+        "내가 제일 재밌다고 생각하는 작은 부분들만 골랐어.",
+    ]
+
+    # 1) 1차 그룹 검사 & 교차 중복 검사에서 앞당겨진 중복 + 부정 누락을 정확히 포착
+    assert detect_context_echo_or_shift(src_lines, shifted_translations) is True
+    assert has_cross_line_translation_overlap(
+        src_lines[0], shifted_translations[0], src_lines[1], shifted_translations[1]
+    ) is True
+    assert "missing_negation" in detect_translation_quality_risks(
+        src_lines[0], shifted_translations[0], source_lang="en", target_lang="ko"
+    )
+
+    # 정상 번역 & 정상 의역(부정 포함·관용구)에는 오탐이 없어야 함
+    normal_translations = [
+        "폭포 전체에 집중하려는 건 아니고,",
+        "내가 제일 재밌다고 생각하는 작은 부분들만 골랐어.",
+    ]
+    assert detect_context_echo_or_shift(src_lines, normal_translations) is False
+    assert has_cross_line_translation_overlap(
+        src_lines[0], normal_translations[0], src_lines[1], normal_translations[1]
+    ) is False
+    assert detect_translation_quality_risks(
+        src_lines[0], normal_translations[0], source_lang="en", target_lang="ko", expected_register="casual"
+    ) == []
+    assert detect_translation_quality_risks(
+        "It's not only fast, it also captures great light in the mountains.",
+        "빠를 뿐만 아니라 산속 멋진 빛도 잘 담아내.",
+        source_lang="en",
+        target_lang="ko",
+        expected_register="casual",
+    ) == []
+
+    # 2) Selective Quality Gate가 이웃 줄 의미를 차용·중복한 줄을 문맥 격리 단독 재번역으로 자동 구제
+    cache = SqliteTranslationCache(tmp_path / "dup_cache.db")
+    segs = [
+        AsrSegment(20, 70.0, 73.0, src_lines[0], language="en", speaker="S1"),
+        AsrSegment(21, 73.1, 76.0, src_lines[1], language="en", speaker="S1"),
+    ]
+
+    class ShiftedBatchTranslator:
+        def __init__(self) -> None:
+            self.isolated_calls: list[tuple[list[str], object]] = []
+
+        def translate_batch(self, texts, *, on_group_translated=None, context_before=None, **kwargs):
+            if len(texts) == 2:
+                out = list(shifted_translations)
+                if on_group_translated is not None:
+                    on_group_translated([0, 1], out)
+                return out
+            self.isolated_calls.append((list(texts), context_before))
+            if "waterfall" in texts[0]:
+                return ["폭포 전체에 집중하려는 건 아니고,"]
+            return ["내가 제일 재밌다고 생각하는 작은 부분들만 골랐어."]
+
+        def refine_batch(self, sources, drafts, **kwargs):
+            return list(drafts)
+
+    tr = ShiftedBatchTranslator()
+    out = translate_chunk_with_cache(
+        segs,
+        tr,
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="test-dup-rescue",
+        use_cache=True,
+        context_before=["Previous line => 이전 대사"],
+        reflection_pass=False,
+        selective_reflection=True,
+        register_tracker=SpeakerRegisterTracker(preferred_register="casual"),
+    )
+    assert any("waterfall" in call_texts[0] and ctx == [] for call_texts, ctx in tr.isolated_calls)
+    assert out[0].translated_text == "폭포 전체에 집중하려는 건 아니고,"
+    assert out[1].translated_text == "내가 제일 재밌다고 생각하는 작은 부분들만 골랐어."

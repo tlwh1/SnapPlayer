@@ -4111,6 +4111,17 @@ function syncAutoScrollStatusUi(snap) {
     return;
   }
   if (snap.paused) {
+    if (snap.mediaPaused) {
+      if (statusEl) {
+        statusEl.textContent = "수동 (일시정지)";
+        statusEl.classList.remove("hidden", "is-resumed");
+      }
+      if (resumeBtn) {
+        resumeBtn.textContent = "⏸ 일시정지 · 수동 스크롤 중 (클릭해 지금 이동)";
+        resumeBtn.classList.remove("hidden", "is-resumed");
+      }
+      return;
+    }
     const sec = Math.max(1, Number(snap.remainingSec || 1));
     if (statusEl) {
       statusEl.textContent = `수동 · ${sec}초 후 자동`;
@@ -4164,6 +4175,10 @@ const liveAutoScrollCtrl = window.SubstreamAutoScroll.createAutoScrollController
   programmaticGuardMs: 1400,
   requireManualIntent: true,
   initialEnabled: Boolean(el("liveAutoScroll")?.checked ?? true),
+  initialMediaPaused: (() => {
+    const v = el("liveVideo");
+    return !v || Boolean(v.paused || v.ended);
+  })(),
   onStateChange: syncAutoScrollStatusUi,
   onResume: () => {
     if (document.activeElement?.classList?.contains("ko-editor")) return;
@@ -7871,11 +7886,16 @@ function setupCustomPlayerHud(video) {
     });
   }
 
+  const syncVideoAutoScrollPlaybackState = () => {
+    liveAutoScrollCtrl.setMediaPaused(Boolean(video.paused || video.ended));
+  };
+
   ["play", "playing", "pause", "ended", "loadedmetadata", "emptied"].forEach((evtName) => {
     video.addEventListener(evtName, () => {
       syncPlayBtn();
       syncSeekAndTime();
       scheduleHudHide();
+      syncVideoAutoScrollPlaybackState();
     });
   });
   ["timeupdate", "progress", "durationchange", "seeked", "seeking"].forEach((evtName) => {
@@ -7886,6 +7906,7 @@ function setupCustomPlayerHud(video) {
   syncPlayBtn();
   syncSeekAndTime();
   syncExtraControls();
+  syncVideoAutoScrollPlaybackState();
   scheduleHudHide();
 }
 

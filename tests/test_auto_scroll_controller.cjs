@@ -353,3 +353,62 @@ test('overlay controller keeps tracking active segment for feed auto-scroll even
   assert.equal(overlayEl.classList.contains('hidden'), true);
   assert.equal(activeHistory.at(-1), 2);
 });
+
+test('does not auto-resume while media is paused, and automatically resumes when playback starts if enabled', () => {
+  const clock = makeFakeClock();
+  const states = [];
+  let resumeCount = 0;
+
+  const ctrl = createAutoScrollController({
+    resumeDelayMs: 5000,
+    initialEnabled: true,
+    initialMediaPaused: true,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+    onStateChange: (snap) => states.push(snap),
+    onResume: () => { resumeCount += 1; },
+  });
+
+  // 1) 일시정지 상태에서 수동 스크롤해도 5초 후 자동 복귀하지 않고 수동 대기 유지
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.getSnapshot().mediaPaused, true);
+  assert.equal(ctrl.getSnapshot().remainingSec, 0);
+  assert.equal(ctrl.canAutoScroll(), false);
+
+  clock.advance(15000);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.canAutoScroll(), false);
+  assert.equal(resumeCount, 0);
+
+  // 2) 영상 재생이 시작되면 자동 스크롤 체크가 켜져 있으므로 즉시 자동 복귀
+  ctrl.setMediaPaused(false);
+  assert.equal(ctrl.getSnapshot().mediaPaused, false);
+  assert.equal(ctrl.getSnapshot().paused, false);
+  assert.equal(ctrl.canAutoScroll(), true);
+  assert.equal(ctrl.getSnapshot().resumeNoticeVisible, true);
+  assert.equal(resumeCount, 1);
+
+  // 3) 재생 중 수동 스크롤 카운트다운 도중 다시 일시정지하면 카운트다운이 중단되어 스크롤 방해 없음
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.getSnapshot().remainingSec, 5);
+  clock.advance(2000);
+  assert.equal(ctrl.getSnapshot().remainingSec, 3);
+  ctrl.setMediaPaused(true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.getSnapshot().mediaPaused, true);
+  assert.equal(ctrl.getSnapshot().remainingSec, 0);
+
+  clock.advance(10000);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(resumeCount, 1);
+
+  // 4) 자동 스크롤 체크가 꺼져 있을 때 재생을 시작해도 자동으로 이동하지 않음
+  ctrl.setEnabled(false);
+  ctrl.setMediaPaused(false);
+  assert.equal(ctrl.canAutoScroll(), false);
+  assert.equal(resumeCount, 1);
+});

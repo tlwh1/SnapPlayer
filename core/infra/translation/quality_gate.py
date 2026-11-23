@@ -11,6 +11,10 @@ from difflib import SequenceMatcher
 import re
 from typing import Iterable, Optional, Sequence
 
+from core.infra.translation.prompt_utils import (
+    has_cross_line_translation_overlap,
+    has_source_negation_omission,
+)
 from core.infra.translation.register_consistency import detect_korean_register
 
 _STAGE_CUE_RE = re.compile(r"^\[[^\]]{1,24}\]$")
@@ -101,6 +105,10 @@ def detect_translation_quality_risks(
         if actual is not None and actual != exp:
             risks.append("register_mismatch")
 
+    # 6) 원문 명확한 부정어가 한국어 번역에서 통째로 누락된 경우
+    if src_base not in {"ja", "zh"} and has_source_negation_omission(src, tgt):
+        risks.append("missing_negation")
+
     return risks
 
 
@@ -113,6 +121,7 @@ def score_translation_candidate(
     target_lang: str = "ko",
     expected_register: Optional[str] = None,
     glossary_terms: Iterable[str] = (),
+    neighbor_pairs: Sequence[tuple[str, str]] = (),
 ) -> tuple[float, list[str]]:
     """단일 번역 후보의 Reference-Free 종합 품질 점수와 잔여 위험 목록을 계산합니다."""
     risks = detect_translation_quality_risks(
@@ -127,6 +136,13 @@ def score_translation_candidate(
     if "untranslated_cjk" in risks:
         # 일본어 가나·한자 혼입('바レル' 등)은 어떤 경미한 문체 감점보다도 최우선 배제
         score -= 8.0
+    if neighbor_pairs and any(
+        has_cross_line_translation_overlap(source_text, candidate, n_src, n_tgt)
+        for n_src, n_tgt in neighbor_pairs
+        if n_src and n_tgt
+    ):
+        risks = [*risks, "neighbor_duplicate"]
+        score -= 3.5
 
     exp = (expected_register or "").strip().lower()
     if exp in {"casual", "polite"}:
@@ -175,6 +191,7 @@ def select_best_translation_candidate(
     target_lang: str = "ko",
     expected_register: Optional[str] = None,
     glossary_terms: Iterable[str] = (),
+    neighbor_pairs: Sequence[tuple[str, str]] = (),
 ) -> str:
     """여러 번역 후보 중 MBR+QualityGate 종합 점수가 가장 높은 최적 번역문을 선택합니다."""
     valid = [str(c or "").strip() for c in candidates if str(c or "").strip()]
@@ -198,6 +215,7 @@ def select_best_translation_candidate(
             target_lang=target_lang,
             expected_register=expected_register,
             glossary_terms=glossary_terms,
+            neighbor_pairs=neighbor_pairs,
         )
         if sc > best_score:
             best_score = sc

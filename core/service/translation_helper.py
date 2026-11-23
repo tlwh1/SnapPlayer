@@ -40,6 +40,7 @@ from core.infra.translation.prompt_utils import (
     count_spoken_chars,
     find_dubbing_overbudget_items,
     glossary_digest,
+    has_cross_line_translation_overlap,
     normalize_glossary,
     parse_json_translation_output,
     parse_numbered_output,
@@ -836,13 +837,23 @@ def translate_chunk_with_cache(
             risky_drafts: list[str] = []
             risky_hints: list[dict[str, Any]] = []
             risky_regs: list[Optional[str]] = []
+            risky_tags_list: list[list[str]] = []
+            risky_neighbors_list: list[list[tuple[str, str]]] = []
+
+            def _plan_draft_text(pos: int) -> str:
+                if pos < 0 or pos >= len(plan):
+                    return ""
+                p_item = plan[pos]
+                if any(i in unresolved_indices for i in p_item.indices):
+                    return ""
+                if not all(i in translated_map for i in p_item.indices):
+                    return ""
+                return " ".join(translated_map[i] for i in p_item.indices).strip()
 
             for plan_pos, item in enumerate(plan):
-                if any(i in unresolved_indices for i in item.indices):
+                combined_draft = _plan_draft_text(plan_pos)
+                if not combined_draft:
                     continue
-                if not all(i in translated_map for i in item.indices):
-                    continue
-                combined_draft = " ".join(translated_map[i] for i in item.indices).strip()
                 if not selective_reflection and not has_foreign_script_bleed(combined_draft, target_lang=target_lang):
                     continue
                 base_hint = dict(call_hints[plan_pos] or {})
@@ -861,12 +872,27 @@ def translate_chunk_with_cache(
                     expected_register=exp_reg,
                     glossary_terms=glossary_keys,
                 )
+                neighbors: list[tuple[str, str]] = []
+                for nb_pos in (plan_pos - 1, plan_pos + 1):
+                    nb_draft = _plan_draft_text(nb_pos)
+                    if nb_draft:
+                        neighbors.append((plan[nb_pos].source_text, nb_draft))
+                        if selective_reflection and has_cross_line_translation_overlap(
+                            item.source_text,
+                            combined_draft,
+                            plan[nb_pos].source_text,
+                            nb_draft,
+                        ):
+                            if "neighbor_duplicate" not in risks:
+                                risks.append("neighbor_duplicate")
                 if risks:
                     risky_positions.append(plan_pos)
                     risky_srcs.append(item.source_text)
                     risky_drafts.append(combined_draft)
                     risky_hints.append(base_hint)
                     risky_regs.append(exp_reg)
+                    risky_tags_list.append(list(risks))
+                    risky_neighbors_list.append(neighbors)
 
             if risky_positions:
                 sel_kwargs: dict[str, object] = {
@@ -895,7 +921,7 @@ def translate_chunk_with_cache(
                     sel_refined = None
 
                 if not isinstance(sel_refined, list) or len(sel_refined) != len(risky_positions):
-                    sel_refined = list(risky_drafts) if has_any_bleed else None
+                    sel_refined = list(risky_drafts) if (has_any_bleed or any(risky_tags_list)) else None
 
                 if isinstance(sel_refined, list) and len(sel_refined) == len(risky_positions):
                     upgraded_indices: list[int] = []
@@ -903,6 +929,8 @@ def translate_chunk_with_cache(
                         zip(risky_positions, risky_drafts, sel_refined, risky_regs)
                     ):
                         item = plan[plan_pos]
+                        orig_tags = risky_tags_list[r_idx]
+                        nb_pairs = risky_neighbors_list[r_idx]
                         ref_clean = clean_translation_response(ref_raw) or orig_draft
                         candidates = [orig_draft]
                         if ref_clean != orig_draft:
@@ -917,6 +945,11 @@ def translate_chunk_with_cache(
                             expected_register=exp_reg,
                             glossary_terms=glossary_keys,
                         )
+                        if nb_pairs and any(
+                            has_cross_line_translation_overlap(item.source_text, ref_clean, n_src, n_tgt)
+                            for n_src, n_tgt in nb_pairs
+                        ):
+                            rem_risks.append("neighbor_duplicate")
                         if rem_risks and has_custom_refine and _supports_kwarg(translator.refine_batch, "temperature"):
                             try:
                                 alt_kwargs = dict(sel_kwargs)
@@ -932,17 +965,34 @@ def translate_chunk_with_cache(
                                 return []
                             except Exception:
                                 pass
-                        if (
+                        need_isolated_retranslate = (
                             "untranslated_cjk" in rem_risks
+                            or "missing_negation" in orig_tags
+                            or "neighbor_duplicate" in orig_tags
+                            or "missing_negation" in rem_risks
+                            or "neighbor_duplicate" in rem_risks
+                        )
+                        if (
+                            need_isolated_retranslate
                             and item.source_text not in orig_draft
                         ):
                             try:
+                                isolated_ctx = (
+                                    []
+                                    if (
+                                        "missing_negation" in orig_tags
+                                        or "neighbor_duplicate" in orig_tags
+                                        or "missing_negation" in rem_risks
+                                        or "neighbor_duplicate" in rem_risks
+                                    )
+                                    else context_before
+                                )
                                 fresh_out = _call_translate_batch(
                                     translator,
                                     [item.source_text],
                                     source_lang=source_lang,
                                     target_lang=target_lang,
-                                    context_before=context_before,
+                                    context_before=isolated_ctx,
                                     glossary=norm_glossary,
                                     line_hints=[risky_hints[r_idx]],
                                     temperature=0.55,
@@ -982,6 +1032,7 @@ def translate_chunk_with_cache(
                             target_lang=target_lang,
                             expected_register=exp_reg,
                             glossary_terms=glossary_keys,
+                            neighbor_pairs=nb_pairs,
                         )
                         expanded = _expand_plan_output(plan_pos, best_cand)
                         exp_indices = [p[0] for p in expanded]

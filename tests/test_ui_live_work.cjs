@@ -1097,3 +1097,43 @@ test("setupCustomPlayerHud wires close buttons for popovers and supports 0.05x m
   elements.get("liveHudSpeedCloseBtn").listeners.get("click")[0](clickEvt());
   assert.equal(speedPop.classList.contains("hidden"), true);
 });
+
+test("liveAutoScrollCtrl pauses auto-resume while video is paused and resumes on play when auto-scroll is checked", () => {
+  const { ctx } = bootUiRuntime();
+  ctx.requestAnimationFrame = () => 1;
+  ctx.cancelAnimationFrame = () => {};
+  const getEl = (id) => ctx.document.getElementById(id);
+  const liveVideo = getEl("liveVideo");
+  const autoChk = getEl("liveAutoScroll");
+  const wrap = getEl("liveTranscriptWrap");
+  const statusEl = getEl("liveAutoScrollStatus");
+  const resumeBtn = getEl("liveAutoScrollResumeBtn");
+  autoChk.checked = true;
+  autoChk.listeners.get("change")[0]({ target: autoChk });
+  wrap.clientHeight = 300;
+  wrap.scrollHeight = 1200;
+  liveVideo.paused = true;
+  liveVideo.ended = false;
+  ctx.setupCustomPlayerHud(liveVideo);
+
+  const fireWheel = () => wrap.listeners.get("wheel")[0]({ ctrlKey: false, deltaY: 120, deltaX: 0 });
+
+  // 1) 일시정지 상태에서 휠 스크롤 시 '5초 후 자동 복귀' 카운트다운 대신 일시정지 수동 상태만 표시
+  fireWheel();
+  assert.match(resumeBtn.textContent, /일시정지 · 수동 스크롤 중/);
+  assert.equal(statusEl.textContent, "수동 (일시정지)");
+  assert.equal(ctx.isLiveAutoScrollReady(), false);
+
+  // 2) 영상이 재생되면 체크박스가 켜져 있으므로 자동 스크롤 복귀로 전환됨
+  liveVideo.paused = false;
+  (liveVideo.listeners.get("play") || []).forEach((fn) => fn());
+  assert.equal(ctx.isLiveAutoScrollReady(), true);
+  assert.equal(resumeBtn.textContent, "▶ 자동 스크롤로 복귀했습니다");
+
+  // 3) 재생 중 휠 스크롤 시에는 기존 5초 카운트다운 표시, 일시정지 이벤트 시 카운트다운 중단
+  fireWheel();
+  assert.match(resumeBtn.textContent, /5초 후 자동 복귀/);
+  liveVideo.paused = true;
+  (liveVideo.listeners.get("pause") || []).forEach((fn) => fn());
+  assert.match(resumeBtn.textContent, /일시정지 · 수동 스크롤 중/);
+});
