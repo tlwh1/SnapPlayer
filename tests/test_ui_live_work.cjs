@@ -987,7 +987,7 @@ test("YouTube link paste boots thumbnail overlay, waiting skeleton, and global p
   };
 
   // 1) 전역 paste 이벤트로 유튜브 URL 붙여넣기 즉시 부트 오버레이 + 썸네일 + 스켈레톤 대기 카드가 표시됨
-  for (const modalId of ["settingsModal", "savedVideosModal", "modelManagerModal", "vocabModal", "appDialogModal"]) {
+  for (const modalId of ["settingsModal", "savedVideosModal", "modelManagerModal", "vocabModal", "lexiconModal", "appDialogModal"]) {
     ctx.document.getElementById(modalId).classList.add("hidden");
   }
   state.mode = "player";

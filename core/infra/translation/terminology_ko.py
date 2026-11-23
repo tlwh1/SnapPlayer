@@ -603,9 +603,7 @@ def extract_matching_terminology_hints(
     existing_glossary: Optional[str] = None,
     max_entries: int = 12,
 ) -> list[str]:
-    """현재 배치 원문에 등장한 도메인 용어만 골라 프롬프트용 힌트(`term=ko`) 목록을 반환합니다."""
-    if not is_korean_target_lang(target_lang) or not is_english_or_auto_source(source_lang):
-        return []
+    """현재 배치 원문에 등장한 사용자 통합 사전(Lexicon) 및 내장 도메인 용어만 골라 프롬프트용 힌트를 반환합니다."""
     line_list = [str(x or "").strip() for x in lines if str(x or "").strip()]
     if not line_list:
         return []
@@ -614,8 +612,38 @@ def extract_matching_terminology_hints(
 
     hints: list[str] = []
     seen_terms: set[str] = set()
+
+    # 1) 사용자 통합 사전(Lexicon) 최우선 주입 (모든 언어쌍 지원, 배치 원문 매칭 항목만 O(1) 추출)
+    try:
+        from core.service.lexicon_service import get_default_lexicon_service
+
+        lex_svc = get_default_lexicon_service()
+    except Exception:
+        lex_svc = None
+    if lex_svc is not None:
+        lex_hints, _ = lex_svc.extract_prompt_hints(
+            line_list,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            max_entries=max_entries,
+        )
+        for lh in lex_hints:
+            term_part = lh.split("=", 1)[0].strip()
+            low = term_part.lower()
+            if not term_part or low in seen_terms:
+                continue
+            seen_terms.add(low)
+            custom_keys.add(low)
+            hints.append(lh)
+            if len(hints) >= max_entries:
+                return hints
+
+    # 2) 내장 영→한 도메인 전문용어 규칙 (사용자 용어집·Lexicon에 없는 용어만 보충)
+    if not is_korean_target_lang(target_lang) or not is_english_or_auto_source(source_lang):
+        return hints
+
     for rule in _BUILTIN_EN_KO_RULES:
-        if rule.term in seen_terms:
+        if rule.term.lower() in seen_terms:
             continue
         if _is_overridden_by_glossary(rule, custom_keys):
             continue
@@ -623,7 +651,7 @@ def extract_matching_terminology_hints(
             continue
         if not _rule_context_matches(rule, combined_source):
             continue
-        seen_terms.add(rule.term)
+        seen_terms.add(rule.term.lower())
         note_suffix = f" ({rule.prompt_note})" if rule.prompt_note else ""
         hints.append(f"{rule.term}={rule.preferred_ko}{note_suffix}")
         if len(hints) >= max_entries:
@@ -639,7 +667,7 @@ def format_terminology_hints_block(
     existing_glossary: Optional[str] = None,
     max_entries: int = 12,
 ) -> str:
-    """KV Prefix Cache를 깨지 않고 유저 프롬프트에 삽입할 도메인 용어 힌트 블록을 생성합니다."""
+    """KV Prefix Cache를 깨지 않고 유저 프롬프트에 삽입할 도메인·사용자 사전 용어 힌트 블록을 생성합니다."""
     hints = extract_matching_terminology_hints(
         lines,
         source_lang=source_lang,
@@ -650,8 +678,13 @@ def format_terminology_hints_block(
     if not hints:
         return ""
     rows = "\n".join(f"- {entry}" for entry in hints)
+    if is_korean_target_lang(target_lang):
+        return (
+            "[Domain Terminology Hints - use these natural Korean terms, NEVER literal calques]\n"
+            f"{rows}\n\n"
+        )
     return (
-        "[Domain Terminology Hints - use these natural Korean terms, NEVER literal calques]\n"
+        "[Custom Lexicon & Terminology Hints - MUST follow these preferred translations]\n"
         f"{rows}\n\n"
     )
 
@@ -665,18 +698,49 @@ def correct_korean_translation_calques(
     batch_source_context: str = "",
     custom_glossary: Optional[str] = None,
 ) -> str:
-    """원문과 한국어 번역문 양쪽을 대조해 명백한 직역 오역만 교정하고 조사도 자동 보정합니다."""
+    """원문과 번역문 양쪽을 대조해 사용자 통합 사전(Lexicon) 교정 및 내장 영→한 직역 오역을 교정합니다."""
     src = str(source_text or "").strip()
     tgt = str(translated_text or "").strip()
     if not src or not tgt:
         return tgt
-    if not is_korean_target_lang(target_lang) or not is_english_or_auto_source(source_lang):
-        return tgt
 
-    combined_ctx = f"{batch_source_context} {src}".strip() if batch_source_context else src
+    fixed = (
+        sanitize_korean_mixed_script_bleed(tgt, target_lang=target_lang or "ko")
+        if is_korean_target_lang(target_lang)
+        else tgt
+    )
     custom_keys = extract_custom_glossary_keys(custom_glossary)
 
-    fixed = sanitize_korean_mixed_script_bleed(tgt, target_lang=target_lang or "ko")
+    # 1) 사용자 통합 사전(Lexicon) 결정적 교정 최우선 적용 (모든 언어쌍 지원)
+    try:
+        from core.service.lexicon_service import get_default_lexicon_service
+
+        lex_svc = get_default_lexicon_service()
+    except Exception:
+        lex_svc = None
+    if lex_svc is not None:
+        fixed, _ = lex_svc.apply_subtitle_corrections(
+            src,
+            fixed,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            record_hits=True,
+        )
+        lex_hints, _ = lex_svc.extract_prompt_hints(
+            [src],
+            source_lang=source_lang,
+            target_lang=target_lang,
+            max_entries=16,
+        )
+        for lh in lex_hints:
+            key = lh.split("=", 1)[0].strip().lower()
+            if key:
+                custom_keys.add(key)
+
+    if not is_korean_target_lang(target_lang) or not is_english_or_auto_source(source_lang):
+        return fixed
+
+    combined_ctx = f"{batch_source_context} {src}".strip() if batch_source_context else src
     for rule in _BUILTIN_EN_KO_RULES:
         if rule.calque_pattern is None:
             continue

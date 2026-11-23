@@ -1,0 +1,586 @@
+"""언어쌍별 통합 자막(Subtitle)·음성 발음(TTS) 사전 매칭·교정·핫워드·팩 관리 서비스."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+import hashlib
+import json
+import re
+import threading
+from typing import Any, Iterable, Optional, Sequence
+
+from core.domain.lexicon import (
+    LexiconEntry,
+    LexiconRepositoryInterface,
+    normalize_lexicon_lang,
+    parse_avoid_variants,
+)
+from core.infra.korean_josa import sub_with_korean_josa
+
+_LATIN_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+_PROPER_PHRASE_RE = re.compile(
+    r"\b(?:[A-Z][A-Za-z0-9+\-']*(?:\s+(?:[A-Z0-9][A-Za-z0-9+\-.']*|v?\d+(?:\.\d+)*)){0,2}|[A-Z]{2,}[0-9]*)\b"
+)
+_KO_TRAILING_JOSA_RE = re.compile(r"(에서|에게|으로|이야|은|는|이|가|을|를|의|에|로|와|과|도|만|야)$")
+_EN_SENTENCE_STARTERS = frozenset(
+    {
+        "i", "we", "you", "they", "he", "she", "it",
+        "the", "a", "an", "this", "that", "these", "those",
+        "there", "here", "here's", "there's", "let's", "it's",
+        "and", "but", "so", "or", "if", "when", "while", "where", "what", "why", "how",
+        "in", "on", "at", "for", "from", "with", "about", "into", "over", "after", "before",
+        "today", "now", "just", "also", "then", "first", "next", "finally",
+        "try", "use", "using", "open", "check", "watch", "see", "meet", "get", "make", "take", "run",
+    }
+)
+_KO_JOSA_PAIR_GROUPS = (
+    {"은", "는"},
+    {"이", "가"},
+    {"을", "를"},
+    {"와", "과"},
+    {"로", "으로"},
+    {"야", "이야"},
+)
+
+
+def _josa_compatible(j1: str, j2: str) -> bool:
+    if not j1 or not j2:
+        return False
+    if j1 == j2:
+        return True
+    return any(j1 in grp and j2 in grp for grp in _KO_JOSA_PAIR_GROUPS)
+
+
+def _build_term_pattern(term: str, *, allow_korean_josa_tail: bool = False) -> re.Pattern[str]:
+    """영문/숫자 및 CJK 용어 특성에 맞는 경계 안전 정규식을 컴파일합니다."""
+    clean = str(term or "").strip()
+    escaped = re.escape(clean)
+    starts_alnum = bool(clean and _LATIN_ALNUM_RE.match(clean[0]))
+    ends_alnum = bool(clean and _LATIN_ALNUM_RE.match(clean[-1]))
+    starts_hangul = bool(clean and re.match(r"[가-힣]", clean[0]))
+
+    prefix = r"(?<![A-Za-z0-9])" if starts_alnum else (r"(?<![가-힣])" if starts_hangul else "")
+    if allow_korean_josa_tail:
+        if ends_alnum:
+            suffix = r"(?=$|[\s.,?!~·:;/()\[\]\"'“”‘’가-힣])"
+        else:
+            suffix = r"(?=$|[\s.,?!~·:;/()\[\]\"'“”‘’]|(?:은|는|이|가|을|를|의|에|에서|에게|로|으로|와|과|도|만|께|야|이야|랑|이랑|부터|까지|처럼|보다|마다|조차|마저|밖에))"
+    else:
+        suffix = r"(?![A-Za-z0-9])" if ends_alnum else ""
+    flags = re.IGNORECASE if _LATIN_ALNUM_RE.search(clean) else 0
+    return re.compile(f"{prefix}{escaped}{suffix}", flags)
+
+
+@dataclass(frozen=True)
+class _CompiledLexiconRule:
+    entry: LexiconEntry
+    src_pattern: re.Pattern[str]
+    src_in_tgt_pattern: re.Pattern[str]
+    avoid_patterns: tuple[re.Pattern[str], ...]
+
+
+class LexiconService:
+    """통합 자막·TTS 사전 매칭, 번역 Tier 1/2 교정, TTS 발음 맵, ASR 핫워드 및 JSON 팩 관리 서비스."""
+
+    def __init__(self, repo: LexiconRepositoryInterface) -> None:
+        self._repo = repo
+        self._cache_lock = threading.RLock()
+        self._compiled_cache: dict[tuple[int, str, str, str], tuple[_CompiledLexiconRule, ...]] = {}
+
+    @property
+    def repo(self) -> LexiconRepositoryInterface:
+        return self._repo
+
+    def _get_compiled_rules(
+        self,
+        source_lang: Optional[str],
+        target_lang: Optional[str],
+        *,
+        media_identity: str = "",
+    ) -> tuple[_CompiledLexiconRule, ...]:
+        norm_src = normalize_lexicon_lang(source_lang, default="auto")
+        norm_tgt = normalize_lexicon_lang(target_lang, default="ko")
+        clean_media = str(media_identity or "").strip()
+        ver = self._repo.version
+        cache_key = (ver, norm_src, norm_tgt, clean_media)
+        with self._cache_lock:
+            cached = self._compiled_cache.get(cache_key)
+            if cached is not None:
+                return cached
+
+        entries = self._repo.list_entries(
+            source_lang=None if norm_src == "auto" else norm_src,
+            target_lang=norm_tgt,
+            media_identity=clean_media,
+            enabled_only=True,
+            limit=2000,
+        )
+        # 최장 일치 우선(예: 'Gemini 4' > 'Gemini'), 동일 길이는 media 스코프 > priority 우선
+        entries.sort(
+            key=lambda e: (
+                0 if e.scope == "media" else 1,
+                -len(e.source_term),
+                -int(e.priority),
+                int(e.id),
+            )
+        )
+        is_ko_tgt = norm_tgt == "ko"
+        compiled: list[_CompiledLexiconRule] = []
+        for entry in entries:
+            if not entry.source_term.strip():
+                continue
+            src_pat = _build_term_pattern(entry.source_term, allow_korean_josa_tail=False)
+            src_in_tgt = _build_term_pattern(entry.source_term, allow_korean_josa_tail=is_ko_tgt)
+            av_pats = tuple(
+                _build_term_pattern(av, allow_korean_josa_tail=is_ko_tgt)
+                for av in sorted(entry.avoid_variants, key=len, reverse=True)
+                if av.strip() and av.strip().lower() != entry.subtitle_target.strip().lower()
+            )
+            compiled.append(
+                _CompiledLexiconRule(
+                    entry=entry,
+                    src_pattern=src_pat,
+                    src_in_tgt_pattern=src_in_tgt,
+                    avoid_patterns=av_pats,
+                )
+            )
+        result = tuple(compiled)
+        with self._cache_lock:
+            if len(self._compiled_cache) > 64:
+                self._compiled_cache.clear()
+            self._compiled_cache[cache_key] = result
+        return result
+
+    def extract_prompt_hints(
+        self,
+        lines: Iterable[str],
+        *,
+        source_lang: Optional[str] = "en",
+        target_lang: Optional[str] = "ko",
+        media_identity: str = "",
+        max_entries: int = 16,
+    ) -> tuple[list[str], str]:
+        """현재 번역 배치 원문에 실제 등장한 사전 항목만 추출해 (힌트 목록, 부분 캐시 다이제스트)를 반환합니다."""
+        line_list = [str(x or "").strip() for x in lines if str(x or "").strip()]
+        if not line_list:
+            return [], ""
+        combined_source = " ".join(line_list)
+        rules = self._get_compiled_rules(source_lang, target_lang, media_identity=media_identity)
+        if not rules:
+            return [], ""
+
+        hints: list[str] = []
+        sig_items: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for rule in rules:
+            e = rule.entry
+            term_key = e.source_term.strip().lower()
+            if term_key in seen_keys:
+                continue
+            if not rule.src_pattern.search(combined_source):
+                continue
+            seen_keys.add(term_key)
+            avoid_note = ""
+            if e.avoid_variants:
+                avoid_note = f" (NOT {', '.join(e.avoid_variants[:3])})"
+            hints.append(f"{e.source_term}={e.subtitle_target}{avoid_note}")
+            sig_items.append(
+                {
+                    "s": term_key,
+                    "t": e.subtitle_target,
+                    "a": list(e.avoid_variants),
+                }
+            )
+            if len(hints) >= max_entries:
+                break
+
+        if not sig_items:
+            return [], ""
+        raw_sig = json.dumps(sig_items, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(raw_sig.encode("utf-8")).hexdigest()[:10]
+        return hints, digest
+
+    def apply_subtitle_corrections(
+        self,
+        source_text: str,
+        translated_text: str,
+        *,
+        source_lang: Optional[str] = "en",
+        target_lang: Optional[str] = "ko",
+        media_identity: str = "",
+        record_hits: bool = True,
+    ) -> tuple[str, list[int]]:
+        """원문에 매칭된 사전 항목 기준으로 오역 금지어·미번역 원문을 자막 표기(subtitle_target)로 교정합니다."""
+        src = str(source_text or "").strip()
+        tgt = str(translated_text or "").strip()
+        if not src or not tgt:
+            return tgt, []
+
+        norm_tgt = normalize_lexicon_lang(target_lang, default="ko")
+        is_ko_tgt = norm_tgt == "ko"
+        rules = self._get_compiled_rules(source_lang, target_lang, media_identity=media_identity)
+        if not rules:
+            return tgt, []
+
+        fixed = tgt
+        hit_ids: list[int] = []
+        matched_src_spans: list[tuple[int, int]] = []
+
+        for rule in rules:
+            src_matches = list(rule.src_pattern.finditer(src))
+            if not src_matches:
+                continue
+            # 이미 더 긴 사전 용어(예: 'Gemini 4')가 점유한 원문 구간만 존재하는 하위 용어('Gemini')는
+            # 하위 치환으로 상위 표기를 덮어쓰지 않도록 건너뜀
+            has_uncovered = any(
+                not any(s <= m.start() and m.end() <= e for s, e in matched_src_spans)
+                for m in src_matches
+            )
+            if not has_uncovered:
+                continue
+            for m in src_matches:
+                matched_src_spans.append((m.start(), m.end()))
+
+            entry = rule.entry
+            target_rep = entry.subtitle_target.strip()
+            if not target_rep:
+                continue
+            changed = False
+
+            # 1) 명시된 오역/금지 변형('제미니4' 등) 결정적 교정
+            for av_pat in rule.avoid_patterns:
+                if av_pat.search(fixed):
+                    if is_ko_tgt:
+                        fixed = sub_with_korean_josa(av_pat, lambda _m, rep=target_rep: rep, fixed)
+                    else:
+                        fixed = av_pat.sub(target_rep, fixed)
+                    changed = True
+
+            # 2) 번역문에 원어 표기('Gemini 4')가 그대로 남은 경우 지정 자막 표기('제미나이 4')로 치환
+            if entry.source_term.strip().lower() != target_rep.lower() and rule.src_in_tgt_pattern.search(fixed):
+                if is_ko_tgt:
+                    fixed = sub_with_korean_josa(
+                        rule.src_in_tgt_pattern,
+                        lambda _m, rep=target_rep: rep,
+                        fixed,
+                    )
+                else:
+                    fixed = rule.src_in_tgt_pattern.sub(target_rep, fixed)
+                changed = True
+
+            if changed or (target_rep.lower() in fixed.lower()):
+                hit_ids.append(entry.id)
+
+        if record_hits and hit_ids:
+            try:
+                self._repo.increment_hits(hit_ids)
+            except Exception:
+                pass
+        return fixed, hit_ids
+
+    def build_tts_pronunciation_map(
+        self,
+        *,
+        target_lang: Optional[str] = "ko",
+        source_lang: Optional[str] = "auto",
+        media_identity: str = "",
+    ) -> dict[str, str]:
+        """TTS 음성 합성에 적용할 커스텀 발음 치환 사전(`원문/자막표기/오역어 -> TTS발음`)을 생성합니다."""
+        rules = self._get_compiled_rules(source_lang, target_lang, media_identity=media_identity)
+        if not rules:
+            return {}
+        out: dict[str, str] = {}
+        for rule in rules:
+            e = rule.entry
+            spoken = e.effective_tts_target
+            if not spoken:
+                continue
+            # 1) 자막 표기('제미나이 4') -> TTS 발음('제미나이 포') (다를 때만)
+            if e.subtitle_target and e.subtitle_target.strip().lower() != spoken.lower():
+                out.setdefault(e.subtitle_target.strip(), spoken)
+            # 2) 원문('Gemini 4') -> TTS 발음('제미나이 포') (다를 때만)
+            if e.source_term and e.source_term.strip().lower() != spoken.lower():
+                out.setdefault(e.source_term.strip(), spoken)
+            # 3) 오역 금지어('제미니4') -> TTS 발음('제미나이 포')
+            for av in e.avoid_variants:
+                if av.strip() and av.strip().lower() != spoken.lower():
+                    out.setdefault(av.strip(), spoken)
+        return out
+
+    def preview_transform(
+        self,
+        *,
+        source_text: str,
+        translated_text: str = "",
+        source_lang: Optional[str] = "en",
+        target_lang: Optional[str] = "ko",
+        media_identity: str = "",
+        draft_entry: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """현재 사전(+ 선택적 미저장 초안)을 적용한 최종 자막 표기와 TTS 발음 텍스트를 시뮬레이션합니다."""
+        from core.service.tts_dubbing_service import normalize_tts_text
+
+        src = str(source_text or "").strip()
+        sub_in = str(translated_text or src).strip()
+        sub_out, hit_ids = self.apply_subtitle_corrections(
+            src,
+            sub_in,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            media_identity=media_identity,
+            record_hits=False,
+        )
+        tts_map = self.build_tts_pronunciation_map(
+            target_lang=target_lang,
+            source_lang=source_lang,
+            media_identity=media_identity,
+        )
+
+        # 모달에서 아직 저장 전 입력 중인 초안(draft_entry)도 즉시 시뮬레이션 반영
+        if isinstance(draft_entry, dict):
+            d_src = str(draft_entry.get("source_term") or "").strip()
+            d_sub = str(draft_entry.get("subtitle_target") or "").strip() or d_src
+            d_tts = str(draft_entry.get("tts_target") or "").strip() or d_sub
+            d_av = parse_avoid_variants(draft_entry.get("avoid_variants"))
+            is_ko_tgt = normalize_lexicon_lang(target_lang, default="ko") == "ko"
+            if d_src and _build_term_pattern(d_src).search(src):
+                for av in sorted(d_av, key=len, reverse=True):
+                    av_pat = _build_term_pattern(av, allow_korean_josa_tail=is_ko_tgt)
+                    if av_pat.search(sub_out):
+                        sub_out = (
+                            sub_with_korean_josa(av_pat, lambda _m, rep=d_sub: rep, sub_out)
+                            if is_ko_tgt
+                            else av_pat.sub(d_sub, sub_out)
+                        )
+                if d_src.lower() != d_sub.lower():
+                    s_pat = _build_term_pattern(d_src, allow_korean_josa_tail=is_ko_tgt)
+                    if s_pat.search(sub_out):
+                        sub_out = (
+                            sub_with_korean_josa(s_pat, lambda _m, rep=d_sub: rep, sub_out)
+                            if is_ko_tgt
+                            else s_pat.sub(d_sub, sub_out)
+                        )
+            if d_sub and d_tts and d_sub.lower() != d_tts.lower():
+                tts_map[d_sub] = d_tts
+            if d_src and d_tts and d_src.lower() != d_tts.lower():
+                tts_map[d_src] = d_tts
+            for av in d_av:
+                if av.lower() != d_tts.lower():
+                    tts_map[av] = d_tts
+
+        tts_out = normalize_tts_text(
+            sub_out,
+            lang=normalize_lexicon_lang(target_lang, default="ko"),
+            custom_pronunciations=tts_map,
+        )
+        return {
+            "source_text": src,
+            "subtitle_before": sub_in,
+            "subtitle_after": sub_out,
+            "tts_text": tts_out,
+            "matched_entry_ids": hit_ids,
+        }
+
+    def get_asr_hotwords(
+        self,
+        *,
+        source_lang: Optional[str] = "auto",
+        media_identity: str = "",
+        max_terms: int = 10,
+    ) -> list[str]:
+        """사전에 등록된 원문 고유명사·전문용어를 ASR 핫워드 힌트로 공급합니다."""
+        norm_src = normalize_lexicon_lang(source_lang, default="auto")
+        entries = self._repo.list_entries(
+            source_lang=None if norm_src == "auto" else norm_src,
+            media_identity=str(media_identity or "").strip(),
+            enabled_only=True,
+            limit=200,
+        )
+        entries.sort(
+            key=lambda e: (
+                0 if e.scope == "media" else 1,
+                -int(e.hit_count),
+                -int(e.priority),
+                -len(e.source_term),
+            )
+        )
+        out: list[str] = []
+        seen: set[str] = set()
+        for e in entries:
+            term = e.source_term.strip()
+            if not term or len(term) < 2 or len(term) > 36:
+                continue
+            low = term.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            out.append(term)
+            if len(out) >= max_terms:
+                break
+        return out
+
+    def suggest_from_inline_edit(
+        self,
+        *,
+        source_text: str,
+        before_translated: str,
+        after_translated: str,
+        source_lang: Optional[str] = "en",
+        target_lang: Optional[str] = "ko",
+    ) -> Optional[dict[str, Any]]:
+        """사용자가 자막 카드에서 번역문을 수동 수정했을 때 사전 등록 초안을 자동 추론합니다."""
+        src = str(source_text or "").strip()
+        before = re.sub(r"\s+", " ", str(before_translated or "").strip())
+        after = re.sub(r"\s+", " ", str(after_translated or "").strip())
+        if not src or not before or not after or before == after:
+            return None
+
+        # 1) 수정 전/후 문자열의 변경 구간 추출 (어절 단위 우선, 실패 시 문자 단위)
+        b_words = before.split(" ")
+        a_words = after.split(" ")
+        sm = SequenceMatcher(None, b_words, a_words)
+        before_span = ""
+        after_span = ""
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag == "replace":
+                cand_b = " ".join(b_words[i1:i2]).strip(".,?!'\"“”‘’()[] ")
+                cand_a = " ".join(a_words[j1:j2]).strip(".,?!'\"“”‘’()[] ")
+                if cand_b and cand_a and len(cand_a) <= 32 and len(cand_b) <= 32:
+                    before_span, after_span = cand_b, cand_a
+                    break
+        if not before_span or not after_span:
+            return None
+
+        # 공통 또는 이형태(을/를, 이/가 등) 끝 조사(예: '제미니4를' -> '제미나이 4를'의 '를')를 양쪽에서 제거
+        m_jb = _KO_TRAILING_JOSA_RE.search(before_span)
+        m_ja = _KO_TRAILING_JOSA_RE.search(after_span)
+        if m_jb and m_ja and _josa_compatible(m_jb.group(1), m_ja.group(1)):
+            cand_sb = before_span[: m_jb.start()].strip()
+            cand_sa = after_span[: m_ja.start()].strip()
+            if len(cand_sb) >= 2 and len(cand_sa) >= 2 and cand_sb != cand_sa:
+                before_span, after_span = cand_sb, cand_sa
+        if not before_span or not after_span or before_span == after_span:
+            return None
+
+        # 2) 원문에서 가장 관련도 높은 고유명사/복합 표현(예: 'Gemini 4') 추정
+        candidates: list[str] = []
+        seen_c: set[str] = set()
+        for m in _PROPER_PHRASE_RE.finditer(src):
+            val = m.group(0).strip(".,?!'\" ")
+            # 문장 첫 대문자 일반 단어(예: "Try Gemini 4" -> "Gemini 4") 제거
+            parts = val.split()
+            while len(parts) >= 2 and parts[0].lower() in _EN_SENTENCE_STARTERS:
+                parts.pop(0)
+            val = " ".join(parts).strip(".,?!'\" ")
+            if val and val.lower() not in seen_c:
+                seen_c.add(val.lower())
+                candidates.append(val)
+        # 숫자가 변경 span에 포함되어 있으면 해당 숫자를 포함한 원문 구절을 최우선 선택
+        nums_in_after = set(re.findall(r"\d+(?:\.\d+)?", after_span))
+        chosen_src = ""
+        if nums_in_after and candidates:
+            for c in sorted(candidates, key=len, reverse=True):
+                if nums_in_after & set(re.findall(r"\d+(?:\.\d+)?", c)):
+                    chosen_src = c
+                    break
+        if not chosen_src and candidates:
+            # 문장 첫 단어 관사/대명사보다 2번째 이후 고유명사 또는 다어절 표현 우선
+            filtered = [c for c in candidates if c.lower() not in _EN_SENTENCE_STARTERS]
+            chosen_src = max(filtered or candidates, key=len)
+        if not chosen_src:
+            # CJK 원문 등 대문자 고유명사가 없으면 전체 원문이 짧을 때 원문을 후보로 제시
+            if len(src) <= 24:
+                chosen_src = src
+            else:
+                return None
+
+        return {
+            "source_lang": normalize_lexicon_lang(source_lang, default="en"),
+            "target_lang": normalize_lexicon_lang(target_lang, default="ko"),
+            "source_term": chosen_src,
+            "subtitle_target": after_span,
+            "tts_target": after_span,
+            "avoid_variants": [before_span] if before_span.lower() != after_span.lower() else [],
+        }
+
+    def export_pack(self, *, include_feedback: bool = True) -> dict[str, Any]:
+        """사전 엔트리와 선택적 피드백 로그/분석 통계를 JSON 팩으로 직렬화합니다."""
+        entries = self._repo.list_entries(limit=5000)
+        payload: dict[str, Any] = {
+            "schema_version": 1,
+            "entries": [
+                {
+                    "source_lang": e.source_lang,
+                    "target_lang": e.target_lang,
+                    "source_term": e.source_term,
+                    "subtitle_target": e.subtitle_target,
+                    "tts_target": e.tts_target,
+                    "avoid_variants": list(e.avoid_variants),
+                    "scope": e.scope,
+                    "domain_tag": e.domain_tag,
+                    "media_identity": e.media_identity,
+                    "priority": e.priority,
+                    "enabled": e.enabled,
+                    "note": e.note,
+                }
+                for e in entries
+            ],
+            "analytics": self._repo.get_analytics_summary(),
+        }
+        if include_feedback:
+            payload["feedback_events"] = [ev.to_dict() for ev in self._repo.list_feedback(limit=500)]
+        return payload
+
+    def import_pack(self, pack: dict[str, Any]) -> dict[str, int]:
+        """JSON 팩의 엔트리 목록을 일괄 upsert합니다."""
+        raw_entries = pack.get("entries") if isinstance(pack, dict) else None
+        if not isinstance(raw_entries, list):
+            raise ValueError("유효한 사전 JSON 팩 형식이 아닙니다 (`entries` 배열 필요).")
+        imported = 0
+        skipped = 0
+        for item in raw_entries:
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            src_term = str(item.get("source_term") or "").strip()
+            sub_tgt = str(item.get("subtitle_target") or "").strip()
+            tts_tgt = str(item.get("tts_target") or "").strip()
+            if not src_term or (not sub_tgt and not tts_tgt):
+                skipped += 1
+                continue
+            self._repo.upsert_entry(
+                source_lang=str(item.get("source_lang") or "en"),
+                target_lang=str(item.get("target_lang") or "ko"),
+                source_term=src_term,
+                subtitle_target=sub_tgt or src_term,
+                tts_target=tts_tgt,
+                avoid_variants=parse_avoid_variants(item.get("avoid_variants")),
+                scope=str(item.get("scope") or "global"),
+                domain_tag=str(item.get("domain_tag") or ""),
+                media_identity=str(item.get("media_identity") or ""),
+                priority=int(item.get("priority") or 100),
+                enabled=bool(item.get("enabled", True)),
+                note=str(item.get("note") or ""),
+                created_from="import",
+            )
+            imported += 1
+        return {"imported": imported, "skipped": skipped}
+
+
+_DEFAULT_LEXICON_LOCK = threading.RLock()
+_DEFAULT_LEXICON_SERVICE: Optional[LexiconService] = None
+
+
+def set_default_lexicon_service(service: Optional[LexiconService]) -> None:
+    """프로세스 전역에서 번역·TTS·ASR 계층이 공유할 기본 LexiconService를 등록합니다."""
+    global _DEFAULT_LEXICON_SERVICE
+    with _DEFAULT_LEXICON_LOCK:
+        _DEFAULT_LEXICON_SERVICE = service
+
+
+def get_default_lexicon_service() -> Optional[LexiconService]:
+    """등록된 기본 LexiconService를 반환합니다 (미등록 시 None)."""
+    with _DEFAULT_LEXICON_LOCK:
+        return _DEFAULT_LEXICON_SERVICE

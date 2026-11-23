@@ -8972,3 +8972,352 @@ html[data-sub-bg-style="soft"] .sub-color-preview-pill {
   }
 }
 
+/* 통합 자막 · TTS 발음 사전 모달 및 인라인 제안 UI */
+.pill-teal {
+  color: #5eead4;
+  border-color: rgba(20, 184, 166, 0.35);
+  background: rgba(15, 36, 36, 0.85);
+}
+
+.pill-teal:hover {
+  border-color: rgba(45, 212, 191, 0.65);
+  background: rgba(17, 50, 48, 0.95);
+}
+
+.lexicon-dialog {
+  max-width: 960px;
+  height: min(800px, 90vh);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lexicon-top-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lexicon-analytics-strip,
+.lexicon-pack-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lexicon-editor-card {
+  background: rgba(12, 18, 30, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lexicon-form-grid,
+.lexicon-form-row2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.lex-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 112px;
+}
+
+.lex-field-grow {
+  flex: 1 1 170px;
+}
+
+.lex-field label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.lex-field input[type="text"],
+.lex-field select {
+  padding: 6px 9px;
+  font-size: 12.5px;
+  border-radius: 8px;
+  border: 1px solid #28354f;
+  background: #0b111e;
+  color: var(--text);
+}
+
+.lex-tts-input-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.lex-tts-input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lex-form-submit {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.lexicon-preview-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(20, 30, 48, 0.75);
+  border: 1px dashed rgba(96, 165, 250, 0.28);
+  font-size: 12px;
+}
+
+.lex-preview-label {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.lex-preview-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+}
+
+.lex-preview-chip.is-tts {
+  background: rgba(15, 48, 44, 0.85);
+  color: #99f6e4;
+}
+
+.lexicon-status {
+  margin: 0;
+  font-size: 12px;
+  color: #86efac;
+}
+
+.lexicon-status.is-error {
+  color: #fca5a5;
+}
+
+.lexicon-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.lexicon-toolbar .vocab-search-input {
+  flex: 1 1 auto;
+}
+
+.lexicon-entries-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.lexicon-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  line-height: 1.7;
+}
+
+.lexicon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 38, 0.88);
+  border: 1px solid rgba(51, 65, 85, 0.55);
+}
+
+.lexicon-row.is-disabled {
+  opacity: 0.52;
+}
+
+.lexicon-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lexicon-row-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.lex-lang-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+
+.lex-src-term {
+  color: #f8fafc;
+}
+
+.lex-arrow {
+  color: var(--muted);
+}
+
+.lex-sub-badge {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(30, 58, 138, 0.35);
+  color: #dbeafe;
+}
+
+.lex-tts-badge {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(17, 94, 89, 0.35);
+  color: #99f6e4;
+}
+
+.lex-scope-chip,
+.lex-domain-chip,
+.lex-hit-chip,
+.lex-avoid-chip {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.lex-scope-chip {
+  background: rgba(51, 65, 85, 0.55);
+  color: #cbd5e1;
+}
+
+.lex-scope-chip.is-media {
+  background: rgba(124, 58, 237, 0.28);
+  color: #ddd6fe;
+}
+
+.lex-domain-chip {
+  background: rgba(14, 116, 144, 0.28);
+  color: #a5f3fc;
+}
+
+.lex-hit-chip {
+  background: rgba(22, 163, 74, 0.22);
+  color: #bbf7d0;
+}
+
+.lexicon-row-avoid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lex-avoid-chip {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+.lexicon-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.card-lexicon-btn {
+  appearance: none;
+  border: 1px solid rgba(45, 212, 191, 0.28);
+  background: rgba(15, 36, 36, 0.55);
+  color: #5eead4;
+  border-radius: 6px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.card-lexicon-btn:hover {
+  background: rgba(20, 83, 77, 0.78);
+  border-color: rgba(45, 212, 191, 0.65);
+}
+
+.lexicon-inline-suggest {
+  margin-top: 7px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(14, 34, 42, 0.92);
+  border: 1px solid rgba(45, 212, 191, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lex-sug-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #99f6e4;
+  font-weight: 600;
+}
+
+.lex-sug-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+}
+
+.lex-sug-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.lex-sug-fields input {
+  flex: 1 1 88px;
+  min-width: 72px;
+  padding: 4px 7px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(71, 85, 105, 0.7);
+  background: #0b111e;
+  color: var(--text);
+}
+
+.lex-sug-arrow {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+

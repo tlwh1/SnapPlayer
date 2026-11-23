@@ -129,6 +129,7 @@ from core.infra.media.preview_transcoder import MediaPreviewService
 from core.infra.media.stream_proxy import UpstreamMediaStreamProxy
 from core.infra.media.youtube_resolver import YouTubeResolver
 from core.infra.repository.chapter_repo import SqliteChapterRepository
+from core.infra.repository.lexicon_repo import SqliteLexiconRepository
 from core.infra.repository.summary_repo import SqliteSummaryRepository
 from core.infra.translation.registry import TranslatorRegistry
 from core.infra.tts.pronunciation_ko import SessionPronunciationResolver
@@ -141,6 +142,7 @@ from core.runtime_env import (
     release_cuda_memory,
 )
 from core.service.batch_queue_service import BatchQueueManager
+from core.service.lexicon_service import LexiconService, set_default_lexicon_service
 from core.service.live_player_service import LivePlayerManager
 from core.service.model_manager_service import ModelStorageService
 from core.service.pipeline_service import PipelineService
@@ -245,6 +247,11 @@ dictionary_service = DictionaryLookupService(
 vocabulary_repo = SqliteVocabularyRepository(
     settings.resolve_path(Path("data/vocabulary.db")),
 )
+lexicon_repo = SqliteLexiconRepository(
+    settings.resolve_path(Path("data/lexicon.db")),
+)
+lexicon_service = LexiconService(lexicon_repo)
+set_default_lexicon_service(lexicon_service)
 asr_probe_registry = shared_asr_registry
 tts_registry = TtsEngineRegistry(settings)
 tts_dubbing_service = TtsDubbingService(

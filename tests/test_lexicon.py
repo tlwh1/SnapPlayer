@@ -1,0 +1,430 @@
+"""언어쌍별 통합 자막·TTS 발음 사전(Lexicon) 단위 및 API 통합 테스트."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from core.domain.models import AsrSegment
+from core.infra.repository.lexicon_repo import SqliteLexiconRepository
+from core.infra.translation.terminology_ko import (
+    correct_korean_translation_calques,
+    extract_matching_terminology_hints,
+)
+from core.service.lexicon_service import (
+    LexiconService,
+    get_default_lexicon_service,
+    set_default_lexicon_service,
+)
+from core.service.translation_helper import translation_batch_cache_keys
+from core.service.tts_dubbing_service import normalize_tts_text
+
+
+def test_lexicon_repo_crud_scope_and_feedback_analytics(tmp_path: Path) -> None:
+    repo = SqliteLexiconRepository(tmp_path / "lexicon.db")
+    initial_version = repo.version
+    assert initial_version >= 1
+    assert repo.count_entries() == 0
+
+    e1 = repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Gemini",
+        subtitle_target="제미나이",
+        tts_target="제미나이",
+        avoid_variants=["제미니"],
+        domain_tag="AI",
+    )
+    assert e1.id > 0
+    assert repo.version == initial_version + 1
+    assert e1.avoid_variants == ("제미니",)
+
+    # 동일 언어쌍+원문+스코프 재등록 시 중복 생성 없이 갱신(upsert)
+    e1_dup = repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="gemini",
+        subtitle_target="제미나이",
+        tts_target="제미나이",
+        avoid_variants=["제미니", "게미니"],
+    )
+    assert e1_dup.id == e1.id
+    assert repo.count_entries() == 1
+    assert e1_dup.avoid_variants == ("제미니", "게미니")
+
+    # 특정 영상 전용(media) 스코프는 전역(global)과 공존하며 해당 media 조회 시 함께 반환
+    e_media = repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Gemini",
+        subtitle_target="제미나이 스튜디오",
+        tts_target="제미나이 스튜디오",
+        scope="media",
+        media_identity="yt:abc123",
+    )
+    assert e_media.id != e1.id
+    only_global = repo.list_entries(source_lang="en", target_lang="ko", media_identity="")
+    assert [e.id for e in only_global] == [e1.id]
+    with_media = repo.list_entries(source_lang="en", target_lang="ko", media_identity="yt:abc123")
+    assert {e.id for e in with_media} == {e1.id, e_media.id}
+
+    # hit_count 증가 및 피드백 로그/분석 요약
+    repo.increment_hits([e1.id])
+    ev = repo.record_feedback(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Gemini 4",
+        source_sentence="We launched Gemini 4.",
+        before_subtitle="제미니4를 출시했습니다.",
+        after_subtitle="제미나이 4를 출시했습니다.",
+        after_tts="제미나이 포",
+        translator_model="gemma3-12b",
+    )
+    assert ev.id > 0
+    summary = repo.get_analytics_summary()
+    assert summary["total_entries"] == 2
+    assert summary["enabled_entries"] == 2
+    assert summary["feedback_events_count"] == 1
+    assert summary["top_hit_entries"][0]["source_term"] == "gemini"
+    assert summary["top_hit_entries"][0]["hit_count"] == 1
+
+    # 비활성화 및 삭제
+    updated = repo.update_entry(e1.id, enabled=False)
+    assert updated is not None and updated.enabled is False
+    assert repo.count_entries(enabled_only=True) == 1
+    assert repo.delete_entry(e1.id) is True
+    assert repo.delete_entry(e1.id) is False
+
+
+def test_lexicon_service_longest_match_josa_and_tts_pronunciation(tmp_path: Path) -> None:
+    repo = SqliteLexiconRepository(tmp_path / "lexicon.db")
+    svc = LexiconService(repo)
+
+    repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Gemini",
+        subtitle_target="제미나이",
+        tts_target="제미나이",
+        avoid_variants=["제미니"],
+    )
+    repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Gemini 4",
+        subtitle_target="제미나이 4",
+        tts_target="제미나이 포",
+        avoid_variants=["제미니4", "제미니 4"],
+    )
+
+    # 1) 최장 일치('Gemini 4' > 'Gemini') + 오역 금지어('제미니4') + 조사 보존('를')
+    fixed, hits = svc.apply_subtitle_corrections(
+        "Today we tested Gemini 4 in production.",
+        "오늘 프로덕션에서 제미니4를 테스트했습니다.",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert fixed == "오늘 프로덕션에서 제미나이 4를 테스트했습니다."
+    assert len(hits) == 1
+
+    # 2) 번역문에 원어('Gemini 4')가 그대로 남은 경우도 자막 표기로 치환 + 조사 보정
+    fixed_raw, _ = svc.apply_subtitle_corrections(
+        "Gemini 4 is super fast.",
+        "Gemini 4은 정말 빠릅니다.",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert fixed_raw == "제미나이 4는 정말 빠릅니다."
+
+    # 3) TTS 발음 변환: '제미나이 4를' -> '제미나이 포를'
+    tts_map = svc.build_tts_pronunciation_map(source_lang="en", target_lang="ko")
+    assert tts_map["제미나이 4"] == "제미나이 포"
+    tts_out = normalize_tts_text(fixed, lang="ko", custom_pronunciations=tts_map)
+    assert "제미나이 포를" in tts_out
+    assert "4" not in tts_out
+
+    # 4) 저장 전 초안(draft_entry) 포함 실시간 preview 시뮬레이션
+    preview = svc.preview_transform(
+        source_text="Claude 4 works well with Gemini 4.",
+        translated_text="클로드4가 제미니4와 잘 동작합니다.",
+        source_lang="en",
+        target_lang="ko",
+        draft_entry={
+            "source_term": "Claude 4",
+            "subtitle_target": "클로드 4",
+            "tts_target": "클로드 포",
+            "avoid_variants": ["클로드4"],
+        },
+    )
+    assert preview["subtitle_after"] == "클로드 4가 제미나이 4와 잘 동작합니다."
+    assert "클로드 포가" in preview["tts_text"]
+    assert "제미나이 포와" in preview["tts_text"]
+
+
+def test_lexicon_multilingual_pairs_and_non_korean_tts(tmp_path: Path) -> None:
+    repo = SqliteLexiconRepository(tmp_path / "lexicon.db")
+    svc = LexiconService(repo)
+
+    repo.upsert_entry(
+        source_lang="en",
+        target_lang="ja",
+        source_term="Gemini 4",
+        subtitle_target="Gemini 4",
+        tts_target="ジェミニフォー",
+        avoid_variants=["ジェミニ4"],
+    )
+
+    fixed, _ = svc.apply_subtitle_corrections(
+        "Gemini 4 is here.",
+        "ジェミニ4が登場しました。",
+        source_lang="en",
+        target_lang="ja",
+    )
+    assert fixed == "Gemini 4が登場しました。"
+
+    tts_map = svc.build_tts_pronunciation_map(source_lang="en", target_lang="ja")
+    tts_ja = normalize_tts_text(fixed, lang="ja", custom_pronunciations=tts_map)
+    assert tts_ja == "ジェミニフォーが登場しました。"
+
+
+def test_lexicon_partial_cache_key_isolation_and_terminology_override(tmp_path: Path) -> None:
+    prev = get_default_lexicon_service()
+    repo = SqliteLexiconRepository(tmp_path / "lexicon.db")
+    svc = LexiconService(repo)
+    set_default_lexicon_service(svc)
+    try:
+        unrelated_segs = [AsrSegment(index=1, start_sec=0.0, end_sec=2.0, text="The weather is sunny today.", language="en")]
+        gemini_segs = [AsrSegment(index=2, start_sec=2.0, end_sec=4.0, text="Let's benchmark Gemini 4 right now.", language="en")]
+
+        keys_unrelated_before = translation_batch_cache_keys(
+            "gemma3-12b",
+            unrelated_segs,
+            context_before=[],
+            line_hints=[],
+            source_lang="en",
+            target_lang="ko",
+        )
+        keys_gemini_before = translation_batch_cache_keys(
+            "gemma3-12b",
+            gemini_segs,
+            context_before=[],
+            line_hints=[],
+            source_lang="en",
+            target_lang="ko",
+        )
+
+        # 사전에 Gemini 4 추가
+        repo.upsert_entry(
+            source_lang="en",
+            target_lang="ko",
+            source_term="Gemini 4",
+            subtitle_target="제미나이 4",
+            tts_target="제미나이 포",
+            avoid_variants=["제미니4"],
+        )
+
+        keys_unrelated_after = translation_batch_cache_keys(
+            "gemma3-12b",
+            unrelated_segs,
+            context_before=[],
+            line_hints=[],
+            source_lang="en",
+            target_lang="ko",
+        )
+        keys_gemini_after = translation_batch_cache_keys(
+            "gemma3-12b",
+            gemini_segs,
+            context_before=[],
+            line_hints=[],
+            source_lang="en",
+            target_lang="ko",
+        )
+
+        # 무관한 문장의 캐시 키는 유지되고, 매칭 문장의 캐시 키만 부분 무효화되어야 함
+        assert keys_unrelated_after == keys_unrelated_before
+        assert keys_gemini_after != keys_gemini_before
+
+        # terminology_ko 힌트 추출 및 결정적 교정에도 즉시 연동
+        hints = extract_matching_terminology_hints(
+            [s.text for s in gemini_segs],
+            source_lang="en",
+            target_lang="ko",
+        )
+        assert any("Gemini 4=제미나이 4" in h for h in hints)
+        fixed = correct_korean_translation_calques(
+            "Let's benchmark Gemini 4 right now.",
+            "지금 바로 제미니4를 벤치마크해 봅시다.",
+            source_lang="en",
+            target_lang="ko",
+        )
+        assert fixed == "지금 바로 제미나이 4를 벤치마크해 봅시다."
+    finally:
+        set_default_lexicon_service(prev)
+
+
+def test_lexicon_suggest_from_inline_edit_and_pack_roundtrip(tmp_path: Path) -> None:
+    repo = SqliteLexiconRepository(tmp_path / "lexicon.db")
+    svc = LexiconService(repo)
+
+    # 1) 조사 '를'이 공통으로 붙은 편집에서 정확히 용어만 분리
+    s1 = svc.suggest_from_inline_edit(
+        source_text="I tried Gemini 4 today.",
+        before_translated="오늘 제미니4를 써봤어.",
+        after_translated="오늘 제미나이 4를 써봤어.",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert s1 is not None
+    assert s1["source_term"] == "Gemini 4"
+    assert s1["subtitle_target"] == "제미나이 4"
+    assert s1["avoid_variants"] == ["제미니4"]
+
+    # 2) '제미니' -> '제미나이' 편집 시 '제미나이' 끝 글자 '이'가 조사로 오인 삭제되지 않아야 함
+    s2 = svc.suggest_from_inline_edit(
+        source_text="Google announced Gemini today.",
+        before_translated="구글이 오늘 제미니 발표했어.",
+        after_translated="구글이 오늘 제미나이 발표했어.",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert s2 is not None
+    assert s2["subtitle_target"] == "제미나이"
+    assert s2["avoid_variants"] == ["제미니"]
+
+    # 3) ASR 핫워드 추출 및 JSON 팩 Export / Import 라운드트립
+    repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="Gemini 4",
+        subtitle_target="제미나이 4",
+        tts_target="제미나이 포",
+        avoid_variants=["제미니4"],
+        domain_tag="AI",
+    )
+    assert "Gemini 4" in svc.get_asr_hotwords(source_lang="en")
+
+    pack = svc.export_pack(include_feedback=True)
+    assert pack["schema_version"] == 1
+    assert len(pack["entries"]) == 1
+
+    repo2 = SqliteLexiconRepository(tmp_path / "lexicon2.db")
+    svc2 = LexiconService(repo2)
+    imported = svc2.import_pack(pack)
+    assert imported == {"imported": 1, "skipped": 0}
+    items2 = repo2.list_entries()
+    assert len(items2) == 1
+    assert items2[0].source_term == "Gemini 4"
+    assert items2[0].tts_target == "제미나이 포"
+
+
+def test_lexicon_api_endpoints_and_live_session_side_effect(tmp_path: Path, monkeypatch) -> None:
+    import server as srv
+
+    prev_default = get_default_lexicon_service()
+    test_repo = SqliteLexiconRepository(tmp_path / "api_lexicon.db")
+    test_svc = LexiconService(test_repo)
+    monkeypatch.setattr(srv, "lexicon_repo", test_repo)
+    monkeypatch.setattr(srv, "lexicon_service", test_svc)
+    set_default_lexicon_service(test_svc)
+
+    class _DummySession:
+        def __init__(self) -> None:
+            self.called_with: Any = None
+
+        def apply_lexicon_to_segments(self, lexicon_service: Any) -> dict[str, Any]:
+            self.called_with = lexicon_service
+            return {
+                "updated_indices": [2],
+                "updated_segments": [{"index": 2, "translated_text": "제미나이 4가 나왔습니다."}],
+                "tts_invalidate_indices": [2],
+            }
+
+    dummy_session = _DummySession()
+    monkeypatch.setattr(srv.player_manager, "get_session", lambda sid: dummy_session if sid == "sess-1" else None)
+
+    client = TestClient(srv.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    try:
+        # POST /api/lexicon
+        res = client.post(
+            "/api/lexicon",
+            json={
+                "source_lang": "en",
+                "target_lang": "ko",
+                "source_term": "Gemini 4",
+                "subtitle_target": "제미나이 4",
+                "tts_target": "제미나이 포",
+                "avoid_variants": ["제미니4"],
+                "domain_tag": "AI",
+                "apply_to_session_id": "sess-1",
+                "feedback_source_sentence": "Gemini 4 is out.",
+                "feedback_before_subtitle": "제미니4가 나왔습니다.",
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["ok"] is True
+        entry_id = body["item"]["id"]
+        assert body["enabled_total"] == 1
+        assert body["applied"]["updated_indices"] == [2]
+        assert dummy_session.called_with is test_svc
+
+        # GET /api/lexicon
+        res_list = client.get("/api/lexicon", params={"source_lang": "en", "target_lang": "ko"})
+        assert res_list.status_code == 200
+        list_data = res_list.json()
+        assert len(list_data["items"]) == 1
+        assert list_data["analytics"]["feedback_events_count"] == 1
+
+        # POST /api/lexicon/preview
+        res_prev = client.post(
+            "/api/lexicon/preview",
+            json={
+                "source_lang": "en",
+                "target_lang": "ko",
+                "source_text": "Gemini 4 is amazing.",
+                "translated_text": "제미니4는 놀랍습니다.",
+            },
+        )
+        assert res_prev.status_code == 200
+        prev_data = res_prev.json()
+        assert prev_data["subtitle_after"] == "제미나이 4는 놀랍습니다."
+        assert "제미나이 포는" in prev_data["tts_text"]
+
+        # POST /api/lexicon/suggest-from-edit
+        res_sug = client.post(
+            "/api/lexicon/suggest-from-edit",
+            json={
+                "source_lang": "en",
+                "target_lang": "ko",
+                "source_text": "Try Gemini 4 now.",
+                "before_translated": "지금 제미니4를 써보세요.",
+                "after_translated": "지금 제미나이 4를 써보세요.",
+            },
+        )
+        assert res_sug.status_code == 200
+        assert res_sug.json()["suggestion"]["source_term"] == "Gemini 4"
+
+        # PATCH /api/lexicon/{id}
+        res_patch = client.patch(f"/api/lexicon/{entry_id}", json={"enabled": False})
+        assert res_patch.status_code == 200
+        assert res_patch.json()["item"]["enabled"] is False
+        assert res_patch.json()["enabled_total"] == 0
+
+        # GET /api/lexicon/export & POST /api/lexicon/import
+        res_exp = client.get("/api/lexicon/export")
+        assert res_exp.status_code == 200
+        pack = res_exp.json()
+        assert len(pack["entries"]) == 1
+
+        res_imp = client.post("/api/lexicon/import", json={"pack": pack})
+        assert res_imp.status_code == 200
+        assert res_imp.json()["imported"] == 1
+
+        # DELETE /api/lexicon/{id}
+        res_del = client.delete(f"/api/lexicon/{entry_id}")
+        assert res_del.status_code == 200
+        assert res_del.json()["total"] == 0
+    finally:
+        set_default_lexicon_service(prev_default)

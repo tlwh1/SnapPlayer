@@ -45,7 +45,7 @@ _VERSION_RE = re.compile(r"\bv\.?(\d+(?:\.\d+)+)\b", re.IGNORECASE)
 _VS_TOKEN_RE = re.compile(r"(?<=\s)vs\.?(?=\s|$)", re.IGNORECASE)
 _HAS_SPEECH_CHAR_RE = re.compile(r"[0-9A-Za-z가-힣ぁ-んァ-ヶ一-龥]")
 _KO_TTS_DISALLOWED_RE = re.compile(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶ一-龥\s.,?!]")
-_GEN_TTS_DISALLOWED_RE = re.compile(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶ一-龥\s.,?!'’\-。、？！]")
+_GEN_TTS_DISALLOWED_RE = re.compile(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶー一-龥\s.,?!'’\-。、？！]")
 _JSON_TTS_ARTIFACT_RE = re.compile(r"\(\s*\}\s*\)\s*,?\s*\{?|\}\s*,?\s*\{|\{\s*\}|^\s*[)\]]+\s*,?\s*")
 _DECORATIVE_TTS_SYMBOL_RE = re.compile(r"(?:>{2,}|<{2,}|[▶▷♪♫★☆※•·]+|ㅡ{2,}|─{2,}|—{2,}|--+)")
 _MAX_TTS_CHARS = 280
@@ -79,6 +79,21 @@ def normalize_tts_text(
             text,
             custom_pronunciations=custom_pronunciations,
         )
+    elif custom_pronunciations:
+        # 비한국어(영·일·중 등) 출력 시에도 사용자 통합 사전의 TTS 발음 치환을 최장 일치로 적용
+        pairs = sorted(
+            ((str(k).strip(), str(v).strip()) for k, v in custom_pronunciations.items() if str(k).strip() and str(v).strip()),
+            key=lambda p: len(p[0]),
+            reverse=True,
+        )
+        for src_p, dst_p in pairs:
+            if src_p.lower() == dst_p.lower():
+                continue
+            starts_alnum = bool(re.match(r"[A-Za-z0-9]", src_p[0]))
+            ends_alnum = bool(re.match(r"[A-Za-z0-9]", src_p[-1]))
+            pre = r"(?<![A-Za-z0-9])" if starts_alnum else ""
+            suf = r"(?![A-Za-z0-9])" if ends_alnum else ""
+            text = re.sub(rf"{pre}{re.escape(src_p)}{suf}", lambda _m, d=dst_p: d, text, flags=re.IGNORECASE)
     text = re.sub(r"\s*\.{3,}\s*|…+", ", ", text)
     text = re.sub(r"\s*→\s*", "에서 ", text)
     # TTS 발화 안정성을 위해 글자·공백·문장부호(. , ? !) 외 특수문자·괄호·단독 자모 ㅡ 제거

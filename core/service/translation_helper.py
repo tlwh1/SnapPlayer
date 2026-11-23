@@ -98,12 +98,31 @@ def translation_storage_key(model_cache_key: str) -> str:
 def translation_batch_cache_keys(
     model_cache_key: str, segments: list[AsrSegment], *, context_before: list[str],
     line_hints: list[dict[str, Any]], glossary: str = "", max_line_chars: int = 22,
-    reflection: bool = False,
+    reflection: bool = False, source_lang: str = "auto", target_lang: str = "ko",
 ) -> list[str]:
-    """Cache exact translation inputs, including neighbouring cues and pacing hints."""
-    payload = {"context": context_before, "sources": [s.text for s in segments],
-               "hints": line_hints, "glossary": normalize_glossary(glossary),
-               "line_chars": max_line_chars, "reflection": reflection}
+    """Cache exact translation inputs, including neighbouring cues, pacing hints, and matched lexicon entries."""
+    payload: dict[str, Any] = {
+        "context": context_before,
+        "sources": [s.text for s in segments],
+        "hints": line_hints,
+        "glossary": normalize_glossary(glossary),
+        "line_chars": max_line_chars,
+        "reflection": reflection,
+    }
+    try:
+        from core.service.lexicon_service import get_default_lexicon_service
+
+        lex_svc = get_default_lexicon_service()
+        if lex_svc is not None:
+            _, lex_digest = lex_svc.extract_prompt_hints(
+                [s.text for s in segments],
+                source_lang=source_lang,
+                target_lang=target_lang,
+            )
+            if lex_digest:
+                payload["lexicon"] = lex_digest
+    except Exception:
+        pass
     digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
                                        separators=(",", ":")).encode("utf-8")).hexdigest()
     return [f"{translation_storage_key(model_cache_key)}|ctx={digest}|cue={i}"
@@ -458,6 +477,7 @@ def translate_chunk_with_cache(
         model_cache_key, asr_chunk, context_before=context_before, line_hints=all_hints,
         glossary=norm_glossary, max_line_chars=max_line_chars,
         reflection=bool(reflection_pass or defer_cache_write),
+        source_lang=source_lang, target_lang=target_lang,
     )
     translated_map: dict[int, str] = {}
     hit_indices: set[int] = set()

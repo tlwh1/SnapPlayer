@@ -169,7 +169,22 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
     ref_cache_key = ""
 
     sess = srv.player_manager.get_session(req.session_id) if req.session_id else None
-    custom_pronunciations = srv.tts_pronunciation_resolver.get_session_map(req.session_id)
+    session_pronunciations = srv.tts_pronunciation_resolver.get_session_map(req.session_id)
+    media_id = str(getattr(getattr(sess, "options", None), "video_path", "") or "") if sess is not None else ""
+    src_lang = str(getattr(sess, "detected_language", "") or getattr(getattr(sess, "options", None), "source_lang", "auto") or "auto") if sess is not None else "auto"
+    lexicon_pronunciations = (
+        srv.lexicon_service.build_tts_pronunciation_map(
+            target_lang=req.lang,
+            source_lang=src_lang,
+            media_identity=media_id,
+        )
+        if hasattr(srv, "lexicon_service") and srv.lexicon_service is not None
+        else {}
+    )
+    # 사용자 통합 사전(Lexicon) 발음이 세션 자동 추론 발음보다 항상 최우선 적용됨
+    custom_pronunciations = dict(session_pronunciations or {})
+    if lexicon_pronunciations:
+        custom_pronunciations.update(lexicon_pronunciations)
     if (req.lang or "ko").strip().lower().startswith("ko") and sess is not None:
         preview_norm = normalize_tts_text(
             req.text,

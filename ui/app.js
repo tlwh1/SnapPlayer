@@ -5832,6 +5832,7 @@ function upsertLiveTranscriptCard(seg) {
           </button>
         </div>
         <div style="display:inline-flex;align-items:center;gap:4px;">
+          <button type="button" class="card-lexicon-btn" title="이 대사의 용어·TTS 발음을 통합 사전에 등록">사전+</button>
           <button type="button" class="card-edit-src-btn" title="원문 자막 직접 수정">✎</button>
           <button type="button" class="card-star-btn live-star-btn" title="이 문장을 단어장에 스크랩">☆</button>
           <span class="hint-text" style="margin:0;">#${seg.index}</span>
@@ -5852,6 +5853,11 @@ function upsertLiveTranscriptCard(seg) {
         metaEvt.stopPropagation();
         inlineSpeakerToggleCtrl.toggleGender(card);
       }
+    });
+    card.querySelector(".card-lexicon-btn")?.addEventListener("click", (btnEvt) => {
+      btnEvt.stopPropagation();
+      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+      window.SubstreamLexicon?.openQuickAddForSegment?.(target);
     });
     card.querySelector(".live-star-btn")?.addEventListener("click", (btnEvt) => {
       btnEvt.stopPropagation();
@@ -5965,6 +5971,7 @@ function upsertLiveTranscriptCard(seg) {
       setLiveCardEditedMark(card, seg.index, true, "final");
       liveOverlayCtrl.sync();
       queueLiveSegmentPatch(seg.index, { translated_text: nextVal }, { immediate: true, syncSidecars: false, invalidateTts: true });
+      window.SubstreamLexicon?.maybeSuggestFromInlineEdit?.(card, target, prevVal, nextVal);
       return true;
     };
     editor.title = "수정 후 Enter 또는 포커스 해제 시 자동 반영";
@@ -10815,6 +10822,9 @@ el("wideBrandBtn")?.addEventListener("click", () => {
 el("wideVocabBtn")?.addEventListener("click", () => {
   el("vocabModalBtn")?.click();
 });
+el("wideLexiconBtn")?.addEventListener("click", () => {
+  el("lexiconModalBtn")?.click();
+});
 el("wideSettingsBtn")?.addEventListener("click", () => {
   el("tabSettingsBtn")?.click();
 });
@@ -10916,7 +10926,7 @@ document.addEventListener("paste", (e) => {
   const tag = String(active?.tagName || "").toUpperCase();
   const editingField = tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || active?.isContentEditable;
   if (editingField) return;
-  const blockingModalIds = ["settingsModal", "savedVideosModal", "modelManagerModal", "vocabModal", "appDialogModal"];
+  const blockingModalIds = ["settingsModal", "savedVideosModal", "modelManagerModal", "vocabModal", "lexiconModal", "appDialogModal"];
   if (blockingModalIds.some((id) => el(id) && !el(id).classList.contains("hidden"))) return;
   const rawClip = e.clipboardData?.getData("text") || "";
   const pasted = cleanClipboardMediaInput(rawClip);
@@ -11302,4 +11312,33 @@ batchSummaryCtrl = createSummaryController({
 
 el("videoPreview")?.addEventListener("timeupdate", () => {
   batchSummaryCtrl.syncPlaybackTime(Number(el("videoPreview")?.currentTime || 0));
+});
+
+window.SubstreamLexicon?.initLexiconManager?.({
+  getActiveSessionId: () => state.liveSessionId || null,
+  getCurrentMediaIdentity: () => state.liveVideoPath || "",
+  getDefaultSourceLang: () => {
+    const raw = String(state.liveDetectedLang || el("playerSourceLang")?.value || "en").trim().toLowerCase();
+    return raw && raw !== "auto" ? raw : "en";
+  },
+  getDefaultTargetLang: () => String(el("playerTargetLang")?.value || "ko").trim().toLowerCase() || "ko",
+  getActiveTranslatorModel: () => String(el("playerLlmModel")?.value || "").trim(),
+  getTtsOptions: () => ({
+    engine: String(state.liveTtsEngine || el("liveTtsEngineSelect")?.value || "supertonic"),
+    voiceId: String(state.liveTtsVoice || el("liveTtsVoiceSelect")?.value || "auto"),
+    speed: Number(state.liveTtsSpeed || el("liveTtsSpeedSelect")?.value || 1.08),
+  }),
+  showToast: (title, msg, isErr = false) => showToast(title, msg, isErr),
+  onAppliedToSession: (applied) => {
+    if (!applied) return;
+    const updSegs = Array.isArray(applied.updated_segments) ? applied.updated_segments : [];
+    for (const seg of updSegs) {
+      upsertLiveSegment(seg);
+    }
+    const ttsIndices = Array.isArray(applied.tts_invalidate_indices) ? applied.tts_invalidate_indices : [];
+    if (ttsIndices.length && typeof liveTtsDubber?.invalidateSegments === "function") {
+      liveTtsDubber.invalidateSegments(ttsIndices);
+    }
+    liveOverlayCtrl?.sync?.();
+  },
 });

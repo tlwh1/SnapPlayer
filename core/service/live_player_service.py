@@ -1518,13 +1518,26 @@ class LivePlayerSession:
         return merged
 
     def _effective_asr_hotwords(self) -> str:
-        """메타데이터 기본 핫워드와 자동 용어집 원어 키워드를 중복 없이 결합합니다."""
+        """메타데이터 기본 핫워드·사용자 통합 사전(Lexicon)·자동 용어집 원어 키워드를 중복 없이 결합합니다."""
         parts: list[str] = []
         seen: set[str] = set()
         raw_base = str(getattr(self.options, "asr_hotwords", "") or "").strip()
         with self._auto_glossary_lock:
             raw_auto = self._auto_glossary_hotwords
-        for chunk in (raw_base, raw_auto):
+        lex_terms: list[str] = []
+        try:
+            from core.service.lexicon_service import get_default_lexicon_service
+
+            lex_svc = get_default_lexicon_service()
+            if lex_svc is not None:
+                lex_terms = lex_svc.get_asr_hotwords(
+                    source_lang=self.detected_language or self.options.source_lang,
+                    media_identity=str(self.options.video_path or ""),
+                    max_terms=8,
+                )
+        except Exception:
+            lex_terms = []
+        for chunk in (raw_base, ", ".join(lex_terms), raw_auto):
             if not chunk:
                 continue
             for tok in chunk.split(","):
@@ -1535,13 +1548,69 @@ class LivePlayerSession:
                     parts.append(clean)
         joined = ""
         picked: list[str] = []
-        for item in parts[:14]:
+        for item in parts[:16]:
             cand = ", ".join([*picked, item]) if picked else item
-            if len(cand) > 160:
+            if len(cand) > 180:
                 break
             picked.append(item)
             joined = cand
         return joined
+
+    def apply_lexicon_to_segments(self, lexicon_service: Any) -> dict[str, Any]:
+        """현재 세션의 이미 생성된 자막에 최신 통합 사전(Lexicon)을 즉시 반영하고 SSE로 전파합니다."""
+        if lexicon_service is None:
+            return {"updated_indices": [], "tts_invalidate_indices": []}
+        media_id = str(self.options.video_path or "")
+        src_lang = self.detected_language or self.options.source_lang or "auto"
+        tgt_lang = self._effective_target_lang(src_lang)
+        tts_map = lexicon_service.build_tts_pronunciation_map(
+            target_lang=tgt_lang,
+            source_lang=src_lang,
+            media_identity=media_id,
+        )
+        tts_keys_low = [k.lower() for k in tts_map.keys() if k]
+
+        updated_subs: list[SubtitleSegment] = []
+        tts_invalidate: list[int] = []
+        with self._cond:
+            for seg in self._segments:
+                orig_ko = str(seg.translated_text or "")
+                flat_ko = re.sub(r"\s*\n\s*", " ", orig_ko).strip()
+                fixed_flat, hit_ids = lexicon_service.apply_subtitle_corrections(
+                    seg.source_text,
+                    flat_ko,
+                    source_lang=seg.source_lang or src_lang,
+                    target_lang=seg.target_lang or tgt_lang,
+                    media_identity=media_id,
+                    record_hits=False,
+                )
+                wrapped = wrap_korean_subtitle(
+                    fixed_flat,
+                    max_line_chars=self.options.max_line_chars,
+                    target_lang=seg.target_lang or tgt_lang,
+                )
+                if wrapped and wrapped != orig_ko:
+                    seg.translated_text = wrapped
+                    updated_subs.append(seg)
+                    tts_invalidate.append(int(seg.index))
+                elif hit_ids or any(k in flat_ko.lower() or k in str(seg.source_text or "").lower() for k in tts_keys_low):
+                    tts_invalidate.append(int(seg.index))
+
+            for upd in updated_subs:
+                self._publish_locked(
+                    {
+                        "type": "subtitle_update",
+                        "session_id": self.session_id,
+                        "segment": upd.to_dict(),
+                    }
+                )
+        if updated_subs:
+            self._maybe_persist_incremental(min_interval_sec=0.0)
+        return {
+            "updated_indices": [int(s.index) for s in updated_subs],
+            "updated_segments": [s.to_dict() for s in updated_subs],
+            "tts_invalidate_indices": sorted(set(tts_invalidate)),
+        }
 
     def _maybe_start_auto_glossary(self, translator: Any, epoch_gen: int) -> None:
         """첫 대사 구간 확보 후 백그라운드에서 1회 고유명사·전문용어 용어집을 자동 추출합니다."""

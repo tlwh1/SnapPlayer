@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -385,3 +385,74 @@ class AutoRoutingConfigUpdateRequest(BaseModel):
     """자동 스마트 ASR 언어별 라우팅 선호 모델 설정 요청."""
 
     ja_preset: Literal["accurate_v3", "anime_whisper"] = "accurate_v3"
+
+
+class LexiconUpsertRequest(BaseModel):
+    """언어쌍별 통합 자막 표기·TTS 발음 사전 등록/갱신 요청."""
+
+    source_lang: str = "en"
+    target_lang: str = "ko"
+    source_term: str = Field(..., min_length=1, max_length=120)
+    subtitle_target: str = Field(default="", max_length=160)
+    tts_target: str = Field(default="", max_length=160)
+    avoid_variants: list[str] | str = Field(default_factory=list)
+    scope: Literal["global", "media"] = "global"
+    domain_tag: str = Field(default="", max_length=48)
+    media_identity: str = Field(default="", max_length=320)
+    priority: int = Field(default=100, ge=1, le=999)
+    enabled: bool = True
+    note: str = Field(default="", max_length=240)
+    created_from: str = Field(default="manual", max_length=24)
+    apply_to_session_id: Optional[str] = Field(default=None, max_length=128)
+    feedback_source_sentence: str = Field(default="", max_length=400)
+    feedback_before_subtitle: str = Field(default="", max_length=400)
+    feedback_after_subtitle: str = Field(default="", max_length=400)
+    feedback_before_tts: str = Field(default="", max_length=400)
+    feedback_translator_model: str = Field(default="", max_length=120)
+    feedback_tts_engine: str = Field(default="", max_length=48)
+
+
+class LexiconUpdateRequest(BaseModel):
+    """통합 사전 엔트리 부분 수정 요청."""
+
+    source_lang: Optional[str] = None
+    target_lang: Optional[str] = None
+    source_term: Optional[str] = Field(default=None, max_length=120)
+    subtitle_target: Optional[str] = Field(default=None, max_length=160)
+    tts_target: Optional[str] = Field(default=None, max_length=160)
+    avoid_variants: Optional[list[str] | str] = None
+    scope: Optional[Literal["global", "media"]] = None
+    domain_tag: Optional[str] = Field(default=None, max_length=48)
+    media_identity: Optional[str] = Field(default=None, max_length=320)
+    priority: Optional[int] = Field(default=None, ge=1, le=999)
+    enabled: Optional[bool] = None
+    note: Optional[str] = Field(default=None, max_length=240)
+    apply_to_session_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class LexiconPreviewRequest(BaseModel):
+    """통합 사전 자막 표기 및 TTS 발음 변환 실시간 시뮬레이션 요청."""
+
+    source_text: str = Field(default="", max_length=500)
+    translated_text: str = Field(default="", max_length=500)
+    source_lang: str = "en"
+    target_lang: str = "ko"
+    media_identity: str = ""
+    draft_entry: Optional[dict[str, Any]] = None
+
+
+class LexiconSuggestFromEditRequest(BaseModel):
+    """자막 인라인 교정 diff 기반 원클릭 사전 제안 요청."""
+
+    source_text: str = Field(..., min_length=1, max_length=500)
+    before_translated: str = Field(..., min_length=1, max_length=500)
+    after_translated: str = Field(..., min_length=1, max_length=500)
+    source_lang: str = "en"
+    target_lang: str = "ko"
+
+
+class LexiconImportRequest(BaseModel):
+    """통합 사전 JSON 팩 일괄 가져오기 요청."""
+
+    pack: dict[str, Any]
+    apply_to_session_id: Optional[str] = Field(default=None, max_length=128)

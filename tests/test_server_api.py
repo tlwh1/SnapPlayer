@@ -766,11 +766,22 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
         "liveInlineFullscreenBtn",
         "appShell",
         "wideBrandBtn",
+        "wideLexiconBtn",
         "wideVocabBtn",
         "wideSettingsBtn",
         "wideExitBtn",
+        "lexiconModalBtn",
+        "lexiconCountPill",
+        "lexiconModal",
+        "lexTtsTestBtn",
+        "lexSaveBtn",
+        "lexPreviewSubtitleOut",
+        "lexPreviewTtsOut",
+        "lexExportJsonBtn",
+        "lexImportJsonBtn",
     ):
         assert f'id="{elem_id}"' in html
+    assert "modules/lexicon-modal.js" in html
 
     assert ".app-shell.is-wide-mode .topbar" in css
     assert ".cp-hud" in css

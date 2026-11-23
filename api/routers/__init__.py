@@ -1,6 +1,7 @@
 """SnapPlayer 도메인별 FastAPI 라우터 모음."""
 
 from api.routers.jobs import router as jobs_router
+from api.routers.lexicon import router as lexicon_router
 from api.routers.media import router as media_router
 from api.routers.player import router as player_router
 from api.routers.summary_vocab import router as summary_vocab_router
@@ -13,12 +14,14 @@ ALL_ROUTERS = (
     jobs_router,
     player_router,
     summary_vocab_router,
+    lexicon_router,
     tts_router,
 )
 
 __all__ = [
     "ALL_ROUTERS",
     "jobs_router",
+    "lexicon_router",
     "media_router",
     "player_router",
     "summary_vocab_router",

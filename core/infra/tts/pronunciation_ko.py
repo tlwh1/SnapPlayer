@@ -360,8 +360,11 @@ def _apply_custom_pronunciations(text: str, custom_map: Optional[Mapping[str, st
     for src, dst in items:
         if src.lower() == dst.lower():
             continue
+        starts_alnum = bool(re.match(r"[A-Za-z0-9]", src[0]))
+        starts_hangul = bool(re.match(r"[가-힣]", src[0]))
+        prefix = r"(?<![A-Za-z0-9])" if starts_alnum else (r"(?<![가-힣])" if starts_hangul else "")
         pattern = re.compile(
-            rf"(?<![A-Za-z0-9]){re.escape(src)}(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+            rf"{prefix}{re.escape(src)}(?=$|[\s.,?!~·:;/()\[\]가-힣])",
             re.IGNORECASE,
         )
         out = sub_with_korean_josa(pattern, lambda _m, d=dst: d, out)
