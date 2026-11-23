@@ -930,7 +930,11 @@ def translate_chunk_with_cache(
                     ):
                         item = plan[plan_pos]
                         orig_tags = risky_tags_list[r_idx]
-                        nb_pairs = risky_neighbors_list[r_idx]
+                        nb_pairs = [
+                            (plan[nb_pos].source_text, _plan_draft_text(nb_pos))
+                            for nb_pos in (plan_pos - 1, plan_pos + 1)
+                            if _plan_draft_text(nb_pos)
+                        ] or risky_neighbors_list[r_idx]
                         ref_clean = clean_translation_response(ref_raw) or orig_draft
                         candidates = [orig_draft]
                         if ref_clean != orig_draft:

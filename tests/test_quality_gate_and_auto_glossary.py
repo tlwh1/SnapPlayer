@@ -431,3 +431,59 @@ def test_cross_line_shift_and_missing_negation_detected_and_rescued(tmp_path: Pa
     assert any("waterfall" in call_texts[0] and ctx == [] for call_texts, ctx in tr.isolated_calls)
     assert out[0].translated_text == "폭포 전체에 집중하려는 건 아니고,"
     assert out[1].translated_text == "내가 제일 재밌다고 생각하는 작은 부분들만 골랐어."
+
+    # 3) 한국어 조사·어미 변형('사실은/시작일' vs '사실/시작이')이 껴 있는 인접 줄 앞당김 중복도 탐지·구제
+    s9 = "showing us that sometimes what looks like the end"
+    s10 = "can actually be the beginning of something new."
+    t9_dup = "가끔은 끝처럼 보이는 게 사실은 시작일 수도 있다는 걸 보여주지."
+    t10_dup = "사실 새로운 시작이 될 수도 있거든."
+    assert detect_context_echo_or_shift([s9, s10], [t9_dup, t10_dup]) is True
+    assert has_cross_line_translation_overlap(s9, t9_dup, s10, t10_dup) is True
+
+    # 정상 분할 번역에는 오탐이 없어야 함
+    t9_clean = "가끔은 끝처럼 보이는 게 어떤 건지 보여주는데,"
+    t10_clean = "사실은 새로운 시작이 될 수도 있거든."
+    assert has_cross_line_translation_overlap(s9, t9_clean, s10, t10_clean) is False
+    assert has_cross_line_translation_overlap(
+        "We shoot landscapes every weekend.",
+        "우리는 주말마다 풍경 사진을 찍어.",
+        "My friend enjoys street portraits.",
+        "내 친구는 거리 인물 사진을 좋아해.",
+    ) is False
+
+    class StemOverlapRescueTranslator:
+        def translate_batch(self, texts, *, on_group_translated=None, context_before=None, **kwargs):
+            if len(texts) == 2:
+                out = [t9_dup, t10_dup]
+                if on_group_translated is not None:
+                    on_group_translated([0, 1], out)
+                return out
+            if "looks like the end" in texts[0]:
+                return [t9_clean]
+            return [t10_clean]
+
+        def refine_batch(self, sources, drafts, **kwargs):
+            return list(drafts)
+
+    segs_end = [
+        AsrSegment(9, 18.6, 20.95, s9, language="en", speaker="S1"),
+        AsrSegment(10, 20.96, 23.55, s10, language="en", speaker="S1"),
+    ]
+    rescued = translate_chunk_with_cache(
+        segs_end,
+        StemOverlapRescueTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="test-stem-dup-rescue",
+        use_cache=True,
+        context_before=[],
+        reflection_pass=False,
+        selective_reflection=True,
+        register_tracker=SpeakerRegisterTracker(preferred_register="casual"),
+    )
+    assert rescued[0].translated_text == t9_clean
+    assert rescued[1].translated_text in (t10_dup, t10_clean)
+    assert has_cross_line_translation_overlap(
+        s9, rescued[0].translated_text, s10, rescued[1].translated_text
+    ) is False

@@ -749,7 +749,13 @@ _KO_STOPWORDS_FOR_OVERLAP: frozenset[str] = frozenset(
         "내가", "나는", "제가", "저는", "우리는", "우리가", "그거", "이거", "그냥", "그래서",
         "그런데", "그리고", "하지만", "정말", "진짜", "약간", "조금", "있는", "하는", "되는",
         "같은", "거야", "있어", "해요", "예요", "있어요", "할게", "같아",
+        "우리", "저거", "이런", "그런", "저런", "수도", "있거든", "있다는", "될", "때문",
+        "어떤", "모든", "가장", "제일", "너무", "아주",
     }
+)
+_KO_PARTICLE_TAIL_RE = re.compile(
+    r"(?:에서|에게|한테|처럼|만큼|보다|부터|까지|마저|조차|이라도|라고|다고|다는|라는|거든|"
+    r"면서|지만|니까|인데|은데|는데|이고|이며|이자|이야|이나|일|은|는|이|가|을|를|의|에|로|으로|와|과|도|만|께|야)$"
 )
 _EN_NEGATION_RE = re.compile(
     r"\b(?:not|never|don['’]t|doesn['’]t|didn['’]t|can['’]t|couldn['’]t|won['’]t|"
@@ -833,6 +839,29 @@ def _meaningful_ko_tokens(text: str) -> set[str]:
     }
 
 
+def _meaningful_ko_stems(text: str) -> set[str]:
+    """한국어 어절에서 조사·보조어미를 떼어낸 2음절 이상 핵심 어근 집합을 추출합니다."""
+    cleaned = re.sub(r"[.,?!'\"“”‘’…·—–~:;()\[\]{}/\\|<>]+", " ", str(text or ""))
+    stems: set[str] = set()
+    for tok in cleaned.split():
+        if len(tok) < 2 or tok in _KO_STOPWORDS_FOR_OVERLAP:
+            continue
+        stem = tok
+        if len(stem) >= 3:
+            stripped = _KO_PARTICLE_TAIL_RE.sub("", stem)
+            if len(stripped) >= 2:
+                stem = stripped
+        if len(stem) >= 2 and stem not in _KO_STOPWORDS_FOR_OVERLAP:
+            stems.add(stem)
+    return stems
+
+
+def _shared_hangul_bigrams_count(norm_a: str, norm_b: str) -> int:
+    bg_a = {norm_a[i : i + 2] for i in range(max(0, len(norm_a) - 1))}
+    bg_b = {norm_b[i : i + 2] for i in range(max(0, len(norm_b) - 1))}
+    return len(bg_a & bg_b)
+
+
 def has_source_negation_omission(
     source_text: str,
     translated_text: str,
@@ -898,10 +927,27 @@ def has_cross_line_translation_overlap(
         return True
     if len(shared) >= 3 and longest >= 4:
         return True
+
+    # 한국어 조사/어미 변화('사실은/시작일' vs '사실/시작이')가 껴도 원문 주제가 완전히 다른 두 줄 사이에
+    # 핵심 어근 대다수가 중복되고 연속 2음절 청크가 3개 이상 겹치면 앞당겨짐/중복 번역으로 탐지
+    stems_a = _meaningful_ko_stems(t_a)
+    stems_b = _meaningful_ko_stems(t_b)
+    shared_stems = stems_a & stems_b
+    stem_min = min(len(stems_a), len(stems_b))
+    stem_ratio = len(shared_stems) / float(max(1, stem_min)) if (stems_a and stems_b) else 0.0
+    no_en_overlap = not (en_a and en_b and (en_a & en_b))
+    if (
+        no_en_overlap
+        and len(shared_stems) >= 2
+        and stem_ratio >= 0.55
+        and _shared_hangul_bigrams_count(norm_t_a, norm_t_b) >= 3
+    ):
+        return True
+
     if (
         has_source_negation_omission(s_a, t_a, min_words=5)
         or has_source_negation_omission(s_b, t_b, min_words=5)
-    ) and (len(shared) >= 2 or longest >= 5):
+    ) and (len(shared) >= 2 or longest >= 5 or len(shared_stems) >= 2):
         return True
     return False
 
