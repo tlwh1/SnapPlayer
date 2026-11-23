@@ -17,6 +17,7 @@ from core.infra.asr.vad_segmenter import (
     _is_non_speech_tag,
     ends_with_sentence_punct,
     is_cjk_language,
+    is_clean_comma_clause_split,
     is_spaceless_cjk,
     is_standalone_short_utterance,
 )
@@ -195,12 +196,15 @@ def _should_coalesce_pair(
 
     p_tokens = p_txt.rstrip(".,!?;:\"' ").split()
     last_token = p_tokens[-1].lower() if p_tokens else ""
-    dangling_en = (not is_cjk) and (last_token in EN_DANGLING_TAIL_WORDS or p_txt.endswith((",", ";", ":")))
+    comma_tail = p_txt.endswith((",", ";", ":"))
     c_low = c_txt.lower()
+    if (not is_cjk) and (not prev_done) and is_clean_comma_clause_split(p_txt, c_txt):
+        return False
+    dangling_en = (not is_cjk) and (last_token in EN_DANGLING_TAIL_WORDS or comma_tail)
     starts_conj_or_rel = (
         not is_cjk
         and not prev_done
-        and (c_low.startswith(_EN_CONT_STARTERS) or p_txt.endswith(","))
+        and (c_low.startswith(_EN_CONT_STARTERS) or comma_tail)
     )
     grammatical_cont = (not prev_done) and (dangling_en or starts_conj_or_rel or has_edge_overlap)
     eff_max_chars = max(max_chars, 124) if (not is_cjk and (grammatical_cont or (not prev_done and gap <= 0.08))) else max_chars

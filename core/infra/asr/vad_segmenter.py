@@ -58,7 +58,14 @@ EN_CONTRACTION_PREFIXES = ("'t", "'s", "'re", "'ve", "'ll", "'d", "'m", "n't")
 
 CONTINUATION_PREFIXES = JA_CONTINUATION_PREFIXES + EN_CONTRACTION_PREFIXES
 
-# 영문 구절 끝에서 홀로 끊기면 문맥이 파손되는 관사·전치사·조동사·부사
+# 영문 쉼표 직후 새 절(분사구문 등)을 여는 타동사·분사 시작어
+_EN_CLAUSE_PARTICIPLE_STARTERS = frozenset({
+    "using", "making", "taking", "giving", "showing", "including",
+    "creating", "keeping", "leaving", "trying", "adding", "removing",
+    "getting", "having", "putting", "setting", "letting", "finding",
+})
+
+# 영문 구절 끝에서 홀로 끊기면 문맥이 파손되는 관사·전치사·조동사·부사·타동사분사
 EN_DANGLING_TAIL_WORDS = frozenset({
     "a", "an", "the", "my", "your", "his", "her", "our", "their", "its",
     "this", "that", "these", "those", "to", "of", "in", "on", "at", "for",
@@ -72,7 +79,7 @@ EN_DANGLING_TAIL_WORDS = frozenset({
     "not", "no", "never", "really", "just", "very", "quite", "still", "already", "almost",
     "both", "either", "neither", "than", "who", "whom", "whose", "which",
     "and", "or", "but", "so", "if", "when", "while", "because", "although", "unless", "until", "since",
-})
+}) | _EN_CLAUSE_PARTICIPLE_STARTERS
 
 NON_SENTENCE_ABBREVS = (
     "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.",
@@ -319,9 +326,12 @@ _EN_DANGLING_PAIR_TAILS = frozenset({
     "is", "are", "was", "were", "can", "will", "would", "could", "should",
     "a", "an", "the", "my", "your", "his", "her", "our", "their",
 })
-_EN_BACKTRACK_CLAUSE_STARTERS = _CLAUSE_SPLIT_CONJUNCTIONS | frozenset({
+_EN_BACKTRACK_CLAUSE_STARTERS = _CLAUSE_SPLIT_CONJUNCTIONS | _EN_CLAUSE_PARTICIPLE_STARTERS | frozenset({
     "as", "also", "however", "therefore", "then", "now", "actually", "basically",
     "otherwise", "meanwhile", "furthermore", "moreover",
+})
+_EN_COMMA_CLAUSE_OPENERS = _CLAUSE_SPLIT_CONJUNCTIONS | _EN_CLAUSE_PARTICIPLE_STARTERS | frozenset({
+    "who", "whom", "whose", "that", "as", "then", "now",
 })
 
 
@@ -362,8 +372,14 @@ def _split_group_at_clean_boundary(
             )
         )
 
-    # 1) 끝 1~2토큰이 `as it`, `that we`, `and`, `the` 등 불완전 꼬리면 즉시 다음 큐로 넘김
+    # 1) 앞/중간에 가까운 쉼표(',', ';', ':')가 있고 직후 1~3단어만 꼬리로 매달린 경우 쉼표 경계로 우선 역추적
+    #    (예: "But it also works the other way, using" -> "But it also works the other way," / "using")
     tok_strs = [x[0].strip() for x in cur]
+    for k in range(len(cur) - 1, max(1, len(cur) - 4), -1):
+        if tok_strs[k - 1].endswith((",", ";", ":")) and k >= 3 and _left_len(k) >= min_left_chars:
+            return cur[:k], cur[k:]
+
+    # 2) 끝 1~2토큰이 `as it`, `that we`, `and`, `the`, `using` 등 불완전 꼬리면 즉시 다음 큐로 넘김
     tail_cnt = find_en_dangling_tail_count(tok_strs)
     if tail_cnt > 0 and len(cur) - tail_cnt >= 2:
         cand_idx = len(cur) - tail_cnt
@@ -373,18 +389,25 @@ def _split_group_at_clean_boundary(
     if not prefer_backtrack or len(cur) < 6:
         return cur, []
 
-    # 2) 길이 초과 분할 시 뒤쪽 절반 안에서 내부 휴지(>=0.24s) 또는 절 접속사 경계 탐색
+    # 3) 길이 초과 분할 시 뒤쪽 절반 안에서 쉼표, 내부 휴지(>=0.24s) 또는 절 접속사 경계 탐색
+    best_comma_idx = -1
     best_pause_idx = -1
     best_pause_gap = 0.0
     best_clause_idx = -1
     start_scan = max(2, len(cur) // 2 - 1)
-    for k in range(len(cur) - 2, start_scan - 1, -1):
+    for k in range(len(cur) - 1, start_scan - 1, -1):
         prev_tok = tok_strs[k - 1].lower().rstrip(",;:")
-        if prev_tok in EN_DANGLING_TAIL_WORDS:
+        prev_raw = tok_strs[k - 1]
+        if prev_tok in EN_DANGLING_TAIL_WORDS and not prev_raw.endswith((",", ";", ":")):
             continue
-        if k >= 2 and find_en_dangling_tail_count(tok_strs[:k]) > 0:
+        if k >= 2 and not prev_raw.endswith((",", ";", ":")) and find_en_dangling_tail_count(tok_strs[:k]) > 0:
             continue
         if _left_len(k) < min_left_chars:
+            continue
+        if prev_raw.endswith((",", ";", ":")) and k >= 3:
+            if best_comma_idx < 0:
+                best_comma_idx = k
+        if k >= len(cur) - 1:
             continue
         internal_gap = cur[k][1] - cur[k - 1][2]
         if internal_gap >= 0.24 and internal_gap > best_pause_gap:
@@ -395,9 +418,19 @@ def _split_group_at_clean_boundary(
         is_two_word_starter = (w_low in {"this", "that", "it", "here", "there"} and nxt_low in {"is", "was", "means"}) or (
             w_low in {"we", "you"} and nxt_low in {"also", "can", "need", "have", "should"}
         )
-        if best_clause_idx < 0 and (w_low in _EN_BACKTRACK_CLAUSE_STARTERS or is_two_word_starter):
+        # 명사절 'is that / means that' 뒤에서 새 주어구가 시작되면 앞 절까지만 남기고 뒤로 이월
+        is_post_complementizer = (
+            k >= 2
+            and prev_tok == "that"
+            and tok_strs[k - 2].lower() in {"is", "was", "means", "mean", "think", "believe", "know"}
+        )
+        if best_clause_idx < 0 and (
+            w_low in _EN_BACKTRACK_CLAUSE_STARTERS or is_two_word_starter or is_post_complementizer
+        ):
             best_clause_idx = k
 
+    if best_comma_idx > 0:
+        return cur[:best_comma_idx], cur[best_comma_idx:]
     if best_pause_idx > 0:
         return cur[:best_pause_idx], cur[best_pause_idx:]
     if best_clause_idx > 0:
@@ -414,6 +447,25 @@ _STANDALONE_SHORT_UTTERANCES = frozenset({
     "네", "예", "아니요", "응", "어", "아", "오", "와", "잠깐", "고마워",
 })
 _NON_SPEECH_STAGE_RE = re.compile(r"^(?:\[[^\]]+\]|\([^)]+\)|♪+)$")
+
+
+def is_clean_comma_clause_split(prev_text: str, next_text: str) -> bool:
+    """쉼표로 완결된 영문 독립 절과 후속 독립 절/분사구문 사이는 억지 재합본하지 않고 분리 유지할지 판별합니다."""
+    p_clean = (prev_text or "").strip()
+    n_clean = (next_text or "").strip()
+    if not p_clean or not n_clean or not p_clean.endswith((",", ";", ":")):
+        return False
+    combined_text = f"{p_clean} {n_clean}"
+    if _HANGUL_CHAR_RE.search(combined_text) or _SPACELESS_CJK_CHAR_RE.search(combined_text):
+        return False
+    p_tokens = p_clean.rstrip(".,!?;:\"' ").split()
+    n_tokens = n_clean.split()
+    if len(p_tokens) < 4 or len(p_clean) < 24 or len(n_tokens) < 4 or len(n_clean) < 22:
+        return False
+    if len(combined_text) <= 62:
+        return False
+    last_tok = p_tokens[-1].lower()
+    return last_tok not in EN_DANGLING_TAIL_WORDS
 
 
 def is_standalone_short_utterance(text: str) -> bool:
@@ -624,16 +676,42 @@ def split_words_to_cues(
             next_cont = w_clean.startswith(CONTINUATION_PREFIXES)
 
             # 긴 문장은 쉼표/접속사에서 균형 있게 분할 (남은 문장이 너무 짧지 않을 때만)
-            comma_thresh = 34 if not is_cjk else 18
-            conj_thresh = 44 if not is_cjk else 24
+            # 단, 쉼표 뒤가 분사구문('using ...')이나 관계·접속절('which/because/when ...')이면
+            # 왼쪽 절이 24자(4단어) 이상일 때부터 쉼표에서 분할해 꼬리 매달림 방지
             w_low = w_clean.lower().rstrip(".,!?;:")
+            if is_cjk:
+                comma_thresh = 18
+                min_comma_words = 2
+            elif w_low in _EN_COMMA_CLAUSE_OPENERS:
+                comma_thresh = 24
+                min_comma_words = 4
+            else:
+                comma_thresh = 34
+                min_comma_words = 4
+            conj_thresh = 44 if not is_cjk else 24
             prev_comma = prev_clean.endswith((",", "、", ";", ":"))
             clause_split = False
-            if not near_sent_end and not next_cont and not dangling_en_tail:
-                if (prev_comma and cur_len >= comma_thresh) or (w_low in _CLAUSE_SPLIT_CONJUNCTIONS and cur_len >= conj_thresh):
+            if not near_sent_end and not next_cont:
+                comma_ok = prev_comma and cur_len >= comma_thresh and len(cur) >= min_comma_words
+                conj_ok = (
+                    (not prev_comma)
+                    and (not dangling_en_tail)
+                    and (w_low in _CLAUSE_SPLIT_CONJUNCTIONS and cur_len >= conj_thresh)
+                )
+                # 'is that / means that' 뒤에서 이미 긴 절(>=42자)이 열리고 뒷절도 38자 이상이면 새 절을 뒤 큐로 이월
+                complement_that_split = (
+                    (not is_cjk)
+                    and cur_len >= 42
+                    and len(cur) >= 7
+                    and prev_low.rstrip(",;:") == "that"
+                    and len(cur) >= 2
+                    and cur[-2][0].strip().lower() in {"is", "was", "means", "mean", "think", "believe", "know"}
+                )
+                if comma_ok or conj_ok or complement_that_split:
                     rem_chars = 0
-                    min_rem = 16 if not is_cjk else 6
-                    for j in range(idx, min(len(raw_items), idx + 6)):
+                    min_rem = 38 if (complement_that_split and not comma_ok and not conj_ok) else (16 if not is_cjk else 6)
+                    scan_limit = 10 if complement_that_split else 6
+                    for j in range(idx, min(len(raw_items), idx + scan_limit)):
                         rem_chars += len(raw_items[j][0].strip()) + (0 if is_cjk else 1)
                         if _is_sentence_end_token(raw_items[j][0]):
                             break

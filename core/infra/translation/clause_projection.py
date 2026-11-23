@@ -14,7 +14,11 @@ import re
 from typing import Any, Optional, Sequence
 
 from core.domain.models import AsrSegment
-from core.infra.asr.vad_segmenter import ends_with_sentence_punct, is_cjk_language
+from core.infra.asr.vad_segmenter import (
+    ends_with_sentence_punct,
+    is_cjk_language,
+    is_clean_comma_clause_split,
+)
 
 _STAGE_CUE_ONLY_RE = re.compile(r"^\[[^\]]{1,24}\]$")
 _LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
@@ -91,6 +95,11 @@ def can_merge_clause_pair(prev: AsrSegment, cur: AsrSegment) -> bool:
 
     combined_len = len((prev.text or "").strip()) + 1 + len(cur_txt)
     if combined_len > 220:
+        return False
+
+    # 앞 큐가 쉼표로 완결된 독립 절(4단어·24자 이상)이고 뒷 큐도 충분한 길이의 절(4단어·22자 이상)이면
+    # 합본 번역 후 한국어 어순 역전·구절 오배분('..., 사용하면')을 피하기 위해 각자 독립 번역 유지
+    if is_clean_comma_clause_split(prev.text or "", cur_txt):
         return False
 
     # 뒤 큐가 소문자로 이어지거나 앞 큐가 문장 부호 없이 절이 열려 있으면 합본 대상
@@ -216,7 +225,11 @@ def project_merged_korean_pair(
             elif last_left.endswith(","):
                 cost -= 0.25
         elif _KO_CONNECTIVE_TAIL_RE.search(stripped_left):
-            cost -= 0.18
+            # 직전 어절이 쉼표로 끝났다면('...되거든, 사용하면') 쉼표 뒤 1어절을 끌어오지 않고 쉼표에서 끊도록 유도
+            if split_idx >= 2 and tokens[split_idx - 2].endswith(","):
+                cost += 0.14
+            else:
+                cost -= 0.18
 
         if stripped_left in _DANGLING_LEFT_MODIFIERS:
             cost += 0.22

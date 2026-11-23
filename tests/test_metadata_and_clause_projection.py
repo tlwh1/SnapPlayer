@@ -142,3 +142,29 @@ def test_translate_chunk_with_cache_merges_clauses_reflects_and_applies_media_co
     assert "이미지 보정 과정" in combined_ko
     assert "안내해 줄게" in combined_ko
     assert len(partials) == 2
+
+
+def test_clean_comma_clause_pairs_stay_independent_and_comma_connective_split() -> None:
+    segs = [
+        AsrSegment(1, 0.0, 2.0, "But it also works the other way,", language="en"),
+        AsrSegment(2, 2.1, 5.2, "using a tighter composition when you need more breathing space.", language="en"),
+    ]
+    hints = [{"sec": 2.0}, {"sec": 3.1}]
+    plan = build_clause_merge_plan(
+        segs,
+        [0, 1],
+        hints,
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert len(plan) == 2
+    assert plan[0].indices == (0,)
+    assert plan[1].indices == (1,)
+
+    # 만약 합본 투영이 돌더라도 쉼표 직후 연결어미 1어절('사용하면')을 앞줄 끝에 끌고 가지 않아야 함
+    part_a, part_b = project_merged_korean_pair(
+        "근데 반대 방향으로도 되거든, 사용하면 숨 쉴 공간이 더 필요할 땐 더 타이트하게 구성하면 돼.",
+        ratio_a=0.38,
+    )
+    assert part_a == "근데 반대 방향으로도 되거든,"
+    assert part_b.startswith("사용하면")

@@ -682,3 +682,55 @@ def test_snap_chunk_wav_to_tail_silence_preserves_midword_pause(tmp_path):
         wf.writeframes((np.clip(continuous, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes())
 
     assert snap_chunk_wav_to_tail_silence(wav_cont, search_tail_sec=2.2, min_chunk_sec=5.5) is None
+
+
+def test_comma_clause_split_and_backtrack_prevents_dangling_participle():
+    """쉼표 뒤 분사/관계사 절은 쉼표에서 분할·유지하고 짧은 부사구 쉼표는 과분할하지 않아야 한다."""
+    from core.infra.asr.segment_coalescer import coalesce_asr_segments
+    from core.infra.asr.vad_segmenter import split_words_to_cues
+
+    # 1) "..., using" 뒤에 휴지(0.5s)가 오더라도 앞 쉼표로 역추적해 깔끔한 절로 분할
+    tokens_1 = [
+        ("But", 0.00, 0.20), ("it", 0.21, 0.35), ("also", 0.36, 0.60), ("works", 0.61, 0.90),
+        ("the", 0.91, 1.05), ("other", 1.06, 1.35), ("way,", 1.36, 1.75), ("using", 1.78, 2.15),
+        ("a", 2.68, 2.75), ("tighter", 2.76, 3.20), ("composition", 3.21, 3.85),
+        ("when", 3.86, 4.05), ("you", 4.06, 4.20), ("need", 4.21, 4.45),
+        ("more", 4.46, 4.70), ("breathing", 4.71, 5.10), ("space.", 5.11, 5.55),
+    ]
+    words_1 = [AsrWord(start_sec=s, end_sec=e, text=w, probability=0.95) for w, s, e in tokens_1]
+    cues_1 = split_words_to_cues(words_1, lang="en")
+    assert [c[2] for c in cues_1] == [
+        "But it also works the other way,",
+        "using a tighter composition when you need more breathing space.",
+    ]
+
+    # coalescer에서도 완결 쉼표 절 + 독립 분사구문은 억지로 합치지 않아야 함
+    segs_1 = [
+        AsrSegment(index=1, start_sec=cues_1[0][0], end_sec=cues_1[0][1], text=cues_1[0][2], language="en"),
+        AsrSegment(index=2, start_sec=cues_1[1][0], end_sec=cues_1[1][1], text=cues_1[1][2], language="en"),
+    ]
+    assert len(coalesce_asr_segments(segs_1)) == 2
+
+    # 2) 짧은 부사구 쉼표("Without it,")는 쪼개지 않고 1문장으로 유지
+    tokens_2 = [
+        ("Without", 0.00, 0.35), ("it,", 0.36, 0.65), ("the", 0.70, 0.85), ("whole", 0.86, 1.15),
+        ("image", 1.16, 1.50), ("just", 1.51, 1.75), ("feels", 1.76, 2.05), ("cramped.", 2.06, 2.55),
+    ]
+    words_2 = [AsrWord(start_sec=s, end_sec=e, text=w, probability=0.95) for w, s, e in tokens_2]
+    cues_2 = split_words_to_cues(words_2, lang="en")
+    assert [c[2] for c in cues_2] == ["Without it, the whole image just feels cramped."]
+
+    # 3) 긴 다절 문장('is that' 뒤 명사절 주어구)은 뒷 절과 함께 가도록 'that' 뒤에서 분리
+    tokens_3 = [
+        ("So", 0.00, 0.20), ("the", 0.21, 0.35), ("decision", 0.36, 0.80), ("that", 0.81, 1.00),
+        ("you", 1.01, 1.15), ("have", 1.16, 1.35), ("to", 1.36, 1.48), ("make", 1.49, 1.75),
+        ("is", 1.76, 1.95), ("that", 1.96, 2.15), ("the", 2.20, 2.32), ("elements", 2.33, 2.75),
+        ("you", 2.76, 2.90), ("include", 2.91, 3.25), ("in", 3.26, 3.38), ("the", 3.39, 3.50),
+        ("image", 3.51, 3.90), ("should", 3.95, 4.20), ("support", 4.21, 4.65), ("it.", 4.66, 4.90),
+    ]
+    words_3 = [AsrWord(start_sec=s, end_sec=e, text=w, probability=0.95) for w, s, e in tokens_3]
+    cues_3 = split_words_to_cues(words_3, lang="en")
+    assert [c[2] for c in cues_3] == [
+        "So the decision that you have to make is that",
+        "the elements you include in the image should support it.",
+    ]
