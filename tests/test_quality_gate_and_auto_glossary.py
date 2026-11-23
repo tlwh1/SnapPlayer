@@ -564,3 +564,17 @@ def test_cross_line_proper_noun_leak_detection_and_rescue(tmp_path: Path) -> Non
         "Sometimes I also compare DeepSeek models.",
         "가끔은 DeepSeek 모델도 비교해 봐.",
     ) is False
+
+    # 기술 영상에서 문맥상 대명사(it/that)를 단일 기술 용어(Context7/API/MCP)로 풀어서 번역해도 오탐으로 6->3->2 분할하지 않아야 함
+    assert has_cross_line_translation_overlap(
+        "It drastically simplifies things for you.",
+        "이게 API 과정을 정말 단순화해 줘.",
+        "Using Context7 API saves a lot of time.",
+        "Context 7 API를 쓰면 시간이 많이 절약돼.",
+    ) is False
+    # context_before(이전 문맥 3줄)에 나온 고유명사를 현재 문단에서 대명사 해소로 재언급하는 것도 정상
+    assert detect_context_echo_or_shift(
+        ["It really speeds up the whole coding workflow."],
+        ["이게 Context 7 API 코딩 워크플로우를 정말 빠르게 해줘."],
+        context_before=["Context 7 API is an MCP server for docs. => Context 7 API는 문서용 MCP 서버야."],
+    ) is False

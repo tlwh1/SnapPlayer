@@ -1168,3 +1168,106 @@ test("setPlayerWideMode toggles appShell single-row cinema header on player mode
   assert.equal(appShell.classList.contains("is-wide-mode"), false);
   assert.equal(playerGrid.classList.contains("is-wide-mode"), false);
 });
+
+test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recovers if onAppliedToSession throws", async () => {
+  const rootDir = path.resolve(__dirname, "..");
+  const appJs = fs.readFileSync(path.join(rootDir, "ui/app.js"), "utf8");
+  const indexHtml = fs.readFileSync(path.join(rootDir, "ui/index.html"), "utf8");
+  const lexJs = fs.readFileSync(path.join(rootDir, "ui/modules/lexicon-modal.js"), "utf8");
+
+  assert.equal(appJs.includes("upsertLiveSegment"), false);
+  assert.equal(appJs.includes("state.liveDetectedLang "), false);
+  assert.equal(appJs.includes("liveTtsEngineSelect"), false);
+  assert.match(appJs, /upsertLiveTranscriptCard\(seg\)/);
+  assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=20261123_2/);
+  assert.match(indexHtml, /\/static\/app\.js\?v=20261123_2/);
+
+  const elems = new Map();
+  const getElem = (id) => {
+    if (!elems.has(id)) elems.set(id, makeMockElement(id));
+    return elems.get(id);
+  };
+  [
+    "lexSrcLangSelect",
+    "lexTgtLangSelect",
+    "lexSourceTermInput",
+    "lexSubtitleTargetInput",
+    "lexTtsTargetInput",
+    "lexAvoidInput",
+    "lexScopeSelect",
+    "lexDomainTagInput",
+    "lexSaveBtn",
+    "lexCancelEditBtn",
+    "lexiconModalStatus",
+    "lexiconCountPill",
+    "lexiconEntriesList",
+  ].forEach(getElem);
+
+  getElem("lexSrcLangSelect").value = "en";
+  getElem("lexTgtLangSelect").value = "ko";
+  getElem("lexSourceTermInput").value = "Context7";
+  getElem("lexSubtitleTargetInput").value = "Context 7";
+  getElem("lexTtsTargetInput").value = "컨텍스트 세븐";
+  getElem("lexScopeSelect").value = "global";
+
+  const fetchCalls = [];
+  const ctx = vm.createContext({
+    console: { ...console, warn: () => {} },
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    URL: { revokeObjectURL: () => {} },
+    encodeURIComponent,
+    document: {
+      getElementById: (id) => elems.get(id) || null,
+      createElement: () => makeMockElement("div"),
+    },
+    fetch: async (url, opts = {}) => {
+      fetchCalls.push({ url, method: opts.method || "GET" });
+      if (url === "/api/lexicon" && opts.method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            total: 1,
+            enabled_total: 1,
+            applied: { updated_indices: [1], updated_segments: [{ index: 1 }], tts_invalidate_indices: [1] },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          items: [{ id: 1, source_lang: "en", target_lang: "ko", source_term: "Context7", subtitle_target: "Context 7", tts_target: "컨텍스트 세븐", enabled: true }],
+          total: 1,
+          enabled_total: 1,
+          feedback_total: 0,
+        }),
+      };
+    },
+  });
+  ctx.globalThis = ctx;
+  vm.runInContext(lexJs, ctx);
+
+  ctx.SubstreamLexicon.initLexiconManager({
+    getActiveSessionId: () => "sess_1",
+    onAppliedToSession: () => {
+      throw new Error("simulated UI error");
+    },
+  });
+  // Flush initial void refreshCount()
+  await new Promise((r) => setTimeout(r, 10));
+
+  getElem("lexSaveBtn").listeners.get("click")[0]();
+  await new Promise((r) => setTimeout(r, 30));
+
+  const statusNode = getElem("lexiconModalStatus");
+  assert.match(statusNode.textContent, /저장 완료/);
+  assert.equal(statusNode.classList.contains("is-error"), false);
+  assert.equal(getElem("lexiconCountPill").textContent, "1");
+  assert.equal(getElem("lexSourceTermInput").value, "");
+  assert.equal(fetchCalls.some((c) => c.url === "/api/lexicon" && c.method === "POST"), true);
+  assert.equal(fetchCalls.some((c) => c.url.startsWith("/api/lexicon?") && c.method === "GET"), true);
+});

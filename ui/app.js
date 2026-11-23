@@ -11318,22 +11318,22 @@ window.SubstreamLexicon?.initLexiconManager?.({
   getActiveSessionId: () => state.liveSessionId || null,
   getCurrentMediaIdentity: () => state.liveVideoPath || "",
   getDefaultSourceLang: () => {
-    const raw = String(state.liveDetectedLang || el("playerSourceLang")?.value || "en").trim().toLowerCase();
+    const raw = String(state.liveDetectedLanguage || el("playerSourceLang")?.value || "en").trim().toLowerCase();
     return raw && raw !== "auto" ? raw : "en";
   },
   getDefaultTargetLang: () => String(el("playerTargetLang")?.value || "ko").trim().toLowerCase() || "ko",
   getActiveTranslatorModel: () => String(el("playerLlmModel")?.value || "").trim(),
   getTtsOptions: () => ({
-    engine: String(state.liveTtsEngine || el("liveTtsEngineSelect")?.value || "supertonic"),
-    voiceId: String(state.liveTtsVoice || el("liveTtsVoiceSelect")?.value || "auto"),
-    speed: Number(state.liveTtsSpeed || el("liveTtsSpeedSelect")?.value || 1.08),
+    engine: String(el("liveTtsEngine")?.value || el("settingsTtsEngine")?.value || "supertonic"),
+    voiceId: String(el("liveTtsVoice")?.value || el("settingsTtsVoice")?.value || "auto"),
+    speed: Number(el("liveTtsSpeed")?.value || el("settingsTtsSpeed")?.value || 1.08),
   }),
   showToast: (title, msg, isErr = false) => showToast(title, msg, isErr),
   onAppliedToSession: (applied) => {
     if (!applied) return;
     const updSegs = Array.isArray(applied.updated_segments) ? applied.updated_segments : [];
     for (const seg of updSegs) {
-      upsertLiveSegment(seg);
+      upsertLiveTranscriptCard(seg);
     }
     const ttsIndices = Array.isArray(applied.tts_invalidate_indices) ? applied.tts_invalidate_indices : [];
     if (ttsIndices.length && typeof liveTtsDubber?.invalidateSegments === "function") {

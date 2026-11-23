@@ -859,21 +859,21 @@ def _meaningful_ko_stems(text: str) -> set[str]:
 
 
 def _extract_foreign_proper_leak_overlap(src_a: str, tgt_a: str, src_b: str, tgt_b: str) -> bool:
-    """한 줄의 번역(tgt_a)에 자기 원문(src_a)에는 없고 이웃 줄(src_b/tgt_b)에만 있는 영문 고유명사가 앞당겨 유출됐는지 검사합니다."""
+    """한 줄의 번역(tgt_a)에 자기 원문(src_a)에는 없고 이웃 줄(src_b/tgt_b)에만 있는 2개 이상의 영문 고유명사가 통째 앞당겨 유출됐는지 검사합니다."""
     compact_sa = re.sub(r"\s+", "", src_a.lower())
     compact_sb = re.sub(r"\s+", "", src_b.lower())
     toks_ta = {m.group(0).lower() for m in _LATIN_PROPER_IN_TR_RE.finditer(tgt_a)}
     toks_tb = {m.group(0).lower() for m in _LATIN_PROPER_IN_TR_RE.finditer(tgt_b)}
-    # 일반 2글자 영문 불용어/접속사 등 제외 (최소 3자 이상 고유명사/브랜드 대상)
+    # 최소 3자 이상 영문 토큰만 대상으로 하며, 대명사 주어 보충 등 단일 1토큰 일치는 오탐 방지를 위해 제외
     toks_ta = {t for t in toks_ta if len(t) >= 3}
     toks_tb = {t for t in toks_tb if len(t) >= 3}
-    if toks_ta and compact_sb:
+    if len(toks_ta) >= 2 and compact_sb:
         leaked_to_a = {t for t in toks_ta if t not in compact_sa and (t in compact_sb or t in toks_tb)}
-        if leaked_to_a and (leaked_to_a & toks_tb or len(leaked_to_a) >= 2):
+        if len(leaked_to_a) >= 2:
             return True
-    if toks_tb and compact_sa:
+    if len(toks_tb) >= 2 and compact_sa:
         leaked_to_b = {t for t in toks_tb if t not in compact_sb and (t in compact_sa or t in toks_ta)}
-        if leaked_to_b and (leaked_to_b & toks_ta or len(leaked_to_b) >= 2):
+        if len(leaked_to_b) >= 2:
             return True
     return False
 
@@ -910,6 +910,8 @@ def has_cross_line_translation_overlap(
     tgt_a: str,
     src_b: str,
     tgt_b: str,
+    *,
+    check_proper_leak: bool = True,
 ) -> bool:
     """서로 다른 원문을 가진 인접·문맥 두 대사 사이에 번역 핵심 구절 중복 또는 앞당겨진 shift가 있는지 탐지합니다."""
     s_a = str(src_a or "").strip()
@@ -965,7 +967,7 @@ def has_cross_line_translation_overlap(
     ):
         return True
 
-    if _extract_foreign_proper_leak_overlap(s_a, t_a, s_b, t_b):
+    if check_proper_leak and _extract_foreign_proper_leak_overlap(s_a, t_a, s_b, t_b):
         return True
 
     if (
@@ -1063,7 +1065,7 @@ def detect_context_echo_or_shift(
                             norm_cl = _norm_compare_text(raw_cl)
                             if len(norm_cl) >= 8 and norm_cl in norm_tr and len(norm_tr) >= len(norm_cl) + 6:
                                 return True
-                    if has_cross_line_translation_overlap(c_src, c_tgt, src_line, tr_line):
+                    if has_cross_line_translation_overlap(c_src, c_tgt, src_line, tr_line, check_proper_leak=False):
                         return True
 
             if not same_as_any_ctx_src and ctx_anchors:

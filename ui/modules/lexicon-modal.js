@@ -302,7 +302,11 @@
       }
       updateCountBadges(data.enabled_total ?? data.total ?? 0);
       if (data.applied) {
-        _ctx?.onAppliedToSession?.(data.applied);
+        try {
+          _ctx?.onAppliedToSession?.(data.applied);
+        } catch (applyErr) {
+          console.warn("[Lexicon] 세션 UI 즉시 반영 중 예외 무시:", applyErr);
+        }
       }
       const updCnt = Array.isArray(data.applied?.updated_indices) ? data.applied.updated_indices.length : 0;
       const ttsCnt = Array.isArray(data.applied?.tts_invalidate_indices) ? data.applied.tts_invalidate_indices.length : 0;
