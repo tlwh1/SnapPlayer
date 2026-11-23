@@ -170,6 +170,128 @@ function formatLiveStatusLabel(rawStatus) {
   return map[key] || rawStatus || "대기 중";
 }
 
+let _titleTranslateToken = 0;
+
+function cleanHeaderMediaTitle(rawTitle, videoPath) {
+  let clean = String(rawTitle || "").trim();
+  const pathStr = String(videoPath || "").trim();
+  if (!clean && pathStr && !isYouTubeUrl(pathStr)) {
+    clean = pathStr.split(/[\\/]/).pop() || "";
+  }
+  if (!clean) return "";
+  if (!isYouTubeUrl(pathStr)) {
+    clean = clean.replace(/\.(?:mp4|mkv|webm|mov|avi|m4v|ts|flv|wmv|mp3|m4a|wav)$/i, "");
+    if (!/\s/.test(clean) && /[_.]/.test(clean)) {
+      clean = clean.replace(/[_]+/g, " ").replace(/\.(?=[A-Za-z가-힣])/g, " ");
+    }
+  }
+  return clean.replace(/\s+/g, " ").trim();
+}
+
+function resolveLiveHeaderOutputLang() {
+  if (state.liveEffectiveTargetLang) {
+    return String(state.liveEffectiveTargetLang).split("-")[0].trim().toLowerCase() || "ko";
+  }
+  const srcHint = state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto";
+  const resolved = resolvePlayerTargetLangForSource(srcHint);
+  return String(resolved || "ko").split("-")[0].trim().toLowerCase() || "ko";
+}
+
+function needsMediaTitleTranslationClient(title, targetLang) {
+  const clean = String(title || "").trim();
+  if (!clean) return false;
+  const tgt = String(targetLang || "ko").split("-")[0].trim().toLowerCase() || "ko";
+  if (tgt === "ko") {
+    if (/[가-힣]/.test(clean)) return false;
+    return /[A-Za-z\u3040-\u30ff\u4e00-\u9fff]{2,}/.test(clean) && !/^[A-Za-z0-9_-]{1,14}$/.test(clean);
+  }
+  if (tgt === "ja") {
+    return !/[\u3040-\u30ff]/.test(clean) && /[A-Za-z가-힣]{2,}/.test(clean);
+  }
+  if (tgt === "zh") {
+    return !/[\u4e00-\u9fff]/.test(clean) && /[A-Za-z가-힣\u3040-\u30ff]{2,}/.test(clean);
+  }
+  return /[가-힣\u3040-\u30ff\u4e00-\u9fff]/.test(clean);
+}
+
+function syncLiveHeaderTitle() {
+  const titleEl = el("liveHeaderTitle");
+  const progressWrap = el("liveWorkProgressWrap");
+  const path = String(state.liveVideoPath || "").trim();
+  const rawTitle = path ? cleanHeaderMediaTitle(state.liveMediaTitle, path) : "";
+  const tgtLang = resolveLiveHeaderOutputLang();
+  const translated =
+    state.liveTranslatedMediaLang === tgtLang ? String(state.liveTranslatedMediaTitle || "").trim() : "";
+  const displayTitle = path ? translated || rawTitle : "";
+
+  if (titleEl) {
+    if (titleEl.textContent !== displayTitle) {
+      titleEl.textContent = displayTitle;
+    }
+    const nextTip =
+      translated && rawTitle && translated !== rawTitle
+        ? `${translated}\n원제: ${rawTitle}`
+        : displayTitle;
+    if (titleEl.title !== nextTip) {
+      titleEl.title = nextTip;
+    }
+  }
+  if (progressWrap) {
+    progressWrap.classList.toggle("has-header-title", Boolean(path && displayTitle));
+  }
+}
+
+async function translateLiveMediaTitleAsync(opts = {}) {
+  const path = String(state.liveVideoPath || "").trim();
+  const rawTitle = cleanHeaderMediaTitle(state.liveMediaTitle, path);
+  const tgtLang = String(opts.targetLang || resolveLiveHeaderOutputLang() || "ko")
+    .split("-")[0]
+    .trim()
+    .toLowerCase();
+  syncLiveHeaderTitle();
+  if (!path || !rawTitle || typeof fetch !== "function") return;
+  if (!opts.forceRefresh && state.liveTranslatedMediaTitle && state.liveTranslatedMediaLang === tgtLang) {
+    return;
+  }
+  if (!opts.forceRefresh && !needsMediaTitleTranslationClient(rawTitle, tgtLang)) {
+    return;
+  }
+
+  const token = ++_titleTranslateToken;
+  try {
+    const translator = el("playerTranslatorBackend")?.value || "llm_local";
+    const translatorModel =
+      translator === "openai_compat"
+        ? el("playerRemoteLlmModel")?.value.trim() || ""
+        : el("playerLocalLlmModel")?.value || state.localLlmModel || "";
+    const res = await fetch("/api/media/title/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: rawTitle,
+        source_lang: state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto",
+        target_lang: tgtLang,
+        korean_target_lang: getEffectiveKoreanTargetLang(),
+        translator_backend: translator,
+        translator_model: translatorModel,
+        llm_base_url: el("playerLlmBaseUrl")?.value.trim() || "",
+        force_refresh: Boolean(opts.forceRefresh),
+      }),
+    });
+    if (!res || !res.ok || token !== _titleTranslateToken) return;
+    const data = await res.json();
+    if (!data || token !== _titleTranslateToken) return;
+    const trTitle = String(data.translated_title || "").trim();
+    if (trTitle && state.liveVideoPath === path) {
+      state.liveTranslatedMediaTitle = trTitle;
+      state.liveTranslatedMediaLang = tgtLang;
+      syncLiveHeaderTitle();
+    }
+  } catch {
+    // 제목 번역 실패 시 원제 표시 유지
+  }
+}
+
 function syncLiveMediaMetaBar() {
   const barEl = el("liveMediaMetaBar");
   const textEl = el("liveMediaMetaText");
@@ -4978,6 +5100,9 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
     state.livePendingPreviewPlay = false;
     state.liveMediaTitle =
       (mediaMeta && mediaMeta.title) || (videoPath ? String(videoPath).split(/[\\/]/).pop() : "");
+    state.liveTranslatedMediaTitle = "";
+    state.liveTranslatedMediaLang = "";
+    state.liveEffectiveTargetLang = "";
     state.liveMediaMeta = mediaMeta ? { ...mediaMeta } : null;
     state.liveExportSessionId = null;
     state.liveDurationSec = mediaMeta?.duration_sec ? Number(mediaMeta.duration_sec) : 0;
@@ -5053,6 +5178,10 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   renderBufferMap();
   syncPlayerPathDisplay();
   syncLiveMediaMetaBar();
+  syncLiveHeaderTitle();
+  if (changed) {
+    void translateLiveMediaTitleAsync();
+  }
   return changed;
 }
 
@@ -5928,6 +6057,7 @@ function syncLiveWorkUI() {
     wrapEl.classList.toggle("is-ready", ready);
     wrapEl.classList.toggle("is-idle", !active && !ready);
     wrapEl.classList.toggle("has-chapters", Boolean(state.liveChapters && state.liveChapters.length > 0));
+    syncLiveHeaderTitle();
     const pctEl = el("liveWorkPercent");
     if (pctEl) pctEl.textContent = `${pct}%`;
     const workFillEl = el("liveWorkFill");
@@ -6193,6 +6323,8 @@ function markLiveSessionCompleted(msg = {}) {
   }
   void refreshLivePreviousSourceButton();
   renderBufferMap();
+  syncLiveHeaderTitle();
+  void translateLiveMediaTitleAsync();
 }
 
 function syncPlayerReprocessBtn() {
@@ -6699,6 +6831,14 @@ async function startLiveSession(opts = {}) {
             });
           }
           syncLiveTtsForSourceLang(detLang, msg.effective_target_lang || null);
+          state.liveEffectiveTargetLang = String(
+            msg.effective_target_lang || resolvePlayerTargetLangForSource(detLang) || "ko"
+          )
+            .split("-")[0]
+            .trim()
+            .toLowerCase();
+          syncLiveHeaderTitle();
+          void translateLiveMediaTitleAsync({ targetLang: state.liveEffectiveTargetLang });
           updatePlayerSettingSummary();
           const langKoMap = { ja: "일본어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
           const detLabel = langKoMap[detLang] || detLang.toUpperCase();
@@ -10311,6 +10451,9 @@ async function resetWorkspaceToInitial() {
   state.livePairedAudioActive = false;
   state.liveVideoPath = "";
   state.liveMediaTitle = "";
+  state.liveTranslatedMediaTitle = "";
+  state.liveTranslatedMediaLang = "";
+  state.liveEffectiveTargetLang = "";
   state.liveMediaMeta = null;
   state.liveDurationSec = 0;
   state.liveExportSessionId = null;
@@ -10329,6 +10472,7 @@ async function resetWorkspaceToInitial() {
   }
   syncPlayerPathDisplay();
   syncLiveMediaMetaBar();
+  syncLiveHeaderTitle();
   setupYouTubeQualityForMedia("", null);
   setupChaptersForMedia([]);
   syncPlaylistBarUI();

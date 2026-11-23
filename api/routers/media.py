@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, Response
 from api.schemas import (
     ChapterTranslateRequest,
     HardsubOcrRequest,
+    MediaTitleTranslateRequest,
     ResolveLocalMediaRequest,
 )
 from config import BASE_DIR
@@ -35,6 +36,7 @@ from core.infra.repository.chapter_repo import (
 from core.infra.translation.chapter_heading import (
     normalize_chapter_heading,
     translate_chapter_headings_with_llm,
+    translate_media_title_with_llm,
 )
 from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
 from core.infra.translation.terminology_ko import correct_korean_translation_calques
@@ -406,6 +408,47 @@ def resolve_youtube_media(
     }
 
 
+def _resolve_instruct_translator_no_swap(
+    srv: Any,
+    options: PipelineOptions,
+    *,
+    source_lang: str,
+    target_lang: str,
+) -> Any:
+    """활성 모델 스왑 없이 동거 사이드카·지시형 LLM을 조회합니다."""
+    summary_svc = getattr(srv, "summary_service", None)
+    if summary_svc is None or not callable(getattr(summary_svc, "_resolve_summary_translator", None)):
+        return None
+    try:
+        instruct_tr, _lbl, _fb = summary_svc._resolve_summary_translator(
+            translator_backend=options.translator_backend,
+            translator_model=options.translator_model,
+            llm_base_url=options.llm_base_url,
+            llm_api_key=options.llm_api_key,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            allow_model_swap=False,
+        )
+        return instruct_tr
+    except Exception:
+        return None
+
+
+def _title_needs_translation(title: str, target_lang: str) -> bool:
+    """영상 제목이 출력 언어와 다른 문자권이면 번역 대상으로 판별합니다."""
+    clean = str(title or "").strip()
+    if not clean:
+        return False
+    tgt_base = normalize_chapter_lang(target_lang or "ko", default="ko")
+    if tgt_base == "ko":
+        return not re.search(r"[가-힣]", clean) and bool(re.search(r"[A-Za-z\u3040-\u30ff\u4e00-\u9fff]{2,}", clean))
+    if tgt_base == "ja":
+        return not re.search(r"[\u3040-\u30ff]", clean) and bool(re.search(r"[A-Za-z가-힣]{2,}", clean))
+    if tgt_base == "zh":
+        return not re.search(r"[\u4e00-\u9fff]", clean) and bool(re.search(r"[A-Za-z가-힣\u3040-\u30ff]{2,}", clean))
+    return bool(re.search(r"[가-힣\u3040-\u30ff\u4e00-\u9fff]", clean))
+
+
 @router.post("/api/youtube/chapters/translate")
 async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, Any]:
     """유튜브 영상 챕터 제목 목록을 현재 번역 엔진 및 영구 챕터 저장소를 이용해 대상 언어로 번역합니다."""
@@ -489,21 +532,12 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
     translated_count = 0
     if missing_inputs:
         try:
-            instruct_tr = None
-            summary_svc = getattr(srv, "summary_service", None)
-            if summary_svc is not None and callable(getattr(summary_svc, "_resolve_summary_translator", None)):
-                try:
-                    instruct_tr, _lbl, _fb = summary_svc._resolve_summary_translator(
-                        translator_backend=options.translator_backend,
-                        translator_model=options.translator_model,
-                        llm_base_url=options.llm_base_url,
-                        llm_api_key=options.llm_api_key,
-                        source_lang=effective_src,
-                        target_lang=target_lang,
-                        allow_model_swap=False,
-                    )
-                except Exception:
-                    instruct_tr = None
+            instruct_tr = _resolve_instruct_translator_no_swap(
+                srv,
+                options,
+                source_lang=effective_src,
+                target_lang=target_lang,
+            )
 
             llm_headings: Optional[list[str]] = None
             if instruct_tr is not None:
@@ -582,6 +616,109 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
         "saved_hit": False,
         "track": saved_track_out,
         "variants": variants_out,
+    }
+
+
+@router.post("/api/media/title/translate")
+async def translate_media_title(req: MediaTitleTranslateRequest) -> dict[str, Any]:
+    """영상 원제를 현재 출력 언어로 1줄 번역하고 번역 캐시에 영구 보관합니다."""
+    import server as srv
+
+    raw_title = re.sub(r"\s+", " ", str(req.title or "")).strip()
+    if not raw_title:
+        return {"ok": True, "original_title": "", "translated_title": "", "translated": False, "cache_hit": False}
+
+    target_lang = normalize_chapter_lang(req.target_lang or "ko", default="ko")
+    if not _title_needs_translation(raw_title, target_lang):
+        return {
+            "ok": True,
+            "original_title": raw_title,
+            "translated_title": raw_title,
+            "translated": False,
+            "cache_hit": False,
+        }
+
+    effective_src = _guess_chapter_source_lang([raw_title], req.source_lang)
+    options = PipelineOptions(
+        video_path=Path("media_title.mp4"),
+        source_lang=effective_src,
+        target_lang=target_lang,
+        translator_backend=req.translator_backend,
+        translator_model=req.translator_model or None,
+        llm_base_url=req.llm_base_url or None,
+        llm_api_key=req.llm_api_key or None,
+    )
+    cache_id = translation_cache_identity(options, srv.settings)
+    storage_key = f"{translation_storage_key(cache_id)}|title-v1"
+    cache_repo = getattr(srv.player_manager, "_cache", None)
+
+    if not req.force_refresh and cache_repo is not None:
+        cached = cache_repo.get(raw_title, effective_src, target_lang, storage_key)
+        if cached:
+            cleaned_cached = sanitize_translated_subtitle_text(cached) or cached
+            cleaned_cached = correct_korean_translation_calques(
+                raw_title,
+                cleaned_cached,
+                source_lang=effective_src,
+                target_lang=target_lang,
+            )
+            return {
+                "ok": True,
+                "original_title": raw_title,
+                "translated_title": cleaned_cached or raw_title,
+                "translated": bool(cleaned_cached and cleaned_cached != raw_title),
+                "cache_hit": True,
+            }
+
+    final_title = raw_title
+    try:
+        instruct_tr = _resolve_instruct_translator_no_swap(
+            srv,
+            options,
+            source_lang=effective_src,
+            target_lang=target_lang,
+        )
+        llm_title: Optional[str] = None
+        if instruct_tr is not None:
+            llm_title = await asyncio.to_thread(
+                translate_media_title_with_llm,
+                instruct_tr,
+                raw_title,
+                source_lang=effective_src,
+                target_lang=target_lang,
+            )
+        tr_out = llm_title
+        if not tr_out:
+            translator = srv.player_manager._translator_registry.get_translator(options)
+            batch = await asyncio.to_thread(
+                translator.translate_batch,
+                [raw_title],
+                source_lang=effective_src,
+                target_lang=target_lang,
+            )
+            tr_out = batch[0] if isinstance(batch, list) and batch else ""
+        cleaned = sanitize_translated_subtitle_text(tr_out or "")
+        if cleaned:
+            cleaned = correct_korean_translation_calques(
+                raw_title,
+                cleaned,
+                source_lang=effective_src,
+                target_lang=target_lang,
+            )
+            cleaned = re.sub(r"[.。]+$", "", cleaned).strip().strip("\"'`")
+        if cleaned:
+            final_title = cleaned
+            if cache_repo is not None:
+                cache_repo.put(raw_title, cleaned, effective_src, target_lang, storage_key)
+    except Exception as exc:
+        logger.debug("영상 제목 번역 생략(원제 유지): %s", exc)
+
+    return {
+        "ok": True,
+        "original_title": raw_title,
+        "translated_title": final_title,
+        "translated": final_title != raw_title,
+        "cache_hit": False,
     }
 
 

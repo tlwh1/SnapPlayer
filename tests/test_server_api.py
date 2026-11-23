@@ -144,6 +144,7 @@ def test_index_serves_html() -> None:
     assert 'id="liveHudCaptionGroup"' in hud_block
     assert 'id="liveHudTtsGroup"' in hud_block
     progress_block = resp.text.split('id="liveWorkProgressWrap"', 1)[1].split('id="bufferTimeline"', 1)[0]
+    assert 'id="liveHeaderTitle"' in progress_block
     assert 'id="liveStatusMessage"' in progress_block
     assert 'id="liveChapterWrap"' in progress_block
     toolbar_block = resp.text.split('preview-toolbar-live', 1)[1].split('playerTranscriptPanel', 1)[0]

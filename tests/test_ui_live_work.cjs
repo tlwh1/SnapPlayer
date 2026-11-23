@@ -110,6 +110,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
     "playerStopBtn",
     "liveStatusPill",
     "liveStatusText",
+    "liveHeaderTitle",
     "liveStatusMessage",
     "liveWorkProgressWrap",
     "liveWorkMetaBox",
@@ -891,4 +892,45 @@ test("syncLiveMediaMetaBar formats YouTube/local metadata and syncLiveWorkUI swi
   assert.equal(progressWrap.classList.contains("is-completed"), true);
   assert.equal(progressWrap.classList.contains("has-chapters"), true);
   assert.match(pill.title, /154문장/);
+});
+
+test("translateLiveMediaTitleAsync and syncLiveHeaderTitle display output-language title next to status pill", async () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  const titleEl = elements.get("liveHeaderTitle");
+  const progressWrap = elements.get("liveWorkProgressWrap");
+
+  let fetchCalls = 0;
+  ctx.fetch = async (url, init) => {
+    fetchCalls += 1;
+    assert.equal(url, "/api/media/title/translate");
+    const reqBody = JSON.parse(init.body);
+    assert.equal(reqBody.target_lang, "ko");
+    return {
+      ok: true,
+      async json() {
+        return {
+          ok: true,
+          original_title: reqBody.title,
+          translated_title: "악천후 속 풍경 사진 촬영기",
+          translated: true,
+        };
+      },
+    };
+  };
+
+  state.liveVideoPath = "https://www.youtube.com/watch?v=abc123def45";
+  state.liveMediaTitle = "Photographing Landscapes in Challenging Weather";
+  await ctx.translateLiveMediaTitleAsync();
+  assert.equal(fetchCalls, 1);
+  assert.equal(titleEl.textContent, "악천후 속 풍경 사진 촬영기");
+  assert.match(titleEl.title, /원제: Photographing Landscapes in Challenging Weather/);
+  assert.equal(progressWrap.classList.contains("has-header-title"), true);
+
+  // 이미 한국어 제목일 때는 추가 API 호출 없이 즉시 원제 표시
+  state.liveMediaTitle = "니콘 Z8 풍경 사진 실전 가이드";
+  state.liveTranslatedMediaTitle = "";
+  state.liveTranslatedMediaLang = "";
+  await ctx.translateLiveMediaTitleAsync();
+  assert.equal(fetchCalls, 1);
+  assert.equal(titleEl.textContent, "니콘 Z8 풍경 사진 실전 가이드");
 });

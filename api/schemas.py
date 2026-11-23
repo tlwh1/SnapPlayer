@@ -255,6 +255,18 @@ class ChapterTranslateRequest(BaseModel):
     force_refresh: bool = False
 
 
+class MediaTitleTranslateRequest(BaseModel):
+    title: str = ""
+    source_lang: str = "auto"
+    target_lang: str = "ko"
+    korean_target_lang: str = "ko"
+    translator_backend: str = "llm_local"
+    translator_model: str = ""
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    force_refresh: bool = False
+
+
 class ChapterGenerateRequest(BaseModel):
     media_identity: str
     video_id: str = ""

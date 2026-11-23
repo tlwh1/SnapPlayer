@@ -1085,3 +1085,58 @@ def test_chapter_heading_normalization_and_llm_toc_endpoint(tmp_path: Path, monk
     ]
     assert str((data.get("track") or {}).get("origin_sig") or "").startswith("heading-v2:")
 
+
+def test_media_title_translate_endpoint_and_cache(tmp_path: Path, monkeypatch) -> None:
+    import server
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+
+    monkeypatch.setattr(server.player_manager, "_cache", SqliteTranslationCache(tmp_path / "title_cache.db"))
+    chat_calls: list[str] = []
+
+    class _TitleLLM(TranslatorInterface):
+        translator_id = "title_llm_stub"
+        max_prompt_token_budget = 4096
+
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            return [f"폴백:{t}" for t in texts]
+
+        def complete_chat(self, system_prompt, user_prompt, *, max_tokens=160, work_priority=20, response_format=None):
+            chat_calls.append(user_prompt)
+            return json.dumps({"title": "악천후 속 풍경 사진 촬영기"}, ensure_ascii=False)
+
+    monkeypatch.setattr(
+        server.summary_service,
+        "_resolve_summary_translator",
+        lambda **kwargs: (_TitleLLM(), "Qwen3-4B-Title", None),
+    )
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    payload = {
+        "title": "Photographing Landscapes in Challenging Weather",
+        "source_lang": "en",
+        "target_lang": "ko",
+        "translator_backend": "llm_local",
+    }
+    r1 = client.post("/api/media/title/translate", json=payload)
+    assert r1.status_code == 200
+    b1 = r1.json()
+    assert b1["translated_title"] == "악천후 속 풍경 사진 촬영기"
+    assert b1["translated"] is True
+    assert b1["cache_hit"] is False
+    assert len(chat_calls) == 1
+
+    # 동일 제목·언어 재요청 시 캐시 히트 (LLM 미호출)
+    r2 = client.post("/api/media/title/translate", json=payload)
+    assert r2.status_code == 200
+    b2 = r2.json()
+    assert b2["translated_title"] == "악천후 속 풍경 사진 촬영기"
+    assert b2["cache_hit"] is True
+    assert len(chat_calls) == 1
+
+    # 이미 한국어 제목은 번역기 호출 없이 그대로 반환
+    r3 = client.post("/api/media/title/translate", json={"title": "니콘 Z8 실사용 리뷰", "target_lang": "ko"})
+    assert r3.status_code == 200
+    assert r3.json()["translated_title"] == "니콘 Z8 실사용 리뷰"
+    assert r3.json()["translated"] is False
+    assert len(chat_calls) == 1
+

@@ -3431,8 +3431,26 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 .buffer-panel.is-completed .live-steps,
 .buffer-panel.is-completed .live-work-meta,
 .buffer-panel.is-completed .buffer-legend,
-.buffer-panel.is-completed.has-chapters .live-head-main .progress-msg {
+.buffer-panel.is-completed.has-chapters .live-head-main .progress-msg,
+.buffer-panel.is-completed.has-header-title .live-head-main .progress-msg {
   display: none;
+}
+
+.live-header-title {
+  display: none;
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e2e8f0;
+  letter-spacing: -0.01em;
+}
+
+.buffer-panel.is-completed.has-header-title .live-header-title {
+  display: block;
 }
 
 .buffer-panel.is-completed .buffer-timeline {

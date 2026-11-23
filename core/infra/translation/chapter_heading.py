@@ -209,3 +209,79 @@ def translate_chapter_headings_with_llm(
     if not parsed:
         return None
     return [normalize_chapter_heading(item, tgt_base) or orig for item, orig in zip(parsed, clean_titles)]
+
+
+def translate_media_title_with_llm(
+    translator: Any,
+    title: str,
+    *,
+    source_lang: str = "auto",
+    target_lang: str = "ko",
+) -> Optional[str]:
+    """지시형 LLM(`complete_chat`)으로 영상 원제를 출력 언어의 자연스러운 제목으로 1줄 번역합니다."""
+    clean_title = re.sub(r"\s+", " ", str(title or "")).strip()
+    if not clean_title or translator is None:
+        return None
+    complete_fn = getattr(translator, "complete_chat", None)
+    if not callable(complete_fn):
+        return None
+
+    tgt_base = re.split(r"[-_]", str(target_lang or "ko").strip().lower())[0] or "ko"
+    tgt_name = resolve_llm_language_name(tgt_base, default="Korean")
+    if tgt_base == "ko":
+        sys_prompt = (
+            "당신은 유튜브·영상 전문 번역 편집자입니다. 입력된 영상 원제를 자연스러운 한국어 영상 제목 1줄로 번역하십시오.\n"
+            "규칙:\n"
+            "1. 브랜드·카메라/소프트웨어 모델명·고유명사는 그대로 두고, 구어체 감탄 어미(~네요, ~잖아)나 불필요한 설명·따옴표·마침표를 붙이지 마십시오.\n"
+            "2. 원문 제목의 핵심 의미와 뉘앙스를 간결하고 읽기 쉬운 제목체로 전달하십시오.\n"
+            '3. 반드시 JSON 객체 `{"title": "번역된 제목"}` 형식으로만 응답하십시오.'
+        )
+    else:
+        sys_prompt = (
+            f"You are a video title editor. Translate the video title into one natural, concise title in {tgt_name}.\n"
+            "Keep proper nouns and model names accurate, avoid trailing periods or extra commentary, "
+            'and respond strictly as JSON `{"title": "..."}`.'
+        )
+    user_prompt = f"Source ({source_lang or 'auto'}): {clean_title}"
+    response_format = {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "media_title_translation",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {"title": {"type": "string"}},
+                "required": ["title"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    raw_out = ""
+    try:
+        raw_out = complete_fn(sys_prompt, user_prompt, max_tokens=160, response_format=response_format)
+    except TypeError:
+        try:
+            raw_out = complete_fn(sys_prompt, user_prompt, max_tokens=160)
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+    raw = str(raw_out or "").strip()
+    if not raw:
+        return None
+    fenced = _JSON_FENCE_RE.sub("", raw).strip()
+    translated = ""
+    for cand in (fenced, raw):
+        try:
+            parsed = json.loads(cand)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("title"), str):
+            translated = parsed["title"]
+            break
+    if not translated and "\n" not in fenced and not fenced.startswith("{"):
+        translated = fenced
+    translated = re.sub(r"\s+", " ", str(translated or "")).strip().strip("\"'`")
+    translated = re.sub(r"[.。]+$", "", translated).strip()
+    return translated or None
