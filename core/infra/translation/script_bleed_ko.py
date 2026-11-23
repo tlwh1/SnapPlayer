@@ -11,7 +11,31 @@ import re
 
 _HANGUL_SYLLABLE_RE = re.compile(r"[\uac00-\ud7af]")
 _KATAKANA_RUN_RE = re.compile(r"[\u30a0-\u30ff]+")
-_FOREIGN_CJK_BLEED_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+_FOREIGN_CJK_BLEED_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff65-\uff9f]")
+_PAREN_FOREIGN_GLOSS_RE = re.compile(
+    r"\s*[\(\[（【][\s\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff65-\uff9f、，,;·/\-]+[\)\]）】]"
+)
+
+# Qwen/Index-Translate 백본에서 한국어 음절 직후 빈발하는 2음절 이상 고정 한자 혼입 치환표 (긴 패턴 우선)
+_HANZI_COGNATE_REPAIR_PAIRS: tuple[tuple[str, str], ...] = (
+    ("同义词", "동의어"),
+    ("同義詞", "동의어"),
+    ("동义词", "동의어"),
+    ("동義詞", "동의어"),
+    ("동义어", "동의어"),
+    ("동義어", "동의어"),
+    ("义词", "의어"),
+    ("義詞", "의어"),
+    ("形容词", "형용사"),
+    ("动词", "동사"),
+    ("名词", "명사"),
+    ("副词", "부사"),
+    ("代词", "대명사"),
+)
+_HANZI_COGNATE_RE = re.compile(
+    "|".join(re.escape(src) for src, _ in sorted(_HANZI_COGNATE_REPAIR_PAIRS, key=lambda item: len(item[0]), reverse=True))
+)
+_HANZI_COGNATE_MAP: dict[str, str] = dict(_HANZI_COGNATE_REPAIR_PAIRS)
 
 # 2글자 요음 및 외래어 표기 가타카나 -> 한글 음차 (긴 키 우선 매칭)
 _KATAKANA_DIGRAPHS: dict[str, str] = {
@@ -102,7 +126,7 @@ def katakana_to_hangul(text: str) -> str:
 
 
 def sanitize_korean_mixed_script_bleed(text: str, *, target_lang: str = "ko") -> str:
-    """한국어 번역문 내부에 혼입된 일본어 가타카나 조각('바レル' 등)을 한글 음차로 정화합니다."""
+    """한국어 번역문 내부에 혼입된 일본어 가타카나·고정 한자 동계어 조각을 한글로 정화합니다."""
     clean = str(text or "")
     if not clean:
         return clean
@@ -112,9 +136,13 @@ def sanitize_korean_mixed_script_bleed(text: str, *, target_lang: str = "ko") ->
     # 한국어 음절이 없는 순수 원문 폴백은 건드리지 않음
     if not _HANGUL_SYLLABLE_RE.search(clean):
         return clean
-    if not _KATAKANA_RUN_RE.search(clean):
-        return clean
-    return _KATAKANA_RUN_RE.sub(lambda m: katakana_to_hangul(m.group(0)), clean)
+    if _PAREN_FOREIGN_GLOSS_RE.search(clean):
+        clean = _PAREN_FOREIGN_GLOSS_RE.sub("", clean).strip()
+    if _HANZI_COGNATE_RE.search(clean):
+        clean = _HANZI_COGNATE_RE.sub(lambda m: _HANZI_COGNATE_MAP.get(m.group(0), m.group(0)), clean)
+    if _KATAKANA_RUN_RE.search(clean):
+        clean = _KATAKANA_RUN_RE.sub(lambda m: katakana_to_hangul(m.group(0)), clean)
+    return clean
 
 
 def has_foreign_script_bleed(text: str, *, target_lang: str = "ko") -> bool:

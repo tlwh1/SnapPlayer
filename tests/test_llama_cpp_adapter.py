@@ -812,3 +812,39 @@ def test_registry_before_work_evicts_idle_summary_sidecar_under_tight_vram(tmp_p
     assert evict_calls == ["sidecar"]
 
 
+def test_korean_subtitle_schema_attaches_cjk_exclusion_pattern_and_falls_back_cleanly(monkeypatch: Any) -> None:
+    import json
+    import httpx
+    from core.infra.translation.prompt_utils import build_subtitle_json_schema
+
+    ko_schema = build_subtitle_json_schema(1, target_lang="ko")
+    ja_schema = build_subtitle_json_schema(1, target_lang="ja")
+    assert "pattern" in ko_schema["json_schema"]["schema"]["properties"]["translations"]["items"]["properties"]["text"]
+    assert "pattern" not in ja_schema["json_schema"]["schema"]["properties"]["translations"]["items"]["properties"]["text"]
+
+    tr = LlamaCppTranslator(group_size=1)
+    seen_patterns: list[bool] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/apply-template":
+            return httpx.Response(200, json={"prompt": "template"})
+        if request.url.path == "/tokenize":
+            return httpx.Response(200, json={"tokens": [1] * 24})
+        body = json.loads(request.content.decode("utf-8"))
+        text_prop = body["response_format"]["json_schema"]["schema"]["properties"]["translations"]["items"]["properties"]["text"]
+        has_pat = "pattern" in text_prop
+        seen_patterns.append(has_pat)
+        if has_pat:
+            return httpx.Response(400, json={"error": {"message": "schema pattern keyword unsupported"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"translations":[{"id":1,"text":"동의어야."}]}'}, "finish_reason": "stop"}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(tr, "_ensure_started", lambda: (client, "http://test"))
+        out = tr.translate_batch(["They are synonyms."], source_lang="en", target_lang="ko")
+
+    assert out == ["동의어야."]
+    assert seen_patterns == [True, False]
+    assert tr._schema_pattern_supported is False
+    assert tr._json_schema_supported is True
+
+

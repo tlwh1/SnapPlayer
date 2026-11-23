@@ -284,3 +284,62 @@ def test_foreign_script_bleed_triggers_rescue_even_without_selective_reflection(
     )
     assert tr.refine_calls >= 1
     assert out[0].translated_text == "이 렌즈는 정말 대단하네요."
+
+
+def test_hanzi_bleed_holds_premature_emit_repairs_via_complete_chat_and_heals_stale_cache(tmp_path: Path) -> None:
+    from core.infra.translation.prompt_utils import build_asr_line_hints
+    from core.service.translation_helper import translation_batch_cache_keys
+
+    cache = SqliteTranslationCache(tmp_path / "hanzi_rescue.db")
+    model_key = "hanzi-rescue-model"
+    # 1) 기존 DB에 오염된 한자 번역이 캐시되어 있어도 재번역으로 치유되는지 검증
+    stale_src = "That is a conceptual difference."
+    segs = [AsrSegment(1, 0.0, 2.5, stale_src, language="en")]
+    cache_key = translation_batch_cache_keys(
+        model_key,
+        segs,
+        context_before=[],
+        line_hints=build_asr_line_hints(segs, target_lang="ko"),
+    )[0]
+    cache.put(stale_src, "그건 概念적인 차이야.", "en", "ko", cache_key)
+
+    class StubbornBleedThenRepairTranslator:
+        def __init__(self) -> None:
+            self.translate_temps: list[object] = []
+            self.repair_calls = 0
+
+        def translate_batch(self, texts, *, on_group_translated=None, temperature=None, **kwargs):
+            self.translate_temps.append(temperature)
+            out = ["그건 概念적인 차이야." for _ in texts]
+            if on_group_translated is not None:
+                on_group_translated([0], out)
+            return out
+
+        def refine_batch(self, sources, drafts, **kwargs):
+            return list(drafts)
+
+        def complete_chat(self, system_prompt, user_prompt, **kwargs):
+            self.repair_calls += 1
+            assert "response_format" in kwargs
+            return '{"translations": [{"id": 1, "text": "그건 개념적인 차이야."}]}'
+
+    partial_emits: list[str] = []
+    tr = StubbornBleedThenRepairTranslator()
+    out = translate_chunk_with_cache(
+        segs,
+        tr,
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key=model_key,
+        use_cache=True,
+        context_before=[],
+        reflection_pass=False,
+        selective_reflection=False,
+        on_partial_translated=lambda subs: partial_emits.extend(s.translated_text for s in subs),
+    )
+    assert tr.repair_calls == 1
+    assert 0.55 in tr.translate_temps
+    assert out[0].translated_text == "그건 개념적인 차이야."
+    assert partial_emits == ["그건 개념적인 차이야."]
+    assert cache.get(stale_src, "en", "ko", cache_key) == "그건 개념적인 차이야."

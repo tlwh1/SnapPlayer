@@ -109,6 +109,10 @@ from core.infra.translation.terminology_ko import (
     correct_korean_translation_calques,
     extract_custom_glossary_keys,
 )
+from core.infra.translation.script_bleed_ko import (
+    has_foreign_script_bleed,
+    sanitize_korean_mixed_script_bleed,
+)
 from core.infra.translation.registry import TranslatorRegistry
 from core.infra.translation.scheduling import BACKGROUND, WorkCancelled
 from core.logger import get_logger
@@ -148,6 +152,7 @@ from core.service.translation_helper import (
     _condense_overbudget_translations,
     _supports_kwarg,
     is_same_language_passthrough,
+    repair_korean_bleed_candidate,
     resolve_effective_target_lang,
     translate_chunk_with_cache,
     translation_cache_identity,
@@ -1700,21 +1705,38 @@ class LivePlayerSession:
                             alt_kwargs["temperature"] = 0.52
                             if "line_hints" in alt_kwargs:
                                 alt_kwargs["line_hints"] = [tier2_hints[i]]
+                            alt_cands = [orig_sub.translated_text, cand_ref]
                             try:
                                 alt_out = refine_fn([orig_sub.source_text], [orig_sub.translated_text], **alt_kwargs)
-                                alt_cands = [orig_sub.translated_text, cand_ref]
                                 if isinstance(alt_out, list) and len(alt_out) == 1 and alt_out[0]:
                                     alt_cands.append(str(alt_out[0]).strip())
-                                cand_ref = select_best_translation_candidate(
-                                    orig_sub.source_text,
-                                    alt_cands,
-                                    source_lang=src_lang,
-                                    target_lang=tgt_lang,
-                                    expected_register=exp_reg,
-                                    glossary_terms=glossary_keys,
-                                ) or cand_ref
                             except Exception:
                                 pass
+                            if "untranslated_cjk" in risks and all(
+                                has_foreign_script_bleed(c, target_lang=tgt_lang) for c in alt_cands
+                            ):
+                                try:
+                                    repaired_cand = repair_korean_bleed_candidate(
+                                        translator,
+                                        orig_sub.source_text,
+                                        cand_ref,
+                                        target_lang=tgt_lang,
+                                        glossary=storage_prefix,
+                                        work_priority=BACKGROUND,
+                                        cancel_check=lambda: self._is_stale(epoch_gen),
+                                    )
+                                    if repaired_cand:
+                                        alt_cands.append(repaired_cand)
+                                except WorkCancelled:
+                                    continue
+                            cand_ref = select_best_translation_candidate(
+                                orig_sub.source_text,
+                                alt_cands,
+                                source_lang=src_lang,
+                                target_lang=tgt_lang,
+                                expected_register=exp_reg,
+                                glossary_terms=glossary_keys,
+                            ) or cand_ref
                         reranked.append(cand_ref)
                     refined_list = reranked
                 use_concise = bool(getattr(self.options, "concise_dubbing", False))
@@ -1765,7 +1787,10 @@ class LivePlayerSession:
                         context_before=context_copy,
                     )
                     for orig_sub, raw_ref in zip(draft_subs, harmonized_refs):
-                        sanitized_ref = sanitize_translated_subtitle_text(raw_ref) or (raw_ref or "").strip()
+                        sanitized_ref = sanitize_korean_mixed_script_bleed(
+                            sanitize_translated_subtitle_text(raw_ref) or (raw_ref or "").strip(),
+                            target_lang=tgt_lang,
+                        )
                         calque_fixed_ref = correct_korean_translation_calques(
                             orig_sub.source_text,
                             sanitized_ref or orig_sub.translated_text or orig_sub.source_text,
@@ -1794,7 +1819,11 @@ class LivePlayerSession:
                         )
                         if target is None or target.index in self._user_edited_indices:
                             continue
-                        if self.options.use_translation_cache and orig_sub.translation_cache_key:
+                        if (
+                            self.options.use_translation_cache
+                            and orig_sub.translation_cache_key
+                            and not has_foreign_script_bleed(cleaned, target_lang=tgt_lang)
+                        ):
                             cache_writes.append((orig_sub.source_text, cleaned, orig_sub.translation_cache_key))
                         target.translated_text = cleaned
                         target.tier = "refined"

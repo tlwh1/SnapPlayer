@@ -15,8 +15,8 @@ from core.infra.translation.register_consistency import detect_korean_register
 
 _STAGE_CUE_RE = re.compile(r"^\[[^\]]{1,24}\]$")
 _HANGUL_SYLLABLE_RE = re.compile(r"[\uac00-\ud7af]")
-_KANA_RE = re.compile(r"[\u3040-\u30ff]")
-_HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
+_KANA_RE = re.compile(r"[\u3040-\u30ff\uff65-\uff9f]")
+_HANZI_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _LATIN_ALPHA_RE = re.compile(r"[A-Za-z]")
 _LOWER_ENGLISH_WORD_RE = re.compile(r"\b[a-z]{3,}(?:['’][a-z]+)?\b")
 

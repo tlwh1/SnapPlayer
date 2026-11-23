@@ -35,6 +35,8 @@ from core.infra.translation.terminology_ko import (
 from core.infra.translation.prompt_utils import (
     build_asr_line_hints,
     build_json_dubbing_condense_messages,
+    build_korean_bleed_repair_messages,
+    build_subtitle_json_schema,
     count_spoken_chars,
     find_dubbing_overbudget_items,
     glossary_digest,
@@ -213,6 +215,7 @@ def _call_translate_batch(
     glossary: str,
     line_hints: Optional[list[dict[str, Any]]] = None,
     on_group_translated: Optional[Callable[[list[int], list[str]], None]] = None,
+    temperature: Optional[float] = None,
     work_priority: int = LIVE,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> list[str]:
@@ -227,11 +230,69 @@ def _call_translate_batch(
         kwargs["line_hints"] = line_hints
     if on_group_translated is not None and _supports_kwarg(translator.translate_batch, "on_group_translated"):
         kwargs["on_group_translated"] = on_group_translated
+    if temperature is not None and _supports_kwarg(translator.translate_batch, "temperature"):
+        kwargs["temperature"] = temperature
     if _supports_kwarg(translator.translate_batch, "work_priority"):
         kwargs["work_priority"] = work_priority
     if _supports_kwarg(translator.translate_batch, "cancel_check"):
         kwargs["cancel_check"] = cancel_check
     return translator.translate_batch(texts, **kwargs)  # type: ignore[arg-type]
+
+
+def repair_korean_bleed_candidate(
+    translator: TranslatorInterface,
+    source_text: str,
+    corrupted_text: str,
+    *,
+    target_lang: str = "ko",
+    glossary: str = "",
+    work_priority: int = LIVE,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> Optional[str]:
+    """한자·일본어 가나가 잔존한 한국어 번역문에 대해 핀포인트 순수 한글 교정 후보를 1개 생성합니다."""
+    if cancel_check is not None and cancel_check():
+        return None
+    sanitized = sanitize_korean_mixed_script_bleed(corrupted_text, target_lang=target_lang)
+    if sanitized and not has_foreign_script_bleed(sanitized, target_lang=target_lang):
+        return sanitized
+    chat_fn = getattr(translator, "complete_chat", None)
+    if not callable(chat_fn):
+        return None
+    sys_msg, user_msg = build_korean_bleed_repair_messages(
+        source_text,
+        sanitized or corrupted_text,
+        glossary=glossary,
+    )
+    kwargs: dict[str, object] = {
+        "max_tokens": max(160, len(corrupted_text) * 2 + 64),
+    }
+    if _supports_kwarg(chat_fn, "response_format"):
+        kwargs["response_format"] = build_subtitle_json_schema(1, target_lang=target_lang)
+    if _supports_kwarg(chat_fn, "temperature"):
+        kwargs["temperature"] = 0.35
+    if _supports_kwarg(chat_fn, "work_priority"):
+        kwargs["work_priority"] = work_priority
+    if _supports_kwarg(chat_fn, "cancel_check"):
+        kwargs["cancel_check"] = cancel_check
+    try:
+        raw = chat_fn(sys_msg, user_msg, **kwargs)  # type: ignore[arg-type]
+    except WorkCancelled:
+        raise
+    except Exception:
+        return None
+    raw_str = str(raw or "").strip()
+    if not raw_str:
+        return None
+    parsed = parse_json_translation_output(raw_str, 1)
+    candidate = parsed[0] if parsed and len(parsed) == 1 else raw_str
+    cleaned = clean_translation_response(candidate)
+    if not cleaned:
+        return None
+    repaired = sanitize_korean_mixed_script_bleed(
+        sanitize_translated_subtitle_text(cleaned) or cleaned,
+        target_lang=target_lang,
+    )
+    return repaired or None
 
 
 def _accept_condensed_translation(draft: str, candidate: str, *, target_lang: str) -> Optional[str]:
@@ -540,11 +601,12 @@ def translate_chunk_with_cache(
                         batch_source_context=batch_src_context,
                         custom_glossary=norm_glossary,
                     )
-                    if sanitized_cached != cached:
-                        cache_repo.put(seg.text, sanitized_cached, source_lang, target_lang, storage_keys[idx])
-                    translated_map[idx] = sanitized_cached
-                    hit_indices.add(idx)
-                    continue
+                    if not has_foreign_script_bleed(sanitized_cached, target_lang=target_lang):
+                        if sanitized_cached != cached:
+                            cache_repo.put(seg.text, sanitized_cached, source_lang, target_lang, storage_keys[idx])
+                        translated_map[idx] = sanitized_cached
+                        hit_indices.add(idx)
+                        continue
         missing_indices.append(idx)
         missing_texts.append(seg.text)
 
@@ -593,6 +655,15 @@ def translate_chunk_with_cache(
                 (idx_b, part_b or sanitize_translated_subtitle_text(asr_chunk[idx_b].text) or asr_chunk[idx_b].text.strip()),
             ]
 
+        _base_tr = getattr(translator, "delegate", translator)
+        has_custom_refine = callable(getattr(translator, "refine_batch", None)) and (
+            getattr(type(_base_tr), "refine_batch", None) is not TranslatorInterface.refine_batch
+        )
+        has_custom_chat = callable(getattr(translator, "complete_chat", None)) and (
+            getattr(type(_base_tr), "complete_chat", None) is not TranslatorInterface.complete_chat
+        )
+        has_bleed_repair = has_custom_refine or has_custom_chat
+
         def _on_group(local_positions: list[int], group_trans: list[str]) -> None:
             if cancel_check is not None and cancel_check():
                 return
@@ -612,17 +683,18 @@ def translate_chunk_with_cache(
             grp_c_indices = [p[0] for p in valid_pairs]
             grp_raw_texts = [p[1] for p in valid_pairs]
             grp_harm_texts = _finalize_group_texts(grp_c_indices, grp_raw_texts)
+            emit_now: list[int] = []
             for c_idx, cleaned_tgt in zip(grp_c_indices, grp_harm_texts):
                 src_text = asr_chunk[c_idx].text
                 translated_map[c_idx] = cleaned_tgt
-                if (
-                    use_cache
-                    and not defer_cache_write
-                    and cleaned_tgt
-                    and not has_foreign_script_bleed(cleaned_tgt, target_lang=target_lang)
-                ):
+                has_bleed = bool(cleaned_tgt) and has_foreign_script_bleed(cleaned_tgt, target_lang=target_lang)
+                if use_cache and not defer_cache_write and cleaned_tgt and not has_bleed:
                     cache_repo.put(src_text, cleaned_tgt, source_lang, target_lang, storage_keys[c_idx])
-            _emit_if_ready(grp_c_indices)
+                # 한자/가나가 섞인 초벌은 구제 가능 시 선방출을 보류해 오자 노출을 방지
+                if not (has_bleed and has_bleed_repair):
+                    emit_now.append(c_idx)
+            if emit_now:
+                _emit_if_ready(emit_now)
 
         try:
             translated_list = _call_translate_batch(
@@ -738,7 +810,13 @@ def translate_chunk_with_cache(
             p_harm = _finalize_group_texts(p_indices, [p[1] for p in pending_tail])
             for idx, cleaned_tgt in zip(p_indices, p_harm):
                 translated_map[idx] = cleaned_tgt
-                if use_cache and not defer_cache_write and cleaned_tgt and idx not in unresolved_indices:
+                if (
+                    use_cache
+                    and not defer_cache_write
+                    and cleaned_tgt
+                    and idx not in unresolved_indices
+                    and not has_foreign_script_bleed(cleaned_tgt, target_lang=target_lang)
+                ):
                     cache_repo.put(asr_chunk[idx].text, cleaned_tgt, source_lang, target_lang, storage_keys[idx])
 
         # Selective Quality Gate: reflection_pass=False일 때도 미번역·타언어혼입·직역·어조이탈 등 위험 문장만 선별 구제·재순위화
@@ -746,14 +824,10 @@ def translate_chunk_with_cache(
             has_foreign_script_bleed(translated_map.get(i, ""), target_lang=target_lang)
             for i in missing_indices
         )
-        has_custom_refine = callable(getattr(translator, "refine_batch", None)) and (
-            getattr(type(translator), "refine_batch", None) is not TranslatorInterface.refine_batch
-        )
         if (
             not reflection_pass
-            and (selective_reflection or has_any_bleed)
+            and ((selective_reflection and has_custom_refine) or (has_any_bleed and has_bleed_repair))
             and not (cancel_check is not None and cancel_check())
-            and has_custom_refine
         ):
             glossary_keys = extract_custom_glossary_keys(norm_glossary)
             risky_positions: list[int] = []
@@ -799,22 +873,28 @@ def translate_chunk_with_cache(
                     "target_lang": target_lang,
                     "context_before": context_before,
                 }
-                if norm_glossary and _supports_kwarg(translator.refine_batch, "glossary"):
-                    sel_kwargs["glossary"] = norm_glossary
-                if risky_hints and _supports_kwarg(translator.refine_batch, "line_hints"):
-                    sel_kwargs["line_hints"] = risky_hints
-                if _supports_kwarg(translator.refine_batch, "temperature"):
-                    sel_kwargs["temperature"] = 0.38
-                if _supports_kwarg(translator.refine_batch, "work_priority"):
-                    sel_kwargs["work_priority"] = work_priority
-                if _supports_kwarg(translator.refine_batch, "cancel_check"):
-                    sel_kwargs["cancel_check"] = cancel_check
-                try:
-                    sel_refined = translator.refine_batch(risky_srcs, risky_drafts, **sel_kwargs)  # type: ignore[arg-type]
-                except WorkCancelled:
-                    return []
-                except Exception:
+                if has_custom_refine:
+                    if norm_glossary and _supports_kwarg(translator.refine_batch, "glossary"):
+                        sel_kwargs["glossary"] = norm_glossary
+                    if risky_hints and _supports_kwarg(translator.refine_batch, "line_hints"):
+                        sel_kwargs["line_hints"] = risky_hints
+                    if _supports_kwarg(translator.refine_batch, "temperature"):
+                        sel_kwargs["temperature"] = 0.38
+                    if _supports_kwarg(translator.refine_batch, "work_priority"):
+                        sel_kwargs["work_priority"] = work_priority
+                    if _supports_kwarg(translator.refine_batch, "cancel_check"):
+                        sel_kwargs["cancel_check"] = cancel_check
+                    try:
+                        sel_refined = translator.refine_batch(risky_srcs, risky_drafts, **sel_kwargs)  # type: ignore[arg-type]
+                    except WorkCancelled:
+                        return []
+                    except Exception:
+                        sel_refined = None
+                else:
                     sel_refined = None
+
+                if not isinstance(sel_refined, list) or len(sel_refined) != len(risky_positions):
+                    sel_refined = list(risky_drafts) if has_any_bleed else None
 
                 if isinstance(sel_refined, list) and len(sel_refined) == len(risky_positions):
                     upgraded_indices: list[int] = []
@@ -823,7 +903,9 @@ def translate_chunk_with_cache(
                     ):
                         item = plan[plan_pos]
                         ref_clean = clean_translation_response(ref_raw) or orig_draft
-                        candidates = [orig_draft, ref_clean]
+                        candidates = [orig_draft]
+                        if ref_clean != orig_draft:
+                            candidates.append(ref_clean)
 
                         # 1차 선별 교정 후에도 위험 신호가 남으면 고온 다양성 후보 1개 추가 후 MBR+QualityGate 재순위화
                         rem_risks = detect_translation_quality_risks(
@@ -834,7 +916,7 @@ def translate_chunk_with_cache(
                             expected_register=exp_reg,
                             glossary_terms=glossary_keys,
                         )
-                        if rem_risks and _supports_kwarg(translator.refine_batch, "temperature"):
+                        if rem_risks and has_custom_refine and _supports_kwarg(translator.refine_batch, "temperature"):
                             try:
                                 alt_kwargs = dict(sel_kwargs)
                                 alt_kwargs["temperature"] = 0.58
@@ -851,7 +933,6 @@ def translate_chunk_with_cache(
                                 pass
                         if (
                             "untranslated_cjk" in rem_risks
-                            and _supports_kwarg(translator.refine_batch, "temperature")
                             and item.source_text not in orig_draft
                         ):
                             try:
@@ -863,6 +944,7 @@ def translate_chunk_with_cache(
                                     context_before=context_before,
                                     glossary=norm_glossary,
                                     line_hints=[risky_hints[r_idx]],
+                                    temperature=0.55,
                                     work_priority=work_priority,
                                     cancel_check=cancel_check,
                                 )
@@ -874,6 +956,23 @@ def translate_chunk_with_cache(
                                 return []
                             except Exception:
                                 pass
+                        if has_foreign_script_bleed(orig_draft, target_lang=target_lang) and all(
+                            has_foreign_script_bleed(cand, target_lang=target_lang) for cand in candidates
+                        ):
+                            try:
+                                repaired_cand = repair_korean_bleed_candidate(
+                                    translator,
+                                    item.source_text,
+                                    ref_clean,
+                                    target_lang=target_lang,
+                                    glossary=norm_glossary,
+                                    work_priority=work_priority,
+                                    cancel_check=cancel_check,
+                                )
+                            except WorkCancelled:
+                                return []
+                            if repaired_cand:
+                                candidates.append(repaired_cand)
 
                         best_cand = select_best_translation_candidate(
                             item.source_text,
@@ -890,7 +989,11 @@ def translate_chunk_with_cache(
                             if final_txt and final_txt != translated_map.get(c_idx):
                                 translated_map[c_idx] = final_txt
                                 upgraded_indices.append(c_idx)
-                                if use_cache and not defer_cache_write:
+                                if (
+                                    use_cache
+                                    and not defer_cache_write
+                                    and not has_foreign_script_bleed(final_txt, target_lang=target_lang)
+                                ):
                                     cache_repo.put(asr_chunk[c_idx].text, final_txt, source_lang, target_lang, storage_keys[c_idx])
                     if upgraded_indices:
                         to_reemit = [i for i in upgraded_indices if i in emitted_indices]
@@ -934,9 +1037,20 @@ def translate_chunk_with_cache(
                     ]
                     chg_texts = _apply_calque_fix(chg_indices, chg_texts)
                     for c_idx, new_txt in zip(chg_indices, chg_texts):
-                        if new_txt and new_txt != translated_map.get(c_idx):
+                        if (
+                            new_txt
+                            and new_txt != translated_map.get(c_idx)
+                            and not (
+                                has_foreign_script_bleed(new_txt, target_lang=target_lang)
+                                and not has_foreign_script_bleed(translated_map.get(c_idx, ""), target_lang=target_lang)
+                            )
+                        ):
                             translated_map[c_idx] = new_txt
-                            if use_cache and not defer_cache_write:
+                            if (
+                                use_cache
+                                and not defer_cache_write
+                                and not has_foreign_script_bleed(new_txt, target_lang=target_lang)
+                            ):
                                 cache_repo.put(asr_chunk[c_idx].text, new_txt, source_lang, target_lang, storage_keys[c_idx])
                     reemit_fit = [i for i in chg_indices if i in emitted_indices]
                     if reemit_fit:

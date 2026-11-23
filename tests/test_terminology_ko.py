@@ -326,3 +326,15 @@ def test_katakana_bleed_sanitization_and_barrel_terminology(tmp_path) -> None:
     )
     assert out[0].translated_text == "어, 렌즈 배럴이 전혀 길어지지도 않고, 회전하지도 않아."
     assert not has_foreign_script_bleed(out[0].translated_text)
+
+
+def test_simplified_hanzi_cognate_bleed_sanitization() -> None:
+    from core.infra.translation.script_bleed_ko import (
+        has_foreign_script_bleed,
+        sanitize_korean_mixed_script_bleed,
+    )
+
+    fixed = sanitize_korean_mixed_script_bleed("동义词지만, 빛을 스탑 단위로 측정하니까 F 스탑이라고 부르는 사람도 있어.")
+    assert fixed == "동의어지만, 빛을 스탑 단위로 측정하니까 F 스탑이라고 부르는 사람도 있어."
+    assert not has_foreign_script_bleed(fixed)
+    assert sanitize_korean_mixed_script_bleed("동의어(同义词)지만") == "동의어지만"

@@ -548,9 +548,21 @@ def build_summary_json_schema(min_sections: int = 1, max_sections: int = 8) -> d
     }
 
 
-def build_subtitle_json_schema(expected_count: int) -> dict[str, Any]:
+_KO_NO_FOREIGN_CJK_PATTERN = "^[^\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff65-\uff9f]+$"
+
+
+def build_subtitle_json_schema(
+    expected_count: int,
+    *,
+    target_lang: Optional[str] = None,
+    exclude_foreign_cjk: bool = True,
+) -> dict[str, Any]:
     """llama-server GBNF/JSON Schema 문법 강제용 ID-매핑 응답 스키마를 생성합니다."""
     n = max(1, int(expected_count))
+    text_schema: dict[str, Any] = {"type": "string", "minLength": 1}
+    if exclude_foreign_cjk and _is_korean_target(target_lang or ""):
+        # 한국어 자막 출력에서 한자(간체/번체)·일본어 가나 토큰 생성을 GBNF 레벨에서 원천 차단
+        text_schema["pattern"] = _KO_NO_FOREIGN_CJK_PATTERN
     return {
         "type": "json_schema",
         "json_schema": {
@@ -565,7 +577,7 @@ def build_subtitle_json_schema(expected_count: int) -> dict[str, Any]:
                             "type": "object",
                             "properties": {
                                 "id": {"type": "integer", "minimum": 1, "maximum": n},
-                                "text": {"type": "string", "minLength": 1},
+                                "text": text_schema,
                             },
                             "required": ["id", "text"],
                             "additionalProperties": False,
@@ -1067,6 +1079,31 @@ def build_json_reflection_messages(
         {"role": "system", "content": sys_msg},
         {"role": "user", "content": user_msg},
     ]
+
+
+def build_korean_bleed_repair_messages(
+    source_text: str,
+    corrupted_text: str,
+    *,
+    glossary: Optional[str] = None,
+) -> tuple[str, str]:
+    """한자·일본어 가나가 섞인 한국어 자막을 순수 한글 구어체로 교정하는 핀포인트 프롬프트(sys, user)를 생성합니다."""
+    norm_glossary = normalize_glossary(glossary)
+    glossary_note = f"\n[Glossary]\n{norm_glossary}" if norm_glossary else ""
+    sys_msg = (
+        "You are a Korean subtitle proofreader fixing mixed-script corruption.\n"
+        "Rewrite CORRUPTED Korean so every Chinese Hanzi (漢字/汉字) and Japanese Kana token is replaced with its natural spoken Korean Hangul word matching SOURCE.\n"
+        "Preserve meaning, spoken tone, punctuation, and standard English acronyms (e.g. GPU, AI, F, A7R 5).\n"
+        "NEVER output any Chinese or Japanese characters.\n"
+        'Return valid JSON `{"translations": [{"id": 1, "text": "..."}]}` with the corrected Korean sentence only.'
+        f"{glossary_note}"
+    )
+    user_msg = (
+        f"SOURCE: {str(source_text or '').strip()}\n"
+        f"CORRUPTED: {str(corrupted_text or '').strip()}\n"
+        'Return JSON `{"translations": [{"id": 1, "text": "..."}]}` in 100% pure Korean.'
+    )
+    return sys_msg, user_msg
 
 
 def build_translategemma_translation_messages(

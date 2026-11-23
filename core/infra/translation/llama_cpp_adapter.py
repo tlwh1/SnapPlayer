@@ -95,6 +95,10 @@ class _JsonSchemaUnsupportedError(RuntimeError):
     """llama-server가 response_format JSON Schema를 지원하지 않거나 거부했습니다."""
 
 
+class _SchemaPatternUnsupportedError(_JsonSchemaUnsupportedError):
+    """llama-server가 JSON Schema string pattern 제약을 지원하지 않아 무제약 스키마로 폴백해야 합니다."""
+
+
 _GGUF_FILENAME_BY_REPO: dict[str, str] = {
     "unsloth/gemma-3-12b-it-GGUF": "gemma-3-12b-it-Q4_K_M.gguf",
     "unsloth/Qwen3-4B-Instruct-2507-GGUF": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
@@ -182,6 +186,7 @@ class LlamaCppTranslator(TranslatorInterface):
         self._client: Optional[httpx.Client] = None
         self._loaded_key: Optional[tuple[str, str]] = None
         self._json_schema_supported: bool = True
+        self._schema_pattern_supported: bool = True
         self._state_lock = threading.RLock()
         self._translate_lock = threading.RLock()
 
@@ -541,6 +546,8 @@ class LlamaCppTranslator(TranslatorInterface):
                     detail = resp.text.lower()
                     if "context" in detail and any(word in detail for word in ("exceed", "too long", "too large")):
                         raise _TranslationCapacityError(resp.text)
+                    if response_format is not None and any(token in detail for token in ("pattern", "regex")):
+                        raise _SchemaPatternUnsupportedError(resp.text)
                     if response_format is not None and any(
                         token in detail for token in ("response_format", "json_schema", "schema", "grammar")
                     ):
@@ -569,6 +576,13 @@ class LlamaCppTranslator(TranslatorInterface):
 
         raise RuntimeError("llama-server 번역 연결 재시도 실패")
 
+    def _build_subtitle_schema(self, expected_count: int, target_lang: str) -> dict[str, Any]:
+        return build_subtitle_json_schema(
+            expected_count,
+            target_lang=target_lang,
+            exclude_foreign_cjk=self._schema_pattern_supported,
+        )
+
     def _translate_group(
         self,
         lines: list[str],
@@ -581,6 +595,7 @@ class LlamaCppTranslator(TranslatorInterface):
         tgt_code: str = "ko",
         force_plain: bool = False,
         line_hints: Optional[list[dict[str, Any]]] = None,
+        temperature: Optional[float] = None,
         _allow_echo_retry: bool = True,
     ) -> list[str]:
         if not lines:
@@ -619,23 +634,43 @@ class LlamaCppTranslator(TranslatorInterface):
                 line_hints=line_hints,
             )
 
-        schema = build_subtitle_json_schema(len(lines)) if use_json else None
+        schema = self._build_subtitle_schema(len(lines), tgt_code or tgt_name) if use_json else None
         extra_json_tokens = 96 if use_json else 0
         max_tokens = min(
             1280 if use_json else 1024,
             max(192 + extra_json_tokens, len(lines) * 96 + extra_json_tokens, sum(len(line) for line in lines) // 2 + extra_json_tokens),
         )
         try:
+            chat_kwargs: dict[str, Any] = {
+                "max_tokens": max_tokens,
+                "response_format": schema,
+                "cache_prompt": True,
+            }
+            if temperature is not None:
+                chat_kwargs["temperature"] = temperature
             try:
-                raw = self._chat_complete(
-                    messages, max_tokens=max_tokens, response_format=schema, cache_prompt=True,
-                )
+                raw = self._chat_complete(messages, **chat_kwargs)
             except _TranslationOutputLimitError:
                 # Preserve the complete utterance before falling back to splitting it.
-                raw = self._chat_complete(
-                    messages, max_tokens=min(2048, max_tokens * 2),
-                    response_format=schema, cache_prompt=True,
-                )
+                retry_kwargs = dict(chat_kwargs)
+                retry_kwargs["max_tokens"] = min(2048, max_tokens * 2)
+                raw = self._chat_complete(messages, **retry_kwargs)
+        except _SchemaPatternUnsupportedError as exc:
+            logger.info("llama-server JSON Schema pattern 미지원 감지로 무제약 스키마로 폴백합니다: %s", exc)
+            self._schema_pattern_supported = False
+            return self._translate_group(
+                lines,
+                src_name=src_name,
+                tgt_name=tgt_name,
+                context_before=context_before,
+                glossary=glossary,
+                src_code=src_code,
+                tgt_code=tgt_code,
+                force_plain=force_plain,
+                line_hints=line_hints,
+                temperature=temperature,
+                _allow_echo_retry=_allow_echo_retry,
+            )
         except _JsonSchemaUnsupportedError as exc:
             logger.info("llama-server JSON Schema 미지원 감지로 번호 모드로 폴백합니다: %s", exc)
             self._json_schema_supported = False
@@ -649,6 +684,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 tgt_code=tgt_code,
                 force_plain=True,
                 line_hints=line_hints,
+                temperature=temperature,
             )
         except _TranslationCapacityError:
             if context_before:
@@ -662,6 +698,7 @@ class LlamaCppTranslator(TranslatorInterface):
                     tgt_code=tgt_code,
                     force_plain=force_plain,
                     line_hints=line_hints,
+                    temperature=temperature,
                 )
             if len(lines) == 1:
                 # Distil Whisper may return a whole speech paragraph as one
@@ -683,6 +720,7 @@ class LlamaCppTranslator(TranslatorInterface):
                     src_code=src_code,
                     tgt_code=tgt_code,
                     force_plain=force_plain,
+                    temperature=temperature,
                 )[0] for part in parts if part]
                 return [" ".join(translated)]
             logger.info("번역 문맥 한도에 맞춰 %d문장을 분할합니다.", len(lines))
@@ -716,6 +754,7 @@ class LlamaCppTranslator(TranslatorInterface):
                             tgt_code=tgt_code,
                             force_plain=force_plain,
                             line_hints=line_hints,
+                            temperature=temperature,
                             _allow_echo_retry=False,
                         )
                     else:
@@ -735,6 +774,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 tgt_code=tgt_code,
                 force_plain=True,
                 line_hints=line_hints,
+                temperature=temperature,
             )
 
         if len(lines) > 1:
@@ -753,6 +793,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 tgt_code=tgt_code,
                 force_plain=force_plain,
                 line_hints=left_hints,
+                temperature=temperature,
             )
             right_ctx = ((context_before or []) + lines[:mid])[-3:]
             right = self._translate_group(
@@ -765,6 +806,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 tgt_code=tgt_code,
                 force_plain=force_plain,
                 line_hints=right_hints,
+                temperature=temperature,
             )
             return left + right
 
@@ -809,7 +851,7 @@ class LlamaCppTranslator(TranslatorInterface):
                     glossary=glossary,
                     line_hints=line_hints,
                 )
-                schema = build_subtitle_json_schema(len(source_lines))
+                schema = self._build_subtitle_schema(len(source_lines), tgt_name)
                 max_tokens = min(1280, max(256, len(source_lines) * 96 + 96, sum(len(line) for line in draft_lines) // 2 + 96))
             else:
                 messages = build_numbered_reflection_messages(
@@ -832,6 +874,21 @@ class LlamaCppTranslator(TranslatorInterface):
                 if temperature is not None:
                     chat_kwargs["temperature"] = temperature
                 raw = self._chat_complete(messages, **chat_kwargs)
+            except _SchemaPatternUnsupportedError as exc:
+                logger.info("llama-server Reflection JSON Schema pattern 미지원 감지로 무제약 스키마로 폴백합니다: %s", exc)
+                self._schema_pattern_supported = False
+                return self._refine_group(
+                    source_lines,
+                    draft_lines,
+                    src_name=src_name,
+                    tgt_name=tgt_name,
+                    context_before=context_before,
+                    glossary=glossary,
+                    force_plain=force_plain,
+                    line_hints=line_hints,
+                    temperature=temperature,
+                    _allow_echo_retry=_allow_echo_retry,
+                )
             except _JsonSchemaUnsupportedError as exc:
                 logger.info("llama-server Reflection JSON Schema 미지원 감지로 번호 모드로 폴백합니다: %s", exc)
                 self._json_schema_supported = False
@@ -962,6 +1019,7 @@ class LlamaCppTranslator(TranslatorInterface):
         glossary: Optional[str] = None,
         src_code: str = "ja",
         tgt_code: str = "ko",
+        temperature: Optional[float] = None,
         on_item_done: Optional[Callable[[int, list[str]], None]] = None,
     ) -> list[str]:
         return self._run_wave_parallel(
@@ -975,6 +1033,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_code=src_code,
                 tgt_code=tgt_code,
                 line_hints=item[2],
+                temperature=temperature,
             ),
             on_item_done=on_item_done,
         )
@@ -997,6 +1056,7 @@ class LlamaCppTranslator(TranslatorInterface):
         max_tokens: int = 384,
         allow_length_finish: bool = True,
         response_format: Optional[dict[str, Any]] = None,
+        temperature: Optional[float] = None,
     ) -> str:
         """용어집 추출·요약 등 보조 작업을 위해 단일 채팅 추론을 실행합니다."""
         messages = [
@@ -1004,21 +1064,41 @@ class LlamaCppTranslator(TranslatorInterface):
             {"role": "user", "content": user_prompt},
         ]
         eff_format = response_format if (response_format is not None and self._json_schema_supported) else None
+        base_kwargs: dict[str, Any] = {
+            "max_tokens": max_tokens,
+            "allow_length_finish": allow_length_finish,
+            "response_format": eff_format,
+        }
+        if temperature is not None:
+            base_kwargs["temperature"] = temperature
         try:
-            return self._chat_complete(
-                messages,
-                max_tokens=max_tokens,
-                allow_length_finish=allow_length_finish,
-                response_format=eff_format,
-            )
+            return self._chat_complete(messages, **base_kwargs)
+        except _SchemaPatternUnsupportedError:
+            self._schema_pattern_supported = False
+            # pattern 제약만 제거하고 JSON Schema 구조 강제는 최대한 유지
+            stripped_format = None
+            if isinstance(eff_format, dict):
+                import copy
+                stripped_format = copy.deepcopy(eff_format)
+                props = (
+                    stripped_format.get("json_schema", {})
+                    .get("schema", {})
+                    .get("properties", {})
+                    .get("translations", {})
+                    .get("items", {})
+                    .get("properties", {})
+                    .get("text")
+                )
+                if isinstance(props, dict):
+                    props.pop("pattern", None)
+            try:
+                return self._chat_complete(messages, **{**base_kwargs, "response_format": stripped_format})
+            except _JsonSchemaUnsupportedError:
+                self._json_schema_supported = False
+                return self._chat_complete(messages, **{**base_kwargs, "response_format": None})
         except _JsonSchemaUnsupportedError:
             self._json_schema_supported = False
-            return self._chat_complete(
-                messages,
-                max_tokens=max_tokens,
-                allow_length_finish=allow_length_finish,
-                response_format=None,
-            )
+            return self._chat_complete(messages, **{**base_kwargs, "response_format": None})
 
     def translate_batch(
         self,
@@ -1030,6 +1110,7 @@ class LlamaCppTranslator(TranslatorInterface):
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
         on_group_translated: Optional[Callable[[list[int], list[str]], None]] = None,
+        temperature: Optional[float] = None,
     ) -> list[str]:
         if not texts:
             return []
@@ -1068,6 +1149,7 @@ class LlamaCppTranslator(TranslatorInterface):
                     src_code=src_code,
                     tgt_code=tgt_code,
                     line_hints=h_slice,
+                    temperature=temperature,
                 )
                 if on_group_translated is not None:
                     on_group_translated(list(orig_slice), list(translated_inputs))
@@ -1090,6 +1172,7 @@ class LlamaCppTranslator(TranslatorInterface):
                             glossary=glossary,
                             src_code=src_code,
                             tgt_code=tgt_code,
+                            temperature=temperature,
                             on_item_done=_emit_subgroup if on_group_translated is not None else None,
                         )
                     )
@@ -1193,7 +1276,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 tgt_name=tgt_name,
                 glossary=glossary,
             )
-            schema = build_subtitle_json_schema(len(items))
+            schema = self._build_subtitle_schema(len(items), tgt_name)
         else:
             messages = build_numbered_dubbing_condense_messages(
                 items,
@@ -1209,6 +1292,16 @@ class LlamaCppTranslator(TranslatorInterface):
                 max_tokens=max_tokens,
                 response_format=schema,
                 cache_prompt=True,
+            )
+        except _SchemaPatternUnsupportedError as exc:
+            logger.info("llama-server 더빙 길이 축약 JSON Schema pattern 미지원 감지로 무제약 스키마로 폴백합니다: %s", exc)
+            self._schema_pattern_supported = False
+            return self._condense_group(
+                items,
+                src_name=src_name,
+                tgt_name=tgt_name,
+                glossary=glossary,
+                force_plain=force_plain,
             )
         except _JsonSchemaUnsupportedError as exc:
             logger.info("llama-server 더빙 길이 축약 JSON Schema 미지원 감지로 번호 모드로 폴백합니다: %s", exc)
