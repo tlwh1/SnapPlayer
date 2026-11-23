@@ -411,3 +411,71 @@ def test_long_translation_split_preserves_spaces_for_parakeet_stripped_words() -
         assert " " in sub.source_text
         assert "Wereturned" not in sub.source_text
         assert sub.speech_onset_sec is not None
+
+
+def test_timing_fit_respects_trailing_gap_and_condenses_only_crowded_overbudget_lines(tmp_path) -> None:
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+    from core.infra.translation.prompt_utils import find_dubbing_overbudget_items
+
+    # 1) #6(2초, 바로 다음 대사 연결) -> 여유 없음 -> 초과 감지
+    # 2) 여유 1.5초가 뒤따르는 2초 대사 -> 실제 발화 호흡 슬롯 여유 반영 -> 불필요한 압축 제외
+    segs = [
+        AsrSegment(6, 21.0, 23.0, "into this fabric, it doesn't just sit there.", language="en"),
+        AsrSegment(7, 23.0, 26.0, "Its mass warps the space around it.", language="en"),
+        AsrSegment(8, 29.0, 31.0, "Look at how light bends.", language="en"),
+        AsrSegment(9, 34.5, 36.5, "Next step.", language="en"),
+    ]
+    translations = [
+        "이 공간-시간이라는 유연한 천 안으로 들어가면, 그냥 가만히 있지 않거든.",  # 29 spoken (2.0s, gap 없음 -> 초과)
+        "그 질량이 주변 공간을 휘게 만들어.",  # 15 spoken (3.0s, budget 16 -> 정상)
+        "빛이 어떻게 휘어지는지 한 번 자세히 봐봐.",  # 18 spoken (2.0s이지만 뒤 공백 +3.5s -> use_slot_gap 시 eff_dur=3.3s, budget=18 -> 초과 아님)
+        "다음 단계.",  # 4 spoken
+    ]
+
+    gap_items = find_dubbing_overbudget_items(
+        segs,
+        translations,
+        target_lang="ko",
+        tolerance_ratio=1.38,
+        min_excess_chars=4,
+        use_slot_gap=True,
+    )
+    assert [it["index"] for it in gap_items] == [0]
+
+    condensed_calls: list[list[dict]] = []
+
+    class TimingFitTranslator:
+        def translate_batch(self, texts, *, on_group_translated=None, **kwargs):
+            res = [
+                "이 공간-시간이라는 유연한 천 안으로 들어가면, 그냥 가만히 있지 않거든.",
+                "그 질량이 주변 공간을 휘게 만들어.",
+                "빛이 어떻게 휘어지는지 한 번 자세히 봐봐.",
+                "다음 단계.",
+            ]
+            if on_group_translated:
+                on_group_translated(list(range(len(res))), res)
+            return res
+
+        def condense_for_dubbing_batch(self, items, *, source_lang, target_lang, glossary=None):
+            condensed_calls.append(list(items))
+            return ["이 천에 들어가면 가만히 안 있거든."]
+
+    cache = SqliteTranslationCache(tmp_path / "timing_fit.db")
+    out = translate_chunk_with_cache(
+        segs,
+        TimingFitTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="timing-fit-test|tfit=1",
+        use_cache=True,
+        context_before=[],
+        concise_dubbing=False,
+        timing_fit=True,
+    )
+    assert len(condensed_calls) == 1
+    assert len(condensed_calls[0]) == 1
+    assert condensed_calls[0][0]["index"] == 0
+    assert out[0].translated_text == "이 천에 들어가면 가만히 안 있거든."
+    assert out[2].translated_text == "빛이 어떻게 휘어지는지 한 번 자세히 봐봐."
+

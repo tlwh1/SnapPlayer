@@ -145,6 +145,7 @@ from core.service.live.speaker_manager import (
 )
 from core.service.live.state_persistence import LiveStatePersistence
 from core.service.translation_helper import (
+    _condense_overbudget_translations,
     _supports_kwarg,
     is_same_language_passthrough,
     resolve_effective_target_lang,
@@ -1716,6 +1717,27 @@ class LivePlayerSession:
                                 pass
                         reranked.append(cand_ref)
                     refined_list = reranked
+                use_concise = bool(getattr(self.options, "concise_dubbing", False))
+                use_tfit = bool(getattr(self.options, "timing_fit", True))
+                if (use_concise or use_tfit) and refined_list and not self._is_stale(epoch_gen):
+                    try:
+                        refined_list = _condense_overbudget_translations(
+                            draft_subs,  # type: ignore[arg-type]
+                            refined_list,
+                            tier2_hints,
+                            translator,
+                            source_lang=src_lang,
+                            target_lang=tgt_lang,
+                            glossary=storage_prefix,
+                            cancel_check=lambda: self._is_stale(epoch_gen),
+                            tolerance_ratio=1.25 if use_concise else 1.38,
+                            min_excess_chars=3 if use_concise else 4,
+                            use_slot_gap=not use_concise,
+                        )
+                    except WorkCancelled:
+                        continue
+                    except Exception:
+                        pass
 
                 cache_writes: list[tuple[str, str, str]] = []
                 updated_events: list[dict[str, Any]] = []
@@ -2460,6 +2482,7 @@ class LivePlayerSession:
                     ),
                     register_tracker=self._register_tracker,
                     concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
+                    timing_fit=bool(getattr(self.options, "timing_fit", True)),
                     video_title=str(
                         getattr(self.options, "media_context", None)
                         or getattr(self.options, "media_title", "")
@@ -3473,6 +3496,7 @@ class LivePlayerSession:
                         defer_cache_write=tier2_async,
                         register_tracker=self._register_tracker,
                         concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
+                        timing_fit=bool(getattr(self.options, "timing_fit", True)),
                         video_title=str(
                             getattr(self.options, "media_context", None)
                             or getattr(self.options, "media_title", "")

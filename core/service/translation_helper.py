@@ -71,6 +71,8 @@ def translation_cache_identity(options: LivePlayerOptions | PipelineOptions, set
         identity += f"|reg={pref_reg}"
     if getattr(options, "concise_dubbing", False):
         identity += "|dub=1"
+    if getattr(options, "timing_fit", False):
+        identity += "|tfit=1"
     return identity
 
 
@@ -257,8 +259,11 @@ def _condense_overbudget_translations(
     target_lang: str,
     glossary: str,
     cancel_check: Optional[Callable[[], bool]] = None,
+    tolerance_ratio: float = 1.25,
+    min_excess_chars: int = 3,
+    use_slot_gap: bool = False,
 ) -> list[str]:
-    """concise_dubbing 활성화 시 발화 시간 예산을 초과한 대사만 선택적으로 압축 리라이트합니다."""
+    """발화 시간 예산을 초과한 대사만 선택적으로 압축 리라이트합니다."""
     if not segments or len(segments) != len(translated_texts):
         return list(translated_texts)
     if cancel_check is not None and cancel_check():
@@ -269,6 +274,9 @@ def _condense_overbudget_translations(
         translated_texts,
         line_hints=line_hints,
         target_lang=target_lang,
+        tolerance_ratio=tolerance_ratio,
+        min_excess_chars=min_excess_chars,
+        use_slot_gap=use_slot_gap,
     )
     if not over_items:
         return list(translated_texts)
@@ -342,6 +350,7 @@ def translate_chunk_with_cache(
     defer_cache_write: bool = False,
     register_tracker: Optional[SpeakerRegisterTracker] = None,
     concise_dubbing: bool = False,
+    timing_fit: bool = False,
     video_title: str = "",
     merge_clause_pairs: bool = False,
     work_priority: int = LIVE,
@@ -441,7 +450,7 @@ def translate_chunk_with_cache(
             for t in harmonized
         ]
         finalized = _apply_calque_fix(indices, sanitized)
-        if concise_dubbing:
+        if concise_dubbing or timing_fit:
             condensed = _condense_overbudget_translations(
                 [asr_chunk[i] for i in indices],
                 finalized,
@@ -451,6 +460,9 @@ def translate_chunk_with_cache(
                 target_lang=target_lang,
                 glossary=norm_glossary,
                 cancel_check=cancel_check,
+                tolerance_ratio=1.25 if concise_dubbing else 1.38,
+                min_excess_chars=3 if concise_dubbing else 4,
+                use_slot_gap=not concise_dubbing,
             )
             cond_sanitized = [
                 sanitize_korean_mixed_script_bleed(

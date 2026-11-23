@@ -1666,3 +1666,73 @@ test("tts-dubber: playTestSample은 영상 미로드/일시정지/음소거 상�
   }
 });
 
+test("tts-dubber: 슬롯 초과 클립 재생 시 WebAudio playbackRate는 피치 변조 방지를 위해 1.12x 이하로 유지된다", async () => {
+  const sourcesCreated = [];
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} };
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() {
+      this.state = "running";
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start() {},
+        stop() {},
+      };
+      sourcesCreated.push(node);
+      return node;
+    }
+    async decodeAudioData() { return { duration: 4.5 }; }
+    async resume() {}
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    return { ok: true, status: 200, headers: { get: () => "4.5" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 21.6, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { start_sec: 21.0, end_sec: 23.0, translated_text: "이 천에 들어가면 가만히 안 있거든." },
+      { start_sec: 23.0, end_sec: 26.0, translated_text: "그 질량이 주변 공간을 휘게 만들어." },
+    ];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      getSubtitleOffsetSec: () => 0,
+      voiceId: "F1",
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 30));
+    dubber.tick();
+
+    assert.equal(sourcesCreated.length, 1);
+    assert.ok(
+      sourcesCreated[0].playbackRate.value > 1.0 && sourcesCreated[0].playbackRate.value <= 1.1201,
+      `WebAudio 고피치 방지 상한 초과: ${sourcesCreated[0].playbackRate.value}`
+    );
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+

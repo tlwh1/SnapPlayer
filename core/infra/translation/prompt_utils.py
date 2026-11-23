@@ -119,6 +119,7 @@ def find_dubbing_overbudget_items(
     target_lang: str = "ko",
     tolerance_ratio: float = 1.25,
     min_excess_chars: int = 3,
+    use_slot_gap: bool = False,
 ) -> list[dict[str, Any]]:
     """발화 슬롯 예산을 유의미하게 초과해 더빙 급가속을 유발할 수 있는 대사 목록을 추출합니다."""
     items: list[dict[str, Any]] = []
@@ -131,7 +132,13 @@ def find_dubbing_overbudget_items(
         dur = max(0.0, end - start)
         if dur < 0.50:
             continue
-        budget = estimate_spoken_char_budget(dur, target_lang)
+        eff_dur = dur
+        if use_slot_gap and idx + 1 < len(segments):
+            next_start = float(getattr(segments[idx + 1], "start_sec", 0.0) or 0.0)
+            if next_start > end:
+                # 다음 발화 전까지의 공백 여유가 있으면 최대 1.65배 슬롯까지 호흡 허용
+                eff_dur = min(dur * 1.65, max(dur, next_start - start - 0.05))
+        budget = estimate_spoken_char_budget(eff_dur, target_lang)
         if not budget:
             continue
         spoken_len = count_spoken_chars(clean_tr, target_lang)
@@ -147,7 +154,7 @@ def find_dubbing_overbudget_items(
                 "index": idx,
                 "src": src_text,
                 "draft": clean_tr,
-                "sec": round(dur, 2),
+                "sec": round(eff_dur, 2),
                 "spoken_len": spoken_len,
                 "budget": budget,
                 "speaker": str(hint.get("speaker") or getattr(seg, "speaker", "") or "").strip(),
@@ -823,6 +830,16 @@ def detect_context_echo_or_shift(
                 if not c_tgt:
                     continue
                 norm_c_tgt = _norm_compare_text(c_tgt)
+                src_words = {w.lower() for w in re.findall(r"[A-Za-z0-9']{3,}", src_line)}
+                ctx_src_words = {w.lower() for w in re.findall(r"[A-Za-z0-9']{3,}", c_src)}
+                word_overlap = (
+                    len(src_words & ctx_src_words) / float(max(1, min(len(src_words), len(ctx_src_words))))
+                    if (src_words and ctx_src_words)
+                    else 0.0
+                )
+                src_sim = SequenceMatcher(None, norm_src, norm_c_src).ratio() if (norm_src and norm_c_src) else 0.0
+                if word_overlap >= 0.65 or src_sim >= 0.70:
+                    continue
                 if len(norm_tr) >= 5 and len(norm_c_tgt) >= 5:
                     if norm_tr == norm_c_tgt:
                         return True
@@ -832,6 +849,14 @@ def detect_context_echo_or_shift(
                         and SequenceMatcher(None, norm_tr, norm_c_tgt).ratio() >= 0.75
                     ):
                         return True
+                    # 직전 문맥의 절(clause)이 현재 번역문 안으로 섞여 길이가 부풀려진 경우 감지
+                    if word_overlap < 0.45 and src_sim < 0.45:
+                        if len(norm_c_tgt) >= 7 and norm_c_tgt in norm_tr and len(norm_tr) > len(norm_c_tgt):
+                            return True
+                        for raw_cl in re.split(r"[,.;!?]+", c_tgt):
+                            norm_cl = _norm_compare_text(raw_cl)
+                            if len(norm_cl) >= 8 and norm_cl in norm_tr and len(norm_tr) >= len(norm_cl) + 6:
+                                return True
 
             if not same_as_any_ctx_src and ctx_anchors:
                 src_anchors = _extract_anchor_tokens(src_line)
@@ -1180,18 +1205,19 @@ def build_json_dubbing_condense_messages(
     glossary_block = f"\n\n[Glossary / Proper Nouns]\n{norm_glossary}" if norm_glossary else ""
     is_ko_tgt = _is_korean_target(tgt_name)
     reg_rule = (
-        "2. Strictly preserve the speaker's register (`Register: polite` -> ~해요/~예요, `Register: casual` -> 자연스러운 반말 ~어/~야, or match DRAFT's register if unspecified).\n"
+        "3. Strictly preserve the speaker's register (`Register: polite` -> ~해요/~예요, `Register: casual` -> 자연스러운 반말 ~어/~야, or match DRAFT's register if unspecified).\n"
         if is_ko_tgt
-        else f"2. Strictly preserve the speaker's conversational tone and tense in {tgt_name}.\n"
+        else f"3. Strictly preserve the speaker's conversational tone and tense in {tgt_name}.\n"
     )
     sys_msg = (
         f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
         "The DRAFT translations below are too long to be spoken naturally within each video slot (`Slot Xs`), which would force fast-forward audio.\n"
         f"Rewrite EACH DRAFT into crisp, idiomatic spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} that fits comfortably within its `Target <= N spoken syllables` budget:\n"
         "1. Keep the core meaning, key facts, and exact numbers from SRC intact, while cutting filler words, redundant modifiers, and wordy connective phrases.\n"
+        "2. If DRAFT leaked extra clauses or context words NOT present in SRC (e.g. from a previous sentence), drop those leaked parts immediately so the output translates ONLY SRC.\n"
         f"{reg_rule}"
-        "3. Never cut a sentence off mid-thought, never leave untranslated source common words, and strictly preserve [Glossary] terms.\n"
-        '4. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering ids 1..'
+        "4. Never cut a sentence off mid-thought, never leave untranslated source common words, and strictly preserve [Glossary] terms.\n"
+        '5. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering ids 1..'
         f"{len(items)} strictly 1:1."
         f"{glossary_block}"
     )
@@ -1222,7 +1248,7 @@ def build_numbered_dubbing_condense_messages(
     user_msg = (
         f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
         f"Rewrite each DRAFT into crisp, natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} within its `Target <= N spoken syllables` budget.\n"
-        f"Keep core meaning, numbers, [Glossary] terms{reg_clause}, trimming only redundant fillers and wordy phrasing.\n"
+        f"Keep core meaning, numbers, [Glossary] terms{reg_clause}, drop any leaked words NOT in SRC, and trim redundant fillers or wordy phrasing.\n"
         f"Output ONLY numbered lines `1. ...`..`{len(items)}. ...` with plain text.\n\n"
         f"{glossary_block}"
         f"[Over-budget lines ({len(items)})]\n{rows_txt}\n\n"

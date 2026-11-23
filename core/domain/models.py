@@ -168,6 +168,7 @@ class PipelineOptions:
     selective_reflection: bool = True  # True 시 미번역·직역·어조이탈 등 위험 문장만 선별해 2차 구제·재순위화
     preferred_register: str = "auto"  # auto | polite | casual
     concise_dubbing: bool = False  # True 시 TTS/더빙 슬롯에 맞춰 추임새를 정리한 간결 구어체로 번역
+    timing_fit: bool = True  # True 시 원어 발화 슬롯 대비 과도하게 긴 번역·문맥중복 대사만 선택적으로 호흡 맞춤 압축
     prefer_existing_subtitles: bool = False  # True 시 유튜브 CC/로컬 내장 텍스트 자막 우선 사용(ASR 생략)
     prefer_hardsub_ocr: bool = False  # True 시 영상 화면에 박힌 자체 하드섭(일·영·중 자막)을 병렬 OCR로 추출 후 번역
     hardsub_band: str = "auto"  # auto | bottom_line | bottom_full | upper_line
@@ -295,6 +296,7 @@ class LivePlayerOptions:
     selective_reflection: bool = True
     preferred_register: str = "auto"  # auto | polite | casual
     concise_dubbing: bool = False
+    timing_fit: bool = True  # True 시 원어 발화 슬롯 대비 과도하게 긴 번역·문맥중복 대사만 선택적으로 호흡 맞춤 압축
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"

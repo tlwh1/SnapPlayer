@@ -755,3 +755,28 @@ def test_index_translate_9b_filename_and_thinking_disabled_launch(tmp_path: Path
     assert "--reasoning" in cmd and cmd[cmd.index("--reasoning") + 1] == "off"
     assert "--reasoning-budget" in cmd and cmd[cmd.index("--reasoning-budget") + 1] == "0"
     assert "--chat-template-kwargs" in cmd and cmd[cmd.index("--chat-template-kwargs") + 1] == '{"enable_thinking":false}'
+
+
+def test_detect_context_echo_catches_partial_clause_leak_without_false_positive() -> None:
+    from core.infra.translation.prompt_utils import detect_context_echo_or_shift
+
+    ctx = ["If you place a massive object like the sun => 태양처럼 거대한 물체를 놓으면"]
+    # 앞 문맥의 절('태양처럼 거대한 물체를 놓으면')이 관련 없는 다음 문장 앞머리에 섞여 팽창된 경우 감지
+    assert (
+        detect_context_echo_or_shift(
+            ["Its mass warps the space around it,"],
+            ["태양처럼 거대한 물체를 놓으면, 그 질량이 주변 공간을 휘게 만들지."],
+            ctx,
+        )
+        is True
+    )
+    # 반대로 원문 자체가 앞 문장과 단어를 겹치며 유사하게 반복된 경우는 오탐하지 않음
+    assert (
+        detect_context_echo_or_shift(
+            ["If you place a massive object like the sun nearby,"],
+            ["태양처럼 거대한 물체를 가까이 놓으면."],
+            ctx,
+        )
+        is False
+    )
+

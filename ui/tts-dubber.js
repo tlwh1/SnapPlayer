@@ -561,16 +561,17 @@
 
     function computeCatchupRate(baseRate, lagSec, remainingSlotSec = 0, clipDurationSec = 0) {
       const base = Math.max(0.5, Math.min(2.0, Number(baseRate || 1)));
+      // WebAudio AudioBufferSourceNode.playbackRate는 음정(피치)이 함께 변하므로 1.12x(약 +1.9반음) 이내로 제한하고 시간 압축은 백엔드 WSOLA에 위임
+      const maxPitchSafeRate = Math.min(2.0, base * 1.12);
       let desired = base;
       if (lagSec > 0.05) {
-        const boost = Math.min(0.40, lagSec * 0.35);
-        desired = Math.max(desired, Math.min(2.0, base * 1.38, base + boost));
+        const boost = Math.min(0.12, lagSec * 0.15);
+        desired = Math.max(desired, Math.min(maxPitchSafeRate, base + boost));
       }
       if (remainingSlotSec > 0.28 && clipDurationSec > 0.25) {
-        // 남은 슬롯 안에 음성이 끝나도록 자연 배속 상한(1.48x)까지 압축해 누적 드리프트 방지
         const fitRate = clipDurationSec / Math.max(0.28, remainingSlotSec - 0.04);
         if (fitRate > desired) {
-          desired = Math.min(2.0, base * 1.48, fitRate);
+          desired = Math.min(maxPitchSafeRate, fitRate);
         }
       }
       return desired;
@@ -869,6 +870,7 @@
       const startOffset = Math.max(0, Math.min(Math.max(0, Number(buffer.duration || 0) - 0.05), offsetSec));
       const delaySec = Math.max(0, Math.min(0.65, Number(scheduleDelaySec || 0)));
       const nowMs = Date.now();
+      const curVidRate = Math.max(0.5, Math.min(2.0, Number(getVideo()?.playbackRate || 1)));
       activeMeta = {
         idx: metaIdx,
         segIndex: segMeta?.segIndex ?? null,
@@ -881,6 +883,7 @@
         bufferDurationSec: Number(buffer.duration || 0),
         startOffsetSec: startOffset,
         playbackRate: effRate,
+        baseVideoRate: Number(segMeta?.baseVideoRate || curVidRate),
         segVoice: activeVoiceLabel,
       };
       setDucked(true);
@@ -1086,7 +1089,9 @@
         if (activeMeta) {
           activeMeta.idx = idx;
           activeMeta.sSlotEnd = slotEnd;
-          if (Math.abs(activeMeta.playbackRate - videoRate) > 0.02 && t <= slotEnd) {
+          const prevVideoRate = Math.max(0.5, Math.min(2.0, Number(activeMeta.baseVideoRate || videoRate)));
+          if (Math.abs(prevVideoRate - videoRate) > 0.02 && t <= slotEnd) {
+            activeMeta.baseVideoRate = videoRate;
             setActivePlaybackRate(activeSource, videoRate);
           }
         }
@@ -1112,8 +1117,8 @@
           if (remaining > 0.18) {
             const gentleCatch = Math.min(
               2.0,
-              videoRate * 1.38,
-              Math.max(activeMeta.playbackRate, videoRate * 1.22)
+              videoRate * 1.12,
+              Math.max(activeMeta.playbackRate, videoRate * 1.09)
             );
             setActivePlaybackRate(activeSource, gentleCatch);
           }

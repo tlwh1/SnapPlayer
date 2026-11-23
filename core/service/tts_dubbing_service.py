@@ -396,11 +396,13 @@ class TtsDubbingService:
             applied_speed = base_speed
             active_dur = trimmed.size / float(sr)
 
-            # 자막 허용 시간(slot_cap)보다 음성이 길면 음높이를 유지한 채 최대 1.58배속까지 맞추어 겹침 최소화
-            if slot_cap >= 0.45 and active_dur > slot_cap * 1.02 and base_speed < 1.54:
-                target_speed = min(1.58, base_speed * (active_dur / slot_cap) * 1.03)
+            # 자막 허용 시간(slot_cap)보다 음성이 길면 음높이를 유지한 채 WSOLA로 맞추어 브라우저 고피치 가속 최소화
+            has_native_speed = getattr(engine, "supports_native_speed", True)
+            max_eff_speed = 1.58 if has_native_speed else min(1.78, max(1.58, base_speed * 1.65))
+            if slot_cap >= 0.45 and active_dur > slot_cap * 1.02 and base_speed < max_eff_speed - 0.04:
+                target_speed = min(max_eff_speed, base_speed * (active_dur / slot_cap) * 1.03)
                 if target_speed - base_speed >= 0.05:
-                    if getattr(engine, "supports_native_speed", True):
+                    if has_native_speed:
                         raw2, sr2 = self._invoke_synth(
                             engine,
                             clean_text,
