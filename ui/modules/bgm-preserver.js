@@ -10,7 +10,8 @@
 
   const STORAGE_KEY = "snapplayer.tts.preserve_bgm";
   const POLL_INTERVAL_MS = 1200;
-  const DRIFT_TOLERANCE_SEC = 0.22;
+  const DRIFT_TOLERANCE_SEC = 0.25;
+  const SEEK_COOLDOWN_MS = 380;
 
   function loadPreserveBgmPref() {
     try {
@@ -46,6 +47,7 @@
     let videoWasMutedBeforeBgm = false;
     let controllingMute = false;
     let destroyed = false;
+    let lastSeekAtMs = 0;
 
     function ensureAudioElement() {
       if (audioEl || typeof document === "undefined") return audioEl;
@@ -56,6 +58,15 @@
         existing.preload = "auto";
         existing.style.display = "none";
         document.body.appendChild(existing);
+      }
+      if (!existing.dataset.bgmBound) {
+        existing.dataset.bgmBound = "1";
+        existing.addEventListener("loadedmetadata", () => {
+          syncPlayback(true);
+        });
+        existing.addEventListener("canplay", () => {
+          syncPlayback(false);
+        });
       }
       audioEl = existing;
       return audioEl;
@@ -117,21 +128,31 @@
       }
 
       const targetTime = Number(video.currentTime || 0);
-      if (forceSeek || Math.abs((audioEl.currentTime || 0) - targetTime) > DRIFT_TOLERANCE_SEC) {
+      const audioReady = audioEl.readyState === undefined || Number(audioEl.readyState) >= 1;
+      const isSeeking = Boolean(audioEl.seeking);
+      const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const timeDiff = Math.abs((audioEl.currentTime || 0) - targetTime);
+      const canSeekNow =
+        audioReady &&
+        !isSeeking &&
+        (forceSeek ? timeDiff > 0.06 : timeDiff > DRIFT_TOLERANCE_SEC && nowMs - lastSeekAtMs >= SEEK_COOLDOWN_MS);
+      if (canSeekNow) {
         try {
           if (!Number.isNaN(targetTime) && Number.isFinite(targetTime)) {
             audioEl.currentTime = Math.max(0, targetTime);
+            lastSeekAtMs = nowMs;
           }
         } catch {
-          // 메타데이터 로드 전 탐색은 다음 tick에서 보정
+          // 메타데이터 로드 전 탐색은 loadedmetadata/다음 tick에서 보정
         }
       }
 
-      if (video.paused || video.ended) {
+      const videoReadyToPlay = video.readyState === undefined || Number(video.readyState) >= 3;
+      if (video.paused || video.ended || !videoReadyToPlay) {
         if (!audioEl.paused) {
           audioEl.pause();
         }
-      } else if (audioEl.paused) {
+      } else if (audioEl.paused && audioReady) {
         audioEl.play().catch(() => {});
       }
     }
@@ -140,12 +161,17 @@
       readyUrl = url;
       const el = ensureAudioElement();
       if (!el) return;
-      if (el.getAttribute("src") !== url) {
+      const isNewSrc = el.getAttribute("src") !== url;
+      if (isNewSrc) {
+        lastSeekAtMs = 0;
         el.src = url;
         el.load();
       }
       onStatus({ phase: "ready", backendId, stemId: activeStemId });
-      syncPlayback(true);
+      // 새 소스 로드 직후에는 loadedmetadata/canplay 이벤트가 준비된 뒤 첫 Seek를 실행해 Range 연결 중단 최소화
+      if (!isNewSrc || Number(el.readyState || 0) >= 1) {
+        syncPlayback(true);
+      }
       if (!syncTimer) {
         syncTimer = setInterval(() => syncPlayback(false), 180);
       }

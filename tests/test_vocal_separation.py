@@ -191,7 +191,71 @@ def test_audio_separation_api_endpoints(tmp_path: Path) -> None:
         time.sleep(0.1)
     assert st_body["status"] == "completed", st_body
 
-    # 4) 반주 파일 다운로드
+    # 4) 반주 파일 다운로드 및 HTTP Range (206 Partial Content) 지원 검증
     dl_resp = client.get(f"/api/audio/separation/{stem_id}/instrumental")
     assert dl_resp.status_code == 200
     assert len(dl_resp.content) > 100
+
+    range_resp = client.get(
+        f"/api/audio/separation/{stem_id}/instrumental",
+        headers={"Range": "bytes=0-63"},
+    )
+    assert range_resp.status_code == 206
+    assert len(range_resp.content) == 64
+
+
+def test_proactor_winerror_10054_filter_isolates_only_benign_disconnect() -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from core.infra.asyncio_win_guard import (
+        install_proactor_connection_reset_filter,
+        is_benign_proactor_disconnect,
+    )
+
+    reset_exc = ConnectionResetError(10054, "현재 연결은 원격 호스트에 의해 강제로 끊겼습니다")
+    assert (
+        is_benign_proactor_disconnect(
+            {
+                "message": "Exception in callback _ProactorBasePipeTransport._call_connection_lost(None)",
+                "exception": reset_exc,
+                "handle": SimpleNamespace(__repr__=lambda _s: "<Handle _ProactorBasePipeTransport._call_connection_lost(None)>"),
+            }
+        )
+        is True
+    )
+    # 일반 비즈니스 로직 RuntimeError는 절대 억제되지 않아야 함
+    assert (
+        is_benign_proactor_disconnect(
+            {
+                "message": "Exception in callback something",
+                "exception": RuntimeError("real bug"),
+                "handle": None,
+            }
+        )
+        is False
+    )
+
+    loop = asyncio.new_event_loop()
+    try:
+        captured: list[dict[str, Any]] = []
+        loop.set_exception_handler(lambda _l, ctx: captured.append(ctx))
+        assert install_proactor_connection_reset_filter(loop) is True
+        assert install_proactor_connection_reset_filter(loop) is False  # 멱등성 보장
+
+        loop.call_exception_handler(
+            {
+                "message": "Exception in callback _ProactorBasePipeTransport._call_connection_lost(None)",
+                "exception": reset_exc,
+            }
+        )
+        assert captured == []
+
+        loop.call_exception_handler(
+            {
+                "message": "Unhandled task exception",
+                "exception": ValueError("unexpected"),
+            }
+        )
+        assert len(captured) == 1
+    finally:
+        loop.close()

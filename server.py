@@ -121,6 +121,7 @@ from core.domain.models import (
     SubtitleSegment,
 )
 from core.infra.asr.registry import AsrEngineRegistry
+from core.infra.asyncio_win_guard import install_proactor_connection_reset_filter
 from core.infra.dictionary.lookup_service import DictionaryLookupService
 from core.infra.dictionary.vocabulary_repo import SqliteVocabularyRepository
 from core.infra.local_access import LocalAccessMiddleware
@@ -556,6 +557,7 @@ def _prune_startup_caches() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    install_proactor_connection_reset_filter()
     _SERVER_STOP_EVENT.clear()
     _RESTART_REQUESTED.clear()
     _cancel_restart_failsafe_exit()
