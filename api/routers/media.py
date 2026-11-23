@@ -19,6 +19,7 @@ from api.schemas import (
     HardsubOcrRequest,
     MediaTitleTranslateRequest,
     ResolveLocalMediaRequest,
+    VisualContextExtractRequest,
 )
 from config import BASE_DIR
 from core.domain.models import PipelineOptions
@@ -917,4 +918,46 @@ def extract_video_hardsub_ocr(req: HardsubOcrRequest) -> dict[str, Any]:
             f"{format_timestamp_sec(seg.start_sec)}\t{seg.text}"
             for seg in extracted.segments
         ],
+    }
+
+
+@router.post("/api/media/visual-context")
+def extract_media_visual_context(req: VisualContextExtractRequest) -> dict[str, Any]:
+    """영상 키프레임 화면 텍스트(슬라이드·코드·명패)를 OCR/VLM으로 추출해 핫워드·용어집을 반환합니다."""
+    import server as srv
+
+    session = None
+    raw_path = (req.video_path or "").strip()
+    if req.session_id:
+        session = srv.player_manager.get_session(req.session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
+        if not raw_path:
+            raw_path = str(getattr(session.options, "video_path", "") or "").strip()
+
+    if not raw_path:
+        raise HTTPException(status_code=400, detail="video_path 또는 유효한 session_id가 필요합니다.")
+
+    vpath = Path(raw_path).expanduser().resolve()
+    if not vpath.is_file():
+        raise HTTPException(status_code=404, detail=f"영상 파일을 찾을 수 없습니다: {vpath}")
+
+    snapshot = srv.visual_context_service.extract_for_media(
+        vpath,
+        backend=req.backend,
+        max_frames=req.max_frames,
+        source_lang=req.source_lang,
+        target_lang=req.target_lang,
+        force_refresh=req.force_refresh,
+    )
+    injected = False
+    if session is not None and req.inject_to_session and (snapshot.terms or snapshot.glossary_hints or snapshot.scene_summary):
+        session.inject_visual_context(snapshot)
+        injected = True
+
+    return {
+        "ok": True,
+        "injected": injected,
+        "backends": srv.visual_context_service.available_backends(),
+        **snapshot.to_dict(),
     }

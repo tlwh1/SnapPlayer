@@ -319,6 +319,17 @@ class HardsubOcrRequest(BaseModel):
     save_sidecar: bool = True
 
 
+class VisualContextExtractRequest(BaseModel):
+    video_path: Optional[str] = None
+    session_id: Optional[str] = None
+    backend: str = "auto"  # auto | rapidocr | vlm
+    max_frames: int = Field(default=6, ge=1, le=16)
+    source_lang: str = "en"
+    target_lang: str = "ko"
+    inject_to_session: bool = True
+    force_refresh: bool = False
+
+
 class DictionaryUserEntryRequest(BaseModel):
     word: str
     meaning_ko: str

@@ -225,6 +225,17 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             recommended=False,
         ),
         ModelCatalogSpec(
+            model_id="Qwen/Qwen3-VL-4B-Instruct",
+            category="other",
+            title="Qwen3-VL 4B Instruct (화면 슬라이드·장면 VLM 맥락 추출)",
+            languages="다국어 멀티모달 비전-언어",
+            description="영상 키프레임의 슬라이드·코드·인물 명패를 이해해 ASR 핫워드와 자동 용어집 힌트를 추출하는 경량 VLM(VLM_BASE_URL 연동).",
+            approx_gb=2.8,
+            preset_id=None,
+            is_active_default=False,
+            recommended=False,
+        ),
+        ModelCatalogSpec(
             model_id="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
             category="tts",
             title="Qwen3-TTS 0.6B CustomVoice (AI 더빙 성우)",

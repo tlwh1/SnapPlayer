@@ -139,6 +139,15 @@ class AppSettings(BaseSettings):
     enable_speech_enhancer: bool = Field(default=False)
     speech_enhancer_model: str = Field(default="MossFormer2_SE_48K")
 
+    # 키프레임 화면 텍스트 OCR / VLM 멀티모달 맥락 추출 → 자동 용어집·핫워드 주입 설정
+    enable_visual_context_extraction: bool = Field(default=True)
+    visual_context_backend: str = Field(default="auto")  # auto | rapidocr | vlm
+    visual_context_max_frames: int = Field(default=6, ge=1, le=16)
+    vlm_base_url: str = Field(default="")  # OpenAI-호환 VLM 서버 (예: http://127.0.0.1:8081/v1)
+    vlm_model: str = Field(default="Qwen/Qwen3-VL-4B-Instruct")
+    vlm_api_key: str = Field(default="")
+    vlm_timeout_sec: float = Field(default=30.0, ge=5.0, le=120.0)
+
     # 디렉터리 및 데이터 저장소 경로
     output_dir: Path = Field(default=BASE_DIR / "output")
     cache_db_path: Path = Field(default=BASE_DIR / "data" / "translation_cache.db")

@@ -150,6 +150,7 @@ from core.service.pipeline_service import PipelineService
 from core.service.storage_cache_service import StorageCacheService
 from core.service.summary_service import VideoSummaryService
 from core.service.tts_dubbing_service import TtsDubbingService
+from core.service.visual_context_service import VisualContextService
 from core.service.vocal_separation_service import VocalSeparationService
 
 
@@ -276,6 +277,14 @@ vocal_separation_service = VocalSeparationService(
     cache_dir=settings.resolve_path(settings.temp_dir) / "vocal_stems",
     ffmpeg_bin=settings.ffmpeg_bin,
     max_cache_bytes=int(settings.vocal_separation_cache_mb) * 1024 * 1024,
+)
+visual_context_service = VisualContextService(
+    default_backend=settings.visual_context_backend,
+    max_frames=settings.visual_context_max_frames,
+    vlm_base_url=settings.vlm_base_url,
+    vlm_model=settings.vlm_model,
+    vlm_api_key=settings.vlm_api_key,
+    vlm_timeout_sec=settings.vlm_timeout_sec,
 )
 
 

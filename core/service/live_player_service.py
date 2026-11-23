@@ -272,6 +272,11 @@ class LivePlayerSession:
         self._auto_glossary_hotwords: str = ""
         self._auto_glossary_epoch: int = -1
         self._auto_glossary_lock = threading.Lock()
+        self._visual_context_thread: Optional[threading.Thread] = None
+        self._visual_context_terms: list[str] = []
+        self._visual_context_glossary: list[str] = []
+        self._visual_context_summary: str = ""
+        self._visual_context_started: bool = False
         self._persistence_enabled: bool = True
         self._user_edited_indices: set[int] = set()
         self._has_user_edits: bool = False
@@ -688,6 +693,7 @@ class LivePlayerSession:
                 daemon=True,
             )
             self._worker.start()
+        self._maybe_start_visual_context_extraction()
 
     def stop(self, *, persist: bool = True) -> None:
         """세션을 안전 종료하고 현재 진행 상태를 저장(선택)한 뒤 워커와 구독자를 깨웁니다."""
@@ -1496,34 +1502,134 @@ class LivePlayerSession:
             worker.join(timeout=2.0)
 
     def get_auto_glossary_state(self) -> dict[str, Any]:
-        """백그라운드에서 자동 추출된 용어집 및 ASR 핫워드 스냅샷을 반환합니다."""
+        """백그라운드에서 자동 추출된 용어집·시각 맥락 및 ASR 핫워드 스냅샷을 반환합니다."""
         with self._auto_glossary_lock:
             auto_text = self._auto_glossary_text
             hotwords = self._auto_glossary_hotwords
+            vis_terms = list(self._visual_context_terms)
+            vis_summary = self._visual_context_summary
         entries = [line.strip() for line in auto_text.splitlines() if line.strip()]
         return {
             "auto_glossary_text": auto_text,
             "auto_glossary_hotwords": hotwords,
             "auto_glossary_count": len(entries),
+            "visual_context_terms": vis_terms,
+            "visual_context_summary": vis_summary,
         }
 
+    def inject_visual_context(self, snapshot: Any) -> None:
+        """키프레임 OCR/VLM에서 추출된 화면 고유명사·용어집 힌트를 세션에 안전하게 병합합니다."""
+        if snapshot is None:
+            return
+        terms = [str(t).strip() for t in (getattr(snapshot, "terms", ()) or ()) if str(t).strip()]
+        hints = [str(h).strip() for h in (getattr(snapshot, "glossary_hints", ()) or ()) if "=" in str(h)]
+        summary = str(getattr(snapshot, "scene_summary", "") or "").strip()
+        if not terms and not hints and not summary:
+            return
+        with self._auto_glossary_lock:
+            seen_t = {t.lower() for t in self._visual_context_terms}
+            for t in terms:
+                if t.lower() not in seen_t:
+                    seen_t.add(t.lower())
+                    self._visual_context_terms.append(t)
+            self._visual_context_terms = self._visual_context_terms[:16]
+            seen_h = {h.lower() for h in self._visual_context_glossary}
+            for h in hints:
+                if h.lower() not in seen_h:
+                    seen_h.add(h.lower())
+                    self._visual_context_glossary.append(h)
+            self._visual_context_glossary = self._visual_context_glossary[:12]
+            if summary:
+                self._visual_context_summary = summary
+        with self._cond:
+            if not self.stop_flag:
+                self._publish_locked(
+                    {
+                        "type": "visual_context_ready",
+                        "session_id": self.session_id,
+                        "terms": list(self._visual_context_terms),
+                        "glossary_hints": list(self._visual_context_glossary),
+                        "scene_summary": self._visual_context_summary,
+                        "backend_id": str(getattr(snapshot, "backend_id", "rapidocr")),
+                    }
+                )
+
+    def _maybe_start_visual_context_extraction(self) -> None:
+        """로컬 영상 파일 재생 시 비차단 데몬 스레드로 키프레임 OCR/VLM 맥락을 1회 추출합니다."""
+        if not bool(getattr(self._settings, "enable_visual_context_extraction", True)):
+            return
+        if not bool(getattr(self.options, "auto_glossary", True)):
+            return
+        raw_path = getattr(self.options, "video_path", None)
+        if not raw_path:
+            return
+        vpath = Path(raw_path)
+        if not vpath.is_file():
+            return
+        with self._auto_glossary_lock:
+            if self._visual_context_started:
+                return
+            self._visual_context_started = True
+
+        def _worker() -> None:
+            if self.stop_flag:
+                return
+            try:
+                from core.service.visual_context_service import VisualContextService
+
+                svc = VisualContextService(
+                    default_backend=str(getattr(self._settings, "visual_context_backend", "auto") or "auto"),
+                    max_frames=int(getattr(self._settings, "visual_context_max_frames", 6) or 6),
+                    vlm_base_url=str(getattr(self._settings, "vlm_base_url", "") or ""),
+                    vlm_model=str(getattr(self._settings, "vlm_model", "Qwen/Qwen3-VL-4B-Instruct") or ""),
+                    vlm_api_key=str(getattr(self._settings, "vlm_api_key", "") or ""),
+                    vlm_timeout_sec=float(getattr(self._settings, "vlm_timeout_sec", 30.0) or 30.0),
+                )
+                snap = svc.extract_for_media(
+                    vpath,
+                    source_lang=self.detected_language or self.options.source_lang or "en",
+                    target_lang=self.options.target_lang or "ko",
+                )
+                if not self.stop_flag and (snap.terms or snap.glossary_hints or snap.scene_summary):
+                    self.inject_visual_context(snap)
+                    logger.info(
+                        "키프레임 시각 맥락 추출 완료 (%s · %s · %d용어): %s",
+                        self.session_id,
+                        snap.backend_id,
+                        len(snap.terms),
+                        ", ".join(snap.terms[:6]),
+                    )
+            except Exception as exc:
+                logger.debug("백그라운드 키프레임 시각 맥락 추출 생략: %s", exc)
+
+        t = threading.Thread(
+            target=_worker,
+            name=f"live-visctx-{self.session_id}",
+            daemon=True,
+        )
+        self._visual_context_thread = t
+        t.start()
+
     def _effective_glossary(self) -> str:
-        """사용자 용어집과 영상 시작 시 자동 추출된 용어집을 병합해 반환합니다(사용자 우선)."""
+        """사용자 용어집과 영상 시작 시 자동·시각 맥락 추출 용어집을 병합해 반환합니다(사용자 우선)."""
         base = normalize_glossary(self.options.glossary)
         with self._auto_glossary_lock:
             auto_txt = self._auto_glossary_text
-        if not auto_txt:
+            vis_hints = list(self._visual_context_glossary)
+        extra_lines = [*([l for l in auto_txt.splitlines() if l.strip()] if auto_txt else []), *vis_hints]
+        if not extra_lines:
             return base
-        merged, _ = merge_glossary_text(base, auto_txt.splitlines(), max_entries=30)
+        merged, _ = merge_glossary_text(base, extra_lines, max_entries=36)
         return merged
 
     def _effective_asr_hotwords(self) -> str:
-        """메타데이터 기본 핫워드·사용자 통합 사전(Lexicon)·자동 용어집 원어 키워드를 중복 없이 결합합니다."""
+        """메타데이터 기본 핫워드·사용자 통합 사전(Lexicon)·키프레임 시각 용어·자동 용어집 원어 키워드를 중복 없이 결합합니다."""
         parts: list[str] = []
         seen: set[str] = set()
         raw_base = str(getattr(self.options, "asr_hotwords", "") or "").strip()
         with self._auto_glossary_lock:
             raw_auto = self._auto_glossary_hotwords
+            vis_terms = list(self._visual_context_terms)
         lex_terms: list[str] = []
         try:
             from core.service.lexicon_service import get_default_lexicon_service
@@ -1537,7 +1643,7 @@ class LivePlayerSession:
                 )
         except Exception:
             lex_terms = []
-        for chunk in (raw_base, ", ".join(lex_terms), raw_auto):
+        for chunk in (raw_base, ", ".join(lex_terms), ", ".join(vis_terms[:8]), raw_auto):
             if not chunk:
                 continue
             for tok in chunk.split(","):
