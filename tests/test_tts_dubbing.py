@@ -833,7 +833,7 @@ def test_edge_tts_adapter_registry_order_and_supertonic_fallback(monkeypatch: An
     settings = AppSettings()
     registry = TtsEngineRegistry(settings)
     listed = registry.list_engines()
-    assert [item["id"] for item in listed] == ["edge_tts", "supertonic", "qwen3", "qwen3_clone"]
+    assert [item["id"] for item in listed] == ["edge_tts", "supertonic", "qwen3", "qwen3_clone", "indextts2"]
     assert listed[0]["available"] is True
 
     # Edge-TTS 어댑터: 정상 응답 디코딩 + 배속 rate + 다국어 화자 매핑 검증

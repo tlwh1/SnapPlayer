@@ -197,12 +197,23 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
             session=sess,
         )
 
-    if clean_engine == "qwen3_clone" and sess is not None:
+    if clean_engine in ("qwen3_clone", "indextts2", "indextts", "indextts25") and sess is not None:
         ref_info = await asyncio.to_thread(srv._resolve_session_speaker_ref, sess, req)
         if ref_info is not None:
             ref_audio_path = str(ref_info.get("path") or "") or None
             ref_text = str(ref_info.get("text") or "")
             ref_cache_key = str(ref_info.get("cache_key") or ref_audio_path or "")
+
+    eff_target_dur = req.target_duration_sec
+    if eff_target_dur is None and req.segment_start_sec is not None and req.segment_end_sec is not None:
+        span = float(req.segment_end_sec) - float(req.segment_start_sec)
+        if span >= 0.45:
+            eff_target_dur = round(span, 3)
+    eff_iso = (
+        bool(req.isochronous_mode)
+        if req.isochronous_mode is not None
+        else bool(getattr(settings, "enable_isochronous_dubbing", False))
+    )
 
     try:
         if clean_engine in ("qwen3", "qwen3_clone"):
@@ -222,11 +233,15 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
                     speed=req.speed,
                     steps=req.steps,
                     max_duration_sec=req.max_duration_sec,
+                    target_duration_sec=eff_target_dur,
+                    isochronous_mode=eff_iso,
                     ref_audio_path=ref_audio_path,
                     ref_text=ref_text,
                     ref_cache_key=ref_cache_key,
                     speaker_gender=req.speaker_gender or "",
                     instruct=req.instruct,
+                    emotion_prompt=req.emotion_prompt,
+                    emotion_alpha=req.emotion_alpha,
                     custom_pronunciations=custom_pronunciations,
                 )
         else:
@@ -240,11 +255,15 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
                 speed=req.speed,
                 steps=req.steps,
                 max_duration_sec=req.max_duration_sec,
+                target_duration_sec=eff_target_dur,
+                isochronous_mode=eff_iso,
                 ref_audio_path=ref_audio_path,
                 ref_text=ref_text,
                 ref_cache_key=ref_cache_key,
                 speaker_gender=req.speaker_gender or "",
                 instruct=req.instruct,
+                emotion_prompt=req.emotion_prompt,
+                emotion_alpha=req.emotion_alpha,
                 custom_pronunciations=custom_pronunciations,
             )
     except HTTPException:
@@ -265,6 +284,7 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
             "X-Substream-TTS-Duration": f"{clip.duration_sec:.3f}",
             "X-Substream-TTS-Speed": f"{clip.applied_speed:.2f}",
             "X-Substream-TTS-Cache": "hit" if clip.cached else "miss",
+            "X-Substream-TTS-Isochronous": "1" if clip.isochronous_applied else "0",
         },
     )
 

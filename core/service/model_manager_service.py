@@ -258,6 +258,17 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
             recommended=True,
         ),
         ModelCatalogSpec(
+            model_id="IndexTeam/IndexTTS-2.5",
+            category="tts",
+            title="IndexTTS 2.5 (등시성 발화 길이 · 감정 분리 제어 더빙)",
+            languages="한국어 · 영어 · 중국어 · 일본어 제로샷 더빙",
+            description="arXiv:2506.21619 / 2601.03888 기반 등시성 길이·감정 분리 제어 TTS 엔진(INDEXTTS_API_URL 연동). 원어 발화 슬롯 길이에 맞춘 자연스러운 더빙을 생성합니다.",
+            approx_gb=3.4,
+            preset_id="indextts2",
+            is_active_default=(getattr(settings, "default_tts_engine", "") == "indextts2"),
+            recommended=False,
+        ),
+        ModelCatalogSpec(
             model_id="christopherthompson81/voxlingua107-lid-onnx",
             category="other",
             title="VoxLingua107 ECAPA-TDNN ONNX (초경량 언어 판별 · 무VRAM)",

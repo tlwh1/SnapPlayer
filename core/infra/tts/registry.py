@@ -8,6 +8,7 @@ from typing import Any, Optional, Sequence
 from config import AppSettings
 from core.domain.interfaces import TtsEngineInterface
 from core.infra.tts.edge_adapter import EdgeTtsAdapter, is_edge_tts_available
+from core.infra.tts.indextts_adapter import IndexTts2Adapter
 from core.infra.tts.qwen3_adapter import Qwen3TtsAdapter, Qwen3WorkerClient
 from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter
 
@@ -42,6 +43,8 @@ class TtsEngineRegistry:
         key = (engine_id or self._settings.default_tts_engine or "supertonic").strip().lower()
         if key == "edge":
             key = "edge_tts"
+        elif key in ("indextts", "indextts25", "indextts_2", "index_tts2"):
+            key = "indextts2"
         with self._lock:
             existing = self._instances.get(key)
             if existing is not None:
@@ -79,6 +82,14 @@ class TtsEngineRegistry:
                     dtype=self._settings.qwen_tts_dtype,
                     chunk_size=self._settings.qwen_tts_chunk_size,
                 )
+            elif key == "indextts2":
+                adapter = IndexTts2Adapter(
+                    api_url=getattr(self._settings, "indextts_api_url", ""),
+                    model_id=getattr(self._settings, "indextts_model_id", "IndexTeam/IndexTTS-2.5"),
+                    timeout_sec=float(getattr(self._settings, "indextts_timeout_sec", 20.0)),
+                    fallback_engine_factory=lambda: self.get("supertonic"),
+                    fallback_engine_name="supertonic",
+                )
             else:
                 raise ValueError(f"지원하지 않는 TTS 엔진입니다: {key}")
             self._instances[key] = adapter
@@ -90,6 +101,7 @@ class TtsEngineRegistry:
             self._qwen_worker_command is not None
             or self._settings.resolve_path(self._settings.qwen_tts_python).is_file()
         )
+        indextts_ready = bool(str(getattr(self._settings, "indextts_api_url", "") or "").strip())
         with self._lock:
             edge_loaded = bool(
                 "edge_tts" in self._instances and self._instances["edge_tts"].is_loaded
@@ -103,7 +115,10 @@ class TtsEngineRegistry:
             qc_loaded = bool(
                 "qwen3_clone" in self._instances and self._instances["qwen3_clone"].is_loaded
             )
-        # 로컬 컴퓨트·VRAM 부담이 적은 순서대로 정렬 (클라우드 -> CPU -> GPU 성우 -> GPU 클론)
+            idx_loaded = bool(
+                "indextts2" in self._instances and self._instances["indextts2"].is_loaded
+            )
+        # 로컬 컴퓨트·VRAM 부담이 적은 순서대로 정렬 (클라우드 -> CPU -> GPU 성우 -> GPU 클론 -> 등시성 IndexTTS 2)
         return [
             {
                 "id": "edge_tts",
@@ -111,6 +126,7 @@ class TtsEngineRegistry:
                 "loaded": edge_loaded,
                 "available": edge_ready,
                 "voice_cloning": False,
+                "duration_control": False,
             },
             {
                 "id": "supertonic",
@@ -118,6 +134,7 @@ class TtsEngineRegistry:
                 "loaded": st_loaded,
                 "available": True,
                 "voice_cloning": False,
+                "duration_control": False,
             },
             {
                 "id": "qwen3",
@@ -125,6 +142,7 @@ class TtsEngineRegistry:
                 "loaded": q_loaded,
                 "available": qwen_ready,
                 "voice_cloning": False,
+                "duration_control": False,
             },
             {
                 "id": "qwen3_clone",
@@ -132,6 +150,15 @@ class TtsEngineRegistry:
                 "loaded": qc_loaded,
                 "available": qwen_ready,
                 "voice_cloning": True,
+                "duration_control": False,
+            },
+            {
+                "id": "indextts2",
+                "label": "IndexTTS 2.5 (등시성 길이·감정 제어)",
+                "loaded": idx_loaded,
+                "available": indextts_ready,
+                "voice_cloning": True,
+                "duration_control": True,
             },
         ]
 

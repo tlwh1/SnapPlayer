@@ -368,12 +368,16 @@ class TtsSynthesizeRequest(BaseModel):
     speed: float = Field(default=_DEFAULT_SETTINGS.default_tts_speed, ge=0.7, le=1.6)
     steps: int = Field(default=_DEFAULT_SETTINGS.default_tts_steps, ge=2, le=12)
     max_duration_sec: Optional[float] = Field(default=None, ge=0.0, le=60.0)
+    target_duration_sec: Optional[float] = Field(default=None, ge=0.0, le=60.0)
+    isochronous_mode: Optional[bool] = Field(default=None)
     session_id: Optional[str] = Field(default=None, max_length=128)
     speaker: Optional[str] = Field(default=None, max_length=32)
     speaker_gender: Optional[str] = Field(default=None, max_length=16)
     segment_start_sec: Optional[float] = Field(default=None, ge=0.0)
     segment_end_sec: Optional[float] = Field(default=None, ge=0.0)
     instruct: Optional[str] = Field(default=None, max_length=160)
+    emotion_prompt: Optional[str] = Field(default=None, max_length=160)
+    emotion_alpha: float = Field(default=0.6, ge=0.0, le=1.0)
 
 
 class SystemClipboardWriteRequest(BaseModel):

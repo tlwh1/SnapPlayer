@@ -790,6 +790,10 @@
         const sid = String(getSessionId() || "").trim();
         const rawStart = Number(seg?.start_sec);
         const rawEnd = Number(seg?.end_sec);
+        const targetDurationSec =
+          Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawEnd - rawStart >= 0.45
+            ? Number((rawEnd - rawStart).toFixed(3))
+            : null;
         const res = await root.fetch("/api/tts/synthesize", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -801,6 +805,7 @@
             lang: reqLang,
             speed,
             max_duration_sec: maxDurationSec > 0 ? maxDurationSec : null,
+            target_duration_sec: targetDurationSec,
             session_id: sid || null,
             speaker: seg?.speaker ? String(seg.speaker) : null,
             speaker_gender: seg?.speaker_gender ? String(seg.speaker_gender) : null,

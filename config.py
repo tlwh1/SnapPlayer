@@ -121,6 +121,10 @@ class AppSettings(BaseSettings):
     qwen_tts_device: str = Field(default="cuda:0")
     qwen_tts_dtype: str = Field(default="bfloat16")
     qwen_tts_chunk_size: int = Field(default=6, ge=2, le=24)
+    indextts_api_url: str = Field(default="")  # 로컬 IndexTTS 2 / 2.5 HTTP 서버 주소 (예: http://127.0.0.1:7865)
+    indextts_model_id: str = Field(default="IndexTeam/IndexTTS-2.5")
+    indextts_timeout_sec: float = Field(default=20.0, ge=3.0, le=120.0)
+    enable_isochronous_dubbing: bool = Field(default=False)  # True 시 원어 발화 슬롯 길이에 맞춘 등시성 더빙 활성
     enable_speaker_gender_onnx: bool = Field(default=True)
     speaker_gender_w2v2_subdir: str = Field(default="w2v2_age_gender_6")
     speaker_gender_w2v2_url: str = Field(

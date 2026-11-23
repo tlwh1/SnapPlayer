@@ -176,6 +176,7 @@ class TtsClipResult:
     applied_speed: float
     sample_rate: int
     cached: bool = False
+    isochronous_applied: bool = False
 
 
 class TtsDubbingService:
@@ -230,6 +231,7 @@ class TtsDubbingService:
                 applied_speed=item.applied_speed,
                 sample_rate=item.sample_rate,
                 cached=True,
+                isochronous_applied=item.isochronous_applied,
             )
 
     def _cache_put(self, key: tuple[Any, ...], result: TtsClipResult) -> None:
@@ -284,6 +286,9 @@ class TtsDubbingService:
             return "F1" if raw in ("", "AUTO") else raw
         if engine_id == "qwen3_clone":
             return "clone"
+        if engine_id == "indextts2":
+            raw = (voice_id or "auto").strip().lower()
+            return raw if raw else "auto"
         raw = (voice_id or "").strip().lower()
         if raw in ("", "auto", "f1", "m1"):
             if raw.startswith("m") or str(speaker_gender).strip().lower() == "male":
@@ -305,6 +310,9 @@ class TtsDubbingService:
         ref_cache_key: str,
         speaker_gender: str,
         instruct: Optional[str],
+        target_duration_sec: Optional[float] = None,
+        emotion_prompt: Optional[str] = None,
+        emotion_alpha: float = 0.6,
     ) -> tuple[Any, int]:
         kwargs: dict[str, Any] = {
             "voice_id": voice_id,
@@ -326,6 +334,9 @@ class TtsDubbingService:
             "ref_cache_key": ref_cache_key,
             "speaker_gender": speaker_gender,
             "instruct": instruct,
+            "target_duration_sec": target_duration_sec,
+            "emotion_prompt": emotion_prompt,
+            "emotion_alpha": emotion_alpha,
         }
         for k, v in opt_values.items():
             if has_var_kw or k in params:
@@ -342,11 +353,15 @@ class TtsDubbingService:
         speed: float = 1.08,
         steps: int = 5,
         max_duration_sec: Optional[float] = None,
+        target_duration_sec: Optional[float] = None,
+        isochronous_mode: bool = False,
         ref_audio_path: Optional[str] = None,
         ref_text: str = "",
         ref_cache_key: str = "",
         speaker_gender: str = "",
         instruct: Optional[str] = None,
+        emotion_prompt: Optional[str] = None,
+        emotion_alpha: float = 0.6,
         custom_pronunciations: Optional[Mapping[str, str]] = None,
     ) -> Optional[TtsClipResult]:
         """텍스트를 더빙용 WAV 클립으로 합성합니다. 비언어/빈 자막이면 None을 반환합니다."""
@@ -362,12 +377,18 @@ class TtsDubbingService:
         clean_engine = (engine_id or "supertonic").strip().lower()
         if clean_engine == "edge":
             clean_engine = "edge_tts"
+        elif clean_engine in ("indextts", "indextts25", "indextts_2", "index_tts2"):
+            clean_engine = "indextts2"
         clean_voice = self._normalize_voice_id(clean_engine, voice_id, speaker_gender)
         base_speed = max(0.75, min(1.55, float(speed)))
         safe_steps = max(2, min(12, int(steps)))
         slot_cap = round(float(max_duration_sec), 2) if max_duration_sec and max_duration_sec > 0 else 0.0
+        target_dur = round(float(target_duration_sec), 2) if target_duration_sec and target_duration_sec > 0 else 0.0
+        iso_enabled = bool(isochronous_mode) and target_dur >= 0.45
         ref_key = str(ref_cache_key or ref_audio_path or "")
         clean_instruct = str(instruct or "")
+        clean_emo = str(emotion_prompt or "")
+        safe_emo_alpha = round(max(0.0, min(1.0, float(emotion_alpha))), 2)
 
         cache_key = (
             clean_engine,
@@ -376,9 +397,13 @@ class TtsDubbingService:
             round(base_speed, 2),
             safe_steps,
             slot_cap,
+            target_dur if (iso_enabled or clean_engine == "indextts2") else 0.0,
+            iso_enabled,
             ref_key,
             str(speaker_gender or "").strip().lower(),
             clean_instruct,
+            clean_emo,
+            safe_emo_alpha if clean_emo else 0.0,
             clean_text,
         )
         cached = self._cache_get(cache_key)
@@ -391,6 +416,7 @@ class TtsDubbingService:
                 return cached
 
             engine = self._registry.get(clean_engine)
+            supports_dur_ctrl = bool(getattr(engine, "supports_duration_control", False))
             raw_wave, sr = self._invoke_synth(
                 engine,
                 clean_text,
@@ -403,6 +429,9 @@ class TtsDubbingService:
                 ref_cache_key=ref_key,
                 speaker_gender=speaker_gender,
                 instruct=instruct,
+                target_duration_sec=(target_dur if target_dur >= 0.45 else None),
+                emotion_prompt=(clean_emo or None),
+                emotion_alpha=safe_emo_alpha,
             )
             trimmed = trim_silence(raw_wave, sr)
             if trimmed.size == 0:
@@ -410,14 +439,37 @@ class TtsDubbingService:
 
             applied_speed = base_speed
             active_dur = trimmed.size / float(sr)
+            isochronous_applied = supports_dur_ctrl and target_dur >= 0.45
+
+            # 범용 등시성(Isochronous) 발화 길이 예산 맞춤:
+            # IndexTTS 2 네이티브 길이 제어를 미지원하는 엔진에서도 target_duration_sec 기준으로
+            # 자연 범위(0.86x ~ 1.42x) 내 피치 보존 WSOLA 정렬 수행
+            if iso_enabled and not isochronous_applied:
+                ratio = active_dur / target_dur
+                if ratio > 1.03:
+                    stretch = min(1.42, ratio)
+                    stretched = wsola_time_stretch(trimmed, sr, stretch)
+                    if stretched.size > 0:
+                        trimmed = stretched
+                        active_dur = trimmed.size / float(sr)
+                        applied_speed = min(1.78, base_speed * stretch)
+                        isochronous_applied = True
+                elif ratio < 0.72 and active_dur >= 0.80:
+                    stretch = max(0.86, ratio)
+                    stretched = wsola_time_stretch(trimmed, sr, stretch)
+                    if stretched.size > 0:
+                        trimmed = stretched
+                        active_dur = trimmed.size / float(sr)
+                        applied_speed = max(0.70, base_speed * stretch)
+                        isochronous_applied = True
 
             # 자막 허용 시간(slot_cap)보다 음성이 길면 음높이를 유지한 채 WSOLA로 맞추어 브라우저 고피치 가속 최소화
             has_native_speed = getattr(engine, "supports_native_speed", True)
             max_eff_speed = 1.58 if has_native_speed else min(1.78, max(1.58, base_speed * 1.65))
-            if slot_cap >= 0.45 and active_dur > slot_cap * 1.02 and base_speed < max_eff_speed - 0.04:
-                target_speed = min(max_eff_speed, base_speed * (active_dur / slot_cap) * 1.03)
-                if target_speed - base_speed >= 0.05:
-                    if has_native_speed:
+            if slot_cap >= 0.45 and active_dur > slot_cap * 1.02 and applied_speed < max_eff_speed - 0.04:
+                target_speed = min(max_eff_speed, applied_speed * (active_dur / slot_cap) * 1.03)
+                if target_speed - applied_speed >= 0.05:
+                    if has_native_speed and not isochronous_applied:
                         raw2, sr2 = self._invoke_synth(
                             engine,
                             clean_text,
@@ -438,7 +490,7 @@ class TtsDubbingService:
                             active_dur = trimmed.size / float(sr)
                             applied_speed = target_speed
                     else:
-                        rel_factor = target_speed / max(0.5, base_speed)
+                        rel_factor = target_speed / max(0.5, applied_speed)
                         stretched = wsola_time_stretch(trimmed, sr, rel_factor)
                         if stretched.size > 0:
                             trimmed = stretched
@@ -452,6 +504,7 @@ class TtsDubbingService:
                 applied_speed=round(float(applied_speed), 2),
                 sample_rate=int(sr),
                 cached=False,
+                isochronous_applied=isochronous_applied,
             )
             self._cache_put(cache_key, result)
             return result
