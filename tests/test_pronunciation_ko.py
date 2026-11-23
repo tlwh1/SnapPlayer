@@ -97,3 +97,22 @@ def test_external_json_override_rules_extensibility(tmp_path: Path) -> None:
         rules=rules,
     )
     assert out == "서브스트림은 비로우와 프로레스 로우를 천 니트, 십육 스레드로 처리해."
+
+
+def test_mixed_case_camera_and_ai_model_numbers() -> None:
+    assert (
+        normalize_tts_text("내 생각에 이 렌즈는 XT2나 XT3 같은 거에 진짜 딱 맞는 것 같아.")
+        == "내 생각에 이 렌즈는 엑스티투나 엑스티쓰리 같은 거에 진짜 딱 맞는 것 같아."
+    )
+    assert (
+        normalize_tts_text("X Pro 카메라 같은 거, X Pro2나 새로운 X Pro3 같은 건 별로 아니야.")
+        == "엑스 프로 카메라 같은 거, 엑스 프로투나 새로운 엑스 프로쓰리 같은 건 별로 아니야."
+    )
+    assert (
+        normalize_tts_text("후지필름 X-Pro2와 X-Pro3, X-T5, iPhone 16 Pro, Gemma3, Qwen3를 비교해봐.")
+        == "후지필름 엑스 프로투와 엑스 프로쓰리, 엑스 티파이브, 아이폰 십육 프로, 젬마쓰리, 큐원쓰리를 비교해봐."
+    )
+    assert normalize_tts_text("insta360과 X 시리즈와 Z 마운트를 함께 써봐.") == (
+        "인스타 삼육공과 엑스 시리즈와 지 마운트를 함께 써봐."
+    )
+    assert normalize_tts_text("I love photography") == "I love photography"

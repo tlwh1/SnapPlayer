@@ -255,6 +255,19 @@ _MODEL_ROMAN_ATTACHED_RE = re.compile(
 _MODEL_ALNUM_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}([A-Z]{{1,3}})[\- ]?(\d{{1,4}})([A-Z])?(?=$|[\s.,?!~·/()가-힣])"
 )
+# 대소문자 혼합 브랜드·모델 + 숫자 (예: Pro2, Pro3, Gemma3, Qwen3, iPhone 16)
+_NAMED_MODEL_ALNUM_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}([A-Za-z]{{2,14}})([\- ]?)(\d{{1,4}})([A-Z])?(?=$|[\s.,?!~·/()가-힣])"
+)
+# 단일 대문자 시리즈 접두어 + 하이픈 모델 (예: X-Pro2, X-Pro3, X-Pro, X-T5, X-H2S)
+_SERIES_HYPHEN_NAMED_MODEL_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}([A-HJ-Z])-([A-Za-z]{{1,14}})(?:[\- ]?(\d{{1,4}})([A-Z])?)?(?=$|[\s.,?!~·/()가-힣])"
+)
+# 단일 대문자 시리즈 접두어 (예: X Pro, X 카메라, Z 마운트) - 1인칭 'I' 및 영어 소문자 문맥 제외
+_SINGLE_SERIES_PREFIX_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}([B-HJ-Z])(?=\s+(?:pro|air|mini|max|ultra|plus|lite|mark|[가-힣]))",
+    re.IGNORECASE,
+)
 # 로마 숫자 단독 (II~X: 안전하게 항상 변환)
 _ROMAN_MULTI_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}(VIII|VII|VI|IV|IX|III|II)(?=$|[\s.,?!가-힣])"
@@ -279,6 +292,48 @@ def _format_model_code_ko(prefix: str, digits: str, suffix: str = "") -> str:
         core = f"{pref_ko}{num_ko}"
     else:
         core = f"{pref_ko} {digits}"
+    if suffix:
+        suf_ko = _ALPHA_KO_MAP.get(suffix.upper(), suffix)
+        return f"{core} {suf_ko}"
+    return core
+
+
+def _format_named_model_ko(
+    name: str,
+    sep: str,
+    digits: str,
+    suffix: str,
+    rules: PronunciationRuleSet,
+    raw_full: str,
+) -> str:
+    """대소문자 혼합 브랜드·모델명 + 숫자(예: Pro2, X-Pro3, Gemma3, iPhone 16)를 구어체로 변환합니다."""
+    low = name.lower()
+    full_compact = f"{low}{digits}".lower()
+    if full_compact in rules.brand_terms:
+        base = rules.brand_terms[full_compact]
+        if suffix:
+            return f"{base} {_ALPHA_KO_MAP.get(suffix.upper(), suffix)}"
+        return base
+
+    known_brand = rules.brand_terms.get(low)
+    attached_titlecase = (not sep or sep == "-") and name[:1].isupper()
+    if not known_brand and not attached_titlecase:
+        return raw_full
+
+    if known_brand:
+        if len(digits) == 1 and digits in _SINGLE_DIGIT_EN_MAP:
+            core = (
+                f"{known_brand} {_SINGLE_DIGIT_EN_MAP[digits]}"
+                if sep == " "
+                else f"{known_brand}{_SINGLE_DIGIT_EN_MAP[digits]}"
+            )
+        else:
+            core = f"{known_brand} {digits}"
+    else:
+        if len(digits) != 1 or digits not in _SINGLE_DIGIT_EN_MAP:
+            return raw_full
+        core = f"{name} {_SINGLE_DIGIT_EN_MAP[digits]}"
+
     if suffix:
         suf_ko = _ALPHA_KO_MAP.get(suffix.upper(), suffix)
         return f"{core} {suf_ko}"
@@ -380,16 +435,50 @@ def _stage_media_and_units(text: str, rules: PronunciationRuleSet) -> str:
     return out
 
 
-def _stage_models_and_romans(text: str) -> str:
-    """Stage 3: 모델 코드(Z9, X100VI)와 세대 로마 숫자(II, IV)를 구어체로 변환합니다."""
+def _stage_models_and_romans(text: str, rules: Optional[PronunciationRuleSet] = None) -> str:
+    """Stage 3: 모델 코드(Z9, X100VI, Pro2, X-Pro3, X-T5)와 세대 로마 숫자(II, IV)를 구어체로 변환합니다."""
+    active_rules = rules or get_pronunciation_rules()
+
+    def _replace_series_hyphen(m: re.Match[str]) -> str:
+        pref_ko = _ALPHA_KO_MAP.get(m.group(1), m.group(1))
+        body = m.group(2)
+        digits = m.group(3)
+        suffix = m.group(4) or ""
+        if digits:
+            if body.isupper() and 1 <= len(body) <= 3:
+                rest_ko = _format_model_code_ko(body, digits, suffix)
+            else:
+                rest_ko = _format_named_model_ko(body, "", digits, suffix, active_rules, body + digits + suffix)
+        else:
+            rest_ko = active_rules.brand_terms.get(body.lower(), body)
+        return f"{pref_ko} {rest_ko}"
+
+    out = sub_with_korean_josa(_SERIES_HYPHEN_NAMED_MODEL_RE, _replace_series_hyphen, text)
     out = sub_with_korean_josa(
         _MODEL_ROMAN_ATTACHED_RE,
         lambda m: f"{_format_model_code_ko(m.group(1), m.group(2))} {_ROMAN_NUMERAL_MAP.get(m.group(3), m.group(3))}",
-        text,
+        out,
     )
     out = sub_with_korean_josa(
         _MODEL_ALNUM_RE,
         lambda m: _format_model_code_ko(m.group(1), m.group(2), m.group(3) or ""),
+        out,
+    )
+    out = sub_with_korean_josa(
+        _NAMED_MODEL_ALNUM_RE,
+        lambda m: _format_named_model_ko(
+            m.group(1),
+            m.group(2),
+            m.group(3),
+            m.group(4) or "",
+            active_rules,
+            m.group(0),
+        ),
+        out,
+    )
+    out = sub_with_korean_josa(
+        _SINGLE_SERIES_PREFIX_RE,
+        lambda m: _ALPHA_KO_MAP.get(m.group(1).upper(), m.group(1)) if m.group(1).isupper() else m.group(1),
         out,
     )
     out = sub_with_korean_josa(
@@ -448,7 +537,7 @@ def normalize_ko_tts_pronunciation(
     # Stage 1~4: 기술 표기 · 단위 · 모델명/로마숫자 · 약어/브랜드
     out = _stage_compound_tech(out)
     out = _stage_media_and_units(out, active_rules)
-    out = _stage_models_and_romans(out)
+    out = _stage_models_and_romans(out, active_rules)
     out = _stage_acronyms_and_brands(out, active_rules)
 
     # Stage 5: 한국어 숫자·날짜·시각·비율·소수·고유어/한자어 수사 구어체 변환
