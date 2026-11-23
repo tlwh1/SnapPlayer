@@ -35,6 +35,7 @@
     const getVideoPath = opts.getVideoPath || (() => "");
     const isTtsEnabled = opts.isTtsEnabled || (() => false);
     const isDubbingSpeaking = opts.isDubbingSpeaking || (() => false);
+    const getDuckLevel = opts.getDuckLevel || (() => 0.15);
     const onStatus = opts.onStatus || (() => {});
     const onRestoreRouting = opts.onRestoreRouting || (() => {});
 
@@ -115,7 +116,9 @@
         }
       }
 
-      const bgmDuckScale = isDubbingSpeaking() ? 0.52 : 0.85;
+      const rawDuck = Number(getDuckLevel());
+      const safeDuck = Number.isFinite(rawDuck) ? Math.max(0, Math.min(1, rawDuck)) : 0.15;
+      const bgmDuckScale = isDubbingSpeaking() ? safeDuck : 0.90;
       const targetVol = Math.max(0, Math.min(1, Number(video.volume ?? 1.0) * bgmDuckScale));
       if (Math.abs((audioEl.volume ?? 1.0) - targetVol) > 0.02) {
         audioEl.volume = targetVol;
@@ -212,7 +215,13 @@
         return;
       }
 
-      const key = `${sessionId}|${videoPath}`;
+      const isRemoteUrl = /^https?:\/\//i.test(videoPath);
+      if (isRemoteUrl && !sessionId) {
+        // 유튜브/원격 URL은 세션 확정(audio_source_url 해석 완료) 직후 시작해 중복 해석 방지
+        onStatus({ phase: "idle" });
+        return;
+      }
+      const key = isRemoteUrl ? `sess:${sessionId}` : `file:${videoPath || sessionId}`;
       if (key === activeKey && readyUrl) {
         activateReadyStem(readyUrl, "cached");
         return;

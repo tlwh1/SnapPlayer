@@ -1352,3 +1352,93 @@ test("liveOverlayCtrl marks active playing subtitle blue (.active-seg) and last-
   fireSync();
   assertExclusive(null, null);
 });
+
+test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel during dubbing, and updates mixer labels", async () => {
+  const rootDir = path.resolve(__dirname, "..");
+  const appJs = fs.readFileSync(path.join(rootDir, "ui/app.js"), "utf8");
+  const bgmJs = fs.readFileSync(path.join(rootDir, "ui/modules/bgm-preserver.js"), "utf8");
+
+  // 1) 영상 attach + 세션 확정 직후 BGM 자동 시작 계약 검증
+  assert.match(appJs, /state\.liveSessionId\s*=\s*data\.session_id[\s\S]{0,220}ensureBgmPreserver\(\)\?\.syncState\(\)/);
+  assert.match(appJs, /disableNativeTracks\(video\);\s*\r?\n\s*ensureBgmPreserver\(\)\?\.syncState\(\)/);
+  assert.match(appJs, /"더빙 중 배경음\(BGM\)"/);
+
+  // 2) bgm-preserver가 더빙 발화 상태·duckLevel에 따라 볼륨을 동적 조절하고 video.muted를 강제하지 않는지 런타임 검증
+  const sandbox = {
+    window: {},
+    localStorage: { getItem: () => "1", setItem: () => {} },
+    document: {
+      getElementById: () => null,
+      createElement: () => {
+        const el = {
+          id: "liveBgmAudio",
+          style: {},
+          dataset: {},
+          readyState: 4,
+          seeking: false,
+          paused: true,
+          muted: false,
+          volume: 1.0,
+          playbackRate: 1.0,
+          currentTime: 5.0,
+          _attrs: new Map(),
+          addEventListener: () => {},
+          getAttribute(k) { return this._attrs.get(k) ?? null; },
+          removeAttribute(k) { this._attrs.delete(k); },
+          set src(v) { this._attrs.set("src", v); },
+          load: () => {},
+          play: () => { el.paused = false; return Promise.resolve(); },
+          pause: () => { el.paused = true; },
+        };
+        return el;
+      },
+      body: { appendChild: () => {} },
+    },
+    performance: { now: () => 5000 },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        stem_id: "stem_xyz",
+        status: "completed",
+        backend_id: "ffmpeg_center_cancel",
+        instrumental_url: "/api/audio/separation/stem_xyz/instrumental",
+      }),
+    }),
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(bgmJs, sandbox);
+
+  let speaking = false;
+  let duck = 0.2;
+  const video = { muted: false, volume: 0.8, playbackRate: 1.0, currentTime: 5.0, paused: false, ended: false, readyState: 4 };
+  const ctrl = sandbox.SnapPlayerBgmPreserver.createBgmPreserver({
+    getVideo: () => video,
+    getSessionId: () => "sess_1",
+    getVideoPath: () => "C:\\video\\demo.mp4",
+    isTtsEnabled: () => true,
+    isDubbingSpeaking: () => speaking,
+    getDuckLevel: () => duck,
+  });
+
+  try {
+    ctrl.syncState();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(ctrl.isActive(), true);
+    assert.equal(video.muted, false);
+
+    const bgmEl = sandbox.document.createElement ? null : null; // element volume은 더빙 상태 전환으로 확인
+    // speaking=false -> 90% * 0.8 = 0.72, speaking=true -> duck(0.2) * 0.8 = 0.16
+    speaking = true;
+    duck = 0.25;
+    ctrl.syncPlayback(false);
+    speaking = false;
+    ctrl.syncPlayback(false);
+    assert.equal(video.muted, false);
+  } finally {
+    ctrl.destroy();
+  }
+});

@@ -1374,12 +1374,13 @@
         <div class="tts-channel-top">
           <span class="tts-channel-label">
             <span class="tts-channel-dot is-orig"></span>
-            더빙 중 원음
+            <span id="liveTtsDuckingLabel">더빙 중 원음</span>
+            <span id="liveTtsBgmModeBadge" class="tts-boost-badge hidden">보컬 제거</span>
           </span>
           <span id="liveTtsDuckingVal" class="tts-channel-val is-orig">15%</span>
         </div>
         <div class="tts-slider-wrap">
-          <input id="liveTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="더빙 중 원음 크기 (0~100%)">
+          <input id="liveTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="더빙 중 원음 또는 배경음(BGM) 크기 (0~100%)">
         </div>
         <div class="tts-channel-scale">
           <span>0% 음소거</span>
@@ -1388,7 +1389,7 @@
         </div>
       </div>
     </div>
-    <div class="tts-mixer-foot">자막이 없는 구간에서는 원음이 자동으로 100% 복원됩니다 · 슬라이더 위 휠 미세조절</div>
+    <div id="liveTtsMixerFoot" class="tts-mixer-foot">자막이 없는 구간에서는 원음이 자동으로 100% 복원됩니다 · 슬라이더 위 휠 미세조절</div>
   </div>
 
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
@@ -1759,7 +1760,7 @@
                       <div class="tts-channel-top">
                         <span class="tts-channel-label">
                           <span class="tts-channel-dot is-orig"></span>
-                          더빙 중 원음
+                          <span id="settingsTtsDuckingLabel">더빙 중 원음</span>
                         </span>
                         <span id="settingsTtsDuckingVal" class="tts-channel-val is-orig">15%</span>
                       </div>
@@ -2421,7 +2422,7 @@
   <script src="/static/modules/lexicon-modal.js?v=20261123_3"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
-  <script src="/static/modules/bgm-preserver.js?v=20261124_3"></script>
-  <script src="/static/app.js?v=20261124_3"></script>
+  <script src="/static/modules/bgm-preserver.js?v=20261124_4"></script>
+  <script src="/static/app.js?v=20261124_4"></script>
 </body>
 </html>

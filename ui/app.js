@@ -4880,8 +4880,16 @@ function ensureBgmPreserver() {
     getVideoPath: () => state.liveVideoPath || el("playerVideoPath")?.value || "",
     isTtsEnabled: () => Boolean(liveTtsDubber?.isEnabled?.()),
     isDubbingSpeaking: () => Boolean(liveTtsDubber?.getSpeakingSegmentIndex && liveTtsDubber.getSpeakingSegmentIndex() >= 0),
+    getDuckLevel: () => {
+      const sliderVal = Number(el("liveTtsDuckingRange")?.value);
+      if (Number.isFinite(sliderVal)) return sliderVal / 100;
+      return Number(loadTtsPrefs().duckLevel ?? 0.15);
+    },
     onStatus: (info) => {
       if (!info) return;
+      if (typeof syncTtsMixerUI === "function") {
+        syncTtsMixerUI();
+      }
       if (info.phase === "separating") {
         showToast("BGM 보존 준비 중", "영상에서 보컬을 분리해 배경음 트랙을 생성하고 있습니다…");
       } else if (info.phase === "ready") {
@@ -4890,7 +4898,12 @@ function ensureBgmPreserver() {
         showToast("BGM 분리 폴백", `${info.error} (기본 원음 오토 더킹 유지)`, true);
       }
     },
-    onRestoreRouting: () => syncVideoInternalAudioRouting(),
+    onRestoreRouting: () => {
+      syncVideoInternalAudioRouting();
+      if (typeof syncTtsMixerUI === "function") {
+        syncTtsMixerUI();
+      }
+    },
   });
   return liveBgmPreserver;
 }
@@ -5335,6 +5348,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
     }
   }
   disableNativeTracks(video);
+  ensureBgmPreserver()?.syncState();
   syncLiveStageEmptyState();
   liveOverlayCtrl.sync();
   renderBufferMap();
@@ -6824,6 +6838,8 @@ async function startLiveSession(opts = {}) {
     state.liveModelDirty = false;
     state.liveExportSessionId = data.session_id;
     state.liveCompleted = data.status === "completed";
+    // 새 영상 세션이 확정되면 이미 켜져 있던 'BGM 유지' 옵션을 즉시 자동 시작
+    ensureBgmPreserver()?.syncState();
     if (data.subtitle_source_label || data.subtitle_source_kind) {
       updateLiveSubtitleSourceBar({
         kind: data.subtitle_source_kind || "",
@@ -8402,9 +8418,28 @@ function setupLivePlayerControls() {
       const dubPct = Math.round(curTtsVolume * 100);
       const duckPct = Math.round(curDuckLevel * 100);
       const isBoost = dubPct > 100;
+      const bgmActive = Boolean(liveBgmPreserver?.isActive?.());
+      const bgmWanted = Boolean(liveBgmPreserver?.isEnabled?.() && ttsChk.checked);
       const readout = el("liveTtsMixerReadout");
       if (readout) {
-        readout.textContent = `더빙 ${dubPct}% · 원음 ${duckPct}%`;
+        const origOrBgmLabel = bgmActive ? "BGM" : bgmWanted ? "BGM 준비" : "원음";
+        readout.textContent = bgmWanted && !bgmActive
+          ? `더빙 ${dubPct}% · BGM 준비`
+          : `더빙 ${dubPct}% · ${origOrBgmLabel} ${duckPct}%`;
+      }
+      if (el("liveTtsDuckingLabel")) {
+        el("liveTtsDuckingLabel").textContent = bgmWanted ? "더빙 중 배경음(BGM)" : "더빙 중 원음";
+      }
+      if (el("settingsTtsDuckingLabel")) {
+        el("settingsTtsDuckingLabel").textContent = bgmWanted ? "더빙 중 배경음(BGM)" : "더빙 중 원음";
+      }
+      if (el("liveTtsBgmModeBadge")) {
+        el("liveTtsBgmModeBadge").classList.toggle("hidden", !bgmActive);
+      }
+      if (el("liveTtsMixerFoot")) {
+        el("liveTtsMixerFoot").textContent = bgmWanted
+          ? "원음 보컬은 제거되고 배경음(BGM/SFX)만 유지됩니다 · 더빙 없을 때는 배경음이 90% 재생됩니다"
+          : "자막이 없는 구간에서는 원음이 자동으로 100% 복원됩니다 · 슬라이더 위 휠 미세조절";
       }
       const stageMixerBtn = el("liveStageMixerBtn");
       if (stageMixerBtn) {
@@ -8473,6 +8508,7 @@ function setupLivePlayerControls() {
         ttsVolume: next.ttsVolume,
         duckLevel: next.duckLevel,
       });
+      liveBgmPreserver?.syncPlayback?.(false);
       if (toggleEnabled !== null || dubber.isEnabled() !== next.enabled) {
         dubber.setEnabled(next.enabled);
         syncTtsTickTimer();
@@ -9308,6 +9344,7 @@ el("quickTtsPreserveBgmChk")?.addEventListener("change", () => {
   if (nextVal && !liveTtsDubber?.isEnabled?.()) {
     showToast("BGM 유지 예약", "AI 더빙을 켜면 배경음 보존 트랙이 자동으로 동기화됩니다.");
   }
+  syncTtsMixerUI?.();
 });
 document.querySelectorAll("[data-quick-tts-engine]").forEach((btn) => {
   btn.addEventListener("click", () => {
