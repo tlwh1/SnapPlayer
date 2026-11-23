@@ -1736,3 +1736,97 @@ test("tts-dubber: 슬롯 초과 클립 재생 시 WebAudio playbackRate는 피�
   }
 });
 
+test("tts-dubber: 0.37초 초단편 미완결 세그먼트도 0.6초로 압축하지 않고 쉼표 억양으로 다음 대사와 자연스럽게 이어 발음한다", async () => {
+  const segs = [
+    {
+      index: 4,
+      start_sec: 8.16,
+      end_sec: 8.53,
+      speaker: "S1",
+      source_text: "At first, it looks like",
+      translated_text: "처음엔 마치.",
+    },
+    {
+      index: 5,
+      start_sec: 8.55,
+      end_sec: 11.59,
+      speaker: "S1",
+      source_text: "the entire structure could collapse at any moment,",
+      translated_text: "전체 구조가 언제든 무너질 것 같지만,",
+    },
+  ];
+
+  assert.equal(dubberMod.resolveSegmentTtsText(segs, 0, 0), "처음엔 마치,");
+  assert.equal(dubberMod.resolveSegmentTtsText(segs, 1, 0), "전체 구조가 언제든 무너질 것 같지만,");
+  // 기존 0.60초 압축 대신 1.10초 자연 발화 예산 확보
+  assert.equal(dubberMod.computeSlotMaxDuration(segs, 0, 0), 1.1);
+
+  const synthPayloads = [];
+  const sourcesCreated = [];
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 1.05 }); }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start(w, off) { src.startedAt = { w, off }; sourcesCreated.push(src); },
+        stop() {},
+      };
+      return src;
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    if (u.includes("/api/tts/synthesize")) {
+      synthPayloads.push(JSON.parse(init.body));
+    }
+    return { ok: true, status: 200, headers: { get: () => "1.05" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 8.16, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      voiceId: "M4",
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 35));
+    dubber.tick();
+
+    assert.ok(synthPayloads.some((p) => p.text === "처음엔 마치," && p.max_duration_sec === 1.1));
+    assert.equal(sourcesCreated.length, 1);
+    assert.equal(dubber.getSpeakingSegment().segIndex, 4);
+
+    // 8.65초(5번 구간 진입) -> 4번이 끝나자마자 5번으로 끊김 없이 handoff
+    fakeVideo.currentTime = 8.65;
+    dubber.tick();
+    assert.equal(dubber.getState().queuedCount, 1);
+
+    fakeVideo.currentTime = 9.20;
+    sourcesCreated[0].onended();
+    assert.equal(sourcesCreated.length, 2);
+    assert.equal(dubber.getSpeakingSegment().segIndex, 5);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+

@@ -349,3 +349,23 @@ def test_coalesce_and_chunk_seam_strip_leading_phrase_overlap_without_merging_lo
     ]
     safe_out = coalesce_asr_segments(safe_segs)
     assert [s.text for s in safe_out] == ["So you know.", "You know I love photography."]
+
+
+def test_coalesce_merges_vad_overlap_fragment_and_can_merge_clause_pair() -> None:
+    """VAD split_overlap_sec 경계로 -0.40초가량 겹친 짧은 미완결 절('At first, it looks like')을 뒤 절과 합본해야 한다."""
+    from core.infra.translation.clause_projection import can_merge_clause_pair
+
+    s4 = AsrSegment(index=4, start_sec=8.16, end_sec=8.93, text="At first, it looks like", language="en", speaker="S1")
+    s5 = AsrSegment(index=5, start_sec=8.55, end_sec=11.59, text="the entire structure could collapse at any moment,", language="en", speaker="S1")
+
+    assert can_merge_clause_pair(s4, s5) is True
+    merged = coalesce_asr_segments([s4, s5])
+    assert len(merged) == 1
+    assert merged[0].start_sec == 8.16
+    assert merged[0].end_sec == 11.59
+    assert merged[0].text == "At first, it looks like the entire structure could collapse at any moment,"
+
+    # 완전 동일 반복 구절이 겹친 경우는 억지 병합하지 않음
+    dup_a = AsrSegment(index=1, start_sec=1.0, end_sec=1.8, text="At first it looks like", language="en")
+    dup_b = AsrSegment(index=2, start_sec=1.45, end_sec=2.2, text="At first it looks like", language="en")
+    assert len(coalesce_asr_segments([dup_a, dup_b])) == 2

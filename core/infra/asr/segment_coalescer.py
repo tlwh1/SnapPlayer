@@ -263,7 +263,19 @@ def _should_coalesce_pair(
 ) -> bool:
     """두 인접 ASR 세그먼트를 하나의 자연스러운 절·문장으로 결합할지 판정합니다."""
     gap = float(cur.start_sec) - float(prev.end_sec)
-    if gap < -0.25:
+    prev_dur = max(0.0, float(prev.end_sec) - float(prev.start_sec))
+    cur_dur = max(0.0, float(cur.end_sec) - float(cur.start_sec))
+    p_txt = (prev.text or "").strip()
+    c_txt = (cur.text or "").strip()
+    if not p_txt or not c_txt:
+        return False
+    prev_done = ends_with_sentence_punct(p_txt)
+    # VAD 분할 오버랩(split_overlap_sec=0.40)으로 인해 미완결 연속 절이 -0.60초까지 겹친 경우는
+    # 앞뒤 중복만 제거한 뒤 하나의 자연스러운 절로 합본한다.
+    min_gap_limit = -0.60 if (not prev_done and prev_dur <= 1.25) else -0.25
+    if gap < min_gap_limit:
+        return False
+    if gap < -0.25 and p_txt.lower().strip(".,!? ") == c_txt.lower().strip(".,!? "):
         return False
 
     new_span = float(cur.end_sec) - float(prev.start_sec)
@@ -273,10 +285,6 @@ def _should_coalesce_pair(
     if prev.speaker and cur.speaker and prev.speaker != cur.speaker:
         return False
 
-    p_txt = (prev.text or "").strip()
-    c_txt = (cur.text or "").strip()
-    if not p_txt or not c_txt:
-        return False
     if _is_non_speech_tag(p_txt) or _is_non_speech_tag(c_txt):
         return False
 
@@ -286,9 +294,6 @@ def _should_coalesce_pair(
     spaceless = is_spaceless_cjk(lang_hint, combined_text)
     max_chars = max_cjk_chars if is_cjk else max_latin_chars
     sep_len = 0 if spaceless else 1
-    prev_dur = max(0.0, float(prev.end_sec) - float(prev.start_sec))
-    cur_dur = max(0.0, float(cur.end_sec) - float(cur.start_sec))
-    prev_done = ends_with_sentence_punct(p_txt)
     c_dedup_txt = _strip_adjacent_phrase_overlap(p_txt, c_txt) if (not spaceless and not prev_done) else c_txt
     c_dedup_len = len(c_dedup_txt)
     has_edge_overlap = (not spaceless) and (not prev_done) and (c_dedup_txt != c_txt)

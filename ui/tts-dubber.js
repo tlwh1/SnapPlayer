@@ -32,21 +32,61 @@
       .trim();
   }
 
+  function resolveSegmentTtsText(segments, index, subtitleOffsetSec = 0) {
+    if (!Array.isArray(segments) || index < 0 || index >= segments.length) return "";
+    const seg = segments[index];
+    const baseText = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+    if (!baseText || index + 1 >= segments.length) return baseText;
+
+    const nextSeg = segments[index + 1];
+    const srcText = normalizeSegmentText(seg?.source_text || "");
+    if (!srcText || !seg?.translated_text) return baseText;
+    // 원문이 문장 부호 없이 이어지는 미완결 절인데 번역 끝에만 마침표가 붙은 채 바로 다음 대사가 이어지면
+    // TTS 종결 하강 억양을 줄여 자연스럽게 이어 발음되도록 끝 마침표를 쉼표로 완화한다.
+    if (/[.?!。！？…]$/.test(srcText)) return baseText;
+    if (!baseText.endsWith(".") || baseText.endsWith("..")) return baseText;
+
+    const sameSpk = !seg?.speaker || !nextSeg?.speaker || seg.speaker === nextSeg.speaker;
+    if (!sameSpk) return baseText;
+
+    const off = Number(subtitleOffsetSec || 0);
+    const startSec = getSegmentSyncStart(seg, off);
+    const endSec = Math.max(startSec + 0.05, Number(seg?.end_sec || 0) + off);
+    const nextStart = getSegmentSyncStart(nextSeg, off);
+    const gapSec = nextStart - endSec;
+    const segDur = endSec - startSec;
+    const isShortTail = segDur < 1.5 || baseText.split(" ").length <= 4;
+    if (isShortTail && gapSec >= -0.05 && gapSec <= 0.25) {
+      return `${baseText.slice(0, -1)},`;
+    }
+    return baseText;
+  }
+
   function computeSlotMaxDuration(segments, index, subtitleOffsetSec = 0) {
     if (!Array.isArray(segments) || index < 0 || index >= segments.length) return 0;
     const seg = segments[index];
-    const startSec = getSegmentSyncStart(seg, subtitleOffsetSec);
-    const endSec = Number(seg?.end_sec || 0) + Number(subtitleOffsetSec || 0);
-    const segDur = Math.max(0.6, endSec - startSec);
+    const off = Number(subtitleOffsetSec || 0);
+    const startSec = getSegmentSyncStart(seg, off);
+    const endSec = Number(seg?.end_sec || 0) + off;
+    const rawSegDur = Math.max(0.05, endSec - startSec);
+    const segDur = Math.max(0.6, rawSegDur);
     const nextSeg = index + 1 < segments.length ? segments[index + 1] : null;
     if (nextSeg) {
-      const nextStart = getSegmentSyncStart(nextSeg, subtitleOffsetSec);
+      const nextStart = getSegmentSyncStart(nextSeg, off);
+      const nextEnd = Math.max(nextStart + 0.4, Number(nextSeg?.end_sec || 0) + off);
       const gapUntilNext = nextStart - startSec - 0.06;
       if (gapUntilNext > 0.45) {
         // 다음 자막까지 공백 여유가 있으면 실제 음성 끝시간(end_sec)에 맞춰 억지로 압축하지 않음
         return Math.round(Math.min(20.0, Math.max(0.6, gapUntilNext)) * 100) / 100;
       }
-      const tightCap = Math.min(Math.max(1.2, segDur * 1.25), Math.max(0.6, nextStart - startSec - 0.02));
+      let tightCap = Math.min(Math.max(1.2, segDur * 1.25), Math.max(0.6, nextStart - startSec - 0.02));
+      const sameSpk = !seg?.speaker || !nextSeg?.speaker || seg.speaker === nextSeg.speaker;
+      const nextGap = nextStart - endSec;
+      if (rawSegDur < 1.0 && sameSpk && nextGap >= -0.05 && nextGap <= 0.25 && nextEnd - startSec >= 1.8) {
+        // 초단편 미완결 조각이 다음 대사와 밀착해 있을 때 0.6초 초고속 압축 대신 자연 발화 여유(~1.10초)를 확보
+        const continuousFloor = Math.min(1.10, (nextEnd - startSec - 0.06) * 0.45);
+        tightCap = Math.max(tightCap, continuousFloor);
+      }
       return Math.round(Math.min(20.0, Math.max(0.6, tightCap)) * 100) / 100;
     }
     // 스트리밍 배치 마지막 세그먼트는 nextSeg 도착 전 과대 합성을 막기 위해 1.02배 이내로 제한
@@ -168,8 +208,18 @@
     return String(rawLang || "ko").split("-")[0].trim().toLowerCase() || "ko";
   }
 
-  function buildClipKey(seg, voiceId, speed, maxDurationSec, engine = "supertonic", targetLang = "ko") {
-    const txt = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+  function buildClipKey(
+    seg,
+    voiceId,
+    speed,
+    maxDurationSec,
+    engine = "supertonic",
+    targetLang = "ko",
+    ttsTextOverride = null
+  ) {
+    const txt = ttsTextOverride !== null && ttsTextOverride !== undefined
+      ? normalizeSegmentText(ttsTextOverride)
+      : normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
     const spd = Number(speed || 1.08).toFixed(2);
     const cap = Number(maxDurationSec || 0).toFixed(2);
     const eng = normalizeEngineId(engine);
@@ -828,12 +878,12 @@
         if (inflight.size >= maxConc) break;
         const idx = indices[pos];
         const seg = segments[idx];
-        const text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+        const text = resolveSegmentTtsText(segments, idx, offsetSec);
         if (!text) continue;
         const cap = computeSlotMaxDuration(segments, idx, offsetSec);
         const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
         const segLang = normalizeTtsLang(seg?.target_lang || lang);
-        const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang);
+        const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
         if (bufferCache.has(clipKey) || inflight.has(clipKey)) continue;
         if ((failedClips.get(clipKey) || 0) > nowMs) continue;
         if (gpuMode && pos + 1 < indices.length) {
@@ -969,11 +1019,11 @@
         const cEnd = Math.max(cStart + 0.4, Number(cand?.end_sec || 0) + offsetSec);
         if (cStart > t + 0.05) continue;
         if (t - cEnd > 2.4) break;
-        const cText = normalizeSegmentText(cand?.translated_text || cand?.source_text || "");
+        const cText = resolveSegmentTtsText(segments, i, offsetSec);
         if (!cText) continue;
         const cCap = computeSlotMaxDuration(segments, i, offsetSec);
         const cVoice = resolveSegmentVoiceId(cand, voiceId, speakerVoiceOverrides, engine);
-        const cClipKey = buildClipKey(cand, cVoice, speed, cCap, engine);
+        const cClipKey = buildClipKey(cand, cVoice, speed, cCap, engine, lang, cText);
         const cUid = cand?.index !== undefined ? cand.index : i;
         const cSegKey = `${cUid}:${cClipKey}`;
         if (!triggeredKeys.has(cSegKey) && bufferCache.get(cClipKey)) {
@@ -1061,7 +1111,8 @@
           const curSeg = segments[idx];
           const curCap = computeSlotMaxDuration(segments, idx, offsetSec);
           const curVoice = resolveSegmentVoiceId(curSeg, voiceId, speakerVoiceOverrides, engine);
-          const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, curCap, engine, lang)}`;
+          const curText = resolveSegmentTtsText(segments, idx, offsetSec);
+          const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, curCap, engine, lang, curText)}`;
           const lookStart = getSegmentSyncStart(segments[lookIdx], offsetSec);
           if (triggeredKeys.has(curKey) && lookStart - t >= 0 && lookStart - t <= PRE_SCHEDULE_SEC) {
             idx = lookIdx;
@@ -1071,13 +1122,13 @@
       if (idx < 0) return;
 
       let seg = segments[idx];
-      let text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+      let text = resolveSegmentTtsText(segments, idx, offsetSec);
       if (!text) return;
 
       let cap = computeSlotMaxDuration(segments, idx, offsetSec);
       let segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
       let segLang = normalizeTtsLang(seg?.target_lang || lang);
-      let clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang);
+      let clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
       let segUid = seg?.index !== undefined ? seg.index : idx;
       let segKey = `${segUid}:${clipKey}`;
       const videoRate = Math.max(0.5, Math.min(2.0, Number(video.playbackRate || 1)));
@@ -1165,11 +1216,11 @@
           if (readyPrevIdx >= 0) {
             idx = readyPrevIdx;
             seg = segments[idx];
-            text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+            text = resolveSegmentTtsText(segments, idx, offsetSec);
             cap = computeSlotMaxDuration(segments, idx, offsetSec);
             segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
             segLang = normalizeTtsLang(seg?.target_lang || lang);
-            clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang);
+            clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
             segUid = seg?.index !== undefined ? seg.index : idx;
             segKey = `${segUid}:${clipKey}`;
             segStart = getSegmentSyncStart(seg, offsetSec);
@@ -1255,11 +1306,11 @@
         const indices = selectPrefetchIndices(segments, curTime, 30, offsetSec, 8);
         for (const idx of indices) {
           const seg = segments[idx];
-          const text = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+          const text = resolveSegmentTtsText(segments, idx, offsetSec);
           if (!text) continue;
           const cap = computeSlotMaxDuration(segments, idx, offsetSec);
           const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
-          wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine, lang));
+          wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine, lang, text));
         }
       }
       // 현재·예정 세그먼트 키와 일치하는 inflight 요청은 취소하지 않고 구식 성우/과거 키만 중단
@@ -1600,6 +1651,7 @@
   const api = {
     getSegmentSyncStart,
     normalizeSegmentText,
+    resolveSegmentTtsText,
     computeSlotMaxDuration,
     computePlaybackSlotEnd,
     findActiveSegmentIndex,

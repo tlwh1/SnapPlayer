@@ -85,8 +85,10 @@ def can_merge_clause_pair(prev: AsrSegment, cur: AsrSegment) -> bool:
     if prev.speaker_gender and cur.speaker_gender and prev.speaker_gender != cur.speaker_gender:
         return False
 
+    prev_dur = max(0.0, float(prev.end_sec or 0.0) - float(prev.start_sec or 0.0))
     gap = float(cur.start_sec or 0.0) - float(prev.end_sec or 0.0)
-    if gap < -0.25 or gap > 0.65:
+    min_gap = -0.60 if (prev_dur <= 1.25 or len((prev.text or "").strip()) <= 36) else -0.25
+    if gap < min_gap or gap > 0.65:
         return False
 
     total_dur = max(0.0, float(cur.end_sec or 0.0) - float(prev.start_sec or 0.0))
