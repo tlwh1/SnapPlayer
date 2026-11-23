@@ -1793,6 +1793,8 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 0 1 auto;
+  margin-left: auto;
   min-width: 0;
   max-width: min(320px, 46%);
   min-height: 28px;

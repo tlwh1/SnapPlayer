@@ -223,6 +223,8 @@ def test_fullscreen_shadowing_and_vocab_ui_wiring() -> None:
     assert html.index("liveMediaMetaBar") < html.index("preview-row-view-end") < html.index("study-ctrl-bar")
     assert html.index("study-ctrl-bar") < html.index("shadowing-ctrl-group") < html.index("ab-loop-group")
     assert "margin-left: auto;\n  justify-content: flex-end;" in css
+    chapter_css_block = css.split(".live-head-main .chapter-control-wrap {", 1)[1].split("}", 1)[0]
+    assert "margin-left: auto;" in chapter_css_block
 
     # AI 더빙 서브컨트롤 비활성화(dim) 유지 계약: 언체크 시 숨김이 아닌 is-disabled 스타일 적용
     assert 'id="liveTtsSubControls"' in html
