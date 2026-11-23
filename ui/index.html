@@ -487,7 +487,7 @@
                       </select>
                       <span id="liveQualityBadge" class="quality-badge cp-quality-badge hidden">360p</span>
                     </label>
-                    <button id="liveHudSpeedBtn" type="button" class="cp-btn cp-pill-btn" title="재생 배속 순환">1.0x</button>
+                    <button id="liveHudSpeedBtn" type="button" class="cp-btn cp-pill-btn" aria-haspopup="dialog" aria-expanded="false" title="재생 배속 세부 조절 (클릭: 배속 패널 · 휠: 0.05x 미세 조절 · 우클릭: 1.0x)">1.0x</button>
                     <button id="livePipBtn" type="button" class="cp-btn hidden" title="작은 창(PiP) 모드 (단축키 P)" aria-label="작은 창 모드">
                       <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="10" width="8" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
                     </button>
@@ -522,7 +522,10 @@
                     <input id="liveOverlayEnabled" type="checkbox" checked>
                     <span>영상 자막 (C)</span>
                   </label>
-                  <button id="liveHudSubResetBtn" type="button" class="cp-pop-mini-btn" title="현재 화면 크기·위치 초기화 (Shift+R)">위치·크기 초기화</button>
+                  <div class="cp-pop-head-actions">
+                    <button id="liveHudSubResetBtn" type="button" class="cp-pop-mini-btn" title="현재 화면 크기·위치 초기화 (Shift+R)">위치·크기 초기화</button>
+                    <button id="liveHudCaptionCloseBtn" type="button" class="cp-pop-close-btn" title="닫기 (Esc)" aria-label="영상 자막 설정 닫기">×</button>
+                  </div>
                 </div>
                 <div class="cp-caption-pop-row">
                   <span class="cp-caption-pop-label">표시 (B)</span>
@@ -549,7 +552,10 @@
                       <input id="liveTtsEnabled" type="checkbox">
                       <span>AI 더빙 (한국어 음성)</span>
                     </label>
-                    <button id="liveTtsTestBtn" type="button" class="btn btn-secondary btn-xs tts-test-btn" title="선택한 성우 목소리 샘플 미리듣기">테스트</button>
+                    <div class="cp-pop-head-actions">
+                      <button id="liveTtsTestBtn" type="button" class="btn btn-secondary btn-xs tts-test-btn" title="선택한 성우 목소리 샘플 미리듣기">테스트</button>
+                      <button id="liveHudTtsCloseBtn" type="button" class="cp-pop-close-btn" title="닫기 (Esc)" aria-label="AI 더빙 설정 닫기">×</button>
+                    </div>
                   </div>
                   <div id="liveTtsSubControls" class="tts-sub-controls cp-tts-sub-controls is-disabled">
                     <div class="cp-caption-pop-row">
@@ -594,6 +600,37 @@
                       </button>
                     </div>
                   </div>
+                </div>
+              </div>
+              <div id="liveHudSpeedPopover" class="cp-caption-popover cp-speed-popover hidden" role="dialog" aria-label="재생 배속 세부 설정">
+                <div class="cp-caption-pop-row cp-pop-head-row">
+                  <div class="cp-speed-title-wrap">
+                    <span class="cp-speed-pop-title">재생 배속</span>
+                    <span id="liveHudSpeedReadout" class="cp-pop-size-val cp-speed-readout">1.00x</span>
+                  </div>
+                  <div class="cp-pop-head-actions">
+                    <button id="liveHudSpeedResetBtn" type="button" class="cp-pop-mini-btn" title="표준 1.00배속으로 초기화">1.0x 초기화</button>
+                    <button id="liveHudSpeedCloseBtn" type="button" class="cp-pop-close-btn" title="닫기 (Esc)" aria-label="재생 배속 설정 닫기">×</button>
+                  </div>
+                </div>
+                <div class="cp-speed-presets" role="group" aria-label="자주 쓰는 배속 빠른 선택">
+                  <button type="button" class="cp-pop-mode-btn cp-speed-preset-btn" data-speed-rate="0.5">0.5x</button>
+                  <button type="button" class="cp-pop-mode-btn cp-speed-preset-btn" data-speed-rate="0.75">0.75x</button>
+                  <button type="button" class="cp-pop-mode-btn cp-speed-preset-btn is-active" data-speed-rate="1">1.0x</button>
+                  <button type="button" class="cp-pop-mode-btn cp-speed-preset-btn" data-speed-rate="1.25">1.25x</button>
+                  <button type="button" class="cp-pop-mode-btn cp-speed-preset-btn" data-speed-rate="1.5">1.5x</button>
+                  <button type="button" class="cp-pop-mode-btn cp-speed-preset-btn" data-speed-rate="1.75">1.75x</button>
+                  <button type="button" class="cp-pop-mode-btn cp-speed-preset-btn" data-speed-rate="2">2.0x</button>
+                </div>
+                <div class="cp-caption-pop-row">
+                  <div id="liveSpeedCtrl" class="sub-size-ctrl cp-speed-slider-ctrl" role="group" aria-label="0.05배속 단위 미세 조절">
+                    <button id="liveHudSpeedDownBtn" type="button" class="sub-size-step-btn cp-speed-step-btn" title="0.05배속 느리게">−0.05</button>
+                    <input id="liveHudSpeedSlider" type="range" class="sub-size-slider cp-speed-slider" min="0.25" max="2.00" step="0.05" value="1.00" aria-label="재생 배속 슬라이더 (0.25x~2.00x, 0.05단위)">
+                    <button id="liveHudSpeedUpBtn" type="button" class="sub-size-step-btn cp-speed-step-btn" title="0.05배속 빠르게">+0.05</button>
+                  </div>
+                </div>
+                <div class="cp-speed-hint-row">
+                  <span>0.25x ~ 2.00x · 0.05 단위 미세 조절 (휠/버튼/슬라이더)</span>
                 </div>
               </div>
               <div id="liveSubtitleOverlay" class="subtitle-overlay hidden" aria-live="polite">
@@ -1254,6 +1291,7 @@
       <div class="tts-mixer-head-actions">
         <button id="liveTtsMixerResetBtn" type="button" class="tts-mixer-mini-btn" title="추천 밸런스(더빙 130% · 원음 15%)로 되돌리기">초기화</button>
         <button id="liveTtsMixerTestBtn" type="button" class="tts-mixer-mini-btn is-primary" title="현재 볼륨으로 성우 샘플 미리듣기">▶ 테스트</button>
+        <button id="liveTtsMixerCloseBtn" type="button" class="cp-pop-close-btn" title="닫기 (Esc)" aria-label="오디오 믹서 닫기">×</button>
       </div>
     </div>
     <div class="tts-mixer-presets" role="group" aria-label="오디오 밸런스 빠른 프리셋">

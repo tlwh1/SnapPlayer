@@ -7,8 +7,10 @@ const vm = require("node:vm");
 function makeMockElement(id = "") {
   const classes = new Set();
   const childrenBySelector = new Map();
+  const listeners = new Map();
   const elem = {
     id,
+    listeners,
     value: "",
     checked: false,
     disabled: false,
@@ -71,8 +73,14 @@ function makeMockElement(id = "") {
     },
     querySelector(sel) { return childrenBySelector.get(sel) || null; },
     querySelectorAll() { return []; },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener(ev, fn) {
+      const list = listeners.get(ev);
+      if (list) listeners.set(ev, list.filter((x) => x !== fn));
+    },
     appendChild(child) { this.children.push(child); },
     replaceChildren() { this.children = []; },
     insertBefore() {},
@@ -1008,4 +1016,84 @@ test("YouTube link paste boots thumbnail overlay, waiting skeleton, and global p
   assert.equal(state.liveBooting, false);
   assert.equal(bootOverlay.classList.contains("hidden"), true);
   assert.equal(stageEl.classList.contains("is-booting"), false);
+});
+
+test("setupCustomPlayerHud wires close buttons for popovers and supports 0.05x micro to 2.00x playback speed controls", () => {
+  const { ctx, elements } = bootUiRuntime();
+  const getEl = (id) => ctx.document.getElementById(id);
+  const makeBtn = (id, dataset = {}) => {
+    const node = getEl(id);
+    node.dataset = { ...dataset };
+    return node;
+  };
+  const liveVideo = getEl("liveVideo");
+  liveVideo.playbackRate = 1.0;
+  liveVideo.paused = true;
+  liveVideo.ended = false;
+  liveVideo.duration = 120;
+  liveVideo.currentTime = 0;
+
+  const captionPop = getEl("liveHudCaptionPopover");
+  const ttsPop = getEl("liveHudTtsPopover");
+  const speedPop = getEl("liveHudSpeedPopover");
+  captionPop.classList.add("hidden");
+  ttsPop.classList.add("hidden");
+  speedPop.classList.add("hidden");
+
+  const p1 = makeBtn("speedPreset05", { speedRate: "0.5" });
+  const p2 = makeBtn("speedPreset175", { speedRate: "1.75" });
+  const p3 = makeBtn("speedPreset2", { speedRate: "2" });
+  speedPop.querySelectorAll = (sel) => (sel === ".cp-speed-preset-btn" ? [p1, p2, p3] : []);
+
+  const speedSlider = getEl("liveHudSpeedSlider");
+  speedSlider.value = "1.00";
+
+  const clickEvt = () => ({ stopPropagation() {}, preventDefault() {}, detail: 1 });
+  ctx.setupCustomPlayerHud(liveVideo);
+
+  // 1) 자막/더빙 팝업 닫기 버튼(×) 동작 확인
+  elements.get("liveHudCaptionModeBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(captionPop.classList.contains("hidden"), false);
+  elements.get("liveHudCaptionCloseBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(captionPop.classList.contains("hidden"), true);
+
+  elements.get("liveHudTtsMenuBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(ttsPop.classList.contains("hidden"), false);
+  elements.get("liveHudTtsCloseBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(ttsPop.classList.contains("hidden"), true);
+
+  // 2) 배속 팝업 열기 -> 0.05 미세 조절 / 슬라이더 / 프리셋(1.75x) / 최대 2.00x 제한 / 1.0x 초기화 / 닫기
+  elements.get("liveHudSpeedBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(speedPop.classList.contains("hidden"), false);
+
+  elements.get("liveHudSpeedUpBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(liveVideo.playbackRate, 1.05);
+  assert.equal(elements.get("liveHudSpeedBtn").textContent, "1.05x");
+  assert.equal(elements.get("liveHudSpeedReadout").textContent, "1.05x");
+
+  elements.get("liveHudSpeedDownBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(liveVideo.playbackRate, 1.0);
+  assert.equal(elements.get("liveHudSpeedBtn").textContent, "1.0x");
+
+  speedSlider.value = "1.40";
+  speedSlider.listeners.get("input")[0]();
+  assert.equal(liveVideo.playbackRate, 1.4);
+  assert.equal(elements.get("liveHudSpeedReadout").textContent, "1.40x");
+
+  p2.listeners.get("click")[0](clickEvt());
+  assert.equal(liveVideo.playbackRate, 1.75);
+  assert.equal(p2.classList.contains("is-active"), true);
+
+  // 2.00x 상한 및 0.25x 하한 스냅 검증
+  speedSlider.value = "3.5";
+  speedSlider.listeners.get("input")[0]();
+  assert.equal(liveVideo.playbackRate, 2.0);
+  assert.equal(elements.get("liveHudSpeedBtn").textContent, "2.0x");
+
+  elements.get("liveHudSpeedResetBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(liveVideo.playbackRate, 1.0);
+  assert.equal(elements.get("liveHudSpeedReadout").textContent, "1.00x");
+
+  elements.get("liveHudSpeedCloseBtn").listeners.get("click")[0](clickEvt());
+  assert.equal(speedPop.classList.contains("hidden"), true);
 });

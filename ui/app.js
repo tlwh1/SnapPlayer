@@ -7215,6 +7215,12 @@ function setupCustomPlayerHud(video) {
   const ttsPopover = el("liveHudTtsPopover");
   const qualitySelect = el("liveQualitySelect");
   const speedBtn = el("liveHudSpeedBtn");
+  const speedPopover = el("liveHudSpeedPopover");
+  const speedSlider = el("liveHudSpeedSlider");
+  const speedReadout = el("liveHudSpeedReadout");
+  const speedResetBtn = el("liveHudSpeedResetBtn");
+  const speedDownBtn = el("liveHudSpeedDownBtn");
+  const speedUpBtn = el("liveHudSpeedUpBtn");
   const burstEl = el("liveStagePlayBurst");
   if (!video || !stage || !hud) return;
 
@@ -7295,6 +7301,18 @@ function setupCustomPlayerHud(video) {
     }
   };
 
+  const clampPlaybackRate = (rawRate) => {
+    const num = Number(rawRate);
+    if (!Number.isFinite(num)) return 1.0;
+    const clamped = Math.max(0.25, Math.min(2.0, num));
+    return Number((Math.round(clamped * 20) / 20).toFixed(2));
+  };
+
+  const formatPlaybackPill = (rate) => {
+    const r = clampPlaybackRate(rate);
+    return Number.isInteger(r) ? `${r}.0x` : `${Number(r.toFixed(2))}x`;
+  };
+
   const syncExtraControls = () => {
     const overlayChk = el("liveOverlayEnabled");
     const enabled = Boolean(overlayChk?.checked);
@@ -7342,11 +7360,44 @@ function setupCustomPlayerHud(video) {
       ttsHudMenuBtn.classList.toggle("is-active", ttsOn);
       ttsHudMenuBtn.setAttribute("aria-expanded", String(Boolean(ttsPopover && !ttsPopover.classList.contains("hidden"))));
     }
+    const curRate = clampPlaybackRate(video.playbackRate || 1);
     if (speedBtn) {
-      const rate = Number(video.playbackRate || 1);
-      speedBtn.textContent = `${Number(rate.toFixed(2))}x`;
-      speedBtn.classList.toggle("is-active", Math.abs(rate - 1) > 0.01);
+      speedBtn.textContent = formatPlaybackPill(curRate);
+      speedBtn.classList.toggle("is-active", Math.abs(curRate - 1) > 0.01);
+      speedBtn.setAttribute("aria-expanded", String(Boolean(speedPopover && !speedPopover.classList.contains("hidden"))));
     }
+    if (speedReadout) {
+      speedReadout.textContent = `${curRate.toFixed(2)}x`;
+    }
+    if (speedSlider && Number(speedSlider.value) !== curRate) {
+      speedSlider.value = curRate.toFixed(2);
+    }
+    if (speedResetBtn) {
+      speedResetBtn.disabled = Math.abs(curRate - 1) <= 0.01;
+    }
+    if (speedPopover) {
+      speedPopover.querySelectorAll(".cp-speed-preset-btn").forEach((btn) => {
+        const presetRate = Number(btn.dataset.speedRate || 1);
+        const matched = Math.abs(presetRate - curRate) <= 0.02;
+        btn.classList.toggle("is-active", matched);
+        btn.setAttribute("aria-pressed", String(matched));
+      });
+    }
+  };
+
+  const applyPlaybackRate = (nextRate, { showHudNotice = false } = {}) => {
+    const snapped = clampPlaybackRate(nextRate);
+    try {
+      video.playbackRate = snapped;
+    } catch {
+      // ignore unsupported element
+    }
+    syncExtraControls();
+    if (showHudNotice) {
+      liveOverlayCtrl.showHud(`재생 배속 ${snapped.toFixed(2)}x`);
+    }
+    wakeHud();
+    return snapped;
   };
 
   const isMixerPopoverOpen = () => {
@@ -7356,11 +7407,13 @@ function setupCustomPlayerHud(video) {
 
   const isCaptionPopoverOpen = () => Boolean(captionPopover && !captionPopover.classList.contains("hidden"));
   const isTtsPopoverOpen = () => Boolean(ttsPopover && !ttsPopover.classList.contains("hidden"));
+  const isSpeedPopoverOpen = () => Boolean(speedPopover && !speedPopover.classList.contains("hidden"));
 
   const isAnyHudPopoverOpen = () =>
     isMixerPopoverOpen() ||
     isCaptionPopoverOpen() ||
     isTtsPopoverOpen() ||
+    isSpeedPopoverOpen() ||
     Boolean(qualitySelect && document.activeElement === qualitySelect);
 
   const closeCaptionPopover = () => {
@@ -7374,6 +7427,13 @@ function setupCustomPlayerHud(video) {
     if (!ttsPopover || ttsPopover.classList.contains("hidden")) return;
     ttsPopover.classList.add("hidden");
     ttsHudMenuBtn?.setAttribute("aria-expanded", "false");
+    scheduleHudHide();
+  };
+
+  const closeSpeedPopover = () => {
+    if (!speedPopover || speedPopover.classList.contains("hidden")) return;
+    speedPopover.classList.add("hidden");
+    speedBtn?.setAttribute("aria-expanded", "false");
     scheduleHudHide();
   };
 
@@ -7430,6 +7490,7 @@ function setupCustomPlayerHud(video) {
       el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
       ttsPopover?.contains(e.target) ||
+      speedPopover?.contains(e.target) ||
       el("liveSubtitleOverlay")?.contains(e.target) ||
       el("liveEmptyState")?.contains(e.target)
     ) {
@@ -7461,6 +7522,7 @@ function setupCustomPlayerHud(video) {
       el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
       ttsPopover?.contains(e.target) ||
+      speedPopover?.contains(e.target) ||
       el("liveSubtitleOverlay")?.contains(e.target) ||
       el("liveEmptyState")?.contains(e.target)
     ) {
@@ -7486,6 +7548,7 @@ function setupCustomPlayerHud(video) {
       el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
       ttsPopover?.contains(e.target) ||
+      speedPopover?.contains(e.target) ||
       el("liveSubtitleOverlay")?.contains(e.target) ||
       el("liveEmptyState")?.contains(e.target)
     ) {
@@ -7536,6 +7599,7 @@ function setupCustomPlayerHud(video) {
     if (opening) {
       closeChapterMenu();
       closeTtsPopover();
+      closeSpeedPopover();
       captionPopover.classList.remove("hidden");
       syncExtraControls();
     } else {
@@ -7564,6 +7628,10 @@ function setupCustomPlayerHud(video) {
     captionPopover.addEventListener("pointerdown", (e) => e.stopPropagation());
     captionPopover.addEventListener("click", (e) => e.stopPropagation());
     captionPopover.addEventListener("dblclick", (e) => e.stopPropagation());
+    el("liveHudCaptionCloseBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeCaptionPopover();
+    });
     el("liveHudSubResetBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       liveOverlayCtrl.resetLayout();
@@ -7586,6 +7654,7 @@ function setupCustomPlayerHud(video) {
     if (opening) {
       closeChapterMenu();
       closeCaptionPopover();
+      closeSpeedPopover();
       ttsPopover.classList.remove("hidden");
       syncExtraControls();
     } else {
@@ -7621,6 +7690,10 @@ function setupCustomPlayerHud(video) {
     ttsPopover.addEventListener("pointerdown", (e) => e.stopPropagation());
     ttsPopover.addEventListener("click", (e) => e.stopPropagation());
     ttsPopover.addEventListener("dblclick", (e) => e.stopPropagation());
+    el("liveHudTtsCloseBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeTtsPopover();
+    });
     document.addEventListener("click", (evt) => {
       if (!ttsPopover || ttsPopover.classList.contains("hidden")) return;
       if (
@@ -7643,15 +7716,86 @@ function setupCustomPlayerHud(video) {
     scheduleHudHide();
   });
 
+  const toggleHudSpeedPopover = () => {
+    if (!speedPopover) {
+      const rates = [0.75, 1, 1.25, 1.5, 2];
+      const curRate = Number(video.playbackRate || 1);
+      const idx = rates.findIndex((r) => Math.abs(r - curRate) < 0.05);
+      applyPlaybackRate(rates[(idx + 1) % rates.length], { showHudNotice: true });
+      return;
+    }
+    const opening = speedPopover.classList.contains("hidden");
+    if (opening) {
+      closeChapterMenu();
+      closeCaptionPopover();
+      closeTtsPopover();
+      speedPopover.classList.remove("hidden");
+      syncExtraControls();
+    } else {
+      closeSpeedPopover();
+    }
+    speedBtn?.setAttribute("aria-expanded", String(opening));
+    wakeHud();
+  };
+
+  const handleSpeedWheelStep = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const step = e.shiftKey ? 0.25 : 0.05;
+    const dir = e.deltaY < 0 ? 1 : -1;
+    applyPlaybackRate((video.playbackRate || 1) + dir * step, { showHudNotice: true });
+  };
+
   speedBtn?.addEventListener("click", (e) => {
     e.stopPropagation();
-    const rates = [0.75, 1, 1.25, 1.5];
-    const curRate = Number(video.playbackRate || 1);
-    const idx = rates.findIndex((r) => Math.abs(r - curRate) < 0.05);
-    const nextRate = rates[(idx + 1) % rates.length];
-    video.playbackRate = nextRate;
-    syncExtraControls();
+    toggleHudSpeedPopover();
   });
+  speedBtn?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    applyPlaybackRate(1.0, { showHudNotice: true });
+  });
+  speedBtn?.addEventListener("wheel", handleSpeedWheelStep, { passive: false });
+
+  if (speedPopover) {
+    speedPopover.addEventListener("pointerdown", (e) => e.stopPropagation());
+    speedPopover.addEventListener("click", (e) => e.stopPropagation());
+    speedPopover.addEventListener("dblclick", (e) => e.stopPropagation());
+    el("liveHudSpeedCloseBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeSpeedPopover();
+    });
+    speedResetBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyPlaybackRate(1.0, { showHudNotice: true });
+    });
+    speedDownBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyPlaybackRate((video.playbackRate || 1) - 0.05, { showHudNotice: true });
+    });
+    speedUpBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyPlaybackRate((video.playbackRate || 1) + 0.05, { showHudNotice: true });
+    });
+    speedSlider?.addEventListener("input", () => {
+      applyPlaybackRate(speedSlider.value, { showHudNotice: false });
+    });
+    speedSlider?.addEventListener("wheel", handleSpeedWheelStep, { passive: false });
+    speedPopover.querySelectorAll(".cp-speed-preset-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        applyPlaybackRate(btn.dataset.speedRate || 1, { showHudNotice: true });
+      });
+    });
+    document.addEventListener("click", (evt) => {
+      if (!speedPopover || speedPopover.classList.contains("hidden")) return;
+      if (speedPopover.contains(evt.target) || speedBtn?.contains(evt.target)) return;
+      closeSpeedPopover();
+    });
+    document.addEventListener("keydown", (evt) => {
+      if (evt.key === "Escape") closeSpeedPopover();
+    });
+  }
 
   el("liveHudWideBtn")?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -8262,6 +8406,10 @@ function setupLivePlayerControls() {
     el("liveTtsMixerTestBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       void runTtsVoiceTestSample(el("liveTtsMixerTestBtn"));
+    });
+    el("liveTtsMixerCloseBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeTtsMixerPopover();
     });
 
     const bindMixerRange = (rangeId, onPct, wheelStep = null) => {
