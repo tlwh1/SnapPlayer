@@ -56,6 +56,12 @@ class AppSettings(BaseSettings):
     enable_pre_asr_lid_onnx: bool = Field(default=True)
     pre_asr_lid_model_repo: str = Field(default="christopherthompson81/voxlingua107-lid-onnx")
     auto_smart_ja_preset: str = Field(default="accurate_v3")  # accurate_v3 | anime_whisper
+    asr_transcription_policy: str = Field(default="intended")  # intended | verbatim (CrisperWhisper 2.0)
+    vibevoice_api_url: str = Field(default="")  # 로컬 VibeASR.cpp / vLLM VibeVoice-ASR 엔드포인트
+    vibevoice_timeout_sec: float = Field(default=120.0, ge=5.0, le=600.0)
+    diarizer_enable_arrival_cache: bool = Field(default=True)  # Sortformer 도착 순서 앵커 캐시
+    diarizer_max_speakers: int = Field(default=6, ge=2, le=8)
+    diarizer_sortformer_model: str = Field(default="nvidia/diar_streaming_sortformer_4spk-v2")
 
     # 번역 기본 설정 (RTX 4080 실측 승자: llama.cpp CUDA + Gemma-3 12B Q4_K_M GGUF, bnb-4bit 대비 ~10x 고속)
     default_translator: str = Field(default="llm_local")
@@ -339,6 +345,54 @@ ASR_PRESETS: dict[str, dict] = {
             "min_silence_duration_ms": 280,
             "speech_pad_ms": 180,
         },
+        "word_timestamps": False,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "crisper_verbatim": {
+        "label": "CrisperWhisper 2.0 (정밀 단어 타임스탬프 · 축어/의도 전환)",
+        "short_label": "CrisperWhisper 2.0",
+        "description": "arXiv:2607.18934 기반 CTranslate2 정밀 전사 엔진입니다. 단어 경계 정렬이 뛰어나며 추임새 제거(intended)와 축어 보존(verbatim) 정책을 전환할 수 있습니다.",
+        "recommended": False,
+        "backend": "crisper_whisper",
+        "model": "nyralabs/CrisperWhisper2.0_large",
+        "vad_filter": True,
+        "vad_parameters": {
+            "threshold": 0.30,
+            "min_speech_duration_ms": 140,
+            "max_speech_duration_s": 8.0,
+            "min_silence_duration_ms": 240,
+            "speech_pad_ms": 140,
+        },
+        "beam_size": 5,
+        "condition_on_previous_text": False,
+        "repetition_penalty": 1.1,
+        "no_repeat_ngram_size": 3,
+        "no_speech_threshold": 0.68,
+        "compression_ratio_threshold": 2.0,
+        "log_prob_threshold": -1.0,
+        "hallucination_silence_threshold": 1.2,
+        "word_timestamps": True,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "vibevoice_asr": {
+        "label": "VibeVoice-ASR (장문 ASR + 화자분리 + 핫워드 통합)",
+        "short_label": "VibeVoice-ASR",
+        "description": "Microsoft VibeVoice-ASR (arXiv:2601.18184) 통합 어댑터. 로컬 VibeASR.cpp/vLLM 서버와 연동해 단일 패스로 타임스탬프·화자·용어집 핫워드 인식을 수행합니다.",
+        "recommended": False,
+        "backend": "vibevoice_asr",
+        "model": "microsoft/VibeVoice-ASR",
+        "vad_filter": False,
+        "word_timestamps": False,
+        "audio_filter": "highpass=f=80,lowpass=f=7800",
+    },
+    "moonshine_v2": {
+        "label": "Moonshine v2 Streaming (초저지연 가변 윈도우 ONNX)",
+        "short_label": "Moonshine v2",
+        "description": "arXiv:2602.12241 에르고딕 슬라이딩 윈도우 스트리밍 인코더 어댑터. 30초 패딩 없이 가변 길이 음성을 초저지연으로 전사합니다.",
+        "recommended": False,
+        "backend": "moonshine_v2",
+        "model": "UsefulSensors/moonshine-streaming-medium",
+        "vad_filter": False,
         "word_timestamps": False,
         "audio_filter": "highpass=f=80,lowpass=f=7800",
     },

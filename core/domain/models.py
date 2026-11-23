@@ -138,9 +138,10 @@ class PipelineOptions:
     video_path: Path
     output_dir: Optional[Path] = None
     output_formats: list[str] = field(default_factory=lambda: ["srt", "smi", "ass", "vtt", "json"])
-    asr_backend: str = "faster_whisper"  # faster_whisper | whisperjav_cli
+    asr_backend: str = "faster_whisper"  # faster_whisper | parakeet_onnx | qwen3_asr | crisper_whisper | vibevoice_asr | moonshine_v2 | whisperjav_cli
     asr_preset: str = "accurate_v3"
     asr_model: Optional[str] = None
+    asr_transcription_policy: str = "intended"  # intended | verbatim (CrisperWhisper 2.0 이중 정책)
     source_lang: str = "ja"
     target_lang: str = "ko"
     korean_target_lang: str = "ko"  # 원어가 한국어(ko)일 때 사용할 출력 언어 (ko=그대로 보기, en=영어 등)

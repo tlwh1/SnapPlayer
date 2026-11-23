@@ -369,6 +369,190 @@ class _SpeakerCentroid:
     f0_hz_ema: float = 0.0
     gender: str = ""
     voice_id: str = ""
+    arrival_rank: int = 0
+
+
+@dataclass
+class _ArrivalAnchorSlot:
+    """Streaming Sortformer(arXiv:2507.18446) 원리 기반 도착 순서 화자 앵커 슬롯."""
+
+    label: str
+    arrival_rank: int
+    anchors: list[tuple[float, np.ndarray]] = field(default_factory=list)  # (quality_weight, unit_vector)
+
+
+class ArrivalOrderSpeakerCache:
+    """청크 경계·탐색(seek) 간 화자 ID 역전(permutation flip)을 방지하는 도착 순서 화자 앵커 캐시.
+
+    Streaming Sortformer(arXiv:2507.18446)의 AOSC(Arrival-Order Speaker Cache) 메커니즘을
+    경량 임베딩 공간에 적용해, 각 화자가 최초 등장한 순서(`S1, S2, ...`)와
+    고신뢰 발화 앵커 프레임(Top-K)을 보존합니다.
+    """
+
+    def __init__(self, *, max_slots: int = 6, anchors_per_speaker: int = 6) -> None:
+        self._max_slots = max(2, int(max_slots))
+        self._anchors_per_speaker = max(2, int(anchors_per_speaker))
+        self._slots: dict[str, _ArrivalAnchorSlot] = {}
+        self._order: list[str] = []
+
+    def clear(self) -> None:
+        self._slots.clear()
+        self._order.clear()
+
+    @property
+    def arrival_order(self) -> list[str]:
+        return list(self._order)
+
+    def register_or_update(self, label: str, embedding: np.ndarray, *, quality_weight: float) -> int:
+        """화자 슬롯을 최초 도착 순서로 고정하고 고품질 앵커 임베딩을 Top-K로 유지합니다."""
+        vec = np.asarray(embedding, dtype=np.float32)
+        norm = float(np.linalg.norm(vec))
+        if norm <= 1e-6:
+            return self._slots[label].arrival_rank if label in self._slots else len(self._order)
+        unit = (vec / norm).astype(np.float32)
+        w = max(0.05, float(quality_weight))
+
+        slot = self._slots.get(label)
+        if slot is None:
+            if len(self._order) >= self._max_slots:
+                return -1
+            rank = len(self._order)
+            slot = _ArrivalAnchorSlot(label=label, arrival_rank=rank, anchors=[(w, unit.copy())])
+            self._slots[label] = slot
+            self._order.append(label)
+            return rank
+
+        # 이미 동일 차원의 앵커 목록에 추가하고 품질 상위 K개만 유지 (다양성 확보 위해 매우 유사한 중복은 교체)
+        same_dim = [(aw, av) for aw, av in slot.anchors if av.shape == unit.shape]
+        replaced = False
+        for idx, (aw, av) in enumerate(same_dim):
+            if float(np.dot(av, unit)) >= 0.96:
+                if w >= aw:
+                    same_dim[idx] = (w, unit.copy())
+                replaced = True
+                break
+        if not replaced:
+            same_dim.append((w, unit.copy()))
+        same_dim.sort(key=lambda item: item[0], reverse=True)
+        slot.anchors = same_dim[: self._anchors_per_speaker]
+        return slot.arrival_rank
+
+    def max_anchor_similarity(self, label: str, embedding: np.ndarray) -> Optional[float]:
+        """특정 화자 슬롯에 보존된 고신뢰 앵커들과의 최고 코사인 유사도를 반환합니다."""
+        slot = self._slots.get(label)
+        if slot is None or not slot.anchors:
+            return None
+        vec = np.asarray(embedding, dtype=np.float32)
+        best: Optional[float] = None
+        for _w, av in slot.anchors:
+            if av.shape != vec.shape:
+                continue
+            sim = float(np.dot(vec, av))
+            if best is None or sim > best:
+                best = sim
+        return best
+
+    def merge_labels(self, keep_label: str, drop_label: str) -> None:
+        """클러스터 통합 시 버려지는 화자의 앵커를 유지 화자 슬롯으로 병합합니다."""
+        drop_slot = self._slots.pop(drop_label, None)
+        if drop_label in self._order:
+            self._order.remove(drop_label)
+        if drop_slot is None:
+            return
+        for w, av in drop_slot.anchors:
+            self.register_or_update(keep_label, av, quality_weight=w * 0.85)
+
+    def export_state(self) -> dict[str, Any]:
+        """청크 간 영속·복원을 위한 경량 딕셔너리 스냅샷을 반환합니다."""
+        return {
+            "max_slots": self._max_slots,
+            "anchors_per_speaker": self._anchors_per_speaker,
+            "order": list(self._order),
+            "slots": {
+                label: {
+                    "arrival_rank": slot.arrival_rank,
+                    "anchors": [(float(w), av.tolist()) for w, av in slot.anchors],
+                }
+                for label, slot in self._slots.items()
+            },
+        }
+
+    def import_state(self, state: dict[str, Any]) -> None:
+        """스냅샷으로부터 도착 순서 앵커 캐시를 복원합니다."""
+        self.clear()
+        self._max_slots = max(2, int(state.get("max_slots", self._max_slots)))
+        self._anchors_per_speaker = max(2, int(state.get("anchors_per_speaker", self._anchors_per_speaker)))
+        slots_raw = state.get("slots") or {}
+        for label in state.get("order") or []:
+            info = slots_raw.get(label)
+            if not info:
+                continue
+            anchors = [
+                (float(w), np.asarray(vec, dtype=np.float32))
+                for w, vec in (info.get("anchors") or [])
+            ]
+            self._slots[label] = _ArrivalAnchorSlot(
+                label=str(label),
+                arrival_rank=int(info.get("arrival_rank", len(self._order))),
+                anchors=anchors[: self._anchors_per_speaker],
+            )
+            self._order.append(str(label))
+
+
+class SortformerNeMoDiarizer:
+    """NVIDIA NeMo Streaming Sortformer v2(arXiv:2507.18446) 선택적 네이티브 어댑터.
+
+    `nemo_toolkit`이 설치된 환경에서는 `nvidia/diar_streaming_sortformer_4spk-v2` 모델을
+    직접 호출해 4화자 스트리밍 프레임 확률을 추출하며, 미설치 환경에서는 안전하게 비활성화되어
+    `OnlineSpeakerClusterer` + `ArrivalOrderSpeakerCache` 경로로 자동 동작합니다.
+    """
+
+    DEFAULT_MODEL_ID = "nvidia/diar_streaming_sortformer_4spk-v2"
+
+    def __init__(self, model_id: str = DEFAULT_MODEL_ID) -> None:
+        self._model_id = (model_id or self.DEFAULT_MODEL_ID).strip()
+        self._model: Any = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def is_available() -> bool:
+        import importlib.util
+
+        return importlib.util.find_spec("nemo.collections.asr") is not None
+
+    def diarize_file(self, wav_path: Path) -> list[tuple[float, float, str]]:
+        """WAV 파일에서 (start_sec, end_sec, speaker_label) 구간 목록을 반환합니다."""
+        if not self.is_available():
+            raise RuntimeError(
+                "NVIDIA NeMo Streaming Sortformer 실행을 위해 `pip install nemo_toolkit[asr]`가 필요합니다."
+            )
+        with self._lock:
+            if self._model is None:
+                from nemo.collections.asr.models import SortformerEncLabelModel  # type: ignore[import-not-found]
+
+                self._model = SortformerEncLabelModel.from_pretrained(self._model_id)
+                self._model.eval()
+            raw_turns = self._model.diarize(audio=[str(wav_path)], batch_size=1)
+        turns: list[tuple[float, float, str]] = []
+        entries = raw_turns[0] if raw_turns else []
+        for entry in entries:
+            parts = str(entry).strip().split()
+            if len(parts) < 3:
+                continue
+            try:
+                s_sec = float(parts[0])
+                e_sec = float(parts[1])
+            except ValueError:
+                continue
+            spk_raw = parts[2].strip()
+            digits = "".join(ch for ch in spk_raw if ch.isdigit())
+            label = f"S{int(digits) + 1}" if digits else "S1"
+            turns.append((s_sec, e_sec, label))
+        return turns
+
+    def unload(self) -> None:
+        with self._lock:
+            self._model = None
 
 
 def _normalize_speaker_mode(mode: Optional[str]) -> str:
@@ -394,6 +578,7 @@ class OnlineSpeakerClusterer:
     hysteresis_bonus: float = 0.025
     enable_gender: bool = True
     enable_neural_embedding: bool = True
+    enable_arrival_cache: bool = True
     auto_download_models: bool = True
     models_cache_dir: Optional[Path] = None
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
@@ -401,9 +586,11 @@ class OnlineSpeakerClusterer:
     _last_speaker: str = ""
     _gender_clf: Optional[VoiceGenderClassifier] = field(default=None, repr=False)
     _neural_embedder: Optional[CampPlusSpeakerEmbedder] = field(default=None, repr=False)
+    _arrival_cache: ArrivalOrderSpeakerCache = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.speaker_mode = _normalize_speaker_mode(self.speaker_mode)
+        self._arrival_cache = ArrivalOrderSpeakerCache(max_slots=max(4, int(self.max_speakers)))
 
     def _resolve_per_gender_cap(self) -> int:
         if self.max_speakers_per_gender is not None:
@@ -458,6 +645,8 @@ class OnlineSpeakerClusterer:
                         target.vector = (blended / norm).astype(np.float32)
                 target.count += item.count
                 target.total_sec = total_sec
+                if self.enable_arrival_cache:
+                    self._arrival_cache.merge_labels(target.label, item.label)
                 merged_count += 1
             self._centroids = kept
             if self._last_speaker and not any(c.label == self._last_speaker for c in kept):
@@ -490,7 +679,18 @@ class OnlineSpeakerClusterer:
         """누적된 화자 클러스터 상태를 초기화합니다."""
         with self._lock:
             self._centroids.clear()
+            self._arrival_cache.clear()
             self._last_speaker = ""
+
+    def export_arrival_cache(self) -> dict[str, Any]:
+        """도착 순서 화자 앵커 캐시 스냅샷을 반환합니다."""
+        with self._lock:
+            return self._arrival_cache.export_state()
+
+    def import_arrival_cache(self, state: dict[str, Any]) -> None:
+        """도착 순서 화자 앵커 캐시 스냅샷을 복원합니다."""
+        with self._lock:
+            self._arrival_cache.import_state(state)
 
     @property
     def speaker_count(self) -> int:
@@ -615,8 +815,10 @@ class OnlineSpeakerClusterer:
                 if dur < 0.20:
                     return SpeakerAssignment()
                 label = "S1"
-                created = _SpeakerCentroid(label=label, vector=embedding.copy(), count=1, total_sec=dur)
+                created = _SpeakerCentroid(label=label, vector=embedding.copy(), count=1, total_sec=dur, arrival_rank=0)
                 self._centroids.append(created)
+                if self.enable_arrival_cache:
+                    self._arrival_cache.register_or_update(label, embedding, quality_weight=max(0.2, dur))
                 self._update_centroid_gender(created, gender_pred, duration_sec=dur)
                 self._last_speaker = label
                 return self._centroid_assignment(created)
@@ -642,7 +844,12 @@ class OnlineSpeakerClusterer:
             for item in compatible:
                 if item.vector.shape != embedding.shape:
                     continue
-                raw_sim = float(np.dot(embedding, item.vector))
+                centroid_sim = float(np.dot(embedding, item.vector))
+                if self.enable_arrival_cache:
+                    anchor_sim = self._arrival_cache.max_anchor_similarity(item.label, embedding)
+                    raw_sim = (0.65 * centroid_sim + 0.35 * anchor_sim) if anchor_sim is not None else centroid_sim
+                else:
+                    raw_sim = centroid_sim
                 eff_sim = raw_sim + (self.hysteresis_bonus if item.label == self._last_speaker else 0.0)
                 # 확립된 성별과 반대되는 발화는 성별 교차 병합 방지 (대화 턴 즉시 분리)
                 if (
@@ -733,8 +940,16 @@ class OnlineSpeakerClusterer:
 
             if can_spawn_new:
                 label = f"S{len(self._centroids) + 1}"
-                created = _SpeakerCentroid(label=label, vector=embedding.copy(), count=1, total_sec=dur)
+                created = _SpeakerCentroid(
+                    label=label,
+                    vector=embedding.copy(),
+                    count=1,
+                    total_sec=dur,
+                    arrival_rank=len(self._centroids),
+                )
                 self._centroids.append(created)
+                if self.enable_arrival_cache:
+                    self._arrival_cache.register_or_update(label, embedding, quality_weight=max(0.2, dur))
                 self._update_centroid_gender(created, gender_pred, duration_sec=dur)
                 self._last_speaker = label
                 return self._centroid_assignment(created)
@@ -787,13 +1002,19 @@ class OnlineSpeakerClusterer:
                     female_prob=round(gender_pred.p_female, 3),
                 )
 
-            # 기존 화자로 병합 — 충분히 긴 발화일 때만 센트로이드 EMA 갱신(짧은 추임새 드리프트 방지)
+            # 기존 화자로 병합 — 충분히 긴 발화일 때만 센트로이드 EMA 및 도착 순서 앵커 갱신(짧은 추임새 드리프트 방지)
             if dur >= self.min_update_sec and best_raw >= active_threshold - 0.12 and best_item.vector.shape == embedding.shape:
                 alpha = self.ema_alpha if best_item.count >= 2 else max(self.ema_alpha, 0.35)
                 updated = (1.0 - alpha) * best_item.vector + alpha * embedding
                 u_norm = float(np.linalg.norm(updated))
                 if u_norm > 1e-6:
                     best_item.vector = (updated / u_norm).astype(np.float32)
+                if self.enable_arrival_cache:
+                    self._arrival_cache.register_or_update(
+                        best_item.label,
+                        embedding,
+                        quality_weight=max(0.2, dur) * max(0.2, best_raw),
+                    )
             best_item.count += 1
             best_item.total_sec += dur
             self._update_centroid_gender(best_item, gender_pred, duration_sec=dur)

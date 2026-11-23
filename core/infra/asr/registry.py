@@ -6,7 +6,9 @@ from pathlib import Path
 import threading
 
 from core.domain.interfaces import AsrEngineInterface
+from core.infra.asr.crisper_whisper_adapter import CrisperWhisperAsrAdapter
 from core.infra.asr.faster_whisper_adapter import FasterWhisperAsrAdapter
+from core.infra.asr.nextgen_streaming_adapters import MoonshineV2AsrAdapter, VibeVoiceAsrAdapter
 from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter
 from core.infra.asr.qwen3_asr_adapter import Qwen3AsrAdapter
 from core.infra.asr.whisperjav_cli_adapter import WhisperJavCliAsrAdapter
@@ -15,9 +17,20 @@ from core.infra.asr.whisperjav_cli_adapter import WhisperJavCliAsrAdapter
 class AsrEngineRegistry:
     """설정 ID에 맞는 ASR 어댑터를 생성하고 인스턴스를 재사용합니다."""
 
-    def __init__(self, models_cache_dir: Path, whisperjav_bin: str = "whisperjav") -> None:
+    def __init__(
+        self,
+        models_cache_dir: Path,
+        whisperjav_bin: str = "whisperjav",
+        *,
+        asr_transcription_policy: str = "intended",
+        vibevoice_api_url: str = "",
+        vibevoice_timeout_sec: float = 120.0,
+    ) -> None:
         self._models_cache_dir = models_cache_dir
         self._whisperjav_bin = whisperjav_bin
+        self._asr_transcription_policy = asr_transcription_policy
+        self._vibevoice_api_url = vibevoice_api_url
+        self._vibevoice_timeout_sec = vibevoice_timeout_sec
         self._instances: dict[str, AsrEngineInterface] = {}
         self._lock = threading.RLock()
 
@@ -32,10 +45,23 @@ class AsrEngineRegistry:
 
         if key == "faster_whisper":
             engine: AsrEngineInterface = FasterWhisperAsrAdapter(models_cache_dir=self._models_cache_dir)
+        elif key == "crisper_whisper":
+            engine = CrisperWhisperAsrAdapter(
+                models_cache_dir=self._models_cache_dir,
+                default_policy=self._asr_transcription_policy,
+            )
         elif key == "parakeet_onnx":
             engine = ParakeetOnnxAsrAdapter(models_cache_dir=self._models_cache_dir)
         elif key == "qwen3_asr":
             engine = Qwen3AsrAdapter(models_cache_dir=self._models_cache_dir)
+        elif key == "vibevoice_asr":
+            engine = VibeVoiceAsrAdapter(
+                models_cache_dir=self._models_cache_dir,
+                api_url=self._vibevoice_api_url,
+                timeout_sec=self._vibevoice_timeout_sec,
+            )
+        elif key == "moonshine_v2":
+            engine = MoonshineV2AsrAdapter(models_cache_dir=self._models_cache_dir)
         elif key == "whisperjav_cli":
             engine = WhisperJavCliAsrAdapter(whisperjav_bin=self._whisperjav_bin)
         else:

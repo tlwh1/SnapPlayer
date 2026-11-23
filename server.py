@@ -216,7 +216,11 @@ def _build_live_translator_profile() -> Optional[dict[str, Any]]:
 
 
 shared_asr_registry = AsrEngineRegistry(
-    models_cache_dir=settings.resolve_path(settings.models_cache_dir), whisperjav_bin=settings.whisperjav_bin,
+    models_cache_dir=settings.resolve_path(settings.models_cache_dir),
+    whisperjav_bin=settings.whisperjav_bin,
+    asr_transcription_policy=settings.asr_transcription_policy,
+    vibevoice_api_url=settings.vibevoice_api_url,
+    vibevoice_timeout_sec=settings.vibevoice_timeout_sec,
 )
 shared_translator_registry = TranslatorRegistry(settings, runtime_profile_fn=_build_live_translator_profile)
 service = PipelineService(settings, asr_registry=shared_asr_registry, translator_registry=shared_translator_registry)
