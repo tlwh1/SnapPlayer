@@ -99,6 +99,10 @@ class _SchemaPatternUnsupportedError(_JsonSchemaUnsupportedError):
     """llama-server가 JSON Schema string pattern 제약을 지원하지 않아 무제약 스키마로 폴백해야 합니다."""
 
 
+class _ResponseFormatRetryError(TranslationResponseError):
+    """단일 요청에서 llama-server 구조화 출력 파서(peg-native 등)가 실패해 일반 모드로 재시도해야 합니다."""
+
+
 _GGUF_FILENAME_BY_REPO: dict[str, str] = {
     "unsloth/gemma-3-12b-it-GGUF": "gemma-3-12b-it-Q4_K_M.gguf",
     "unsloth/Qwen3-4B-Instruct-2507-GGUF": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
@@ -514,6 +518,10 @@ class LlamaCppTranslator(TranslatorInterface):
             "max_tokens": max_tokens,
             "cache_prompt": bool(cache_prompt),
         }
+        low_model = (self._model_name or "").lower()
+        if "index-translate" in low_model or "translate-gemma-4-sub-e2b" in low_model:
+            # reasoning off 모델이 완성 JSON 뒤에 </think>를 토출해 반복 루프에 빠지는 현상 차단
+            payload["stop"] = ["</think>", "</thought>"]
         if response_format is not None:
             payload["response_format"] = response_format
         for attempt in range(2):
@@ -552,6 +560,16 @@ class LlamaCppTranslator(TranslatorInterface):
                         token in detail for token in ("response_format", "json_schema", "schema", "grammar")
                     ):
                         raise _JsonSchemaUnsupportedError(resp.text)
+                if resp.status_code >= 500:
+                    detail = resp.text.lower()
+                    if response_format is not None and any(
+                        token in detail for token in ("peg-native", "peg", "parse", "format", "grammar", "json_schema", "schema")
+                    ):
+                        raise _ResponseFormatRetryError(resp.text)
+                    if attempt == 0:
+                        logger.warning("llama-server HTTP %s 일시 오류로 재시도합니다: %s", resp.status_code, resp.text[:200])
+                        continue
+                    raise TranslationResponseError(f"번역 서버 오류(HTTP {resp.status_code}): {resp.text[:200]}")
                 resp.raise_for_status()
                 choices = resp.json().get("choices")
                 if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
@@ -667,6 +685,21 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_code=src_code,
                 tgt_code=tgt_code,
                 force_plain=force_plain,
+                line_hints=line_hints,
+                temperature=temperature,
+                _allow_echo_retry=_allow_echo_retry,
+            )
+        except _ResponseFormatRetryError as exc:
+            logger.info("llama-server 구조화 출력 파서 오류로 해당 그룹만 일반 모드로 재시도합니다: %s", exc)
+            return self._translate_group(
+                lines,
+                src_name=src_name,
+                tgt_name=tgt_name,
+                context_before=context_before,
+                glossary=glossary,
+                src_code=src_code,
+                tgt_code=tgt_code,
+                force_plain=True,
                 line_hints=line_hints,
                 temperature=temperature,
                 _allow_echo_retry=_allow_echo_retry,
@@ -889,6 +922,20 @@ class LlamaCppTranslator(TranslatorInterface):
                     temperature=temperature,
                     _allow_echo_retry=_allow_echo_retry,
                 )
+            except _ResponseFormatRetryError as exc:
+                logger.info("llama-server Reflection 구조화 출력 파서 오류로 해당 그룹만 일반 모드로 재시도합니다: %s", exc)
+                return self._refine_group(
+                    source_lines,
+                    draft_lines,
+                    src_name=src_name,
+                    tgt_name=tgt_name,
+                    context_before=context_before,
+                    glossary=glossary,
+                    force_plain=True,
+                    line_hints=line_hints,
+                    temperature=temperature,
+                    _allow_echo_retry=_allow_echo_retry,
+                )
             except _JsonSchemaUnsupportedError as exc:
                 logger.info("llama-server Reflection JSON Schema 미지원 감지로 번호 모드로 폴백합니다: %s", exc)
                 self._json_schema_supported = False
@@ -1093,9 +1140,13 @@ class LlamaCppTranslator(TranslatorInterface):
                     props.pop("pattern", None)
             try:
                 return self._chat_complete(messages, **{**base_kwargs, "response_format": stripped_format})
+            except _ResponseFormatRetryError:
+                return self._chat_complete(messages, **{**base_kwargs, "response_format": None})
             except _JsonSchemaUnsupportedError:
                 self._json_schema_supported = False
                 return self._chat_complete(messages, **{**base_kwargs, "response_format": None})
+        except _ResponseFormatRetryError:
+            return self._chat_complete(messages, **{**base_kwargs, "response_format": None})
         except _JsonSchemaUnsupportedError:
             self._json_schema_supported = False
             return self._chat_complete(messages, **{**base_kwargs, "response_format": None})
@@ -1302,6 +1353,15 @@ class LlamaCppTranslator(TranslatorInterface):
                 tgt_name=tgt_name,
                 glossary=glossary,
                 force_plain=force_plain,
+            )
+        except _ResponseFormatRetryError as exc:
+            logger.info("llama-server 더빙 길이 축약 구조화 출력 파서 오류로 일반 모드로 재시도합니다: %s", exc)
+            return self._condense_group(
+                items,
+                src_name=src_name,
+                tgt_name=tgt_name,
+                glossary=glossary,
+                force_plain=True,
             )
         except _JsonSchemaUnsupportedError as exc:
             logger.info("llama-server 더빙 길이 축약 JSON Schema 미지원 감지로 번호 모드로 폴백합니다: %s", exc)

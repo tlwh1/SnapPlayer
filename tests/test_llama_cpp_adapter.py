@@ -848,3 +848,49 @@ def test_korean_subtitle_schema_attaches_cjk_exclusion_pattern_and_falls_back_cl
     assert tr._json_schema_supported is True
 
 
+def test_http_500_peg_native_error_retries_plain_without_disabling_schema(monkeypatch: Any) -> None:
+    import json
+    import httpx
+    from core.infra.translation.prompt_utils import TranslationResponseError
+
+    tr = LlamaCppTranslator(model_name="IndexTeam/Index-Translate-9B-GGUF", group_size=2)
+    payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/apply-template":
+            return httpx.Response(200, json={"prompt": "template"})
+        if request.url.path == "/tokenize":
+            return httpx.Response(200, json={"tokens": [1] * 24})
+        body = json.loads(request.content.decode("utf-8"))
+        payloads.append(body)
+        if "response_format" in body:
+            return httpx.Response(
+                500,
+                json={"error": {"code": 500, "message": "The model produced output that does not match the expected peg-native format"}},
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "1. 첫째 줄\n2. 둘째 줄"}, "finish_reason": "stop"}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(tr, "_ensure_started", lambda: (client, "http://test"))
+        out = tr.translate_batch(["one", "two"], source_lang="en", target_lang="ko")
+
+    assert out == ["첫째 줄", "둘째 줄"]
+    assert payloads[0].get("stop") == ["</think>", "</thought>"]
+    assert "response_format" in payloads[0]
+    assert "response_format" not in payloads[1]
+    assert tr._json_schema_supported is True
+
+    # 일반 모드에서도 500이 반복되면 원시 HTTPStatusError 대신 TranslationResponseError로 안전 래핑
+    def always_500(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/apply-template":
+            return httpx.Response(200, json={"prompt": "template"})
+        if request.url.path == "/tokenize":
+            return httpx.Response(200, json={"tokens": [1] * 24})
+        return httpx.Response(500, text="internal server failure")
+
+    with httpx.Client(transport=httpx.MockTransport(always_500)) as client:
+        monkeypatch.setattr(tr, "_ensure_started", lambda: (client, "http://test"))
+        with pytest.raises(TranslationResponseError):
+            tr._chat_complete([{"role": "user", "content": "hi"}], max_tokens=64)
+
+
