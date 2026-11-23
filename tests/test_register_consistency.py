@@ -411,6 +411,13 @@ def test_casual_pronouns_honorific_si_and_future_spelling_normalization() -> Non
         )
         == "모든 수준의 사진작가들한테. 이 강의에서 많은 걸 얻어갔으면 좋겠어."
     )
+    assert (
+        convert_korean_register(
+            "제 이름은 마스 피터 아이버슨이야. 제 친구랑 제 마이크도 소개할게.",
+            "casual",
+        )
+        == "내 이름은 마스 피터 아이버슨이야. 내 친구랑 내 마이크도 소개할게."
+    )
     # 지시관형사 '저 + 명사'는 '나'로 오탐 치환되지 않아야 함
     assert convert_korean_register("저 사진이랑 저 산 정말 멋지다.", "casual") == "저 사진이랑 저 산 정말 멋지다."
     assert convert_korean_register("저 사진이랑 저 산 정말 예뻐요.", "casual") == "저 사진이랑 저 산 정말 예뻐."

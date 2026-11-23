@@ -292,7 +292,7 @@ def _language_pair_style_rule(
         reg_clause = (
             "use natural polite speech (~해요/~예요체) consistently for EVERY sentence — NEVER use 반말 (~어/~야/~지/~네) or stiff ~습니다; "
             if register_mode == "polite"
-            else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines): use plain 1st-person pronouns ('나/내가/나랑/우리' and '내 새로운/내 전체' — NEVER humble '저/제가/저랑/제 새로운'), for 2nd-person 'you' omit naturally or use '네가/네/너/너한테' (NEVER stiff '당신/당신의/당신이'), use plain helper verbs ('보여줄게/알려줄게/안내해 줄게' — NEVER humble '보여드릴게/안내해 드릴게'), omit listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' instead of '보실 수 있을꺼야', '마음에 드신다면'), NEVER use polite endings (~요/~죠/~세요/~습니다), and write standard '-ㄹ 거야' spacing (NEVER '-ㄹ꺼야'); "
+            else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines): use plain 1st-person pronouns ('나/내가/나랑/우리' and '내 이름은/내 새로운/내 전체' — NEVER humble '저/제가/저랑/제 이름은/제 새로운'), for 2nd-person 'you' omit naturally or use '네가/네/너/너한테' (NEVER stiff '당신/당신의/당신이'), use plain helper verbs ('보여줄게/알려줄게/안내해 줄게' — NEVER humble '보여드릴게/안내해 드릴게'), omit listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' instead of '보실 수 있을꺼야', '마음에 드신다면'), NEVER use polite endings (~요/~죠/~세요/~습니다), and write standard '-ㄹ 거야' spacing (NEVER '-ㄹ꺼야'); "
             if register_mode == "casual"
             else "choose ONE consistent speech register matching the video's tone and [Previous Context] (use natural polite ~해요/~예요 for tutorials, lectures, reviews, and calm narration, OR natural casual 반말 ~어/~야/~지 with plain '나/내·네가/네·보여줄게' and no '-시-' for fast vlogs, chatter, and peer dialogue) — NEVER alternate between polite (~요/~죠/~습니다) and casual (~어/~야) for the same speaker; "
         )
@@ -1005,7 +1005,7 @@ def _reflection_register_rule(
     if reg_mode == "casual":
         return (
             "2. Unify EVERY line's Korean endings (including every sentence inside multi-sentence lines) strictly to natural casual speech (반말 ~어/~야/~지/~네): "
-            "use plain 1st-person pronouns ('나/내가/나랑/우리', '내 새로운', NEVER '저/제가/저랑/제 새로운'), replace humble '-드리-' with '-주-' ('보여줄게/안내해 줄게', NEVER '보여드릴게/안내해 드릴게'), "
+            "use plain 1st-person pronouns ('나/내가/나랑/우리', '내 이름은/내 새로운', NEVER '저/제가/저랑/제 이름은/제 새로운'), replace humble '-드리-' with '-주-' ('보여줄게/안내해 줄게', NEVER '보여드릴게/안내해 드릴게'), "
             "replace stiff 2nd-person '당신/당신의/당신이' with natural '네가/네/너' or omit naturally, "
             "remove listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면', NEVER '보실 수 있을꺼야', '마음에 드신다면'), "
             "and NEVER slip into ~요/~죠/~세요/~습니다.\n"
