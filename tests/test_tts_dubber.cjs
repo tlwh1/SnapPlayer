@@ -660,6 +660,67 @@ test("speech_onset_sec 우선 동기화 및 Web Audio 미래 정밀 예약 스�
   }
 });
 
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+  }
+});
+
 test("resolveSegmentVoiceId & buildClipKey support qwen3 and qwen3_clone engines", () => {
   assert.equal(
     dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "female" }, "auto", null, "qwen3"),
@@ -749,6 +810,67 @@ test("createTtsDubber forwards engine, session_id, speaker on qwen3_clone switch
   }
 });
 
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+  }
+});
+
 test("createTtsDubber pauses retry storm cleanly on HTTP 503 and reports error", async () => {
   const fetchCalls = [];
   const errors = [];
@@ -815,6 +937,67 @@ test("createTtsDubber pauses retry storm cleanly on HTTP 503 and reports error",
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 
@@ -890,6 +1073,67 @@ test("tts-dubber: GPU 엔진 워밍업 중 tick() 반복 호출 시 스탬피드
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 
@@ -972,6 +1216,67 @@ test("tts-dubber: GPU 엔진(qwen3) 합성 완료 직후 다음 미합성 자막
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 
@@ -1076,6 +1381,67 @@ test("short subtitle with wide silence gap before next subtitle does not compres
   }
 });
 
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+  }
+});
+
 test("tts-dubber: 실시간 화자 변환·자막 교정 후 invalidateSegments 호출 시 즉시 새 화자/텍스트로 재합성한다", async () => {
   const synthCalls = [];
   class FakeGain {
@@ -1159,6 +1525,67 @@ test("tts-dubber: 실시간 화자 변환·자막 교정 후 invalidateSegments 
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 
@@ -1247,6 +1674,67 @@ test("tts-dubber: 재생 중 일시정지 후 다시 재생 시 현재 자막을
   }
 });
 
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+  }
+});
+
 test("tts-dubber: seg.target_lang 및 updateConfig({ lang })에 따라 TTS 요청 언어와 캐시 키를 동적으로 전환한다", async () => {
   const dubberMod = require("../ui/tts-dubber.js");
   const origAudioCtx = globalThis.AudioContext;
@@ -1318,6 +1806,67 @@ test("tts-dubber: seg.target_lang 및 updateConfig({ lang })에 따라 TTS 요�
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 
@@ -1403,6 +1952,67 @@ test("tts-dubber: UI 콜백(onSpeakingChange/onStatus)이 예외를 던져도 �
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 
@@ -1525,6 +2135,67 @@ test("tts-dubber: 실시간 updateConfig({ ttsVolume, duckLevel })로 최대 200
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 
@@ -1666,6 +2337,67 @@ test("tts-dubber: playTestSample은 영상 미로드/일시정지/음소거 상�
   }
 });
 
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+  }
+});
+
 test("tts-dubber: 슬롯 초과 클립 재생 시 WebAudio playbackRate는 피치 변조 방지를 위해 1.12x 이하로 유지된다", async () => {
   const sourcesCreated = [];
   class FakeGain {
@@ -1733,6 +2465,67 @@ test("tts-dubber: 슬롯 초과 클립 재생 시 WebAudio playbackRate는 피�
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 
@@ -1827,6 +2620,67 @@ test("tts-dubber: 0.37초 초단편 미완결 세그먼트도 0.6초로 압축�
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
     globalThis.fetch = origFetch;
+  }
+});
+
+test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 않고 WebAudio videoGain만 0으로 낮춰 TTS 성우 음성을 보존한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.targets = []; }
+    setValueAtTime(v) { this.value = v; this.targets.push(v); }
+    setTargetAtTime(v) { this.value = v; this.targets.push(v); }
+  }
+  class FakeGain {
+    constructor() {
+      this.gain = new FakeGainParam();
+      createdGains.push(this);
+    }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 0.85, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      getSegments: () => [],
+      ttsVolume: 1.0,
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // Gain 생성 순서: [0]=ttsGain, [1]=videoGain
+    const ttsGain = createdGains[0];
+    const videoGain = createdGains[1];
+    assert.ok(ttsGain && videoGain);
+    assert.equal(fakeVideo.muted, false);
+    assert.ok(videoGain.gain.value > 0.9);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 활성화 -> video.muted는 false 유지, videoGain만 0으로 뮤트, ttsGain은 마스터 볼륨(0.85) 유지!
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(fakeVideo.muted, false);
+    assert.equal(videoGain.gain.value, 0);
+    assert.ok(ttsGain.gain.value > 0.8);
+
+    // BGM 보존 비활성화 -> videoGain 즉시 복구
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.ok(videoGain.gain.value > 0.9);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
   }
 });
 

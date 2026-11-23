@@ -84,7 +84,7 @@ class VocalSeparationService:
         start_sec: Optional[float] = None,
         duration_sec: Optional[float] = None,
     ) -> str:
-        raw = f"{media_identity.strip()}|{backend.strip().lower()}|{start_sec or 0:.2f}|{duration_sec or 0:.2f}"
+        raw = f"v2|{media_identity.strip()}|{backend.strip().lower()}|{start_sec or 0:.2f}|{duration_sec or 0:.2f}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def _find_cached_result(self, stem_id: str, backend_hint: str) -> Optional[VocalSeparationResult]:

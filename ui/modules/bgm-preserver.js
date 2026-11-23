@@ -34,6 +34,7 @@
     const getSessionId = opts.getSessionId || (() => "");
     const getVideoPath = opts.getVideoPath || (() => "");
     const isTtsEnabled = opts.isTtsEnabled || (() => false);
+    const isDubbingSpeaking = opts.isDubbingSpeaking || (() => false);
     const onStatus = opts.onStatus || (() => {});
     const onRestoreRouting = opts.onRestoreRouting || (() => {});
 
@@ -42,10 +43,9 @@
     let activeKey = "";
     let activeStemId = "";
     let readyUrl = "";
+    let stemActive = false;
     let pollTimer = null;
     let syncTimer = null;
-    let videoWasMutedBeforeBgm = false;
-    let controllingMute = false;
     let destroyed = false;
     let lastSeekAtMs = 0;
 
@@ -92,10 +92,8 @@
           // ignore
         }
       }
-      const video = getVideo();
-      if (video && controllingMute) {
-        video.muted = videoWasMutedBeforeBgm;
-        controllingMute = false;
+      if (stemActive) {
+        stemActive = false;
         onRestoreRouting();
       }
     }
@@ -105,13 +103,8 @@
       const video = getVideo();
       if (!video) return;
 
-      if (!controllingMute) {
-        videoWasMutedBeforeBgm = Boolean(video.muted);
-        controllingMute = true;
-      }
-      if (!video.muted) {
-        video.muted = true;
-      }
+      // 마스터 음소거·볼륨 UI(video.muted / video.volume)는 건드리지 않고 그대로 추종하여 TTS 성우 음성과 공존
+      audioEl.muted = Boolean(video.muted);
 
       const targetRate = Number(video.playbackRate || 1.0);
       if (Math.abs((audioEl.playbackRate || 1.0) - targetRate) > 0.01) {
@@ -122,7 +115,8 @@
         }
       }
 
-      const targetVol = Math.max(0, Math.min(1, Number(video.volume ?? 1.0) * 0.82));
+      const bgmDuckScale = isDubbingSpeaking() ? 0.52 : 0.85;
+      const targetVol = Math.max(0, Math.min(1, Number(video.volume ?? 1.0) * bgmDuckScale));
       if (Math.abs((audioEl.volume ?? 1.0) - targetVol) > 0.02) {
         audioEl.volume = targetVol;
       }
@@ -166,6 +160,10 @@
         lastSeekAtMs = 0;
         el.src = url;
         el.load();
+      }
+      if (!stemActive) {
+        stemActive = true;
+        onRestoreRouting();
       }
       onStatus({ phase: "ready", backendId, stemId: activeStemId });
       // 새 소스 로드 직후에는 loadedmetadata/canplay 이벤트가 준비된 뒤 첫 Seek를 실행해 Range 연결 중단 최소화
@@ -285,6 +283,7 @@
 
     return {
       isEnabled: () => enabled,
+      isActive: () => Boolean(enabled && isTtsEnabled() && stemActive && readyUrl),
       setEnabled,
       syncState: () => {
         if (enabled && isTtsEnabled()) {

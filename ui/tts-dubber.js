@@ -340,6 +340,7 @@
     const getVideo = options.getVideo || (() => null);
     const getPairedAudio = options.getPairedAudio || (() => null);
     const isPairedAudioActive = options.isPairedAudioActive || (() => false);
+    const isBgmStemActive = options.isBgmStemActive || (() => false);
     const getSegments = options.getSegments || (() => []);
     const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
     const getSessionId = options.getSessionId || (() => "");
@@ -507,7 +508,8 @@
 
     function applyGainTargets(immediate = false) {
       const pairedActive = Boolean(isPairedAudioActive());
-      const ctx = ensureAudioGraph(pairedActive || enabled);
+      const bgmActive = Boolean(isBgmStemActive());
+      const ctx = ensureAudioGraph(pairedActive || enabled || bgmActive);
       if (!ctx) return;
 
       const video = getVideo();
@@ -519,7 +521,8 @@
       const tau = immediate ? 0.005 : shouldDuck ? 0.045 : 0.14;
 
       if (videoGain) {
-        const targetV = pairedActive ? 0 : duckScale;
+        // BGM 보존 스템 활성화 시 video.muted를 건드리지 않고 WebAudio gain만 0으로 내려 마스터 볼륨·TTS 목소리를 보존
+        const targetV = (pairedActive || bgmActive) ? 0 : duckScale;
         if (immediate) {
           videoGain.gain.setValueAtTime(targetV, now);
         } else {
@@ -527,7 +530,7 @@
         }
       }
       if (pairedGain) {
-        const targetP = pairedActive ? duckScale : 0;
+        const targetP = (pairedActive && !bgmActive) ? duckScale : 0;
         if (immediate) {
           pairedGain.gain.setValueAtTime(targetP, now);
         } else {

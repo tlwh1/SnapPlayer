@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261124_1">
+  <link rel="stylesheet" href="/static/style.css?v=20261124_2">
 </head>
 <body>
   <div id="appShell" class="app-shell">
@@ -215,10 +215,6 @@
                   </div>
                   <div class="quick-pop-tts-actions">
                     <button id="quickTtsTestBtn" type="button" class="btn btn-secondary btn-xs quick-tts-mini-btn" title="현재 성우 목소리 미리듣기">🔊 테스트</button>
-                    <label class="quick-tts-master-toggle" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 더빙합니다">
-                      <input id="quickTtsPreserveBgmChk" type="checkbox">
-                      <span>BGM 유지</span>
-                    </label>
                     <label class="quick-tts-master-toggle" title="실시간 AI 더빙 켜기/끄기">
                       <input id="quickTtsEnabledChk" type="checkbox">
                       <span>더빙</span>
@@ -249,6 +245,10 @@
                       <option value="1.3">1.3x</option>
                     </select>
                   </div>
+                  <label class="quick-tts-bgm-row" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 AI 더빙합니다">
+                    <input id="quickTtsPreserveBgmChk" type="checkbox">
+                    <span>🎵 원음 보컬 제거 · 배경음(BGM/SFX) 유지</span>
+                  </label>
                 </div>
               </div>
 
@@ -2409,7 +2409,7 @@
   <script src="/static/vendor/hls.min.js?v=1.7.4"></script>
   <script src="/static/player-audio.js?v=20261118_1"></script>
   <script src="/static/auto-scroll-controller.js?v=20261119_1"></script>
-  <script src="/static/tts-dubber.js?v=20261122_1"></script>
+  <script src="/static/tts-dubber.js?v=20261124_1"></script>
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
   <script src="/static/modules/core-state.js?v=20261124_1"></script>
@@ -2421,7 +2421,7 @@
   <script src="/static/modules/lexicon-modal.js?v=20261123_3"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
-  <script src="/static/modules/bgm-preserver.js?v=20261124_2"></script>
-  <script src="/static/app.js?v=20261124_2"></script>
+  <script src="/static/modules/bgm-preserver.js?v=20261124_3"></script>
+  <script src="/static/app.js?v=20261124_3"></script>
 </body>
 </html>

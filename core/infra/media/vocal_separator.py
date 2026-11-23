@@ -202,12 +202,12 @@ class FfmpegCenterCancelSeparator(VocalSeparatorInterface):
         inst_path = output_dir / "instrumental.m4a"
         tmp_path = output_dir / "instrumental.tmp.m4a"
 
-        # 스테레오 소스: 중앙 팬 보컬(Mid)을 감쇠하고 좌/우 스테레오 BGM·효과음(Side)을 보존
+        # 스테레오 소스: 중앙 팬 보컬(Mid)을 안전 최솟값 근사치(mlev=0.02, 하한 0.015625)로 감쇠하고 Side BGM·효과음 보존
         # 모노 소스: 중음역대 음성 포먼트(350Hz~3.2kHz)를 부드럽게 감쇠해 BGM 저·고역을 유지
         if channels >= 2:
-            af_filter = "stereotools=mlev=0.06:slev=1.18,equalizer=f=1400:t=q:w=1.1:g=-5"
+            af_filter = "stereotools=mlev=0.02:slev=1.15,equalizer=f=1200:t=q:w=1.2:g=-7"
         else:
-            af_filter = "equalizer=f=1200:t=q:w=0.9:g=-12,volume=0.45"
+            af_filter = "equalizer=f=1200:t=q:w=0.9:g=-14,volume=0.40"
 
         ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
         cmd = [

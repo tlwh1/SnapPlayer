@@ -4848,6 +4848,7 @@ function ensureTtsDubber() {
     getVideo: () => el("liveVideo"),
     getPairedAudio: () => el("livePairedAudio"),
     isPairedAudioActive: () => Boolean(state.livePairedAudioActive),
+    isBgmStemActive: () => Boolean(liveBgmPreserver?.isActive?.()),
     getSegments: () => state.liveSegments || [],
     getSubtitleOffsetSec: () => Number(state.liveSubtitleOffsetSec || 0),
     getSessionId: () => state.liveSessionId || "",
@@ -4878,6 +4879,7 @@ function ensureBgmPreserver() {
     getSessionId: () => state.liveSessionId || "",
     getVideoPath: () => state.liveVideoPath || el("playerVideoPath")?.value || "",
     isTtsEnabled: () => Boolean(liveTtsDubber?.isEnabled?.()),
+    isDubbingSpeaking: () => Boolean(liveTtsDubber?.getSpeakingSegmentIndex && liveTtsDubber.getSpeakingSegmentIndex() >= 0),
     onStatus: (info) => {
       if (!info) return;
       if (info.phase === "separating") {
