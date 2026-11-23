@@ -276,7 +276,7 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
             vad_params=vad_params,
             max_chunk_sec=max_chunk_sec,
             min_chunk_sec=0.08,
-            pad_sec=0.0,
+            pad_sec=0.08,
         )
 
         model = self._get_or_load_model(model_name)

@@ -959,3 +959,30 @@ def test_supertonic_preserves_trailing_syllables_at_high_speed_and_soft_tail_tri
     assert 0.95 <= fast_wave.size / sr <= 1.25  # WSOLA 1.35x 가속 반영 (1.5 / 1.35 ~= 1.11s)
 
 
+def test_supertonic_short_comma_utterance_uses_slow_onnx_pass_to_keep_trailing_word() -> None:
+    """'닥쳐, 포터.' 같은 초단문은 ONNX 내부 속도를 0.86x·6스텝+로 완화해 뒷단어('포터') 소실을 방지합니다."""
+    from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter
+
+    sr = 44100
+    calls: list[tuple[float, int]] = []
+
+    class _StubShortSupertonic:
+        sample_rate = sr
+        voice_style_names = ["F1"]
+
+        def get_voice_style(self, voice_id: str) -> str:
+            return voice_id
+
+        def synthesize(self, text: str, *, voice_style: Any, total_steps: int, speed: float, silence_duration: float, lang: str):
+            calls.append((float(speed), int(total_steps)))
+            t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+            return 0.3 * np.sin(2.0 * np.pi * 220.0 * t), np.array([1.0], dtype=np.float32)
+
+    adapter = SupertonicTtsAdapter(auto_download=False)
+    adapter._tts = _StubShortSupertonic()
+    wav, out_sr = adapter.synthesize_waveform("닥쳐, 포터.", voice_id="F1", lang="ko", speed=1.08, steps=5)
+    assert out_sr == sr
+    assert calls == [(0.86, 6)]
+    assert wav.size > 0
+
+

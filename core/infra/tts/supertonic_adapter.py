@@ -142,21 +142,27 @@ class SupertonicTtsAdapter(TtsEngineInterface):
             norm_lang = "na"
         safe_speed = max(0.7, min(1.6, float(speed)))
         safe_steps = max(2, min(12, int(steps)))
-        onnx_speed = 1.0 if safe_speed > 1.0 else safe_speed
+        raw_str = str(text or "")
+        clean_len = len("".join(raw_str.split()))
+        # 초단문(<=7자 또는 쉼표/느낌표 포함 <=10자, 예: "닥쳐, 포터.")은 ONNX Duration Predictor가 끝단어를 뭉개지 않도록 0.86x·6스텝+로 충분히 생성 후 WSOLA 복원
+        is_ultra_short = clean_len <= 7 or (clean_len <= 10 and ("," in raw_str or "!" in raw_str))
+        onnx_speed = min(safe_speed, 0.86) if is_ultra_short else (1.0 if safe_speed > 1.0 else safe_speed)
+        eff_steps = max(safe_steps, 6) if is_ultra_short else safe_steps
 
         with self._synth_lock:
             style = self._get_voice_style(voice_id)
             wav, _ = tts.synthesize(
                 text,
                 voice_style=style,
-                total_steps=safe_steps,
+                total_steps=eff_steps,
                 speed=onnx_speed,
                 silence_duration=0.12,
                 lang=norm_lang,
             )
         mono = np.asarray(wav, dtype=np.float32).reshape(-1)
-        if safe_speed > 1.015:
-            mono = wsola_time_stretch(mono, self._sample_rate, safe_speed)
+        stretch_ratio = safe_speed / max(0.5, onnx_speed)
+        if abs(stretch_ratio - 1.0) > 0.015:
+            mono = wsola_time_stretch(mono, self._sample_rate, stretch_ratio)
         return mono, self._sample_rate
 
     def unload(self) -> None:
