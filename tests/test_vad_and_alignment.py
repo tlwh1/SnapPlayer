@@ -734,3 +734,24 @@ def test_comma_clause_split_and_backtrack_prevents_dangling_participle():
         "So the decision that you have to make is that",
         "the elements you include in the image should support it.",
     ]
+
+
+def test_detect_speech_windows_supports_forced_split_safety_overlap(monkeypatch) -> None:
+    sr = 16000
+    audio = np.ones(sr * 10, dtype=np.float32) * 0.25
+    audio[int(4.8 * sr) : int(5.0 * sr)] = 0.0
+
+    import faster_whisper.vad as fw_vad
+
+    monkeypatch.setattr(fw_vad, "get_speech_timestamps", lambda *a, **k: [{"start": 0, "end": sr * 10}])
+    windows = detect_speech_windows(
+        audio,
+        sample_rate=sr,
+        max_chunk_sec=6.0,
+        pad_sec=0.05,
+        split_overlap_sec=0.40,
+    )
+    assert len(windows) >= 2
+    assert windows[0].end_sec > windows[1].start_sec
+    overlap = round(windows[0].end_sec - windows[1].start_sec, 3)
+    assert 0.35 <= overlap <= 0.85

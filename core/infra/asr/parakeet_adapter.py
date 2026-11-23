@@ -26,6 +26,7 @@ from core.infra.asr.vad_segmenter import (
     detect_speech_windows,
     split_words_to_cues,
 )
+from core.infra.asr.segment_coalescer import trim_adjacent_phrase_overlap_pair
 from core.infra.subtitle.postprocessor import is_hallucinated_text
 from core.logger import get_logger
 
@@ -277,11 +278,13 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
             max_chunk_sec=max_chunk_sec,
             min_chunk_sec=0.08,
             pad_sec=0.08,
+            split_overlap_sec=0.40,
         )
 
         model = self._get_or_load_model(model_name)
         notified_lang = False
         idx = 0
+        prev_emitted_seg: Optional[AsrSegment] = None
 
         for window in windows:
             if cancel_check and cancel_check():
@@ -289,21 +292,11 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
             if len(window.audio) < int(0.05 * _SAMPLE_RATE):
                 continue
 
-            res = model.recognize(window.audio, sample_rate=_SAMPLE_RATE)
+            raw_text, words = self._recognize_window_with_recovery(model, window)
             if not notified_lang:
                 notified_lang = True
                 if on_detected_language is not None:
                     on_detected_language(effective_lang, 1.0)
-
-            raw_text = str(getattr(res, "text", "") or "").strip()
-            raw_tokens = getattr(res, "tokens", None) or []
-            raw_timestamps = getattr(res, "timestamps", None) or []
-            words = tokens_to_words(
-                raw_tokens,
-                raw_timestamps,
-                window.start_sec,
-                max_end_sec=window.end_sec,
-            )
 
             cues: list[tuple[float, float, str, list[AsrWord]]] = []
             if words:
@@ -338,7 +331,7 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
                     profile_start_sec=window.start_sec,
                 )
                 eff_end = max(round(onset_abs + 0.05, 3), round(cue_end, 3))
-                yield AsrSegment(
+                cand_seg = AsrSegment(
                     index=idx,
                     start_sec=onset_abs,
                     end_sec=eff_end,
@@ -347,7 +340,132 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
                     words=cue_words,
                     speech_onset_sec=onset_abs,
                 )
+                if prev_emitted_seg is not None:
+                    _upd_prev, cand_seg = trim_adjacent_phrase_overlap_pair(
+                        prev_emitted_seg.text,
+                        float(prev_emitted_seg.end_sec),
+                        cand_seg,
+                        max_gap_sec=0.55,
+                    )
+                    if not cand_seg.text.strip():
+                        continue
+                prev_emitted_seg = cand_seg
+                yield cand_seg
                 idx += 1
+
+    @staticmethod
+    def _has_active_speech_energy(audio_slice: np.ndarray, *, min_active_sec: float = 0.25) -> bool:
+        """오디오 조각에 20ms 프레임 기준 유효 발화 에너지가 충분히 존재하는지 판별합니다."""
+        if audio_slice is None or len(audio_slice) < int(0.30 * _SAMPLE_RATE):
+            return False
+        hop = int(0.01 * _SAMPLE_RATE)
+        win = int(0.02 * _SAMPLE_RATE)
+        if len(audio_slice) < win:
+            return False
+        peak = float(np.max(np.abs(audio_slice)))
+        if peak < 0.018:
+            return False
+        active_frames = 0
+        for pos in range(0, len(audio_slice) - win + 1, hop):
+            frame_rms = float(np.sqrt(np.mean(np.square(audio_slice[pos : pos + win]))))
+            if frame_rms >= 0.009:
+                active_frames += 1
+        return (active_frames * 0.01) >= min_active_sec
+
+    def _recognize_window_with_recovery(
+        self,
+        model: Any,
+        window: Any,
+    ) -> tuple[str, list[AsrWord]]:
+        """Parakeet TDT가 VAD 윈도우 끝 발화를 조기 종료하거나 앞 무음으로 누락할 때 잔여 구간을 복구합니다."""
+        res = model.recognize(window.audio, sample_rate=_SAMPLE_RATE)
+        raw_text = str(getattr(res, "text", "") or "").strip()
+        raw_tokens = getattr(res, "tokens", None) or []
+        raw_timestamps = getattr(res, "timestamps", None) or []
+        words = tokens_to_words(
+            raw_tokens,
+            raw_timestamps,
+            window.start_sec,
+            max_end_sec=window.end_sec,
+        )
+
+        win_samples = len(window.audio)
+        win_dur = win_samples / float(_SAMPLE_RATE)
+
+        # Case A: 앞부분 무음/호흡 등으로 전체 윈도우가 통째 빈 문자열('')로 떨어진 경우 첫 에너지 지점부터 재시도
+        if not words and not raw_text and win_dur >= 1.2:
+            hop = int(0.02 * _SAMPLE_RATE)
+            peak = float(np.max(np.abs(window.audio))) if win_samples else 0.0
+            if peak >= 0.02:
+                first_active_sample = 0
+                for pos in range(0, max(1, win_samples - hop), hop):
+                    if float(np.sqrt(np.mean(np.square(window.audio[pos : pos + hop])))) >= max(0.008, peak * 0.08):
+                        first_active_sample = max(0, pos - int(0.06 * _SAMPLE_RATE))
+                        break
+                if first_active_sample >= int(0.18 * _SAMPLE_RATE) and self._has_active_speech_energy(
+                    window.audio[first_active_sample:]
+                ):
+                    sub_res = model.recognize(window.audio[first_active_sample:], sample_rate=_SAMPLE_RATE)
+                    sub_txt = str(getattr(sub_res, "text", "") or "").strip()
+                    sub_toks = getattr(sub_res, "tokens", None) or []
+                    sub_ts = getattr(sub_res, "timestamps", None) or []
+                    sub_offset = window.start_sec + (first_active_sample / float(_SAMPLE_RATE))
+                    sub_words = tokens_to_words(
+                        sub_toks,
+                        sub_ts,
+                        sub_offset,
+                        max_end_sec=window.end_sec,
+                    )
+                    if sub_words or sub_txt:
+                        raw_text, words = sub_txt, sub_words
+
+        # Case B: 앞부분만 디코딩하고 1.15초 이상 발화 꼬리를 남긴 조기 종료(예: 20.88s 이후 4.7s 누락) 복구
+        for _ in range(2):
+            if not words:
+                break
+            last_end = float(words[-1].end_sec)
+            remaining = float(window.end_sec) - last_end
+            if remaining < 1.15:
+                break
+            tail_rel_sec = max(0.0, (last_end - float(window.start_sec)) - 0.08)
+            tail_start_sample = int(tail_rel_sec * _SAMPLE_RATE)
+            if tail_start_sample <= 0 or tail_start_sample >= win_samples:
+                break
+            tail_audio = window.audio[tail_start_sample:]
+            if not self._has_active_speech_energy(tail_audio, min_active_sec=0.30):
+                break
+            tail_res = model.recognize(tail_audio, sample_rate=_SAMPLE_RATE)
+            tail_toks = getattr(tail_res, "tokens", None) or []
+            tail_ts = getattr(tail_res, "timestamps", None) or []
+            if not tail_toks or not tail_ts:
+                break
+            tail_offset = float(window.start_sec) + (tail_start_sample / float(_SAMPLE_RATE))
+            tail_words = tokens_to_words(
+                tail_toks,
+                tail_ts,
+                tail_offset,
+                max_end_sec=window.end_sec,
+            )
+            fresh_words = [w for w in tail_words if float(w.start_sec) >= last_end - 0.04]
+            if not fresh_words:
+                break
+            # 경계 0.08초 겹침으로 직전 1~2단어가 되풀이된 경우 중복 제거
+            prev_tail_low = [w.text.strip(".,!?;:\"' ").lower() for w in words[-3:]]
+            drop = 0
+            for k in range(min(3, len(fresh_words)), 0, -1):
+                head_low = [w.text.strip(".,!?;:\"' ").lower() for w in fresh_words[:k]]
+                if prev_tail_low[-k:] == head_low:
+                    drop = k
+                    break
+            added = fresh_words[drop:]
+            if not added:
+                break
+            words.extend(added)
+            tail_txt = str(getattr(tail_res, "text", "") or "").strip()
+            if tail_txt:
+                raw_text = f"{raw_text} {tail_txt}".strip() if raw_text else tail_txt
+
+        return raw_text, words
 
     def unload(self) -> None:
         with self._lock:

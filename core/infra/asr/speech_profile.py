@@ -103,6 +103,7 @@ def detect_speech_windows(
     min_chunk_sec: float = 0.08,
     pad_sec: float = 0.04,
     merge_gap_sec: float = 0.18,
+    split_overlap_sec: float = 0.0,
 ) -> list[VadSpeechWindow]:
     """Silero VAD로 발화 구간을 추출하고, 긴 연속 발화는 에너지 최저점(Energy Valley) 기준으로 안전하게 분할합니다."""
     if audio_arr is None or len(audio_arr) == 0:
@@ -173,15 +174,24 @@ def detect_speech_windows(
             split_spans.append((cur, split_at))
             cur = split_at
 
-    # 3단계: 최소 길이 필터 + 인접 윈도우와 겹치지 않는 미세 패딩 적용
+    # 3단계: 최소 길이 필터 + 인접 윈도우와 겹치지 않는 미세 패딩 적용 (강제 분할 경계는 선택적 안전 오버랩 허용)
     pad_samples = max(0, int(round(pad_sec * sample_rate)))
+    split_ov_samples = max(0, int(round(max(0.0, float(split_overlap_sec)) * sample_rate)))
     min_samples = max(1, int(round(min_chunk_sec * sample_rate)))
     windows: list[VadSpeechWindow] = []
     for idx, (st, ed) in enumerate(split_spans):
-        prev_bound = split_spans[idx - 1][1] if idx > 0 else 0
-        next_bound = split_spans[idx + 1][0] if idx + 1 < len(split_spans) else total_samples
-        p_st = max(prev_bound, st - pad_samples)
-        p_ed = min(next_bound, ed + pad_samples)
+        forced_left = idx > 0 and st == split_spans[idx - 1][1]
+        forced_right = idx + 1 < len(split_spans) and ed == split_spans[idx + 1][0]
+        if forced_left and split_ov_samples > 0:
+            p_st = max(split_spans[idx - 1][0], st - max(pad_samples, split_ov_samples))
+        else:
+            prev_bound = split_spans[idx - 1][1] if idx > 0 else 0
+            p_st = max(prev_bound, st - pad_samples)
+        if forced_right and split_ov_samples > 0:
+            p_ed = min(split_spans[idx + 1][1], ed + max(pad_samples, split_ov_samples))
+        else:
+            next_bound = split_spans[idx + 1][0] if idx + 1 < len(split_spans) else total_samples
+            p_ed = min(next_bound, ed + pad_samples)
         if (p_ed - p_st) < min_samples:
             continue
         windows.append(

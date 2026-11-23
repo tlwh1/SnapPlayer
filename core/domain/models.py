@@ -283,7 +283,7 @@ class LivePlayerOptions:
     lookahead_sec: float = 180.0
     first_chunk_sec: float = 18.0
     chunk_sec: float = 30.0
-    chunk_overlap_sec: float = 1.5
+    chunk_overlap_sec: float = 2.5
     batch_schedule: list[int] = field(default_factory=lambda: [2, 4, 8])
     use_saved_state: bool = True
     ignore_saved_state: bool = False

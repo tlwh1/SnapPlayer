@@ -690,8 +690,8 @@ def translate_chunk_with_cache(
                 has_bleed = bool(cleaned_tgt) and has_foreign_script_bleed(cleaned_tgt, target_lang=target_lang)
                 if use_cache and not defer_cache_write and cleaned_tgt and not has_bleed:
                     cache_repo.put(src_text, cleaned_tgt, source_lang, target_lang, storage_keys[c_idx])
-                # 한자/가나가 섞인 초벌은 구제 가능 시 선방출을 보류해 오자 노출을 방지
-                if not (has_bleed and has_bleed_repair):
+                # 한자/가나가 섞인 초벌은 동기 구제 가능 시 선방출을 보류해 오자 노출을 방지 (비동기 Tier-2 초벌 패스는 즉시 방출)
+                if not (has_bleed and has_bleed_repair and not defer_cache_write):
                     emit_now.append(c_idx)
             if emit_now:
                 _emit_if_ready(emit_now)
@@ -826,6 +826,7 @@ def translate_chunk_with_cache(
         )
         if (
             not reflection_pass
+            and not defer_cache_write
             and ((selective_reflection and has_custom_refine) or (has_any_bleed and has_bleed_repair))
             and not (cancel_check is not None and cancel_check())
         ):

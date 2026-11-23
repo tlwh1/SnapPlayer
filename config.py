@@ -83,7 +83,7 @@ class AppSettings(BaseSettings):
     live_gguf_group_size: int = Field(default=6)  # GGUF llama.cpp 프롬프트당 묶음 문장 수 (시스템 프롬프트 프리필 절감 + 줄 수 불일치 시 자동 이진 분할)
     live_full_llm_group_size: int = Field(default=10)  # Transformers 폴백 시 서브그룹 문장 수
     live_full_llm_parallel_groups: int = Field(default=6)  # 로컬 LLM 최대 동시 병렬 슬롯 수 (가용 VRAM에 따라 동적 상한 조정)
-    live_chunk_overlap_sec: float = Field(default=1.5)
+    live_chunk_overlap_sec: float = Field(default=2.5)
     live_adaptive_batch_schedule: list[int] = Field(default_factory=lambda: [2, 4, 8])
     retained_player_sessions: int = Field(default=8, ge=2, le=100)
     retained_batch_jobs: int = Field(default=8, ge=2, le=100)

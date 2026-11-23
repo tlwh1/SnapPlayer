@@ -439,3 +439,55 @@ def test_parakeet_load_audio_decodes_non_16k_stereo_via_ffmpeg(tmp_path: Path) -
     assert arr.dtype == np.float32
     assert arr.ndim == 1
     assert 15500 <= len(arr) <= 16500
+
+
+def test_parakeet_recovers_undecoded_speech_tail_when_decoder_stops_early(tmp_path: Path, monkeypatch) -> None:
+    import wave
+    from types import SimpleNamespace
+
+    from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter
+
+    sr = 16000
+    wav_path = tmp_path / "early_stop.wav"
+    audio = np.ones(sr * 6, dtype=np.float32) * 0.25
+    pcm = (audio * 32767.0).astype(np.int16)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+    import faster_whisper.vad as fw_vad
+
+    monkeypatch.setattr(fw_vad, "get_speech_timestamps", lambda *a, **k: [{"start": 0, "end": sr * 6}])
+
+    calls: list[int] = []
+
+    class _EarlyStopParakeetModel:
+        def recognize(self, arr: np.ndarray, sample_rate: int = 16000):
+            calls.append(len(arr))
+            if len(calls) == 1:
+                return SimpleNamespace(
+                    text="First half sentence.",
+                    tokens=["\u2581First", "\u2581half", "\u2581sentence", "."],
+                    timestamps=[0.1, 0.5, 0.9, 1.4],
+                )
+            return SimpleNamespace(
+                text="Second recovered sentence.",
+                tokens=["\u2581Second", "\u2581recovered", "\u2581sentence", "."],
+                timestamps=[0.3, 0.9, 1.8, 2.5],
+            )
+
+    adapter = ParakeetOnnxAsrAdapter(models_cache_dir=tmp_path)
+    monkeypatch.setattr(adapter, "_get_or_load_model", lambda model_name: _EarlyStopParakeetModel())
+    opts = PipelineOptions(
+        video_path=wav_path,
+        asr_backend="parakeet_onnx",
+        asr_preset="english_fast",
+        source_lang="en",
+    )
+    segs = list(adapter.transcribe_stream(wav_path, opts))
+    joined = " ".join(s.text for s in segs)
+    assert len(calls) >= 2
+    assert "First half sentence." in joined
+    assert "Second recovered sentence." in joined

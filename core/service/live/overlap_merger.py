@@ -36,13 +36,23 @@ def _has_corrupted_spaceless_korean(
     return (no_space_cnt / len(ko_texts)) >= 0.8
 
 
-_DUP_STRIP_RE = re.compile(r"[^\w\s]+", re.UNICODE)
+_DUP_STRIP_RE = re.compile(r"[^\w\s']+", re.UNICODE)
+_DUP_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "i", "me", "my", "you", "your", "he", "she", "it", "we", "they",
+        "this", "that", "it's", "that's", "i'm", "you're", "we're", "they're",
+        "is", "are", "was", "were", "be", "been", "am",
+        "a", "an", "the", "and", "or", "but", "so", "if",
+        "in", "on", "at", "to", "for", "of", "with", "as", "not", "no",
+        "don't", "didn't", "can't", "won't",
+    }
+)
 
 
 def _dup_tokens_and_compact(text: str) -> tuple[str, list[str]]:
     """중복·겹침 비교를 위해 구두점을 제거한 소문자 문자열과 단어 토큰 리스트를 반환합니다."""
     cleaned = _DUP_STRIP_RE.sub(" ", (text or "").strip().lower())
-    words = [w for w in cleaned.split() if w]
+    words = [tok for tok in (w.strip("'") for w in cleaned.split()) if tok]
     return " ".join(words), words
 
 
@@ -67,9 +77,21 @@ def _analyze_overlap_duplicate(
     ex_compact = ex_clean.replace(" ", "")
     cand_compact = cand_clean.replace(" ", "")
 
-    # 1) 완전 동일/정확 일치 문장 중복
+    # 1) 완전 동일/정확 일치 문장 중복 (단, Quality Gate/timing_fit/Tier-2 번역 개선 업데이트는 교체 허용)
     if cand_clean and ex_clean == cand_clean and start_diff <= 1.5:
-        return True, False
+        cand_tier = str(getattr(cand, "tier", "") or "")
+        ex_tier = str(getattr(existing, "tier", "") or "")
+        cand_tr = str(getattr(cand, "translated_text", "") or "").strip()
+        ex_tr = str(getattr(existing, "translated_text", "") or "").strip()
+        is_translation_upgrade = bool(
+            cand_tr
+            and cand_tr != ex_tr
+            and (
+                cand_tier == "refined"
+                or (ex_tier == "draft" and cand_tier in ("final", "refined"))
+            )
+        )
+        return True, is_translation_upgrade
 
     ex_dur = max(0.05, ex_e - ex_s)
     cand_dur = max(0.05, cand_end - cand_start)
@@ -80,15 +102,25 @@ def _analyze_overlap_duplicate(
         or (ex_dur <= 0.45 and cand_dur > ex_dur * 1.5 and cand_end > ex_e + 0.3)
     )
 
-    # 2) 시간대가 겹치거나 0.9초 이내로 거의 동시에 시작하는 유사 발화
-    if overlap_sec > -0.15 or start_diff <= 0.90:
-        if ex_words and cand_words:
+    # 2) 시간대가 실제로 겹치거나(>=0.04초) 시작 시점이 거의 동일한 유사 발화
+    # (비겹침 순차 문장이 기능어 'It's'/'I' 공유만으로 오인 삭제되는 현상 방지)
+    sequentially_disjoint = cand_start >= ex_e - 0.04 or ex_s >= cand_end - 0.04
+    if overlap_sec > 0.04 or start_diff <= 0.55 or (not sequentially_disjoint and overlap_sec > -0.15):
+        ex_content = {w for w in ex_words if w not in _DUP_STOPWORDS and len(w) >= 2}
+        cand_content = {w for w in cand_words if w not in _DUP_STOPWORDS and len(w) >= 2}
+        if ex_content and cand_content:
+            inter = len(ex_content & cand_content)
+            token_ov = inter / max(1, min(len(ex_content), len(cand_content)))
+            ov_threshold = 0.52
+        elif ex_words and cand_words:
             ex_set = set(ex_words)
             cand_set = set(cand_words)
             inter = len(ex_set & cand_set)
             token_ov = inter / max(1, min(len(ex_set), len(cand_set)))
+            ov_threshold = 0.75
         else:
             token_ov = 0.0
+            ov_threshold = 1.0
 
         seq_ratio = (
             SequenceMatcher(None, ex_compact, cand_compact).ratio()
@@ -100,10 +132,11 @@ def _analyze_overlap_duplicate(
         )
         substring_hit = len(shorter) >= 8 and shorter in longer
 
-        # 시작·종료 시점이 모두 1.2초 넘게 어긋난 연속 문장 이음매는 기능어('and', 'my' 등) 우연 중복으로 병합하지 않음
+        # 시작·종료 시점이 모두 어긋난 연속 문장 이음매는 기능어 우연 중복으로 병합하지 않음
         # 단, 직전 문장 꼬리를 3개 이하 새 단어와 함께 짧게(<=8어절) 되풀이한 이음매 에코는 중복으로 간주
         disjoint_continuation = (
-            (cand_start > ex_s + 1.20 and cand_end > ex_e + 1.20)
+            sequentially_disjoint
+            or (cand_start > ex_s + 1.20 and cand_end > ex_e + 1.20)
             or (ex_s > cand_start + 1.20 and ex_e > cand_end + 1.20)
         )
         is_short_tail_continuation = False
@@ -112,9 +145,9 @@ def _analyze_overlap_duplicate(
             probe_words = cand_words if cand_start >= ex_s else ex_words
             novel_tail_words = [w for w in probe_words if w not in tail_window]
             is_short_tail_continuation = len(novel_tail_words) <= 3
-        token_hit = (not disjoint_continuation or is_short_tail_continuation) and token_ov >= 0.52
+        token_hit = (not disjoint_continuation or is_short_tail_continuation) and token_ov >= ov_threshold
 
-        if token_hit or seq_ratio >= 0.64 or substring_hit:
+        if token_hit or seq_ratio >= (0.78 if sequentially_disjoint else 0.64) or substring_hit:
             return True, cand_is_fuller
 
     # 3) 발화 시작 시점이 0.38초 미만으로 사실상 동일한 두 세그먼트(0.35초 겹침 플래시 방지)
@@ -128,7 +161,8 @@ def _analyze_overlap_duplicate(
         head_words = cand_words[: min(5, len(cand_words))]
         head_overlap = sum(1 for w in head_words if w in tail_set)
         novel_words = [w for w in cand_words if w not in tail_set]
-        if head_overlap >= 3 and len(novel_words) <= 2:
+        novel_content = [w for w in novel_words if w not in _DUP_STOPWORDS]
+        if head_overlap >= 3 and (len(novel_words) <= 2 or (len(novel_words) <= 3 and len(novel_content) <= 1)):
             return True, False
 
     return False, False

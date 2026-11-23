@@ -1472,6 +1472,70 @@ def test_subtitle_provenance_switch_and_restore_previous_source(tmp_path: Path) 
     mgr.stop_session(restored_prev.session_id)
 
 
+def test_merge_preserves_sequential_short_contraction_cues_and_applies_refined_upgrade() -> None:
+    from core.domain.models import SubtitleSegment
+    from core.service.live.overlap_merger import merge_candidate_segments
+
+    segments: list[SubtitleSegment] = []
+    added1, next_id = merge_candidate_segments(
+        segments,
+        1,
+        [
+            SubtitleSegment(
+                index=1,
+                start_sec=298.02,
+                end_sec=299.06,
+                source_text="It's proactive.",
+                translated_text="주도적이잖아.",
+                tier="final",
+            )
+        ],
+    )
+    assert len(added1) == 1
+
+    added2, next_id = merge_candidate_segments(
+        segments,
+        next_id,
+        [
+            SubtitleSegment(
+                index=0,
+                start_sec=299.07,
+                end_sec=301.07,
+                source_text="It's how we rescue ourselves,",
+                translated_text="이게 우리가 스스로를 구하는 방법이야.",
+                tier="final",
+            )
+        ],
+    )
+    assert len(added2) == 1
+    assert [s.source_text for s in segments] == [
+        "It's proactive.",
+        "It's how we rescue ourselves,",
+    ]
+
+    # Quality Gate / timing_fit의 refined 번역 업데이트는 동일 source_text여도 덮어써야 함
+    updated: list[SubtitleSegment] = []
+    added3, _ = merge_candidate_segments(
+        segments,
+        next_id,
+        [
+            SubtitleSegment(
+                index=0,
+                start_sec=299.07,
+                end_sec=301.07,
+                source_text="It's how we rescue ourselves,",
+                translated_text="스스로를 구하는 방법이지.",
+                tier="refined",
+            )
+        ],
+        updated_out=updated,
+    )
+    assert len(added3) == 0
+    assert len(updated) == 1
+    assert segments[1].translated_text == "스스로를 구하는 방법이지."
+    assert segments[1].tier == "refined"
+
+
 
 
 

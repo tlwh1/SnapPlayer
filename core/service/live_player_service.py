@@ -3310,10 +3310,11 @@ class LivePlayerSession:
                 g_start = extract_start + float(seg.start_sec)
                 g_end = extract_start + float(seg.end_sec)
                 if overlap > 0 and (
-                    g_end <= plan.chunk_start + 0.05
+                    g_end <= plan.chunk_start + 0.10
                     or (
                         g_start < plan.chunk_start - 0.15
-                        and (plan.chunk_start - g_start) >= 0.60 * max(0.1, g_end - g_start)
+                        and g_end <= plan.chunk_start + 0.45
+                        and (plan.chunk_start - g_start) >= 0.72 * max(0.1, g_end - g_start)
                     )
                 ):
                     return None
