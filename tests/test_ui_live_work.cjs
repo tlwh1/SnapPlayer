@@ -1362,6 +1362,9 @@ test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel 
   assert.match(appJs, /state\.liveSessionId\s*=\s*data\.session_id[\s\S]{0,220}ensureBgmPreserver\(\)\?\.syncState\(\)/);
   assert.match(appJs, /disableNativeTracks\(video\);\s*\r?\n\s*ensureBgmPreserver\(\)\?\.syncState\(\)/);
   assert.match(appJs, /"더빙 중 배경음\(BGM\)"/);
+  assert.match(appJs, /function setPreserveBgmMode\(/);
+  assert.match(appJs, /"quickTtsPreserveBgmChk", "liveHudTtsPreserveBgmChk", "settingsTtsPreserveBgmChk"/);
+  assert.match(appJs, /\[data-bgm-mode\]/);
 
   // 2) bgm-preserver가 더빙 발화 상태·duckLevel에 따라 볼륨을 동적 조절하고 video.muted를 강제하지 않는지 런타임 검증
   const sandbox = {

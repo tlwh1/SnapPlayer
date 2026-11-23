@@ -2282,12 +2282,7 @@ function syncSettingsTtsMirrors() {
   if (el("quickTtsEnabledChk") && liveEnabled) {
     el("quickTtsEnabledChk").checked = isTtsOn;
   }
-  if (el("quickTtsPreserveBgmChk") && window.SnapPlayerBgmPreserver) {
-    const bgmCtrl = ensureBgmPreserver();
-    if (bgmCtrl) {
-      el("quickTtsPreserveBgmChk").checked = bgmCtrl.isEnabled();
-    }
-  }
+  syncPreserveBgmControls();
   if (el("quickTtsSubControls")) {
     el("quickTtsSubControls").classList.toggle("is-off", !isTtsOn);
   }
@@ -4875,6 +4870,47 @@ function ensureTtsDubber() {
 }
 
 let liveBgmPreserver = null;
+let liveBgmPhase = "idle";
+
+function syncPreserveBgmControls() {
+  const bgmCtrl = ensureBgmPreserver();
+  const wanted = Boolean(bgmCtrl?.isEnabled?.());
+  const active = Boolean(bgmCtrl?.isActive?.());
+  const ttsOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
+
+  ["quickTtsPreserveBgmChk", "liveHudTtsPreserveBgmChk", "settingsTtsPreserveBgmChk"].forEach((id) => {
+    const chk = el(id);
+    if (chk) chk.checked = wanted;
+  });
+
+  const targetMode = wanted ? "bgm_only" : "original";
+  document.querySelectorAll("[data-bgm-mode]").forEach((btn) => {
+    const isMatch = (btn.dataset.bgmMode || "original") === targetMode;
+    btn.classList.toggle("is-active", isMatch);
+    btn.setAttribute("aria-pressed", isMatch ? "true" : "false");
+  });
+
+  const badge = el("liveTtsBgmModeBadge");
+  if (badge) {
+    const showBadge = wanted && ttsOn && (active || liveBgmPhase === "separating");
+    badge.classList.toggle("hidden", !showBadge);
+    if (showBadge) {
+      badge.textContent = active ? "보컬 제거" : "BGM 준비 중";
+    }
+  }
+}
+
+function setPreserveBgmMode(nextVal, { fromToggle = true } = {}) {
+  const bgmCtrl = ensureBgmPreserver();
+  const enabled = Boolean(nextVal);
+  if (!bgmCtrl) return;
+  bgmCtrl.setEnabled(enabled);
+  if (fromToggle && enabled && !liveTtsDubber?.isEnabled?.()) {
+    showToast("BGM 유지 예약", "AI 더빙을 켜면 배경음 보존 트랙이 자동으로 동기화됩니다.");
+  }
+  syncPreserveBgmControls();
+  syncTtsMixerUI?.();
+}
 
 function ensureBgmPreserver() {
   if (liveBgmPreserver || !window.SnapPlayerBgmPreserver) return liveBgmPreserver;
@@ -4891,6 +4927,8 @@ function ensureBgmPreserver() {
     },
     onStatus: (info) => {
       if (!info) return;
+      liveBgmPhase = String(info.phase || "idle");
+      syncPreserveBgmControls();
       if (typeof syncTtsMixerUI === "function") {
         syncTtsMixerUI();
       }
@@ -4904,6 +4942,7 @@ function ensureBgmPreserver() {
     },
     onRestoreRouting: () => {
       syncVideoInternalAudioRouting();
+      syncPreserveBgmControls();
       if (typeof syncTtsMixerUI === "function") {
         syncTtsMixerUI();
       }
@@ -8437,9 +8476,7 @@ function setupLivePlayerControls() {
       if (el("settingsTtsDuckingLabel")) {
         el("settingsTtsDuckingLabel").textContent = bgmWanted ? "더빙 중 배경음(BGM)" : "더빙 중 원음";
       }
-      if (el("liveTtsBgmModeBadge")) {
-        el("liveTtsBgmModeBadge").classList.toggle("hidden", !bgmActive);
-      }
+      syncPreserveBgmControls();
       if (el("liveTtsMixerFoot")) {
         el("liveTtsMixerFoot").textContent = bgmWanted
           ? "원음 보컬은 제거되고 배경음(BGM/SFX)만 유지됩니다 · 더빙 없을 때는 배경음이 90% 재생됩니다"
@@ -9340,16 +9377,19 @@ el("quickTtsEnabledChk")?.addEventListener("change", () => {
   el("liveTtsEnabled").checked = Boolean(el("quickTtsEnabledChk").checked);
   el("liveTtsEnabled").dispatchEvent(new Event("change"));
 });
-el("quickTtsPreserveBgmChk")?.addEventListener("change", () => {
-  const bgmCtrl = ensureBgmPreserver();
-  if (!bgmCtrl) return;
-  const nextVal = Boolean(el("quickTtsPreserveBgmChk").checked);
-  bgmCtrl.setEnabled(nextVal);
-  if (nextVal && !liveTtsDubber?.isEnabled?.()) {
-    showToast("BGM 유지 예약", "AI 더빙을 켜면 배경음 보존 트랙이 자동으로 동기화됩니다.");
-  }
-  syncTtsMixerUI?.();
+["quickTtsPreserveBgmChk", "liveHudTtsPreserveBgmChk", "settingsTtsPreserveBgmChk"].forEach((id) => {
+  el(id)?.addEventListener("change", (evt) => {
+    setPreserveBgmMode(Boolean(evt.target?.checked), { fromToggle: true });
+  });
 });
+document.querySelectorAll("[data-bgm-mode]").forEach((btn) => {
+  btn.addEventListener("click", (evt) => {
+    evt.stopPropagation();
+    const wantsBgm = (btn.dataset.bgmMode || "original") === "bgm_only";
+    setPreserveBgmMode(wantsBgm, { fromToggle: true });
+  });
+});
+syncPreserveBgmControls();
 document.querySelectorAll("[data-quick-tts-engine]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const eng = normalizeTtsEngineChoice(btn.dataset.quickTtsEngine);

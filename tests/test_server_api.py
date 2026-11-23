@@ -120,6 +120,10 @@ def test_index_serves_html() -> None:
     assert 'data-quick-source="asr"' in resp.text
     assert 'data-quick-tts-engine="supertonic"' in resp.text
     assert 'id="quickTtsEnabledChk"' in resp.text
+    assert 'id="quickTtsPreserveBgmChk"' in resp.text
+    assert 'id="liveHudTtsPreserveBgmChk"' in resp.text
+    assert 'id="settingsTtsPreserveBgmChk"' in resp.text
+    assert 'data-bgm-mode="bgm_only"' in resp.text
     assert 'id="quickTtsVoiceSelect"' in resp.text
     assert 'id="quickOpenModelsBtn"' in resp.text
     assert 'data-lang-profile="en"' not in resp.text
