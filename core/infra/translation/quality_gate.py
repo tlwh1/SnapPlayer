@@ -124,6 +124,9 @@ def score_translation_candidate(
         glossary_terms=glossary_terms,
     )
     score = -3.0 * len(risks)
+    if "untranslated_cjk" in risks:
+        # 일본어 가나·한자 혼입('바レル' 등)은 어떤 경미한 문체 감점보다도 최우선 배제
+        score -= 8.0
 
     exp = (expected_register or "").strip().lower()
     if exp in {"casual", "polite"}:

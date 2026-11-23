@@ -24,6 +24,10 @@ from core.infra.translation.quality_gate import (
     detect_translation_quality_risks,
     select_best_translation_candidate,
 )
+from core.infra.translation.script_bleed_ko import (
+    has_foreign_script_bleed,
+    sanitize_korean_mixed_script_bleed,
+)
 from core.infra.translation.terminology_ko import (
     correct_korean_translation_calques,
     extract_custom_glossary_keys,
@@ -428,10 +432,15 @@ def translate_chunk_with_cache(
             )
 
     def _finalize_group_texts(indices: list[int], raw_texts: list[str]) -> list[str]:
-        finalized = _apply_calque_fix(
-            indices,
-            [sanitize_translated_subtitle_text(t) or t for t in _harmonize_indices(indices, raw_texts)],
-        )
+        harmonized = _harmonize_indices(indices, raw_texts)
+        sanitized = [
+            sanitize_korean_mixed_script_bleed(
+                sanitize_translated_subtitle_text(t) or t,
+                target_lang=target_lang,
+            )
+            for t in harmonized
+        ]
+        finalized = _apply_calque_fix(indices, sanitized)
         if concise_dubbing:
             condensed = _condense_overbudget_translations(
                 [asr_chunk[i] for i in indices],
@@ -443,10 +452,14 @@ def translate_chunk_with_cache(
                 glossary=norm_glossary,
                 cancel_check=cancel_check,
             )
-            finalized = _apply_calque_fix(
-                indices,
-                [sanitize_translated_subtitle_text(t) or t for t in _harmonize_indices(indices, condensed)],
-            )
+            cond_sanitized = [
+                sanitize_korean_mixed_script_bleed(
+                    sanitize_translated_subtitle_text(t) or t,
+                    target_lang=target_lang,
+                )
+                for t in _harmonize_indices(indices, condensed)
+            ]
+            finalized = _apply_calque_fix(indices, cond_sanitized)
         return finalized
 
     def _seg_tier(idx: int) -> str:
@@ -503,6 +516,10 @@ def translate_chunk_with_cache(
             if cached is not None:
                 sanitized_cached = sanitize_translated_subtitle_text(cached)
                 if sanitized_cached:
+                    sanitized_cached = sanitize_korean_mixed_script_bleed(
+                        sanitized_cached,
+                        target_lang=target_lang,
+                    )
                     sanitized_cached = correct_korean_translation_calques(
                         seg.text,
                         sanitized_cached,
@@ -586,7 +603,12 @@ def translate_chunk_with_cache(
             for c_idx, cleaned_tgt in zip(grp_c_indices, grp_harm_texts):
                 src_text = asr_chunk[c_idx].text
                 translated_map[c_idx] = cleaned_tgt
-                if use_cache and not defer_cache_write and cleaned_tgt:
+                if (
+                    use_cache
+                    and not defer_cache_write
+                    and cleaned_tgt
+                    and not has_foreign_script_bleed(cleaned_tgt, target_lang=target_lang)
+                ):
                     cache_repo.put(src_text, cleaned_tgt, source_lang, target_lang, storage_keys[c_idx])
             _emit_if_ready(grp_c_indices)
 
@@ -707,10 +729,14 @@ def translate_chunk_with_cache(
                 if use_cache and not defer_cache_write and cleaned_tgt and idx not in unresolved_indices:
                     cache_repo.put(asr_chunk[idx].text, cleaned_tgt, source_lang, target_lang, storage_keys[idx])
 
-        # Selective Quality Gate: reflection_pass=False일 때도 미번역·직역·어조이탈 등 위험 문장만 선별 구제·재순위화
+        # Selective Quality Gate: reflection_pass=False일 때도 미번역·타언어혼입·직역·어조이탈 등 위험 문장만 선별 구제·재순위화
+        has_any_bleed = any(
+            has_foreign_script_bleed(translated_map.get(i, ""), target_lang=target_lang)
+            for i in missing_indices
+        )
         if (
             not reflection_pass
-            and selective_reflection
+            and (selective_reflection or has_any_bleed)
             and not (cancel_check is not None and cancel_check())
             and callable(getattr(translator, "refine_batch", None))
         ):
@@ -727,6 +753,8 @@ def translate_chunk_with_cache(
                 if not all(i in translated_map for i in item.indices):
                     continue
                 combined_draft = " ".join(translated_map[i] for i in item.indices).strip()
+                if not selective_reflection and not has_foreign_script_bleed(combined_draft, target_lang=target_lang):
+                    continue
                 base_hint = dict(call_hints[plan_pos] or {})
                 exp_reg = str(base_hint.get("register") or "").strip().lower() or None
                 if exp_reg is None and register_tracker is not None and item.indices:
@@ -802,6 +830,27 @@ def translate_chunk_with_cache(
                                     alt_clean = clean_translation_response(alt_res[0])
                                     if alt_clean:
                                         candidates.append(alt_clean)
+                            except WorkCancelled:
+                                return []
+                            except Exception:
+                                pass
+                        if "untranslated_cjk" in rem_risks:
+                            try:
+                                fresh_out = _call_translate_batch(
+                                    translator,
+                                    [item.source_text],
+                                    source_lang=source_lang,
+                                    target_lang=target_lang,
+                                    context_before=context_before,
+                                    glossary=norm_glossary,
+                                    line_hints=[risky_hints[r_idx]],
+                                    work_priority=work_priority,
+                                    cancel_check=cancel_check,
+                                )
+                                if isinstance(fresh_out, list) and len(fresh_out) == 1:
+                                    fresh_clean = clean_translation_response(fresh_out[0])
+                                    if fresh_clean:
+                                        candidates.append(fresh_clean)
                             except WorkCancelled:
                                 return []
                             except Exception:

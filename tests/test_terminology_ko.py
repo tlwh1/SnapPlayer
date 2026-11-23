@@ -271,3 +271,58 @@ def test_video_title_provides_automatic_domain_context_for_first_chunk(tmp_path)
         video_title="Iceland Highlands Lightroom & Photoshop Workflow",
     )
     assert out[0].translated_text == "내 전체 이미지 보정 과정을 안내해 줄게."
+
+
+def test_katakana_bleed_sanitization_and_barrel_terminology(tmp_path) -> None:
+    from core.infra.translation.script_bleed_ko import (
+        has_foreign_script_bleed,
+        katakana_to_hangul,
+        sanitize_korean_mixed_script_bleed,
+    )
+
+    # 1) 가타카나 음차 및 한글 문장 내 가타카나 혼입 정화 (순수 일본어 원문은 무손상 보존)
+    assert katakana_to_hangul("カメラ") == "카메라"
+    assert katakana_to_hangul("バランス") == "바란스"
+    assert katakana_to_hangul("シャッター") == "샷타"
+    assert sanitize_korean_mixed_script_bleed("카메라와 レンズ의 バランス가 좋아.") == "카메라와 렌즈의 바란스가 좋아."
+    assert sanitize_korean_mixed_script_bleed("これはカメラのテストです") == "これはカメラのテストです"
+    assert has_foreign_script_bleed("어, 렌즈 바レル이 전혀") is True
+    assert has_foreign_script_bleed("어, 렌즈 배럴이 전혀") is False
+
+    # 2) 카메라 문맥에서 '바レル이' -> '배럴이'로 도메인 외래어 및 조사 자동 교정
+    fixed = correct_korean_translation_calques(
+        "the uh the barrel doesn't extend at all and neither does it rotate.",
+        "어, 렌즈 바レル이 전혀 길어지지도 않고, 회전하지도 않아.",
+        batch_source_context="Fujifilm lens barrel review",
+    )
+    assert fixed == "어, 렌즈 배럴이 전혀 길어지지도 않고, 회전하지도 않아."
+
+    # 3) 번역 및 기존 불량 캐시 히트 경로 모두에서 자동 치유됨
+    cache = SqliteTranslationCache(tmp_path / "bleed_cache.db")
+    segs = [
+        AsrSegment(
+            154,
+            492.0,
+            495.0,
+            "the uh the barrel doesn't extend at all and neither does it rotate.",
+            language="en",
+        )
+    ]
+
+    class BleedTranslator:
+        def translate_batch(self, texts, **kwargs):
+            return ["어, 렌즈 바レル이 전혀 길어지지도 않고, 회전하지도 않아."]
+
+    out = translate_chunk_with_cache(
+        segs,
+        BleedTranslator(),
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="bleed-model",
+        use_cache=True,
+        context_before=[],
+        video_title="Fujifilm Lens Review",
+    )
+    assert out[0].translated_text == "어, 렌즈 배럴이 전혀 길어지지도 않고, 회전하지도 않아."
+    assert not has_foreign_script_bleed(out[0].translated_text)

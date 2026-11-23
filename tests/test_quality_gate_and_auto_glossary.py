@@ -249,3 +249,38 @@ def test_selective_reflection_fixes_auto_mode_first_line_register_drift(tmp_path
         for batch in partial_updates
         for sub in batch
     )
+
+
+def test_foreign_script_bleed_triggers_rescue_even_without_selective_reflection(tmp_path: Path) -> None:
+    cache = SqliteTranslationCache(tmp_path / "bleed_rescue.db")
+    segs = [AsrSegment(1, 0.0, 2.5, "This lens is really amazing.", language="en")]
+
+    class BleedWithRescueTranslator:
+        def __init__(self) -> None:
+            self.refine_calls = 0
+
+        def translate_batch(self, texts, *, on_group_translated=None, **kwargs):
+            out = ["이 렌즈는 정말 すごい네요."]
+            if on_group_translated is not None:
+                on_group_translated([0], out)
+            return out
+
+        def refine_batch(self, sources, drafts, **kwargs):
+            self.refine_calls += 1
+            return ["이 렌즈는 정말 대단하네요."]
+
+    tr = BleedWithRescueTranslator()
+    out = translate_chunk_with_cache(
+        segs,
+        tr,
+        cache,
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="bleed-rescue-model",
+        use_cache=True,
+        context_before=[],
+        reflection_pass=False,
+        selective_reflection=False,
+    )
+    assert tr.refine_calls >= 1
+    assert out[0].translated_text == "이 렌즈는 정말 대단하네요."

@@ -20,6 +20,7 @@ import re
 from typing import Iterable, Optional
 
 from core.infra.korean_josa import sub_with_korean_josa
+from core.infra.translation.script_bleed_ko import sanitize_korean_mixed_script_bleed
 
 
 @dataclass(frozen=True)
@@ -294,6 +295,14 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         "렌즈 플레어",
         r"\blens\s+flares?\b",
         r"렌즈\s*(?:불꽃|섬광|신호탄)",
+    ),
+    _rule(
+        "lens barrel",
+        "배럴",
+        r"\b(?:lens\s+)?barrels?\b",
+        r"(?:바(?:レル|레르|렐|랠)|배렐|통)",
+        src_context_pattern=_CAMERA_CTX_RE,
+        negative_src_context_pattern=_WEAPON_CTX_RE,
     ),
     _rule(
         "dual native ISO",
@@ -667,7 +676,7 @@ def correct_korean_translation_calques(
     combined_ctx = f"{batch_source_context} {src}".strip() if batch_source_context else src
     custom_keys = extract_custom_glossary_keys(custom_glossary)
 
-    fixed = tgt
+    fixed = sanitize_korean_mixed_script_bleed(tgt, target_lang=target_lang or "ko")
     for rule in _BUILTIN_EN_KO_RULES:
         if rule.calque_pattern is None:
             continue
