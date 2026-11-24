@@ -481,6 +481,64 @@ def test_vocal_separation_service_and_roformer_cancel_mid_inference(
     assert isinstance(VocalSeparationCancelled("x"), RuntimeError)
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg 미설치 환경")
+def test_vocal_separation_service_rolling_crossfade_horizon(tmp_path: Path) -> None:
+    # 100초 가상 장시간 영상(무음 WAV 빠르게 생성) -> 18s 프리뷰(rev=1) -> +75s 롤링 확장(rev=2) -> 꼬리 병합(completed) 검증
+    import subprocess
+
+    long_wav = tmp_path / "long_100s.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "100", str(long_wav)],
+        check=True,
+    )
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models")
+    sep_calls: list[str] = []
+
+    class _FakeFastRoformer:
+        backend_id = "mel_band_roformer"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None) -> VocalSeparationResult:
+            sep_calls.append(stem_id)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_m4a = out_dir / "instrumental.m4a"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(inp), "-c:a", "aac", "-b:a", "96k", str(out_m4a)],
+                check=True,
+            )
+            with wave.open(str(inp), "rb") as wf:
+                dur = float(wf.getnframes()) / float(max(1, wf.getframerate()))
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_m4a,
+                vocals_path=None,
+                backend_id="mel_band_roformer",
+                model_name="bs_roformer_test",
+                duration_sec=dur,
+                cached=False,
+            )
+
+    reg.get = lambda _backend="auto": _FakeFastRoformer()  # type: ignore[method-assign]
+    svc = VocalSeparationService(
+        registry=reg,
+        cache_dir=tmp_path / "stems",
+        progressive_min_duration_sec=45.0,
+        progressive_preview_sec=18.0,
+    )
+    res = svc.start_separation(media_source=long_wav, media_identity="long_100s", backend="auto", run_async=False)
+    assert res["status"] == "completed"
+    assert res["is_partial"] is False
+    # 1단계 18s(_p1) -> 2단계 롤링 확장(_r2, 93s) -> 꼬리 병합(_tail, 100s) 순차 실행 (전체 중복 재분리 없음!)
+    assert len(sep_calls) == 3
+    assert sep_calls[0].endswith("_p1")
+    assert sep_calls[1].endswith("_r2")
+    assert sep_calls[2].endswith("_tail")
+    final_file = svc.get_stem_path(res["stem_id"], "instrumental")
+    assert final_file is not None and final_file.is_file()
+
+
 def test_proactor_winerror_10054_filter_isolates_only_benign_disconnect() -> None:
     import asyncio
     from types import SimpleNamespace

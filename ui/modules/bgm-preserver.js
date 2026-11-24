@@ -9,7 +9,8 @@
   "use strict";
 
   const STORAGE_KEY = "snapplayer.tts.preserve_bgm";
-  const POLL_INTERVAL_MS = 1200;
+  const POLL_FAST_MS = 350;
+  const POLL_INTERVAL_MS = 950;
   const DRIFT_TOLERANCE_SEC = 0.25;
   const SEEK_COOLDOWN_MS = 380;
 
@@ -294,7 +295,7 @@
           releaseAudioAndMute();
           return;
         }
-        pollTimer = setTimeout(() => pollJob(stemId, key), POLL_INTERVAL_MS);
+        pollTimer = setTimeout(() => pollJob(stemId, key), readyUrl ? POLL_INTERVAL_MS : POLL_FAST_MS);
       } catch (err) {
         onStatus({ phase: "error", error: err?.message || "상태 조회 실패" });
         releaseAudioAndMute();
@@ -383,7 +384,7 @@
             readyEndSec: Number(data.ready_end_sec || data.duration_sec || 0),
           });
         } else if (activeStemId) {
-          pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_INTERVAL_MS);
+          pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_FAST_MS);
         }
       } catch (err) {
         onStatus({ phase: "error", error: err?.message || "음원 분리 요청 실패" });

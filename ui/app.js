@@ -4894,6 +4894,12 @@ function ensureTtsDubber() {
     getPairedAudio: () => el("livePairedAudio"),
     isPairedAudioActive: () => Boolean(state.livePairedAudioActive),
     isBgmStemActive: () => Boolean(liveBgmPreserver?.isActive?.()),
+    isRealtimeVocalCancelActive: () =>
+      Boolean(
+        liveBgmPreserver?.isEnabled?.() &&
+          (liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked) &&
+          !liveBgmPreserver?.isActive?.()
+      ),
     getSegments: () => state.liveSegments || [],
     getSubtitleOffsetSec: () => Number(state.liveSubtitleOffsetSec || 0),
     getSessionId: () => state.liveSessionId || "",
@@ -4938,10 +4944,14 @@ function syncPreserveBgmControls() {
 
   const badge = el("liveTtsBgmModeBadge");
   if (badge) {
-    const showBadge = wanted && ttsOn && (active || liveBgmPhase === "separating" || liveBgmPhase === "partial");
+    const showBadge = wanted && ttsOn;
     badge.classList.toggle("hidden", !showBadge);
     if (showBadge) {
-      badge.textContent = active ? (liveBgmPhase === "partial" ? "보컬 제거(선행)" : "보컬 제거") : "BGM 준비 중";
+      if (active) {
+        badge.textContent = liveBgmPhase === "partial" ? "보컬 제거(AI 선행)" : "보컬 제거(AI)";
+      } else {
+        badge.textContent = "보컬 제거(실시간)";
+      }
     }
   }
 }
@@ -4951,6 +4961,7 @@ function setPreserveBgmMode(nextVal, { fromToggle = true } = {}) {
   const enabled = Boolean(nextVal);
   if (!bgmCtrl) return;
   bgmCtrl.setEnabled(enabled);
+  syncVideoInternalAudioRouting();
   if (fromToggle && enabled && !liveTtsDubber?.isEnabled?.()) {
     showToast("BGM 유지 예약", "AI 더빙을 켜면 배경음 보존 트랙이 자동으로 동기화됩니다.");
   }
@@ -4979,16 +4990,16 @@ function ensureBgmPreserver() {
         syncTtsMixerUI();
       }
       if (info.phase === "separating") {
-        showToast("BGM 보존 준비 중", "영상에서 보컬을 분리해 배경음 트랙을 생성하고 있습니다…");
+        showToast("실시간 보컬 제거 ON", "즉시 보컬을 줄여 재생하며, 백그라운드에서 AI 스튜디오 반주로 자동 승격합니다.");
       } else if (info.phase === "partial") {
         showToast(
-          "BGM 선행 보존 시작",
-          `초기 구간(${info.backendId || "auto"})부터 고음질 배경음을 바로 재생하며 전체 트랙을 분리합니다.`
+          "AI 반주 선행 재생",
+          `고음질 AI 반주(${info.backendId || "auto"})로 전환되었으며 뒷구간을 이어서 확장 중입니다.`
         );
       } else if (info.phase === "ready") {
-        showToast("BGM 보존 활성화", `원음 보컬을 제거하고 배경음(${info.backendId || "auto"})을 유지합니다.`);
+        showToast("AI BGM 보존 완료", `전체 구간을 AI 반주(${info.backendId || "auto"})로 전환했습니다.`);
       } else if (info.phase === "error" && info.error) {
-        showToast("BGM 분리 폴백", `${info.error} (기본 원음 오토 더킹 유지)`, true);
+        showToast("BGM 실시간 필터 유지", `${info.error} (내장 실시간 필터 유지)`, true);
       }
     },
     onRestoreRouting: () => {

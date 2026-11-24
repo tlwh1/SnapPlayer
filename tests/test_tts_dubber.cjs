@@ -2684,3 +2684,82 @@ test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 �
   }
 });
 
+
+test("tts-dubber: 실시간 WebAudio 3밴드 보컬 제거 버스가 0ms로 ON/OFF 전환되고 AI 스템 준비 시 양보한다", () => {
+  const createdGains = [];
+  const createdFilters = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; }
+    setValueAtTime(v) { this.value = v; }
+    setTargetAtTime(v) { this.value = v; }
+  }
+  class FakeGain {
+    constructor() { this.gain = new FakeGainParam(); createdGains.push(this); }
+    connect() {}
+  }
+  class FakeFilter {
+    constructor() { this.type = ""; this.frequency = { value: 0 }; this.Q = { value: 0 }; createdFilters.push(this); }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createBiquadFilter() { return new FakeFilter(); }
+    createChannelSplitter() { return { connect() {} }; }
+    createChannelMerger() { return { connect() {} }; }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  let realtimeVocalCancel = false;
+  let bgmStemActive = false;
+  const fakeVideo = { currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 1.0, playbackRate: 1 };
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      isBgmStemActive: () => bgmStemActive,
+      isRealtimeVocalCancelActive: () => realtimeVocalCancel,
+      getSegments: () => [],
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // [0]=ttsGain, [1]=videoGain, [2]=dryGain, [3]=wetGain, [4]=highTrim, [5..8]=l2l,r2l,l2r,r2r
+    const videoGain = createdGains[1];
+    const dryGain = createdGains[2];
+    const wetGain = createdGains[3];
+    const l2l = createdGains[5];
+    const r2l = createdGains[6];
+    assert.equal(dryGain.gain.value, 1);
+    assert.equal(wetGain.gain.value, 0);
+    assert.ok(createdFilters.some((f) => f.type === "lowpass" && f.frequency.value === 210));
+    assert.ok(createdFilters.some((f) => f.type === "highpass" && f.frequency.value === 5000));
+    assert.ok(Math.abs(l2l.gain.value - 0.685) < 1e-6);
+    assert.ok(Math.abs(r2l.gain.value + 0.465) < 1e-6);
+
+    // 토글 ON 즉시(0ms): dry -> 0, wet -> 1 (3밴드 실시간 필터 활성화)
+    realtimeVocalCancel = true;
+    dubber.syncMediaRouting();
+    assert.equal(dryGain.gain.value, 0);
+    assert.equal(wetGain.gain.value, 1);
+    assert.ok(videoGain.gain.value > 0.9);
+
+    // 토글 OFF 즉시(0ms): dry -> 1, wet -> 0 (원음 복구)
+    realtimeVocalCancel = false;
+    dubber.syncMediaRouting();
+    assert.equal(dryGain.gain.value, 1);
+    assert.equal(wetGain.gain.value, 0);
+
+    // AI 스템 활성화 시 videoGain -> 0으로 양보
+    realtimeVocalCancel = true;
+    bgmStemActive = true;
+    dubber.syncMediaRouting();
+    assert.equal(videoGain.gain.value, 0);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+  }
+});

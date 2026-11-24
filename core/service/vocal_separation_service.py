@@ -86,7 +86,7 @@ class VocalSeparationService:
         ffprobe_bin: str = "ffprobe",
         max_cache_bytes: int = 512 * 1024 * 1024,
         progressive_min_duration_sec: float = 45.0,
-        progressive_preview_sec: float = 24.0,
+        progressive_preview_sec: float = 18.0,
     ) -> None:
         self._registry = registry
         self._cache_dir = Path(cache_dir)
@@ -210,6 +210,45 @@ class VocalSeparationService:
             raise RuntimeError(f"분리용 스테레오 오디오 추출 실패: {err or proc.returncode}")
         return out_wav
 
+    def _crossfade_audio_files(
+        self,
+        prev_audio: Path,
+        next_audio: Path,
+        out_audio: Path,
+        *,
+        overlap_sec: float = 0.5,
+    ) -> Path:
+        """인접 분리 청크를 오버랩 크로스페이드로 이음매 없이 이어 붙입니다."""
+        ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
+        ov = max(0.05, float(overlap_sec))
+        out_audio.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            ffmpeg_exec,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(prev_audio),
+            "-i",
+            str(next_audio),
+            "-filter_complex",
+            f"[0:a][1:a]acrossfade=d={ov:.3f}:c1=tri:c2=tri",
+            "-ac",
+            "2",
+            "-ar",
+            "44100",
+        ]
+        if out_audio.suffix.lower() == ".wav":
+            cmd.extend(["-c:a", "pcm_s16le", str(out_audio)])
+        else:
+            cmd.extend(["-c:a", "aac", "-b:a", "192k", str(out_audio)])
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0 or not out_audio.is_file():
+            err = (proc.stderr or "").strip()
+            raise RuntimeError(f"점진적 오디오 청크 병합 실패: {err or proc.returncode}")
+        return out_audio
+
     def _prune_cache_if_needed(self, keep_stem_id: str = "") -> None:
         try:
             entries: list[tuple[float, int, Path]] = []
@@ -330,6 +369,7 @@ class VocalSeparationService:
             preview_dir = stem_dir / "_preview"
             full_dir = stem_dir / "_full"
             partial_file: Optional[Path] = None
+            preview_start = 0.0
             try:
                 actual_src = source_resolver() if source_resolver is not None else media_source
                 if _is_cancelled():
@@ -395,28 +435,152 @@ class VocalSeparationService:
                         except OSError:
                             pass
 
-                if _is_cancelled():
-                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                if src_path is not None and src_path.suffix.lower() == ".wav" and not start_sec and not duration_sec:
-                    input_for_sep = src_path
-                else:
-                    input_for_sep = self._extract_stereo_source(
-                        actual_src,
-                        src_wav,
-                        start_sec=start_sec,
-                        duration_sec=duration_sec,
-                    )
-                if _is_cancelled():
-                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                raw_res = adapter.separate(
-                    input_for_sep,
-                    full_dir,
-                    stem_id=stem_id,
-                    cancel_check=_is_cancelled,
+                # 장시간 영상(90초 초과)에서는 선행 구간 이후도 75초 -> 120초 롤링 청크로 끊김 없이 이어서 승격
+                rolling_anchor_start = preview_start if partial_file is not None else 0.0
+                rolling_end = float(job.ready_end_sec or 0.0) if partial_file is not None else 0.0
+                rolling_enabled = (
+                    partial_file is not None
+                    and partial_file.is_file()
+                    and total_dur > max(90.0, self._progressive_preview_sec * 4.5)
                 )
-                if _is_cancelled():
-                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                res = _promote_final_result(raw_res, stem_dir)
+                rolling_completed_full = False
+                if rolling_enabled and rolling_end > rolling_anchor_start:
+                    span_plan = [75.0, 120.0] if rolling_anchor_start <= 0.1 else [75.0]
+                    for step_idx, chunk_span in enumerate(span_plan, start=2):
+                        if _is_cancelled():
+                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        if total_dur - rolling_end <= 15.0:
+                            break
+                        next_target_end = min(total_dur, rolling_end + chunk_span)
+                        ov = 0.5
+                        seg_start = max(0.0, rolling_end - ov)
+                        seg_dur = max(1.0, next_target_end - seg_start)
+                        chunk_wav = stem_dir / f"_chunk_{step_idx}.wav"
+                        chunk_dir = stem_dir / f"_chunk_{step_idx}"
+                        merged_partial = stem_dir / f"_partial_next{partial_file.suffix or '.m4a'}"
+                        try:
+                            chunk_in = self._extract_stereo_source(
+                                actual_src,
+                                chunk_wav,
+                                start_sec=seg_start,
+                                duration_sec=seg_dur,
+                            )
+                            if _is_cancelled():
+                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                            chunk_res = adapter.separate(
+                                chunk_in,
+                                chunk_dir,
+                                stem_id=f"{stem_id}_r{step_idx}",
+                                cancel_check=_is_cancelled,
+                            )
+                            if _is_cancelled():
+                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                            self._crossfade_audio_files(
+                                partial_file,
+                                chunk_res.instrumental_path,
+                                merged_partial,
+                                overlap_sec=ov,
+                            )
+                            shutil.move(str(merged_partial), str(partial_file))
+                            rolling_end = next_target_end
+                            with self._lock:
+                                if _is_cancelled():
+                                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                                job.status = "partial"
+                                job.is_partial = True
+                                job.revision += 1
+                                job.ready_start_sec = rolling_anchor_start
+                                job.ready_end_sec = rolling_end
+                                job.partial_path = partial_file
+                                job.updated_at = time.time()
+                        except VocalSeparationCancelled:
+                            raise
+                        except Exception as r_exc:
+                            logger.debug("롤링 확장 청크(%s) 생략 후 일괄 완료 진행: %s", step_idx, r_exc)
+                            break
+                        finally:
+                            shutil.rmtree(chunk_dir, ignore_errors=True)
+                            for tf in (chunk_wav, merged_partial):
+                                try:
+                                    tf.unlink(missing_ok=True)
+                                except OSError:
+                                    pass
+
+                    # 0초부터 시작해 남은 구간만 마저 분리·병합할 수 있으면 중복 GPU 연산 없이 전체 완료
+                    if rolling_anchor_start <= 0.1 and total_dur - rolling_end > 0.5:
+                        ov = 0.5
+                        seg_start = max(0.0, rolling_end - ov)
+                        seg_dur = max(1.0, total_dur - seg_start)
+                        tail_wav = stem_dir / "_chunk_tail.wav"
+                        tail_dir = stem_dir / "_chunk_tail"
+                        final_merged = stem_dir / f"instrumental{partial_file.suffix or '.m4a'}"
+                        try:
+                            tail_in = self._extract_stereo_source(
+                                actual_src,
+                                tail_wav,
+                                start_sec=seg_start,
+                                duration_sec=seg_dur,
+                            )
+                            if _is_cancelled():
+                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                            tail_res = adapter.separate(
+                                tail_in,
+                                tail_dir,
+                                stem_id=f"{stem_id}_tail",
+                                cancel_check=_is_cancelled,
+                            )
+                            if _is_cancelled():
+                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                            self._crossfade_audio_files(
+                                partial_file,
+                                tail_res.instrumental_path,
+                                final_merged,
+                                overlap_sec=ov,
+                            )
+                            res = VocalSeparationResult(
+                                stem_id=stem_id,
+                                instrumental_path=final_merged,
+                                vocals_path=None,
+                                backend_id=tail_res.backend_id,
+                                model_name=tail_res.model_name,
+                                duration_sec=total_dur,
+                                cached=False,
+                            )
+                            rolling_completed_full = True
+                        except VocalSeparationCancelled:
+                            raise
+                        except Exception as tail_exc:
+                            logger.debug("꼬리 청크 병합 생략(전체 분리 진행): %s", tail_exc)
+                        finally:
+                            shutil.rmtree(tail_dir, ignore_errors=True)
+                            try:
+                                tail_wav.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+
+                if not rolling_completed_full:
+                    if _is_cancelled():
+                        raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                    if src_path is not None and src_path.suffix.lower() == ".wav" and not start_sec and not duration_sec:
+                        input_for_sep = src_path
+                    else:
+                        input_for_sep = self._extract_stereo_source(
+                            actual_src,
+                            src_wav,
+                            start_sec=start_sec,
+                            duration_sec=duration_sec,
+                        )
+                    if _is_cancelled():
+                        raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                    raw_res = adapter.separate(
+                        input_for_sep,
+                        full_dir,
+                        stem_id=stem_id,
+                        cancel_check=_is_cancelled,
+                    )
+                    if _is_cancelled():
+                        raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                    res = _promote_final_result(raw_res, stem_dir)
                 with self._lock:
                     if _is_cancelled():
                         raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")

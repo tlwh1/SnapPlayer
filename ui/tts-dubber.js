@@ -341,6 +341,7 @@
     const getPairedAudio = options.getPairedAudio || (() => null);
     const isPairedAudioActive = options.isPairedAudioActive || (() => false);
     const isBgmStemActive = options.isBgmStemActive || (() => false);
+    const isRealtimeVocalCancelActive = options.isRealtimeVocalCancelActive || (() => false);
     const getSegments = options.getSegments || (() => []);
     const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
     const getSessionId = options.getSessionId || (() => "");
@@ -372,6 +373,10 @@
     let audioCtx = null;
     let videoGain = null;
     let pairedGain = null;
+    let videoDryGain = null;
+    let videoWetGain = null;
+    let pairedDryGain = null;
+    let pairedWetGain = null;
     let ttsGain = null;
     let testSampleGain = null;
     let ttsOutputNode = null;
@@ -445,6 +450,82 @@
       return `${fallbackPrefix} (${res?.status || "network"})`;
     }
 
+    function connectSourceWithVocalCancel(srcNode, masterGain) {
+      if (
+        !audioCtx ||
+        typeof audioCtx.createBiquadFilter !== "function" ||
+        typeof audioCtx.createChannelSplitter !== "function" ||
+        typeof audioCtx.createChannelMerger !== "function"
+      ) {
+        srcNode.connect(masterGain);
+        return { dryGain: null, wetGain: null };
+      }
+
+      const dryGain = audioCtx.createGain();
+      dryGain.gain.value = 1;
+      srcNode.connect(dryGain);
+      dryGain.connect(masterGain);
+
+      // 0ms 실시간 3밴드 크로스오버 Mid-Side 보컬 제거 버스:
+      // <210Hz(베이스/킥) 및 >5kHz(하이햇/공기감) 원음 통과 + 210~5000Hz만 중앙 음성(Mid) 감쇠
+      const wetGain = audioCtx.createGain();
+      wetGain.gain.value = 0;
+      wetGain.connect(masterGain);
+
+      const lowLP = audioCtx.createBiquadFilter();
+      lowLP.type = "lowpass";
+      lowLP.frequency.value = 210;
+      lowLP.Q.value = 0.707;
+      srcNode.connect(lowLP);
+      lowLP.connect(wetGain);
+
+      const highHP = audioCtx.createBiquadFilter();
+      highHP.type = "highpass";
+      highHP.frequency.value = 5000;
+      highHP.Q.value = 0.707;
+      const highTrim = audioCtx.createGain();
+      highTrim.gain.value = 0.88;
+      srcNode.connect(highHP);
+      highHP.connect(highTrim);
+      highTrim.connect(wetGain);
+
+      const midHP = audioCtx.createBiquadFilter();
+      midHP.type = "highpass";
+      midHP.frequency.value = 210;
+      midHP.Q.value = 0.707;
+      const midLP = audioCtx.createBiquadFilter();
+      midLP.type = "lowpass";
+      midLP.frequency.value = 5000;
+      midLP.Q.value = 0.707;
+      const splitter = audioCtx.createChannelSplitter(2);
+      const merger = audioCtx.createChannelMerger(2);
+
+      // alpha=0.22 (중앙 보컬 ~-13dB 감쇠), beta=1.15 (스테레오 BGM 보존)
+      const l2l = audioCtx.createGain();
+      const r2l = audioCtx.createGain();
+      const l2r = audioCtx.createGain();
+      const r2r = audioCtx.createGain();
+      l2l.gain.value = 0.685;
+      r2l.gain.value = -0.465;
+      l2r.gain.value = -0.465;
+      r2r.gain.value = 0.685;
+
+      srcNode.connect(midHP);
+      midHP.connect(midLP);
+      midLP.connect(splitter);
+      splitter.connect(l2l, 0);
+      splitter.connect(r2l, 1);
+      splitter.connect(l2r, 0);
+      splitter.connect(r2r, 1);
+      l2l.connect(merger, 0, 0);
+      r2l.connect(merger, 0, 0);
+      l2r.connect(merger, 0, 1);
+      r2r.connect(merger, 0, 1);
+      merger.connect(wetGain);
+
+      return { dryGain, wetGain };
+    }
+
     function ensureAudioGraph(allowCreate = false) {
       const AudioCtx = root.AudioContext || root.webkitAudioContext;
       if (!AudioCtx) return null;
@@ -481,7 +562,9 @@
           const vSrc = audioCtx.createMediaElementSource(video);
           videoGain = audioCtx.createGain();
           videoGain.gain.value = 1;
-          vSrc.connect(videoGain);
+          const vBus = connectSourceWithVocalCancel(vSrc, videoGain);
+          videoDryGain = vBus.dryGain;
+          videoWetGain = vBus.wetGain;
           videoGain.connect(audioCtx.destination);
           elementSources.set(video, { source: vSrc, gain: videoGain });
         } catch {
@@ -495,7 +578,9 @@
           const pSrc = audioCtx.createMediaElementSource(paired);
           pairedGain = audioCtx.createGain();
           pairedGain.gain.value = 1;
-          pSrc.connect(pairedGain);
+          const pBus = connectSourceWithVocalCancel(pSrc, pairedGain);
+          pairedDryGain = pBus.dryGain;
+          pairedWetGain = pBus.wetGain;
           pairedGain.connect(audioCtx.destination);
           elementSources.set(paired, { source: pSrc, gain: pairedGain });
         } catch {
@@ -509,7 +594,8 @@
     function applyGainTargets(immediate = false) {
       const pairedActive = Boolean(isPairedAudioActive());
       const bgmActive = Boolean(isBgmStemActive());
-      const ctx = ensureAudioGraph(pairedActive || enabled || bgmActive);
+      const realtimeCancel = Boolean(!bgmActive && isRealtimeVocalCancelActive());
+      const ctx = ensureAudioGraph(pairedActive || enabled || bgmActive || realtimeCancel);
       if (!ctx) return;
 
       const video = getVideo();
@@ -519,6 +605,28 @@
       const duckScale = shouldDuck ? Math.max(0, Math.min(1, duckLevel)) : 1;
       const now = ctx.currentTime;
       const tau = immediate ? 0.005 : shouldDuck ? 0.045 : 0.14;
+      const filterTau = immediate ? 0.005 : 0.015;
+      const dryTarget = realtimeCancel ? 0 : 1;
+      const wetTarget = realtimeCancel ? 1 : 0;
+
+      if (videoDryGain && videoWetGain) {
+        if (immediate) {
+          videoDryGain.gain.setValueAtTime(dryTarget, now);
+          videoWetGain.gain.setValueAtTime(wetTarget, now);
+        } else {
+          videoDryGain.gain.setTargetAtTime(dryTarget, now, filterTau);
+          videoWetGain.gain.setTargetAtTime(wetTarget, now, filterTau);
+        }
+      }
+      if (pairedDryGain && pairedWetGain) {
+        if (immediate) {
+          pairedDryGain.gain.setValueAtTime(dryTarget, now);
+          pairedWetGain.gain.setValueAtTime(wetTarget, now);
+        } else {
+          pairedDryGain.gain.setTargetAtTime(dryTarget, now, filterTau);
+          pairedWetGain.gain.setTargetAtTime(wetTarget, now, filterTau);
+        }
+      }
 
       if (videoGain) {
         // BGM 보존 스템 활성화 시 video.muted를 건드리지 않고 WebAudio gain만 0으로 내려 마스터 볼륨·TTS 목소리를 보존
