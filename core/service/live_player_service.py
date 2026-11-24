@@ -123,6 +123,7 @@ from core.runtime_env import (
     release_cuda_memory,
     wait_while_gpu_tts_busy,
 )
+from core.service.live.chunk_word_boundary import ChunkWordBoundaryCoordinator
 from core.service.live.manager import LivePlayerManager
 from core.service.live.overlap_merger import (
     _analyze_overlap_duplicate,
@@ -249,6 +250,7 @@ class LivePlayerSession:
         self._epoch_first_chunk: bool = True
         self._epoch_chunk_index: int = 0
         self._last_planned_end: Optional[float] = None
+        self._word_boundary = ChunkWordBoundaryCoordinator()
         self._force_single_stream_asr: bool = False
         self._consecutive_translation_failures: int = 0
         self._has_successful_translation: bool = False
@@ -802,6 +804,7 @@ class LivePlayerSession:
                     self._epoch_chunk_index = 0
                     self._context_history.clear()
                     self._last_planned_end = None
+                    self._word_boundary.reset()
                 self.status = LiveSessionStatus.SEEKING
                 preempted = True
 
@@ -852,6 +855,7 @@ class LivePlayerSession:
                     self._epoch_first_chunk = True
                     self._context_history.clear()
                     self._last_planned_end = None
+                    self._word_boundary.reset()
                     self._cond.notify_all()
 
             if self.status == LiveSessionStatus.PAUSED_LOOKAHEAD and self._has_pending_work_locked():
@@ -1376,8 +1380,9 @@ class LivePlayerSession:
 
         start_sec, limit_end = uncovered
         if self._last_planned_end is not None and abs(start_sec - self._last_planned_end) > 2.5:
-            # 비연속 구간(백필 점프 등) 진입 시 이전 문맥이 번역을 오염시키지 않도록 초기화
+            # 비연속 구간(백필 점프 등) 진입 시 이전 문맥 및 단어 경계 보류 상태 초기화
             self._context_history.clear()
+            self._word_boundary.reset()
 
         span, use_bulk = self._resolve_chunk_plan_params_locked(
             is_backfill=is_backfill,
@@ -1428,6 +1433,20 @@ class LivePlayerSession:
     def _is_stale(self, epoch_gen: int) -> bool:
         with self._cond:
             return self.stop_flag or self.generation_id != epoch_gen
+
+    def _is_chunk_tail_final_locked(self, plan: _ChunkPlan) -> bool:
+        """현재 청크 직후에 이어지는 미처리 연속 구간이 없는지(Tail Holdback 금지 여부) 판정합니다."""
+        if self.duration_sec > 0.0 and float(plan.chunk_end) >= float(self.duration_sec) - 0.5:
+            return True
+        probe_limit = (
+            min(float(self.duration_sec), float(plan.chunk_end) + 1.0)
+            if self.duration_sec > 0.0
+            else float(plan.chunk_end) + 1.0
+        )
+        next_gap = self._intervals.next_uncovered_from(float(plan.chunk_end), probe_limit)
+        if next_gap is None:
+            return True
+        return float(next_gap[0]) > float(plan.chunk_end) + 0.5
 
     def _merge_and_collect_new_locked(
         self,
@@ -3473,6 +3492,10 @@ class LivePlayerSession:
             pending_chars: int = 0
             prev_text = ""
             consecutive_same = 0
+            with self._cond:
+                has_word_anchor = self._word_boundary.has_continuous_anchor(plan.chunk_start)
+                is_final_chunk = self._is_chunk_tail_final_locked(plan)
+            leading_reconciled = False
 
             def current_batch_context() -> tuple[float, bool, float]:
                 with self._cond:
@@ -3490,7 +3513,8 @@ class LivePlayerSession:
                 nonlocal prev_text, consecutive_same
                 g_start = extract_start + float(seg.start_sec)
                 g_end = extract_start + float(seg.end_sec)
-                if overlap > 0 and (
+                use_word_ssot = bool(getattr(seg, "words", None)) and has_word_anchor
+                if overlap > 0 and not use_word_ssot and (
                     g_end <= plan.chunk_start + 0.10
                     or (
                         g_start < plan.chunk_start - 0.15
@@ -3769,7 +3793,7 @@ class LivePlayerSession:
                     )
 
             def flush_batch(flush_reason: str = "end_of_chunk") -> None:
-                nonlocal pending_started_at, pending_chars
+                nonlocal pending_started_at, pending_chars, leading_reconciled
                 if not pending_batch or self._is_stale(plan.epoch_gen):
                     return
                 eff_ahead, paused, _pb = current_batch_context()
@@ -3796,22 +3820,42 @@ class LivePlayerSession:
                     and (is_stitch_orphan_segment(tail_seg) or tail_dangling)
                 ):
                     carry_orphan = pending_batch.pop()
-                batch_used = len(pending_batch)
-                is_local_llm = getattr(translator, "translator_id", "") == "llm_local"
-                llm_loaded = bool(getattr(translator, "is_loaded", False))
-                if is_local_llm and not llm_loaded:
-                    trans_msg = f"[3/3] 선택한 로컬 번역 모델 로드 및 {batch_used}문장 번역 중..."
+
+                batch_to_send = list(pending_batch)
+                if has_word_anchor and not leading_reconciled:
+                    batch_to_send = self._word_boundary.reconcile_leading_segments(
+                        batch_to_send,
+                        chunk_start=plan.chunk_start,
+                        language=self.detected_language,
+                    )
+                    leading_reconciled = True
+                if flush_reason == "end_of_chunk":
+                    batch_to_send = self._word_boundary.apply_trailing_holdback(
+                        batch_to_send,
+                        chunk_end=plan.chunk_end,
+                        is_final_chunk=is_final_chunk,
+                        language=self.detected_language,
+                    )
                 else:
-                    trans_msg = f"[3/3] {batch_used}문장 한국어 문맥 번역 중 ({range_txt})..."
-                self._yield_for_gpu_tts(plan, eff_ahead)
-                translate_and_publish_batch(
-                    list(pending_batch),
-                    batch_target=used_policy.target_count,
-                    batch_label=used_policy.label,
-                    trans_msg=trans_msg,
-                    flush_reason=flush_reason,
-                    advance_scheduler=True,
-                )
+                    self._word_boundary.record_committed_segments(batch_to_send)
+
+                batch_used = len(batch_to_send)
+                if batch_used > 0:
+                    is_local_llm = getattr(translator, "translator_id", "") == "llm_local"
+                    llm_loaded = bool(getattr(translator, "is_loaded", False))
+                    if is_local_llm and not llm_loaded:
+                        trans_msg = f"[3/3] 선택한 로컬 번역 모델 로드 및 {batch_used}문장 번역 중..."
+                    else:
+                        trans_msg = f"[3/3] {batch_used}문장 한국어 문맥 번역 중 ({range_txt})..."
+                    self._yield_for_gpu_tts(plan, eff_ahead)
+                    translate_and_publish_batch(
+                        batch_to_send,
+                        batch_target=used_policy.target_count,
+                        batch_label=used_policy.label,
+                        trans_msg=trans_msg,
+                        flush_reason=flush_reason,
+                        advance_scheduler=True,
+                    )
                 pending_batch.clear()
                 if carry_orphan is not None:
                     pending_batch.append(carry_orphan)
@@ -3878,6 +3922,27 @@ class LivePlayerSession:
 
                 if self._is_stale(plan.epoch_gen):
                     return
+
+                if not bulk_segments and has_word_anchor and self._word_boundary.holdback_words:
+                    bulk_segments = self._word_boundary.drain_holdback_as_segments(
+                        language=self.detected_language
+                    )
+                    self._word_boundary.last_chunk_end_sec = float(plan.chunk_end)
+                elif bulk_segments:
+                    if has_word_anchor:
+                        bulk_segments = self._word_boundary.reconcile_leading_segments(
+                            bulk_segments,
+                            chunk_start=plan.chunk_start,
+                            language=self.detected_language,
+                        )
+                    bulk_segments = self._word_boundary.apply_trailing_holdback(
+                        bulk_segments,
+                        chunk_end=plan.chunk_end,
+                        is_final_chunk=is_final_chunk,
+                        language=self.detected_language,
+                    )
+                else:
+                    self._word_boundary.last_chunk_end_sec = float(plan.chunk_end)
 
                 bulk_segments = coalesce_asr_segments(bulk_segments)
                 is_local_llm = getattr(translator, "translator_id", "") == "llm_local"
@@ -3981,6 +4046,25 @@ class LivePlayerSession:
                         flush_batch(flush_reason)
 
                 flush_batch("end_of_chunk")
+                if (
+                    chunk_emitted_count == 0
+                    and has_word_anchor
+                    and self._word_boundary.holdback_words
+                    and not self._is_stale(plan.epoch_gen)
+                ):
+                    drained = self._word_boundary.drain_holdback_as_segments(
+                        language=self.detected_language
+                    )
+                    if drained:
+                        translate_and_publish_batch(
+                            drained,
+                            batch_target=len(drained),
+                            batch_label="경계 마무리",
+                            trans_msg=f"[3/3] 경계 보류 {len(drained)}문장 한국어 번역 중 ({range_txt})...",
+                            flush_reason="holdback_drain",
+                            advance_scheduler=False,
+                        )
+                self._word_boundary.last_chunk_end_sec = float(plan.chunk_end)
 
             if self._is_stale(plan.epoch_gen):
                 return

@@ -19,12 +19,20 @@ import numpy as np
 from config import ASR_PRESETS
 from core.domain.interfaces import AsrEngineInterface
 from core.domain.models import AsrSegment, AsrWord, PipelineOptions
+from core.infra.asr.coverage_guard import (
+    has_active_speech_energy,
+    heal_uncovered_speech_gaps,
+)
 from core.infra.asr.faster_whisper_adapter import FasterWhisperAsrAdapter
 from core.infra.asr.vad_segmenter import (
     compute_chunk_speech_profile,
     detect_speech_onset_in_profile,
     detect_speech_windows,
     split_words_to_cues,
+)
+from core.infra.asr.word_stitcher import (
+    TimeAwareWordStitcher,
+    split_committed_and_holdback_words,
 )
 from core.infra.asr.segment_coalescer import trim_adjacent_phrase_overlap_pair
 from core.infra.subtitle.postprocessor import is_hallucinated_text
@@ -34,7 +42,7 @@ from core.logger import get_logger
 logger = get_logger("substream.asr.parakeet_onnx")
 
 _SAMPLE_RATE = 16000
-_DEFAULT_MAX_CHUNK_SEC = 12.0
+_DEFAULT_MAX_CHUNK_SEC = 26.0
 _DEFAULT_MODEL_NAME = "istupakov/parakeet-tdt-0.6b-v3-onnx"
 _ONNX_ASR_MODEL_TYPE = "nemo-parakeet-tdt-0.6b-v3"
 PARAKEET_INT8_ALLOW_PATTERNS: tuple[str, ...] = (
@@ -281,15 +289,82 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
             max_chunk_sec=max_chunk_sec,
             min_chunk_sec=0.08,
             pad_sec=0.08,
-            split_overlap_sec=0.40,
+            split_overlap_sec=0.80,
         )
 
         model = self._get_or_load_model(model_name)
+        stitcher = TimeAwareWordStitcher()
         notified_lang = False
         idx = 0
         prev_emitted_seg: Optional[AsrSegment] = None
+        carried_words: list[AsrWord] = []
+        carried_boundary_sec: Optional[float] = None
 
-        for window in windows:
+        def _emit_word_slice(word_slice: list[AsrWord]) -> Iterator[AsrSegment]:
+            nonlocal idx, prev_emitted_seg
+            if not word_slice:
+                return
+            split = split_words_to_cues(
+                word_slice,
+                lang=effective_lang,
+                max_dur=5.2,
+                pause_gap=0.45,
+                max_chars=76,
+            )
+            if not split:
+                return
+            sl_start = max(0.0, float(split[0][0]) - 0.15)
+            sl_end = min(len(audio_arr) / float(_SAMPLE_RATE), float(split[-1][1]) + 0.15)
+            s_i = max(0, int(round(sl_start * _SAMPLE_RATE)))
+            e_i = min(len(audio_arr), int(round(sl_end * _SAMPLE_RATE)))
+            prof = compute_chunk_speech_profile(audio_arr[s_i:e_i], _SAMPLE_RATE) if e_i > s_i else None
+
+            for cue_start, cue_end, cue_text, _avg_p, cue_words in split:
+                if cancel_check and cancel_check():
+                    return
+                cleaned = (cue_text or "").strip()
+                if not cleaned:
+                    continue
+                if options.enable_hallucination_filter and is_hallucinated_text(cleaned):
+                    continue
+                onset_abs = (
+                    detect_speech_onset_in_profile(
+                        float(cue_start),
+                        float(cue_end),
+                        text=cleaned,
+                        profile=prof,
+                        profile_start_sec=sl_start,
+                    )
+                    if prof is not None
+                    else float(cue_start)
+                )
+                eff_end = max(round(onset_abs + 0.05, 3), round(float(cue_end), 3))
+                cand_seg = AsrSegment(
+                    index=idx,
+                    start_sec=onset_abs,
+                    end_sec=eff_end,
+                    text=cleaned,
+                    language=effective_lang,
+                    words=cue_words,
+                    speech_onset_sec=onset_abs,
+                )
+                prev_emitted_seg = cand_seg
+                yield cand_seg
+                idx += 1
+
+        def _recover_gap_slice(gap_start: float, gap_end: float, gap_audio: np.ndarray) -> list[AsrWord]:
+            _g_txt, g_words = self._recognize_with_pad_retry(
+                model,
+                gap_audio,
+                start_sec=gap_start,
+                min_start_sec=gap_start,
+                max_end_sec=gap_end,
+                pad_secs=(0.12, 0.24),
+            )
+            return g_words
+
+        total_wins = len(windows)
+        for w_idx, window in enumerate(windows):
             if cancel_check and cancel_check():
                 return
             if len(window.audio) < int(0.05 * _SAMPLE_RATE):
@@ -301,79 +376,107 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
                 if on_detected_language is not None:
                     on_detected_language(effective_lang, 1.0)
 
-            cues: list[tuple[float, float, str, list[AsrWord]]] = []
+            # Coverage Invariant Gate: 단일 윈도우 내부에 >= 1.8초 미커버 활성 발화 공백이 있으면 자동 복구
             if words:
-                split = split_words_to_cues(
+                words, _healed = heal_uncovered_speech_gaps(
+                    audio_arr,
+                    _SAMPLE_RATE,
+                    [window],
                     words,
-                    lang=effective_lang,
-                    max_dur=5.2,
-                    pause_gap=0.45,
-                    max_chars=76,
+                    recover_fn=_recover_gap_slice,
+                    stitcher=stitcher,
+                    language=effective_lang,
+                    min_gap_sec=1.8,
+                    max_heals=2,
                 )
-                for cue_start, cue_end, cue_text, _avg_p, cue_words in split:
-                    cleaned = (cue_text or "").strip()
-                    if cleaned:
-                        cues.append((float(cue_start), float(cue_end), cleaned, cue_words))
-            elif raw_text:
-                cues.append((float(window.start_sec), float(window.end_sec), raw_text, []))
 
-            if not cues:
+            if words:
+                if carried_words:
+                    stitched = stitcher.stitch(
+                        carried_words,
+                        words,
+                        allow_trim_prev=True,
+                        boundary_sec=carried_boundary_sec,
+                        language=effective_lang,
+                    ).merged
+                else:
+                    stitched = list(words)
+
+                next_win = windows[w_idx + 1] if (w_idx + 1) < total_wins else None
+                overlaps_next = (
+                    next_win is not None
+                    and float(next_win.start_sec) < float(window.end_sec) + 0.40
+                )
+                if overlaps_next and next_win is not None:
+                    overlap_span = max(0.0, float(window.end_sec) - float(next_win.start_sec))
+                    committed, carried_words = split_committed_and_holdback_words(
+                        stitched,
+                        chunk_end_sec=float(window.end_sec),
+                        is_final_chunk=False,
+                        holdback_sec=max(1.2, overlap_span + 0.45),
+                        max_holdback_sec=4.0,
+                        silence_flush_margin_sec=0.45,
+                    )
+                    carried_boundary_sec = 0.5 * (float(window.end_sec) + float(next_win.start_sec))
+                else:
+                    committed = stitched
+                    carried_words = []
+                    carried_boundary_sec = None
+
+                yield from _emit_word_slice(committed)
                 continue
 
+            # 단어 타임스탬프가 없는 특수/폴백 출력 처리
+            if carried_words:
+                yield from _emit_word_slice(carried_words)
+                carried_words = []
+                carried_boundary_sec = None
+            if not raw_text:
+                continue
+            if options.enable_hallucination_filter and is_hallucinated_text(raw_text):
+                continue
             chunk_profile = compute_chunk_speech_profile(window.audio, _SAMPLE_RATE)
-            for cue_start, cue_end, cue_text, cue_words in cues:
-                if cancel_check and cancel_check():
-                    return
-                if options.enable_hallucination_filter and is_hallucinated_text(cue_text):
+            onset_abs = detect_speech_onset_in_profile(
+                float(window.start_sec),
+                float(window.end_sec),
+                text=raw_text,
+                profile=chunk_profile,
+                profile_start_sec=window.start_sec,
+            )
+            eff_end = max(round(onset_abs + 0.05, 3), round(float(window.end_sec), 3))
+            cand_seg = AsrSegment(
+                index=idx,
+                start_sec=onset_abs,
+                end_sec=eff_end,
+                text=raw_text,
+                language=effective_lang,
+                words=[],
+                speech_onset_sec=onset_abs,
+            )
+            if prev_emitted_seg is not None:
+                _upd_prev, cand_seg = trim_adjacent_phrase_overlap_pair(
+                    prev_emitted_seg.text,
+                    float(prev_emitted_seg.end_sec),
+                    cand_seg,
+                    max_gap_sec=0.55,
+                )
+                if not cand_seg.text.strip():
                     continue
-                onset_abs = detect_speech_onset_in_profile(
-                    cue_start,
-                    cue_end,
-                    text=cue_text,
-                    profile=chunk_profile,
-                    profile_start_sec=window.start_sec,
-                )
-                eff_end = max(round(onset_abs + 0.05, 3), round(cue_end, 3))
-                cand_seg = AsrSegment(
-                    index=idx,
-                    start_sec=onset_abs,
-                    end_sec=eff_end,
-                    text=cue_text,
-                    language=effective_lang,
-                    words=cue_words,
-                    speech_onset_sec=onset_abs,
-                )
-                if prev_emitted_seg is not None:
-                    _upd_prev, cand_seg = trim_adjacent_phrase_overlap_pair(
-                        prev_emitted_seg.text,
-                        float(prev_emitted_seg.end_sec),
-                        cand_seg,
-                        max_gap_sec=0.55,
-                    )
-                    if not cand_seg.text.strip():
-                        continue
-                prev_emitted_seg = cand_seg
-                yield cand_seg
-                idx += 1
+            prev_emitted_seg = cand_seg
+            yield cand_seg
+            idx += 1
+
+        if carried_words and not (cancel_check and cancel_check()):
+            yield from _emit_word_slice(carried_words)
 
     @staticmethod
     def _has_active_speech_energy(audio_slice: np.ndarray, *, min_active_sec: float = 0.25) -> bool:
         """오디오 조각에 20ms 프레임 기준 유효 발화 에너지가 충분히 존재하는지 판별합니다."""
-        if audio_slice is None or len(audio_slice) < int(0.30 * _SAMPLE_RATE):
-            return False
-        hop = int(0.01 * _SAMPLE_RATE)
-        win = int(0.02 * _SAMPLE_RATE)
-        if len(audio_slice) < win:
-            return False
-        peak = float(np.max(np.abs(audio_slice)))
-        if peak < 0.018:
-            return False
-        active_frames = 0
-        for pos in range(0, len(audio_slice) - win + 1, hop):
-            frame_rms = float(np.sqrt(np.mean(np.square(audio_slice[pos : pos + win]))))
-            if frame_rms >= 0.009:
-                active_frames += 1
-        return (active_frames * 0.01) >= min_active_sec
+        return has_active_speech_energy(
+            audio_slice,
+            sample_rate=_SAMPLE_RATE,
+            min_active_sec=min_active_sec,
+        )
 
     @staticmethod
     def _strip_tdt_silence_burst_tail(

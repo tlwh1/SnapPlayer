@@ -239,7 +239,7 @@ ASR_PRESETS: dict[str, dict] = {
         "vad_parameters": {
             "threshold": 0.28,
             "min_speech_duration_ms": 140,
-            "max_speech_duration_s": 12.0,
+            "max_speech_duration_s": 26.0,
             "min_silence_duration_ms": 250,
             "speech_pad_ms": 150,
         },
