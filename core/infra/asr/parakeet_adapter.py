@@ -297,13 +297,23 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
         notified_lang = False
         idx = 0
         prev_emitted_seg: Optional[AsrSegment] = None
+        committed_tail_words: list[AsrWord] = []
         carried_words: list[AsrWord] = []
         carried_boundary_sec: Optional[float] = None
 
         def _emit_word_slice(word_slice: list[AsrWord]) -> Iterator[AsrSegment]:
-            nonlocal idx, prev_emitted_seg
+            nonlocal idx, prev_emitted_seg, committed_tail_words
             if not word_slice:
                 return
+            cutoff = float(word_slice[-1].end_sec) - 7.0
+            merged_tail = [*committed_tail_words, *word_slice]
+            tail_keep_from = 0
+            for t_i in range(len(merged_tail) - 1, -1, -1):
+                if float(merged_tail[t_i].end_sec) < cutoff:
+                    tail_keep_from = t_i + 1
+                    break
+            committed_tail_words = merged_tail[tail_keep_from:]
+
             split = split_words_to_cues(
                 word_slice,
                 lang=effective_lang,
@@ -391,6 +401,17 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
                 )
 
             if words:
+                # 1) 이미 확정 발행된 직전 윈도우 단어 꼬리와의 오버랩 선두 제거
+                if committed_tail_words:
+                    words = stitcher.stitch(
+                        committed_tail_words,
+                        words,
+                        allow_trim_prev=False,
+                        boundary_sec=float(window.start_sec),
+                        language=effective_lang,
+                    ).kept_next
+
+                # 2) 직전 윈도우의 미완결 보류 꼬리가 있으면 Center-Crop 봉합
                 if carried_words:
                     stitched = stitcher.stitch(
                         carried_words,

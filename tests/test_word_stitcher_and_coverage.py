@@ -200,3 +200,59 @@ def test_coverage_guard_detects_and_heals_active_speech_gap_while_ignoring_silen
     )
     assert healed_cnt == 1
     assert [w.text for w in healed_words] == ["Hello", "there.", "Recovered", "missing", "speech."]
+
+
+def test_word_stitcher_matches_compound_suffix_split_and_blocks_backward_word_leak() -> None:
+    stitcher = TimeAwareWordStitcher()
+
+    # 복합어 분리 ('ChatGPT.' vs 'Chat' 'GPT'): suffix 일치 앵커로 'GPT' 중복 제거
+    prev = _mk_words([
+        ("understand,", 43.84, 44.49),
+        ("like", 44.49, 44.80),
+        ("ChatGPT.", 44.80, 45.69),
+    ])
+    nxt = _mk_words([
+        ("like", 44.56, 44.80),
+        ("chat", 44.80, 45.16),
+        ("GPT", 45.16, 46.20),
+        ("and", 46.20, 46.40),
+        ("then", 46.40, 46.65),
+    ])
+    res = stitcher.stitch(prev, nxt, allow_trim_prev=False, boundary_sec=45.82, language="en")
+    assert res.used_anchor is True
+    assert [w.text for w in res.kept_next] == ["and", "then"]
+
+
+def test_coalesce_carry_forward_preserves_word_timestamps() -> None:
+    from core.infra.asr.segment_coalescer import coalesce_asr_segments
+
+    seg1 = AsrSegment(
+        index=1,
+        start_sec=10.0,
+        end_sec=12.0,
+        text="First sentence. And then",
+        language="en",
+        words=_mk_words([
+            ("First", 10.0, 10.5),
+            ("sentence.", 10.5, 11.2),
+            ("And", 11.2, 11.6),
+            ("then", 11.6, 12.0),
+        ]),
+    )
+    seg2 = AsrSegment(
+        index=2,
+        start_sec=12.05,
+        end_sec=13.5,
+        text="we continue.",
+        language="en",
+        words=_mk_words([
+            ("we", 12.05, 12.6),
+            ("continue.", 12.6, 13.5),
+        ]),
+    )
+    out = coalesce_asr_segments([seg1, seg2])
+    assert len(out) == 2
+    assert out[0].text == "First sentence."
+    assert [w.text for w in out[0].words] == ["First", "sentence."]
+    assert out[1].text == "And then we continue."
+    assert [w.text for w in out[1].words] == ["And", "then", "we", "continue."]

@@ -169,9 +169,20 @@ class ChunkWordBoundaryCoordinator:
         if not _segments_have_words(seg_list):
             return seg_list
 
-        eff_lang = language or seg_list[0].language or self.holdback_lang or "en"
+        # 대용량 청크(90~360s)에서 이음매 구간(chunk_start + 6.5s)만 국소 재정렬해
+        # 후속 세그먼트의 발화 시작점(speech_onset_sec)·화자 프로파일을 원본 그대로 보존
+        seam_limit = float(chunk_start) + 6.5
+        split_idx = 0
+        for idx, s in enumerate(seg_list):
+            if float(s.start_sec) > seam_limit and split_idx >= 1:
+                break
+            split_idx = idx + 1
+        head_segs = seg_list[:split_idx]
+        rest_segs = seg_list[split_idx:]
+
+        eff_lang = language or head_segs[0].language or self.holdback_lang or "en"
         next_words: list[AsrWord] = []
-        for s in seg_list:
+        for s in head_segs:
             next_words.extend(s.words)
 
         saved_meta = self.holdback_meta
@@ -199,12 +210,13 @@ class ChunkWordBoundaryCoordinator:
         else:
             final_words = cleaned_next
 
-        return self._rebuild_segments_from_words(
+        rebuilt_head = self._rebuild_segments_from_words(
             final_words,
-            seg_list,
+            head_segs,
             language=eff_lang,
             default_meta=saved_meta,
         )
+        return [*rebuilt_head, *rest_segs]
 
     def apply_trailing_holdback(
         self,
@@ -223,21 +235,41 @@ class ChunkWordBoundaryCoordinator:
             return seg_list
 
         eff_lang = language or seg_list[-1].language or "en"
-        all_words: list[AsrWord] = []
-        for s in seg_list:
-            all_words.extend(s.words)
+        if is_final_chunk:
+            self.holdback_words.clear()
+            tail_added = [w for s in seg_list for w in s.words]
+            if tail_added:
+                self.committed_tail_words = _trim_tail_window(
+                    [*self.committed_tail_words, *tail_added],
+                    window_sec=self.tail_keep_sec,
+                )
+            return seg_list
+
+        # Holdback 대상(청크 끝 max_holdback_sec + 여유 1.5s 이내) 세그먼트만 국소 분리
+        tail_cutoff = float(chunk_end) - max(self.max_holdback_sec + 1.5, 5.5)
+        tail_seg_idx = len(seg_list)
+        for idx in range(len(seg_list) - 1, -1, -1):
+            if float(seg_list[idx].end_sec) < tail_cutoff:
+                break
+            tail_seg_idx = idx
+        front_segs = seg_list[:tail_seg_idx]
+        tail_segs = seg_list[tail_seg_idx:]
+
+        tail_words: list[AsrWord] = []
+        for s in tail_segs:
+            tail_words.extend(s.words)
 
         committed_words, hold_words = split_committed_and_holdback_words(
-            all_words,
+            tail_words,
             chunk_end_sec=float(chunk_end),
-            is_final_chunk=bool(is_final_chunk),
+            is_final_chunk=False,
             holdback_sec=self.holdback_sec,
             max_holdback_sec=self.max_holdback_sec,
             silence_flush_margin_sec=self.silence_flush_margin_sec,
         )
 
         if hold_words:
-            last_seg = seg_list[-1]
+            last_seg = tail_segs[-1]
             self.holdback_words = list(hold_words)
             self.holdback_lang = eff_lang
             self.holdback_meta = (
@@ -248,22 +280,24 @@ class ChunkWordBoundaryCoordinator:
         else:
             self.holdback_words.clear()
 
-        if committed_words:
+        front_words = [w for s in front_segs for w in s.words]
+        if front_words or committed_words:
             self.committed_tail_words = _trim_tail_window(
-                [*self.committed_tail_words, *committed_words],
+                [*self.committed_tail_words, *front_words, *committed_words],
                 window_sec=self.tail_keep_sec,
             )
 
         if not hold_words:
             return seg_list
         if not committed_words:
-            return []
+            return front_segs
 
-        return self._rebuild_segments_from_words(
+        rebuilt_tail = self._rebuild_segments_from_words(
             committed_words,
-            seg_list,
+            tail_segs,
             language=eff_lang,
         )
+        return [*front_segs, *rebuilt_tail]
 
     def record_committed_segments(
         self,

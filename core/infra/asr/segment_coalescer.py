@@ -406,6 +406,39 @@ def _try_carry_forward_sentence_tail(
     ratio = max(0.15, min(0.88, len(head) / float(len(head) + len(tail))))
     split_t = round(float(prev.start_sec) + p_span * ratio, 3)
 
+    head_words: list[AsrWord] = []
+    tail_prev_words: list[AsrWord] = []
+    if prev.words:
+        if not spaceless:
+            head_tok_cnt = len(head.split())
+            if 0 < head_tok_cnt < len(prev.words):
+                head_words = list(prev.words[:head_tok_cnt])
+                tail_prev_words = list(prev.words[head_tok_cnt:])
+            else:
+                head_words = [
+                    w for w in prev.words
+                    if 0.5 * (float(w.start_sec) + float(w.end_sec)) <= split_t
+                ]
+                tail_prev_words = [
+                    w for w in prev.words
+                    if 0.5 * (float(w.start_sec) + float(w.end_sec)) > split_t
+                ]
+        else:
+            head_words = [
+                w for w in prev.words
+                if 0.5 * (float(w.start_sec) + float(w.end_sec)) <= split_t
+            ]
+            tail_prev_words = [
+                w for w in prev.words
+                if 0.5 * (float(w.start_sec) + float(w.end_sec)) > split_t
+            ]
+        if tail_prev_words:
+            split_t = round(float(tail_prev_words[0].start_sec), 3)
+        elif head_words:
+            split_t = round(float(head_words[-1].end_sec), 3)
+    new_prev_words = head_words
+    new_cur_words = tail_prev_words + list(cur.words or [])
+
     new_prev = AsrSegment(
         index=prev.index,
         start_sec=prev.start_sec,
@@ -414,6 +447,7 @@ def _try_carry_forward_sentence_tail(
         language=prev.language,
         avg_logprob=prev.avg_logprob,
         no_speech_prob=prev.no_speech_prob,
+        words=new_prev_words,
         speaker=prev.speaker,
         speaker_gender=prev.speaker_gender,
         voice_id=prev.voice_id,
@@ -427,6 +461,7 @@ def _try_carry_forward_sentence_tail(
         language=cur.language or prev.language,
         avg_logprob=cur.avg_logprob,
         no_speech_prob=cur.no_speech_prob,
+        words=new_cur_words,
         speaker=cur.speaker or prev.speaker,
         speaker_gender=cur.speaker_gender or prev.speaker_gender,
         voice_id=cur.voice_id or prev.voice_id,

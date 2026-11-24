@@ -62,13 +62,17 @@ def _token_match_score(
         base = 2.4 if (not spaceless and p_norm in _SHORT_FUNCTION_WORDS and len(p_norm) <= 2) else 3.2
         return base - time_penalty, True
 
-    # 음운/철자 변형(예: kinda↔kind, nabi↔namibia, workshop↔workshops) 허용
+    # 음운/철자 변형 및 복합어 접미/접두 분리(예: kinda↔kind, ChatGPT↔Chat+GPT, workflow↔flow) 허용
     min_len = min(len(p_norm), len(n_norm))
     if not spaceless and min_len >= 3:
         if p_norm.startswith(n_norm) or n_norm.startswith(p_norm):
             ratio = min_len / float(max(len(p_norm), len(n_norm)))
-            if ratio >= 0.58:
+            if ratio >= 0.58 or (min_len >= 4 and ratio >= 0.50):
                 return 2.35 * ratio + 0.55 - time_penalty, True
+        if p_norm.endswith(n_norm) or n_norm.endswith(p_norm):
+            ratio = min_len / float(max(len(p_norm), len(n_norm)))
+            if ratio >= 0.42 and dt <= 0.75:
+                return 2.20 * ratio + 0.50 - time_penalty, True
         sim = SequenceMatcher(None, p_norm, n_norm).ratio()
         if sim >= 0.72:
             return 2.6 * sim - time_penalty, True
@@ -175,10 +179,12 @@ class TimeAwareWordStitcher:
                 pi_cut, ni_cut = self._select_center_anchor(
                     prev_tail, next_head, matched_pairs, boundary_sec=boundary_sec
                 )
+                ni_cut = self._consume_split_compound_tail(prev_tail[pi_cut], next_list, ni_cut)
                 kept_prev = prev_list[: p_off + pi_cut + 1]
                 kept_next = next_list[ni_cut + 1 :]
             else:
-                _pi_last, ni_last = matched_pairs[-1]
+                pi_last, ni_last = matched_pairs[-1]
+                ni_last = self._consume_split_compound_tail(prev_tail[pi_last], next_list, ni_last)
                 kept_prev = prev_list
                 kept_next = next_list[ni_last + 1 :]
             return StitchResult(
@@ -205,7 +211,15 @@ class TimeAwareWordStitcher:
                     kept_prev = prev_list[:p_off]
             else:
                 kept_prev = prev_list
-                kept_next = [w for w in next_list if _word_mid_sec(w) > prev_end - 0.04]
+                kept_next = [
+                    w
+                    for w in next_list
+                    if _word_mid_sec(w) > prev_end - 0.04
+                    and (
+                        float(w.start_sec) >= prev_end - 0.12
+                        or (prev_end - float(w.start_sec)) <= 0.50 * max(0.05, float(w.end_sec) - float(w.start_sec))
+                    )
+                ]
             return StitchResult(kept_prev=kept_prev, kept_next=kept_next, used_anchor=False)
 
         return StitchResult(kept_prev=prev_list, kept_next=next_list, used_anchor=False)
@@ -311,7 +325,7 @@ class TimeAwareWordStitcher:
             if best_score >= 6.0 and tail_remain <= 8 and first_ni <= 8:
                 return True
 
-        # 단일 단어 매칭 (예: 'Adam' / 'Adam had been', 'Pretty' / 'Pretty much'):
+        # 단일 단어 매칭 (예: 'Adam' / 'Adam had been', 'ChatGPT' / 'Chat GPT'):
         # 엄격한 경계 근접성 + 시간 근접성 조건을 만족할 때만 1단어 중복 제거 허용
         if len(pairs) == 1:
             pi, ni = pairs[0]
@@ -319,12 +333,29 @@ class TimeAwareWordStitcher:
             nw = next_head[ni]
             p_norm = normalize_word_token(pw.text)
             n_norm = normalize_word_token(nw.text)
-            if not p_norm or p_norm != n_norm:
+            if not p_norm or not n_norm:
                 return False
             dt = abs(_word_mid_sec(pw) - _word_mid_sec(nw))
             tail_remain = (len(prev_tail) - 1) - pi
             if tail_remain > 2 or ni > 2:
                 return False
+            if p_norm != n_norm:
+                # 경계 바로 맞닿은 복합어/접미어 분할('chatgpt' ↔ 'gpt') 허용
+                min_l = min(len(p_norm), len(n_norm))
+                is_compound = (
+                    (not spaceless)
+                    and min_l >= 3
+                    and tail_remain == 0
+                    and ni <= 1
+                    and dt <= 0.60
+                    and (
+                        p_norm.endswith(n_norm)
+                        or n_norm.endswith(p_norm)
+                        or p_norm.startswith(n_norm)
+                        or n_norm.startswith(p_norm)
+                    )
+                )
+                return is_compound
             if spaceless:
                 return len(p_norm) >= 2 and dt <= 0.45
             if p_norm in _SHORT_FUNCTION_WORDS and len(p_norm) <= 2:
@@ -332,6 +363,25 @@ class TimeAwareWordStitcher:
             return len(p_norm) >= 2 and dt <= 0.55
 
         return False
+
+    @staticmethod
+    def _consume_split_compound_tail(
+        anchor_prev: AsrWord,
+        next_list: Sequence[AsrWord],
+        ni_idx: int,
+    ) -> int:
+        """이전 1단어 복합어('ChatGPT')가 다음 청크에서 2토큰('chat'+'GPT')으로 쪼개진 경우 뒷토큰까지 소비합니다."""
+        if ni_idx + 1 >= len(next_list):
+            return ni_idx
+        p_norm = normalize_word_token(anchor_prev.text)
+        n1 = normalize_word_token(next_list[ni_idx].text)
+        n2 = normalize_word_token(next_list[ni_idx + 1].text)
+        if not p_norm or not n1 or not n2:
+            return ni_idx
+        if len(p_norm) > len(n1) and p_norm == f"{n1}{n2}":
+            if abs(_word_mid_sec(anchor_prev) - _word_mid_sec(next_list[ni_idx + 1])) <= 0.85:
+                return ni_idx + 1
+        return ni_idx
 
     @staticmethod
     def _select_center_anchor(
