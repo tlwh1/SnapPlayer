@@ -595,3 +595,26 @@ def test_live_session_auto_register_uses_reference_subtitles_in_asr_mode(tmp_pat
     # 2차 호출 시 중복 프로브 없이 즉시 스킵
     sess._ensure_auto_register_resolved(source_lang="en", sample_source="first_asr_chunk")
     assert ref_called["n"] == 1
+
+
+def test_interjection_wa_not_mangled_into_wayo_in_polite_mode() -> None:
+    # 단독 감탄사 '와!' / '와.' / '와, ...' 는 중립(None)으로 보존되어 '와요!' 로 변하지 않아야 함
+    assert detect_korean_register("와!") is None
+    assert detect_korean_register("와.") is None
+    assert detect_korean_register("와우!") is None
+    assert convert_korean_register("와!", "polite") == "와!"
+    assert convert_korean_register("와.", "polite") == "와."
+    assert convert_korean_register("와우!", "polite") == "와우!"
+    assert convert_korean_register("와, 정말 대박이야.", "polite") == "와, 정말 대박이에요."
+    assert convert_korean_register("와, 진짜 멋졌어.", "polite") == "와, 진짜 멋졌어요."
+
+    # LLM이 과잉 요체('와요!'/'와요.')로 출력한 감탄사 오역도 '와!'/'와.' 로 교정 (의문문 '와요?'는 유지)
+    assert convert_korean_register("와요!", "polite") == "와!"
+    assert convert_korean_register("와요.", "polite") == "와."
+    assert convert_korean_register("와요?", "polite") == "와요?"
+
+    # 실제 동사(앞 어절 동반 '이리 와', '빨리 와', '집에 와')는 여전히 정상 요체 변환
+    assert detect_korean_register("이리 와.") == "casual"
+    assert detect_korean_register("빨리 와!") == "casual"
+    assert convert_korean_register("이리 와.", "polite") == "이리 와요."
+    assert convert_korean_register("빨리 와!", "polite") == "빨리 와요!"

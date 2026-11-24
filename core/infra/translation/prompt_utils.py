@@ -290,7 +290,7 @@ def _language_pair_style_rule(
     )
     if src_l == "english" and is_ko_tgt:
         reg_clause = (
-            "use natural polite speech (~해요/~예요체) consistently for EVERY sentence — NEVER use 반말 (~어/~야/~지/~네) or stiff ~습니다; "
+            "use natural polite speech (~해요/~예요체) consistently for EVERY sentence — NEVER use 반말 (~어/~야/~지/~네) or stiff ~습니다, and keep pure exclamations/interjections natural without forcing -요 (e.g., '와!/와우!/오!/아!', NEVER awkward '와요!'); "
             if register_mode == "polite"
             else "use natural casual speech (자연스러운 반말 ~어/~야/~지/~네) consistently for EVERY sentence (including every sentence inside multi-sentence lines): use plain 1st-person pronouns ('나/내가/나랑/우리' and '내 이름은/내 새로운/내 전체' — NEVER humble '저/제가/저랑/제 이름은/제 새로운'), for 2nd-person 'you' omit naturally or use '네가/네/너/너한테' (NEVER stiff '당신/당신의/당신이'), use plain helper verbs ('보여줄게/알려줄게/안내해 줄게' — NEVER humble '보여드릴게/안내해 드릴게'), omit listener honorific '-시-' ('볼 수 있을 거야', '마음에 든다면' instead of '보실 수 있을꺼야', '마음에 드신다면'), NEVER use polite endings (~요/~죠/~세요/~습니다), and write standard '-ㄹ 거야' spacing (NEVER '-ㄹ꺼야'); "
             if register_mode == "casual"
@@ -1332,7 +1332,7 @@ def build_translategemma_translation_messages(
     reg_mode = _hinted_register_mode(line_hints)
     if is_ko_tgt:
         reg_note = (
-            " Keep EVERY sentence in natural polite spoken Korean (~해요/~예요체 consistently; NEVER use 반말 or stiff narrative ~다)."
+            " Keep EVERY sentence in natural polite spoken Korean (~해요/~예요체 consistently; NEVER use 반말 or stiff narrative ~다), and keep pure exclamations natural without forcing -요 (e.g., '와!/와우!', NEVER '와요!')."
             if reg_mode == "polite"
             else (
                 " Keep EVERY sentence in natural conversational casual Korean (구어체 반말 ~어/~야/~지; use '나/내가' and '네가/네' instead of '저/제가' or '당신/당신의', omit '-시-', NEVER use stiff written narrative ~다 endings like ~했다/~았다)."

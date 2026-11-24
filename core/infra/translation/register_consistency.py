@@ -87,7 +87,7 @@ _CASUAL_END_RE = re.compile(
     r"|[가-힣]*(?:잖아|거든|던데|는데|더라고|할게|줄게|갈게|볼게|올게|먹을게|할래|갈래|볼래|줄래|먹을래)"
     rf"|[가-힣]*(?:{_COMMON_HAE_PREDICATE_STEMS})해"
     r"|[가-힣]+(?:어야|아야|여야|해야|돼|해|줘|봐|냐|니)"
-    r"|(?:돼|줘|봐|와)"
+    r"|(?:돼|줘|봐)"
     r"|(?:이리|다녀|가져|들어|갔다)와"
     rf"|(?:{_CASUAL_YA_NOUNS})야"
     r"|[A-Za-z0-9]+야"
@@ -186,6 +186,11 @@ def _detect_clause_register(clause: str) -> Optional[str]:
         return "casual"
     if last_tok == "해" and re.search(r"[가-힣]+(?:면|아|어|야|까|게|고|도|만|잘|못|안)\s+해$", body):
         return "casual"
+    if last_tok == "와" and re.search(
+        r"(?:이리|저리|여기|거기|저기|어서|빨리|같이|함께|다시|돌아|내려|올라|나|들어|[가-힣]+(?:에|로|까지|부터|랑|하고))\s+와$",
+        body,
+    ):
+        return "casual"
 
     return None
 
@@ -242,7 +247,7 @@ _CASUAL_TO_POLITE_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"([가-힣]*(?:잖아|거든|던데|는데|더라고))$"), r"\1요"),
     (re.compile(rf"([가-힣]*(?:{_COMMON_HAE_PREDICATE_STEMS})해)$"), r"\1요"),
     (re.compile(r"([가-힣]+(?:할게|줄게|갈게|볼게|올게|할래|갈래|볼래|줄래|나눠줘|보여줘|알려줘|도와줘|해봐|가봐|와봐|해야해|해야돼))$"), r"\1요"),
-    (re.compile(r"^(줘|봐|해|돼|와)$"), r"\1요"),
+    (re.compile(r"^(줘|봐|해|돼)$"), r"\1요"),
 )
 
 _POLITE_TO_CASUAL_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -344,6 +349,8 @@ def _convert_last_token(last_tok: str, target_register: str) -> Optional[str]:
             return f"{last_tok}요"
         if len(last_tok) >= 2 and last_tok.endswith("다") and _is_past_or_exist_stem(last_tok[-2]):
             return f"{last_tok[:-1]}어요"
+        if last_tok == "와":
+            return "와요"
         for pat, repl in _CASUAL_TO_POLITE_TABLE:
             if pat.search(last_tok):
                 # `-이야` -> `-이에요` 는 직전 음절 받침 여부 검증
@@ -637,6 +644,10 @@ def _convert_single_clause(
     last_space = max(body.rfind(" "), body.rfind("\n"), body.rfind("\t"))
     prefix = body[: last_space + 1] if last_space >= 0 else ""
     last_tok = body[last_space + 1 :] if last_space >= 0 else body
+
+    # 단독 감탄사 '와!'가 과잉 요체('와요!'/'와요.')로 번역된 경우(의문문 '와요?' 제외) 자연스러운 감탄사로 교정
+    if target_register == "polite" and last_space < 0 and body == "와요" and "?" not in punct:
+        return f"와{punct}"
 
     if harmonize_formal and target_register == "polite" and last_tok.endswith(("합니다", "됩니다", "있습니다", "없습니다")):
         for pat, repl in _FORMAL_TO_HAEYO_TABLE:
