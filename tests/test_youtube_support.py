@@ -255,6 +255,7 @@ def test_youtube_resolver_prefers_progressive_mp4_and_m4a_audio(monkeypatch: pyt
         "duration": 635,
         "thumbnail": "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg",
         "uploader": "Blender Foundation",
+        "channel_url": "https://www.youtube.com/@BlenderFoundation",
         "is_live": False,
         "formats": [
             {
@@ -296,6 +297,7 @@ def test_youtube_resolver_prefers_progressive_mp4_and_m4a_audio(monkeypatch: pyt
     assert info1.playback_url == "https://video.example/18.mp4"
     assert info1.audio_url == "https://audio.example/139.m4a"
     assert info1.title == "Big Buck Bunny: 60fps?"
+    assert info1.channel_url == "https://www.youtube.com/@BlenderFoundation"
     assert info2 is info1
     assert run_count == 1  # TTL 캐시 적중
 

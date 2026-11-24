@@ -224,6 +224,20 @@ function needsMediaTitleTranslationClient(title, targetLang) {
   return /[가-힣\u3040-\u30ff\u4e00-\u9fff]/.test(clean);
 }
 
+function sanitizeExternalHttpUrl(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!/^https?:\/\//i.test(s)) return "";
+  return s;
+}
+
+function resolveYoutubeChannelHref(meta, uploaderName) {
+  const direct = sanitizeExternalHttpUrl(meta?.channel_url || meta?.uploader_url);
+  if (direct) return direct;
+  const cleanName = String(uploaderName || "").trim();
+  if (!cleanName) return "";
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanName)}`;
+}
+
 function syncLiveHeaderTitle() {
   const titleEl = el("liveHeaderTitle");
   const progressWrap = el("liveWorkProgressWrap");
@@ -233,17 +247,36 @@ function syncLiveHeaderTitle() {
   const translated =
     state.liveTranslatedMediaLang === tgtLang ? String(state.liveTranslatedMediaTitle || "").trim() : "";
   const displayTitle = path ? translated || rawTitle : "";
+  const meta = state.liveMediaMeta && typeof state.liveMediaMeta === "object" ? state.liveMediaMeta : {};
+  const ytHref = path && isYouTubeUrl(path)
+    ? sanitizeExternalHttpUrl(meta.webpage_url || path)
+    : "";
 
   if (titleEl) {
     if (titleEl.textContent !== displayTitle) {
       titleEl.textContent = displayTitle;
     }
-    const nextTip =
+    const baseTip =
       translated && rawTitle && translated !== rawTitle
         ? `${translated}\n원제: ${rawTitle}`
         : displayTitle;
+    const nextTip = ytHref && baseTip
+      ? `${baseTip}\n클릭 시 새 탭에서 YouTube 영상 열기 ↗`
+      : baseTip;
     if (titleEl.title !== nextTip) {
       titleEl.title = nextTip;
+    }
+    titleEl.classList.toggle("is-link", Boolean(ytHref && displayTitle));
+    if (ytHref && displayTitle) {
+      if (typeof titleEl.setAttribute === "function") {
+        titleEl.setAttribute("href", ytHref);
+      } else {
+        titleEl.href = ytHref;
+      }
+    } else if (typeof titleEl.removeAttribute === "function") {
+      titleEl.removeAttribute("href");
+    } else {
+      titleEl.href = "";
     }
   }
   if (progressWrap) {
@@ -324,7 +357,13 @@ function syncLiveMediaMetaBar() {
   if (isYt) {
     const uploader = String(meta.uploader || "").trim();
     if (uploader) {
-      items.push({ text: uploader, cls: "is-channel" });
+      const channelHref = resolveYoutubeChannelHref(meta, uploader);
+      items.push({
+        text: uploader,
+        cls: channelHref ? "is-channel is-link" : "is-channel",
+        href: channelHref,
+        title: channelHref ? `새 탭에서 '${uploader}' 유튜브 채널 홈 열기 ↗` : uploader,
+      });
     }
     if (meta.is_live) {
       items.push({ text: "실시간 스트림", cls: "" });
@@ -374,7 +413,14 @@ function syncLiveMediaMetaBar() {
   const titlePrefix = state.liveMediaTitle ? `${state.liveMediaTitle} — ` : "";
   barEl.title = `${titlePrefix}${items.map((it) => it.text).join(" · ")}`;
   textEl.innerHTML = items
-    .map((it) => `<span class="meta-item${it.cls ? ` ${it.cls}` : ""}">${escapeHtml(it.text)}</span>`)
+    .map((it) => {
+      const cls = it.cls ? ` ${it.cls}` : "";
+      if (it.href) {
+        const tipAttr = it.title ? ` title="${escapeHtml(it.title)}"` : "";
+        return `<a class="meta-item${cls}" href="${escapeHtml(it.href)}" target="_blank" rel="noopener noreferrer"${tipAttr}>${escapeHtml(it.text)}</a>`;
+      }
+      return `<span class="meta-item${cls}">${escapeHtml(it.text)}</span>`;
+    })
     .join('<span class="meta-sep" aria-hidden="true">·</span>');
 }
 

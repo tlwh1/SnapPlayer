@@ -43,6 +43,21 @@ from core.infra.media.youtube_formats import (
 )
 
 
+def _extract_youtube_channel_url(payload: Dict[str, Any]) -> str:
+    """yt-dlp JSON 페이로드에서 유튜버 채널 홈 URL을 안전하게 추출합니다."""
+    for key in ("channel_url", "uploader_url"):
+        raw = str(payload.get(key) or "").strip()
+        if raw.startswith(("https://", "http://")):
+            return raw
+    uploader_id = str(payload.get("uploader_id") or "").strip()
+    if uploader_id.startswith("@") and len(uploader_id) > 1:
+        return f"https://www.youtube.com/{uploader_id}"
+    channel_id = str(payload.get("channel_id") or "").strip()
+    if channel_id:
+        return f"https://www.youtube.com/channel/{channel_id}"
+    return ""
+
+
 class YouTubeResolver:
     """yt-dlp JSON 메타데이터/스트림 URL 해석 및 TTL 캐시 관리자."""
 
@@ -432,6 +447,7 @@ class YouTubeResolver:
                 paired_audio=paired_audio,
                 thumbnail=str(payload.get("thumbnail") or ""),
                 uploader=str(payload.get("uploader") or payload.get("channel") or ""),
+                channel_url=_extract_youtube_channel_url(payload),
                 upload_date=str(payload.get("upload_date") or "").strip(),
                 view_count=max(0, int(payload.get("view_count") or 0)) if str(payload.get("view_count") or "").isdigit() else 0,
                 is_live=bool(payload.get("is_live")),

@@ -1873,6 +1873,37 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   max-width: 190px;
 }
 
+.live-media-meta-bar .meta-item.is-channel.is-link {
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+
+.live-media-meta-bar .meta-item.is-channel.is-link::after {
+  content: "↗";
+  font-size: 10px;
+  color: #94a3b8;
+  opacity: 0.6;
+  margin-left: 2px;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, color 0.14s ease, transform 0.14s ease;
+}
+
+.live-media-meta-bar .meta-item.is-channel.is-link:hover,
+.live-media-meta-bar .meta-item.is-channel.is-link:focus-visible {
+  color: #38bdf8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  outline: none;
+}
+
+.live-media-meta-bar .meta-item.is-channel.is-link:hover::after,
+.live-media-meta-bar .meta-item.is-channel.is-link:focus-visible::after {
+  color: #38bdf8;
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
+
 .live-media-meta-bar .meta-sep {
   color: #64748b;
   flex-shrink: 0;
@@ -3759,8 +3790,9 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 
 .live-header-title {
   display: none;
-  flex: 1 1 160px;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3768,6 +3800,36 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   font-weight: 600;
   color: #e2e8f0;
   letter-spacing: -0.01em;
+  text-decoration: none;
+  cursor: default;
+}
+
+.live-header-title.is-link {
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+
+.live-header-title.is-link::after {
+  content: " ↗";
+  font-size: 11px;
+  font-weight: 500;
+  color: #94a3b8;
+  opacity: 0.55;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+
+.live-header-title.is-link:hover,
+.live-header-title.is-link:focus-visible {
+  color: #38bdf8;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  outline: none;
+}
+
+.live-header-title.is-link:hover::after,
+.live-header-title.is-link:focus-visible::after {
+  color: #38bdf8;
+  opacity: 1;
 }
 
 .buffer-panel.is-completed.has-header-title .live-header-title {

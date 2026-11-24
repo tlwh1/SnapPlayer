@@ -6,6 +6,7 @@ const vm = require("node:vm");
 
 function makeMockElement(id = "") {
   const classes = new Set();
+  const attrs = new Map();
   const childrenBySelector = new Map();
   const listeners = new Map();
   const elem = {
@@ -87,10 +88,10 @@ function makeMockElement(id = "") {
     focus() {},
     blur() {},
     select() {},
-    setAttribute() {},
-    removeAttribute() {},
-    getAttribute() { return ""; },
-    hasAttribute() { return false; },
+    setAttribute(k, v) { attrs.set(String(k), String(v)); },
+    removeAttribute(k) { attrs.delete(String(k)); },
+    getAttribute(k) { return attrs.get(String(k)) ?? ""; },
+    hasAttribute(k) { return attrs.has(String(k)); },
     getBoundingClientRect() { return { width: 800, height: 450, left: 0, top: 0, right: 800, bottom: 450 }; },
     closest() { return null; },
     play: async () => {},
@@ -869,11 +870,12 @@ test("syncLiveMediaMetaBar formats YouTube/local metadata and syncLiveWorkUI swi
   assert.equal(bar.classList.contains("is-empty"), true);
   assert.equal(text.textContent, "영상 정보 대기 중");
 
-  // 2) 유튜브 메타데이터 (채널 · 조회수 · 업로드일 · 화질 · 길이)
+  // 2) 유튜브 메타데이터 (채널 · 조회수 · 업로드일 · 화질 · 길이) + 채널 홈 새 탭 링크 검증
   state.liveVideoPath = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   state.liveMediaTitle = "Landscape Guide";
   state.liveMediaMeta = {
     uploader: "Nigel Danson",
+    channel_url: "https://www.youtube.com/@NigelDanson",
     view_count: 482103,
     upload_date: "20250314",
     duration_sec: 670,
@@ -881,7 +883,7 @@ test("syncLiveMediaMetaBar formats YouTube/local metadata and syncLiveWorkUI swi
   state.ytActiveQuality = "1080p";
   ctx.syncLiveMediaMetaBar();
   assert.equal(bar.classList.contains("is-empty"), false);
-  assert.match(text.innerHTML, /Nigel Danson/);
+  assert.match(text.innerHTML, /<a class="meta-item is-channel is-link" href="https:\/\/www\.youtube\.com\/@NigelDanson" target="_blank" rel="noopener noreferrer" title="새 탭에서 'Nigel Danson' 유튜브 채널 홈 열기 ↗">Nigel Danson<\/a>/);
   assert.match(text.innerHTML, /조회수 48\.2만회/);
   assert.match(text.innerHTML, /2025\.03\.14/);
   assert.match(text.innerHTML, /1080p/);
@@ -937,6 +939,9 @@ test("translateLiveMediaTitleAsync and syncLiveHeaderTitle display output-langua
   assert.equal(fetchCalls, 1);
   assert.equal(titleEl.textContent, "악천후 속 풍경 사진 촬영기");
   assert.match(titleEl.title, /원제: Photographing Landscapes in Challenging Weather/);
+  assert.match(titleEl.title, /새 탭에서 YouTube 영상 열기/);
+  assert.equal(titleEl.classList.contains("is-link"), true);
+  assert.equal(titleEl.getAttribute("href"), "https://www.youtube.com/watch?v=abc123def45");
   assert.equal(progressWrap.classList.contains("has-header-title"), true);
 
   // 이미 한국어 제목일 때는 추가 API 호출 없이 즉시 원제 표시
@@ -946,6 +951,13 @@ test("translateLiveMediaTitleAsync and syncLiveHeaderTitle display output-langua
   await ctx.translateLiveMediaTitleAsync();
   assert.equal(fetchCalls, 1);
   assert.equal(titleEl.textContent, "니콘 Z8 풍경 사진 실전 가이드");
+
+  // 로컬 영상일 때는 제목 링크 비활성화
+  state.liveVideoPath = "C:\\videos\\local_demo.mp4";
+  state.liveMediaTitle = "local_demo";
+  ctx.syncLiveHeaderTitle();
+  assert.equal(titleEl.classList.contains("is-link"), false);
+  assert.equal(titleEl.hasAttribute("href"), false);
 });
 
 test("YouTube link paste boots thumbnail overlay, waiting skeleton, and global paste shortcut immediately", async () => {
