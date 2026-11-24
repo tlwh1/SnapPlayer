@@ -179,23 +179,32 @@ class MelBandRoFormerAdapter(VocalSeparatorInterface):
                         return res
 
                     model_inst._run_roformer_model = _cancellable_roformer
-                if callable(orig_mdxc_run):
-                    def _cancellable_mdxc_run(*args: Any, **kwargs: Any) -> Any:
-                        if cancel_check():
-                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                        res = orig_mdxc_run(*args, **kwargs)
-                        if cancel_check():
-                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                        return res
+                elif callable(orig_mdxc_run):
+                    class _CancellableModuleProxy:
+                        """nn.Module 속성(.parameters 등)을 유지하면서 호출 경계마다 취소를 검사하는 프록시."""
 
-                    model_inst.model_run = _cancellable_mdxc_run
+                        def __init__(self, target: Any) -> None:
+                            self._target = target
+
+                        def __call__(self, *args: Any, **kwargs: Any) -> Any:
+                            if cancel_check():
+                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                            res = self._target(*args, **kwargs)
+                            if cancel_check():
+                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                            return res
+
+                        def __getattr__(self, name: str) -> Any:
+                            return getattr(self._target, name)
+
+                    model_inst.model_run = _CancellableModuleProxy(orig_mdxc_run)
             try:
                 generated = sep.separate(str(input_audio_path)) or []
             finally:
                 if model_inst is not None:
                     if callable(orig_roformer_run):
                         model_inst._run_roformer_model = orig_roformer_run
-                    if callable(orig_mdxc_run):
+                    if callable(orig_mdxc_run) and model_inst.model_run is not orig_mdxc_run:
                         model_inst.model_run = orig_mdxc_run
 
         if cancel_check and cancel_check():

@@ -415,11 +415,14 @@ def test_vocal_separation_service_and_roformer_cancel_mid_inference(
             self.output_dir = kwargs["output_dir"]
             self.model_instance = types.SimpleNamespace(
                 output_dir=kwargs["output_dir"],
+                model_run=types.SimpleNamespace(parameters=lambda: iter([types.SimpleNamespace(device="cpu")])),
                 _run_roformer_model=self._step_run,
             )
 
         def _step_run(self, _part: Any) -> str:
             nonlocal calls_made
+            # 실제 MDXCSeparator.demix처럼 model_run.parameters()가 항상 동작해야 함
+            assert next(self.model_instance.model_run.parameters()).device == "cpu"
             calls_made += 1
             batch_started.set()
             proceed_next_batch.wait(timeout=3.0)
