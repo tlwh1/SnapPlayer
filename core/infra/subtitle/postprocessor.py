@@ -45,14 +45,20 @@ def is_low_confidence_filler(
     text: str,
     avg_logprob: float | None = None,
     no_speech_prob: float | None = None,
+    *,
+    duration_sec: float | None = None,
 ) -> bool:
     """저신뢰 비언어적 발성·무의미 구어 필러('うん', 'あっ', 'um', 'uh' 등) 여부를 판별합니다."""
     cleaned = text.strip()
     if not cleaned:
         return False
-    is_filler = bool(_SHORT_KANA_FILLER_RE.match(cleaned) or _SHORT_EN_FILLER_RE.match(cleaned))
+    is_en_filler = bool(_SHORT_EN_FILLER_RE.match(cleaned))
+    is_filler = bool(_SHORT_KANA_FILLER_RE.match(cleaned) or is_en_filler)
     if not is_filler:
         return False
+    # Parakeet TDT/Qwen 등 logprob 미제공 백엔드에서 0.75초 이하 초단독 비언어 추임새('Uh', 'Um')는 자막 제외
+    if is_en_filler and duration_sec is not None and duration_sec <= 0.75:
+        return True
     if no_speech_prob is not None and no_speech_prob > 0.45:
         return True
     if avg_logprob is not None and avg_logprob < -0.52:

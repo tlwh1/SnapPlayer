@@ -512,7 +512,7 @@ def test_register_policy_fast_dense_chatter_chooses_casual_and_locks_session() -
         ["얘들아 안녕하세요.", "이거 진짜 대박이에요.", "가자."],
         source_lang="en",
     )
-    assert out[0] == "얘들아 안녕해." or detect_korean_register(out[0]) == "casual"
+    assert out[0] == "얘들아 안녕."
     assert out[1] == "이거 진짜 대박이야."
 
 
@@ -618,3 +618,32 @@ def test_interjection_wa_not_mangled_into_wayo_in_polite_mode() -> None:
     assert detect_korean_register("빨리 와!") == "casual"
     assert convert_korean_register("이리 와.", "polite") == "이리 와요."
     assert convert_korean_register("빨리 와!", "polite") == "빨리 와요!"
+
+
+def test_creator_opening_routes_to_polite_and_casual_never_produces_mixed_gibberish() -> None:
+    from core.infra.translation.register_policy import decide_auto_register_from_media
+
+    # 1) 유튜버 스폰서 감사/시청자 오프닝 영상은 자동 말투에서 해요체(polite)로 판정되어야 함
+    creator_segs = [
+        AsrSegment(1, 1.0, 5.0, "A big thanks goes out to Squarespace for sponsoring this week's video.", language="en"),
+        AsrSegment(2, 27.0, 29.0, "Well, hello, hello everybody.", language="en"),
+        AsrSegment(3, 29.0, 32.0, "Thank you so much for tuning in to this week's video.", language="en"),
+        AsrSegment(4, 32.0, 33.0, "Always appreciated.", language="en"),
+        AsrSegment(5, 33.0, 36.0, "As you can see, I'm in my office this week.", language="en"),
+    ]
+    decision = decide_auto_register_from_media(
+        creator_segs,
+        source_lang="en",
+        media_title="Camera Tech Weekly Update",
+        sample_source="first_asr_chunk",
+    )
+    assert decision.register == "polite"
+
+    # 2) 사용자가 직접 반말(casual)을 강제하더라도 혼합 존칭·직역('안녕해'/'와주셔서 감사해'/'제 사무실'/'감사드립니다') 0건
+    assert convert_korean_register("자, 안녕하세요, 여러분!", "casual") == "자, 안녕, 여러분!" or "안녕해" not in convert_korean_register("자, 안녕하세요, 여러분!", "casual")
+    assert convert_korean_register("자, 안녕해, 여러분!", "casual") == "자, 안녕, 여러분!"
+    assert convert_korean_register("이번 주 영상 보러 와주셔서 정말 감사해요.", "casual") == "이번 주 영상 보러 와줘서 정말 감사해."
+    assert convert_korean_register("보는 것처럼, 이번 주엔 제 사무실에 있네.", "casual") == "보는 것처럼, 이번 주엔 내 사무실에 있네."
+    assert convert_korean_register("이번 주 영상 후원해 주신 Squarespace에 정말 감사드립니다!", "casual") == "이번 주 영상 후원해 준 Squarespace에 정말 고마워!"
+    # 서수/관용 표현('제 1회', '제대로')은 '내'로 오변환하지 않음
+    assert convert_korean_register("제 1회 사진 공모전이야.", "casual") == "제 1회 사진 공모전이야."

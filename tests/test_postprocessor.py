@@ -93,6 +93,10 @@ def test_clean_colloquial_asr_text_and_english_filler_filtering() -> None:
 
     assert is_low_confidence_filler("Um.", avg_logprob=-0.62, no_speech_prob=0.1) is True
     assert is_low_confidence_filler("Uh,", avg_logprob=-0.20, no_speech_prob=0.55) is True
+    # Parakeet TDT 등 확률 미제공 모델에서도 0.75초 이하 단독 필러('Uh')는 자막 제외
+    assert is_low_confidence_filler("Uh", duration_sec=0.0) is True
+    assert is_low_confidence_filler("Um.", duration_sec=0.4) is True
+    assert is_low_confidence_filler("Hello.", duration_sec=0.4) is False
 
     filtered = filter_asr_segments(
         [

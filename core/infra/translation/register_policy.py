@@ -35,11 +35,14 @@ _EU_CASUAL_GRAMMAR_RE = re.compile(r"\b(?:mec|pote|tío|tía|wey|güey|alter|dig
 # ── 2) 화행·담화 스타일 (안내/강의/설명 vs 빠른 수다/친근 독백) ──
 _EN_POLITE_DISCOURSE_RE = re.compile(
     r"(?:"
-    r"\bwelcome\s+(?:back|to)\b"
+    r"\bwelcome\s+(?:back|to|everybody|everyone)\b"
+    r"|\b(?:hello|good\s+(?:morning|afternoon|evening))\s+(?:everybody|everyone|folks|friends|all)\b"
     r"|\bin\s+this\s+(?:video|tutorial|guide|lesson|course|episode|session|presentation)\b"
     r"|\btoday\s+(?:i'm|i\s+am|we're|we\s+are|i\s+will|we\s+will)\s+(?:going\s+to\s+|gonna\s+)?(?:show|walk|explain|teach|cover|discuss|demonstrate|share)\b"
     r"|\b(?:first\s+of\s+all|step\s+(?:one|two|three|1|2|3)|let's\s+take\s+a\s+look|as\s+you\s+can\s+see|keep\s+in\s+mind|in\s+conclusion|in\s+summary|for\s+example|notice\s+how)\b"
-    r"|\b(?:thank\s+you\s+(?:so\s+much\s+)?for\s+watching|thanks\s+for\s+watching|please\s+subscribe|ladies\s+and\s+gentlemen|good\s+(?:morning|afternoon|evening)\s+everyone)\b"
+    r"|\b(?:a\s+big\s+thanks\s+goes\s+out\s+to|thanks\s+goes\s+out\s+to|(?:for\s+)?sponsoring\s+(?:this|today's)\s+(?:week's\s+)?(?:video|episode))\b"
+    r"|\b(?:thank\s+you|thanks)\s+(?:so\s+much\s+)?for\s+(?:watching|tuning\s+in|joining|supporting)\b"
+    r"|\b(?:please\s+subscribe|ladies\s+and\s+gentlemen|always\s+appreciated)\b"
     r")",
     re.IGNORECASE,
 )
@@ -369,7 +372,11 @@ def resolve_auto_register(
     # 2) 화행·담화 성격 (안내·강의·설명 vs 수다·친근 구어)
     disc_total = evidence.polite_discourse_hits + evidence.casual_discourse_hits
     if disc_total >= 1:
-        p_share = min(1.0, evidence.polite_discourse_hits / 3.0)
+        p_share = (
+            min(1.6, 0.55 + 0.25 * evidence.polite_discourse_hits)
+            if evidence.casual_discourse_hits == 0 and evidence.polite_discourse_hits >= 2
+            else min(1.0, evidence.polite_discourse_hits / 3.0)
+        )
         c_share = min(1.0, evidence.casual_discourse_hits / 4.0)
         polite_score += config.weight_discourse * p_share
         casual_score += config.weight_discourse * c_share
@@ -379,6 +386,14 @@ def resolve_auto_register(
             reasons.append(f"친근 구어 화행({evidence.casual_discourse_hits}건)")
 
     # 3) 발화 속도·여백 비율 (말이 많고 빠르면 반말, 느리고 여백이 많으면 존대)
+    # 단, 반말 슬랭/메타 단서 없이 시청자 안내 화행(>=2)이 뚜렷한 컷편집 리뷰·강의는 속도 가중치를 감쇠
+    cut_edited_polite_host = (
+        evidence.polite_discourse_hits >= 2
+        and evidence.casual_discourse_hits == 0
+        and evidence.casual_grammar_hits == 0
+        and evidence.casual_meta_hits == 0
+    )
+    fast_tempo_scale = 0.35 if cut_edited_polite_host else 1.0
     if evidence.speech_rate > 0:
         is_cjk = evidence.speech_rate_unit == "CPS"
         fast_th = config.cjk_fast_cps if is_cjk else config.en_fast_wpm
@@ -388,10 +403,14 @@ def resolve_auto_register(
         pause = evidence.pause_ratio
 
         if evidence.speech_rate >= vfast_th:
-            casual_score += config.weight_tempo * 1.45
+            casual_score += config.weight_tempo * 1.45 * fast_tempo_scale
             reasons.append(f"매우 빠른 고밀도 발화({evidence.speech_rate} {evidence.speech_rate_unit})")
         elif evidence.speech_rate >= fast_th:
-            casual_score += config.weight_tempo * (1.2 if (pause is not None and pause <= config.dense_pause_ratio) else 0.95)
+            casual_score += (
+                config.weight_tempo
+                * (1.2 if (pause is not None and pause <= config.dense_pause_ratio) else 0.95)
+                * fast_tempo_scale
+            )
             reasons.append(f"빠른 발화 템포({evidence.speech_rate} {evidence.speech_rate_unit})")
         elif evidence.speech_rate <= vslow_th:
             polite_score += config.weight_tempo * 1.45
@@ -405,7 +424,7 @@ def resolve_auto_register(
                 polite_score += config.weight_tempo * 0.65
                 reasons.append(f"여백 많음({int(round(pause * 100))}%)")
             elif pause <= config.dense_pause_ratio and evidence.speech_rate >= (slow_th + fast_th) * 0.5:
-                casual_score += config.weight_tempo * 0.55
+                casual_score += config.weight_tempo * 0.55 * fast_tempo_scale
                 reasons.append(f"연속 밀집 발화(여백 {int(round(pause * 100))}%)")
 
     # 4) 메타데이터 장르 단서 (제목·설명·챕터)

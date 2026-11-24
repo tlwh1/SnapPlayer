@@ -3525,8 +3525,9 @@ class LivePlayerSession:
                     return None
                 text = seg.text.strip()
                 if self.options.enable_hallucination_filter:
+                    seg_dur = max(0.0, float(seg.end_sec) - float(seg.start_sec))
                     if is_hallucinated_text(text) or is_low_confidence_filler(
-                        text, seg.avg_logprob, seg.no_speech_prob
+                        text, seg.avg_logprob, seg.no_speech_prob, duration_sec=seg_dur
                     ):
                         return None
                     text = normalize_repetitions(text)
