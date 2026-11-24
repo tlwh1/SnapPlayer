@@ -1335,8 +1335,11 @@ class LivePlayerSession:
         return True
 
     def _supports_bulk_ramp(self) -> bool:
-        """Full 모드에서 대용량 일괄 청크 확장을 적용할 장편 영상(>210초) 여부를 반환합니다."""
-        return self._is_full_mode and self.duration_sec > 210.0
+        """초반 저지연 버퍼 확보 이후 대용량 병렬 일괄 청크 확장을 적용할 영상 여부를 반환합니다."""
+        if self._is_full_mode and self.duration_sec > 210.0:
+            return True
+        # 3분 선행 모드(lookahead_3m)에서도 초반 48초(2청크) 확보 뒤 잔여 구간을 6슬롯 GPU 병렬 웨이브로 일괄 가속
+        return self.duration_sec > 90.0 and float(self.options.lookahead_sec or 0.0) >= 120.0
 
     def _resolve_chunk_plan_params_locked(
         self,
@@ -1354,7 +1357,7 @@ class LivePlayerSession:
 
         bulk_sec = max(60.0, float(getattr(self._settings, "live_full_chunk_sec", 180.0)))
         long_sec = max(bulk_sec, float(getattr(self._settings, "live_full_long_chunk_sec", 360.0)))
-        target_bulk = long_sec if self.duration_sec > 600.0 else bulk_sec
+        target_bulk = long_sec if (self._is_full_mode and self.duration_sec > 600.0) else bulk_sec
         if is_backfill:
             return target_bulk, True
         if is_first or chunk_index <= 0:
@@ -1362,11 +1365,14 @@ class LivePlayerSession:
         if chunk_index == 1:
             return base_sec, False
 
-        # 재생 중 전방 선행 버퍼가 45초 미만이면 대용량 일괄 청크로 넘어가지 않고 저지연 스트리밍을 유지(자막 공백 방지)
+        # 재생 중 전방 선행 버퍼가 40초 미만이면 대용량 일괄 청크로 넘어가지 않고 저지연 스트리밍을 유지(자막 공백 방지)
         ahead_sec = self._intervals.buffered_ahead(self.playback_sec)
-        if not self.is_paused and ahead_sec < 45.0:
+        if not self.is_paused and ahead_sec < 40.0:
             return base_sec, False
 
+        if not self._is_full_mode:
+            # lookahead_3m: 초반 48초 확보 뒤 남은 선행 구간(~132초)을 1회 병렬 웨이브로 처리
+            return min(bulk_sec, max(base_sec * 3.0, float(self.options.lookahead_sec or 180.0))), True
         if chunk_index == 2 or ahead_sec < 90.0:
             return min(bulk_sec, max(base_sec * 3.0, 90.0)), True
         if chunk_index == 3 or self.duration_sec <= 600.0:
@@ -3963,7 +3969,7 @@ class LivePlayerSession:
 
                 with self._cond:
                     curr_ahead = self._intervals.buffered_ahead(self.playback_sec)
-                    is_playing_tight = (not plan.is_backfill) and (not self.is_paused) and curr_ahead < 75.0
+                    is_playing_tight = (not plan.is_backfill) and (not self.is_paused) and curr_ahead < 35.0
                 if is_playing_tight:
                     wave_size = min(wave_size, max(12, (wave_size + 1) // 2))
 

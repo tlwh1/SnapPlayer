@@ -8,6 +8,8 @@ Silero VAD·음성 발화 시작점(onset) 보정을 결합해 자연스러운 �
 from __future__ import annotations
 
 import gc
+import inspect
+import os
 import shutil
 import subprocess
 import threading
@@ -255,11 +257,28 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
                 model_name,
                 snapshot_dir,
             )
+            load_kwargs: dict[str, Any] = {
+                "path": str(snapshot_dir),
+                "quantization": "int8",
+                "providers": ["CPUExecutionProvider"],
+            }
+            try:
+                sig = inspect.signature(onnx_asr.load_model)
+                if "sess_options" in sig.parameters:
+                    import onnxruntime as ort
+
+                    so = ort.SessionOptions()
+                    cpu_cnt = os.cpu_count() or 8
+                    # 하이퍼스레딩 과구독을 피해 물리 코어 수 수준(최대 8)으로 정렬
+                    so.intra_op_num_threads = min(8, max(4, cpu_cnt // 2))
+                    so.inter_op_num_threads = 1
+                    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                    load_kwargs["sess_options"] = so
+            except Exception:
+                pass
             loaded = onnx_asr.load_model(
                 _ONNX_ASR_MODEL_TYPE,
-                path=str(snapshot_dir),
-                quantization="int8",
-                providers=["CPUExecutionProvider"],
+                **load_kwargs,
             )
             self._model = loaded.with_timestamps()
             self._loaded_model_name = model_name

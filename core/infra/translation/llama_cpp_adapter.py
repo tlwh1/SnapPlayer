@@ -164,6 +164,7 @@ class LlamaCppTranslator(TranslatorInterface):
         fit_target_mb: int = 2048,
         gpu_layers: Optional[int] = None,
         runtime_profile_fn: Optional[Callable[[], Optional[dict[str, Any]]]] = None,
+        prefer_plain_numbered: bool = False,
     ) -> None:
         self._model_name = model_name
         self._gguf_filename = infer_gguf_filename(model_name, gguf_filename)
@@ -189,7 +190,7 @@ class LlamaCppTranslator(TranslatorInterface):
         self._base_url: Optional[str] = None
         self._client: Optional[httpx.Client] = None
         self._loaded_key: Optional[tuple[str, str]] = None
-        self._json_schema_supported: bool = True
+        self._json_schema_supported: bool = not bool(prefer_plain_numbered)
         self._schema_pattern_supported: bool = True
         self._peg_retry_failures: int = 0
         self._state_lock = threading.RLock()

@@ -554,11 +554,13 @@ class VoiceGenderClassifier:
     def predict(self, samples: np.ndarray, sample_rate: int = 16000) -> GenderPrediction:
         """16kHz 모노 파형에서 활성 발화 구간만 정제한 뒤 성별과 F0를 예측합니다."""
         raw_sig = np.asarray(samples, dtype=np.float32).reshape(-1)
-        active_sig = extract_active_speech_samples(raw_sig, sample_rate=sample_rate, max_sec=6.0)
+        # w2v2 Transformer 셀프어텐션은 O(T^2)이므로 3.0초 활성 구간으로 제한해 정확도 유지 + ~2.5배 고속화
+        max_window_sec = 3.0 if self._model_kind in ("w2v2", "") else 4.5
+        active_sig = extract_active_speech_samples(raw_sig, sample_rate=sample_rate, max_sec=max_window_sec)
         if active_sig.size < int(sample_rate * 0.14):
             # 과도한 게이팅으로 짧은 유성음 구간이 누락된 경우 원본 정규화 파형 재사용
             if raw_sig.size >= int(sample_rate * 0.20) and float(np.max(np.abs(raw_sig))) >= 1e-3:
-                clipped = raw_sig[: int(sample_rate * 6.0)].astype(np.float32, copy=True)
+                clipped = raw_sig[: int(sample_rate * max_window_sec)].astype(np.float32, copy=True)
                 clipped -= float(np.mean(clipped))
                 pk = float(np.max(np.abs(clipped)))
                 if pk > 1e-4:

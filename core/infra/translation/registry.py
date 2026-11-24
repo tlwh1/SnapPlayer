@@ -62,18 +62,23 @@ class TranslatorRegistry:
             if is_gguf:
                 low_model = model_name.lower()
                 is_ultra_light = any(tok in low_model for tok in ("e2b", "-2b", "-1b"))
+                is_index_translate = "index-translate" in low_model
+                cfg_group_size = max(1, int(getattr(self._settings, "live_gguf_group_size", 4)))
+                # Index-Translate(Qwen3.5)는 4문장 그룹×6병렬 슬롯으로 2048 슬롯 컨텍스트 분할을 방지하고
+                # llama-server peg-native 구조화 파서 500 재시도를 생략해 고속 번호 모드로 직행
                 effective_group_size = (
-                    1 if is_ultra_light else max(1, int(getattr(self._settings, "live_gguf_group_size", 4)))
+                    1 if is_ultra_light else (min(cfg_group_size, 4) if is_index_translate else cfg_group_size)
                 )
                 translator: TranslatorInterface = LlamaCppTranslator(
                     model_name=model_name,
                     device=options.device,
                     cache_dir=self._settings.resolve_path(self._settings.models_cache_dir),
                     runtime_dir=self._settings.resolve_path(self._settings.llama_cpp_dir),
-                    # 초경량(E2B) 모델은 1줄 병렬(-np 4)로 줄 밀림 차단, 12B급은 4문장 문맥 일괄 번역
+                    # 초경량(E2B) 모델은 1줄 병렬(-np 4)로 줄 밀림 차단, 9B/12B급은 4문장 문맥 일괄 번역
                     group_size=effective_group_size,
                     parallel_groups=int(getattr(self._settings, "live_full_llm_parallel_groups", 4)),
                     runtime_profile_fn=self._runtime_profile_fn,
+                    prefer_plain_numbered=is_index_translate,
                 )
             else:
                 translator = LocalLlmTranslator(

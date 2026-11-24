@@ -54,14 +54,15 @@ class SupertonicTtsAdapter(TtsEngineInterface):
         self._model_dir = model_dir
         self._auto_download = auto_download
         cpu_cnt = os.cpu_count() or 4
-        # CPU 코어 과점유로 영상 디코딩/ASR 피드가 밀리지 않도록 스레드 상한 조절
+        # 다중 코어(8스레드+)에서는 2-슬롯 동시 추론으로 프리페치 처리량을 높이고 단일 문장도 6스레드 수준 속도 유지
+        self._max_concurrent = 2 if cpu_cnt >= 8 else 1
         self._intra_threads = (
             max(1, int(intra_op_num_threads))
             if intra_op_num_threads is not None
             else max(2, min(6, cpu_cnt // 2))
         )
         self._lock = threading.Lock()
-        self._synth_lock = threading.Lock()
+        self._synth_sem = threading.Semaphore(self._max_concurrent)
         self._tts: Any = None
         self._style_cache: dict[str, Any] = {}
         self._sample_rate = 44100
@@ -149,8 +150,9 @@ class SupertonicTtsAdapter(TtsEngineInterface):
         onnx_speed = min(safe_speed, 0.86) if is_ultra_short else (1.0 if safe_speed > 1.0 else safe_speed)
         eff_steps = max(safe_steps, 6) if is_ultra_short else safe_steps
 
-        with self._synth_lock:
+        with self._lock:
             style = self._get_voice_style(voice_id)
+        with self._synth_sem:
             wav, _ = tts.synthesize(
                 text,
                 voice_style=style,

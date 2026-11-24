@@ -22,6 +22,7 @@ from core.infra.asr.speaker_gender_classifier import (
     GenderPrediction,
     VoiceGenderClassifier,
     CampPlusSpeakerEmbedder,
+    estimate_acoustic_gender,
     estimate_f0_hz_and_tilt,
     get_shared_gender_classifier,
     get_shared_speaker_embedder,
@@ -1028,13 +1029,13 @@ class OnlineSpeakerClusterer:
         sample_rate: int = 16000,
         duration_sec: Optional[float] = None,
     ) -> SpeakerAssignment:
-        """오디오 파형 배열에서 화자 ID·성별·추천 성우를 함께 추출합니다."""
-        dur = float(duration_sec) if duration_sec is not None else (samples.size / max(1, sample_rate))
+        """오디오 파형 배열에서 화자 ID·성별·추천 성우를 함께 추출합니다.
 
-        gender_pred: Optional[GenderPrediction] = None
-        gender_clf = self._get_gender_classifier()
-        if gender_clf is not None:
-            gender_pred = gender_clf.predict(samples, sample_rate=sample_rate)
+        고속 WeSpeaker CAM++ 임베딩(~12ms)을 먼저 추출해 이미 성별이 확립된 동일 화자와
+        높은 코사인 유사도(>=0.72)로 일치하고 음향 F0가 모순되지 않으면 무거운 w2v2-L
+        성별 ONNX(~210ms) 호출을 생략해 정확도를 유지하면서 ~9배 가속합니다.
+        """
+        dur = float(duration_sec) if duration_sec is not None else (samples.size / max(1, sample_rate))
 
         emb: Optional[np.ndarray] = None
         thr_override: Optional[float] = None
@@ -1047,6 +1048,46 @@ class OnlineSpeakerClusterer:
         if emb is None:
             emb = extract_speaker_embedding(samples, sample_rate=sample_rate)
             thr_override = self.similarity_threshold
+
+        gender_pred: Optional[GenderPrediction] = None
+        gender_clf = self._get_gender_classifier()
+        if gender_clf is not None:
+            fast_reused: Optional[GenderPrediction] = None
+            if emb is not None and self.enable_neural_embedding and emb.size >= 128:
+                with self._lock:
+                    best_c: Optional[_SpeakerCentroid] = None
+                    best_sim = -1.0
+                    for c in self._centroids:
+                        if c.vector.shape != emb.shape:
+                            continue
+                        sim = float(np.dot(emb, c.vector))
+                        if sim > best_sim:
+                            best_sim = sim
+                            best_c = c
+                if (
+                    best_c is not None
+                    and best_sim >= 0.72
+                    and best_c.gender in ("male", "female")
+                    and best_c.total_sec >= 4.0
+                    and best_c.female_weight_sum >= 1.5
+                ):
+                    # ~1ms 경량 음향 F0 검증: 반대 성별 전환 가능성이 없을 때만 무거운 w2v2 생략
+                    acoustic = estimate_acoustic_gender(samples, sample_rate=sample_rate)
+                    contradicts = (
+                        (best_c.gender == "male" and acoustic.f0_hz >= 178.0 and acoustic.confidence >= 0.45)
+                        or (best_c.gender == "female" and 0.0 < acoustic.f0_hz <= 145.0 and acoustic.confidence >= 0.45)
+                    )
+                    if not contradicts:
+                        p_fem = float(getattr(best_c, "female_prob_ema", 0.5))
+                        fast_reused = GenderPrediction(
+                            gender=best_c.gender,
+                            p_female=p_fem,
+                            p_male=1.0 - p_fem,
+                            f0_hz=acoustic.f0_hz if acoustic.f0_hz > 0.0 else best_c.f0_hz_ema,
+                            confidence=max(0.55, abs(p_fem - 0.5) * 2.0),
+                            source="cached-centroid",
+                        )
+            gender_pred = fast_reused if fast_reused is not None else gender_clf.predict(samples, sample_rate=sample_rate)
 
         return self._assign_embedding_internal(
             emb,

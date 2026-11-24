@@ -51,12 +51,17 @@ def wsola_time_stretch(
     out_pos = syn_hop
     match_len = min(win // 2, max(64, syn_hop * 2))
 
+    # 전체 파형의 제곱 누적합을 1회 선계산해 후보 구간 에너지(norm)를 O(1) 벡터 연산으로 산출
+    sq_prefix = np.empty(arr.size + 1, dtype=np.float64)
+    sq_prefix[0] = 0.0
+    np.cumsum(arr.astype(np.float64) * arr.astype(np.float64), out=sq_prefix[1:])
+
     while out_pos + win <= out.size:
         nominal_in = int(round(step_idx * ana_hop))
         if nominal_in + win > arr.size:
             break
 
-        # Verhelst & Roelands WSOLA: 직전 프레임의 자연스러운 후속 파형과 위상이 가장 맞는 위치 탐색
+        # Verhelst & Roelands WSOLA: 직전 프레임의 자연스러운 후속 파형과 위상이 가장 맞는 위치를 C/SIMD 상호상관으로 탐색
         nat_pos = min(arr.size - match_len, prev_best_pos + syn_hop)
         ref = arr[nat_pos : nat_pos + match_len]
         ref_norm = float(np.sqrt(np.dot(ref, ref)))
@@ -66,29 +71,15 @@ def wsola_time_stretch(
             lo = max(0, nominal_in - search_rad)
             hi = min(arr.size - win, nominal_in + search_rad)
             if hi > lo:
-                best_score = -2.0
-                coarse_step = 2 if (hi - lo) > 24 else 1
-                for cand in range(lo, hi + 1, coarse_step):
-                    seg = arr[cand : cand + match_len]
-                    dot = float(np.dot(ref, seg))
-                    if dot <= 0.0:
-                        continue
-                    seg_norm = float(np.sqrt(np.dot(seg, seg)))
-                    score = dot / max(1e-8, ref_norm * seg_norm)
-                    if score > best_score:
-                        best_score = score
-                        best_pos = cand
-                if coarse_step > 1:
-                    f_lo = max(lo, best_pos - 1)
-                    f_hi = min(hi, best_pos + 1)
-                    for cand in range(f_lo, f_hi + 1):
-                        seg = arr[cand : cand + match_len]
-                        dot = float(np.dot(ref, seg))
-                        seg_norm = float(np.sqrt(np.dot(seg, seg)))
-                        score = dot / max(1e-8, ref_norm * seg_norm)
-                        if score > best_score:
-                            best_score = score
-                            best_pos = cand
+                search_slice = arr[lo : hi + match_len]
+                dots = np.correlate(search_slice, ref, mode="valid")
+                # 각 후보 시작점 c in [lo..hi]의 구간 제곱합: sq_prefix[c + match_len] - sq_prefix[c]
+                seg_sq = sq_prefix[lo + match_len : hi + match_len + 1] - sq_prefix[lo : hi + 1]
+                denom_vec = np.maximum(1e-8, ref_norm * np.sqrt(np.maximum(0.0, seg_sq)))
+                scores = dots / denom_vec
+                best_offset = int(np.argmax(scores))
+                if float(scores[best_offset]) > 0.0:
+                    best_pos = lo + best_offset
 
         frame = arr[best_pos : best_pos + win]
         out[out_pos : out_pos + win] += frame * window
