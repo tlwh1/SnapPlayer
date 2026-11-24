@@ -28,10 +28,11 @@
 1. 루트의 [`start_snapplayer.bat`](./start_snapplayer.bat) 을 **더블클릭**하세요.
 2. 잠시 뒤 브라우저가 자동으로 열립니다 (기본 대역: `4900~4999`, 단독 포트 헬퍼 자동 충돌 회피 및 중복 실행 시 `--restart` 기본 동작으로 최신 코드 반영 재시작).
 3. **실시간 플레이어 탭**에서 원하는 영상을 엽니다.
-   - **로컬 영상**: 화면 중앙에 영상(`.mp4`, `.mkv`, `.avi`, `.webm` 등)을 **드래그 앤 드롭**하거나 `열기` / `폴더` 클릭
-   - **유튜브 영상**: 유튜브 URL 또는 재생목록(`playlist?list=...`) 붙여넣기 (`붙여넣기` 버튼 지원 · 원어 오디오 고정 + `hls.js` 적응형 스트리밍)
-4. 2~8초 안에 하단 자막·오른쪽 자막 피드가 생성되며, **원하는 시점을 클릭해 탐색(Seek)** 하면 해당 위치부터 최우선 번역합니다.
-5. **플레이어 상단 퀵 칩**(`🎤 자동 · ⚡ E2B · 🔇 ▾`)에서 1클릭으로 인식·번역 모델·말투·더빙을 전환하거나, **`⚙ 설정`**(`Ctrl+,`) 팝업 모달에서 3개 탭별 세부 설정을 바로 조정할 수 있습니다.
+   - **스마트 통합 열기 (파란 Split 버튼)**: 클릭 시 클립보드에 유튜브 링크가 있으면 자동 붙여넣기·즉시 재생하고, 없으면 로컬 파일 열기 창을 띄웁니다(우측 드롭다운으로 `붙여넣기` / `로컬 파일 열기` 직접 선택 가능 · 드래그 앤 드롭 지원).
+   - **유튜브 영상**: URL 또는 재생목록(`playlist?list=...`) 붙여넣기 시 원어 오디오 고정 + `hls.js` 적응형 스트리밍 + 좌측 일체형 32px 채널 아바타·새 탭 바로가기 자동 표시.
+   - **재작업 모달**: 자막 소스(AI인식/기존자막/하드섭 OCR)·번역 모델·말투·AI 더빙·보컬 제거·요약 옵션까지 최신 파이프라인에 맞춰 1클릭 재실행합니다.
+4. 2~7초 안에 하단 자막·오른쪽 자막 피드가 생성되며, **원하는 시점을 클릭해 탐색(Seek)** 하면 해당 위치부터 최우선 번역합니다.
+5. **플레이어 상단 퀵 칩**(`🎤 자동 · 🚀 9B · 🔊 M3 ▾`)에서 1클릭으로 인식·번역 모델·말투·더빙·보컬 제거를 전환하거나, **`⚙ 설정`**(`Ctrl+,`) 팝업 모달에서 3개 탭별 세부 설정을 바로 조정할 수 있습니다.
 
 ---
 
@@ -40,11 +41,11 @@
 ### 1. 통합 3탭 환경 설정 · 원클릭 최적화 프리셋 · HUD 내장 워크플로우
 - **원클릭 번역 모델 프로필 (`TRANSLATION_OPTIMIZED_PRESETS`)**:
   - **`⚡ E2B 초고속 · 더빙`** (`17slever17/translate-gemma-4-sub-e2b-GGUF`): 1줄 병렬 번역(`group_size=1`), 줄밀림 제로, 전체 Reflection OFF
-  - **`🚀 9B 고속 · 정확`** (`IndexTeam/Index-Translate-9B-GGUF`): Q4_K_M 양자화 기반 4줄 문맥 고속 번역, 일/영/중 균형 성능 최적화 (`Qwen3-4B-Instruct` 요약 사이드카 무스왑 공존 지원)
+  - **`🚀 9B 고속 · 정확`** (`IndexTeam/Index-Translate-9B-GGUF`): Q4_K_M 양자화 + 고속 번호 모드(`prefer_plain_numbered`, 4문장×6병렬 슬롯) 기반 일/영/중 고속·저오류 번역 (`Qwen3-4B-Instruct` 요약 사이드카 무스왑 공존 지원)
   - **`💎 Gemma-3 12B 정밀 · 균형`** (`unsloth/gemma-3-12b-it-GGUF`): 4줄 문맥(`group_size=4`), 전체 Reflection OFF(선별 품질 게이트 ON), 원문 어휘·관용구 뉘앙스 최상 보존
-- **빠른 언어 맞춤 2분류 & 무스왑 자동 ASR 라우팅 (`language_detector.py`)**:
-  - **`자동 스마트`** (`auto`): 유튜브 원어 트랙 + 무VRAM CPU ONNX 언어 감지(LID) + 무음·BGM 인트로 환각 언어(`cy`/`nn` 등) 조기 고정 차단 가드로 초반 언어를 판별해 **영어·유럽어는 `Parakeet-TDT 0.6B v3`(무VRAM)**, **일본어·기타 다국어는 `Whisper Large-v3`**로 자동 라우팅합니다.
-  - **`영·유럽어 고속`** (`en` · `english_fast`): 영어·유럽 25개국어 영상을 `Parakeet-TDT 0.6B v3`로 즉시 초고속 인식합니다.
+- **단일 자동 스마트 ASR 라우팅 (`language_detector.py`) & Word-Timeline SSOT (`firered_vad.py`, `word_stitcher.py`, `coverage_guard.py`)**:
+  - **`자동 스마트`** (`auto`): 유튜브 원어 트랙 + 무VRAM CPU ONNX 언어 감지(LID) + 무음·BGM 인트로 환각 차단 가드로 초반 언어를 판별해 **영어·유럽 25개국어는 `Parakeet-TDT 0.6B v3`(무VRAM · 물리 코어 스레드 최적화)**, **일본어·기타 다국어는 `Whisper Large-v3`**로 중복 옵션 없이 자동 라우팅합니다.
+  - **FireRedVAD ONNX (~2.2MB CPU · 무VRAM) + 4-State 히스테리시스 VAD** 및 **Word-Timeline SSOT 경계 봉합(Holdback · Coverage Guard)**으로 청크 경계 단어 잘림·중복·무음 구간 TDT 붕괴를 구조적으로 차단합니다.
 - **목적 중심 3탭 설정 팝업 (`#settingsModal`, 단축키 `Ctrl+,`)**:
   - **`1. AI 파이프라인 (음성인식 · 번역 · 스피커)`**: 1화면 3단계 카드 레이아웃 + 세부 번역 엔진·요약 언어·2차 검수(`선별 품질 게이트 자동 구제`, `자동 용어집 백그라운드 시딩`, `전체 2단계 Reflection 문맥 검수`) + 모델 관리 모달(`전체 / 번역 / 음성 인식 / 음성 출력` 탭 필터)
   - **`2. 자막 스타일 · 버퍼 · 저장소`**: 자막 색상·배경 투명도(`투명/반투명/진하게`)·외곽선(`기본/선명`)·크기(`90%~130%`) 실시간 미리보기 프리셋 + `lookahead_3m`/`full` 버퍼 전략 + 캐시/저장본/챕터 저장 현황 관리
@@ -52,7 +53,8 @@
   - 재생 중인 영상이 있으면 설정 변경 후 모달 하단 **`↻ 현재 영상에 바로 적용`** 으로 별도 창 이동 없이 즉시 재번역·재인식합니다.
 - **플레이어 HUD 내장 컨트롤 & 1줄 최하단 학습 바**:
   - **플레이어 내부 HUD**: 화질 선택, 자막 분할 칩(`C` 온/오프 · `B` 모드 전환 · 크기 팝오버), AI 더빙 엔진·성우·속도·통합 오디오 믹서 팝오버, 볼륨 제어(슬라이더·`%`·OSD·휠/`↑`/`↓` 5% 조절)를 영상 HUD에 통합 내장했습니다.
-  - **1줄 최하단 바**: 좌측 문장 쉐도잉·A-B 구간 반복과 우측 유튜브·AI 챕터를 32px 통일 캡슐 1줄로 양끝 정렬했습니다.
+  - **1줄 최하단 바 & 유튜브 채널 아바타**: 좌측 영상 메타 바(`#liveMediaMetaBar`) 끝단에 일체형 `32px` 원형 유튜브 채널 아바타(`GET /api/media/youtube/channel-avatar`, 디스크 캐시)·새 탭 바로가기 링크를 배치하고, 우측 문장 쉐도잉·A-B 구간 반복과 1줄로 정렬했습니다.
+  - **보컬 제거 실시간 상태 UI**: 상단 진행률 칩(`#liveBgmStatusChip`, 클릭 시 믹서 오픈), 타임라인 하단 보라색 AI 반주 커버리지 바(`#bufferBgmLayer`), 믹서 내 스테이지·ETA 진행률 바(`#liveTtsBgmProgressWrap`)로 분리 상태를 상시 시각화합니다.
   - **스마트 자동 스크롤 & 자막 피드 자동 높이 (`AutoScrollController`, `field-sizing: content`)**: 영상 자막 오버레이 체크 해제 상태에서도 활성 대사를 추적하며, 요약 탭 전환·창 리사이즈·다줄 번역문에서도 우측 자막 피드 텍스트가 잘리지 않도록 네이티브 `field-sizing: content` + `ResizeObserver` 이중 보정을 적용했습니다.
   - **PiP 해제 재생 유지 (`bindPipPlaybackGuard`)**: PiP 창 닫기(`X`)·`P` 단축키·탭 복귀 시 브라우저 자동 일시정지 현상을 방지합니다.
 
@@ -78,16 +80,17 @@
 
 ### 4. 실시간 한국어 AI 더빙(TTS) · 배경음(BGM) 보존 · 등시성 발화 길이 제어 · Sortformer 화자 분리
 - **5중 TTS 엔진 & 등시성(Isochronous) 발화 길이 제어 (`tts_dubbing_service.py`, `indextts_adapter.py`, `tts-dubber.js`)**:
-  - **`Supertonic-3` (CPU ONNX, 44.1kHz)**: VRAM 충돌 없이 초고속 합성 (`F1~F5`, `M1~M5`, 96MB 인메모리 캐시)
+  - **`Supertonic-3` (CPU ONNX, 44.1kHz)**: VRAM 충돌 없는 초고속 합성 (`F1~F5`, `M1~M5`, 96MB 인메모리 캐시 · C/SIMD 벡터 WSOLA 배속 7.9× 가속 · 다중 코어 2-슬롯 동시 프리페치)
   - **`Edge-TTS` (`edge_adapter.py`)**: Microsoft 신경망 성우(`SunHi`, `InJoon` 등) 초경량 스트리밍 합성 및 타임아웃 시 Supertonic 자동 폴백
   - **`Qwen3-TTS 0.6B` (격리 CUDA 워커 `data/runtime/qwen_tts_venv`)**: 성우 모드(`CustomVoice`) 및 원음 클론(`Base`) 지원 (`data/models/` 오프라인 로드 연동)
-  - **`IndexTTS 2.5` (`indextts_adapter.py`, arXiv:2506.21619/2601.03888)**: 명시적 토큰 길이(`duration_tokens`) 제어 + 음색/감정 분리 제어(`emotion_prompt`, `emotion_alpha`) 지원, 미연동 시 Supertonic 자동 폴백 + 전 엔진 범용 WSOLA 등시성 길이 예산 맞춤(`0.86x~1.42x`) 제공
-- **배경음(BGM/SFX) 보존 음원 분리 더빙 (`vocal_separator.py`, `vocal_separation_service.py`, `bgm-preserver.js`)**:
-  - `Mel-Band RoFormer`(arXiv:2310.01809/2409.04702) + `ClearerVoice-Studio`(arXiv:2506.19398) + 무의존성 FFmpeg 센터 보컬 감쇠 내장 폴백을 비동기 코얼레싱·디스크 LRU 캐시(`/api/audio/separation/*`)로 서빙하며, 빠른 설정 팝오버의 **`BGM 유지`** 토글로 원음 보컬만 제거하고 영화·강의의 BGM/효과음을 그대로 유지한 채 더빙합니다.
+  - **`IndexTTS 2.5` (`indextts_adapter.py`, arXiv:2506.21619/2601.03888)**: 명시적 토큰 길이(`duration_tokens`) 제어 + 음색/감정 분리 제어(`emotion_prompt`, `emotion_alpha`) 지원, 미연동 시 Supertonic 자동 폴백 + 전 엔진 범용 벡터 WSOLA 등시성 길이 예산 맞춤(`0.86x~1.42x`) 제공
+- **0ms 실시간 + 초고속 HTDemucs(20×) 배경음 보존 음원 분리 더빙 (`vocal_separator.py`, `vocal_separation_service.py`, `bgm-preserver.js`)**:
+  - 토글 즉시 **0ms WebAudio 3밴드 크로스오버 필터(`135~6200Hz`, `-22dB`)**로 보컬을 억제하고, 백그라운드에서 **초고속·저VRAM `HTDemucs v4`**(RTX 4080 기준 ~20× 실시간 · ~760MB VRAM, 미설치 시 `BS-RoFormer` → `FFmpeg` 3밴드 자동 폴백)가 버전별 불변 롤링 청크(`18s → +40s → +60s → +90s…`, Windows `WinError 32` 방지)를 생성해 **더블 버퍼(`<audio>` 2중 선로딩)**로 0ms 무중단 승격합니다.
+  - 보컬 제거 해제·더빙 종료·영상 전환 시 `POST /api/audio/separation/{stem_id}/cancel`로 추론 스텝 단위로 즉시 중단하며, 4개 UI 컨트롤(빠른설정·HUD·오디오믹서·상세설정)이 양방향 동기화됩니다.
 - **한국어 TTS 구어체 발음 규칙 & 통합 자막·발음 사전 (`lexicon_service.py`, `korean_number_reader.py`, `pronunciation_ko.py`)**:
   - 언어쌍별 **통합 자막 표기·TTS 발음·오역 금지어 사전(`data/lexicon.db`)**으로 한글 음차 자동 매칭, 세션 자막 즉시 일괄 반영, JSON 가져오기/내보내기를 지원하며, 숫자·단위·외래어 발음 사전(`pronunciation_rules_ko.json`)을 자동 결합합니다.
-- **Streaming Sortformer 도착순서 화자 캐시 & 3단계 성별 판별 (`speaker_diarizer.py`, `w2v2-L-robust-6`, `CAM++`)**:
-  - `ArrivalOrderSpeakerCache`(arXiv:2507.18446 원리 Top-K 앵커 캐시 + 선택적 `SortformerNeMoDiarizer`)로 청크 경계·스킵 구간에서도 화자 ID 역전 없이 안정적으로 성우를 매칭하며, 발화 중(파랑 `.active-seg`)과 최근/일시정지(회색 `.recent-seg`) 자막을 상호 배타적으로 직관 마킹합니다.
+- **Streaming Sortformer 도착순서 화자 캐시 & CAM++ 선비교 고속 성별 판별 (`speaker_diarizer.py`, `w2v2-L-robust-6`, `CAM++`)**:
+  - `ArrivalOrderSpeakerCache`(arXiv:2507.18446 원리 Top-K 앵커 캐시) + 고속 `WeSpeaker CAM++` 선비교(`sim>=0.72` 동일 화자 시 `w2v2-L` 중복 추론 생략, ~9× 가속)로 청크 경계·스킵 구간에서도 화자 ID 역전 없이 빠르게 성우를 매칭하며, 발화 중(파랑 `.active-seg`)과 최근/일시정지(회색 `.recent-seg`) 자막을 상호 배타적으로 마킹합니다.
 
 ### 5. 키프레임 OCR/VLM 맥락 추출 · 차세대 ASR · 30fps 하드섭 · 사전/단어장
 - **키프레임 화면 텍스트 OCR/VLM 맥락 자동 주입 (`visual_context.py`, `visual_context_service.py`, `POST /api/media/visual-context`)**:
@@ -109,7 +112,7 @@
 | **번역 · 요약 LLM** | `unsloth/gemma-3-12b-it-GGUF`, `IndexTeam/Index-Translate-9B-GGUF`, `unsloth/Qwen3-4B-Instruct-2507-GGUF`(요약 사이드카), `llama.cpp` CUDA | `data/models/`, `data/runtime/llama_cpp/` |
 | **음성 인식 (ASR)** | `Systran/faster-whisper-large-v3`, `istupakov/parakeet-tdt-0.6b-v3-onnx`, `Qwen3-ASR`, `CrisperWhisper 2.0`, `VibeVoice-ASR`, `Moonshine v2` | `data/models/` |
 | **영상 글자인식 · 시각 맥락** | `RapidOCR PP-OCRv4/v3` (무VRAM 기본), `Qwen/Qwen3-VL-4B-Instruct` (선택 VLM) | `data/runtime/models/`, `data/models/` |
-| **음원 분리 · 음성 향상** | `KimberleyJensen/Mel-Band-RoFormer-Vocal-Separation` (선택), `ClearerVoice-Studio` (선택), FFmpeg 내장 폴백 | `data/models/vocal_separation/`, `data/tmp/vocal_stems/` |
+| **음원 분리 · 음성 향상** | `HTDemucs v4` (실시간 20× 기본), `BS-RoFormer` (정밀 선택), `ClearerVoice-Studio` (선택), FFmpeg 3밴드 폴백 | `data/models/vocal_separation/`, `data/tmp/vocal_stems/` |
 | **AI 더빙 (TTS)** | `supertonic3` (ONNX), `edge-tts`, `Qwen3-TTS 0.6B (CustomVoice / Base)`, `IndexTeam/IndexTTS-2.5` (선택 등시성 서버) | `data/models/`, `data/runtime/qwen_tts_venv/` |
 | **화자 · 성별 분석** | `w2v2_age_gender_6`, `voice_gender_onnx_q8`, `wespeaker_campplus_onnx`, `nvidia/diar_streaming_sortformer_4spk-v2` (선택) | `data/models/` |
 

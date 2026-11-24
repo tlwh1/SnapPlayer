@@ -12,10 +12,10 @@
 flowchart TB
   MEDIA["영상 / 오디오 입력<br/>(로컬 MP4·MKV · YouTube HLS)"]
 
-  subgraph P1["1순위: 배경음(BGM/SFX) 보존 음원 분리"]
-    SEP["VocalSeparationService<br/>(비동기 코얼레싱 · 디스크 LRU 캐시)"]
-    ROF["Mel-Band RoFormer / ClearerVoice<br/>(미설치 시 FFmpeg 센터 감쇠 폴백)"]
-    BGM["반주 스템 서빙 (/api/audio/separation/*)<br/>→ UI BgmPreserver 실시간 동기화"]
+  subgraph P1["1순위: 실시간 0ms + HTDemucs(20x) 배경음 보존 음원 분리"]
+    SEP["VocalSeparationService<br/>(불변 리비전 롤링 청크 · 진행률/ETA · 즉시 취소 · LRU)"]
+    ROF["HtDemucsAdapter (20x · 760MB VRAM 기본)<br/>→ MelBandRoFormer / FFmpeg 3밴드 폴백"]
+    BGM["더블버퍼 BgmPreserver + 0ms WebAudio 3밴드 필터<br/>+ 상단 칩·타임라인·믹서 진행률 노출"]
     SEP --> ROF --> BGM
   end
 
@@ -27,10 +27,10 @@ flowchart TB
     VLM -.->|미설정/오류 폴백| OCR
   end
 
-  subgraph P2["2순위: 스트리밍 ASR & Sortformer 화자 분리"]
-    LID["사전 언어 감지 (VoxLingua107 ONNX · 무VRAM)"]
-    ASR["AsrEngineRegistry<br/>Faster-Whisper · Parakeet v3 · Qwen3-ASR<br/>CrisperWhisper 2.0 · VibeVoice-ASR · Moonshine v2"]
-    DIAR["OnlineSpeakerClusterer +<br/>ArrivalOrderSpeakerCache (Sortformer AOSC)<br/>(선택: NeMo Sortformer v2)"]
+  subgraph P2["2순위: FireRedVAD · Word-Timeline SSOT ASR & 고속 화자 분리"]
+    LID["사전 언어 감지 (VoxLingua107 ONNX · 무VRAM)<br/>+ FireRedVAD ONNX (4-State 히스테리시스)"]
+    ASR["AsrEngineRegistry + Word-Timeline SSOT<br/>Parakeet v3 (무VRAM) · Faster-Whisper · Qwen3-ASR<br/>CrisperWhisper 2.0 · VibeVoice-ASR · Moonshine v2"]
+    DIAR["OnlineSpeakerClusterer (CAM++ 선비교 고속 성별 캐시) +<br/>ArrivalOrderSpeakerCache (Sortformer AOSC)"]
     LID --> ASR --> DIAR
   end
 
@@ -84,7 +84,7 @@ flowchart TB
 | `AsrEngineInterface` | [`AsrEngineRegistry`](../core/infra/asr/registry.py) | `FasterWhisperAsrAdapter`, `ParakeetOnnxAsrAdapter`, `Qwen3AsrAdapter`, `CrisperWhisperAsrAdapter`, `VibeVoiceAsrAdapter`, `MoonshineV2AsrAdapter`, `WhisperJavCliAsrAdapter` | `ASR_PRESETS` 및 `resolve_asr_backend()` 연동 |
 | `TranslatorInterface` | [`TranslatorRegistry`](../core/infra/translation/registry.py) | `LlamaCppTranslatorAdapter`, `OpenAiCompatTranslatorAdapter`, `PassthroughTranslatorAdapter` | 16GB VRAM 동적 슬롯 프로파일 연동 |
 | `TtsEngineInterface` | [`TtsEngineRegistry`](../core/infra/tts/registry.py) | `EdgeTtsAdapter`, `SupertonicTtsAdapter`, `Qwen3TtsAdapter`, `IndexTts2Adapter` | `supports_duration_control` 플래그로 1-패스/WSOLA 자동 분기 |
-| `VocalSeparatorInterface` | [`VocalSeparatorRegistry`](../core/infra/media/vocal_separator.py) | `MelBandRoFormerAdapter`, `FfmpegCenterCancelSeparator` | `auto` 모드 시 RoFormer 우선, 미설치 시 FFmpeg 자동 폴백 |
+| `VocalSeparatorInterface` | [`VocalSeparatorRegistry`](../core/infra/media/vocal_separator.py) | `HtDemucsAdapter`, `MelBandRoFormerAdapter`, `FfmpegCenterCancelSeparator` | `auto` 모드 시 `HTDemucs v4`(실시간 20× · 760MB) 우선 → `BS-RoFormer` → `FFmpeg` 3밴드 자동 폴백 |
 | `SpeechEnhancerInterface` | [`VocalSeparatorRegistry`](../core/infra/media/vocal_separator.py) | `ClearerVoiceSpeechEnhancer` | `clearvoice` 미설치 시 FFmpeg FFT 디노이저 자동 폴백 |
 | `VisualContextExtractorInterface` | [`VisualContextService`](../core/service/visual_context_service.py) | `VlmVisualContextExtractor`, `RapidOcrVisualContextExtractor` | VLM 미설정/오류 시 무VRAM RapidOCR 자동 폴백 |
 
@@ -96,12 +96,12 @@ flowchart TB
 
 | 기능 | 권장 SOTA 백엔드 | 기본 내장 폴백 (0 추가 패키지) | VRAM 점유 (기본) |
 | :--- | :--- | :--- | :--- |
-| **1순위 · 음원 분리** | `Mel-Band RoFormer` (`audio-separator`) | `FfmpegCenterCancelSeparator` (스테레오 센터 감쇠) | 0 MB (FFmpeg CPU) / ~1.5 GB (RoFormer) |
+| **1순위 · 음원 분리** | `HTDemucs v4` (실시간 20× 기본) / `BS-RoFormer` (정밀 선택) | 0ms WebAudio 3밴드 필터 + `FfmpegCenterCancelSeparator` | ~760 MB (`HTDemucs`) / ~1.6 GB (`RoFormer`) / 0 MB (`FFmpeg`) |
 | **1순위 · 음성 향상** | `ClearerVoice-Studio` (`MossFormer2_SE_48K`) | FFmpeg `highpass/lowpass/afftdn` | 0 MB (FFmpeg CPU) |
-| **2순위 · 화자 분리** | `Streaming Sortformer v2` (`nemo_toolkit`) | `OnlineSpeakerClusterer` + `ArrivalOrderSpeakerCache` (`CAM++` ONNX) | 0 MB (CPU ONNX) |
-| **2순위 · 차세대 ASR** | `CrisperWhisper 2.0` / `VibeVoice-ASR` / `Moonshine v2` | `Parakeet v3` (무VRAM) / `Faster-Whisper Large-v3` | 0 MB (Parakeet/Moonshine) / ~3 GB (Whisper) |
+| **2순위 · 화자 분리** | `OnlineSpeakerClusterer` (`CAM++` 선비교 + `w2v2` 3초 캡) / `Sortformer v2` | `ArrivalOrderSpeakerCache` + 음향 F0 | 0 MB (CPU ONNX) |
+| **2순위 · 차세대 ASR** | `Parakeet v3` (무VRAM · 물리코어 스레드) / `Whisper Large-v3` / `CrisperWhisper 2.0` | `FireRedVAD ONNX` (2.2MB CPU) + `Word-Timeline SSOT` | 0 MB (Parakeet/FireRedVAD) / ~3 GB (Whisper) |
 | **3순위 · 화면 맥락 추출** | `Qwen3-VL` / `InternVL 3.5` (`VLM_BASE_URL`) | `RapidOcrVisualContextExtractor` (`cv2` + `rapidocr_onnxruntime`) | 0 MB (CPU ONNX) |
-| **4순위 · 등시성 AI 더빙** | `IndexTTS 2.5` (`INDEXTTS_API_URL`, 명시적 토큰 길이 제어) | 범용 WSOLA 등시성 맞춤 + `Supertonic-3` / `Edge-TTS` | 0 MB (Supertonic/Edge) / ~2.5 GB (Qwen3/IndexTTS) |
+| **4순위 · 등시성 AI 더빙** | `Supertonic-3` (2-슬롯 병렬 프리페치 + C/SIMD 벡터 WSOLA) / `IndexTTS 2.5` | `Edge-TTS` + 범용 벡터 WSOLA 등시성 맞춤 | 0 MB (Supertonic/Edge) / ~2.5 GB (Qwen3/IndexTTS) |
 
 - `_unload_all_cached_models()`([`server.py`](../server.py))가 ASR · 번역 LLM · TTS · 음원 분리 레지스트리의 VRAM/메모리를 일괄 회수합니다.
 - GPU TTS(`qwen3`, `qwen3_clone`) 활성화 시 `_build_live_translator_profile()`이 LLM 병렬 슬롯과 `fit_target_mb`를 자동 축소해 OOM을 예방합니다.

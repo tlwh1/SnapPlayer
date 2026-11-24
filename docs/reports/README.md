@@ -11,3 +11,4 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 | `realtime-dubbing-ecosystem-2026-11-18/` | 2026-11-18 | 실시간 영상 번역·AI 더빙 상용 앱·오픈소스·논문(2023~2026) 심층 조사 및 SnapPlayer 비교 보고서 (`realtime-dubbing-deep-research.html`) |
 | `tts-benchmark-2026-11-19/` | 2026-11-19 | 다국어 TTS 4종 비교 벤치마크(`Edge-TTS` vs `Supertonic-3` vs `Qwen3` vs `CosyVoice3`, `tts-comparison-report.html` + 샘플 오디오) |
 | `index-translate-9b-2026-11-22/` | 2026-11-22 | `Index-Translate-9B (Q4_K_M / Q8_0)` vs `Gemma-3 12B` · `E2B` 한/영/중 번역 품질·속도 비교 벤치마크 (`index-translate-9b-comparison.html`) |
+| `realtime-pipeline-optimization-2026-11-24/` | 2026-11-24 | 실시간 감상 파이프라인 전반 최적화(HTDemucs 20× 보컬 분리, Index-Translate 9B 고속 번호 모드·6슬롯 웨이브, CAM++ 선비교, 벡터 WSOLA·Supertonic 2슬롯) 3분 Before/After 벤치마크 리포트 |
