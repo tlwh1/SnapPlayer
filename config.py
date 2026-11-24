@@ -55,6 +55,10 @@ class AppSettings(BaseSettings):
     default_device: str = Field(default="cuda")
     enable_pre_asr_lid_onnx: bool = Field(default=True)
     pre_asr_lid_model_repo: str = Field(default="christopherthompson81/voxlingua107-lid-onnx")
+    vad_backend: str = Field(default="auto")  # auto | firered | silero
+    firered_vad_model_repo: str = Field(default="tardigrade-doc/FireRedVAD_onnx")
+    firered_vad_smooth_window: int = Field(default=5, ge=1, le=21)
+    firered_vad_threshold: float = Field(default=0.40, ge=0.10, le=0.90)
     auto_smart_ja_preset: str = Field(default="accurate_v3")  # accurate_v3 | anime_whisper
     asr_transcription_policy: str = Field(default="intended")  # intended | verbatim (CrisperWhisper 2.0)
     vibevoice_api_url: str = Field(default="")  # 로컬 VibeASR.cpp / vLLM VibeVoice-ASR 엔드포인트

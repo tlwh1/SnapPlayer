@@ -94,6 +94,91 @@ def find_energy_valley_split(
     return max(min_sample, min(max_sample, split_sample))
 
 
+def _resolve_default_vad_backend(explicit: Optional[str], params: dict[str, Any]) -> str:
+    raw = str(explicit or params.get("vad_backend") or "").strip().lower()
+    if not raw:
+        try:
+            from config import AppSettings
+
+            raw = str(getattr(AppSettings(), "vad_backend", "auto") or "auto").strip().lower()
+        except Exception:
+            raw = "auto"
+    if raw in ("firered", "firered_vad", "firered-vad"):
+        return "firered"
+    if raw in ("silero", "silero_vad", "silero-vad"):
+        return "silero"
+    return "auto"
+
+
+def _is_silero_monkeypatched() -> bool:
+    try:
+        import faster_whisper.vad as fw_vad
+
+        fn = getattr(fw_vad, "get_speech_timestamps", None)
+        return fn is not None and not str(getattr(fn, "__module__", "") or "").startswith("faster_whisper")
+    except Exception:
+        return False
+
+
+def _detect_raw_speech_timestamps(
+    mono: np.ndarray,
+    sample_rate: int,
+    params: dict[str, Any],
+    *,
+    vad_backend: Optional[str] = None,
+) -> list[dict[str, int]]:
+    """설정에 따라 FireRedVAD ONNX(우선) 또는 Silero VAD로 원시 발화 샘플 구간을 추출합니다."""
+    total_samples = len(mono)
+    threshold = float(params.get("threshold", 0.38))
+    min_silence_ms = int(params.get("min_silence_duration_ms", 280))
+    min_speech_ms = int(params.get("min_speech_duration_ms", 120))
+    speech_pad_ms = int(params.get("speech_pad_ms", 160))
+
+    mode = _resolve_default_vad_backend(vad_backend, params)
+    prefer_firered = mode == "firered" or (mode == "auto" and not _is_silero_monkeypatched())
+
+    if prefer_firered:
+        try:
+            from core.infra.asr.firered_vad import get_shared_firered_vad_detector
+
+            detector = get_shared_firered_vad_detector()
+            if detector is not None:
+                fr_thresh = (
+                    float(params["firered_threshold"])
+                    if "firered_threshold" in params and params["firered_threshold"] is not None
+                    else max(detector.default_threshold, threshold)
+                )
+                spans = detector.get_speech_timestamps(
+                    mono,
+                    sampling_rate=sample_rate,
+                    threshold=fr_thresh,
+                    min_speech_duration_ms=min_speech_ms,
+                    min_silence_duration_ms=min_silence_ms,
+                    speech_pad_ms=speech_pad_ms,
+                    smooth_window_size=params.get("smooth_window_size"),
+                )
+                return spans
+        except Exception as exc:
+            logger.debug("FireRedVAD 추론 실패 → Silero VAD 폴백: %s", exc)
+
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        vad_opts = VadOptions(
+            threshold=threshold,
+            min_silence_duration_ms=min_silence_ms,
+            min_speech_duration_ms=min_speech_ms,
+            speech_pad_ms=speech_pad_ms,
+        )
+        return get_speech_timestamps(mono, vad_opts, sampling_rate=sample_rate) or []
+    except Exception as exc:
+        logger.debug("Silero VAD 호출 폴백 (에너지 감지로 대체): %s", exc)
+        rms, _hop = _compute_rms_envelope(mono, sample_rate)
+        if len(rms) > 0 and float(np.max(rms)) > 1e-4:
+            return [{"start": 0, "end": total_samples}]
+        return []
+
+
 def detect_speech_windows(
     audio_arr: np.ndarray,
     *,
@@ -104,8 +189,9 @@ def detect_speech_windows(
     pad_sec: float = 0.04,
     merge_gap_sec: float = 0.18,
     split_overlap_sec: float = 0.0,
+    vad_backend: Optional[str] = None,
 ) -> list[VadSpeechWindow]:
-    """Silero VAD로 발화 구간을 추출하고, 긴 연속 발화는 에너지 최저점(Energy Valley) 기준으로 안전하게 분할합니다."""
+    """FireRedVAD ONNX(우선) 또는 Silero VAD로 발화 구간을 추출하고, 긴 연속 발화는 에너지 최저점 기준으로 안전하게 분할합니다."""
     if audio_arr is None or len(audio_arr) == 0:
         return []
     mono = np.asarray(audio_arr, dtype=np.float32)
@@ -114,28 +200,12 @@ def detect_speech_windows(
 
     total_samples = len(mono)
     params = dict(vad_params or {})
-    threshold = float(params.get("threshold", 0.38))
-    min_silence_ms = int(params.get("min_silence_duration_ms", 280))
-    min_speech_ms = int(params.get("min_speech_duration_ms", 120))
-    speech_pad_ms = int(params.get("speech_pad_ms", 160))
-
-    raw_spans: list[dict[str, int]] = []
-    try:
-        from faster_whisper.vad import VadOptions, get_speech_timestamps
-
-        vad_opts = VadOptions(
-            threshold=threshold,
-            min_silence_duration_ms=min_silence_ms,
-            min_speech_duration_ms=min_speech_ms,
-            speech_pad_ms=speech_pad_ms,
-        )
-        raw_spans = get_speech_timestamps(mono, vad_opts, sampling_rate=sample_rate) or []
-    except Exception as exc:
-        logger.debug("Silero VAD 호출 폴백 (에너지 감지로 대체): %s", exc)
-        # Silero ONNX가 없는 최소 환경에서도 단위 동작 보장
-        rms, hop = _compute_rms_envelope(mono, sample_rate)
-        if len(rms) > 0 and float(np.max(rms)) > 1e-4:
-            raw_spans = [{"start": 0, "end": total_samples}]
+    raw_spans = _detect_raw_speech_timestamps(
+        mono,
+        sample_rate,
+        params,
+        vad_backend=vad_backend,
+    )
 
     if not raw_spans:
         return []
