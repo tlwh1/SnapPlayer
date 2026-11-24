@@ -1026,8 +1026,16 @@ def test_quality_gate_and_auto_glossary_api_and_ui_contract(tmp_path, monkeypatc
         'id="playerApplyAutoGlossaryBtn"',
         'id="reprocessSelectiveReflection"',
         'id="reprocessAutoGlossary"',
+        'id="reprocessSourceMode"',
+        'id="reprocessHardsubBand"',
+        'id="reprocessTtsEnabled"',
+        'id="reprocessPreserveBgm"',
+        'id="reprocessRefreshSummary"',
     ):
         assert elem_id in html
+    assert 'id="playerStartBtn" type="button" class="btn btn-primary btn-sm hidden"' in html
+    assert "reprocessPreserveBgm" in app_js
+    assert "livePendingRefreshSummary" in app_js
     assert "auto_glossary_ready" in app_js
     assert "selective_reflection:" in app_js
     assert "selective_reflection:" in batch_js

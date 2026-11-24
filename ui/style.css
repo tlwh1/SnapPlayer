@@ -6524,6 +6524,25 @@ button.speaker-badge:hover,
   background: #0b101b;
   border: 1px solid var(--border);
 }
+.reprocess-audio-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+.reprocess-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #bae6fd;
+}
+.reprocess-audio-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 @media (max-width: 600px) {
   .reprocess-scope-group,
   .reprocess-grid {

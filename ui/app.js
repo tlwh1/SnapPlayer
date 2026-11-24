@@ -6702,6 +6702,12 @@ function markLiveSessionCompleted(msg = {}) {
     if (typeof liveSummaryCtrl?.onCompleted === "function") {
       liveSummaryCtrl.onCompleted({ restoredFromSave: Boolean(msg.restored_from_save) });
     }
+    if (state.livePendingRefreshSummary) {
+      state.livePendingRefreshSummary = false;
+      if (typeof liveSummaryCtrl?.generate === "function") {
+        void liveSummaryCtrl.generate({ forceRefresh: true, quiet: true });
+      }
+    }
   }
 
   const savedKb =
@@ -10133,12 +10139,18 @@ let _reprocessTargetPath = "";
 function syncReprocessModalFields() {
   const scope = document.querySelector('input[name="reprocessScope"]:checked')?.value || "retranslate_only";
   const isFullAsr = scope === "full_asr";
+  const srcModeEl = el("reprocessSourceMode");
+  const srcMode = srcModeEl?.value || "asr";
   const asrSelect = el("reprocessAsrPreset");
   const srcSelect = el("reprocessSourceLang");
-  const sidecarRow = el("reprocessIgnoreSidecarRow");
-  if (asrSelect) asrSelect.disabled = !isFullAsr;
+  const srcModeGroup = el("reprocessSourceModeGroup");
+  const bandGroup = el("reprocessHardsubBandGroup");
+
+  if (srcModeEl) srcModeEl.disabled = !isFullAsr;
+  if (srcModeGroup) srcModeGroup.classList.toggle("hidden", !isFullAsr);
+  if (bandGroup) bandGroup.classList.toggle("hidden", !(isFullAsr && srcMode === "hardsub_ocr"));
+  if (asrSelect) asrSelect.disabled = !isFullAsr || srcMode !== "asr";
   if (srcSelect) srcSelect.disabled = !isFullAsr;
-  if (sidecarRow) sidecarRow.classList.toggle("hidden", !isFullAsr);
 
   const backend = el("reprocessTranslatorBackend")?.value || "llm_local";
   el("reprocessLocalModelGroup")?.classList.toggle("hidden", backend !== "llm_local");
@@ -10180,6 +10192,19 @@ function openReprocessModal(explicitPath = "", opts = {}) {
     el("reprocessVideoLabel").textContent = titleLabel;
   }
 
+  // 현재 활성 자막 소스(asr / sidecar / hardsub_ocr) · OCR 영역 동기화
+  const curSourceMode = Boolean(el("playerPreferHardsubOcr")?.checked)
+    ? "hardsub_ocr"
+    : Boolean(el("playerPreferSubtitles")?.checked)
+    ? "sidecar"
+    : "asr";
+  if (el("reprocessSourceMode")) {
+    el("reprocessSourceMode").value = curSourceMode;
+  }
+  if (el("reprocessHardsubBand") && el("playerHardsubBand")) {
+    el("reprocessHardsubBand").value = el("playerHardsubBand").value || "auto";
+  }
+
   // 프리셋 / 로컬 모델 셀렉트 옵션 동기화
   if (el("reprocessAsrPreset") && el("playerAsrPreset")) {
     el("reprocessAsrPreset").innerHTML = el("playerAsrPreset").innerHTML;
@@ -10208,6 +10233,15 @@ function openReprocessModal(explicitPath = "", opts = {}) {
     el("reprocessKoreanForeignLang").value = el("playerKoreanForeignLang").value || "en";
     el("reprocessKoreanForeignLang").disabled = !Boolean(el("reprocessKoreanForeignEnabled")?.checked);
   }
+  if (el("reprocessTtsEnabled")) {
+    el("reprocessTtsEnabled").checked = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
+  }
+  if (el("reprocessPreserveBgm")) {
+    el("reprocessPreserveBgm").checked = Boolean(ensureBgmPreserver()?.isEnabled?.());
+  }
+  if (el("reprocessRefreshSummary")) {
+    el("reprocessRefreshSummary").checked = Boolean(liveSummaryCtrl?.summary);
+  }
   if (el("reprocessGlossary") && el("playerGlossary")) {
     el("reprocessGlossary").value = el("playerGlossary").value;
   }
@@ -10219,9 +10253,6 @@ function openReprocessModal(explicitPath = "", opts = {}) {
   }
   if (el("reprocessReflectionPass") && el("playerReflectionPass")) {
     el("reprocessReflectionPass").checked = Boolean(el("playerReflectionPass").checked);
-  }
-  if (el("reprocessIgnoreSidecar")) {
-    el("reprocessIgnoreSidecar").checked = true;
   }
   if (el("reprocessBypassCache")) {
     el("reprocessBypassCache").checked = true;
@@ -10245,9 +10276,16 @@ el("reprocessModal")?.addEventListener("click", (e) => {
 document.querySelectorAll('input[name="reprocessScope"]').forEach((r) => {
   r.addEventListener("change", syncReprocessModalFields);
 });
+el("reprocessSourceMode")?.addEventListener("change", syncReprocessModalFields);
 el("reprocessTranslatorBackend")?.addEventListener("change", syncReprocessModalFields);
 el("reprocessLocalLlmModel")?.addEventListener("change", syncReprocessProfileButtons);
 el("reprocessReflectionPass")?.addEventListener("change", syncReprocessProfileButtons);
+el("reprocessPreserveBgm")?.addEventListener("change", () => {
+  // 원음 보컬 제거를 켜면 실시간 AI 더빙도 함께 활성화해 즉시 체감 가능하도록 연동
+  if (el("reprocessPreserveBgm")?.checked && el("reprocessTtsEnabled")) {
+    el("reprocessTtsEnabled").checked = true;
+  }
+});
 document.querySelectorAll("[data-reprocess-profile]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const preset = TRANSLATION_OPTIMIZED_PRESETS[btn.dataset.reprocessProfile];
@@ -10282,6 +10320,11 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
   const targetPath = (_reprocessTargetPath || el("playerVideoPath")?.value || "").trim();
   if (!targetPath) return;
   const scope = document.querySelector('input[name="reprocessScope"]:checked')?.value || "retranslate_only";
+  const srcMode = el("reprocessSourceMode")?.value || "asr";
+  const hardsubBand = el("reprocessHardsubBand")?.value || "auto";
+  const wantTts = Boolean(el("reprocessTtsEnabled")?.checked);
+  const wantPreserveBgm = Boolean(el("reprocessPreserveBgm")?.checked);
+  const wantRefreshSummary = Boolean(el("reprocessRefreshSummary")?.checked);
 
   // 모달에서 고른 설정을 메인 플레이어 설정 UI에도 반영
   if (el("reprocessSourceLang") && el("playerSourceLang")) {
@@ -10290,6 +10333,14 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
   if (el("reprocessAsrPreset") && el("playerAsrPreset")) {
     el("playerAsrPreset").value = el("reprocessAsrPreset").value;
     updatePlayerPresetDescription();
+  }
+  if (scope === "full_asr") {
+    if (el("playerPreferSubtitles")) el("playerPreferSubtitles").checked = srcMode === "sidecar";
+    if (el("playerPreferHardsubOcr")) el("playerPreferHardsubOcr").checked = srcMode === "hardsub_ocr";
+    if (el("playerHardsubBand")) el("playerHardsubBand").value = hardsubBand;
+    if (typeof syncQuickProfileUI === "function") {
+      syncQuickProfileUI();
+    }
   }
   if (el("reprocessTranslatorBackend") && el("playerTranslatorBackend")) {
     el("playerTranslatorBackend").value = el("reprocessTranslatorBackend").value;
@@ -10312,9 +10363,13 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
     el("playerKoreanForeignLang").value = el("reprocessKoreanForeignLang").value || "en";
     syncKoreanForeignUiDisabledState();
   }
-  if (el("playerKoreanForeignEnabled")?.checked && el("liveTtsEnabled") && !el("liveTtsEnabled").checked) {
-    el("liveTtsEnabled").checked = true;
+  const effectiveTts = wantTts || Boolean(el("playerKoreanForeignEnabled")?.checked);
+  if (el("liveTtsEnabled") && Boolean(el("liveTtsEnabled").checked) !== effectiveTts) {
+    el("liveTtsEnabled").checked = effectiveTts;
     el("liveTtsEnabled").dispatchEvent(new Event("change"));
+  }
+  if (typeof setPreserveBgmMode === "function") {
+    setPreserveBgmMode(wantPreserveBgm, { fromToggle: false });
   }
   if (el("reprocessGlossary") && el("playerGlossary")) {
     el("playerGlossary").value = el("reprocessGlossary").value;
@@ -10330,8 +10385,9 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
   }
   onPlayerSettingChanged();
 
-  const ignoreSidecar = scope === "full_asr" && Boolean(el("reprocessIgnoreSidecar")?.checked ?? true);
+  const ignoreSidecar = scope === "full_asr" && srcMode === "asr";
   const useCache = !Boolean(el("reprocessBypassCache")?.checked ?? true);
+  state.livePendingRefreshSummary = wantRefreshSummary;
   closeReprocessModal();
 
   if (el("playerVideoPath").value.trim() !== targetPath) {
@@ -10343,6 +10399,7 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
     rerunMode: scope,
     ignoreSidecarSubtitles: ignoreSidecar,
     useTranslationCache: useCache,
+    ...(scope === "full_asr" ? { sourceOverride: srcMode, hardsubBand } : {}),
   });
 });
 

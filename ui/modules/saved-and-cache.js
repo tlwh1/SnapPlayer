@@ -236,7 +236,7 @@ async function runSystemCacheClear(scope) {
       setLiveStatusBadge("idle");
       if (el("liveStatusMessage")) {
         el("liveStatusMessage").textContent =
-          "작업 상태가 초기화되었습니다. ▶ 재생 · 자막 시작으로 새 로직 분석을 시작할 수 있습니다.";
+          "작업 상태가 초기화되었습니다. 영상을 열거나 URL을 붙여넣으면 새 분석이 바로 시작됩니다.";
       }
       state.recentServerItems = [];
       renderRecentVideosMenu();

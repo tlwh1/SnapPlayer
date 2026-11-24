@@ -143,7 +143,7 @@
         <div class="player-toolbar-actions">
           <span class="toolbar-group-sep" aria-hidden="true"></span>
           <div class="toolbar-exec-group">
-            <button id="playerStartBtn" type="button" class="btn btn-primary btn-sm">
+            <button id="playerStartBtn" type="button" class="btn btn-primary btn-sm hidden" aria-hidden="true" tabindex="-1">
               <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
               <span>재생 · 자막 시작</span>
             </button>
@@ -2089,15 +2089,15 @@
           <label class="reprocess-scope-card">
             <input type="radio" name="reprocessScope" value="retranslate_only" checked>
             <div class="reprocess-scope-copy">
-              <strong>번역만 다시 실행 <span class="badge-fast">빠름 · ASR 생략</span></strong>
-              <span>기존 음성인식 원문·타임라인·화자 정보는 유지하고 번역 모델·말투·용어집만 바꿔 빠르게 재번역합니다.</span>
+              <strong>번역·더빙·BGM만 다시 적용 <span class="badge-fast">빠름 · ASR 생략</span></strong>
+              <span>기존 원문·타임라인·화자 구분은 유지하고 번역 모델·말투·용어집·AI 더빙/보컬 제거만 새로 적용합니다.</span>
             </div>
           </label>
           <label class="reprocess-scope-card">
             <input type="radio" name="reprocessScope" value="full_asr">
             <div class="reprocess-scope-copy">
-              <strong>음성인식(ASR)부터 전체 다시 실행</strong>
-              <span>음성인식 프리셋이나 원어 설정을 바꿔 처음부터 새로 자막을 생성합니다.</span>
+              <strong>음성인식(ASR)·OCR·자막 소스부터 재실행</strong>
+              <span>자막 추출 소스(AI 음성인식 / 기존 자막 / 화면 OCR)·언어·ASR 프리셋을 바꿔 처음부터 새로 추출합니다.</span>
             </div>
           </label>
         </div>
@@ -2108,25 +2108,41 @@
               <strong>⚡ E2B 초고속 · 더빙</strong>
               <span class="lang-profile-tag">1줄 병렬</span>
             </div>
-            <span class="lang-profile-sub">E2B · Reflection OFF · 간결 더빙 ON</span>
+            <span class="lang-profile-sub">TranslateGemma E2B · Reflection OFF</span>
           </button>
           <button type="button" class="lang-profile-btn" data-reprocess-profile="index9b_balanced">
             <div class="lang-profile-head">
               <strong>🚀 Index-Translate 9B · 고속</strong>
               <span class="lang-profile-tag">1.5배 고속</span>
             </div>
-            <span class="lang-profile-sub">9B(Q4_K_M) · 일/영/중 고속 · 저오류</span>
+            <span class="lang-profile-sub">9B(Q4_K_M) · 영/일/중 고속·저오류</span>
           </button>
           <button type="button" class="lang-profile-btn" data-reprocess-profile="gemma12b_balanced">
             <div class="lang-profile-head">
               <strong>💎 Gemma-3 12B 정밀 · 균형</strong>
-              <span class="lang-profile-tag">1-Pass 고속</span>
+              <span class="lang-profile-tag">문맥 의역</span>
             </div>
-            <span class="lang-profile-sub">12B · Reflection OFF · 원문 뉘앙스 보존</span>
+            <span class="lang-profile-sub">12B · 뉘앙스·자연스러운 구어체 최적</span>
           </button>
         </div>
 
         <div class="reprocess-grid">
+          <div class="field-group" id="reprocessSourceModeGroup">
+            <label for="reprocessSourceMode">자막 소스 방식</label>
+            <select id="reprocessSourceMode">
+              <option value="asr">🎤 AI 음성인식 (자동 · Parakeet/Qwen3/FireRedVAD)</option>
+              <option value="sidecar">📄 기존 · 유튜브 CC 자막 우선</option>
+              <option value="hardsub_ocr">🎞 화면 박힌 자막 (30fps RapidOCR)</option>
+            </select>
+          </div>
+          <div class="field-group hidden" id="reprocessHardsubBandGroup">
+            <label for="reprocessHardsubBand">하드섭(OCR) 화면 영역</label>
+            <select id="reprocessHardsubBand">
+              <option value="auto">자동 감지 (하단 우선)</option>
+              <option value="bottom">화면 하단 자막 영역</option>
+              <option value="top">화면 상단 자막 영역</option>
+            </select>
+          </div>
           <div class="field-group">
             <label for="reprocessSourceLang">원본 언어</label>
             <select id="reprocessSourceLang">
@@ -2160,7 +2176,7 @@
           <div class="field-group">
             <label for="reprocessPreferredRegister">한국어 말투(어조)</label>
             <select id="reprocessPreferredRegister">
-              <option value="auto">자동 감지</option>
+              <option value="auto">자동 감지 (맥락·화행 균형)</option>
               <option value="polite">해요체 고정 (~해요 / ~예요)</option>
               <option value="casual">반말 고정 (~어 / ~야 / ~지)</option>
             </select>
@@ -2184,6 +2200,24 @@
           </div>
         </div>
 
+        <div class="reprocess-audio-box">
+          <div class="reprocess-section-title">🎙 AI 더빙 · 실시간 보컬 제거(BGM) · 요약</div>
+          <div class="reprocess-audio-checks">
+            <label class="toggle">
+              <input id="reprocessTtsEnabled" type="checkbox">
+              <span>실시간 AI 더빙 재생 켜기</span>
+            </label>
+            <label class="toggle" title="켜는 즉시 0ms 실시간 필터로 보컬을 줄이고 백그라운드 BS-RoFormer AI 반주로 승격합니다">
+              <input id="reprocessPreserveBgm" type="checkbox">
+              <span>🎵 원음 보컬 제거 · 배경음(BGM/SFX) 유지 (0ms 필터 + BS-RoFormer)</span>
+            </label>
+            <label class="toggle">
+              <input id="reprocessRefreshSummary" type="checkbox">
+              <span>✨ 재작업 완료 시 AI 요약·타임라인 함께 갱신</span>
+            </label>
+          </div>
+        </div>
+
         <div class="field-group">
           <label for="reprocessGlossary">용어집 / 인명 사전 (선택 · 한 줄에 하나씩)</label>
           <textarea id="reprocessGlossary" class="glossary-textarea" rows="2" placeholder="예: Urth=Urth&#10;Jeroen=제로엔"></textarea>
@@ -2201,10 +2235,6 @@
           <label class="toggle">
             <input id="reprocessReflectionPass" type="checkbox">
             <span>전체 2단계 Reflection 문맥 검수 사용 (12B 모델 권장 · E2B는 OFF 권장)</span>
-          </label>
-          <label class="toggle" id="reprocessIgnoreSidecarRow">
-            <input id="reprocessIgnoreSidecar" type="checkbox" checked>
-            <span>기존 자막 파일(.smi/.srt) 무시하고 순수 음성인식(ASR) 실행</span>
           </label>
           <label class="toggle">
             <input id="reprocessBypassCache" type="checkbox" checked>
