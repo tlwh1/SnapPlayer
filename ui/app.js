@@ -9862,35 +9862,96 @@ function cleanClipboardMediaInput(rawText) {
   return clean;
 }
 
-async function pasteAndStartLiveVideo() {
-  const btn = el("playerPastePlayBtn");
-  const prevLabel = btn?.querySelector("span")?.textContent || "붙여넣기";
-  if (btn) {
-    btn.disabled = true;
-    const sp = btn.querySelector("span");
-    if (sp) sp.textContent = "읽는 중...";
-  }
-  try {
-    let rawClip = "";
-    if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
-      try {
-        rawClip = await navigator.clipboard.readText();
-      } catch {
-        // 브라우저 권한 거부 시 로컬 서버 클립보드 폴백 사용
-      }
-    }
-    if (!String(rawClip || "").trim()) {
-      try {
-        const res = await fetch("/api/system/clipboard");
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.ok && data.text) rawClip = String(data.text);
-        }
-      } catch {
-        // 무시
-      }
-    }
+const SMART_OPEN_MODE_STORAGE_KEY = "snapplayer.smart_open_mode";
 
+function loadSmartOpenMode() {
+  try {
+    const val = window.localStorage.getItem(SMART_OPEN_MODE_STORAGE_KEY) || "smart";
+    return val === "browse" || val === "paste" ? val : "smart";
+  } catch {
+    return "smart";
+  }
+}
+
+function saveSmartOpenMode(mode) {
+  const safe = mode === "browse" || mode === "paste" ? mode : "smart";
+  try {
+    window.localStorage.setItem(SMART_OPEN_MODE_STORAGE_KEY, safe);
+  } catch {
+    // ignore
+  }
+  return safe;
+}
+
+function syncSmartOpenButtonUi(mode = loadSmartOpenMode()) {
+  const labelEl = el("playerSmartOpenLabel");
+  const mainBtn = el("playerSmartOpenBtn");
+  const meta = {
+    smart: {
+      label: "열기 · 붙여넣기",
+      title: "클립보드에 새 유튜브 링크·경로가 있으면 바로 붙여넣어 재생하고, 없으면 파일 열기 창을 엽니다 (Ctrl+V)",
+    },
+    browse: {
+      label: "영상 열기",
+      title: "클릭 시 로컬 영상 파일 열기 창을 엽니다 (▾ 메뉴에서 붙여넣기·모드 전환 가능)",
+    },
+    paste: {
+      label: "링크 붙여넣기",
+      title: "클릭 시 클립보드 링크·경로를 즉시 붙여넣어 재생합니다 (▾ 메뉴에서 열기·모드 전환 가능)",
+    },
+  }[mode] || {
+    label: "열기 · 붙여넣기",
+    title: "클립보드 링크 자동 감지 또는 파일 열기",
+  };
+  if (labelEl) labelEl.textContent = meta.label;
+  if (mainBtn) mainBtn.title = meta.title;
+  document.querySelectorAll("[data-smart-open-mode]").forEach((opt) => {
+    const active = opt.dataset.smartOpenMode === mode;
+    opt.classList.toggle("is-active", active);
+    opt.setAttribute("aria-checked", active ? "true" : "false");
+  });
+}
+
+async function readClipboardRawTextSafe() {
+  let rawClip = "";
+  if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+    try {
+      rawClip = await navigator.clipboard.readText();
+    } catch {
+      // 브라우저 권한 거부 시 로컬 서버 클립보드 폴백 사용
+    }
+  }
+  if (!String(rawClip || "").trim()) {
+    try {
+      const res = await fetch("/api/system/clipboard");
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.ok && data.text) rawClip = String(data.text);
+      }
+    } catch {
+      // 무시
+    }
+  }
+  return String(rawClip || "");
+}
+
+function triggerLocalVideoBrowse(triggerBtn = null) {
+  closeAllToolbarDropdowns();
+  const targetBtn = triggerBtn || el("playerSmartOpenBtn") || el("playerBrowseBtn");
+  browseLocalVideo("playerVideoPath", targetBtn, (path) => {
+    loadAndStartLiveVideo(path, { forceReplace: true });
+  });
+}
+
+async function pasteAndStartLiveVideo() {
+  closeAllToolbarDropdowns();
+  const btn = el("playerSmartOpenBtn") || el("playerPastePlayBtn");
+  const labelSpan = btn?.querySelector("#playerSmartOpenLabel") || btn?.querySelector("span");
+  const prevLabel = labelSpan?.textContent || "열기 · 붙여넣기";
+  if (btn) btn.disabled = true;
+  if (labelSpan) labelSpan.textContent = "읽는 중...";
+  try {
+    const rawClip = await readClipboardRawTextSafe();
     const clipPath = cleanClipboardMediaInput(rawClip);
     const inputEl = el("playerVideoPath");
     const typedPath = (inputEl?.value || "").trim();
@@ -9911,12 +9972,42 @@ async function pasteAndStartLiveVideo() {
     state.liveLastCommittedInput = targetPath;
     await loadAndStartLiveVideo(targetPath, { forceReplace: true });
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      const sp = btn.querySelector("span");
-      if (sp) sp.textContent = prevLabel;
-    }
+    if (btn) btn.disabled = false;
+    if (labelSpan) labelSpan.textContent = prevLabel;
+    syncSmartOpenButtonUi();
   }
+}
+
+async function smartOpenOrPasteLiveVideo() {
+  closeAllToolbarDropdowns();
+  const mode = loadSmartOpenMode();
+  if (mode === "browse") {
+    triggerLocalVideoBrowse(el("playerSmartOpenBtn"));
+    return;
+  }
+  if (mode === "paste") {
+    await pasteAndStartLiveVideo();
+    return;
+  }
+
+  const rawClip = await readClipboardRawTextSafe();
+  const clipPath = cleanClipboardMediaInput(rawClip);
+  const currentActive = String(state.liveVideoPath || el("playerVideoPath")?.value || "").trim();
+  if (_looksLikeDirectMediaPaste(clipPath) && clipPath !== currentActive) {
+    const inputEl = el("playerVideoPath");
+    if (inputEl) {
+      inputEl.value = clipPath;
+      syncPlayerPathDisplay();
+      inputEl.blur();
+    }
+    closeRecentVideosMenu();
+    state.liveLastCommittedInput = clipPath;
+    showToast("클립보드 영상 감지", "복사된 링크·경로를 바로 불러와 재생합니다.");
+    await loadAndStartLiveVideo(clipPath, { forceReplace: true });
+    return;
+  }
+
+  triggerLocalVideoBrowse(el("playerSmartOpenBtn"));
 }
 
 function mergeGlossaryLinesClient(baseText, additionText, maxEntries = 40) {
@@ -10000,6 +10091,20 @@ function applyLiveAutoGlossaryToInput() {
 el("playerApplyAutoGlossaryBtn")?.addEventListener("click", applyLiveAutoGlossaryToInput);
 el("batchExtractGlossaryBtn")?.addEventListener("click", () => runAutoGlossaryExtract("batch"));
 el("playerExtractGlossaryBtn")?.addEventListener("click", () => runAutoGlossaryExtract("player"));
+el("playerSmartOpenBtn")?.addEventListener("click", () => {
+  void smartOpenOrPasteLiveVideo();
+});
+document.querySelectorAll("[data-smart-open-mode]").forEach((opt) => {
+  opt.addEventListener("click", () => {
+    const next = saveSmartOpenMode(opt.dataset.smartOpenMode);
+    syncSmartOpenButtonUi(next);
+    closeAllToolbarDropdowns();
+    const modeName =
+      next === "browse" ? "항상 파일 열기 우선" : next === "paste" ? "항상 붙여넣기 우선" : "스마트 자동 감지";
+    showToast("열기 버튼 동작 변경", `파란 버튼을 '${modeName}' 모드로 설정했습니다.`);
+  });
+});
+syncSmartOpenButtonUi();
 el("playerPastePlayBtn")?.addEventListener("click", () => pasteAndStartLiveVideo());
 el("playerCopyPathBtn")?.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -10018,12 +10123,9 @@ el("playerPathSub")?.addEventListener("click", (e) => {
     includeTimestamp: Boolean(e.shiftKey),
   });
 });
-el("playerBrowseBtn").addEventListener("click", () =>
-  browseLocalVideo("playerVideoPath", el("playerBrowseBtn"), (path) => {
-    loadAndStartLiveVideo(path, { forceReplace: true });
-  })
-);
+el("playerBrowseBtn")?.addEventListener("click", () => triggerLocalVideoBrowse(el("playerSmartOpenBtn")));
 el("playerBrowseFolderBtn")?.addEventListener("click", async () => {
+  closeAllToolbarDropdowns();
   const btn = el("playerBrowseFolderBtn");
   const prevLabel = btn?.querySelector("span")?.textContent || "폴더 연속";
   if (btn) {

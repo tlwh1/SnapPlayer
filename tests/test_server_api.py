@@ -811,8 +811,12 @@ def test_clipboard_paste_start_and_tts_ducking_options(monkeypatch) -> None:
     html = (ui_dir / "index.html").read_text(encoding="utf-8")
     js = (ui_dir / "app.js").read_text(encoding="utf-8")
 
-    # 1. 원클릭 붙여넣기 버튼 & JS 핸들러 계약
+    # 1. 스마트 통합 열기·붙여넣기 파란 버튼 & 드롭다운/JS 핸들러 계약
+    assert 'id="playerSmartOpenBtn"' in html
     assert 'id="playerPastePlayBtn"' in html
+    assert 'id="playerBrowseBtn"' in html
+    assert 'data-smart-open-mode="smart"' in html
+    assert "async function smartOpenOrPasteLiveVideo()" in js
     assert "async function pasteAndStartLiveVideo()" in js
     assert "/api/system/clipboard" in js
 
