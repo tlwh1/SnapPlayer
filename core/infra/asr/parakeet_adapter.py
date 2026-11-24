@@ -102,6 +102,7 @@ def tokens_to_words(
     timestamps: Sequence[Any],
     offset_sec: float,
     *,
+    min_start_sec: Optional[float] = None,
     max_end_sec: Optional[float] = None,
 ) -> list[AsrWord]:
     """SentencePiece 토큰과 초 단위 타임스탬프를 단어 단위 AsrWord 목록으로 결합합니다."""
@@ -113,8 +114,10 @@ def tokens_to_words(
     if n == 0:
         return words
 
+    lower_bound = float(offset_sec) if min_start_sec is None else max(float(offset_sec), float(min_start_sec))
+
     def _clamp_ts(val: float) -> float:
-        out = max(float(offset_sec), float(val))
+        out = max(lower_bound, float(val))
         if max_end_sec is not None:
             out = min(float(max_end_sec), out)
         return out
@@ -127,7 +130,7 @@ def tokens_to_words(
         ed = max(st + 0.04, _clamp_ts(raw_end))
         if max_end_sec is not None and ed > float(max_end_sec):
             ed = float(max_end_sec)
-            st = min(st, max(float(offset_sec), ed - 0.02))
+            st = min(st, max(lower_bound, ed - 0.02))
         words.append(
             AsrWord(
                 text=cur_text,
@@ -414,52 +417,209 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
                 return words[:i]
         return words
 
+    @staticmethod
+    def _run_recognize_tokens(
+        model: Any,
+        audio: np.ndarray,
+        *,
+        offset_sec: float,
+        min_start_sec: Optional[float] = None,
+        max_end_sec: Optional[float] = None,
+    ) -> tuple[str, list[AsrWord]]:
+        """단일 파형 구간에 Parakeet TDT를 실행하고 텍스트와 단어 타임스탬프를 반환합니다."""
+        res = model.recognize(audio, sample_rate=_SAMPLE_RATE)
+        txt = str(getattr(res, "text", "") or "").strip()
+        toks = getattr(res, "tokens", None) or []
+        ts = getattr(res, "timestamps", None) or []
+        words = tokens_to_words(
+            toks,
+            ts,
+            offset_sec,
+            min_start_sec=min_start_sec,
+            max_end_sec=max_end_sec,
+        )
+        return txt, words
+
+    @staticmethod
+    def _merge_words_with_overlap(
+        base_words: list[AsrWord],
+        extra_words: list[AsrWord],
+        *,
+        overlap_margin_sec: float = 0.04,
+    ) -> list[AsrWord]:
+        """중첩 구간에서 이어 붙인 단어 목록의 직전 1~3단어 중복을 제거한 새 단어만 반환합니다."""
+        if not extra_words:
+            return []
+        if not base_words:
+            return list(extra_words)
+        last_end = float(base_words[-1].end_sec)
+        fresh = [w for w in extra_words if float(w.start_sec) >= last_end - overlap_margin_sec]
+        if not fresh:
+            return []
+        prev_tail_low = [w.text.strip(".,!?;:\"' ").lower() for w in base_words[-3:]]
+        drop = 0
+        for k in range(min(3, len(fresh)), 0, -1):
+            head_low = [w.text.strip(".,!?;:\"' ").lower() for w in fresh[:k]]
+            if prev_tail_low[-k:] == head_low:
+                drop = k
+                break
+        return fresh[drop:]
+
+    def _recognize_with_pad_retry(
+        self,
+        model: Any,
+        audio: np.ndarray,
+        *,
+        start_sec: float,
+        min_start_sec: float,
+        max_end_sec: float,
+        pad_secs: tuple[float, ...] = (0.10, 0.20),
+    ) -> tuple[str, list[AsrWord]]:
+        """양측 무음 패딩으로 TDT INT8 프레임 정렬 붕괴(전구간 blank 출력)를 우회해 재인식합니다."""
+        for pad_sec in pad_secs:
+            pad_n = int(round(pad_sec * _SAMPLE_RATE))
+            if pad_n <= 0:
+                continue
+            padded = np.pad(audio, (pad_n, pad_n), mode="constant")
+            txt, words = self._run_recognize_tokens(
+                model,
+                padded,
+                offset_sec=start_sec - pad_sec,
+                min_start_sec=min_start_sec,
+                max_end_sec=max_end_sec,
+            )
+            if words or txt:
+                return txt, words
+        return "", []
+
+    def _recover_empty_window(
+        self,
+        model: Any,
+        window: Any,
+    ) -> tuple[str, list[AsrWord]]:
+        """활성 음성이 존재하는 VAD 윈도우에서 Parakeet TDT가 빈 출력을 낼 때 단계적으로 복구합니다."""
+        win_samples = len(window.audio)
+        win_dur = win_samples / float(_SAMPLE_RATE)
+        if win_dur < 0.45 or not self._has_active_speech_energy(window.audio, min_active_sec=0.22):
+            return "", []
+
+        win_start = float(window.start_sec)
+        win_end = float(window.end_sec)
+
+        # 1단계: 청크 시작/분할 경계에서 TDT INT8 인코더가 전 프레임 <blank>로 붕괴하는 경우 양측 무음 패딩 재시도
+        pad_txt, pad_words = self._recognize_with_pad_retry(
+            model,
+            window.audio,
+            start_sec=win_start,
+            min_start_sec=win_start,
+            max_end_sec=win_end,
+            pad_secs=(0.10, 0.20),
+        )
+        if pad_words or pad_txt:
+            logger.debug(
+                "Parakeet TDT 빈 출력 무음 패딩 복구(win=%.2f~%.2f, words=%d)",
+                win_start,
+                win_end,
+                len(pad_words),
+            )
+            return pad_txt, pad_words
+
+        # 2단계: 선두 무음/호흡 구간(>=0.18s) 제거 후 재인식
+        hop = int(0.02 * _SAMPLE_RATE)
+        peak = float(np.max(np.abs(window.audio))) if win_samples else 0.0
+        if peak >= 0.02:
+            first_active_sample = 0
+            for pos in range(0, max(1, win_samples - hop), hop):
+                if float(np.sqrt(np.mean(np.square(window.audio[pos : pos + hop])))) >= max(0.008, peak * 0.08):
+                    first_active_sample = max(0, pos - int(0.06 * _SAMPLE_RATE))
+                    break
+            if first_active_sample >= int(0.18 * _SAMPLE_RATE) and self._has_active_speech_energy(
+                window.audio[first_active_sample:]
+            ):
+                sub_offset = win_start + (first_active_sample / float(_SAMPLE_RATE))
+                sub_txt, sub_words = self._run_recognize_tokens(
+                    model,
+                    window.audio[first_active_sample:],
+                    offset_sec=sub_offset,
+                    min_start_sec=win_start,
+                    max_end_sec=win_end,
+                )
+                if not sub_words and not sub_txt:
+                    sub_txt, sub_words = self._recognize_with_pad_retry(
+                        model,
+                        window.audio[first_active_sample:],
+                        start_sec=sub_offset,
+                        min_start_sec=win_start,
+                        max_end_sec=win_end,
+                        pad_secs=(0.10,),
+                    )
+                if sub_words or sub_txt:
+                    return sub_txt, sub_words
+
+        # 3단계: 장시간 윈도우(>=2.4s) 최후 폴백 — 0.30s 중첩 절반 분할 후 각각 패딩 디코딩
+        if win_dur >= 2.4:
+            mid = win_samples // 2
+            ov = int(0.30 * _SAMPLE_RATE)
+            left_audio = window.audio[: min(win_samples, mid + ov)]
+            right_start = max(0, mid - ov)
+            right_audio = window.audio[right_start:]
+            right_offset = win_start + (right_start / float(_SAMPLE_RATE))
+
+            merged_words: list[AsrWord] = []
+            text_parts: list[str] = []
+            if self._has_active_speech_energy(left_audio, min_active_sec=0.20):
+                l_txt, l_words = self._recognize_with_pad_retry(
+                    model,
+                    left_audio,
+                    start_sec=win_start,
+                    min_start_sec=win_start,
+                    max_end_sec=win_end,
+                    pad_secs=(0.10, 0.20),
+                )
+                if l_words:
+                    merged_words.extend(l_words)
+                if l_txt:
+                    text_parts.append(l_txt)
+            if self._has_active_speech_energy(right_audio, min_active_sec=0.20):
+                r_txt, r_words = self._recognize_with_pad_retry(
+                    model,
+                    right_audio,
+                    start_sec=right_offset,
+                    min_start_sec=win_start,
+                    max_end_sec=win_end,
+                    pad_secs=(0.10, 0.20),
+                )
+                if r_words:
+                    added = self._merge_words_with_overlap(merged_words, r_words, overlap_margin_sec=0.15)
+                    merged_words.extend(added)
+                if r_txt and (not merged_words or not text_parts):
+                    text_parts.append(r_txt)
+            if merged_words:
+                joined = " ".join(w.text.strip() for w in merged_words if w.text.strip()).strip()
+                return joined or " ".join(text_parts).strip(), merged_words
+            if text_parts:
+                return " ".join(text_parts).strip(), []
+
+        return "", []
+
     def _recognize_window_with_recovery(
         self,
         model: Any,
         window: Any,
     ) -> tuple[str, list[AsrWord]]:
-        """Parakeet TDT가 VAD 윈도우 끝 발화를 조기 종료하거나 앞 무음으로 누락할 때 잔여 구간을 복구합니다."""
-        res = model.recognize(window.audio, sample_rate=_SAMPLE_RATE)
-        raw_text = str(getattr(res, "text", "") or "").strip()
-        raw_tokens = getattr(res, "tokens", None) or []
-        raw_timestamps = getattr(res, "timestamps", None) or []
-        words = tokens_to_words(
-            raw_tokens,
-            raw_timestamps,
-            window.start_sec,
+        """Parakeet TDT가 VAD 윈도우 끝 발화를 조기 종료하거나 빈 출력을 낼 때 잔여 구간을 복구합니다."""
+        raw_text, words = self._run_recognize_tokens(
+            model,
+            window.audio,
+            offset_sec=window.start_sec,
             max_end_sec=window.end_sec,
         )
 
         win_samples = len(window.audio)
-        win_dur = win_samples / float(_SAMPLE_RATE)
 
-        # Case A: 앞부분 무음/호흡 등으로 전체 윈도우가 통째 빈 문자열('')로 떨어진 경우 첫 에너지 지점부터 재시도
-        if not words and not raw_text and win_dur >= 1.2:
-            hop = int(0.02 * _SAMPLE_RATE)
-            peak = float(np.max(np.abs(window.audio))) if win_samples else 0.0
-            if peak >= 0.02:
-                first_active_sample = 0
-                for pos in range(0, max(1, win_samples - hop), hop):
-                    if float(np.sqrt(np.mean(np.square(window.audio[pos : pos + hop])))) >= max(0.008, peak * 0.08):
-                        first_active_sample = max(0, pos - int(0.06 * _SAMPLE_RATE))
-                        break
-                if first_active_sample >= int(0.18 * _SAMPLE_RATE) and self._has_active_speech_energy(
-                    window.audio[first_active_sample:]
-                ):
-                    sub_res = model.recognize(window.audio[first_active_sample:], sample_rate=_SAMPLE_RATE)
-                    sub_txt = str(getattr(sub_res, "text", "") or "").strip()
-                    sub_toks = getattr(sub_res, "tokens", None) or []
-                    sub_ts = getattr(sub_res, "timestamps", None) or []
-                    sub_offset = window.start_sec + (first_active_sample / float(_SAMPLE_RATE))
-                    sub_words = tokens_to_words(
-                        sub_toks,
-                        sub_ts,
-                        sub_offset,
-                        max_end_sec=window.end_sec,
-                    )
-                    if sub_words or sub_txt:
-                        raw_text, words = sub_txt, sub_words
+        # Case A: 활성 음성 구간에서 전체 윈도우가 통째 빈 문자열('')로 떨어진 경우 단계별 복구
+        if not words and not raw_text:
+            raw_text, words = self._recover_empty_window(model, window)
 
         # Case B: 앞부분만 디코딩하고 1.15초 이상 발화 꼬리를 남긴 조기 종료(예: 20.88s 이후 4.7s 누락) 복구
         for _ in range(2):
@@ -476,34 +636,28 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
             tail_audio = window.audio[tail_start_sample:]
             if not self._has_active_speech_energy(tail_audio, min_active_sec=0.30):
                 break
-            tail_res = model.recognize(tail_audio, sample_rate=_SAMPLE_RATE)
-            tail_toks = getattr(tail_res, "tokens", None) or []
-            tail_ts = getattr(tail_res, "timestamps", None) or []
-            if not tail_toks or not tail_ts:
-                break
             tail_offset = float(window.start_sec) + (tail_start_sample / float(_SAMPLE_RATE))
-            tail_words = tokens_to_words(
-                tail_toks,
-                tail_ts,
-                tail_offset,
+            tail_txt, tail_words = self._run_recognize_tokens(
+                model,
+                tail_audio,
+                offset_sec=tail_offset,
                 max_end_sec=window.end_sec,
             )
-            fresh_words = [w for w in tail_words if float(w.start_sec) >= last_end - 0.04]
-            if not fresh_words:
+            if not tail_words and not tail_txt:
+                tail_txt, tail_words = self._recognize_with_pad_retry(
+                    model,
+                    tail_audio,
+                    start_sec=tail_offset,
+                    min_start_sec=tail_offset,
+                    max_end_sec=float(window.end_sec),
+                    pad_secs=(0.10,),
+                )
+            if not tail_words:
                 break
-            # 경계 0.08초 겹침으로 직전 1~2단어가 되풀이된 경우 중복 제거
-            prev_tail_low = [w.text.strip(".,!?;:\"' ").lower() for w in words[-3:]]
-            drop = 0
-            for k in range(min(3, len(fresh_words)), 0, -1):
-                head_low = [w.text.strip(".,!?;:\"' ").lower() for w in fresh_words[:k]]
-                if prev_tail_low[-k:] == head_low:
-                    drop = k
-                    break
-            added = fresh_words[drop:]
+            added = self._merge_words_with_overlap(words, tail_words, overlap_margin_sec=0.04)
             if not added:
                 break
             words.extend(added)
-            tail_txt = str(getattr(tail_res, "text", "") or "").strip()
             if tail_txt:
                 raw_text = f"{raw_text} {tail_txt}".strip() if raw_text else tail_txt
 

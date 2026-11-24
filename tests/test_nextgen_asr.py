@@ -530,3 +530,90 @@ def test_parakeet_strips_tdt_silence_burst_hallucination_while_preserving_voiced
     raw_voiced, words_voiced = adapter._recognize_window_with_recovery(_BurstParakeetModel(), _FakeWin(voiced_audio))
     assert "good" in raw_voiced
     assert len(words_voiced) == 7
+
+
+def test_parakeet_recovers_empty_active_speech_window_with_symmetric_padding(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter
+
+    sr = 16000
+    dur_sec = 4.0
+    t_arr = np.arange(int(dur_sec * sr), dtype=np.float32) / float(sr)
+    # 시작 직후(0.0초)부터 발화가 계속 이어져 선두 무음이 0.18초 미만인 활성 윈도우
+    active_audio = (0.20 * np.sin(2.0 * np.pi * 220.0 * t_arr)).astype(np.float32)
+
+    class _FakeWin:
+        start_sec = 0.0
+        end_sec = dur_sec
+
+        def __init__(self, arr: np.ndarray) -> None:
+            self.audio = arr
+
+    calls: list[int] = []
+
+    class _PadSensitiveParakeetModel:
+        def recognize(self, arr: np.ndarray, sample_rate: int = 16000):
+            calls.append(len(arr))
+            # 비패딩 원본(len == 64000)은 TDT INT8 빈 출력('') 붕괴 재현, 양측 패딩 시 정상 복구
+            if len(arr) <= int(dur_sec * sr):
+                return SimpleNamespace(text="", tokens=[], timestamps=[])
+            # 패딩 오프셋(0.10s)이 반영되어 0.04s 위치에 시작 토큰 배치
+            return SimpleNamespace(
+                text="As opposed to running workshops in places.",
+                tokens=["\u2581As", "\u2581opposed", "\u2581to", "\u2581running", "\u2581workshops."],
+                timestamps=[0.04, 0.25, 0.80, 1.15, 2.20],
+            )
+
+    adapter = ParakeetOnnxAsrAdapter(models_cache_dir=tmp_path)
+    raw_text, words = adapter._recognize_window_with_recovery(_PadSensitiveParakeetModel(), _FakeWin(active_audio))
+
+    assert len(calls) >= 2
+    assert "workshops" in raw_text
+    assert [w.text for w in words] == ["As", "opposed", "to", "running", "workshops."]
+    assert words[0].start_sec >= 0.0
+    assert words[-1].end_sec <= dur_sec
+
+
+def test_parakeet_recovers_empty_active_speech_window_via_split_fallback(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter
+
+    sr = 16000
+    dur_sec = 6.0
+    t_arr = np.arange(int(dur_sec * sr), dtype=np.float32) / float(sr)
+    active_audio = (0.18 * np.sin(2.0 * np.pi * 210.0 * t_arr)).astype(np.float32)
+
+    class _FakeWin:
+        start_sec = 10.0
+        end_sec = 16.0
+
+        def __init__(self, arr: np.ndarray) -> None:
+            self.audio = arr
+
+    split_calls: list[int] = []
+
+    class _SplitFallbackParakeetModel:
+        def recognize(self, arr: np.ndarray, sample_rate: int = 16000):
+            split_calls.append(len(arr))
+            # 전체 길이(>= 5.8s)는 원본/패딩 모두 빈 문자열을 반환하는 극단 케이스
+            if len(arr) >= int(5.8 * sr):
+                return SimpleNamespace(text="", tokens=[], timestamps=[])
+            # 절반 분할(~3.3s + 패딩) 호출에 순서대로 앞/뒤 구간 반환
+            half_idx = sum(1 for n in split_calls if n < int(5.8 * sr))
+            if half_idx == 1:
+                return SimpleNamespace(
+                    text="First half clause many",
+                    tokens=["\u2581First", "\u2581half", "\u2581clause", "\u2581many"],
+                    timestamps=[0.20, 0.80, 1.50, 2.85],
+                )
+            return SimpleNamespace(
+                text="many times before.",
+                tokens=["\u2581many", "\u2581times", "\u2581before."],
+                timestamps=[0.20, 0.90, 1.80],
+            )
+
+    adapter = ParakeetOnnxAsrAdapter(models_cache_dir=tmp_path)
+    raw_text, words = adapter._recognize_window_with_recovery(_SplitFallbackParakeetModel(), _FakeWin(active_audio))
+
+    assert "First half clause many times before." == raw_text
+    assert [w.text for w in words] == ["First", "half", "clause", "many", "times", "before."]
