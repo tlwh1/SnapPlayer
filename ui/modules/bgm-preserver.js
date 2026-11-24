@@ -88,6 +88,36 @@
       }
     }
 
+    function cancelStemOnServer(stemId) {
+      const cleanId = String(stemId || "").trim();
+      if (!cleanId) return;
+      try {
+        fetch(`/api/audio/separation/${encodeURIComponent(cleanId)}/cancel`, {
+          method: "POST",
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // 테스트·언로드 환경에서는 무시
+      }
+    }
+
+    function cancelPendingSeparationIfAny() {
+      const pendingId = activeStemId;
+      const isIncomplete = Boolean(pendingId && (!readyUrl || readyIsPartial));
+      if (isIncomplete) {
+        cancelStemOnServer(pendingId);
+      }
+      if (!readyUrl || readyIsPartial) {
+        activeKey = "";
+        activeStemId = "";
+        readyUrl = "";
+        readyIsPartial = false;
+        readyRevision = 0;
+        readyStartSec = 0;
+        readyEndSec = 0;
+      }
+    }
+
     function releaseAudioAndMute() {
       clearTimers();
       if (audioEl) {
@@ -225,7 +255,12 @@
         const res = await fetch(`/api/audio/separation/${encodeURIComponent(stemId)}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) return;
+        if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) {
+          if (data?.stem_id && data?.status !== "completed") {
+            cancelStemOnServer(data.stem_id);
+          }
+          return;
+        }
 
         if (data.status === "partial" && data.instrumental_url) {
           const nextRev = Number(data.revision || 1);
@@ -247,6 +282,11 @@
             readyStartSec: 0,
             readyEndSec: Number(data.ready_end_sec || data.duration_sec || 0),
           });
+          return;
+        }
+        if (data.status === "cancelled") {
+          releaseAudioAndMute();
+          onStatus({ phase: "idle" });
           return;
         }
         if (data.status === "failed") {
@@ -318,7 +358,12 @@
           throw new Error(`HTTP ${res.status}`);
         }
         const data = await res.json();
-        if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) return;
+        if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) {
+          if (data?.stem_id && data?.status !== "completed") {
+            cancelStemOnServer(data.stem_id);
+          }
+          return;
+        }
         activeStemId = data.stem_id || "";
         if (data.status === "partial" && data.instrumental_url) {
           activateReadyStem(data.instrumental_url, data.backend_id || "auto", {
@@ -352,12 +397,14 @@
       if (enabled && isTtsEnabled()) {
         ensureSeparationStarted();
       } else {
+        cancelPendingSeparationIfAny();
         releaseAudioAndMute();
         onStatus({ phase: "idle" });
       }
     }
 
     function resetMedia() {
+      cancelPendingSeparationIfAny();
       activeKey = "";
       activeStemId = "";
       readyUrl = "";
@@ -385,6 +432,7 @@
         if (enabled && isTtsEnabled()) {
           ensureSeparationStarted();
         } else {
+          cancelPendingSeparationIfAny();
           releaseAudioAndMute();
         }
       },

@@ -27,6 +27,10 @@ DEFAULT_ROFORMER_MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
 DEFAULT_CLEARERVOICE_MODEL = "MossFormer2_SE_48K"
 
 
+class VocalSeparationCancelled(RuntimeError):
+    """사용자 중지 또는 세션 전환으로 음원 분리가 취소되었을 때 발생합니다."""
+
+
 def _probe_audio_duration_and_channels(audio_path: Path, ffprobe_bin: str = "ffprobe") -> tuple[float, int]:
     """WAV 또는 미디어 파일의 길이(초)와 채널 수를 조회합니다."""
     if audio_path.suffix.lower() == ".wav":
@@ -156,15 +160,46 @@ class MelBandRoFormerAdapter(VocalSeparatorInterface):
                 "audio-separator 패키지가 설치되지 않았습니다 (`pip install audio-separator[gpu]`)."
             )
         if cancel_check and cancel_check():
-            raise RuntimeError("음원 분리 작업이 취소되었습니다.")
+            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
 
         output_dir.mkdir(parents=True, exist_ok=True)
         with self._lock:
             sep = self._get_or_init_separator(output_dir)
-            generated = sep.separate(str(input_audio_path)) or []
+            model_inst = getattr(sep, "model_instance", None)
+            orig_roformer_run = getattr(model_inst, "_run_roformer_model", None) if model_inst is not None else None
+            orig_mdxc_run = getattr(model_inst, "model_run", None) if model_inst is not None else None
+            if cancel_check and model_inst is not None:
+                if callable(orig_roformer_run):
+                    def _cancellable_roformer(*args: Any, **kwargs: Any) -> Any:
+                        if cancel_check():
+                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        res = orig_roformer_run(*args, **kwargs)
+                        if cancel_check():
+                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        return res
+
+                    model_inst._run_roformer_model = _cancellable_roformer
+                if callable(orig_mdxc_run):
+                    def _cancellable_mdxc_run(*args: Any, **kwargs: Any) -> Any:
+                        if cancel_check():
+                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        res = orig_mdxc_run(*args, **kwargs)
+                        if cancel_check():
+                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        return res
+
+                    model_inst.model_run = _cancellable_mdxc_run
+            try:
+                generated = sep.separate(str(input_audio_path)) or []
+            finally:
+                if model_inst is not None:
+                    if callable(orig_roformer_run):
+                        model_inst._run_roformer_model = orig_roformer_run
+                    if callable(orig_mdxc_run):
+                        model_inst.model_run = orig_mdxc_run
 
         if cancel_check and cancel_check():
-            raise RuntimeError("음원 분리 작업이 취소되었습니다.")
+            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
 
         vocals_path: Optional[Path] = None
         instrumental_path: Optional[Path] = None

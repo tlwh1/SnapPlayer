@@ -106,6 +106,17 @@ def get_vocal_separation_status(stem_id: str) -> dict[str, Any]:
     return info
 
 
+@router.post("/api/audio/separation/{stem_id}/cancel")
+def cancel_vocal_separation(stem_id: str) -> dict[str, Any]:
+    """사용자가 보컬 제거를 끄거나 영상을 전환했을 때 진행 중인 음원 분리를 즉시 취소합니다."""
+    import server as srv
+
+    info = srv.vocal_separation_service.cancel_separation(stem_id)
+    if info is None:
+        return {"ok": True, "stem_id": stem_id, "status": "not_found"}
+    return {"ok": True, **info}
+
+
 @router.get("/api/audio/separation/{stem_id}/{kind}")
 def stream_vocal_separation_stem(stem_id: str, kind: str) -> FileResponse:
     """분리 완료된 배경음(instrumental) 또는 보컬(vocals) 스템 오디오를 Range 스트리밍으로 제공합니다."""

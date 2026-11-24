@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
 from core.domain.models import VocalSeparationResult
-from core.infra.media.vocal_separator import VocalSeparatorRegistry
+from core.infra.media.vocal_separator import VocalSeparationCancelled, VocalSeparatorRegistry
 from core.logger import get_logger
 
 logger = get_logger("substream.service.vocal_separation")
@@ -21,7 +21,7 @@ logger = get_logger("substream.service.vocal_separation")
 @dataclass
 class _SeparationJobState:
     stem_id: str
-    status: str = "queued"  # queued | running | partial | completed | failed
+    status: str = "queued"  # queued | running | partial | completed | cancelled | failed
     backend_id: str = "auto"
     model_name: str = ""
     duration_sec: float = 0.0
@@ -32,6 +32,7 @@ class _SeparationJobState:
     ready_start_sec: float = 0.0
     ready_end_sec: float = 0.0
     partial_path: Optional[Path] = None
+    cancel_event: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
     updated_at: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict[str, Any]:
@@ -310,8 +311,16 @@ class VocalSeparationService:
                 cached=False,
             )
 
+        def _is_cancelled() -> bool:
+            return job.cancel_event.is_set()
+
         def _worker() -> None:
             with self._lock:
+                if _is_cancelled():
+                    job.status = "cancelled"
+                    job.is_partial = False
+                    job.updated_at = time.time()
+                    return
                 job.status = "running"
                 job.updated_at = time.time()
             stem_dir = self._cache_dir / stem_id
@@ -323,6 +332,8 @@ class VocalSeparationService:
             partial_file: Optional[Path] = None
             try:
                 actual_src = source_resolver() if source_resolver is not None else media_source
+                if _is_cancelled():
+                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                 src_str = str(actual_src)
                 src_path = Path(actual_src) if not src_str.startswith(("http://", "https://")) else None
                 total_dur = self._probe_duration(actual_src)
@@ -347,11 +358,22 @@ class VocalSeparationService:
                             start_sec=preview_start,
                             duration_sec=preview_dur,
                         )
-                        preview_res = adapter.separate(preview_in, preview_dir, stem_id=f"{stem_id}_p1")
+                        if _is_cancelled():
+                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        preview_res = adapter.separate(
+                            preview_in,
+                            preview_dir,
+                            stem_id=f"{stem_id}_p1",
+                            cancel_check=_is_cancelled,
+                        )
+                        if _is_cancelled():
+                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                         p_ext = preview_res.instrumental_path.suffix or ".m4a"
                         partial_file = stem_dir / f"instrumental_partial{p_ext}"
                         shutil.copyfile(preview_res.instrumental_path, partial_file)
                         with self._lock:
+                            if _is_cancelled():
+                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                             job.status = "partial"
                             job.is_partial = True
                             job.revision = max(1, job.revision + 1)
@@ -362,6 +384,8 @@ class VocalSeparationService:
                             job.ready_end_sec = preview_start + float(preview_res.duration_sec or preview_dur)
                             job.partial_path = partial_file
                             job.updated_at = time.time()
+                    except VocalSeparationCancelled:
+                        raise
                     except Exception as p_exc:
                         logger.debug("1단계 선행 프리뷰 분리 생략(전체 분리 진행): %s", p_exc)
                     finally:
@@ -371,6 +395,8 @@ class VocalSeparationService:
                         except OSError:
                             pass
 
+                if _is_cancelled():
+                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                 if src_path is not None and src_path.suffix.lower() == ".wav" and not start_sec and not duration_sec:
                     input_for_sep = src_path
                 else:
@@ -380,9 +406,20 @@ class VocalSeparationService:
                         start_sec=start_sec,
                         duration_sec=duration_sec,
                     )
-                raw_res = adapter.separate(input_for_sep, full_dir, stem_id=stem_id)
+                if _is_cancelled():
+                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                raw_res = adapter.separate(
+                    input_for_sep,
+                    full_dir,
+                    stem_id=stem_id,
+                    cancel_check=_is_cancelled,
+                )
+                if _is_cancelled():
+                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                 res = _promote_final_result(raw_res, stem_dir)
                 with self._lock:
+                    if _is_cancelled():
+                        raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                     job.result = res
                     job.backend_id = res.backend_id
                     job.model_name = res.model_name
@@ -400,6 +437,19 @@ class VocalSeparationService:
                     except OSError:
                         pass
                 self._prune_cache_if_needed(keep_stem_id=stem_id)
+            except VocalSeparationCancelled:
+                logger.info("음원 분리 작업 취소됨(stem=%s, backend=%s)", stem_id, resolved_backend)
+                with self._lock:
+                    job.status = "cancelled"
+                    job.is_partial = False
+                    job.partial_path = None
+                    job.error = ""
+                    job.updated_at = time.time()
+                if partial_file is not None:
+                    try:
+                        partial_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
             except Exception as exc:
                 logger.warning("음원 분리 실패(stem=%s, backend=%s): %s", stem_id, resolved_backend, exc)
                 with self._lock:
@@ -422,6 +472,32 @@ class VocalSeparationService:
         else:
             _worker()
         return job.to_dict()
+
+    def cancel_separation(self, stem_id: str) -> Optional[dict[str, Any]]:
+        """진행 중(queued/running/partial)인 음원 분리 작업을 즉시 중단하고 미완료 프리뷰를 정리합니다."""
+        clean_id = (stem_id or "").strip()
+        if not clean_id:
+            return None
+        partial_to_remove: Optional[Path] = None
+        with self._lock:
+            job = self._jobs.get(clean_id)
+            if job is None:
+                return None
+            if job.status in ("queued", "running", "partial"):
+                job.cancel_event.set()
+                job.status = "cancelled"
+                job.is_partial = False
+                partial_to_remove = job.partial_path
+                job.partial_path = None
+                job.error = ""
+                job.updated_at = time.time()
+            result = job.to_dict()
+        if partial_to_remove is not None:
+            try:
+                partial_to_remove.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return result
 
     def get_status(self, stem_id: str) -> Optional[dict[str, Any]]:
         clean_id = (stem_id or "").strip()

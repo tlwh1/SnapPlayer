@@ -1566,3 +1566,61 @@ test("SnapPlayerBgmPreserver handles progressive partial preview and seamless up
     ctrl.destroy();
   }
 });
+
+test("SnapPlayerBgmPreserver cancels pending server separation when toggled off or media changes", async () => {
+  const rootDir = path.resolve(__dirname, "..");
+  const bgmJs = fs.readFileSync(path.join(rootDir, "ui", "modules", "bgm-preserver.js"), "utf8");
+  const calledUrls = [];
+  const storage = new Map([["snapplayer.tts.preserve_bgm", "1"]]);
+  const sandbox = {
+    console,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+    },
+    document: {
+      getElementById: () => null,
+      createElement: () => ({ style: {}, dataset: {}, _attrs: new Map(), setAttribute(k, v) { this._attrs.set(k, String(v)); }, getAttribute(k) { return this._attrs.get(k) ?? null; }, removeAttribute(k) { this._attrs.delete(k); }, addEventListener: () => {}, load: () => {}, play: () => Promise.resolve(), pause: () => {} }),
+      body: { appendChild: () => {} },
+    },
+    performance: { now: () => 5000 },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: async (url) => {
+      calledUrls.push(String(url));
+      if (String(url).includes("/start")) {
+        return {
+          ok: true,
+          json: async () => ({
+            stem_id: "stem_cancel_me",
+            status: "running",
+            backend_id: "mel_band_roformer",
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ stem_id: "stem_cancel_me", status: "cancelled" }) };
+    },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(bgmJs, sandbox);
+
+  const video = { muted: false, volume: 1.0, playbackRate: 1.0, currentTime: 0, paused: true, readyState: 4 };
+  const ctrl = sandbox.SnapPlayerBgmPreserver.createBgmPreserver({
+    getVideo: () => video,
+    getSessionId: () => "sess_cancel",
+    getVideoPath: () => "C:\\video\\long.mp4",
+    isTtsEnabled: () => true,
+  });
+
+  try {
+    ctrl.syncState();
+    await new Promise((r) => setTimeout(r, 15));
+    ctrl.setEnabled(false);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(calledUrls.includes("/api/audio/separation/stem_cancel_me/cancel"));
+  } finally {
+    ctrl.destroy();
+  }
+});

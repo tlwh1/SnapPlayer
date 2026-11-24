@@ -394,6 +394,90 @@ def test_vocal_separation_service_progressive_two_stage(tmp_path: Path) -> None:
     assert fake_roformer.separate.call_count == 2
 
 
+def test_vocal_separation_service_and_roformer_cancel_mid_inference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    import threading
+    import types
+
+    from fastapi.testclient import TestClient
+
+    import server as srv
+    from core.infra.media.vocal_separator import VocalSeparationCancelled
+
+    batch_started = threading.Event()
+    proceed_next_batch = threading.Event()
+    calls_made = 0
+
+    class _FakeSlowSep:
+        def __init__(self, **kwargs: Any) -> None:
+            self.output_dir = kwargs["output_dir"]
+            self.model_instance = types.SimpleNamespace(
+                output_dir=kwargs["output_dir"],
+                _run_roformer_model=self._step_run,
+            )
+
+        def _step_run(self, _part: Any) -> str:
+            nonlocal calls_made
+            calls_made += 1
+            batch_started.set()
+            proceed_next_batch.wait(timeout=3.0)
+            return "ok"
+
+        def load_model(self, *, model_filename: str) -> None:
+            return None
+
+        def separate(self, src: str) -> list[str]:
+            # RoFormer demix 루프처럼 _run_roformer_model을 여러 스텝 반복 호출
+            for _ in range(10):
+                self.model_instance._run_roformer_model(None)
+            return []
+
+    fake_mod = types.ModuleType("audio_separator.separator")
+    fake_mod.Separator = _FakeSlowSep  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "audio_separator", types.ModuleType("audio_separator"))
+    monkeypatch.setitem(sys.modules, "audio_separator.separator", fake_mod)
+
+    adapter = MelBandRoFormerAdapter(model_dir=tmp_path / "models")
+    monkeypatch.setattr(adapter, "is_available", lambda: True)
+    monkeypatch.setattr(adapter, "_has_cuda_device", lambda: False)
+
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models")
+    reg.get = lambda _backend="auto": adapter  # type: ignore[method-assign]
+    svc = VocalSeparationService(
+        registry=reg,
+        cache_dir=tmp_path / "stems",
+        progressive_min_duration_sec=9999.0,
+    )
+    monkeypatch.setattr(srv, "vocal_separation_service", svc)
+
+    wav_path = _write_synthetic_stereo_wav(tmp_path / "slow.wav", duration_sec=0.4)
+    job = svc.start_separation(media_source=wav_path, media_identity="slow_clip", backend="auto")
+    stem_id = job["stem_id"]
+
+    assert batch_started.wait(timeout=5.0)
+    with TestClient(srv.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        cancel_resp = client.post(f"/api/audio/separation/{stem_id}/cancel")
+        assert cancel_resp.status_code == 200
+        assert cancel_resp.json()["status"] == "cancelled"
+
+    proceed_next_batch.set()
+    deadline = time.time() + 5.0
+    final_status = None
+    while time.time() < deadline:
+        st = svc.get_status(stem_id)
+        if st and st["status"] == "cancelled":
+            final_status = st
+            break
+        time.sleep(0.05)
+
+    assert final_status is not None
+    assert final_status["status"] == "cancelled"
+    assert calls_made == 1  # 첫 스텝 후 10회까지 안 가고 즉시 중단
+    assert isinstance(VocalSeparationCancelled("x"), RuntimeError)
+
+
 def test_proactor_winerror_10054_filter_isolates_only_benign_disconnect() -> None:
     import asyncio
     from types import SimpleNamespace
