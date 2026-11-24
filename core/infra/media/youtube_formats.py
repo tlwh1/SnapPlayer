@@ -94,6 +94,7 @@ class YouTubeStreamInfo:
     thumbnail: str = ""
     uploader: str = ""
     channel_url: str = ""
+    channel_avatar: str = ""
     upload_date: str = ""
     view_count: int = 0
     is_live: bool = False

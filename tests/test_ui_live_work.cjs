@@ -883,18 +883,33 @@ test("syncLiveMediaMetaBar formats YouTube/local metadata and syncLiveWorkUI swi
   state.ytActiveQuality = "1080p";
   ctx.syncLiveMediaMetaBar();
   assert.equal(bar.classList.contains("is-empty"), false);
+  assert.equal(bar.classList.contains("has-channel-avatar"), true);
+  const avatarEl = elements.get("liveMediaMetaAvatar");
+  assert.equal(avatarEl.classList.contains("hidden"), false);
+  assert.equal(avatarEl.classList.contains("is-link"), true);
+  assert.equal(avatarEl.getAttribute("href"), "https://www.youtube.com/@NigelDanson");
+  assert.match(avatarEl.innerHTML, /<span class="meta-avatar-initial" aria-hidden="true">N<\/span>/);
+
+  // 아바타 URL이 주어지면 이미지 엘리먼트도 함께 렌더
+  state.liveMediaMeta.channel_avatar = "https://yt3.googleusercontent.com/nigel=s176-c";
+  ctx.syncLiveMediaMetaBar();
+  assert.match(avatarEl.innerHTML, /src="https:\/\/yt3\.googleusercontent\.com\/nigel=s176-c"/);
+  assert.match(avatarEl.innerHTML, /referrerpolicy="no-referrer"/);
+
   assert.match(text.innerHTML, /<a class="meta-item is-channel is-link" href="https:\/\/www\.youtube\.com\/@NigelDanson" target="_blank" rel="noopener noreferrer" title="새 탭에서 'Nigel Danson' 유튜브 채널 홈 열기 ↗">Nigel Danson<\/a>/);
   assert.match(text.innerHTML, /조회수 48\.2만회/);
   assert.match(text.innerHTML, /2025\.03\.14/);
   assert.match(text.innerHTML, /1080p/);
   assert.match(text.innerHTML, /11:10/);
 
-  // 3) 로컬 영상 파일 (해상도 · 확장자 · 길이)
+  // 3) 로컬 영상 파일 (해상도 · 확장자 · 길이) -> 아바타 슬롯 자동 숨김
   state.liveVideoPath = "C:\\videos\\sample_clip.mp4";
   state.liveMediaMeta = { duration_sec: 125 };
   elements.get("liveVideo").videoWidth = 1920;
   elements.get("liveVideo").videoHeight = 1080;
   ctx.syncLiveMediaMetaBar();
+  assert.equal(bar.classList.contains("has-channel-avatar"), false);
+  assert.equal(avatarEl.classList.contains("hidden"), true);
   assert.match(text.innerHTML, /1920×1080/);
   assert.match(text.innerHTML, /MP4/);
   assert.match(text.innerHTML, /02:05/);

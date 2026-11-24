@@ -1182,3 +1182,69 @@ def test_youtube_auth_api_endpoints_save_and_clear_cookies(
     assert cleared.status_code == 200
     assert cleared.json()["has_cookies_file"] is False
     assert not cookies_target.exists()
+
+
+def test_youtube_channel_avatar_extraction_cache_and_endpoint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from core.infra.media.youtube_resolver import (
+        _extract_avatar_from_youtube_html,
+        _normalize_youtube_avatar_url,
+    )
+
+    # 1) 허용되지 않은 도메인 차단 & 900px 대용량 URL 경량 정규화 확인
+    assert _normalize_youtube_avatar_url("https://evil.example/avatar.jpg") == ""
+    assert (
+        _normalize_youtube_avatar_url("https://yt3.googleusercontent.com/abc=s900-c-k-c0x00ffffff-no-rj")
+        == "https://yt3.googleusercontent.com/abc=s176-c-k-c0x00ffffff-no-rj"
+    )
+
+    # 2) HTML 내 og:image / JSON avatar 썸네일 파싱 확인
+    sample_html = (
+        '<html><head><meta property="og:image" '
+        'content="https://yt3.googleusercontent.com/nigel123=s900-c-k-c0x00ffffff-no-rj"></head></html>'
+    )
+    assert (
+        _extract_avatar_from_youtube_html(sample_html)
+        == "https://yt3.googleusercontent.com/nigel123=s176-c-k-c0x00ffffff-no-rj"
+    )
+
+    # 3) 리졸버 디스크 캐시 영속성 + API 엔드포인트 검증
+    settings = AppSettings(youtube_cache_dir=tmp_path / "yt_cache")
+    resolver = YouTubeResolver(settings)
+    fetch_calls: list[str] = []
+
+    def fake_fetch(page_url: str, *, timeout_sec: float = 4.0) -> str:
+        fetch_calls.append(page_url)
+        return sample_html
+
+    monkeypatch.setattr(resolver, "_fetch_youtube_html_snippet", fake_fetch)
+    monkeypatch.setattr(server, "youtube_resolver", resolver)
+
+    # SSRF 방지: 비유튜브 URL은 외부 HTTP 요청을 보내지 않아야 함
+    assert resolver.resolve_channel_avatar(channel_url="https://127.0.0.1:9999/secret") == ""
+    assert fetch_calls == []
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    res1 = client.get(
+        "/api/media/youtube/channel-avatar",
+        params={"channel_url": "https://www.youtube.com/@NigelDanson", "video_id": "aqz-KE-bpKQ"},
+    )
+    assert res1.status_code == 200
+    assert res1.json() == {
+        "channel_avatar": "https://yt3.googleusercontent.com/nigel123=s176-c-k-c0x00ffffff-no-rj",
+        "cached": False,
+    }
+    assert fetch_calls == ["https://www.youtube.com/@NigelDanson"]
+
+    # 재시작 후 새 YouTubeResolver 인스턴스에서도 디스크 캐시로 네트워크 호출 없이 즉시 적중해야 함
+    resolver2 = YouTubeResolver(settings)
+    monkeypatch.setattr(resolver2, "_fetch_youtube_html_snippet", fake_fetch)
+    monkeypatch.setattr(server, "youtube_resolver", resolver2)
+    res2 = client.get(
+        "/api/media/youtube/channel-avatar",
+        params={"channel_url": "https://www.youtube.com/@NigelDanson", "video_id": "aqz-KE-bpKQ"},
+    )
+    assert res2.status_code == 200
+    assert res2.json()["cached"] is True
+    assert len(fetch_calls) == 1

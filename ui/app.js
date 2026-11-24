@@ -238,6 +238,59 @@ function resolveYoutubeChannelHref(meta, uploaderName) {
   return `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanName)}`;
 }
 
+function getChannelAvatarGradient(name) {
+  const palette = [
+    ["#0284c7", "#1e3a8a"],
+    ["#7c3aed", "#312e81"],
+    ["#059669", "#064e3b"],
+    ["#db2777", "#831843"],
+    ["#d97706", "#78350f"],
+    ["#2563eb", "#1e1b4b"],
+  ];
+  const str = String(name || "");
+  let hash = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  const [c1, c2] = palette[hash % palette.length];
+  return `linear-gradient(135deg, ${c1}, ${c2})`;
+}
+
+const pendingChannelAvatarLookups = new Set();
+
+async function resolveChannelAvatarAsync(videoPath, mediaMeta) {
+  const cleanPath = String(videoPath || "").trim();
+  if (!cleanPath || !isYouTubeUrl(cleanPath)) return;
+  const meta = mediaMeta && typeof mediaMeta === "object" ? mediaMeta : state.liveMediaMeta;
+  if (!meta || typeof meta !== "object") return;
+  if (sanitizeExternalHttpUrl(meta.channel_avatar || meta.uploader_avatar)) return;
+
+  const channelUrl = sanitizeExternalHttpUrl(meta.channel_url || meta.uploader_url);
+  const videoId = String(meta.video_id || "").trim();
+  if (!channelUrl && !videoId) return;
+
+  const lookupKey = `${channelUrl || videoId}`;
+  if (pendingChannelAvatarLookups.has(lookupKey)) return;
+  pendingChannelAvatarLookups.add(lookupKey);
+  try {
+    const params = new URLSearchParams();
+    if (channelUrl) params.set("channel_url", channelUrl);
+    if (videoId) params.set("video_id", videoId);
+    params.set("url", cleanPath);
+    const res = await fetch(`/api/media/youtube/channel-avatar?${params.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const avatarUrl = sanitizeExternalHttpUrl(data?.channel_avatar);
+    if (!avatarUrl || state.liveVideoPath !== cleanPath) return;
+    state.liveMediaMeta = { ...(state.liveMediaMeta || {}), channel_avatar: avatarUrl };
+    syncLiveMediaMetaBar();
+  } catch {
+    // 아바타 조회 실패 시 이니셜 뱃지 폴백 유지
+  } finally {
+    pendingChannelAvatarLookups.delete(lookupKey);
+  }
+}
+
 function syncLiveHeaderTitle() {
   const titleEl = el("liveHeaderTitle");
   const progressWrap = el("liveWorkProgressWrap");
@@ -338,11 +391,26 @@ async function translateLiveMediaTitleAsync(opts = {}) {
 function syncLiveMediaMetaBar() {
   const barEl = el("liveMediaMetaBar");
   const textEl = el("liveMediaMetaText");
+  const avatarEl = el("liveMediaMetaAvatar");
   if (!barEl || !textEl) return;
+
+  const resetAvatar = () => {
+    barEl.classList.remove("has-channel-avatar");
+    if (avatarEl) {
+      avatarEl.classList.add("hidden");
+      avatarEl.classList.remove("is-link");
+      avatarEl.setAttribute("aria-hidden", "true");
+      avatarEl.removeAttribute?.("href");
+      avatarEl.removeAttribute?.("title");
+      avatarEl.dataset.avatarKey = "";
+      avatarEl.innerHTML = "";
+    }
+  };
 
   const path = String(state.liveVideoPath || "").trim();
   if (!path) {
     barEl.classList.add("is-empty");
+    resetAvatar();
     barEl.title = "영상을 열면 채널·조회수·업로드일·해상도 정보가 표시됩니다.";
     textEl.textContent = "영상 정보 대기 중";
     return;
@@ -353,16 +421,18 @@ function syncLiveMediaMetaBar() {
   const isYt = isYouTubeUrl(path);
   const durSec = Number(meta.duration_sec || state.liveDurationSec || (video && Number.isFinite(video.duration) ? video.duration : 0) || 0);
   const items = [];
+  let ytUploader = "";
+  let ytChannelHref = "";
 
   if (isYt) {
-    const uploader = String(meta.uploader || "").trim();
-    if (uploader) {
-      const channelHref = resolveYoutubeChannelHref(meta, uploader);
+    ytUploader = String(meta.uploader || "").trim();
+    if (ytUploader) {
+      ytChannelHref = resolveYoutubeChannelHref(meta, ytUploader);
       items.push({
-        text: uploader,
-        cls: channelHref ? "is-channel is-link" : "is-channel",
-        href: channelHref,
-        title: channelHref ? `새 탭에서 '${uploader}' 유튜브 채널 홈 열기 ↗` : uploader,
+        text: ytUploader,
+        cls: ytChannelHref ? "is-channel is-link" : "is-channel",
+        href: ytChannelHref,
+        title: ytChannelHref ? `새 탭에서 '${ytUploader}' 유튜브 채널 홈 열기 ↗` : ytUploader,
       });
     }
     if (meta.is_live) {
@@ -404,12 +474,50 @@ function syncLiveMediaMetaBar() {
 
   if (!items.length) {
     barEl.classList.add("is-empty");
+    resetAvatar();
     textEl.textContent = isYt ? "유튜브 정보 확인 중..." : (state.liveMediaTitle || path.split(/[\\/]/).pop() || "로컬 영상");
     barEl.title = textEl.textContent;
     return;
   }
 
   barEl.classList.remove("is-empty");
+  if (isYt && ytUploader && avatarEl) {
+    const avatarUrl = sanitizeExternalHttpUrl(meta.channel_avatar || meta.uploader_avatar);
+    const initialChar = (Array.from(ytUploader.replace(/^@/, "").trim())[0] || "Y").toUpperCase();
+    const avatarKey = `${ytUploader}|${avatarUrl}|${ytChannelHref}`;
+    barEl.classList.add("has-channel-avatar");
+    avatarEl.classList.remove("hidden");
+    avatarEl.classList.toggle("is-link", Boolean(ytChannelHref));
+    avatarEl.setAttribute("aria-hidden", ytChannelHref ? "false" : "true");
+    if (ytChannelHref) {
+      avatarEl.href = ytChannelHref;
+      avatarEl.setAttribute("href", ytChannelHref);
+      avatarEl.title = `새 탭에서 '${ytUploader}' 유튜브 채널 홈 열기 ↗`;
+    } else {
+      avatarEl.removeAttribute?.("href");
+      avatarEl.title = ytUploader;
+    }
+    if (avatarEl.dataset.avatarKey !== avatarKey) {
+      avatarEl.dataset.avatarKey = avatarKey;
+      avatarEl.style.background = getChannelAvatarGradient(ytUploader);
+      const imgTag = avatarUrl
+        ? `<img class="meta-avatar-img" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(ytUploader)}" referrerpolicy="no-referrer" loading="lazy" decoding="async">`
+        : "";
+      avatarEl.innerHTML = `<span class="meta-avatar-initial" aria-hidden="true">${escapeHtml(initialChar)}</span>${imgTag}`;
+      const img = avatarEl.querySelector?.("img");
+      if (img) {
+        if (img.complete && Number(img.naturalWidth || 0) > 0) {
+          img.classList.add("is-loaded");
+        } else {
+          img.addEventListener("load", () => img.classList.add("is-loaded"), { once: true });
+          img.addEventListener("error", () => img.remove(), { once: true });
+        }
+      }
+    }
+  } else {
+    resetAvatar();
+  }
+
   const titlePrefix = state.liveMediaTitle ? `${state.liveMediaTitle} — ` : "";
   barEl.title = `${titlePrefix}${items.map((it) => it.text).join(" · ")}`;
   textEl.innerHTML = items
@@ -5583,6 +5691,9 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   syncPlayerPathDisplay();
   syncLiveMediaMetaBar();
   syncLiveHeaderTitle();
+  if (isYouTubeUrl(videoPath) && (state.liveMediaMeta?.uploader || state.liveMediaMeta?.channel_url)) {
+    void resolveChannelAvatarAsync(videoPath, state.liveMediaMeta);
+  }
   if (changed) {
     void translateLiveMediaTitleAsync();
   }

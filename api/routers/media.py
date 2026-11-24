@@ -27,6 +27,7 @@ from core.infra.file_identity import find_identical_file, resolve_local_media_ba
 from core.infra.media.metadata_context import build_media_context_and_hotwords
 from core.infra.media.youtube_resolver import (
     YouTubeResolveError,
+    extract_youtube_video_id,
     is_youtube_url,
     sanitize_media_title,
 )
@@ -392,6 +393,7 @@ def resolve_youtube_media(
         "thumbnail": info.thumbnail,
         "uploader": info.uploader,
         "channel_url": getattr(info, "channel_url", ""),
+        "channel_avatar": str(getattr(info, "channel_avatar", "") or ""),
         "upload_date": str(getattr(info, "upload_date", "") or ""),
         "view_count": int(getattr(info, "view_count", 0) or 0),
         "is_live": info.is_live,
@@ -408,6 +410,35 @@ def resolve_youtube_media(
         "chapters": list(getattr(info, "chapters", []) or []),
         "subtitle_info": srv.youtube_resolver.inspect_subtitle_tracks(info),
     }
+
+
+@router.get("/api/media/youtube/channel-avatar")
+async def resolve_youtube_channel_avatar(
+    channel_url: str = Query(default=""),
+    video_id: str = Query(default=""),
+    url: str = Query(default=""),
+) -> dict[str, Any]:
+    """유튜버 채널 프로필 아바타 URL을 비동기로 조회·캐시합니다."""
+    import server as srv
+
+    resolved_vid = str(video_id or "").strip() or (extract_youtube_video_id(url) or "")
+    resolved_ch = str(channel_url or "").strip()
+    if not resolved_ch and not resolved_vid:
+        raise HTTPException(status_code=400, detail="유효한 유튜브 채널 URL 또는 영상 ID가 필요합니다.")
+
+    cached = srv.youtube_resolver.get_cached_channel_avatar(
+        channel_url=resolved_ch,
+        video_id=resolved_vid,
+    )
+    if cached:
+        return {"channel_avatar": cached, "cached": True}
+
+    avatar = await asyncio.to_thread(
+        srv.youtube_resolver.resolve_channel_avatar,
+        channel_url=resolved_ch,
+        video_id=resolved_vid,
+    )
+    return {"channel_avatar": avatar, "cached": False}
 
 
 def _resolve_instruct_translator_no_swap(

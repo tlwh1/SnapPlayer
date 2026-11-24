@@ -10,8 +10,10 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
 from core.infra.media.youtube_formats import (
     _INVALID_FILENAME_CHARS_RE,
@@ -41,6 +43,121 @@ from core.infra.media.youtube_formats import (
     normalize_youtube_url,
     sanitize_media_title,
 )
+
+
+_ALLOWED_AVATAR_HOSTS = frozenset({
+    "yt3.googleusercontent.com",
+    "yt3.ggpht.com",
+    "lh3.googleusercontent.com",
+})
+_ALLOWED_YOUTUBE_PAGE_HOSTS = frozenset({
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+})
+_AVATAR_SIZE_PARAM_RE = re.compile(r"=s(\d{2,4})(-[A-Za-z0-9_-]+)?$")
+_OG_IMAGE_META_RE = re.compile(
+    r'<meta[^>]+(?:property|name)=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_LINK_IMAGE_SRC_RE = re.compile(
+    r'<link[^>]+rel=["\']image_src["\'][^>]+href=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_JSON_AVATAR_URL_RE = re.compile(
+    r'"(?:videoOwnerRenderer|c4TabbedHeaderRenderer|channelMetadataRenderer|avatar)"[^{]{0,280}?"thumbnails"\s*:\s*\[\s*\{\s*"url"\s*:\s*"([^"]+)"',
+    re.IGNORECASE,
+)
+_GENERIC_YT3_URL_RE = re.compile(
+    r'https://yt3\.(?:googleusercontent\.com|ggpht\.com)/[A-Za-z0-9_./=,%-]+',
+    re.IGNORECASE,
+)
+
+
+def _is_valid_youtube_avatar_url(raw_url: str) -> bool:
+    """허용된 YouTube CDN 도메인의 채널 아바타 URL인지 검증합니다."""
+    clean = str(raw_url or "").strip()
+    if not clean:
+        return False
+    try:
+        parsed = urlparse(clean)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"https", "http"}:
+        return False
+    host = (parsed.hostname or "").lower()
+    return host in _ALLOWED_AVATAR_HOSTS
+
+
+def _normalize_youtube_avatar_url(raw_url: str) -> str:
+    """대용량 아바타 URL을 176px 이하 정사각 썸네일로 경량화·정규화합니다."""
+    clean = str(raw_url or "").replace("\\u0026", "&").replace("\\/", "/").strip()
+    if clean.startswith("//"):
+        clean = f"https:{clean}"
+    elif clean.startswith("http://"):
+        clean = f"https://{clean[len('http://'):]}"
+    if not _is_valid_youtube_avatar_url(clean):
+        return ""
+
+    def _shrink_size(match: re.Match[str]) -> str:
+        size_val = int(match.group(1))
+        suffix = match.group(2) or ""
+        if size_val > 240:
+            return f"=s176{suffix}"
+        return match.group(0)
+
+    return _AVATAR_SIZE_PARAM_RE.sub(_shrink_size, clean)
+
+
+def _extract_youtube_channel_avatar(payload: Dict[str, Any]) -> str:
+    """yt-dlp JSON 페이로드 내 채널 아바타 필드가 있을 경우 추출합니다."""
+    for key in ("channel_avatar", "uploader_avatar"):
+        norm = _normalize_youtube_avatar_url(str(payload.get(key) or ""))
+        if norm:
+            return norm
+    for list_key in ("channel_thumbnails", "uploader_thumbnails"):
+        thumbs = payload.get(list_key)
+        if isinstance(thumbs, list):
+            for item in reversed(thumbs):
+                if isinstance(item, dict):
+                    norm = _normalize_youtube_avatar_url(str(item.get("url") or ""))
+                    if norm:
+                        return norm
+    return ""
+
+
+def _extract_avatar_from_youtube_html(html_text: str) -> str:
+    """유튜브 채널/영상 페이지 HTML에서 채널 프로필 아바타 URL을 추출합니다."""
+    if not html_text:
+        return ""
+    for pattern in (_JSON_AVATAR_URL_RE, _OG_IMAGE_META_RE, _LINK_IMAGE_SRC_RE):
+        for match in pattern.finditer(html_text):
+            norm = _normalize_youtube_avatar_url(match.group(1))
+            if norm:
+                return norm
+    for match in _GENERIC_YT3_URL_RE.finditer(html_text):
+        norm = _normalize_youtube_avatar_url(match.group(0))
+        if norm:
+            return norm
+    return ""
+
+
+def _sanitize_youtube_channel_page_url(channel_url: str) -> str:
+    """채널 아바타 조회용 유튜브 채널 페이지 URL만 허용합니다."""
+    clean = str(channel_url or "").strip()
+    if not clean:
+        return ""
+    try:
+        parsed = urlparse(clean)
+    except ValueError:
+        return ""
+    if parsed.scheme not in {"https", "http"}:
+        return ""
+    host = (parsed.hostname or "").lower()
+    if host not in _ALLOWED_YOUTUBE_PAGE_HOSTS:
+        return ""
+    return f"https://{host}{parsed.path or ''}" + (f"?{parsed.query}" if parsed.query else "")
 
 
 def _extract_youtube_channel_url(payload: Dict[str, Any]) -> str:
@@ -73,6 +190,9 @@ class YouTubeResolver:
         self._access_lock = threading.Lock()
         self._last_access_ts: Dict[str, float] = {}
         self._video_cookie_args: Dict[str, list[str]] = {}
+        self._avatar_lock = threading.Lock()
+        self._channel_avatar_cache: Dict[str, str] = {}
+        self._avatar_disk_loaded = False
 
     def _touch_cache_file(self, path: Optional[Path]) -> None:
         """FileResponse ETag(st_mtime)를 변경하지 않고 LRU 접근 시각만 갱신합니다."""
@@ -447,7 +567,11 @@ class YouTubeResolver:
                 paired_audio=paired_audio,
                 thumbnail=str(payload.get("thumbnail") or ""),
                 uploader=str(payload.get("uploader") or payload.get("channel") or ""),
-                channel_url=_extract_youtube_channel_url(payload),
+                channel_url=(resolved_channel_url := _extract_youtube_channel_url(payload)),
+                channel_avatar=(
+                    _extract_youtube_channel_avatar(payload)
+                    or self.get_cached_channel_avatar(channel_url=resolved_channel_url, video_id=video_id)
+                ),
                 upload_date=str(payload.get("upload_date") or "").strip(),
                 view_count=max(0, int(payload.get("view_count") or 0)) if str(payload.get("view_count") or "").isdigit() else 0,
                 is_live=bool(payload.get("is_live")),
@@ -1178,3 +1302,117 @@ class YouTubeResolver:
             self._prefetching_ids.clear()
             self._video_cookie_args.clear()
             return count
+
+    def _avatar_cache_file(self) -> Path:
+        cache_dir = self._settings.resolve_path(self._settings.youtube_cache_dir)
+        return cache_dir / ".channel_avatars.json"
+
+    def _ensure_avatar_disk_loaded_locked(self) -> None:
+        if self._avatar_disk_loaded:
+            return
+        self._avatar_disk_loaded = True
+        cache_file = self._avatar_cache_file()
+        if not cache_file.is_file():
+            return
+        try:
+            raw = json.loads(cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                if isinstance(k, str) and isinstance(v, str):
+                    norm = _normalize_youtube_avatar_url(v)
+                    if norm:
+                        self._channel_avatar_cache[k] = norm
+
+    def _save_avatar_disk_locked(self) -> None:
+        cache_file = self._avatar_cache_file()
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            items = list(self._channel_avatar_cache.items())[-400:]
+            cache_file.write_text(
+                json.dumps(dict(items), ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    @staticmethod
+    def _avatar_cache_keys(channel_url: str = "", video_id: str = "") -> list[str]:
+        keys: list[str] = []
+        safe_ch = _sanitize_youtube_channel_page_url(channel_url)
+        if safe_ch:
+            keys.append(f"ch:{safe_ch.rstrip('/').lower()}")
+        clean_vid = str(video_id or "").strip()
+        if clean_vid and _VIDEO_ID_RE.match(clean_vid):
+            keys.append(f"vid:{clean_vid}")
+        return keys
+
+    def get_cached_channel_avatar(self, *, channel_url: str = "", video_id: str = "") -> str:
+        """메모리 또는 디스크 캐시에서 0ms로 채널 아바타 URL을 조회합니다."""
+        keys = self._avatar_cache_keys(channel_url=channel_url, video_id=video_id)
+        if not keys:
+            return ""
+        with self._avatar_lock:
+            self._ensure_avatar_disk_loaded_locked()
+            for key in keys:
+                hit = self._channel_avatar_cache.get(key)
+                if hit:
+                    return hit
+        return ""
+
+    @staticmethod
+    def _fetch_youtube_html_snippet(page_url: str, *, timeout_sec: float = 4.0) -> str:
+        req = urllib.request.Request(
+            page_url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+                ),
+                "Accept-Language": "en-US,en;q=0.9,ko;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            raw_bytes = resp.read(1_500_000)
+        return raw_bytes.decode("utf-8", errors="ignore")
+
+    def resolve_channel_avatar(self, *, channel_url: str = "", video_id: str = "") -> str:
+        """채널 페이지 또는 영상 페이지에서 유튜브 채널 아바타 URL을 경량 조회해 캐시합니다."""
+        cached = self.get_cached_channel_avatar(channel_url=channel_url, video_id=video_id)
+        if cached:
+            return cached
+
+        safe_ch = _sanitize_youtube_channel_page_url(channel_url)
+        clean_vid = str(video_id or "").strip() if _VIDEO_ID_RE.match(str(video_id or "").strip()) else ""
+        candidates: list[str] = []
+        if safe_ch:
+            candidates.append(safe_ch)
+        if clean_vid:
+            candidates.append(f"https://www.youtube.com/watch?v={clean_vid}")
+
+        avatar_url = ""
+        for page_url in candidates:
+            try:
+                html_text = self._fetch_youtube_html_snippet(page_url)
+            except Exception:
+                continue
+            avatar_url = _extract_avatar_from_youtube_html(html_text)
+            if avatar_url:
+                break
+
+        if not avatar_url:
+            return ""
+
+        keys = self._avatar_cache_keys(channel_url=safe_ch, video_id=clean_vid)
+        with self._avatar_lock:
+            self._ensure_avatar_disk_loaded_locked()
+            for key in keys:
+                self._channel_avatar_cache[key] = avatar_url
+            self._save_avatar_disk_locked()
+        if clean_vid:
+            with self._guard:
+                cached_info = self._cache.get(clean_vid)
+                if cached_info is not None:
+                    cached_info.channel_avatar = avatar_url
+        return avatar_url

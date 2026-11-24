@@ -1791,7 +1791,7 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 .preview-toolbar-live {
   gap: 0;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .preview-row-single {
@@ -1838,6 +1838,74 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   background: rgba(8, 11, 18, 0.42);
   font-size: 11.5px;
   color: #cbd5e1;
+  overflow: visible;
+}
+
+.live-media-meta-bar.has-channel-avatar {
+  padding: 2px 10px 2px 0;
+  border-radius: 16px 8px 8px 16px;
+  gap: 7px;
+}
+
+.meta-avatar-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  margin: -3px 0 -3px -1px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid rgba(71, 85, 105, 0.88);
+  background: linear-gradient(135deg, #334155, #1e293b);
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.55);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  cursor: default;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.meta-avatar-slot.hidden {
+  display: none;
+}
+
+.meta-avatar-slot.is-link {
+  cursor: pointer;
+}
+
+.meta-avatar-slot.is-link:hover,
+.meta-avatar-slot.is-link:focus-visible,
+.live-media-meta-bar.has-channel-avatar:has(.is-channel.is-link:hover) .meta-avatar-slot.is-link {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2), 0 2px 10px rgba(56, 189, 248, 0.28);
+  transform: scale(1.04);
+  outline: none;
+}
+
+.meta-avatar-initial {
+  user-select: none;
+  pointer-events: none;
+  letter-spacing: -0.02em;
+}
+
+.meta-avatar-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.meta-avatar-img.is-loaded {
+  opacity: 1;
 }
 
 .live-media-meta-bar.is-empty {
