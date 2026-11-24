@@ -44,6 +44,10 @@
     let activeKey = "";
     let activeStemId = "";
     let readyUrl = "";
+    let readyIsPartial = false;
+    let readyRevision = 0;
+    let readyStartSec = 0;
+    let readyEndSec = 0;
     let stemActive = false;
     let pollTimer = null;
     let syncTimer = null;
@@ -104,6 +108,31 @@
       const video = getVideo();
       if (!video) return;
 
+      const videoTime = Number(video.currentTime || 0);
+      if (readyIsPartial) {
+        const endBound = readyEndSec > readyStartSec + 1.0 ? readyEndSec - 0.25 : readyEndSec;
+        const inWindow =
+          videoTime >= readyStartSec - 0.15 && (readyEndSec <= readyStartSec || videoTime <= endBound);
+        if (!inWindow) {
+          if (!audioEl.paused) {
+            try {
+              audioEl.pause();
+            } catch {
+              // ignore
+            }
+          }
+          if (stemActive) {
+            stemActive = false;
+            onRestoreRouting();
+          }
+          return;
+        }
+        if (!stemActive) {
+          stemActive = true;
+          onRestoreRouting();
+        }
+      }
+
       // 마스터 음소거·볼륨 UI(video.muted / video.volume)는 건드리지 않고 그대로 추종하여 TTS 성우 음성과 공존
       audioEl.muted = Boolean(video.muted);
 
@@ -124,7 +153,7 @@
         audioEl.volume = targetVol;
       }
 
-      const targetTime = Number(video.currentTime || 0);
+      const targetTime = Math.max(0, readyIsPartial ? videoTime - readyStartSec : videoTime);
       const audioReady = audioEl.readyState === undefined || Number(audioEl.readyState) >= 1;
       const isSeeking = Boolean(audioEl.seeking);
       const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -154,8 +183,14 @@
       }
     }
 
-    function activateReadyStem(url, backendId) {
+    function activateReadyStem(url, backendId, meta = {}) {
       readyUrl = url;
+      if (Object.prototype.hasOwnProperty.call(meta, "isPartial")) {
+        readyIsPartial = Boolean(meta.isPartial);
+        readyRevision = Number(meta.revision || 0);
+        readyStartSec = Number(meta.readyStartSec || 0);
+        readyEndSec = Number(meta.readyEndSec || 0);
+      }
       const el = ensureAudioElement();
       if (!el) return;
       const isNewSrc = el.getAttribute("src") !== url;
@@ -168,7 +203,13 @@
         stemActive = true;
         onRestoreRouting();
       }
-      onStatus({ phase: "ready", backendId, stemId: activeStemId });
+      onStatus({
+        phase: readyIsPartial ? "partial" : "ready",
+        backendId,
+        stemId: activeStemId,
+        readyStartSec,
+        readyEndSec,
+      });
       // 새 소스 로드 직후에는 loadedmetadata/canplay 이벤트가 준비된 뒤 첫 Seek를 실행해 Range 연결 중단 최소화
       if (!isNewSrc || Number(el.readyState || 0) >= 1) {
         syncPlayback(true);
@@ -186,8 +227,26 @@
         const data = await res.json();
         if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) return;
 
+        if (data.status === "partial" && data.instrumental_url) {
+          const nextRev = Number(data.revision || 1);
+          if (data.instrumental_url !== readyUrl || nextRev !== readyRevision || !readyIsPartial) {
+            activateReadyStem(data.instrumental_url, data.backend_id || "auto", {
+              isPartial: true,
+              revision: nextRev,
+              readyStartSec: Number(data.ready_start_sec || 0),
+              readyEndSec: Number(data.ready_end_sec || 0),
+            });
+          }
+          pollTimer = setTimeout(() => pollJob(stemId, key), POLL_INTERVAL_MS);
+          return;
+        }
         if (data.status === "completed" && data.instrumental_url) {
-          activateReadyStem(data.instrumental_url, data.backend_id || "auto");
+          activateReadyStem(data.instrumental_url, data.backend_id || "auto", {
+            isPartial: false,
+            revision: Number(data.revision || 2),
+            readyStartSec: 0,
+            readyEndSec: Number(data.ready_end_sec || data.duration_sec || 0),
+          });
           return;
         }
         if (data.status === "failed") {
@@ -224,6 +283,9 @@
       const key = isRemoteUrl ? `sess:${sessionId}` : `file:${videoPath || sessionId}`;
       if (key === activeKey && readyUrl) {
         activateReadyStem(readyUrl, "cached");
+        if (readyIsPartial && activeStemId && !pollTimer) {
+          pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_INTERVAL_MS);
+        }
         return;
       }
       if (key === activeKey && activeStemId && pollTimer) {
@@ -233,9 +295,14 @@
       activeKey = key;
       activeStemId = "";
       readyUrl = "";
+      readyIsPartial = false;
+      readyRevision = 0;
+      readyStartSec = 0;
+      readyEndSec = 0;
       clearTimers();
       onStatus({ phase: "separating" });
 
+      const currentVideoTime = Math.max(0, Number(getVideo()?.currentTime || 0));
       try {
         const res = await fetch("/api/audio/separation/start", {
           method: "POST",
@@ -244,6 +311,7 @@
             session_id: sessionId || null,
             video_path: videoPath || null,
             backend: "auto",
+            initial_seek_sec: Number.isFinite(currentVideoTime) ? currentVideoTime : 0,
           }),
         });
         if (!res.ok) {
@@ -252,8 +320,23 @@
         const data = await res.json();
         if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) return;
         activeStemId = data.stem_id || "";
-        if (data.status === "completed" && data.instrumental_url) {
-          activateReadyStem(data.instrumental_url, data.backend_id || "auto");
+        if (data.status === "partial" && data.instrumental_url) {
+          activateReadyStem(data.instrumental_url, data.backend_id || "auto", {
+            isPartial: true,
+            revision: Number(data.revision || 1),
+            readyStartSec: Number(data.ready_start_sec || 0),
+            readyEndSec: Number(data.ready_end_sec || 0),
+          });
+          if (activeStemId) {
+            pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_INTERVAL_MS);
+          }
+        } else if (data.status === "completed" && data.instrumental_url) {
+          activateReadyStem(data.instrumental_url, data.backend_id || "auto", {
+            isPartial: false,
+            revision: Number(data.revision || 2),
+            readyStartSec: 0,
+            readyEndSec: Number(data.ready_end_sec || data.duration_sec || 0),
+          });
         } else if (activeStemId) {
           pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_INTERVAL_MS);
         }
@@ -278,6 +361,10 @@
       activeKey = "";
       activeStemId = "";
       readyUrl = "";
+      readyIsPartial = false;
+      readyRevision = 0;
+      readyStartSec = 0;
+      readyEndSec = 0;
       releaseAudioAndMute();
       if (audioEl) {
         audioEl.removeAttribute("src");

@@ -92,20 +92,55 @@ class MelBandRoFormerAdapter(VocalSeparatorInterface):
         self._output_format = (output_format or "M4A").strip().upper()
         self._lock = threading.Lock()
         self._separator: Any = None
+        self._separator_key: Optional[tuple[str, str]] = None
+
+    @staticmethod
+    def _has_cuda_device() -> bool:
+        try:
+            import torch
+
+            return bool(torch.cuda.is_available())
+        except Exception:
+            return False
 
     def is_available(self) -> bool:
         return importlib.util.find_spec("audio_separator") is not None
 
     def _get_or_init_separator(self, output_dir: Path) -> Any:
+        key = (self._model_filename, self._output_format)
+        if self._separator is not None and self._separator_key == key:
+            self._separator.output_dir = str(output_dir)
+            model_inst = getattr(self._separator, "model_instance", None)
+            if model_inst is not None and hasattr(model_inst, "output_dir"):
+                model_inst.output_dir = str(output_dir)
+            return self._separator
+
         from audio_separator.separator import Separator  # type: ignore[import-not-found]
 
         self._model_dir.mkdir(parents=True, exist_ok=True)
-        sep = Separator(
-            model_file_dir=str(self._model_dir),
-            output_dir=str(output_dir),
-            output_format=self._output_format,
-        )
+        use_cuda = self._has_cuda_device()
+        sep_kwargs: dict[str, Any] = {
+            "model_file_dir": str(self._model_dir),
+            "output_dir": str(output_dir),
+            "output_format": self._output_format,
+            "output_single_stem": "Instrumental",
+            "sample_rate": 44100,
+            "use_autocast": use_cuda,
+            "mdxc_params": {
+                "segment_size": 256,
+                "override_model_segment_size": False,
+                "batch_size": 4 if use_cuda else 1,
+                "overlap": 2,
+                "pitch_shift": 0,
+            },
+        }
+        if self._output_format != "WAV":
+            sep_kwargs["output_bitrate"] = "192k"
+
+        sep = Separator(**sep_kwargs)
         sep.load_model(model_filename=self._model_filename)
+        self._separator = sep
+        self._separator_key = key
         return sep
 
     def separate(
@@ -126,8 +161,10 @@ class MelBandRoFormerAdapter(VocalSeparatorInterface):
         output_dir.mkdir(parents=True, exist_ok=True)
         with self._lock:
             sep = self._get_or_init_separator(output_dir)
-            self._separator = sep
             generated = sep.separate(str(input_audio_path)) or []
+
+        if cancel_check and cancel_check():
+            raise RuntimeError("음원 분리 작업이 취소되었습니다.")
 
         vocals_path: Optional[Path] = None
         instrumental_path: Optional[Path] = None
@@ -202,12 +239,19 @@ class FfmpegCenterCancelSeparator(VocalSeparatorInterface):
         inst_path = output_dir / "instrumental.m4a"
         tmp_path = output_dir / "instrumental.tmp.m4a"
 
-        # 스테레오 소스: 중앙 팬 보컬(Mid)을 안전 최솟값 근사치(mlev=0.02, 하한 0.015625)로 감쇠하고 Side BGM·효과음 보존
-        # 모노 소스: 중음역대 음성 포먼트(350Hz~3.2kHz)를 부드럽게 감쇠해 BGM 저·고역을 유지
+        # 스테레오 소스: 3밴드 크로스오버로 서브베이스(<200Hz)와 고역 공기감(>5.2kHz)을 원음 보존하고,
+        #               중역대(200Hz~5.2kHz) 중앙 보컬만 부드럽게 감쇠해 먹먹함(muffled) 현상 최소화
+        # 모노 소스: 전체 음량을 깎지 않고 음성 포먼트 대역만 선별 감쇠해 저·고역 BGM 명료도 유지
         if channels >= 2:
-            af_filter = "stereotools=mlev=0.02:slev=1.15,equalizer=f=1200:t=q:w=1.2:g=-7"
+            af_filter = (
+                "asplit=3[low][mid][high];"
+                "[low]lowpass=f=200:p=2[l];"
+                "[mid]highpass=f=200:p=2,lowpass=f=5200:p=2,stereotools=mlev=0.18:slev=1.08[m];"
+                "[high]highpass=f=5200:p=2,stereotools=mlev=0.72:slev=1.05[h];"
+                "[l][m][h]amix=inputs=3:normalize=0,alimiter=limit=0.95"
+            )
         else:
-            af_filter = "equalizer=f=1200:t=q:w=0.9:g=-14,volume=0.40"
+            af_filter = "equalizer=f=900:t=q:w=1.0:g=-8,equalizer=f=2400:t=q:w=1.2:g=-9,volume=0.88"
 
         ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
         cmd = [

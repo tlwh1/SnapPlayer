@@ -1457,3 +1457,112 @@ test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel 
     ctrl.destroy();
   }
 });
+
+test("SnapPlayerBgmPreserver handles progressive partial preview and seamless upgrade", async () => {
+  const rootDir = path.resolve(__dirname, "..");
+  const bgmJs = fs.readFileSync(path.join(rootDir, "ui", "modules", "bgm-preserver.js"), "utf8");
+  let pollCount = 0;
+  let audioEl = null;
+  const phases = [];
+  const storage = new Map([["snapplayer.tts.preserve_bgm", "1"]]);
+  const sandbox = {
+    console,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+    },
+    document: {
+      getElementById: () => audioEl,
+      createElement: (tag) => {
+        if (tag !== "audio") return {};
+        const el = {
+          id: "",
+          preload: "auto",
+          style: {},
+          dataset: {},
+          paused: true,
+          seeking: false,
+          readyState: 4,
+          currentTime: 0,
+          playbackRate: 1,
+          volume: 1,
+          muted: false,
+          _attrs: new Map(),
+          setAttribute(k, v) { this._attrs.set(k, String(v)); },
+          addEventListener: () => {},
+          getAttribute(k) { return this._attrs.get(k) ?? null; },
+          removeAttribute(k) { this._attrs.delete(k); },
+          set src(v) { this._attrs.set("src", v); },
+          load: () => {},
+          play: () => { el.paused = false; return Promise.resolve(); },
+          pause: () => { el.paused = true; },
+        };
+        audioEl = el;
+        return el;
+      },
+      body: { appendChild: () => {} },
+    },
+    performance: { now: () => 5000 },
+    setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 15)),
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: async (url) => {
+      if (String(url).includes("/start")) {
+        return {
+          ok: true,
+          json: async () => ({
+            stem_id: "stem_prog",
+            status: "partial",
+            is_partial: true,
+            revision: 1,
+            ready_start_sec: 0,
+            ready_end_sec: 24,
+            backend_id: "mel_band_roformer",
+            instrumental_url: "/api/audio/separation/stem_prog/instrumental?stage=partial&rev=1",
+          }),
+        };
+      }
+      pollCount += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          stem_id: "stem_prog",
+          status: "completed",
+          is_partial: false,
+          revision: 2,
+          ready_start_sec: 0,
+          ready_end_sec: 120,
+          backend_id: "mel_band_roformer",
+          instrumental_url: "/api/audio/separation/stem_prog/instrumental",
+        }),
+      };
+    },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(bgmJs, sandbox);
+
+  const video = { muted: false, volume: 1.0, playbackRate: 1.0, currentTime: 5.0, paused: false, ended: false, readyState: 4 };
+  const ctrl = sandbox.SnapPlayerBgmPreserver.createBgmPreserver({
+    getVideo: () => video,
+    getSessionId: () => "sess_prog",
+    getVideoPath: () => "C:\\video\\long.mp4",
+    isTtsEnabled: () => true,
+    onStatus: (info) => phases.push(info.phase),
+  });
+
+  try {
+    ctrl.syncState();
+    await new Promise((r) => setTimeout(r, 8));
+    assert.ok(phases.includes("partial"));
+    assert.equal(ctrl.isActive(), true);
+
+    await new Promise((r) => setTimeout(r, 35));
+    assert.ok(pollCount >= 1);
+    assert.ok(phases.includes("ready"));
+    assert.equal(audioEl.getAttribute("src"), "/api/audio/separation/stem_prog/instrumental");
+    assert.equal(ctrl.isActive(), true);
+  } finally {
+    ctrl.destroy();
+  }
+});

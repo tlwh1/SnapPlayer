@@ -204,6 +204,196 @@ def test_audio_separation_api_endpoints(tmp_path: Path) -> None:
     assert len(range_resp.content) == 64
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg 미설치 환경")
+def test_ffmpeg_crossover_preserves_subbass_and_attenuates_center_vocals(tmp_path: Path) -> None:
+    import subprocess
+    import numpy as np
+
+    sr = 44100
+    t = np.linspace(0.0, 1.0, sr, endpoint=False)
+    # 100Hz 중앙 킥/서브베이스 + 1200Hz 중앙 보컬 + 600Hz 스테레오 사이드 BGM
+    sub_bass = 0.28 * np.sin(2 * np.pi * 100.0 * t)
+    center_vocal = 0.32 * np.sin(2 * np.pi * 1200.0 * t)
+    side_bgm = 0.24 * np.sin(2 * np.pi * 600.0 * t)
+    left = sub_bass + center_vocal + side_bgm
+    right = sub_bass + center_vocal - side_bgm
+    stereo = np.stack([left, right], axis=1)
+    pcm = np.clip(stereo * 32767.0, -32768, 32767).astype("<i2")
+
+    in_wav = tmp_path / "mix_stereo.wav"
+    with wave.open(str(in_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+    sep = FfmpegCenterCancelSeparator()
+    res = sep.separate(in_wav, tmp_path / "out_stereo", stem_id="crossover_stereo")
+    decoded_wav = tmp_path / "decoded_out.wav"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(res.instrumental_path),
+            "-ar",
+            str(sr),
+            "-ac",
+            "2",
+            str(decoded_wav),
+        ],
+        check=True,
+    )
+    with wave.open(str(decoded_wav), "rb") as wf:
+        out_samples = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+    out_stereo = out_samples.reshape(-1, 2)
+    mono_sum = 0.5 * (out_stereo[:, 0] + out_stereo[:, 1])
+    side_diff = 0.5 * (out_stereo[:, 0] - out_stereo[:, 1])
+    freqs = np.fft.rfftfreq(len(mono_sum), 1.0 / sr)
+    spec_mid = np.abs(np.fft.rfft(mono_sum))
+    spec_side = np.abs(np.fft.rfft(side_diff))
+
+    def _band_peak(spec: np.ndarray, f_target: float) -> float:
+        mask = (freqs >= f_target - 20.0) & (freqs <= f_target + 20.0)
+        return float(np.max(spec[mask]))
+
+    bass_out = _band_peak(spec_mid, 100.0)
+    vocal_out = _band_peak(spec_mid, 1200.0)
+    side_out = _band_peak(spec_side, 600.0)
+
+    # 3밴드 크로스오버로 서브베이스(100Hz)와 사이드 BGM(600Hz)은 보존되고, 중앙 보컬(1200Hz)만 크게 감쇠됨
+    assert bass_out > vocal_out * 2.5
+    assert side_out > vocal_out * 2.0
+
+
+def test_mel_band_roformer_adapter_reuses_loaded_model_and_enables_cuda_autocast(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    import types
+
+    created_calls: list[dict[str, Any]] = []
+    load_calls: list[str] = []
+
+    class _FakeSep:
+        def __init__(self, **kwargs: Any) -> None:
+            created_calls.append(kwargs)
+            self.output_dir = kwargs["output_dir"]
+            self.model_instance = types.SimpleNamespace(output_dir=kwargs["output_dir"])
+
+        def load_model(self, *, model_filename: str) -> None:
+            load_calls.append(model_filename)
+
+        def separate(self, src: str) -> list[str]:
+            out = Path(self.model_instance.output_dir)
+            out.mkdir(parents=True, exist_ok=True)
+            f = out / f"{Path(src).stem}_(Instrumental)_roformer.m4a"
+            f.write_bytes(b"ROFORMER_INST" * 30)
+            return [f.name]
+
+    fake_mod = types.ModuleType("audio_separator.separator")
+    fake_mod.Separator = _FakeSep  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "audio_separator", types.ModuleType("audio_separator"))
+    monkeypatch.setitem(sys.modules, "audio_separator.separator", fake_mod)
+
+    adapter = MelBandRoFormerAdapter(model_dir=tmp_path / "models")
+    monkeypatch.setattr(adapter, "is_available", lambda: True)
+    monkeypatch.setattr(adapter, "_has_cuda_device", lambda: True)
+
+    wav1 = _write_synthetic_stereo_wav(tmp_path / "a.wav", duration_sec=0.2)
+    wav2 = _write_synthetic_stereo_wav(tmp_path / "b.wav", duration_sec=0.2)
+    out1 = tmp_path / "out1"
+    out2 = tmp_path / "out2"
+
+    res1 = adapter.separate(wav1, out1, stem_id="s1")
+    res2 = adapter.separate(wav2, out2, stem_id="s2")
+
+    assert len(created_calls) == 1
+    assert len(load_calls) == 1
+    assert created_calls[0]["use_autocast"] is True
+    assert created_calls[0]["output_single_stem"] == "Instrumental"
+    assert created_calls[0]["mdxc_params"]["batch_size"] == 4
+    assert res1.instrumental_path.parent == out1 and res1.instrumental_path.is_file()
+    assert res2.instrumental_path.parent == out2 and res2.instrumental_path.is_file()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg 미설치 환경")
+def test_vocal_separation_service_progressive_two_stage(tmp_path: Path) -> None:
+    import threading
+
+    wav_path = _write_synthetic_stereo_wav(tmp_path / "long_clip.wav", duration_sec=1.6)
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models")
+
+    stage1_done = threading.Event()
+    allow_stage2 = threading.Event()
+
+    fake_roformer = MagicMock()
+    fake_roformer.backend_id = "mel_band_roformer"
+    fake_roformer.is_available.return_value = True
+
+    def _do_separate(inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None) -> VocalSeparationResult:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        is_preview = stem_id.endswith("_p1")
+        if not is_preview:
+            stage1_done.set()
+            allow_stage2.wait(timeout=5.0)
+        inst = out_dir / "instrumental.m4a"
+        inst.write_bytes((b"PARTIAL_BGM_" if is_preview else b"FULL_BGM_") * 64)
+        return VocalSeparationResult(
+            stem_id=stem_id,
+            instrumental_path=inst,
+            vocals_path=None,
+            backend_id="mel_band_roformer",
+            model_name="bs_roformer_test",
+            duration_sec=0.6 if is_preview else 1.6,
+            cached=False,
+        )
+
+    fake_roformer.separate.side_effect = _do_separate
+    reg.get = lambda _backend="auto": fake_roformer  # type: ignore[method-assign]
+
+    svc = VocalSeparationService(
+        registry=reg,
+        cache_dir=tmp_path / "stems",
+        max_cache_bytes=64 * 1024 * 1024,
+        progressive_min_duration_sec=0.8,
+        progressive_preview_sec=0.6,
+    )
+    job = svc.start_separation(media_source=wav_path, media_identity="long_video", backend="auto", initial_seek_sec=0.2)
+    stem_id = job["stem_id"]
+
+    assert stage1_done.wait(timeout=5.0)
+    partial_status = svc.get_status(stem_id)
+    assert partial_status is not None
+    assert partial_status["status"] == "partial"
+    assert partial_status["is_partial"] is True
+    assert partial_status["revision"] == 1
+    assert partial_status["instrumental_url"] == f"/api/audio/separation/{stem_id}/instrumental?stage=partial&rev=1"
+    partial_file = svc.get_stem_path(stem_id, "instrumental")
+    assert partial_file is not None and partial_file.read_bytes().startswith(b"PARTIAL_BGM_")
+
+    allow_stage2.set()
+    deadline = time.time() + 5.0
+    final_status = None
+    while time.time() < deadline:
+        st = svc.get_status(stem_id)
+        if st and st["status"] == "completed":
+            final_status = st
+            break
+        time.sleep(0.05)
+
+    assert final_status is not None
+    assert final_status["is_partial"] is False
+    assert final_status["revision"] >= 2
+    assert final_status["instrumental_url"] == f"/api/audio/separation/{stem_id}/instrumental"
+    full_file = svc.get_stem_path(stem_id, "instrumental")
+    assert full_file is not None and full_file.read_bytes().startswith(b"FULL_BGM_")
+    assert fake_roformer.separate.call_count == 2
+
+
 def test_proactor_winerror_10054_filter_isolates_only_benign_disconnect() -> None:
     import asyncio
     from types import SimpleNamespace

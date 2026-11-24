@@ -21,20 +21,36 @@ logger = get_logger("substream.service.vocal_separation")
 @dataclass
 class _SeparationJobState:
     stem_id: str
-    status: str = "queued"  # queued | running | completed | failed
+    status: str = "queued"  # queued | running | partial | completed | failed
     backend_id: str = "auto"
     model_name: str = ""
     duration_sec: float = 0.0
     error: str = ""
     result: Optional[VocalSeparationResult] = None
+    is_partial: bool = False
+    revision: int = 0
+    ready_start_sec: float = 0.0
+    ready_end_sec: float = 0.0
+    partial_path: Optional[Path] = None
     updated_at: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict[str, Any]:
-        inst_url = (
-            f"/api/audio/separation/{self.stem_id}/instrumental"
-            if self.status == "completed" and self.result and self.result.instrumental_path.is_file()
-            else None
-        )
+        if self.status == "completed" and self.result and self.result.instrumental_path.is_file():
+            inst_url: Optional[str] = f"/api/audio/separation/{self.stem_id}/instrumental"
+            is_partial = False
+            ready_start = 0.0
+            ready_end = float(self.result.duration_sec or self.ready_end_sec or 0.0)
+        elif self.status == "partial" and self.partial_path and self.partial_path.is_file():
+            inst_url = f"/api/audio/separation/{self.stem_id}/instrumental?stage=partial&rev={max(1, self.revision)}"
+            is_partial = True
+            ready_start = float(self.ready_start_sec or 0.0)
+            ready_end = float(self.ready_end_sec or 0.0)
+        else:
+            inst_url = None
+            is_partial = False
+            ready_start = 0.0
+            ready_end = 0.0
+
         voc_url = (
             f"/api/audio/separation/{self.stem_id}/vocals"
             if self.status == "completed" and self.result and self.result.vocals_path and self.result.vocals_path.is_file()
@@ -47,6 +63,10 @@ class _SeparationJobState:
             "model_name": self.result.model_name if self.result else self.model_name,
             "duration_sec": round(self.result.duration_sec if self.result else self.duration_sec, 3),
             "cached": bool(self.result.cached) if self.result else False,
+            "is_partial": is_partial,
+            "revision": self.revision,
+            "ready_start_sec": round(ready_start, 3),
+            "ready_end_sec": round(ready_end, 3),
             "instrumental_url": inst_url,
             "vocals_url": voc_url,
             "error": self.error,
@@ -62,13 +82,19 @@ class VocalSeparationService:
         cache_dir: Path,
         *,
         ffmpeg_bin: str = "ffmpeg",
+        ffprobe_bin: str = "ffprobe",
         max_cache_bytes: int = 512 * 1024 * 1024,
+        progressive_min_duration_sec: float = 45.0,
+        progressive_preview_sec: float = 24.0,
     ) -> None:
         self._registry = registry
         self._cache_dir = Path(cache_dir)
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._ffmpeg_bin = ffmpeg_bin or "ffmpeg"
+        self._ffprobe_bin = ffprobe_bin or "ffprobe"
         self._max_cache_bytes = max(32 * 1024 * 1024, int(max_cache_bytes))
+        self._progressive_min_duration_sec = max(0.0, float(progressive_min_duration_sec))
+        self._progressive_preview_sec = max(1.0, float(progressive_preview_sec))
         self._lock = threading.RLock()
         self._jobs: dict[str, _SeparationJobState] = {}
 
@@ -84,7 +110,7 @@ class VocalSeparationService:
         start_sec: Optional[float] = None,
         duration_sec: Optional[float] = None,
     ) -> str:
-        raw = f"v2|{media_identity.strip()}|{backend.strip().lower()}|{start_sec or 0:.2f}|{duration_sec or 0:.2f}"
+        raw = f"v3|{media_identity.strip()}|{backend.strip().lower()}|{start_sec or 0:.2f}|{duration_sec or 0:.2f}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def _find_cached_result(self, stem_id: str, backend_hint: str) -> Optional[VocalSeparationResult]:
@@ -118,6 +144,48 @@ class VocalSeparationService:
             duration_sec=0.0,
             cached=True,
         )
+
+    def _probe_duration(self, media_source: Union[Path, str]) -> float:
+        """WAV 헤더 또는 ffprobe로 전체 재생 길이(초)를 빠르게 조회합니다."""
+        src_str = str(media_source)
+        if not src_str.startswith(("http://", "https://")):
+            src_path = Path(src_str)
+            if src_path.suffix.lower() == ".wav" and src_path.is_file():
+                try:
+                    import wave
+
+                    with wave.open(str(src_path), "rb") as wf:
+                        rate = wf.getframerate()
+                        frames = wf.getnframes()
+                        if rate > 0 and frames > 0:
+                            return float(frames) / float(rate)
+                except Exception:
+                    pass
+        ffprobe_exec = shutil.which(self._ffprobe_bin) or self._ffprobe_bin
+        try:
+            proc = subprocess.run(
+                [
+                    ffprobe_exec,
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    src_str,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=6.0,
+                check=False,
+            )
+            if proc.returncode == 0:
+                val = float((proc.stdout or "").strip() or 0.0)
+                if val > 0:
+                    return val
+        except Exception:
+            pass
+        return 0.0
 
     def _extract_stereo_source(
         self,
@@ -173,6 +241,7 @@ class VocalSeparationService:
         backend: str = "auto",
         start_sec: Optional[float] = None,
         duration_sec: Optional[float] = None,
+        initial_seek_sec: Optional[float] = None,
         run_async: bool = True,
         source_resolver: Optional[Callable[[], Union[Path, str]]] = None,
     ) -> dict[str, Any]:
@@ -188,8 +257,10 @@ class VocalSeparationService:
 
         with self._lock:
             existing = self._jobs.get(stem_id)
-            if existing is not None and existing.status in ("queued", "running", "completed"):
+            if existing is not None and existing.status in ("queued", "running", "partial", "completed"):
                 if existing.status == "completed" and existing.result and existing.result.instrumental_path.is_file():
+                    return existing.to_dict()
+                if existing.status == "partial" and existing.partial_path and existing.partial_path.is_file():
                     return existing.to_dict()
                 if existing.status in ("queued", "running"):
                     return existing.to_dict()
@@ -203,6 +274,9 @@ class VocalSeparationService:
                     model_name=cached.model_name,
                     duration_sec=cached.duration_sec,
                     result=cached,
+                    revision=1,
+                    ready_start_sec=0.0,
+                    ready_end_sec=cached.duration_sec,
                 )
                 self._jobs[stem_id] = job
                 return job.to_dict()
@@ -214,6 +288,28 @@ class VocalSeparationService:
             )
             self._jobs[stem_id] = job
 
+        def _promote_final_result(raw_res: VocalSeparationResult, stem_dir: Path) -> VocalSeparationResult:
+            src_inst = Path(raw_res.instrumental_path)
+            dst_inst = stem_dir / f"instrumental{src_inst.suffix or '.m4a'}"
+            if src_inst.resolve() != dst_inst.resolve():
+                shutil.copyfile(src_inst, dst_inst)
+            dst_voc = raw_res.vocals_path
+            if raw_res.vocals_path is not None and Path(raw_res.vocals_path).is_file():
+                src_voc = Path(raw_res.vocals_path)
+                cand_voc = stem_dir / f"vocals{src_voc.suffix or '.m4a'}"
+                if src_voc.resolve() != cand_voc.resolve():
+                    shutil.copyfile(src_voc, cand_voc)
+                dst_voc = cand_voc
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=dst_inst,
+                vocals_path=dst_voc,
+                backend_id=raw_res.backend_id,
+                model_name=raw_res.model_name,
+                duration_sec=raw_res.duration_sec,
+                cached=False,
+            )
+
         def _worker() -> None:
             with self._lock:
                 job.status = "running"
@@ -221,9 +317,60 @@ class VocalSeparationService:
             stem_dir = self._cache_dir / stem_id
             stem_dir.mkdir(parents=True, exist_ok=True)
             src_wav = stem_dir / "_input_stereo.wav"
+            preview_wav = stem_dir / "_input_preview.wav"
+            preview_dir = stem_dir / "_preview"
+            full_dir = stem_dir / "_full"
+            partial_file: Optional[Path] = None
             try:
                 actual_src = source_resolver() if source_resolver is not None else media_source
-                src_path = Path(actual_src) if not str(actual_src).startswith(("http://", "https://")) else None
+                src_str = str(actual_src)
+                src_path = Path(actual_src) if not src_str.startswith(("http://", "https://")) else None
+                total_dur = self._probe_duration(actual_src)
+
+                # 장시간 영상 + 신경망 분리 백엔드(mel_band_roformer 등)는 1단계 선행 프리뷰(~24초)를 먼저 완료해 즉시 BGM 활성화
+                should_progressive = (
+                    start_sec is None
+                    and duration_sec is None
+                    and resolved_backend != "ffmpeg_center_cancel"
+                    and self._progressive_min_duration_sec > 0
+                    and total_dur > max(self._progressive_min_duration_sec, self._progressive_preview_sec * 1.25)
+                )
+                if should_progressive:
+                    try:
+                        preview_start = max(0.0, float(initial_seek_sec or 0.0) - 2.0)
+                        if preview_start + 8.0 > total_dur:
+                            preview_start = max(0.0, total_dur - self._progressive_preview_sec)
+                        preview_dur = min(self._progressive_preview_sec, max(1.0, total_dur - preview_start))
+                        preview_in = self._extract_stereo_source(
+                            actual_src,
+                            preview_wav,
+                            start_sec=preview_start,
+                            duration_sec=preview_dur,
+                        )
+                        preview_res = adapter.separate(preview_in, preview_dir, stem_id=f"{stem_id}_p1")
+                        p_ext = preview_res.instrumental_path.suffix or ".m4a"
+                        partial_file = stem_dir / f"instrumental_partial{p_ext}"
+                        shutil.copyfile(preview_res.instrumental_path, partial_file)
+                        with self._lock:
+                            job.status = "partial"
+                            job.is_partial = True
+                            job.revision = max(1, job.revision + 1)
+                            job.backend_id = preview_res.backend_id
+                            job.model_name = preview_res.model_name
+                            job.duration_sec = total_dur
+                            job.ready_start_sec = preview_start
+                            job.ready_end_sec = preview_start + float(preview_res.duration_sec or preview_dur)
+                            job.partial_path = partial_file
+                            job.updated_at = time.time()
+                    except Exception as p_exc:
+                        logger.debug("1단계 선행 프리뷰 분리 생략(전체 분리 진행): %s", p_exc)
+                    finally:
+                        shutil.rmtree(preview_dir, ignore_errors=True)
+                        try:
+                            preview_wav.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+
                 if src_path is not None and src_path.suffix.lower() == ".wav" and not start_sec and not duration_sec:
                     input_for_sep = src_path
                 else:
@@ -233,26 +380,41 @@ class VocalSeparationService:
                         start_sec=start_sec,
                         duration_sec=duration_sec,
                     )
-                res = adapter.separate(input_for_sep, stem_dir, stem_id=stem_id)
+                raw_res = adapter.separate(input_for_sep, full_dir, stem_id=stem_id)
+                res = _promote_final_result(raw_res, stem_dir)
                 with self._lock:
                     job.result = res
                     job.backend_id = res.backend_id
                     job.model_name = res.model_name
-                    job.duration_sec = res.duration_sec
+                    job.duration_sec = res.duration_sec or total_dur
+                    job.is_partial = False
+                    job.revision += 1
+                    job.ready_start_sec = 0.0
+                    job.ready_end_sec = float(res.duration_sec or total_dur)
                     job.status = "completed"
+                    job.partial_path = None
                     job.updated_at = time.time()
+                if partial_file is not None:
+                    try:
+                        partial_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 self._prune_cache_if_needed(keep_stem_id=stem_id)
             except Exception as exc:
                 logger.warning("음원 분리 실패(stem=%s, backend=%s): %s", stem_id, resolved_backend, exc)
                 with self._lock:
                     job.status = "failed"
+                    job.is_partial = False
                     job.error = str(exc)
                     job.updated_at = time.time()
             finally:
-                try:
-                    src_wav.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                shutil.rmtree(full_dir, ignore_errors=True)
+                shutil.rmtree(preview_dir, ignore_errors=True)
+                for tmp_f in (src_wav, preview_wav):
+                    try:
+                        tmp_f.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
         if run_async:
             t = threading.Thread(target=_worker, name=f"vocal-sep-{stem_id[:8]}", daemon=True)
@@ -286,10 +448,18 @@ class VocalSeparationService:
             return None
         with self._lock:
             job = self._jobs.get(clean_id)
-            if job is not None and job.result is not None:
-                target = job.result.instrumental_path if clean_kind == "instrumental" else job.result.vocals_path
-                if target is not None and target.is_file():
-                    return target
+            if job is not None:
+                if job.result is not None:
+                    target = job.result.instrumental_path if clean_kind == "instrumental" else job.result.vocals_path
+                    if target is not None and target.is_file():
+                        return target
+                if (
+                    clean_kind == "instrumental"
+                    and job.status == "partial"
+                    and job.partial_path is not None
+                    and job.partial_path.is_file()
+                ):
+                    return job.partial_path
         stem_dir = self._cache_dir / clean_id
         if not stem_dir.is_dir():
             return None

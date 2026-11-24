@@ -481,4 +481,6 @@ class VocalSeparationStartRequest(BaseModel):
     backend: str = Field(default="auto", max_length=48)
     start_sec: Optional[float] = Field(default=None, ge=0.0)
     duration_sec: Optional[float] = Field(default=None, gt=0.0, le=14400.0)
+    initial_seek_sec: Optional[float] = Field(default=None, ge=0.0)
+
 

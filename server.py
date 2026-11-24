@@ -277,6 +277,7 @@ vocal_separation_service = VocalSeparationService(
     registry=vocal_separator_registry,
     cache_dir=settings.resolve_path(settings.temp_dir) / "vocal_stems",
     ffmpeg_bin=settings.ffmpeg_bin,
+    ffprobe_bin=settings.ffprobe_bin,
     max_cache_bytes=int(settings.vocal_separation_cache_mb) * 1024 * 1024,
 )
 visual_context_service = VisualContextService(

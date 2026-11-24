@@ -84,6 +84,7 @@ def start_vocal_separation(req: VocalSeparationStartRequest) -> dict[str, Any]:
             backend=req.backend or srv.settings.vocal_separation_backend,
             start_sec=req.start_sec,
             duration_sec=req.duration_sec,
+            initial_seek_sec=req.initial_seek_sec,
             run_async=True,
             source_resolver=source_resolver,
         )

@@ -4938,10 +4938,10 @@ function syncPreserveBgmControls() {
 
   const badge = el("liveTtsBgmModeBadge");
   if (badge) {
-    const showBadge = wanted && ttsOn && (active || liveBgmPhase === "separating");
+    const showBadge = wanted && ttsOn && (active || liveBgmPhase === "separating" || liveBgmPhase === "partial");
     badge.classList.toggle("hidden", !showBadge);
     if (showBadge) {
-      badge.textContent = active ? "보컬 제거" : "BGM 준비 중";
+      badge.textContent = active ? (liveBgmPhase === "partial" ? "보컬 제거(선행)" : "보컬 제거") : "BGM 준비 중";
     }
   }
 }
@@ -4980,6 +4980,11 @@ function ensureBgmPreserver() {
       }
       if (info.phase === "separating") {
         showToast("BGM 보존 준비 중", "영상에서 보컬을 분리해 배경음 트랙을 생성하고 있습니다…");
+      } else if (info.phase === "partial") {
+        showToast(
+          "BGM 선행 보존 시작",
+          `초기 구간(${info.backendId || "auto"})부터 고음질 배경음을 바로 재생하며 전체 트랙을 분리합니다.`
+        );
       } else if (info.phase === "ready") {
         showToast("BGM 보존 활성화", `원음 보컬을 제거하고 배경음(${info.backendId || "auto"})을 유지합니다.`);
       } else if (info.phase === "error" && info.error) {
