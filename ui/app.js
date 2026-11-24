@@ -5158,7 +5158,7 @@ function syncPreserveBgmControls() {
       if (phase === "ready") {
         chip.classList.add("is-ready");
         chipText.textContent = "🎵 AI 보컬 제거";
-        chip.title = `전체 구간 AI 반주(${info.backendId || "BS-RoFormer"}) 재생 중 · 클릭해 믹서 열기`;
+        chip.title = `전체 구간 AI 반주(${info.backendId || "HTDemucs"}) 재생 중 · 클릭해 믹서 열기`;
       } else if (phase === "partial") {
         chip.classList.add("is-partial");
         const spanText = endSec > startSec ? ` ${formatBgmTimeShort(endSec)}` : "";
@@ -8795,7 +8795,7 @@ function setupLivePlayerControls() {
               : "";
           let desc = bgmInfo.stageLabel || "실시간 필터 + AI 분리 준비 중";
           if (bgmPhase === "ready") {
-            desc = `전체 구간 AI 반주(${bgmInfo.backendId || "BS-RoFormer"}) 재생 중`;
+            desc = `전체 구간 AI 반주(${bgmInfo.backendId || "HTDemucs"}) 재생 중`;
           } else if (bgmPhase === "partial") {
             desc = [bgmInfo.stageLabel || "AI 롤링 확장", spanText, etaText].filter(Boolean).join(" · ");
           } else if (bgmPhase === "error") {

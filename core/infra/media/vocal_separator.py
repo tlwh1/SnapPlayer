@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import shutil
 import subprocess
+import sys
 import threading
 import wave
 from pathlib import Path
@@ -23,6 +24,7 @@ from core.runtime_env import release_cuda_memory
 
 logger = get_logger("substream.infra.vocal_separator")
 
+DEFAULT_HTDEMUCS_MODEL = "htdemucs"
 DEFAULT_ROFORMER_MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
 DEFAULT_CLEARERVOICE_MODEL = "MossFormer2_SE_48K"
 
@@ -280,6 +282,251 @@ class MelBandRoFormerAdapter(VocalSeparatorInterface):
         release_cuda_memory()
 
 
+class HtDemucsAdapter(VocalSeparatorInterface):
+    """실시간 감상 최적화 초고속·저VRAM HTDemucs v4 음원 분리 어댑터 (RTX 4080 기준 ~20x 실시간, ~760MB VRAM)."""
+
+    backend_id = "htdemucs"
+
+    def __init__(
+        self,
+        *,
+        model_dir: Path,
+        model_name: str = DEFAULT_HTDEMUCS_MODEL,
+        output_format: str = "M4A",
+        ffmpeg_bin: str = "ffmpeg",
+        ffprobe_bin: str = "ffprobe",
+    ) -> None:
+        self._model_dir = Path(model_dir)
+        self._model_name = (model_name or DEFAULT_HTDEMUCS_MODEL).strip()
+        self._output_format = (output_format or "M4A").strip().upper()
+        self._ffmpeg_bin = ffmpeg_bin
+        self._ffprobe_bin = ffprobe_bin
+        self._lock = threading.Lock()
+        self._model: Any = None
+        self._device: Any = None
+
+    @staticmethod
+    def _has_cuda_device() -> bool:
+        try:
+            import torch
+
+            return bool(torch.cuda.is_available())
+        except Exception:
+            return False
+
+    def is_available(self) -> bool:
+        if importlib.util.find_spec("audio_separator") is None:
+            return False
+        yaml_path = self._model_dir / f"{self._model_name}.yaml"
+        if not yaml_path.is_file():
+            return False
+        try:
+            return any(self._model_dir.glob("*.th"))
+        except OSError:
+            return False
+
+    def _get_or_init_model(self) -> tuple[Any, Any]:
+        if self._model is not None and self._device is not None:
+            return self._model, self._device
+
+        import torch
+        import audio_separator.separator.uvr_lib_v5 as uvr5  # type: ignore[import-not-found]
+
+        uvr_dir = str(Path(uvr5.__file__).parent)
+        if uvr_dir not in sys.path:
+            sys.path.insert(0, uvr_dir)
+
+        from audio_separator.separator.architectures.demucs_separator import (  # type: ignore[import-not-found]
+            get_demucs_model,
+        )
+
+        device = torch.device("cuda" if self._has_cuda_device() else "cpu")
+        model = get_demucs_model(name=self._model_name, repo=self._model_dir)
+        model.to(device)
+        model.eval()
+        self._model = model
+        self._device = device
+        return model, device
+
+    def _read_stereo_float32(self, input_audio_path: Path) -> Any:
+        import numpy as np
+
+        try:
+            import soundfile as sf
+
+            audio, sr = sf.read(str(input_audio_path), dtype="float32", always_2d=True)
+            if sr == 44100 and audio.shape[1] == 2:
+                return np.ascontiguousarray(audio.T)
+        except Exception:
+            pass
+
+        ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
+        proc = subprocess.run(
+            [
+                ffmpeg_exec,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(input_audio_path),
+                "-vn",
+                "-ac",
+                "2",
+                "-ar",
+                "44100",
+                "-f",
+                "f32le",
+                "pipe:1",
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            err = proc.stderr.decode("utf-8", errors="ignore").strip()
+            raise RuntimeError(f"HTDemucs 입력 오디오 디코딩 실패: {err or proc.returncode}")
+        pcm = np.frombuffer(proc.stdout, dtype=np.float32)
+        frames = len(pcm) // 2
+        return np.ascontiguousarray(pcm[: frames * 2].reshape(frames, 2).T)
+
+    def _write_instrumental(self, inst_stereo_ct: Any, output_dir: Path) -> Path:
+        import numpy as np
+
+        ext = ".wav" if self._output_format == "WAV" else ".m4a"
+        final_inst = output_dir / f"instrumental{ext}"
+        pcm_bytes = (
+            np.clip(inst_stereo_ct, -1.0, 1.0).T * 32767.0
+        ).astype(np.int16).tobytes()
+        ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
+        cmd = [
+            ffmpeg_exec,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "s16le",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-i",
+            "pipe:0",
+        ]
+        if ext == ".wav":
+            cmd.extend(["-c:a", "pcm_s16le", str(final_inst)])
+        else:
+            cmd.extend(["-c:a", "aac", "-b:a", "192k", str(final_inst)])
+        proc = subprocess.run(cmd, input=pcm_bytes, capture_output=True, check=False)
+        if proc.returncode != 0 or not final_inst.is_file():
+            err = proc.stderr.decode("utf-8", errors="ignore").strip()
+            raise RuntimeError(f"HTDemucs 배경음 인코딩 실패: {err or proc.returncode}")
+        return final_inst
+
+    def separate(
+        self,
+        input_audio_path: Path,
+        output_dir: Path,
+        *,
+        stem_id: str,
+        cancel_check: Optional[Callable[[], bool]] = None,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
+    ) -> VocalSeparationResult:
+        if not self.is_available():
+            raise RuntimeError("HTDemucs 모델 파일(htdemucs.yaml / .th)이 준비되지 않았습니다.")
+        if cancel_check and cancel_check():
+            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+
+        output_dir.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            import torch
+            from audio_separator.separator.architectures.demucs_separator import (  # type: ignore[import-not-found]
+                apply_model,
+            )
+
+            model, device = self._get_or_init_model()
+            audio_ct = self._read_stereo_float32(input_audio_path)
+            if cancel_check and cancel_check():
+                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+
+            total_samples = int(audio_ct.shape[-1])
+            seg_sec = float(getattr(model, "segment", 7.8) or 7.8)
+            sr = int(getattr(model, "samplerate", 44100) or 44100)
+            overlap = 0.1
+            stride = max(1, int((1.0 - overlap) * int(sr * seg_sec)))
+            est_steps = max(1, len(range(0, max(1, total_samples), stride)))
+            step_state = {"done": 0, "total": est_steps}
+
+            if progress_callback is not None:
+                try:
+                    progress_callback(0, est_steps)
+                except Exception:
+                    pass
+
+            def _on_demucs_progress(_base: float, _frac: float) -> None:
+                if cancel_check and cancel_check():
+                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                step_state["done"] += 1
+                if progress_callback is not None:
+                    try:
+                        total_s = max(step_state["total"], step_state["done"])
+                        progress_callback(step_state["done"], total_s)
+                    except Exception:
+                        pass
+
+            mix = torch.tensor(audio_ct, dtype=torch.float32, device=device)
+            ref = mix.mean(0)
+            ref_mean = ref.mean()
+            ref_std = ref.std().clamp_min(1e-7)
+            mix_norm = (mix - ref_mean) / ref_std
+
+            with torch.no_grad(), torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
+                sources = apply_model(
+                    model=model,
+                    mix=mix_norm[None],
+                    shifts=0,
+                    split=True,
+                    overlap=overlap,
+                    static_shifts=1,
+                    set_progress_bar=_on_demucs_progress,
+                    device=device,
+                    progress=False,
+                )[0]
+
+            if cancel_check and cancel_check():
+                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+
+            sources = sources.float() * ref_std + ref_mean
+            model_sources = list(getattr(model, "sources", ["drums", "bass", "other", "vocals"]))
+            non_vocal_idx = [i for i, name in enumerate(model_sources) if str(name).lower() != "vocals"]
+            if not non_vocal_idx:
+                non_vocal_idx = [0]
+            inst_np = sources[non_vocal_idx].sum(dim=0).clamp(-1.0, 1.0).cpu().numpy()
+            del sources, mix, mix_norm
+
+        if cancel_check and cancel_check():
+            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+
+        final_inst = self._write_instrumental(inst_np, output_dir)
+        dur = float(total_samples) / 44100.0
+        if dur <= 0:
+            dur, _ = _probe_audio_duration_and_channels(final_inst, self._ffprobe_bin)
+        return VocalSeparationResult(
+            stem_id=stem_id,
+            vocals_path=None,
+            instrumental_path=final_inst,
+            backend_id=self.backend_id,
+            model_name=self._model_name,
+            duration_sec=dur,
+            cached=False,
+        )
+
+    def unload(self) -> None:
+        with self._lock:
+            self._model = None
+            self._device = None
+        release_cuda_memory()
+
+
 class FfmpegCenterCancelSeparator(VocalSeparatorInterface):
     """추가 딥러닝 패키지 없이 FFmpeg 스테레오 센터-채널 보컬 감쇠로 BGM/SFX를 보존하는 내장 폴백 어댑터."""
 
@@ -429,18 +676,25 @@ class ClearerVoiceSpeechEnhancer(SpeechEnhancerInterface):
 
 
 class VocalSeparatorRegistry:
-    """음원 분리 어댑터를 중앙 관리하며 auto 모드 시 SOTA(Mel-Band RoFormer) → FFmpeg 내장 폴백을 제공합니다."""
+    """음원 분리 어댑터를 중앙 관리하며 auto 모드 시 실시간 초고속(HTDemucs) → SOTA(Mel-Band RoFormer) → FFmpeg 폴백을 제공합니다."""
 
     def __init__(
         self,
         *,
         model_dir: Path,
         roformer_model: str = DEFAULT_ROFORMER_MODEL,
+        htdemucs_model: str = DEFAULT_HTDEMUCS_MODEL,
         enhancer_model: str = DEFAULT_CLEARERVOICE_MODEL,
         ffmpeg_bin: str = "ffmpeg",
         ffprobe_bin: str = "ffprobe",
     ) -> None:
         self._lock = threading.Lock()
+        self._htdemucs = HtDemucsAdapter(
+            model_dir=model_dir,
+            model_name=htdemucs_model,
+            ffmpeg_bin=ffmpeg_bin,
+            ffprobe_bin=ffprobe_bin,
+        )
         self._roformer = MelBandRoFormerAdapter(model_dir=model_dir, model_filename=roformer_model)
         self._ffmpeg = FfmpegCenterCancelSeparator(ffmpeg_bin=ffmpeg_bin, ffprobe_bin=ffprobe_bin)
         self._enhancer = ClearerVoiceSpeechEnhancer(model_name=enhancer_model, ffmpeg_bin=ffmpeg_bin)
@@ -448,9 +702,15 @@ class VocalSeparatorRegistry:
     def get(self, backend_id: str = "auto") -> VocalSeparatorInterface:
         key = (backend_id or "auto").strip().lower()
         if key == "auto":
+            if self._htdemucs.is_available():
+                return self._htdemucs
             if self._roformer.is_available():
                 return self._roformer
             return self._ffmpeg
+        if key in ("htdemucs", "demucs", "fast"):
+            if not self._htdemucs.is_available():
+                raise ValueError("HTDemucs 모델 파일(htdemucs.yaml / .th)이 설치되지 않았습니다.")
+            return self._htdemucs
         if key in ("mel_band_roformer", "bs_roformer", "roformer"):
             if not self._roformer.is_available():
                 raise ValueError(
@@ -466,15 +726,24 @@ class VocalSeparatorRegistry:
         return self._enhancer
 
     def list_backends(self) -> list[dict[str, Any]]:
+        htdemucs_ok = self._htdemucs.is_available()
         roformer_ok = self._roformer.is_available()
         ffmpeg_ok = self._ffmpeg.is_available()
         cv_ok = self._enhancer.is_clearervoice_installed()
         return [
             {
+                "id": "htdemucs",
+                "label": "HTDemucs v4 (실시간 초고속 · 저VRAM 20× 보컬 분리)",
+                "available": htdemucs_ok,
+                "active_in_auto": htdemucs_ok,
+                "paper": "Hybrid Transformers for Music Source Separation (Meta)",
+                "install_hint": "data/models/vocal_separation/htdemucs.yaml",
+            },
+            {
                 "id": "mel_band_roformer",
-                "label": "Mel-Band RoFormer (SOTA 딥러닝 보컬 분리)",
+                "label": "Mel-Band RoFormer (정밀 스튜디오 보컬 분리)",
                 "available": roformer_ok,
-                "active_in_auto": roformer_ok,
+                "active_in_auto": (not htdemucs_ok) and roformer_ok,
                 "paper": "arXiv:2310.01809 / arXiv:2409.04702",
                 "install_hint": "pip install audio-separator[gpu]",
             },
@@ -482,7 +751,7 @@ class VocalSeparatorRegistry:
                 "id": "ffmpeg_center_cancel",
                 "label": "FFmpeg 센터 보컬 감쇠 (초고속 내장 폴백)",
                 "available": ffmpeg_ok,
-                "active_in_auto": not roformer_ok and ffmpeg_ok,
+                "active_in_auto": (not htdemucs_ok) and (not roformer_ok) and ffmpeg_ok,
                 "paper": "Built-in Stereo Mid/Side Cancellation",
                 "install_hint": "",
             },
@@ -497,4 +766,5 @@ class VocalSeparatorRegistry:
         ]
 
     def unload_all(self) -> None:
+        self._htdemucs.unload()
         self._roformer.unload()

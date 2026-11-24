@@ -467,48 +467,48 @@
       dryGain.connect(masterGain);
 
       // 0ms 실시간 3밴드 크로스오버 Mid-Side 보컬 제거 버스:
-      // <210Hz(베이스/킥) 및 >5kHz(하이햇/공기감) 원음 통과 + 210~5000Hz만 중앙 음성(Mid) 감쇠
+      // <135Hz(서브베이스/킥) 및 >6.2kHz(하이햇/공기감) 유지 + 135~6200Hz(남녀 보컬 핵심 대역) 중앙 음성(Mid) 강력 감쇠
       const wetGain = audioCtx.createGain();
       wetGain.gain.value = 0;
       wetGain.connect(masterGain);
 
       const lowLP = audioCtx.createBiquadFilter();
       lowLP.type = "lowpass";
-      lowLP.frequency.value = 210;
+      lowLP.frequency.value = 135;
       lowLP.Q.value = 0.707;
       srcNode.connect(lowLP);
       lowLP.connect(wetGain);
 
       const highHP = audioCtx.createBiquadFilter();
       highHP.type = "highpass";
-      highHP.frequency.value = 5000;
+      highHP.frequency.value = 6200;
       highHP.Q.value = 0.707;
       const highTrim = audioCtx.createGain();
-      highTrim.gain.value = 0.88;
+      highTrim.gain.value = 0.72;
       srcNode.connect(highHP);
       highHP.connect(highTrim);
       highTrim.connect(wetGain);
 
       const midHP = audioCtx.createBiquadFilter();
       midHP.type = "highpass";
-      midHP.frequency.value = 210;
+      midHP.frequency.value = 135;
       midHP.Q.value = 0.707;
       const midLP = audioCtx.createBiquadFilter();
       midLP.type = "lowpass";
-      midLP.frequency.value = 5000;
+      midLP.frequency.value = 6200;
       midLP.Q.value = 0.707;
       const splitter = audioCtx.createChannelSplitter(2);
       const merger = audioCtx.createChannelMerger(2);
 
-      // alpha=0.22 (중앙 보컬 ~-13dB 감쇠), beta=1.15 (스테레오 BGM 보존)
+      // alpha=0.08 (중앙 보컬 ~-22dB 감쇠), beta=1.18 (스테레오 BGM 보존)
       const l2l = audioCtx.createGain();
       const r2l = audioCtx.createGain();
       const l2r = audioCtx.createGain();
       const r2r = audioCtx.createGain();
-      l2l.gain.value = 0.685;
-      r2l.gain.value = -0.465;
-      l2r.gain.value = -0.465;
-      r2r.gain.value = 0.685;
+      l2l.gain.value = 0.63;
+      r2l.gain.value = -0.55;
+      l2r.gain.value = -0.55;
+      r2r.gain.value = 0.63;
 
       srcNode.connect(midHP);
       midHP.connect(midLP);

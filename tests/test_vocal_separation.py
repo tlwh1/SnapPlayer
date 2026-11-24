@@ -694,3 +694,94 @@ def test_vocal_separation_progress_callback_and_eta_telemetry(
     assert final_job["eta_sec"] == 0.0
     assert "완료" in final_job["stage_label"]
     assert seen_pcts and 0.0 < seen_pcts[0] < 100.0
+
+
+def test_htdemucs_auto_priority_and_versioned_rolling_without_windows_file_lock(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    from core.infra.media.vocal_separator import HtDemucsAdapter
+
+    # 1) 모델 디렉터리에 htdemucs.yaml + .th 가중치가 없으면 auto가 기존 폴백으로 동작, 있으면 htdemucs 최우선
+    empty_models = tmp_path / "empty_models"
+    empty_models.mkdir()
+    reg_empty = VocalSeparatorRegistry(model_dir=empty_models)
+    assert isinstance(reg_empty.get("auto"), (MelBandRoFormerAdapter, FfmpegCenterCancelSeparator))
+
+    full_models = tmp_path / "full_models"
+    full_models.mkdir()
+    (full_models / "htdemucs.yaml").write_text("models:\n  - 955717e8\n", encoding="utf-8")
+    (full_models / "955717e8-test.th").write_bytes(b"stub")
+    reg_full = VocalSeparatorRegistry(model_dir=full_models)
+    if reg_full._htdemucs.is_available():
+        assert isinstance(reg_full.get("auto"), HtDemucsAdapter)
+
+    # 2) 중간 시점(initial_seek_sec=30s) 시작 + rev=1 부분 파일을 열어 둔 상태(Windows 파일 잠금 시뮬레이션)에서도
+    #    롤링이 WinError 32 없이 버전별 파일(r1 -> r2 -> tail -> head)로 끝까지 완료되어야 함
+    long_wav = tmp_path / "long_130s.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "130", str(long_wav)],
+        check=True,
+    )
+    sep_calls: list[str] = []
+    held_handles: list[Any] = []
+
+    class _FakeLockTestAdapter:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, progress_callback=None) -> VocalSeparationResult:
+            sep_calls.append(stem_id)
+            # _r2 시작 시점에 rev=1 부분 파일이 실제로 열려 있는 Windows 스트리밍 상황 시뮬레이션
+            if stem_id.endswith("_r2"):
+                r1_files = list((tmp_path / "stems_lock").rglob("instrumental_partial_r1.*"))
+                assert r1_files, "버전별 부분 파일(instrumental_partial_r1)이 생성되어야 합니다"
+                held_handles.append(open(r1_files[0], "rb"))
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_m4a = out_dir / "instrumental.m4a"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(inp), "-c:a", "aac", "-b:a", "96k", str(out_m4a)],
+                check=True,
+            )
+            with wave.open(str(inp), "rb") as wf:
+                dur = float(wf.getnframes()) / float(max(1, wf.getframerate()))
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_m4a,
+                vocals_path=None,
+                backend_id="htdemucs",
+                model_name="htdemucs",
+                duration_sec=dur,
+                cached=False,
+            )
+
+    reg_lock = VocalSeparatorRegistry(model_dir=tmp_path / "models_lock")
+    reg_lock.get = lambda _backend="auto": _FakeLockTestAdapter()  # type: ignore[method-assign]
+    svc = VocalSeparationService(
+        registry=reg_lock,
+        cache_dir=tmp_path / "stems_lock",
+        progressive_min_duration_sec=45.0,
+        progressive_preview_sec=18.0,
+    )
+    try:
+        res = svc.start_separation(
+            media_source=long_wav,
+            media_identity="long_130s_mid",
+            backend="auto",
+            initial_seek_sec=30.0,
+            run_async=False,
+        )
+    finally:
+        for h in held_handles:
+            h.close()
+
+    assert res["status"] == "completed"
+    assert res["is_partial"] is False
+    # 전체 재분리(stem_id 단독 호출) 없이 _p1 -> _r2 -> _tail -> _head로 중복 연산 0 완료!
+    assert sep_calls[0].endswith("_p1")
+    assert any(c.endswith("_r2") for c in sep_calls)
+    assert any(c.endswith("_tail") for c in sep_calls)
+    assert sep_calls[-1].endswith("_head")
+    assert res["stem_id"] not in sep_calls

@@ -2735,10 +2735,10 @@ test("tts-dubber: 실시간 WebAudio 3밴드 보컬 제거 버스가 0ms로 ON/O
     const r2l = createdGains[6];
     assert.equal(dryGain.gain.value, 1);
     assert.equal(wetGain.gain.value, 0);
-    assert.ok(createdFilters.some((f) => f.type === "lowpass" && f.frequency.value === 210));
-    assert.ok(createdFilters.some((f) => f.type === "highpass" && f.frequency.value === 5000));
-    assert.ok(Math.abs(l2l.gain.value - 0.685) < 1e-6);
-    assert.ok(Math.abs(r2l.gain.value + 0.465) < 1e-6);
+    assert.ok(createdFilters.some((f) => f.type === "lowpass" && f.frequency.value === 135));
+    assert.ok(createdFilters.some((f) => f.type === "highpass" && f.frequency.value === 6200));
+    assert.ok(Math.abs(l2l.gain.value - 0.63) < 1e-6);
+    assert.ok(Math.abs(r2l.gain.value + 0.55) < 1e-6);
 
     // 토글 ON 즉시(0ms): dry -> 0, wet -> 1 (3밴드 실시간 필터 활성화)
     realtimeVocalCancel = true;
