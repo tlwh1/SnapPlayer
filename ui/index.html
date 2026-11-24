@@ -727,6 +727,17 @@
                   </button>
                 </div>
               </div>
+              <button
+                type="button"
+                id="liveBgmStatusChip"
+                class="live-bgm-chip hidden"
+                aria-expanded="false"
+                title="원음 보컬 제거 진행 상태 (클릭해 오디오 믹서 열기)"
+              >
+                <span class="bgm-chip-fill" aria-hidden="true"></span>
+                <span class="bgm-chip-dot" aria-hidden="true"></span>
+                <span id="liveBgmStatusText" class="bgm-chip-text">실시간 보컬 제거</span>
+              </button>
               <div id="liveWorkMetaBox" class="live-work-meta" title="진행 상태 (호버 시 경과 · 선행 버퍼 상세 표시)">
                 <span id="liveWorkPercent" class="percent-num">0%</span>
               </div>
@@ -738,6 +749,7 @@
                 <div id="bufferActiveLayer" class="buffer-active-layer"></div>
                 <div id="bufferFallbackFill" class="buffer-fallback-fill" style="width: 0%;"></div>
                 <div id="bufferCoveredLayer" class="buffer-covered-layer"></div>
+                <div id="bufferBgmLayer" class="buffer-bgm-layer hidden" style="left: 0%; width: 0%;"></div>
               </div>
               <div id="bufferChapterLayer" class="buffer-chapter-layer"></div>
               <div id="bufferPlayhead" class="buffer-playhead" style="left: 0%;">
@@ -1384,6 +1396,15 @@
         <div class="tts-bgm-mode-switch" role="group" aria-label="원음 처리 방식 선택">
           <button type="button" class="tts-bgm-mode-btn is-active" data-bgm-mode="original" aria-pressed="true" title="원음 목소리와 배경음을 함께 줄여 들려줍니다">원음 포함</button>
           <button type="button" class="tts-bgm-mode-btn" data-bgm-mode="bgm_only" aria-pressed="false" title="원음 보컬을 제거하고 배경음·효과음(BGM/SFX)만 유지합니다">🎵 보컬 제거 · BGM만</button>
+        </div>
+        <div id="liveTtsBgmProgressWrap" class="tts-bgm-progress-wrap hidden">
+          <div class="tts-bgm-progress-head">
+            <span id="liveTtsBgmProgressText" class="tts-bgm-progress-label">실시간 보컬 제거 대기 중</span>
+            <span id="liveTtsBgmProgressPct" class="tts-bgm-progress-pct">0%</span>
+          </div>
+          <div class="tts-bgm-progress-track">
+            <div id="liveTtsBgmProgressFill" class="tts-bgm-progress-fill" style="width: 0%;"></div>
+          </div>
         </div>
         <div class="tts-slider-wrap">
           <input id="liveTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="더빙 중 원음 또는 배경음(BGM) 크기 (0~100%)">

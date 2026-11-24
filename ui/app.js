@@ -3428,6 +3428,9 @@ function renderBufferMap(opts = null) {
       _bufferRenderCache.lastActiveKey = "__empty__";
       activeLayer.innerHTML = "";
     }
+    if (typeof renderBgmTimelineLayer === "function") {
+      renderBgmTimelineLayer(0);
+    }
     if (fallbackFill) {
       const pctFallback = Math.max(0, Math.min(100, Math.round(state.liveWorkPercent || 0)));
       fallbackFill.style.width = `${pctFallback}%`;
@@ -3503,6 +3506,9 @@ function renderBufferMap(opts = null) {
 
   renderChapterTicks(dur);
   syncCurrentChapterUI(cur);
+  if (typeof renderBgmTimelineLayer === "function") {
+    renderBgmTimelineLayer(dur);
+  }
 }
 
 function isGeneratedChapterSource(source = state.liveChapterSource) {
@@ -4923,12 +4929,88 @@ function ensureTtsDubber() {
 
 let liveBgmPreserver = null;
 let liveBgmPhase = "idle";
+let liveBgmProgressInfo = {
+  phase: "idle",
+  backendId: "",
+  stemId: "",
+  readyStartSec: 0,
+  readyEndSec: 0,
+  durationSec: 0,
+  progressPct: 0,
+  etaSec: null,
+  stageLabel: "",
+  isPartial: false,
+  error: "",
+};
+
+function formatBgmTimeShort(sec) {
+  const safe = Math.max(0, Math.round(Number(sec) || 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatBgmEtaText(etaSec) {
+  if (etaSec === null || etaSec === undefined || !Number.isFinite(Number(etaSec))) return "";
+  const safe = Math.max(0, Math.round(Number(etaSec)));
+  if (safe <= 0) return "";
+  if (safe < 60) return `약 ${safe}초 남음`;
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return secs > 0 ? `약 ${mins}분 ${secs}초 남음` : `약 ${mins}분 남음`;
+}
+
+function getEffectiveBgmDurationSec(explicitDur = 0) {
+  const candidates = [
+    Number(explicitDur || 0),
+    Number(liveBgmProgressInfo?.durationSec || 0),
+    Number(state?.liveDurationSec || 0),
+    Number(el("liveVideo")?.duration || 0),
+  ];
+  for (const val of candidates) {
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+  return 0;
+}
+
+function renderBgmTimelineLayer(explicitDur = 0) {
+  const bgmLayer = el("bufferBgmLayer");
+  if (!bgmLayer) return;
+  const bgmCtrl = ensureBgmPreserver();
+  const wanted = Boolean(bgmCtrl?.isEnabled?.());
+  const ttsOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
+  const info = bgmCtrl?.getProgressInfo?.() || liveBgmProgressInfo;
+  const dur = getEffectiveBgmDurationSec(explicitDur);
+  const startSec = Math.max(0, Number(info?.readyStartSec || 0));
+  const endSec = Math.max(startSec, Number(info?.readyEndSec || 0));
+  const hasReadySpan = wanted && ttsOn && dur > 0 && endSec > startSec && (info?.phase === "partial" || info?.phase === "ready");
+  if (!hasReadySpan) {
+    bgmLayer.classList.add("hidden");
+    bgmLayer.classList.remove("is-complete");
+    bgmLayer.style.left = "0%";
+    bgmLayer.style.width = "0%";
+    return;
+  }
+  const leftPct = Math.max(0, Math.min(100, (startSec / dur) * 100));
+  const rightPct = info.phase === "ready" ? 100 : Math.max(leftPct, Math.min(100, (endSec / dur) * 100));
+  const widthPct = Math.max(0.8, rightPct - leftPct);
+  bgmLayer.style.left = `${leftPct.toFixed(2)}%`;
+  bgmLayer.style.width = `${widthPct.toFixed(2)}%`;
+  bgmLayer.classList.toggle("is-complete", info.phase === "ready");
+  bgmLayer.classList.remove("hidden");
+}
 
 function syncPreserveBgmControls() {
   const bgmCtrl = ensureBgmPreserver();
   const wanted = Boolean(bgmCtrl?.isEnabled?.());
   const active = Boolean(bgmCtrl?.isActive?.());
   const ttsOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
+  const info = bgmCtrl?.getProgressInfo?.() || liveBgmProgressInfo || {};
+  const phase = String(info.phase || liveBgmPhase || "idle");
+  const pct = phase === "ready" ? 100 : Math.max(0, Math.min(100, Math.round(Number(info.progressPct || 0))));
+  const etaText = formatBgmEtaText(info.etaSec);
+  const endSec = Math.max(0, Number(info.readyEndSec || 0));
+  const startSec = Math.max(0, Number(info.readyStartSec || 0));
 
   ["quickTtsPreserveBgmChk", "liveHudTtsPreserveBgmChk", "settingsTtsPreserveBgmChk"].forEach((id) => {
     const chk = el(id);
@@ -4948,12 +5030,55 @@ function syncPreserveBgmControls() {
     badge.classList.toggle("hidden", !showBadge);
     if (showBadge) {
       if (active) {
-        badge.textContent = liveBgmPhase === "partial" ? "보컬 제거(AI 선행)" : "보컬 제거(AI)";
+        badge.textContent = phase === "partial" ? `보컬 제거(AI ${pct}%)` : "보컬 제거(AI)";
+      } else if (phase === "error") {
+        badge.textContent = "보컬 제거(실시간 필터)";
       } else {
-        badge.textContent = "보컬 제거(실시간)";
+        badge.textContent = pct > 0 ? `보컬 제거(실시간 · AI ${pct}%)` : "보컬 제거(실시간)";
       }
     }
   }
+
+  const chip = el("liveBgmStatusChip");
+  const chipText = el("liveBgmStatusText");
+  if (chip && chipText) {
+    const showChip = wanted && ttsOn;
+    chip.classList.toggle("hidden", !showChip);
+    if (showChip) {
+      chip.classList.remove("is-realtime", "is-partial", "is-ready", "is-error");
+      chip.style.setProperty("--bgm-pct", `${pct}%`);
+      if (phase === "ready") {
+        chip.classList.add("is-ready");
+        chipText.textContent = "🎵 AI 보컬 제거";
+        chip.title = `전체 구간 AI 반주(${info.backendId || "BS-RoFormer"}) 재생 중 · 클릭해 믹서 열기`;
+      } else if (phase === "partial") {
+        chip.classList.add("is-partial");
+        const spanText = endSec > startSec ? ` ${formatBgmTimeShort(endSec)}` : "";
+        chipText.textContent = `🎵 AI 선행${spanText} · ${pct}%`;
+        chip.title = [
+          info.stageLabel || "AI 반주 선행 재생",
+          `${formatBgmTimeShort(startSec)}~${formatBgmTimeShort(endSec)} 준비됨`,
+          etaText,
+          "클릭해 믹서 열기",
+        ].filter(Boolean).join(" · ");
+      } else if (phase === "error") {
+        chip.classList.add("is-error");
+        chipText.textContent = "🎵 실시간 필터 · AI 오류";
+        chip.title = `${info.error || "AI 분리 실패"} (내장 실시간 필터로 보컬 억제 유지 중)`;
+      } else {
+        chip.classList.add("is-realtime");
+        chipText.textContent = pct > 0 ? `🎵 실시간 · AI ${pct}%` : "🎵 실시간 보컬 제거";
+        chip.title = [
+          "실시간 Web Audio 필터로 보컬 억제 중",
+          info.stageLabel || "AI 반주 준비 중",
+          etaText,
+          "클릭해 믹서 열기",
+        ].filter(Boolean).join(" · ");
+      }
+    }
+  }
+
+  renderBgmTimelineLayer();
 }
 
 function setPreserveBgmMode(nextVal, { fromToggle = true } = {}) {
@@ -4984,21 +5109,19 @@ function ensureBgmPreserver() {
     },
     onStatus: (info) => {
       if (!info) return;
+      const prevPhase = liveBgmPhase;
       liveBgmPhase = String(info.phase || "idle");
+      liveBgmProgressInfo = {
+        ...liveBgmProgressInfo,
+        ...info,
+        phase: liveBgmPhase,
+      };
       syncPreserveBgmControls();
       if (typeof syncTtsMixerUI === "function") {
         syncTtsMixerUI();
       }
-      if (info.phase === "separating") {
-        showToast("실시간 보컬 제거 ON", "즉시 보컬을 줄여 재생하며, 백그라운드에서 AI 스튜디오 반주로 자동 승격합니다.");
-      } else if (info.phase === "partial") {
-        showToast(
-          "AI 반주 선행 재생",
-          `고음질 AI 반주(${info.backendId || "auto"})로 전환되었으며 뒷구간을 이어서 확장 중입니다.`
-        );
-      } else if (info.phase === "ready") {
-        showToast("AI BGM 보존 완료", `전체 구간을 AI 반주(${info.backendId || "auto"})로 전환했습니다.`);
-      } else if (info.phase === "error" && info.error) {
+      // 일반 진행/전환(separating/partial/ready)은 상단 상태 칩·타임라인·믹서 진행률 바로 상시 노출되므로 중복 토스트 생략
+      if (liveBgmPhase === "error" && prevPhase !== "error" && info.error) {
         showToast("BGM 실시간 필터 유지", `${info.error} (내장 실시간 필터 유지)`, true);
       }
     },
@@ -8531,11 +8654,14 @@ function setupLivePlayerControls() {
       const isBoost = dubPct > 100;
       const bgmActive = Boolean(liveBgmPreserver?.isActive?.());
       const bgmWanted = Boolean(liveBgmPreserver?.isEnabled?.() && ttsChk.checked);
+      const bgmInfo = liveBgmPreserver?.getProgressInfo?.() || liveBgmProgressInfo || {};
+      const bgmPhase = String(bgmInfo.phase || liveBgmPhase || "idle");
+      const bgmPct = bgmPhase === "ready" ? 100 : Math.max(0, Math.min(100, Math.round(Number(bgmInfo.progressPct || 0))));
       const readout = el("liveTtsMixerReadout");
       if (readout) {
-        const origOrBgmLabel = bgmActive ? "BGM" : bgmWanted ? "BGM 준비" : "원음";
+        const origOrBgmLabel = bgmActive ? "AI BGM" : bgmWanted ? "실시간 BGM" : "원음";
         readout.textContent = bgmWanted && !bgmActive
-          ? `더빙 ${dubPct}% · BGM 준비`
+          ? (bgmPct > 0 ? `더빙 ${dubPct}% · 실시간 BGM ${bgmPct}%` : `더빙 ${dubPct}% · 실시간 BGM`)
           : `더빙 ${dubPct}% · ${origOrBgmLabel} ${duckPct}%`;
       }
       if (el("liveTtsDuckingLabel")) {
@@ -8545,6 +8671,36 @@ function setupLivePlayerControls() {
         el("settingsTtsDuckingLabel").textContent = bgmWanted ? "더빙 중 배경음(BGM)" : "더빙 중 원음";
       }
       syncPreserveBgmControls();
+      const bgmProgWrap = el("liveTtsBgmProgressWrap");
+      if (bgmProgWrap) {
+        bgmProgWrap.classList.toggle("hidden", !bgmWanted);
+        bgmProgWrap.classList.toggle("is-ready", bgmPhase === "ready");
+        bgmProgWrap.classList.toggle("is-error", bgmPhase === "error");
+        if (bgmWanted) {
+          const etaText = formatBgmEtaText(bgmInfo.etaSec);
+          const spanText =
+            Number(bgmInfo.readyEndSec || 0) > Number(bgmInfo.readyStartSec || 0)
+              ? `${formatBgmTimeShort(bgmInfo.readyStartSec)}~${formatBgmTimeShort(bgmInfo.readyEndSec)}`
+              : "";
+          let desc = bgmInfo.stageLabel || "실시간 필터 + AI 분리 준비 중";
+          if (bgmPhase === "ready") {
+            desc = `전체 구간 AI 반주(${bgmInfo.backendId || "BS-RoFormer"}) 재생 중`;
+          } else if (bgmPhase === "partial") {
+            desc = [bgmInfo.stageLabel || "AI 롤링 확장", spanText, etaText].filter(Boolean).join(" · ");
+          } else if (bgmPhase === "error") {
+            desc = `${bgmInfo.error || "AI 분리 실패"} · 실시간 필터 유지`;
+          } else {
+            desc = [bgmInfo.stageLabel || "실시간 필터 재생 중 · AI 분리", etaText].filter(Boolean).join(" · ");
+          }
+          if (el("liveTtsBgmProgressText")) el("liveTtsBgmProgressText").textContent = desc;
+          if (el("liveTtsBgmProgressPct")) {
+            el("liveTtsBgmProgressPct").textContent = bgmPhase === "error" ? "필터" : `${bgmPct}%`;
+          }
+          if (el("liveTtsBgmProgressFill")) {
+            el("liveTtsBgmProgressFill").style.width = `${bgmPhase === "error" ? 100 : bgmPct}%`;
+          }
+        }
+      }
       if (el("liveTtsMixerFoot")) {
         el("liveTtsMixerFoot").textContent = bgmWanted
           ? "원음 보컬은 제거되고 배경음(BGM/SFX)만 유지됩니다 · 더빙 없을 때는 배경음이 90% 재생됩니다"
@@ -8691,6 +8847,7 @@ function setupLivePlayerControls() {
       }
       el("liveTtsMixerBtn")?.setAttribute("aria-expanded", "false");
       el("liveStageMixerBtn")?.setAttribute("aria-expanded", "false");
+      el("liveBgmStatusChip")?.setAttribute("aria-expanded", "false");
       activeMixerAnchor = null;
       window.__wakeCustomPlayerHud?.();
     };
@@ -8708,6 +8865,7 @@ function setupLivePlayerControls() {
       pop.classList.remove("hidden");
       el("liveTtsMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveTtsMixerBtn")));
       el("liveStageMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveStageMixerBtn")));
+      el("liveBgmStatusChip")?.setAttribute("aria-expanded", String(anchorBtn === el("liveBgmStatusChip")));
       positionTtsMixerPopover();
       window.__wakeCustomPlayerHud?.();
     };
@@ -8719,6 +8877,10 @@ function setupLivePlayerControls() {
     el("liveStageMixerBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       toggleTtsMixerPopover(el("liveStageMixerBtn"));
+    });
+    el("liveBgmStatusChip")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleTtsMixerPopover(el("liveBgmStatusChip"));
     });
     el("liveTtsMixerResetBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -8777,7 +8939,8 @@ function setupLivePlayerControls() {
       if (
         pop.contains(evt.target) ||
         evt.target.closest?.("#liveTtsMixerBtn") ||
-        evt.target.closest?.("#liveStageMixerBtn")
+        evt.target.closest?.("#liveStageMixerBtn") ||
+        evt.target.closest?.("#liveBgmStatusChip")
       ) {
         return;
       }

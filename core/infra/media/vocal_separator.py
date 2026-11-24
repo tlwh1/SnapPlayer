@@ -154,6 +154,7 @@ class MelBandRoFormerAdapter(VocalSeparatorInterface):
         *,
         stem_id: str,
         cancel_check: Optional[Callable[[], bool]] = None,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
     ) -> VocalSeparationResult:
         if not self.is_available():
             raise RuntimeError(
@@ -167,19 +168,41 @@ class MelBandRoFormerAdapter(VocalSeparatorInterface):
             sep = self._get_or_init_separator(output_dir)
             model_inst = getattr(sep, "model_instance", None)
             orig_roformer_run = getattr(model_inst, "_run_roformer_model", None) if model_inst is not None else None
+            orig_chunk_starts = getattr(model_inst, "_roformer_chunk_starts", None) if model_inst is not None else None
             orig_mdxc_run = getattr(model_inst, "model_run", None) if model_inst is not None else None
-            if cancel_check and model_inst is not None:
+            step_state = {"done": 0, "total": 0}
+
+            if model_inst is not None and (cancel_check or progress_callback):
+                if callable(orig_chunk_starts) and progress_callback is not None:
+                    def _tracked_chunk_starts(*args: Any, **kwargs: Any) -> Any:
+                        starts = orig_chunk_starts(*args, **kwargs)
+                        try:
+                            step_state["total"] = max(1, len(starts))
+                            step_state["done"] = 0
+                            progress_callback(0, step_state["total"])
+                        except Exception:
+                            pass
+                        return starts
+
+                    model_inst._roformer_chunk_starts = _tracked_chunk_starts
+
                 if callable(orig_roformer_run):
                     def _cancellable_roformer(*args: Any, **kwargs: Any) -> Any:
-                        if cancel_check():
+                        if cancel_check and cancel_check():
                             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                         res = orig_roformer_run(*args, **kwargs)
-                        if cancel_check():
+                        if cancel_check and cancel_check():
                             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        if progress_callback is not None:
+                            step_state["done"] += 1
+                            try:
+                                progress_callback(step_state["done"], step_state["total"])
+                            except Exception:
+                                pass
                         return res
 
                     model_inst._run_roformer_model = _cancellable_roformer
-                elif callable(orig_mdxc_run):
+                elif callable(orig_mdxc_run) and cancel_check is not None:
                     class _CancellableModuleProxy:
                         """nn.Module 속성(.parameters 등)을 유지하면서 호출 경계마다 취소를 검사하는 프록시."""
 
@@ -202,6 +225,8 @@ class MelBandRoFormerAdapter(VocalSeparatorInterface):
                 generated = sep.separate(str(input_audio_path)) or []
             finally:
                 if model_inst is not None:
+                    if callable(orig_chunk_starts):
+                        model_inst._roformer_chunk_starts = orig_chunk_starts
                     if callable(orig_roformer_run):
                         model_inst._run_roformer_model = orig_roformer_run
                     if callable(orig_mdxc_run) and model_inst.model_run is not orig_mdxc_run:

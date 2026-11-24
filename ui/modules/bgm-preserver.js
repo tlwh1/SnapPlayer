@@ -49,11 +49,62 @@
     let readyRevision = 0;
     let readyStartSec = 0;
     let readyEndSec = 0;
+    let durationSec = 0;
+    let progressPct = 0;
+    let etaSec = null;
+    let stageLabel = "";
+    let lastBackendId = "";
+    let currentPhase = "idle";
+    let lastError = "";
     let stemActive = false;
     let pollTimer = null;
     let syncTimer = null;
     let destroyed = false;
     let lastSeekAtMs = 0;
+
+    function buildStatusPayload(extra = {}) {
+      return {
+        phase: currentPhase,
+        backendId: lastBackendId,
+        stemId: activeStemId,
+        readyStartSec,
+        readyEndSec,
+        durationSec,
+        progressPct,
+        etaSec,
+        stageLabel,
+        isPartial: readyIsPartial,
+        error: lastError,
+        ...extra,
+      };
+    }
+
+    function applyTelemetryFromResponse(data) {
+      if (!data || typeof data !== "object") return;
+      if (data.backend_id) {
+        lastBackendId = String(data.backend_id);
+      }
+      if (Number.isFinite(Number(data.duration_sec)) && Number(data.duration_sec) > 0) {
+        durationSec = Number(data.duration_sec);
+      }
+      if (Number.isFinite(Number(data.ready_start_sec))) {
+        readyStartSec = Math.max(0, Number(data.ready_start_sec));
+      }
+      if (Number.isFinite(Number(data.ready_end_sec))) {
+        readyEndSec = Math.max(readyStartSec, Number(data.ready_end_sec));
+      }
+      if (Number.isFinite(Number(data.progress_pct))) {
+        progressPct = Math.max(0, Math.min(100, Number(data.progress_pct)));
+      }
+      if (data.eta_sec !== undefined && data.eta_sec !== null && Number.isFinite(Number(data.eta_sec))) {
+        etaSec = Math.max(0, Number(data.eta_sec));
+      } else if (data.status === "completed") {
+        etaSec = 0;
+      }
+      if (typeof data.stage_label === "string") {
+        stageLabel = data.stage_label;
+      }
+    }
 
     function ensureAudioElement() {
       if (audioEl || typeof document === "undefined") return audioEl;
@@ -116,6 +167,11 @@
         readyRevision = 0;
         readyStartSec = 0;
         readyEndSec = 0;
+        progressPct = 0;
+        etaSec = null;
+        stageLabel = "";
+        currentPhase = "idle";
+        lastError = "";
       }
     }
 
@@ -216,11 +272,27 @@
 
     function activateReadyStem(url, backendId, meta = {}) {
       readyUrl = url;
+      if (backendId) {
+        lastBackendId = String(backendId);
+      }
       if (Object.prototype.hasOwnProperty.call(meta, "isPartial")) {
         readyIsPartial = Boolean(meta.isPartial);
         readyRevision = Number(meta.revision || 0);
         readyStartSec = Number(meta.readyStartSec || 0);
         readyEndSec = Number(meta.readyEndSec || 0);
+      }
+      currentPhase = readyIsPartial ? "partial" : "ready";
+      lastError = "";
+      if (readyIsPartial) {
+        if (Number.isFinite(Number(meta.progressPct))) {
+          progressPct = Math.max(progressPct, Math.min(99, Number(meta.progressPct)));
+        }
+        if (meta.etaSec !== undefined && meta.etaSec !== null && Number.isFinite(Number(meta.etaSec))) {
+          etaSec = Math.max(0, Number(meta.etaSec));
+        }
+      } else {
+        progressPct = 100;
+        etaSec = 0;
       }
       const el = ensureAudioElement();
       if (!el) return;
@@ -234,13 +306,7 @@
         stemActive = true;
         onRestoreRouting();
       }
-      onStatus({
-        phase: readyIsPartial ? "partial" : "ready",
-        backendId,
-        stemId: activeStemId,
-        readyStartSec,
-        readyEndSec,
-      });
+      onStatus(buildStatusPayload());
       // 새 소스 로드 직후에는 loadedmetadata/canplay 이벤트가 준비된 뒤 첫 Seek를 실행해 Range 연결 중단 최소화
       if (!isNewSrc || Number(el.readyState || 0) >= 1) {
         syncPlayback(true);
@@ -263,6 +329,8 @@
           return;
         }
 
+        applyTelemetryFromResponse(data);
+
         if (data.status === "partial" && data.instrumental_url) {
           const nextRev = Number(data.revision || 1);
           if (data.instrumental_url !== readyUrl || nextRev !== readyRevision || !readyIsPartial) {
@@ -271,7 +339,12 @@
               revision: nextRev,
               readyStartSec: Number(data.ready_start_sec || 0),
               readyEndSec: Number(data.ready_end_sec || 0),
+              progressPct,
+              etaSec,
             });
+          } else {
+            currentPhase = "partial";
+            onStatus(buildStatusPayload());
           }
           pollTimer = setTimeout(() => pollJob(stemId, key), POLL_INTERVAL_MS);
           return;
@@ -287,17 +360,28 @@
         }
         if (data.status === "cancelled") {
           releaseAudioAndMute();
-          onStatus({ phase: "idle" });
+          currentPhase = "idle";
+          progressPct = 0;
+          etaSec = null;
+          stageLabel = "";
+          lastError = "";
+          onStatus(buildStatusPayload());
           return;
         }
         if (data.status === "failed") {
-          onStatus({ phase: "error", error: data.error || "음원 분리 실패" });
+          currentPhase = "error";
+          lastError = data.error || "음원 분리 실패";
+          onStatus(buildStatusPayload());
           releaseAudioAndMute();
           return;
         }
+        currentPhase = "separating";
+        onStatus(buildStatusPayload());
         pollTimer = setTimeout(() => pollJob(stemId, key), readyUrl ? POLL_INTERVAL_MS : POLL_FAST_MS);
       } catch (err) {
-        onStatus({ phase: "error", error: err?.message || "상태 조회 실패" });
+        currentPhase = "error";
+        lastError = err?.message || "상태 조회 실패";
+        onStatus(buildStatusPayload());
         releaseAudioAndMute();
       }
     }
@@ -305,25 +389,28 @@
     async function ensureSeparationStarted() {
       if (!enabled || !isTtsEnabled()) {
         releaseAudioAndMute();
-        onStatus({ phase: "idle" });
+        currentPhase = "idle";
+        onStatus(buildStatusPayload());
         return;
       }
       const sessionId = String(getSessionId() || "").trim();
       const videoPath = String(getVideoPath() || "").trim();
       if (!sessionId && !videoPath) {
-        onStatus({ phase: "idle" });
+        currentPhase = "idle";
+        onStatus(buildStatusPayload());
         return;
       }
 
       const isRemoteUrl = /^https?:\/\//i.test(videoPath);
       if (isRemoteUrl && !sessionId) {
         // 유튜브/원격 URL은 세션 확정(audio_source_url 해석 완료) 직후 시작해 중복 해석 방지
-        onStatus({ phase: "idle" });
+        currentPhase = "idle";
+        onStatus(buildStatusPayload());
         return;
       }
       const key = isRemoteUrl ? `sess:${sessionId}` : `file:${videoPath || sessionId}`;
       if (key === activeKey && readyUrl) {
-        activateReadyStem(readyUrl, "cached");
+        activateReadyStem(readyUrl, lastBackendId || "cached");
         if (readyIsPartial && activeStemId && !pollTimer) {
           pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_INTERVAL_MS);
         }
@@ -340,8 +427,13 @@
       readyRevision = 0;
       readyStartSec = 0;
       readyEndSec = 0;
+      progressPct = 0;
+      etaSec = null;
+      stageLabel = "";
+      lastError = "";
+      currentPhase = "separating";
       clearTimers();
-      onStatus({ phase: "separating" });
+      onStatus(buildStatusPayload());
 
       const currentVideoTime = Math.max(0, Number(getVideo()?.currentTime || 0));
       try {
@@ -366,12 +458,15 @@
           return;
         }
         activeStemId = data.stem_id || "";
+        applyTelemetryFromResponse(data);
         if (data.status === "partial" && data.instrumental_url) {
           activateReadyStem(data.instrumental_url, data.backend_id || "auto", {
             isPartial: true,
             revision: Number(data.revision || 1),
             readyStartSec: Number(data.ready_start_sec || 0),
             readyEndSec: Number(data.ready_end_sec || 0),
+            progressPct,
+            etaSec,
           });
           if (activeStemId) {
             pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_INTERVAL_MS);
@@ -384,10 +479,13 @@
             readyEndSec: Number(data.ready_end_sec || data.duration_sec || 0),
           });
         } else if (activeStemId) {
+          onStatus(buildStatusPayload());
           pollTimer = setTimeout(() => pollJob(activeStemId, key), POLL_FAST_MS);
         }
       } catch (err) {
-        onStatus({ phase: "error", error: err?.message || "음원 분리 요청 실패" });
+        currentPhase = "error";
+        lastError = err?.message || "음원 분리 요청 실패";
+        onStatus(buildStatusPayload());
         releaseAudioAndMute();
       }
     }
@@ -400,7 +498,12 @@
       } else {
         cancelPendingSeparationIfAny();
         releaseAudioAndMute();
-        onStatus({ phase: "idle" });
+        currentPhase = "idle";
+        progressPct = 0;
+        etaSec = null;
+        stageLabel = "";
+        lastError = "";
+        onStatus(buildStatusPayload());
       }
     }
 
@@ -413,6 +516,13 @@
       readyRevision = 0;
       readyStartSec = 0;
       readyEndSec = 0;
+      durationSec = 0;
+      progressPct = 0;
+      etaSec = null;
+      stageLabel = "";
+      lastBackendId = "";
+      currentPhase = "idle";
+      lastError = "";
       releaseAudioAndMute();
       if (audioEl) {
         audioEl.removeAttribute("src");
@@ -422,12 +532,13 @@
           // ignore
         }
       }
-      onStatus({ phase: "idle" });
+      onStatus(buildStatusPayload());
     }
 
     return {
       isEnabled: () => enabled,
       isActive: () => Boolean(enabled && isTtsEnabled() && stemActive && readyUrl),
+      getProgressInfo: () => buildStatusPayload(),
       setEnabled,
       syncState: () => {
         if (enabled && isTtsEnabled()) {
@@ -435,6 +546,7 @@
         } else {
           cancelPendingSeparationIfAny();
           releaseAudioAndMute();
+          onStatus(buildStatusPayload());
         }
       },
       syncPlayback,

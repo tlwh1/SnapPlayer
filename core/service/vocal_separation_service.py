@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import shutil
 import subprocess
 import threading
@@ -31,6 +32,9 @@ class _SeparationJobState:
     revision: int = 0
     ready_start_sec: float = 0.0
     ready_end_sec: float = 0.0
+    progress_pct: float = 0.0
+    eta_sec: Optional[float] = None
+    stage_label: str = ""
     partial_path: Optional[Path] = None
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
     updated_at: float = field(default_factory=time.time)
@@ -41,16 +45,22 @@ class _SeparationJobState:
             is_partial = False
             ready_start = 0.0
             ready_end = float(self.result.duration_sec or self.ready_end_sec or 0.0)
+            pct = 100.0
+            eta_val: Optional[float] = 0.0
         elif self.status == "partial" and self.partial_path and self.partial_path.is_file():
             inst_url = f"/api/audio/separation/{self.stem_id}/instrumental?stage=partial&rev={max(1, self.revision)}"
             is_partial = True
             ready_start = float(self.ready_start_sec or 0.0)
             ready_end = float(self.ready_end_sec or 0.0)
+            pct = max(1.0, min(99.5, float(self.progress_pct or 0.0)))
+            eta_val = round(float(self.eta_sec), 1) if self.eta_sec is not None else None
         else:
             inst_url = None
             is_partial = False
             ready_start = 0.0
             ready_end = 0.0
+            pct = max(0.0, min(99.5, float(self.progress_pct or 0.0))) if self.status in ("queued", "running") else 0.0
+            eta_val = round(float(self.eta_sec), 1) if (self.eta_sec is not None and self.status == "running") else None
 
         voc_url = (
             f"/api/audio/separation/{self.stem_id}/vocals"
@@ -68,6 +78,9 @@ class _SeparationJobState:
             "revision": self.revision,
             "ready_start_sec": round(ready_start, 3),
             "ready_end_sec": round(ready_end, 3),
+            "progress_pct": round(pct, 1),
+            "eta_sec": eta_val,
+            "stage_label": self.stage_label,
             "instrumental_url": inst_url,
             "vocals_url": voc_url,
             "error": self.error,
@@ -353,7 +366,14 @@ class VocalSeparationService:
         def _is_cancelled() -> bool:
             return job.cancel_event.is_set()
 
+        supports_progress_cb = False
+        try:
+            supports_progress_cb = "progress_callback" in inspect.signature(adapter.separate).parameters
+        except (TypeError, ValueError):
+            supports_progress_cb = False
+
         def _worker() -> None:
+            worker_t0 = time.monotonic()
             with self._lock:
                 if _is_cancelled():
                     job.status = "cancelled"
@@ -361,7 +381,51 @@ class VocalSeparationService:
                     job.updated_at = time.time()
                     return
                 job.status = "running"
+                job.stage_label = "초기 준비 중"
                 job.updated_at = time.time()
+
+            def _run_adapter_with_progress(
+                inp_path: Path,
+                out_dir: Path,
+                *,
+                sub_stem_id: str,
+                pct_start: float,
+                pct_end: float,
+                label: str,
+            ) -> VocalSeparationResult:
+                with self._lock:
+                    job.stage_label = label
+                    job.progress_pct = max(job.progress_pct, float(pct_start))
+                    job.updated_at = time.time()
+
+                def _on_prog(done_steps: int, total_steps: int) -> None:
+                    frac = min(1.0, max(0.0, float(done_steps) / float(max(1, total_steps))))
+                    g_pct = min(99.5, pct_start + max(0.0, pct_end - pct_start) * frac)
+                    elapsed = max(0.1, time.monotonic() - worker_t0)
+                    eta_val: Optional[float] = None
+                    if done_steps >= 1 and g_pct >= 1.5:
+                        eta_val = max(0.0, elapsed * (100.0 - g_pct) / max(1.0, g_pct))
+                    with self._lock:
+                        job.progress_pct = max(job.progress_pct, g_pct)
+                        job.eta_sec = eta_val
+                        job.stage_label = label
+                        job.updated_at = time.time()
+
+                if supports_progress_cb:
+                    return adapter.separate(
+                        inp_path,
+                        out_dir,
+                        stem_id=sub_stem_id,
+                        cancel_check=_is_cancelled,
+                        progress_callback=_on_prog,
+                    )
+                return adapter.separate(
+                    inp_path,
+                    out_dir,
+                    stem_id=sub_stem_id,
+                    cancel_check=_is_cancelled,
+                )
+
             stem_dir = self._cache_dir / stem_id
             stem_dir.mkdir(parents=True, exist_ok=True)
             src_wav = stem_dir / "_input_stereo.wav"
@@ -377,8 +441,12 @@ class VocalSeparationService:
                 src_str = str(actual_src)
                 src_path = Path(actual_src) if not src_str.startswith(("http://", "https://")) else None
                 total_dur = self._probe_duration(actual_src)
+                with self._lock:
+                    if total_dur > 0:
+                        job.duration_sec = total_dur
+                        job.updated_at = time.time()
 
-                # 장시간 영상 + 신경망 분리 백엔드(mel_band_roformer 등)는 1단계 선행 프리뷰(~24초)를 먼저 완료해 즉시 BGM 활성화
+                # 장시간 영상 + 신경망 분리 백엔드(mel_band_roformer 등)는 1단계 선행 프리뷰(~18초)를 먼저 완료해 즉시 BGM 활성화
                 should_progressive = (
                     start_sec is None
                     and duration_sec is None
@@ -386,12 +454,14 @@ class VocalSeparationService:
                     and self._progressive_min_duration_sec > 0
                     and total_dur > max(self._progressive_min_duration_sec, self._progressive_preview_sec * 1.25)
                 )
+                pct_cursor = 0.0
                 if should_progressive:
                     try:
                         preview_start = max(0.0, float(initial_seek_sec or 0.0) - 2.0)
                         if preview_start + 8.0 > total_dur:
                             preview_start = max(0.0, total_dur - self._progressive_preview_sec)
                         preview_dur = min(self._progressive_preview_sec, max(1.0, total_dur - preview_start))
+                        preview_span_pct = min(22.0, max(6.0, (preview_dur / max(1.0, total_dur)) * 100.0))
                         preview_in = self._extract_stereo_source(
                             actual_src,
                             preview_wav,
@@ -400,17 +470,20 @@ class VocalSeparationService:
                         )
                         if _is_cancelled():
                             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                        preview_res = adapter.separate(
+                        preview_res = _run_adapter_with_progress(
                             preview_in,
                             preview_dir,
-                            stem_id=f"{stem_id}_p1",
-                            cancel_check=_is_cancelled,
+                            sub_stem_id=f"{stem_id}_p1",
+                            pct_start=0.0,
+                            pct_end=preview_span_pct,
+                            label="선행 구간 AI 분리 중",
                         )
                         if _is_cancelled():
                             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                         p_ext = preview_res.instrumental_path.suffix or ".m4a"
                         partial_file = stem_dir / f"instrumental_partial{p_ext}"
                         shutil.copyfile(preview_res.instrumental_path, partial_file)
+                        pct_cursor = preview_span_pct
                         with self._lock:
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -422,6 +495,8 @@ class VocalSeparationService:
                             job.duration_sec = total_dur
                             job.ready_start_sec = preview_start
                             job.ready_end_sec = preview_start + float(preview_res.duration_sec or preview_dur)
+                            job.progress_pct = max(job.progress_pct, pct_cursor)
+                            job.stage_label = "선행 AI 반주 재생 중 · 후속 구간 확장"
                             job.partial_path = partial_file
                             job.updated_at = time.time()
                     except VocalSeparationCancelled:
@@ -455,6 +530,10 @@ class VocalSeparationService:
                         ov = 0.5
                         seg_start = max(0.0, rolling_end - ov)
                         seg_dur = max(1.0, next_target_end - seg_start)
+                        chunk_pct_end = min(
+                            92.0,
+                            pct_cursor + max(5.0, ((next_target_end - rolling_end) / max(1.0, total_dur)) * 100.0),
+                        )
                         chunk_wav = stem_dir / f"_chunk_{step_idx}.wav"
                         chunk_dir = stem_dir / f"_chunk_{step_idx}"
                         merged_partial = stem_dir / f"_partial_next{partial_file.suffix or '.m4a'}"
@@ -467,11 +546,13 @@ class VocalSeparationService:
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                            chunk_res = adapter.separate(
+                            chunk_res = _run_adapter_with_progress(
                                 chunk_in,
                                 chunk_dir,
-                                stem_id=f"{stem_id}_r{step_idx}",
-                                cancel_check=_is_cancelled,
+                                sub_stem_id=f"{stem_id}_r{step_idx}",
+                                pct_start=pct_cursor,
+                                pct_end=chunk_pct_end,
+                                label=f"AI 반주 {int(round(next_target_end))}초 구간 확장 중",
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -483,6 +564,7 @@ class VocalSeparationService:
                             )
                             shutil.move(str(merged_partial), str(partial_file))
                             rolling_end = next_target_end
+                            pct_cursor = chunk_pct_end
                             with self._lock:
                                 if _is_cancelled():
                                     raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -491,6 +573,7 @@ class VocalSeparationService:
                                 job.revision += 1
                                 job.ready_start_sec = rolling_anchor_start
                                 job.ready_end_sec = rolling_end
+                                job.progress_pct = max(job.progress_pct, pct_cursor)
                                 job.partial_path = partial_file
                                 job.updated_at = time.time()
                         except VocalSeparationCancelled:
@@ -523,11 +606,13 @@ class VocalSeparationService:
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                            tail_res = adapter.separate(
+                            tail_res = _run_adapter_with_progress(
                                 tail_in,
                                 tail_dir,
-                                stem_id=f"{stem_id}_tail",
-                                cancel_check=_is_cancelled,
+                                sub_stem_id=f"{stem_id}_tail",
+                                pct_start=pct_cursor,
+                                pct_end=99.5,
+                                label="나머지 전체 AI 반주 분리 중",
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -572,11 +657,13 @@ class VocalSeparationService:
                         )
                     if _is_cancelled():
                         raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                    raw_res = adapter.separate(
+                    raw_res = _run_adapter_with_progress(
                         input_for_sep,
                         full_dir,
-                        stem_id=stem_id,
-                        cancel_check=_is_cancelled,
+                        sub_stem_id=stem_id,
+                        pct_start=pct_cursor,
+                        pct_end=99.5,
+                        label="전체 영상 AI 반주 생성 중",
                     )
                     if _is_cancelled():
                         raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -592,6 +679,9 @@ class VocalSeparationService:
                     job.revision += 1
                     job.ready_start_sec = 0.0
                     job.ready_end_sec = float(res.duration_sec or total_dur)
+                    job.progress_pct = 100.0
+                    job.eta_sec = 0.0
+                    job.stage_label = "AI 보컬 제거 완료"
                     job.status = "completed"
                     job.partial_path = None
                     job.updated_at = time.time()

@@ -1624,3 +1624,136 @@ test("SnapPlayerBgmPreserver cancels pending server separation when toggled off 
     ctrl.destroy();
   }
 });
+
+test("SnapPlayerBgmPreserver streams progressPct/etaSec/stageLabel telemetry and UI replaces normal BGM toast popups with chip/timeline/mixer bar", async () => {
+  const rootDir = path.resolve(__dirname, "..");
+  const bgmJs = fs.readFileSync(path.join(rootDir, "ui", "modules", "bgm-preserver.js"), "utf8");
+  const html = fs.readFileSync(path.join(rootDir, "ui", "index.html"), "utf8");
+  const appJs = fs.readFileSync(path.join(rootDir, "ui", "app.js"), "utf8");
+
+  // UI DOM 요소 및 중복 토스트 제거 계약 확인
+  assert.ok(html.includes('id="liveBgmStatusChip"'));
+  assert.ok(html.includes('id="bufferBgmLayer"'));
+  assert.ok(html.includes('id="liveTtsBgmProgressWrap"'));
+  assert.ok(!appJs.includes('showToast("실시간 보컬 제거 ON"'));
+  assert.ok(!appJs.includes('showToast(\n          "AI 반주 선행 재생"'));
+  assert.ok(!appJs.includes('showToast("AI BGM 보존 완료"'));
+  assert.ok(appJs.includes('showToast("BGM 실시간 필터 유지"'));
+
+  const pollQueue = [
+    {
+      stem_id: "stem_prog",
+      status: "running",
+      backend_id: "mel_band_roformer",
+      duration_sec: 120,
+      progress_pct: 12.5,
+      eta_sec: 42,
+      stage_label: "Stage 1 선행 분리",
+    },
+    {
+      stem_id: "stem_prog",
+      status: "partial",
+      backend_id: "mel_band_roformer",
+      duration_sec: 120,
+      is_partial: true,
+      revision: 1,
+      ready_start_sec: 0,
+      ready_end_sec: 18,
+      progress_pct: 38.0,
+      eta_sec: 26,
+      stage_label: "AI 반주 롤링 확장",
+      instrumental_url: "/api/audio/separation/stem_prog/instrumental?rev=1",
+    },
+    {
+      stem_id: "stem_prog",
+      status: "completed",
+      backend_id: "mel_band_roformer",
+      duration_sec: 120,
+      is_partial: false,
+      revision: 2,
+      ready_start_sec: 0,
+      ready_end_sec: 120,
+      progress_pct: 100,
+      eta_sec: 0,
+      stage_label: "전체 AI 분리 완료",
+      instrumental_url: "/api/audio/separation/stem_prog/instrumental?rev=2",
+    },
+  ];
+  const statuses = [];
+  const storage = new Map([["snapplayer.tts.preserve_bgm", "1"]]);
+  const timers = [];
+  const sandbox = {
+    console,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+    },
+    document: {
+      getElementById: () => null,
+      createElement: () => ({
+        style: {},
+        dataset: {},
+        _attrs: new Map(),
+        setAttribute(k, v) { this._attrs.set(k, String(v)); },
+        getAttribute(k) { return this._attrs.get(k) ?? null; },
+        removeAttribute(k) { this._attrs.delete(k); },
+        addEventListener: () => {},
+        load: () => {},
+        play: () => Promise.resolve(),
+        pause: () => {},
+      }),
+      body: { appendChild: () => {} },
+    },
+    performance: { now: () => 5000 },
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: async (url) => {
+      if (String(url).includes("/start")) {
+        return {
+          ok: true,
+          json: async () => ({
+            stem_id: "stem_prog",
+            status: "queued",
+            backend_id: "mel_band_roformer",
+            duration_sec: 120,
+            progress_pct: 0,
+            stage_label: "대기 중",
+          }),
+        };
+      }
+      const next = pollQueue.shift() || { stem_id: "stem_prog", status: "completed", progress_pct: 100 };
+      return { ok: true, json: async () => next };
+    },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(bgmJs, sandbox);
+
+  const ctrl = sandbox.SnapPlayerBgmPreserver.createBgmPreserver({
+    getVideo: () => ({ muted: false, volume: 1.0, playbackRate: 1.0, currentTime: 2, paused: false, readyState: 4 }),
+    getSessionId: () => "sess_prog",
+    getVideoPath: () => "C:\\video\\music.mp4",
+    isTtsEnabled: () => true,
+    onStatus: (info) => statuses.push(info),
+  });
+
+  try {
+    ctrl.syncState();
+    await new Promise((r) => setTimeout(r, 10));
+    while (timers.length > 0) {
+      const nextFn = timers.shift();
+      await nextFn();
+    }
+    const phases = statuses.map((s) => `${s.phase}:${s.progressPct}:${s.etaSec}`);
+    assert.ok(phases.includes("separating:12.5:42"));
+    assert.ok(phases.includes("partial:38:26"));
+    assert.ok(phases.includes("ready:100:0"));
+    const finalInfo = ctrl.getProgressInfo();
+    assert.equal(finalInfo.phase, "ready");
+    assert.equal(finalInfo.progressPct, 100);
+    assert.equal(finalInfo.readyEndSec, 120);
+  } finally {
+    ctrl.destroy();
+  }
+});

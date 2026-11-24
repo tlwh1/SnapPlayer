@@ -594,3 +594,103 @@ def test_proactor_winerror_10054_filter_isolates_only_benign_disconnect() -> Non
         assert len(captured) == 1
     finally:
         loop.close()
+
+
+def test_vocal_separation_progress_callback_and_eta_telemetry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+    import sys
+    import types
+    import core.infra.media.vocal_separator as vs
+
+    wav = _write_synthetic_stereo_wav(tmp_path / "prog_in.wav", duration_sec=2.0)
+
+    class _FakeProgSep:
+        def __init__(self, **kwargs: Any) -> None:
+            self.output_dir = Path(kwargs["output_dir"])
+            self.model_instance = types.SimpleNamespace(
+                output_dir=kwargs["output_dir"],
+                model_run=types.SimpleNamespace(parameters=lambda: iter([types.SimpleNamespace(device="cpu")])),
+                _roformer_chunk_starts=lambda *_args: [0, 100, 200, 300],
+                _run_roformer_model=lambda *_args: "chunk_out",
+            )
+
+        def load_model(self, *, model_filename: str) -> None:
+            return None
+
+        def separate(self, inp_path: str) -> list[str]:
+            starts = self.model_instance._roformer_chunk_starts(400, 100, 100)
+            for _ in starts:
+                self.model_instance._run_roformer_model(None)
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            inst = self.output_dir / "x_(Instrumental).wav"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", inp_path, str(inst)],
+                check=True,
+            )
+            return [str(inst)]
+
+    fake_mod = types.ModuleType("audio_separator.separator")
+    fake_mod.Separator = _FakeProgSep  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "audio_separator", types.ModuleType("audio_separator"))
+    monkeypatch.setitem(sys.modules, "audio_separator.separator", fake_mod)
+
+    adapter = vs.MelBandRoFormerAdapter(model_dir=tmp_path / "models")
+    monkeypatch.setattr(adapter, "is_available", lambda: True)
+    monkeypatch.setattr(adapter, "_has_cuda_device", lambda: False)
+
+    sep_out_dir = tmp_path / "sep_out"
+    sep_out_dir.mkdir(parents=True, exist_ok=True)
+    progress_events: list[tuple[int, int]] = []
+    res = adapter.separate(
+        wav,
+        sep_out_dir,
+        stem_id="prog_step_test",
+        progress_callback=lambda done, total: progress_events.append((done, total)),
+    )
+    assert res.instrumental_path.is_file()
+    assert progress_events == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]
+
+    # 서비스 레이어가 progress_callback의 단계 비율과 ETA/단계 라벨을 job 상태에 반영해야 함
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models")
+    seen_pcts: list[float] = []
+
+    class _FakeProgAdapter:
+        backend_id = "mel_band_roformer"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, progress_callback=None) -> VocalSeparationResult:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_m4a = out_dir / "instrumental.m4a"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(inp), "-c:a", "aac", "-b:a", "96k", str(out_m4a)],
+                check=True,
+            )
+            if progress_callback:
+                progress_callback(1, 2)
+                snap = svc.get_status(stem_id)
+                if snap:
+                    seen_pcts.append(snap["progress_pct"])
+                progress_callback(2, 2)
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_m4a,
+                vocals_path=None,
+                backend_id="mel_band_roformer",
+                model_name="roformer_prog",
+                duration_sec=2.0,
+                cached=False,
+            )
+
+    reg.get = lambda _backend="auto": _FakeProgAdapter()  # type: ignore[method-assign]
+    svc = VocalSeparationService(registry=reg, cache_dir=tmp_path / "stems2", progressive_min_duration_sec=100.0)
+    final_job = svc.start_separation(media_source=wav, media_identity="prog_svc", backend="mel_band_roformer", run_async=False)
+    assert final_job["status"] == "completed"
+    assert final_job["progress_pct"] == 100.0
+    assert final_job["eta_sec"] == 0.0
+    assert "완료" in final_job["stage_label"]
+    assert seen_pcts and 0.0 < seen_pcts[0] < 100.0
