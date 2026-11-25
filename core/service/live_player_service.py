@@ -21,6 +21,11 @@ from core.domain.interfaces import (
     SessionStateRepositoryInterface,
     TranslationCacheRepositoryInterface,
 )
+from core.domain.adaptive_policy import (
+    STATE_NORMAL,
+    AdaptiveDegradationController,
+    AdaptivePolicyDecision,
+)
 from core.domain.models import (
     AsrSegment,
     AsrWord,
@@ -36,7 +41,9 @@ from core.domain.runtime_metrics import (
     ProductionRateTracker,
     StageTelemetryInput,
     build_runtime_telemetry_snapshot,
+    compute_buffer_seconds,
     contiguous_ready_until,
+    estimate_depletion_seconds,
 )
 from core.infra.asr.language_detector import (
     AsrRouteDecision,
@@ -260,6 +267,13 @@ class LivePlayerSession:
         self._tts_buffer_sec: Optional[float] = None
         self._tts_production_rate: Optional[float] = None
         self._tts_active: bool = False
+        opt_adaptive = getattr(options, "enable_adaptive_degradation", None)
+        self._adaptive_enabled: bool = (
+            bool(opt_adaptive)
+            if opt_adaptive is not None
+            else bool(getattr(settings, "enable_adaptive_degradation", False))
+        )
+        self._adaptive_controller = AdaptiveDegradationController()
         self._batch_scheduler = AdaptiveBatchScheduler(options.batch_schedule)
         self._segments: list[SubtitleSegment] = []
         self._next_seg_id: int = 1
@@ -823,6 +837,17 @@ class LivePlayerSession:
             preempted = False
             if should_preempt:
                 self.generation_id += 1
+                now_m = time.monotonic()
+                self._tts_ready_until_sec = None
+                self._tts_buffer_sec = None
+                self._tts_production_rate = None
+                self._asr_rate_tracker.reset(generation_id=self.generation_id, now_mono=now_m)
+                self._translation_rate_tracker.reset(generation_id=self.generation_id, now_mono=now_m)
+                self._adaptive_controller.reset(
+                    generation_id=self.generation_id,
+                    now_mono=now_m,
+                    reason="seek_reset",
+                )
                 if not already_covered:
                     self._batch_scheduler.reset()
                     self._epoch_first_chunk = True
@@ -1199,9 +1224,86 @@ class LivePlayerSession:
         )
         return asr_until, tr_until, idle_state
 
+    def _evaluate_adaptive_policy_locked(
+        self,
+        *,
+        tr_until: Optional[float] = None,
+        idle_state: Optional[str] = None,
+        now_mono: Optional[float] = None,
+    ) -> AdaptivePolicyDecision:
+        if tr_until is None or idle_state is None:
+            _, tr_until, idle_state = self._observe_stage_rates_locked(now_mono)
+        tr_buf = compute_buffer_seconds(tr_until, self.playback_sec)
+        tr_t_empty = estimate_depletion_seconds(
+            tr_buf,
+            self.playback_rate,
+            self._translation_rate_tracker.rate,
+            paused=self.is_paused,
+        )
+        eff_buf = tr_buf
+        eff_t_empty = tr_t_empty
+        if self._tts_active and self._tts_buffer_sec is not None:
+            tts_buf = max(0.0, float(self._tts_buffer_sec))
+            tts_t_empty = estimate_depletion_seconds(
+                tts_buf,
+                self.playback_rate,
+                self._tts_production_rate,
+                paused=self.is_paused,
+            )
+            eff_buf = min(tr_buf, tts_buf)
+            if tts_t_empty is not None and (eff_t_empty is None or tts_t_empty < eff_t_empty):
+                eff_t_empty = tts_t_empty
+
+        if not self._adaptive_enabled:
+            return AdaptivePolicyDecision(
+                state=STATE_NORMAL,
+                reason="disabled",
+                effective_buffer_sec=eff_buf,
+                effective_t_empty_sec=eff_t_empty,
+                defer_low_risk_reflection=False,
+                defer_background_enrichment=False,
+                prioritize_near_playback=False,
+                emergency_essential_only=False,
+            )
+
+        prev_state = self._adaptive_controller.state
+        has_sample = (
+            self.status != LiveSessionStatus.SEEKING
+            and (
+                self._translation_rate_tracker.rate is not None
+                or tr_buf > 0.0
+                or self._epoch_chunk_index > 0
+                or (self._tts_active and self._tts_buffer_sec is not None)
+            )
+        )
+        decision = self._adaptive_controller.evaluate(
+            eff_buf,
+            eff_t_empty,
+            time.monotonic() if now_mono is None else float(now_mono),
+            generation_id=self.generation_id,
+            paused=self.is_paused,
+            buffer_full=idle_state in ("completed", "buffer_full"),
+            has_valid_sample=has_sample,
+        )
+        if decision.state != prev_state:
+            logger.info(
+                "LivePlayerSession %s: 적응 제어 전이 %s -> %s (reason=%s, B=%.2fs, T_empty=%s)",
+                self.session_id,
+                prev_state,
+                decision.state,
+                decision.reason,
+                decision.effective_buffer_sec,
+                decision.effective_t_empty_sec,
+            )
+        return decision
+
     def _build_telemetry_locked(self) -> dict[str, Any]:
         asr_until, tr_until, idle_state = self._observe_stage_rates_locked()
-        return build_runtime_telemetry_snapshot(
+        adaptive = self._evaluate_adaptive_policy_locked(
+            tr_until=tr_until,
+            idle_state=idle_state,
+        )
+        snap = build_runtime_telemetry_snapshot(
             StageTelemetryInput(
                 generation_id=self.generation_id,
                 playhead_sec=self.playback_sec,
@@ -1221,6 +1323,10 @@ class LivePlayerSession:
                 queue_wait_stats=self._queue_wait_latency.snapshot(),
             )
         )
+        snap["adaptive_enabled"] = self._adaptive_enabled
+        snap["adaptive_state"] = adaptive.state
+        snap["adaptive_reason"] = adaptive.reason
+        return snap
 
     def _build_snapshot_locked(self) -> dict[str, Any]:
         gpu = get_gpu_status()
@@ -1607,6 +1713,9 @@ class LivePlayerSession:
         """초벌 자막(Tier-1)을 비동기 검수(Tier-2) 큐에 적재합니다."""
         if not draft_subs or self._is_stale(epoch_gen):
             return
+        with self._cond:
+            if self._adaptive_enabled and self._evaluate_adaptive_policy_locked().emergency_essential_only:
+                return
         self._ensure_tier2_worker()
         # Bound each admission so a long refinement cannot monopolize the translator.
         for start in range(0, len(draft_subs), 4):
@@ -1704,6 +1813,9 @@ class LivePlayerSession:
         vpath = Path(raw_path)
         if not vpath.is_file():
             return
+        with self._cond:
+            if self._adaptive_enabled and self._evaluate_adaptive_policy_locked().defer_background_enrichment:
+                return
         with self._auto_glossary_lock:
             if self._visual_context_started:
                 return
@@ -1875,6 +1987,8 @@ class LivePlayerSession:
                 return
         with self._cond:
             if self._is_stale(epoch_gen) or len(self._segments) < 3:
+                return
+            if self._adaptive_enabled and self._evaluate_adaptive_policy_locked().defer_background_enrichment:
                 return
             src_lang = self.detected_language
             tgt_lang = self._effective_target_lang(src_lang)
@@ -2815,6 +2929,8 @@ class LivePlayerSession:
                 source_lang=self.detected_language,
                 sample_source="reference_subtitles",
             )
+            with self._cond:
+                adaptive_ext = self._evaluate_adaptive_policy_locked()
             t_tr_ext = time.perf_counter()
             try:
                 translated = translate_chunk_with_cache(
@@ -2833,6 +2949,7 @@ class LivePlayerSession:
                         not bool(self.options.reflection_pass)
                         and bool(getattr(self.options, "selective_reflection", True))
                     ),
+                    defer_low_risk_reflection=adaptive_ext.defer_low_risk_reflection,
                     register_tracker=self._register_tracker,
                     concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                     timing_fit=bool(getattr(self.options, "timing_fit", True)),
@@ -3843,6 +3960,8 @@ class LivePlayerSession:
                 )
                 if self._sato_references and self.detected_language == "ja":
                     batch_segs = [resolve_sugar(seg, self._sato_references) for seg in batch_segs]
+                with self._cond:
+                    adaptive_chunk = self._evaluate_adaptive_policy_locked()
                 t_tr_start = time.perf_counter()
                 try:
                     translate_chunk_with_cache(
@@ -3862,6 +3981,7 @@ class LivePlayerSession:
                             and not bool(self.options.reflection_pass)
                             and bool(getattr(self.options, "selective_reflection", True))
                         ),
+                        defer_low_risk_reflection=adaptive_chunk.defer_low_risk_reflection,
                         on_partial_translated=lambda subs: _emit_batch_subs(subs, is_final_tail=False),
                         default_tier="draft" if tier2_async else "final",
                         defer_cache_write=tier2_async,

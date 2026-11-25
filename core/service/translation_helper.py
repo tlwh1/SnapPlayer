@@ -413,6 +413,20 @@ def _condense_overbudget_translations(
     return result
 
 
+_MANDATORY_SELECTIVE_RISKS = frozenset(
+    {
+        "source_copy",
+        "untranslated_cjk",
+        "untranslated_english",
+        "truncated_meaning",
+        "overexpanded_text",
+        "missing_negation",
+        "quantity_mismatch",
+        "neighbor_duplicate",
+    }
+)
+
+
 def translate_chunk_with_cache(
     asr_chunk: list[AsrSegment],
     translator: TranslatorInterface,
@@ -427,6 +441,7 @@ def translate_chunk_with_cache(
     glossary: Optional[str] = None,
     reflection_pass: bool = False,
     selective_reflection: bool = False,
+    defer_low_risk_reflection: bool = False,
     on_partial_translated: Optional[Callable[[list[SubtitleSegment]], None]] = None,
     default_tier: str = "final",
     defer_cache_write: bool = False,
@@ -910,6 +925,8 @@ def translate_chunk_with_cache(
                         ):
                             if "neighbor_duplicate" not in risks:
                                 risks.append("neighbor_duplicate")
+                if defer_low_risk_reflection:
+                    risks = [r for r in risks if r in _MANDATORY_SELECTIVE_RISKS]
                 if risks:
                     risky_positions.append(plan_pos)
                     risky_srcs.append(item.source_text)

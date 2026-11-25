@@ -298,6 +298,7 @@ class LivePlayerOptions:
     preferred_register: str = "auto"  # auto | polite | casual
     concise_dubbing: bool = False
     timing_fit: bool = True  # True 시 원어 발화 슬롯 대비 과도하게 긴 번역·문맥중복 대사만 선택적으로 호흡 맞춤 압축
+    enable_adaptive_degradation: Optional[bool] = None
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"
