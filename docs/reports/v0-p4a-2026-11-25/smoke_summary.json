@@ -1,0 +1,68 @@
+{
+  "file": "C:\\Users\\tlwh1\\Desktop\\cursor\\SnapPlayer\\output\\v0-p4a-e2e-20261125\\XeSu9fBJ2sI_lifecycle_smoke\\e2e_result.json",
+  "videoId": "XeSu9fBJ2sI",
+  "lang": "en",
+  "variant": "D",
+  "variantLabel": "D_ON_ON",
+  "repeatIdx": 0,
+  "orderPos": 0,
+  "lifecycleProbe": true,
+  "ttfsSec": 9.071,
+  "firstDubReadySec": 9.785,
+  "playbackStartWallSec": 9.071,
+  "firstAudioPlayWallSec": 9.786,
+  "wallTotalSec": 62.648,
+  "segmentCount": 82,
+  "synthOkCount": 33,
+  "ttsP50Ms": 1035.4,
+  "ttsP95Ms": 2517.3,
+  "llmP50Ms": 1718.7,
+  "llmP95Ms": 9561.8,
+  "asrP95Ms": 17382.5,
+  "minTtsBufferSec": 0,
+  "avgTtsBufferSec": 14.24,
+  "maxTtsBufferSec": 25.086,
+  "underrunCount": 9,
+  "underrunTotalSec": 3.494,
+  "earlyCutCount": 3,
+  "concurrentOverlapCount": 0,
+  "over135Ratio": 0.0303,
+  "overCapRatio": 0.0303,
+  "adjustedOverSlotCount": 5,
+  "condenseAttempts": 0,
+  "condenseAccepted": 0,
+  "condenseRejected": 0,
+  "condenseCallsHttp": 0,
+  "adaptiveDurationsSec": {
+    "NORMAL": 9.44,
+    "EMERGENCY": 50.36,
+    "CRITICAL": 3.84
+  },
+  "adaptiveTransitionsLog": [
+    "2026-11-25 12:25:06 [INFO] substream.service.live_player: LivePlayerSession ac1434395dde: 적응 제어 전이 NORMAL -> EMERGENCY (reason=emergency_immediate, B=0.00s, T_empty=0.0)",
+    "2026-11-25 12:25:56 [INFO] substream.service.live_player: LivePlayerSession ac1434395dde: 적응 제어 전이 EMERGENCY -> CRITICAL (reason=recover_to_critical, B=24.01s, T_empty=None)"
+  ],
+  "lifecyclesObserved": [
+    "PAUSED",
+    "PLAYING",
+    "SEEKING",
+    "STARTUP"
+  ],
+  "serverIdleStatesObserved": [
+    "active",
+    "buffer_full",
+    "paused"
+  ],
+  "resourceUsage": {
+    "sampleCount": 26,
+    "peakRamMb": 10588.7,
+    "avgRamMb": 8090.5,
+    "avgCpuPct": 0.0,
+    "peakCpuPct": 0.0,
+    "peakVramMb": 7432.0,
+    "avgVramMb": 6845.9,
+    "avgGpuUtilPct": 46.0
+  },
+  "schemaErrors": [],
+  "errors": []
+}
