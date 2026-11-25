@@ -1,0 +1,427 @@
+{
+  "xe_d_on_on_iso_105s": {
+    "caseName": "XeSu9fBJ2sI_D_ON_ON_ISO_105s",
+    "videoId": "XeSu9fBJ2sI",
+    "flags": {
+      "enable_adaptive_degradation": true,
+      "enable_closed_loop_dubbing": true,
+      "enable_isochronous_dubbing": true
+    },
+    "ttfsSec": 8.081,
+    "firstDubReadySec": 8.804,
+    "firstDubGateReason": "first_dub_ready",
+    "playbackStartWallSec": 8.88,
+    "firstAudioPlayWallSec": 8.881,
+    "segmentCount": 95,
+    "lifecyclesObserved": [
+      "PAUSED",
+      "PLAYING"
+    ],
+    "startupSampleCount": 0,
+    "startupAdaptiveStates": [],
+    "startupFastPathAllTrue": null,
+    "allAdaptiveStates": [
+      "CAUTION",
+      "CRITICAL",
+      "EMERGENCY",
+      "NORMAL"
+    ],
+    "adaptiveTransitions": {
+      "durationsSec": {
+        "NORMAL": 10.39,
+        "EMERGENCY": 19.49,
+        "CRITICAL": 23.98,
+        "CAUTION": 63.1
+      },
+      "transitionCountFromTimeline": 3
+    },
+    "condenseStats": {
+      "attempts": 4,
+      "accepted": 2,
+      "rejected": 1,
+      "failed": 0,
+      "skippedDeadline": 1,
+      "skippedEngine": 0,
+      "skippedPlayback": 1,
+      "acceptedCapCross": 1,
+      "acceptedTargetCross": 1,
+      "acceptedGain": 0,
+      "rejectedSmallGain": 0,
+      "rejectedNotShorter": 0,
+      "rejectedAdjustedWorse": 0
+    },
+    "condenseLogs": [
+      {
+        "atSec": 87.257,
+        "videoSecAtReq": 78.399,
+        "status": 200,
+        "elapsedMs": 542.1,
+        "req": {
+          "source_text": "I think a lot of this comes down to what specific question is asked of her.",
+          "current_text": "제 생각에 이건 그녀에게 어떤 구체적인 질문을 하느냐에 따라 크게 달라지는 것 같아요.",
+          "slot_budget_sec": 3.76,
+          "raw_duration_sec": 5.79,
+          "source_lang": "en",
+          "target_lang": "ko",
+          "session_id": "130e5d26c947",
+          "generation_id": 1
+        },
+        "resp": {
+          "ok": true,
+          "generation_id": 1,
+          "accepted": false,
+          "dub_text": "제 생각에 이건 그녀에게 어떤 구체적인 질문을 하느냐에 따라 크게 달라지는 것 같아요.",
+          "reason": "quality_rejected:missing_qualifier_specific",
+          "risks": [
+            "missing_qualifier_specific"
+          ]
+        }
+      },
+      {
+        "atSec": 100.752,
+        "videoSecAtReq": 91.899,
+        "status": 200,
+        "elapsedMs": 566.6,
+        "req": {
+          "source_text": "I would say the answer is a third from her perspective.",
+          "current_text": "그녀의 입장에서 보면 답은 3분의 1이라고 할 수 있겠네요.",
+          "slot_budget_sec": 2.575,
+          "raw_duration_sec": 3.573,
+          "source_lang": "en",
+          "target_lang": "ko",
+          "session_id": "130e5d26c947",
+          "generation_id": 1
+        },
+        "resp": {
+          "ok": true,
+          "generation_id": 1,
+          "accepted": true,
+          "dub_text": "그녀의 입장에서 보면 답은 3분의 1이에요.",
+          "reason": "condensed",
+          "risks": []
+        }
+      },
+      {
+        "atSec": 103.981,
+        "videoSecAtReq": 95.117,
+        "status": 200,
+        "elapsedMs": 473.4,
+        "req": {
+          "source_text": "The simple reason why Sleeping Beauty should say the probability of heads is one",
+          "current_text": "잠자는 미녀가 동전이 앞면이 나올 확률이 절반이라고 말해야 하는 간단한 이유는,",
+          "slot_budget_sec": 3.52,
+          "raw_duration_sec": 5.401,
+          "source_lang": "en",
+          "target_lang": "ko",
+          "session_id": "130e5d26c947",
+          "generation_id": 1
+        },
+        "resp": {
+          "ok": true,
+          "generation_id": 1,
+          "accepted": true,
+          "dub_text": "잠자는 미녀가 동전 앞면 확률이 절반이라고 말해야 하는 간단한 이유는,",
+          "reason": "condensed",
+          "risks": []
+        }
+      },
+      {
+        "atSec": 110.688,
+        "videoSecAtReq": 101.946,
+        "status": 200,
+        "elapsedMs": 916.5,
+        "req": {
+          "source_text": "Nothing changes between when the coin is flipped and when she wakes",
+          "current_text": "동전을 던지는 순간부터 그녀가 깨어날 때까지는 아무것도 변하지 않았고,",
+          "slot_budget_sec": 3.28,
+          "raw_duration_sec": 4.935,
+          "source_lang": "en",
+          "target_lang": "ko",
+          "session_id": "130e5d26c947",
+          "generation_id": 1
+        },
+        "resp": {
+          "ok": true,
+          "generation_id": 1,
+          "accepted": true,
+          "dub_text": "동전을 던진 순간부터 그녀가 깨어날 때까지 아무것도 변하지 않았어.",
+          "reason": "condensed",
+          "risks": []
+        }
+      }
+    ],
+    "synthOkCount": 48,
+    "ttsMetrics": {
+      "totalCalls": 48,
+      "okCalls": 48,
+      "p50Ms": 704.2,
+      "p95Ms": 2402.1
+    },
+    "audioPlaybackQuality": {
+      "playEventsCount": 37,
+      "underrunCount": 2,
+      "underrunTotalSec": 0.302,
+      "underrunSampleTicks": 2,
+      "firstDubDelayEvents": 0,
+      "firstDubDelaySec": 0,
+      "normalPostSpeechSilenceTicks": 31,
+      "normalPostSpeechSilenceSec": 4.758,
+      "seekStopCount": 0,
+      "userPauseCount": 0,
+      "earlyCutCount": 2,
+      "nonSeekEarlyCutCount": 1,
+      "concurrentOverlapCount": 0,
+      "slotOverflowCount": 2
+    },
+    "schemaErrors": [],
+    "resourceUsage": {
+      "sampleCount": 58,
+      "peakRamMb": 11606.2,
+      "avgRamMb": 9246.5,
+      "avgCpuPct": 344.2,
+      "peakCpuPct": 1201.8,
+      "peakVramMb": 7566.0,
+      "avgVramMb": 6998.5,
+      "avgGpuUtilPct": 36.7
+    },
+    "jaWordBoundaryChecks": [],
+    "en78to95Window": [
+      {
+        "index": 46,
+        "start_sec": 80.9,
+        "end_sec": 83.38,
+        "source_text": "It could be the Monday when it came up heads,",
+        "translated_text": "그게 머니가 나온\n월요일이었을 수도 있고요."
+      },
+      {
+        "index": 47,
+        "start_sec": 83.38,
+        "end_sec": 87.38,
+        "source_text": "or it could be the Monday when it came up tails,",
+        "translated_text": "아니면 동전이 뒷면으로 나왔던\n그 월요일일 수도 있고요."
+      },
+      {
+        "index": 36,
+        "start_sec": 87.38,
+        "end_sec": 90.26,
+        "source_text": "or it could be the Tuesday when it came up.",
+        "translated_text": "아니면 동전이 앞면으로 나왔을\n때의 화요일일 수도 있고요."
+      },
+      {
+        "index": 37,
+        "start_sec": 90.63,
+        "end_sec": 91.27,
+        "source_text": "Tails.",
+        "translated_text": "뒷면이요."
+      },
+      {
+        "index": 48,
+        "start_sec": 91.27,
+        "end_sec": 93.35,
+        "source_text": "But you know what's really interesting is you just answered that",
+        "translated_text": "근데 진짜 재밌는 게,\n방금 당신이 대답한 건"
+      },
+      {
+        "index": 49,
+        "start_sec": 93.35,
+        "end_sec": 95.91,
+        "source_text": "the probability of a coin coming up heads is one third.",
+        "translated_text": "동전이 앞면으로 나올 확률이\n3분의 1이라는 거예요."
+      }
+    ]
+  },
+  "ja_3q_default_off_95s": {
+    "caseName": "3qJXDMMXUpI_DEFAULT_OFF_95s",
+    "videoId": "3qJXDMMXUpI",
+    "flags": {
+      "enable_adaptive_degradation": false,
+      "enable_closed_loop_dubbing": false,
+      "enable_isochronous_dubbing": false
+    },
+    "ttfsSec": 8.556,
+    "firstDubReadySec": 9.154,
+    "firstDubGateReason": "initial_silence",
+    "playbackStartWallSec": 8.56,
+    "firstAudioPlayWallSec": 25.543,
+    "segmentCount": 46,
+    "lifecyclesObserved": [
+      "PAUSED",
+      "PLAYING"
+    ],
+    "startupSampleCount": 0,
+    "startupAdaptiveStates": [],
+    "startupFastPathAllTrue": null,
+    "allAdaptiveStates": [
+      "NORMAL"
+    ],
+    "adaptiveTransitions": {
+      "durationsSec": {
+        "NORMAL": 106.66
+      },
+      "transitionCountFromTimeline": 0
+    },
+    "condenseStats": {
+      "attempts": 0,
+      "accepted": 0,
+      "rejected": 0,
+      "failed": 0,
+      "skippedDeadline": 0,
+      "skippedEngine": 0,
+      "skippedPlayback": 0,
+      "acceptedCapCross": 0,
+      "acceptedTargetCross": 0,
+      "acceptedGain": 0,
+      "rejectedSmallGain": 0,
+      "rejectedNotShorter": 0,
+      "rejectedAdjustedWorse": 0
+    },
+    "condenseLogs": [],
+    "synthOkCount": 19,
+    "ttsMetrics": {
+      "totalCalls": 19,
+      "okCalls": 19,
+      "p50Ms": 584.9,
+      "p95Ms": 1124.1
+    },
+    "audioPlaybackQuality": {
+      "playEventsCount": 15,
+      "underrunCount": 0,
+      "underrunTotalSec": 0,
+      "underrunSampleTicks": 0,
+      "firstDubDelayEvents": 0,
+      "firstDubDelaySec": 0,
+      "normalPostSpeechSilenceTicks": 124,
+      "normalPostSpeechSilenceSec": 19.281,
+      "seekStopCount": 0,
+      "userPauseCount": 0,
+      "earlyCutCount": 0,
+      "nonSeekEarlyCutCount": 0,
+      "concurrentOverlapCount": 0,
+      "slotOverflowCount": 2
+    },
+    "schemaErrors": [],
+    "resourceUsage": {
+      "sampleCount": 53,
+      "peakRamMb": 8980.4,
+      "avgRamMb": 7935.1,
+      "avgCpuPct": 105.7,
+      "peakCpuPct": 550.7,
+      "peakVramMb": 11594.0,
+      "avgVramMb": 10583.3,
+      "avgGpuUtilPct": 23.4
+    },
+    "jaWordBoundaryChecks": [
+      {
+        "index": 10,
+        "start_sec": 65.18,
+        "end_sec": 70.66,
+        "source_text": "までは研修前は全部いろいろどういう紹介をするかとか全部一人で",
+        "translated_text": "훈련 전까지는 모든 소개 같은\n거 전부 혼자서 다 준비했거든."
+      },
+      {
+        "index": 11,
+        "start_sec": 70.68,
+        "end_sec": 71.86,
+        "source_text": "準備する",
+        "translated_text": "준비하고."
+      },
+      {
+        "index": 12,
+        "start_sec": 72.35,
+        "end_sec": 73.25,
+        "source_text": "日本語パートナーズ,",
+        "translated_text": "일본어 파트너즈,"
+      },
+      {
+        "index": 13,
+        "start_sec": 75.97,
+        "end_sec": 79.81,
+        "source_text": "東南アジア,",
+        "translated_text": "동남아시아,"
+      },
+      {
+        "index": 14,
+        "start_sec": 82.77,
+        "end_sec": 86.35,
+        "source_text": "海外で働く,UntitledChapter",
+        "translated_text": "해외에서 일하는 거,\nUntitledChapter"
+      },
+      {
+        "index": 15,
+        "start_sec": 87.23,
+        "end_sec": 91.81,
+        "source_text": "自分一人で考えていたのでは出てこないアイディアとかがたくさん出てきて、",
+        "translated_text": "혼자서만 생각해서는 떠오르지 않았을\n아이디어 같은 것들이 엄청나게 나왔고,"
+      },
+      {
+        "index": 16,
+        "start_sec": 91.81,
+        "end_sec": 97.03,
+        "source_text": "一人でやらなくていいんだなっていうのを学んだっていうのがとても印象的でした。",
+        "translated_text": "혼자서 다 할 필요는 없다는 걸\n배웠다는 게 정말 인상 깊었어."
+      }
+    ],
+    "en78to95Window": []
+  },
+  "parakeet_en_compat": {
+    "status": "ok",
+    "elapsedSec": 5.76,
+    "segmentCount": 9,
+    "segments": [
+      {
+        "start_sec": 0.16,
+        "end_sec": 3.44,
+        "text": "Do not hit the like button or the dislike button.",
+        "language": "en"
+      },
+      {
+        "start_sec": 3.44,
+        "end_sec": 4.64,
+        "text": "At least not yet.",
+        "language": "en"
+      },
+      {
+        "start_sec": 4.94,
+        "end_sec": 8.3,
+        "text": "I want you to consider a problem that's been one of the most controversial in math",
+        "language": "en"
+      },
+      {
+        "start_sec": 8.3,
+        "end_sec": 10.86,
+        "text": "and philosophy over the past20 years.",
+        "language": "en"
+      },
+      {
+        "start_sec": 10.86,
+        "end_sec": 13.02,
+        "text": "There is no consensus answer,",
+        "language": "en"
+      },
+      {
+        "start_sec": 13.02,
+        "end_sec": 19.66,
+        "text": "so I want you to listen to the problem and then vote for the answer you prefer using the like and dislike buttons.",
+        "language": "en"
+      },
+      {
+        "start_sec": 19.66,
+        "end_sec": 20.3,
+        "text": "Okay?",
+        "language": "en"
+      },
+      {
+        "start_sec": 20.84,
+        "end_sec": 22.0,
+        "text": "Here is the setup.",
+        "language": "en"
+      },
+      {
+        "start_sec": 22.5,
+        "end_sec": 24.93,
+        "text": "Sleeping Beauty volunteers to be the subject of an explanation.",
+        "language": "en"
+      }
+    ]
+  }
+}

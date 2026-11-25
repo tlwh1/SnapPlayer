@@ -1,0 +1,1375 @@
+{
+  "modelUsed": "Systran/faster-whisper-large-v3 (resident offline only)",
+  "qwen3AsrPathDiagnosis": {
+    "rootCause": "core/infra/asr/qwen3_asr_adapter.py:244-245 resolves preset via ASR_PRESETS.get(options.asr_preset) (default 'accurate_v3') and model_name = options.asr_model or preset['model'] -> 'Systran/faster-whisper-large-v3' when PipelineOptions omits explicit qwen3 preset/model; additionally, zero Qwen/Qwen3-ASR-* weights exist in local HuggingFace cache.",
+    "newModelsDownloaded": false
+  },
+  "resourcesBaseline": {
+    "rssMb": 426.3,
+    "cpuPercent": 0.0,
+    "ramUsedPct": 44.8,
+    "cudaAllocatedMb": 0.0,
+    "cudaReservedMb": 0.0,
+    "cudaMaxAllocatedMb": 0.0
+  },
+  "resourcesFinal": {
+    "rssMb": 1088.5,
+    "cpuPercent": 0.0,
+    "ramUsedPct": 47.2,
+    "cudaAllocatedMb": 0.0,
+    "cudaReservedMb": 0.0,
+    "cudaMaxAllocatedMb": 0.0
+  },
+  "p4bBeforeAfter": [
+    {
+      "videoId": "3qJXDMMXUpI",
+      "preP4BCounts": {
+        "word_internal_split": 0,
+        "chunk_boundary_missing": 0,
+        "duplicate_recognition": 0,
+        "homophone_or_low_conf": 0,
+        "proper_noun_issue": 0,
+        "number_unit_issue": 0,
+        "silence_hallucination": 11,
+        "timestamp_anomaly": 0
+      },
+      "preP4BExamples": [],
+      "postP4BBoundary": {
+        "segmentCount": 23,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [],
+        "smallKanaLeadingSplits": [],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 0
+      },
+      "spotChecks": [
+        {
+          "start": 69.46,
+          "end": 73.74,
+          "text": "全部一人で準備するつもりでいたんですけれども"
+        },
+        {
+          "start": 86.86,
+          "end": 88.82,
+          "text": "自分一人で考えていたのでは"
+        },
+        {
+          "start": 91.72,
+          "end": 93.18,
+          "text": "一人ではやらなくていいんだ"
+        }
+      ]
+    },
+    {
+      "videoId": "GZRCpEGmhS0",
+      "preP4BCounts": {
+        "word_internal_split": 4,
+        "chunk_boundary_missing": 0,
+        "duplicate_recognition": 1,
+        "homophone_or_low_conf": 0,
+        "proper_noun_issue": 0,
+        "number_unit_issue": 0,
+        "silence_hallucination": 40,
+        "timestamp_anomaly": 0
+      },
+      "preP4BExamples": [
+        {
+          "prev": "ということで今回もこの辞典を読んで面白かった内容すべて僕実はもうデータベ",
+          "cur": "ース化してありますので",
+          "gap": 0.0,
+          "at": 5.14
+        },
+        {
+          "prev": "堀本さん料理",
+          "cur": "ってどういう意味ですかあー待って俺それ知ってるわおすごいえっとね料理の四面体っていう本読んだからあれそこに",
+          "gap": 0.0,
+          "at": 16.7
+        },
+        {
+          "prev": "料理",
+          "cur": "料理の量って",
+          "gap": 0.0,
+          "at": 97.56
+        },
+        {
+          "prev": "そっかそっかなから断りに合うようにするみたいな意味か",
+          "cur": "ってことなんじゃないかって思いますけどね",
+          "gap": 0.0,
+          "at": 104.84
+        }
+      ],
+      "postP4BBoundary": {
+        "segmentCount": 67,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [
+          {
+            "atSec": 97.56,
+            "gapSec": 0.0,
+            "prev": "料理",
+            "cur": "料理の量って"
+          }
+        ],
+        "smallKanaLeadingSplits": [
+          {
+            "atSec": 16.7,
+            "gapSec": 0.0,
+            "prev": "堀本さん料理",
+            "cur": "ってどういう意味ですかあー待って俺それ知"
+          }
+        ],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 2
+      },
+      "spotChecks": [
+        {
+          "start": 4.7,
+          "end": 6.62,
+          "text": "データベース化してありますので"
+        },
+        {
+          "start": 99.465,
+          "end": 101.24,
+          "text": "利を測るってことなんじゃないですか"
+        },
+        {
+          "start": 102.06,
+          "end": 106.46,
+          "text": "そっかそっかなから断りに合うようにするみたいな意味かってことなんじゃないかって思います"
+        }
+      ]
+    },
+    {
+      "videoId": "YNEe6ld_vnk",
+      "preP4BCounts": {
+        "word_internal_split": 1,
+        "chunk_boundary_missing": 0,
+        "duplicate_recognition": 0,
+        "homophone_or_low_conf": 0,
+        "proper_noun_issue": 0,
+        "number_unit_issue": 0,
+        "silence_hallucination": 0,
+        "timestamp_anomaly": 0
+      },
+      "preP4BExamples": [
+        {
+          "prev": "逆に皮膚なくした方が綺麗になってくるってわけ一回そぎ落としたらちょっと血",
+          "cur": "液チェックと検査戻したい",
+          "gap": 0.0,
+          "at": 16.82
+        }
+      ],
+      "postP4BBoundary": {
+        "segmentCount": 87,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [
+          {
+            "atSec": 16.82,
+            "gapSec": 0.0,
+            "prev": "くるってわけ一回そぎ落としたらちょっと血",
+            "cur": "液チェックと検査戻したい"
+          },
+          {
+            "atSec": 156.09,
+            "gapSec": 0.0,
+            "prev": "深澤みんなだってルンボ欲しい人でしょ、今",
+            "cur": "佐藂ルーバー…"
+          }
+        ],
+        "smallKanaLeadingSplits": [],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 2
+      },
+      "spotChecks": []
+    }
+  ],
+  "p4cPrimaryLatency": {
+    "count": 49,
+    "meanMs": 861.1,
+    "p95Ms": 1194.4,
+    "maxMs": 1352.5,
+    "totalMs": 42193.2
+  },
+  "p4cAblation092Latency": {
+    "count": 2,
+    "meanMs": 612.2,
+    "p95Ms": 690.9,
+    "maxMs": 690.9,
+    "totalMs": 1224.4
+  },
+  "p4cPerVideo": [
+    {
+      "videoId": "3qJXDMMXUpI",
+      "durationAnalyzedSec": 108.0,
+      "totalSegments": 23,
+      "katakanaSegments": 5,
+      "primaryTriggeredCount": 2,
+      "primaryTriggerRate": 0.087,
+      "primaryChangedCount": 2,
+      "primaryCases": [
+        {
+          "segIdx": 14,
+          "start": 82.54,
+          "end": 84.5,
+          "origText": "アイデアを出しながらやっていけばいいんだな",
+          "reText": "にアイデアを出しながらやっていけばいいんだなっていう",
+          "changed": true,
+          "avgLogprob": -0.077,
+          "minWordProb": 0.4927,
+          "observedNoSpeechProbUnused": 0.8203,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 708.4,
+          "cropWindow": [
+            78.52,
+            88.52
+          ],
+          "youtubeAutoSubNear": "分野があったりとか地域が住んでる地域が / 違ったりとかそういう人たちと一緒に / アイデア出しながらやってけばいいんだ / なっていうみんなで考えると自分1人で"
+        },
+        {
+          "segIdx": 18,
+          "start": 88.82,
+          "end": 91.72,
+          "origText": "出てこないアイティアがたくさん出てきて",
+          "reText": "では出てこないアイディアとかがたくさん出てきて",
+          "changed": true,
+          "avgLogprob": -0.1312,
+          "minWordProb": 0.5601,
+          "observedNoSpeechProbUnused": 0.8203,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 700.5,
+          "cropWindow": [
+            85.27,
+            95.27
+          ],
+          "youtubeAutoSubNear": "アイデア出しながらやってけばいいんだ / なっていうみんなで考えると自分1人で / 考えていたのでは出てこないアイデアとか / がたくさん出てきて1人でやらなくていい / んだなっていうのを学んだっていうのが"
+        }
+      ],
+      "ablation092TriggeredCount": 1,
+      "ablation092Cases": [
+        {
+          "segIdx": 5,
+          "start": 37.59,
+          "end": 41.01,
+          "origText": "面白そうだなと思ってオープンしました",
+          "reText": "面白そうだなと思ってオープンしました",
+          "changed": false,
+          "avgLogprob": -0.0126,
+          "minWordProb": 0.8945,
+          "elapsedMs": 533.5,
+          "youtubeAutoSubNear": "であのま働いてみたい日本語教えてみたい / という気持ちがありましたのであのあ面白 / そうだなと思ってはい応募しましたここで / 同期としての仲良くなってインドネシアで"
+        }
+      ],
+      "verifiedErrorEvaluation": [
+        {
+          "videoId": "3qJXDMMXUpI",
+          "start": 37.3,
+          "end": 41.2,
+          "wrongSub": "オープン",
+          "truthSub": "応募",
+          "note": "인간 확인 P4-A 핵심 사례(37.50-41.02s)",
+          "presentInPass1": true,
+          "pass1Text": "面白そうだなと思ってオープンしました",
+          "pass1MinWordProb": 0.8945,
+          "pass1AvgLogprob": -0.0126,
+          "detectedByPrimaryRule": false,
+          "fixedByPrimaryRule": false,
+          "detectedByAblation092": true,
+          "ablationReText": "面白そうだなと思ってオープンしました",
+          "fixedByAblation092": false
+        },
+        {
+          "videoId": "3qJXDMMXUpI",
+          "start": 88.0,
+          "end": 92.0,
+          "wrongSub": "アイティア",
+          "truthSub": "アイデア",
+          "note": "가타카나 외래어 철자 왜곡",
+          "presentInPass1": true,
+          "pass1Text": "出てこないアイティアがたくさん出てきて",
+          "pass1MinWordProb": 0.5601,
+          "pass1AvgLogprob": -0.1312,
+          "detectedByPrimaryRule": true,
+          "fixedByPrimaryRule": false,
+          "detectedByAblation092": true,
+          "ablationReText": "では出てこないアイディアとかがたくさん出てきて",
+          "fixedByAblation092": false
+        }
+      ],
+      "resources": {
+        "afterPass1": {
+          "rssMb": 1078.8,
+          "cpuPercent": 26.3,
+          "ramUsedPct": 47.0,
+          "cudaAllocatedMb": 0.0,
+          "cudaReservedMb": 0.0,
+          "cudaMaxAllocatedMb": 0.0
+        },
+        "afterP4C": {
+          "rssMb": 1081.9,
+          "cpuPercent": 23.7,
+          "ramUsedPct": 47.0,
+          "cudaAllocatedMb": 0.0,
+          "cudaReservedMb": 0.0,
+          "cudaMaxAllocatedMb": 0.0
+        }
+      }
+    },
+    {
+      "videoId": "GZRCpEGmhS0",
+      "durationAnalyzedSec": 180.0,
+      "totalSegments": 67,
+      "katakanaSegments": 8,
+      "primaryTriggeredCount": 8,
+      "primaryTriggerRate": 0.1194,
+      "primaryChangedCount": 7,
+      "primaryCases": [
+        {
+          "segIdx": 10,
+          "start": 25.5,
+          "end": 27.12,
+          "origText": "英語のクッキングとか",
+          "reText": "英語のクッキングとか",
+          "changed": false,
+          "avgLogprob": -0.0819,
+          "minWordProb": 0.4766,
+          "observedNoSpeechProbUnused": 0.9185,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 684.4,
+          "cropWindow": [
+            21.31,
+            31.31
+          ],
+          "youtubeAutoSubNear": "回ですよねそうですねあ確かにそうだった / ねあれねひどいなギリギリお蔵入りするか / 迷って公開したっていう回ですねだめです / よどの回か言ってないから見に行かないで"
+        },
+        {
+          "segIdx": 18,
+          "start": 46.4,
+          "end": 51.8,
+          "origText": "なされる欧米圏ではこれは料理はみなされないだからサラダを装うのは費用を加えてないので",
+          "reText": "とみなされる欧米圏ではこれは料理はみなされないだからサラダを装うのは火をくわえてないのでコ",
+          "changed": true,
+          "avgLogprob": -0.0691,
+          "minWordProb": 0.0008,
+          "observedNoSpeechProbUnused": 0.7236,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 973.1,
+          "cropWindow": [
+            43.1,
+            55.1
+          ],
+          "youtubeAutoSubNear": "にね腕を上げましたので我々もそううまく / なったからラ帰ってきたよとねで今回は / ですね実は私この新明会語言時点っていう / この時点2年ぐらい前に読み終わったん / ですけど読み終わって喋った会って3回分"
+        },
+        {
+          "segIdx": 20,
+          "start": 52.4,
+          "end": 53.9,
+          "origText": "ではなくウエイターの仲間である",
+          "reText": "仕事ではなくウェイターの仏である",
+          "changed": true,
+          "avgLogprob": -0.2504,
+          "minWordProb": 0.3799,
+          "observedNoSpeechProbUnused": 0.7236,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 865.2,
+          "cropWindow": [
+            48.15,
+            58.15
+          ],
+          "youtubeAutoSubNear": "この時点2年ぐらい前に読み終わったん / ですけど読み終わって喋った会って3回分 / ぐらいしか取ってないんですよああそっか"
+        },
+        {
+          "segIdx": 24,
+          "start": 59.2,
+          "end": 59.92,
+          "origText": "よっしゃーありがとうございます",
+          "reText": "しいよっしゃーあれだす",
+          "changed": true,
+          "avgLogprob": -0.5501,
+          "minWordProb": 0.2756,
+          "observedNoSpeechProbUnused": 0.7236,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 787.1,
+          "cropWindow": [
+            54.56,
+            64.56
+          ],
+          "youtubeAutoSubNear": "ぐらいしか取ってないんですよああそっか / そっかこんなにその喋りしのある時点なの / に使えそうですけどねいっぱいねはいこと / で今回もこの時点を読んで面白かった内容"
+        },
+        {
+          "segIdx": 25,
+          "start": 59.92,
+          "end": 61.44,
+          "origText": "レベル高ぇなぁ",
+          "reText": "ありがとうございますレベル高ぇなちゃん",
+          "changed": true,
+          "avgLogprob": -0.3727,
+          "minWordProb": 0.1561,
+          "observedNoSpeechProbUnused": 0.7236,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 876.4,
+          "cropWindow": [
+            55.68,
+            65.68
+          ],
+          "youtubeAutoSubNear": "そっかこんなにその喋りしのある時点なの / に使えそうですけどねいっぱいねはいこと / で今回もこの時点を読んで面白かった内容"
+        },
+        {
+          "segIdx": 29,
+          "start": 65.04,
+          "end": 68.9,
+          "origText": "料理が日本ではこういう意味だから刺し身やサラタでも料理という",
+          "reText": "よしよし料理が日本ではこういう意味だから刺身やサラダでも料理という",
+          "changed": true,
+          "avgLogprob": -0.1661,
+          "minWordProb": 0.0001,
+          "observedNoSpeechProbUnused": 0.7236,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 1009.3,
+          "cropWindow": [
+            61.54,
+            72.4
+          ],
+          "youtubeAutoSubNear": "に使えそうですけどねいっぱいねはいこと / で今回もこの時点を読んで面白かった内容 / 全て僕実はもうデータベース化してあり / ますのでそこからまだゆ学ラジオで / おそらく喋っていないであろう面白い語言"
+        },
+        {
+          "segIdx": 31,
+          "start": 70.96,
+          "end": 72.18,
+          "origText": "そうですねまあこれ方便みたいなところあるかもね",
+          "reText": "どもこれは方便みたいなところあるかもねこれ",
+          "changed": true,
+          "avgLogprob": -0.6824,
+          "minWordProb": 0.0127,
+          "observedNoSpeechProbUnused": 0.7236,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 752.2,
+          "cropWindow": [
+            66.57,
+            76.57
+          ],
+          "youtubeAutoSubNear": "ますのでそこからまだゆ学ラジオで / おそらく喋っていないであろう面白い語言 / を紹介していきたいと思います"
+        },
+        {
+          "segIdx": 66,
+          "start": 175.74,
+          "end": 179.68,
+          "origText": "それより良いんじゃないですかそうかそうか",
+          "reText": "それは料理か料理にハマってるんだよそうかそうか",
+          "changed": true,
+          "avgLogprob": -0.9824,
+          "minWordProb": 0.0095,
+          "observedNoSpeechProbUnused": 0.6777,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 475.7,
+          "cropWindow": [
+            172.24,
+            180.0
+          ],
+          "youtubeAutoSubNear": "文字の並びからしてそうですねま材料の量 / ではあるけどちょっと仕的だよななんかな / リがよくわかんないもんねそうだねリが / やっぱ断りだもんね断りだね断りに沿う / ように自然法則に沿うようにするみたいな"
+        }
+      ],
+      "ablation092TriggeredCount": 0,
+      "ablation092Cases": [],
+      "verifiedErrorEvaluation": [
+        {
+          "videoId": "GZRCpEGmhS0",
+          "start": 102.0,
+          "end": 108.0,
+          "wrongSub": "断りに",
+          "truthSub": "理に",
+          "note": "동음이의어 오인식",
+          "presentInPass1": true,
+          "pass1Text": "そっかそっかなから断りに合うようにするみたいな意味かってことなんじゃないかって思います",
+          "pass1MinWordProb": 0.0005,
+          "pass1AvgLogprob": -0.1655,
+          "detectedByPrimaryRule": false,
+          "fixedByPrimaryRule": false,
+          "detectedByAblation092": false,
+          "ablationReText": null,
+          "fixedByAblation092": false
+        },
+        {
+          "videoId": "GZRCpEGmhS0",
+          "start": 46.0,
+          "end": 53.0,
+          "wrongSub": "費用",
+          "truthSub": "火を",
+          "note": "동음이의어 오인식",
+          "presentInPass1": true,
+          "pass1Text": "なされる欧米圏ではこれは料理はみなされないだからサラダを装うのは費用を加えてないので",
+          "pass1MinWordProb": 0.0008,
+          "pass1AvgLogprob": -0.0691,
+          "detectedByPrimaryRule": true,
+          "fixedByPrimaryRule": true,
+          "detectedByAblation092": true,
+          "ablationReText": "とみなされる欧米圏ではこれは料理はみなされないだからサラダを装うのは火をくわえてないのでコ",
+          "fixedByAblation092": true
+        }
+      ],
+      "resources": {
+        "afterPass1": {
+          "rssMb": 1087.6,
+          "cpuPercent": 29.3,
+          "ramUsedPct": 46.9,
+          "cudaAllocatedMb": 0.0,
+          "cudaReservedMb": 0.0,
+          "cudaMaxAllocatedMb": 0.0
+        },
+        "afterP4C": {
+          "rssMb": 1087.6,
+          "cpuPercent": 23.2,
+          "ramUsedPct": 46.9,
+          "cudaAllocatedMb": 0.0,
+          "cudaReservedMb": 0.0,
+          "cudaMaxAllocatedMb": 0.0
+        }
+      }
+    },
+    {
+      "videoId": "YNEe6ld_vnk",
+      "durationAnalyzedSec": 180.0,
+      "totalSegments": 87,
+      "katakanaSegments": 32,
+      "primaryTriggeredCount": 39,
+      "primaryTriggerRate": 0.4483,
+      "primaryChangedCount": 38,
+      "primaryCases": [
+        {
+          "segIdx": 3,
+          "start": 6.545,
+          "end": 7.06,
+          "origText": "汚いよねこれ",
+          "reText": "ったないよねこれ",
+          "changed": true,
+          "avgLogprob": -0.7038,
+          "minWordProb": 0.3503,
+          "observedNoSpeechProbUnused": 0.1127,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 933.4,
+          "cropWindow": [
+            1.8,
+            11.8
+          ],
+          "youtubeAutoSubNear": "してるって / スィスコフィールドえ鉄よね位置的にここ / いたよねえ尻じゃない尻尻じゃないえこれ"
+        },
+        {
+          "segIdx": 6,
+          "start": 16.82,
+          "end": 20.72,
+          "origText": "液チェックと検査戻したい",
+          "reText": "血涕チェンサーチェックと検査もどっちだよ",
+          "changed": true,
+          "avgLogprob": -0.3824,
+          "minWordProb": 0.2191,
+          "observedNoSpeechProbUnused": 0.449,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 756.4,
+          "cropWindow": [
+            13.32,
+            24.22
+          ],
+          "youtubeAutoSubNear": "ないよねこれえこれ血だよねまずこれは血 / だ最近血流してないぞ俺やばいちちって / ダメじゃねもしかして血はもああそこか / うんあこれポチそれだそれだねそれ何これ"
+        },
+        {
+          "segIdx": 8,
+          "start": 24.965,
+          "end": 25.53,
+          "origText": "ドロドロさ",
+          "reText": "ロドロさカ",
+          "changed": true,
+          "avgLogprob": -0.1492,
+          "minWordProb": 0.3152,
+          "observedNoSpeechProbUnused": 0.449,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 674.0,
+          "cropWindow": [
+            20.25,
+            30.25
+          ],
+          "youtubeAutoSubNear": "ダメじゃねもしかして血はもああそこか / うんあこれポチそれだそれだねそれ何これ / なんだ何なんだなんだこれこれポチで"
+        },
+        {
+          "segIdx": 12,
+          "start": 30.175,
+          "end": 32.14,
+          "origText": "チョコピーナッツバターとかそのまま食べる人だよ",
+          "reText": "ョコピーナッツバターとかそのまま食べる人だよ",
+          "changed": true,
+          "avgLogprob": -0.1309,
+          "minWordProb": 0.4868,
+          "observedNoSpeechProbUnused": 0.449,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 714.8,
+          "cropWindow": [
+            26.16,
+            36.16
+          ],
+          "youtubeAutoSubNear": "なんだ何なんだなんだこれこれポチで / そんななんだよ配させやがって出所 / ちっちゃスコフかと思ったえでもなんで何"
+        },
+        {
+          "segIdx": 15,
+          "start": 37.995,
+          "end": 39.73,
+          "origText": "左のキレイさがすごいんだけど画面通すと",
+          "reText": "左のキレイさがすごいんだけど画面通すとカめ",
+          "changed": true,
+          "avgLogprob": -0.2148,
+          "minWordProb": 0.123,
+          "observedNoSpeechProbUnused": 0.449,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 979.1,
+          "cropWindow": [
+            33.86,
+            43.86
+          ],
+          "youtubeAutoSubNear": "ちっちゃスコフかと思ったえでもなんで何 / できがったのそれこれ多分ずっとスケボの / 怪我がずっと地味に治ってきたつええまだ / 治ってないのなんだこれあ年にだて綺麗に"
+        },
+        {
+          "segIdx": 17,
+          "start": 40.87,
+          "end": 42.03,
+          "origText": "マガタマみたいになってる",
+          "reText": "いじゃない?まがたまみたいになってる照",
+          "changed": true,
+          "avgLogprob": -0.3435,
+          "minWordProb": 0.0213,
+          "observedNoSpeechProbUnused": 0.449,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 909.2,
+          "cropWindow": [
+            36.45,
+            46.45
+          ],
+          "youtubeAutoSubNear": "できがったのそれこれ多分ずっとスケボの / 怪我がずっと地味に治ってきたつええまだ / 治ってないのなんだこれあ年にだて綺麗に"
+        },
+        {
+          "segIdx": 21,
+          "start": 47.91,
+          "end": 49.45,
+          "origText": "が、垂れ方がシャビシャブだもん",
+          "reText": "なんか、垂れ方がシャビシャベだもん",
+          "changed": true,
+          "avgLogprob": -0.1969,
+          "minWordProb": 0.0939,
+          "observedNoSpeechProbUnused": 0.1602,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 848.5,
+          "cropWindow": [
+            43.68,
+            53.68
+          ],
+          "youtubeAutoSubNear": "治ってないのなんだこれあ年にだて綺麗に / なってきた俺もなんかもう永久に後が残る / ようになっちゃった後残るよね未英語俺 / この傷跡キってなてけめっちゃ傷当たるん"
+        },
+        {
+          "segIdx": 24,
+          "start": 54.02,
+          "end": 54.8,
+          "origText": "シャベシャヴなんでよ",
+          "reText": "ちてるからカシャビシャベなんだよ血",
+          "changed": true,
+          "avgLogprob": -0.4253,
+          "minWordProb": 0.0053,
+          "observedNoSpeechProbUnused": 0.1602,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 1089.6,
+          "cropWindow": [
+            49.41,
+            59.41
+          ],
+          "youtubeAutoSubNear": "ようになっちゃった後残るよね未英語俺 / この傷跡キってなてけめっちゃ傷当たるん / だえて子供の時ってもっと治らんかったっ"
+        },
+        {
+          "segIdx": 27,
+          "start": 57.555,
+          "end": 57.91,
+          "origText": "あーもう",
+          "reText": "あーもう、",
+          "changed": true,
+          "avgLogprob": -0.4612,
+          "minWordProb": 0.3225,
+          "observedNoSpeechProbUnused": 0.1602,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 1051.6,
+          "cropWindow": [
+            52.8,
+            62.66
+          ],
+          "youtubeAutoSubNear": "この傷跡キってなてけめっちゃ傷当たるん / だえて子供の時ってもっと治らんかったっ / けそ大人って治んないんだっけ"
+        },
+        {
+          "segIdx": 30,
+          "start": 61.54,
+          "end": 62.94,
+          "origText": "カ決勝満タリンってなんだっけ?",
+          "reText": "決勝盤足りんってなんだっけ?どんな",
+          "changed": true,
+          "avgLogprob": -0.3023,
+          "minWordProb": 0.0873,
+          "observedNoSpeechProbUnused": 0.0076,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 946.1,
+          "cropWindow": [
+            57.24,
+            67.24
+          ],
+          "youtubeAutoSubNear": "だえて子供の時ってもっと治らんかったっ / けそ大人って治んないんだっけ / 治らんねここびっくりしちゃと全然なん / ないちゃんと思ってあとこんな残るんだ"
+        },
+        {
+          "segIdx": 37,
+          "start": 71.86,
+          "end": 76.43,
+          "origText": "カ異胞児だったら落ちてくるってことはなさかったからねトチリからチリ出てた",
+          "reText": "かったトフッフットイボ寺だったら落ちてくるってことはなさかったからカふふふカチリからチリで言ってたら",
+          "changed": true,
+          "avgLogprob": -0.3709,
+          "minWordProb": 0.1048,
+          "observedNoSpeechProbUnused": 0.0076,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 1257.1,
+          "cropWindow": [
+            68.36,
+            79.93
+          ],
+          "youtubeAutoSubNear": "もう1回なくした方がいいか / なもう逆に皮膚なくした方が綺麗なん生っ / てくるるよね結めっちゃ綺麗なんかねあ / ちょっと血液チェンさ"
+        },
+        {
+          "segIdx": 41,
+          "start": 88.19,
+          "end": 92.165,
+          "origText": "この家マジでルンバいっぱい置いたらいいじゃん",
+          "reText": "この家、この家マジでルンバいっぱい置いたらいい",
+          "changed": true,
+          "avgLogprob": -0.1475,
+          "minWordProb": 0.2245,
+          "observedNoSpeechProbUnused": 0.3372,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 642.9,
+          "cropWindow": [
+            84.69,
+            95.67
+          ],
+          "youtubeAutoSubNear": "さどうすか色合いというか風味ドロドロさ / 割とサラサラでサラサラのはずなくない / だってチョコピンピーナッツバカーとか / そのまま食べる人だようんだそれ考えると"
+        },
+        {
+          "segIdx": 42,
+          "start": 93.915,
+          "end": 94.53,
+          "origText": "各部屋にルンパがいるし",
+          "reText": "部屋にルンパがあるしダンサー",
+          "changed": true,
+          "avgLogprob": -0.3155,
+          "minWordProb": 0.3269,
+          "observedNoSpeechProbUnused": 0.3372,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 946.6,
+          "cropWindow": [
+            89.22,
+            99.22
+          ],
+          "youtubeAutoSubNear": "だってチョコピンピーナッツバカーとか / そのまま食べる人だようんだそれ考えると / 割となんかなんか思ったより綺麗だよね食"
+        },
+        {
+          "segIdx": 43,
+          "start": 94.53,
+          "end": 95.45,
+          "origText": "ダンサーラインですごくない?",
+          "reText": "ルンパがいるしダンサーシャインですごくない?",
+          "changed": true,
+          "avgLogprob": -0.2151,
+          "minWordProb": 0.373,
+          "observedNoSpeechProbUnused": 0.3372,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 1027.2,
+          "cropWindow": [
+            89.99,
+            99.99
+          ],
+          "youtubeAutoSubNear": "だってチョコピンピーナッツバカーとか / そのまま食べる人だようんだそれ考えると / 割となんかなんか思ったより綺麗だよね食 / 生活はいいはずないんだようんで左の綺麗"
+        },
+        {
+          "segIdx": 46,
+          "start": 98.015,
+          "end": 99.72,
+          "origText": "1区はブラックすぎんかな",
+          "reText": "一区はブラックスギンコーン",
+          "changed": true,
+          "avgLogprob": -0.3362,
+          "minWordProb": 0.3418,
+          "observedNoSpeechProbUnused": 0.3372,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 1194.4,
+          "cropWindow": [
+            93.87,
+            103.87
+          ],
+          "youtubeAutoSubNear": "割となんかなんか思ったより綺麗だよね食 / 生活はいいはずないんだようんで左の綺麗 / さがすごいんだけど画面通すとなんか / めっちゃくちゃ綺麗じゃないなんか玉"
+        },
+        {
+          "segIdx": 47,
+          "start": 101.52,
+          "end": 106.56,
+          "origText": "かわいそうやけどルンファの気持ちも考えてルンハさ入り",
+          "reText": "かわいそうやろルンマの気持ちも考えてあとルンはさこう入り乱",
+          "changed": true,
+          "avgLogprob": -0.3901,
+          "minWordProb": 0.0043,
+          "observedNoSpeechProbUnused": 0.3372,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 970.4,
+          "cropWindow": [
+            98.04,
+            110.04
+          ],
+          "youtubeAutoSubNear": "生活はいいはずないんだようんで左の綺麗 / さがすごいんだけど画面通すとなんか / めっちゃくちゃ綺麗じゃないなんか玉 / みたいになってこれなんだ照明の関係かも / しれんけどすごいこんなに赤いんだね血 / ってね血は赤いね垂れ方がしゃしゃだもん"
+        },
+        {
+          "segIdx": 49,
+          "start": 107.455,
+          "end": 112.44,
+          "origText": "あちこちあ、そうぶつかる可能性もあるよねいや大丈夫でしょそれはいやそれもモロくないなんかルンバをさ、",
+          "reText": "あちこちとしあ、そうぶつかる可能性もあるよねとし大丈夫でしょそれは虫それも脆くない虫なのでルンパをさ、",
+          "changed": true,
+          "avgLogprob": -0.1411,
+          "minWordProb": 0.0146,
+          "observedNoSpeechProbUnused": 0.2778,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 1352.5,
+          "cropWindow": [
+            103.95,
+            115.94
+          ],
+          "youtubeAutoSubNear": "しれんけどすごいこんなに赤いんだね血 / ってね血は赤いね垂れ方がしゃしゃだもん / バラみたいうんでも確かに何にもあんな / 座ってるだけでポタッと落ちしゃしゃなん"
+        },
+        {
+          "segIdx": 51,
+          "start": 113.96,
+          "end": 115.92,
+          "origText": "10匹とか置いてさシミュレーションしたくない?",
+          "reText": "言うの?10匹とか置いてさシミュレーションしたくない?どう",
+          "changed": true,
+          "avgLogprob": -0.1044,
+          "minWordProb": 0.3696,
+          "observedNoSpeechProbUnused": 0.2778,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 1163.3,
+          "cropWindow": [
+            109.94,
+            119.94
+          ],
+          "youtubeAutoSubNear": "ってね血は赤いね垂れ方がしゃしゃだもん / バラみたいうんでも確かに何にもあんな / 座ってるだけでポタッと落ちしゃしゃなん / だよ血がね結晶版が足りてないあもう赤ん"
+        },
+        {
+          "segIdx": 54,
+          "start": 117.32,
+          "end": 118.44,
+          "origText": "確かにちょっとジェロ",
+          "reText": "ぉ〜確かにちょっとジェロ全",
+          "changed": true,
+          "avgLogprob": -0.46,
+          "minWordProb": 0.0775,
+          "observedNoSpeechProbUnused": 0.2778,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72",
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 1061.8,
+          "cropWindow": [
+            112.88,
+            122.88
+          ],
+          "youtubeAutoSubNear": "座ってるだけでポタッと落ちしゃしゃなん / だよ血がね結晶版が足りてないあもう赤ん / 方に取れるとそういうことんでしょからね"
+        },
+        {
+          "segIdx": 56,
+          "start": 119.7,
+          "end": 120.36,
+          "origText": "そうそうそう",
+          "reText": "るそうそうそう",
+          "changed": true,
+          "avgLogprob": -0.8221,
+          "minWordProb": 0.1398,
+          "observedNoSpeechProbUnused": 0.2778,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 869.5,
+          "cropWindow": [
+            115.03,
+            125.03
+          ],
+          "youtubeAutoSubNear": "座ってるだけでポタッと落ちしゃしゃなん / だよ血がね結晶版が足りてないあもう赤ん / 方に取れるとそういうことんでしょからね / うん決勝版足りんてんだっけどうなるん"
+        },
+        {
+          "segIdx": 60,
+          "start": 126.37,
+          "end": 128.37,
+          "origText": "もうみんなの、みんなとルンパをさ",
+          "reText": "もうみんなの、みんなとルンバをさカ",
+          "changed": true,
+          "avgLogprob": -0.2042,
+          "minWordProb": 0.0022,
+          "observedNoSpeechProbUnused": 0.2778,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 814.5,
+          "cropWindow": [
+            122.37,
+            132.37
+          ],
+          "youtubeAutoSubNear": "うん決勝版足りんてんだっけどうなるん / だっけ血が止まんないああ怪我したら終わ / るってやつうんでもその心配なさそうだわ"
+        },
+        {
+          "segIdx": 61,
+          "start": 128.915,
+          "end": 129.95,
+          "origText": "ルンファ対決できそうじゃない",
+          "reText": "ンパ対決できそうじゃない?",
+          "changed": true,
+          "avgLogprob": -0.2374,
+          "minWordProb": 0.4984,
+          "observedNoSpeechProbUnused": 0.2778,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 673.1,
+          "cropWindow": [
+            124.43,
+            134.43
+          ],
+          "youtubeAutoSubNear": "だっけ血が止まんないああ怪我したら終わ / るってやつうんでもその心配なさそうだわ / まあイじゃなくてよかったよかったいぼ"
+        },
+        {
+          "segIdx": 62,
+          "start": 129.95,
+          "end": 130.73,
+          "origText": "できそうだ",
+          "reText": "じゃない?トできそうト",
+          "changed": true,
+          "avgLogprob": -1.6885,
+          "minWordProb": 0.1285,
+          "observedNoSpeechProbUnused": 0.2778,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 835.7,
+          "cropWindow": [
+            125.34,
+            135.34
+          ],
+          "youtubeAutoSubNear": "だっけ血が止まんないああ怪我したら終わ / るってやつうんでもその心配なさそうだわ / まあイじゃなくてよかったよかったいぼ"
+        },
+        {
+          "segIdx": 63,
+          "start": 131.63,
+          "end": 134.65,
+          "origText": "俺のルン、俺のるんのルンチャンみたいな感じで",
+          "reText": "俺のルン、俺のるんのルンチャンみたいな感じでカス",
+          "changed": true,
+          "avgLogprob": -0.2479,
+          "minWordProb": 0.0169,
+          "observedNoSpeechProbUnused": 0.2778,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 818.6,
+          "cropWindow": [
+            128.13,
+            138.15
+          ],
+          "youtubeAutoSubNear": "だっけ血が止まんないああ怪我したら終わ / るってやつうんでもその心配なさそうだわ / まあイじゃなくてよかったよかったいぼ / だっったら落ちてくれて助かったけど尻 / からちいててたらすごかった気づいたら"
+        },
+        {
+          "segIdx": 64,
+          "start": 134.65,
+          "end": 136.23,
+          "origText": "スタート位置は確実自由です",
+          "reText": "で深澤スタート位置は確実自由です佐",
+          "changed": true,
+          "avgLogprob": -0.1354,
+          "minWordProb": 0.3826,
+          "observedNoSpeechProbUnused": 0.1354,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 796.1,
+          "cropWindow": [
+            130.44,
+            140.44
+          ],
+          "youtubeAutoSubNear": "るってやつうんでもその心配なさそうだわ / まあイじゃなくてよかったよかったいぼ / だっったら落ちてくれて助かったけど尻 / からちいててたらすごかった気づいたら"
+        },
+        {
+          "segIdx": 65,
+          "start": 136.23,
+          "end": 140.35,
+          "origText": "佐藤ルンバ深澤そう、この辺をゴミだらけにして深澤",
+          "reText": "ですトルンギャカそう、この辺をゴミだらけにしてカ自",
+          "changed": true,
+          "avgLogprob": -0.1447,
+          "minWordProb": 0.0403,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 991.7,
+          "cropWindow": [
+            132.73,
+            143.85
+          ],
+          "youtubeAutoSubNear": "まあイじゃなくてよかったよかったいぼ / だっったら落ちてくれて助かったけど尻 / からちいててたらすごかった気づいたら / 地面に字落ちたら面白い良かったびっくり / した"
+        },
+        {
+          "segIdx": 66,
+          "start": 141.14,
+          "end": 143.18,
+          "origText": "自分のルンパ好きなとこに貼ってスタート",
+          "reText": "分のルンバ好きなとこに置いてスタートト",
+          "changed": true,
+          "avgLogprob": -0.2272,
+          "minWordProb": 0.0304,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 873.5,
+          "cropWindow": [
+            137.16,
+            147.16
+          ],
+          "youtubeAutoSubNear": "からちいててたらすごかった気づいたら / 地面に字落ちたら面白い良かったびっくり / した"
+        },
+        {
+          "segIdx": 68,
+          "start": 146.575,
+          "end": 147.92,
+          "origText": "佐藪なんかバーッてこうゴミが出る",
+          "reText": "なんかバァーってこうゴミが出る",
+          "changed": true,
+          "avgLogprob": -0.3997,
+          "minWordProb": 0.147,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 794.0,
+          "cropWindow": [
+            142.25,
+            152.25
+          ],
+          "youtubeAutoSubNear": "行こうこの家このでルンバいっぱい置い"
+        },
+        {
+          "segIdx": 69,
+          "start": 148.375,
+          "end": 149.26,
+          "origText": "佐藩めっちゃ気になったらそれやろ?",
+          "reText": "っちゃ気になるんですけど、やらん?",
+          "changed": true,
+          "avgLogprob": -0.557,
+          "minWordProb": 0.0475,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 900.5,
+          "cropWindow": [
+            143.82,
+            153.82
+          ],
+          "youtubeAutoSubNear": "行こうこの家このでルンバいっぱい置い"
+        },
+        {
+          "segIdx": 71,
+          "start": 150.875,
+          "end": 152.37,
+          "origText": "深澤ちょっとね、めちゃめちゃシュレンターでさ",
+          "reText": "まさみちゃんシュレンターでさ",
+          "changed": true,
+          "avgLogprob": -0.298,
+          "minWordProb": 0.0662,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 821.2,
+          "cropWindow": [
+            146.62,
+            156.62
+          ],
+          "youtubeAutoSubNear": "行こうこの家このでルンバいっぱい置い / たらいいじゃん各部屋にルンバダンサない"
+        },
+        {
+          "segIdx": 72,
+          "start": 152.37,
+          "end": 152.83,
+          "origText": "佐藁え?",
+          "reText": "",
+          "changed": false,
+          "avgLogprob": -0.7733,
+          "minWordProb": 0.3276,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 331.4,
+          "cropWindow": [
+            147.62,
+            157.58
+          ],
+          "youtubeAutoSubNear": "行こうこの家このでルンバいっぱい置い / たらいいじゃん各部屋にルンバダンサない"
+        },
+        {
+          "segIdx": 73,
+          "start": 152.87,
+          "end": 156.09,
+          "origText": "深澤みんなだってルンボ欲しい人でしょ、今",
+          "reText": "みんなだってルンバ欲しい人でしょ、今ル",
+          "changed": true,
+          "avgLogprob": -0.1606,
+          "minWordProb": 0.3113,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 673.1,
+          "cropWindow": [
+            149.37,
+            159.59
+          ],
+          "youtubeAutoSubNear": "行こうこの家このでルンバいっぱい置い / たらいいじゃん各部屋にルンバダンサない / てすごくない確かにあそっか1匹でいい / じゃん1匹はブラックすぎここのの1匹は"
+        },
+        {
+          "segIdx": 74,
+          "start": 156.09,
+          "end": 157.07,
+          "origText": "佐藂ルーバー…",
+          "reText": "今ルンパ…俺",
+          "changed": true,
+          "avgLogprob": -0.504,
+          "minWordProb": 0.2903,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72",
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 790.4,
+          "cropWindow": [
+            151.58,
+            161.58
+          ],
+          "youtubeAutoSubNear": "行こうこの家このでルンバいっぱい置い / たらいいじゃん各部屋にルンバダンサない / てすごくない確かにあそっか1匹でいい / じゃん1匹はブラックすぎここのの1匹は"
+        },
+        {
+          "segIdx": 76,
+          "start": 159.05,
+          "end": 160.15,
+          "origText": "佐藏この家でも買って",
+          "reText": "にトこの家の分買ってカ",
+          "changed": true,
+          "avgLogprob": -0.4874,
+          "minWordProb": 0.0352,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 998.5,
+          "cropWindow": [
+            154.6,
+            164.6
+          ],
+          "youtubeAutoSubNear": "てすごくない確かにあそっか1匹でいい / じゃん1匹はブラックすぎここのの1匹は"
+        },
+        {
+          "segIdx": 77,
+          "start": 160.625,
+          "end": 161.35,
+          "origText": "佐藹俺ルンファいらねぇわ",
+          "reText": "ルンパいらねーわ",
+          "changed": true,
+          "avgLogprob": -0.4005,
+          "minWordProb": 0.2385,
+          "observedNoSpeechProbUnused": 0.3447,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 752.2,
+          "cropWindow": [
+            155.99,
+            165.99
+          ],
+          "youtubeAutoSubNear": "てすごくない確かにあそっか1匹でいい / じゃん1匹はブラックすぎここのの1匹は / かわいそうルンバの気持ちも考えてうん"
+        },
+        {
+          "segIdx": 79,
+          "start": 163.51,
+          "end": 164.53,
+          "origText": "あれっていいよ",
+          "reText": "マあるといいよ",
+          "changed": true,
+          "avgLogprob": -0.8131,
+          "minWordProb": 0.0224,
+          "observedNoSpeechProbUnused": 0.4023,
+          "triggerReasons": [
+            "avg_logprob<-0.45"
+          ],
+          "elapsedMs": 866.0,
+          "cropWindow": [
+            159.02,
+            169.02
+          ],
+          "youtubeAutoSubNear": "じゃん1匹はブラックすぎここのの1匹は / かわいそうルンバの気持ちも考えてうん / ヌヌが泣いちゃうでルンバさこう"
+        },
+        {
+          "segIdx": 82,
+          "start": 170.795,
+          "end": 173.11,
+          "origText": "ルンバ買うかもしれんよなんで",
+          "reText": "ンバ買うかもしれんよなんでー",
+          "changed": true,
+          "avgLogprob": -0.3984,
+          "minWordProb": 0.0905,
+          "observedNoSpeechProbUnused": 0.09,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 773.3,
+          "cropWindow": [
+            166.95,
+            176.95
+          ],
+          "youtubeAutoSubNear": "入り乱れるかなあちこちあそうぶつかる / 可能性もあるよねいや大丈夫でしょそれは / いそれはもろくもろいでしなんかルンバを / さなんて言うの10匹とか置いてさ"
+        },
+        {
+          "segIdx": 83,
+          "start": 173.11,
+          "end": 175.57,
+          "origText": "うちのルンパって今使えるのかなあいつ",
+          "reText": "ーうちのルンパって今使えるのかな?あいつ",
+          "changed": true,
+          "avgLogprob": -0.1851,
+          "minWordProb": 0.2438,
+          "observedNoSpeechProbUnused": 0.09,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 855.3,
+          "cropWindow": [
+            169.34,
+            179.34
+          ],
+          "youtubeAutoSubNear": "可能性もあるよねいや大丈夫でしょそれは / いそれはもろくもろいでしなんかルンバを / さなんて言うの10匹とか置いてさ / シュミュレーションしたくないなどういう / 動きとるのかあ確かにちょっとじ全員名前"
+        },
+        {
+          "segIdx": 85,
+          "start": 177.675,
+          "end": 178.84,
+          "origText": "ルンファまだちょっと高いよね",
+          "reText": "トルンパまだちょっと高いよねカ",
+          "changed": true,
+          "avgLogprob": -0.1385,
+          "minWordProb": 0.4994,
+          "observedNoSpeechProbUnused": 0.09,
+          "triggerReasons": [
+            "katakana>=3_&_prob<0.72"
+          ],
+          "elapsedMs": 613.4,
+          "cropWindow": [
+            173.26,
+            180.0
+          ],
+          "youtubeAutoSubNear": "さなんて言うの10匹とか置いてさ / シュミュレーションしたくないなどういう / 動きとるのかあ確かにちょっとじ全員名前 / つけてるそそ買いに行こう1番ゴミ取れる"
+        }
+      ],
+      "ablation092TriggeredCount": 1,
+      "ablation092Cases": [
+        {
+          "segIdx": 9,
+          "start": 25.53,
+          "end": 26.81,
+          "origText": "割とサラサラで",
+          "reText": "さ割とサラサラで",
+          "changed": true,
+          "avgLogprob": -0.0356,
+          "minWordProb": 0.8896,
+          "elapsedMs": 690.9,
+          "youtubeAutoSubNear": "ダメじゃねもしかして血はもああそこか / うんあこれポチそれだそれだねそれ何これ / なんだ何なんだなんだこれこれポチで"
+        }
+      ],
+      "verifiedErrorEvaluation": [],
+      "resources": {
+        "afterPass1": {
+          "rssMb": 1087.9,
+          "cpuPercent": 28.3,
+          "ramUsedPct": 46.8,
+          "cudaAllocatedMb": 0.0,
+          "cudaReservedMb": 0.0,
+          "cudaMaxAllocatedMb": 0.0
+        },
+        "afterP4C": {
+          "rssMb": 1088.5,
+          "cpuPercent": 24.6,
+          "ramUsedPct": 47.2,
+          "cudaAllocatedMb": 0.0,
+          "cudaReservedMb": 0.0,
+          "cudaMaxAllocatedMb": 0.0
+        }
+      }
+    }
+  ]
+}
