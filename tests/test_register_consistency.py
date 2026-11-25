@@ -14,6 +14,33 @@ from core.infra.translation.register_consistency import (
 from core.service.translation_helper import translate_chunk_with_cache
 
 
+def test_auto_style_uses_presentation_evidence_with_fast_speech() -> None:
+    from core.infra.translation.register_policy import decide_auto_register_from_media
+
+    rows = [AsrSegment(1, 0, 2, "Our team collected this data over several years."),
+            AsrSegment(2, 2, 3, "Thank you very much."),
+            AsrSegment(3, 3, 6, "(Applause)")]
+    assert decide_auto_register_from_media(rows, source_lang="en").register == "polite"
+    assert decide_auto_register_from_media(rows[:1] * 2, media_title="How (and when) to harvest").register == "polite"
+    assert decide_auto_register_from_media(rows[:1] * 2, media_title="Our weekend vlog").register == "casual"
+    ja = [AsrSegment(i, i, i + 1, "本当にこれはとても便利です。") for i in range(4)]
+    assert decide_auto_register_from_media(ja, source_lang="ja").register == "polite"
+
+
+def test_spoken_register_at_comma_and_reliable_formal_endings() -> None:
+    assert convert_korean_register("오른쪽에서 보면요,", "casual") == "오른쪽에서 보면,"
+    assert convert_korean_register("이런 식으로요.", "casual") == "이런 식으로."
+    assert convert_korean_register("개요,", "casual") == "개요,"
+    assert convert_korean_register("그들이 말하길요.", "polite") == "그들이 말하길,"
+    tracker = SpeakerRegisterTracker(preferred_register="polite")
+    assert tracker.resolve_batch_targets(["", ""], ["And then", "And then?"],
+                                         ["그리고 나서요.", "그리고 나서요?"],
+                                         source_lang="en") == ["그러고 나서,", "그리고 나서요?"]
+    for src, expected in [("확인했습니다.", "확인했어요."), ("이런 뜻입니다.", "이런 뜻이에요."),
+                          ("그게 이유입니다.", "그게 이유예요."), ("작게 보입니다.", "작게 보입니다.")]:
+        assert convert_korean_register(src, "polite", harmonize_formal=True) == expected
+
+
 def test_detect_and_convert_korean_register_preserves_nouns_and_fragments() -> None:
     assert detect_korean_register("오늘 아침 멋졌어.") == "casual"
     assert detect_korean_register("여기서 워크숍 첫 아침이에요.") == "polite"

@@ -624,6 +624,16 @@ def normalize_korean_future_spelling(text: str) -> str:
     return _FUTURE_KKOYA_RE.sub(_repl, text)
 
 
+def normalize_korean_direction_particle(text: str) -> str:
+    # ㄹ 받침 뒤의 방향·도구 조사: 한 달으로 → 한 달로, 서울으로부터 → 서울로부터
+    if "으로" not in text:
+        return text
+    def correct(match: re.Match[str]) -> str:
+        syllable = match[1]
+        return syllable + "로" if (ord(syllable) - 0xAC00) % 28 == 8 else match[0]
+    return re.sub(r"([가-힣])으로(?=(?:부터|까지|써|서)?(?:는|도|만)?(?:[^가-힣]|$))", correct, text)
+
+
 def sanitize_translated_subtitle_text(text: str) -> str:
     """번역 자막에 섞여 든 JSON 파편(`(}), {`, `)), `), 화살표(`>>`), 장식선(`ㅡㅡ`), 깨진 문자(\ufffd) 등을 제거합니다."""
     cleaned = str(text or "").replace("\ufffd", "").strip()
@@ -665,7 +675,7 @@ def sanitize_translated_subtitle_text(text: str) -> str:
     cleaned = _TRAILING_MULTI_PUNCT_RE.sub(r"\1", cleaned)
     cleaned = re.sub(r"([?!])[,]+", r"\1", cleaned)
     cleaned = re.sub(r"\.{2}(?!\.)", ".", cleaned)
-    cleaned = normalize_korean_future_spelling(cleaned)
+    cleaned = normalize_korean_direction_particle(normalize_korean_future_spelling(cleaned))
     return cleaned.strip()
 
 

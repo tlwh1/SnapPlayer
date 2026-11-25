@@ -27,10 +27,29 @@ from core.infra.subtitle.extractor import (
     extract_embedded_subtitle_segments,
     extract_youtube_subtitle_segments,
     parse_subtitle_text_to_asr_segments,
+    parse_youtube_json3_to_asr_segments,
     slice_asr_segments,
 )
 from core.service.live_player_service import LivePlayerSession
 from core.service.pipeline_service import PipelineService
+
+
+def test_json3_untimed_spans_follow_caption_interval_and_keep_real_gaps() -> None:
+    events = [
+        dict(tStartMs=1000, dDurationMs=4000, segs=[{"utf8": "On"}, {"utf8": "e two\nthree four."}]),
+        dict(tStartMs=7000, dDurationMs=2000, segs=[{"utf8": "Five"}, {"utf8": " six.", "tOffsetMs": 1000}]),
+    ]
+    cues = parse_youtube_json3_to_asr_segments(json.dumps({"events": events}), language="en")
+    words = [word for cue in cues for word in cue.words]
+    assert [word.text.strip() for word in words] == ["One", "two", "three", "four.", "Five", "six."]
+    assert [word.start_sec for word in words] == [1, 2, 3, 4, 7, 8]
+    assert words[3].end_sec == 5
+    assert words[4].end_sec < 8
+
+    events[0]["dDurationMs"] = 10000
+    cues = parse_youtube_json3_to_asr_segments(json.dumps({"events": events}), language="en")
+    words = [word for cue in cues for word in cue.words]
+    assert words[3].text.strip() == "four." and words[3].end_sec == words[4].start_sec == 7
 
 
 def test_parse_webvtt_rolling_captions_and_tags() -> None:

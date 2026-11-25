@@ -183,6 +183,9 @@ def test_live_session_auto_glossary_background_seeding_preserves_user_priority(t
     hotwords = session._effective_asr_hotwords()
     assert "Lightroom" in hotwords
     assert "RapidMask" in hotwords
+    assert "RapidMask" not in session._effective_asr_hotwords(include_auto=False)
+    assert "Lightroom" in session._effective_asr_hotwords(include_auto=False)
+    assert session._effective_glossary(include_auto=False) == "TK9=티케이나인"
 
     ag_state = session.get_auto_glossary_state()
     assert ag_state["auto_glossary_count"] == 3

@@ -40,6 +40,7 @@ from core.infra.asr.language_detector import (
     resolve_auto_asr_route,
 )
 from core.infra.asr.registry import AsrEngineRegistry
+from core.infra.asr.japanese_reference import resolve_sugar, select_sato_references
 from core.infra.asr.segment_coalescer import (
     coalesce_asr_segments,
     coalesce_if_fragmented,
@@ -286,6 +287,7 @@ class LivePlayerSession:
             preferred_register=getattr(options, "preferred_register", "auto") or "auto"
         )
         self._auto_register_probed: bool = False
+        self._sato_references: tuple[AsrSegment, ...] = ()
         self._retranslate_subtitles: Optional[ExtractedSubtitles] = preloaded_retranslate_subtitles
         self._speaker_refs: dict[str, dict[str, Any]] = {}
         self._speaker_cluster_refs: dict[str, list[dict[str, Any]]] = {}
@@ -334,6 +336,8 @@ class LivePlayerSession:
                 try:
                     extracted_ref = ref_fn()
                     if extracted_ref is not None and getattr(extracted_ref, "segments", None):
+                        if eff_src.startswith("ja") and not getattr(extracted_ref, "already_translated", False):
+                            self._sato_references = select_sato_references(extracted_ref.segments)
                         if len(extracted_ref.segments) >= 4:
                             chosen_segs = list(extracted_ref.segments)
                             chosen_source = "reference_subtitles"
@@ -1635,11 +1639,11 @@ class LivePlayerSession:
         self._visual_context_thread = t
         t.start()
 
-    def _effective_glossary(self) -> str:
+    def _effective_glossary(self, *, include_auto: bool = True) -> str:
         """사용자 용어집과 영상 시작 시 자동·시각 맥락 추출 용어집을 병합해 반환합니다(사용자 우선)."""
         base = normalize_glossary(self.options.glossary)
         with self._auto_glossary_lock:
-            auto_txt = self._auto_glossary_text
+            auto_txt = self._auto_glossary_text if include_auto else ""
             vis_hints = list(self._visual_context_glossary)
         extra_lines = [*([l for l in auto_txt.splitlines() if l.strip()] if auto_txt else []), *vis_hints]
         if not extra_lines:
@@ -1647,13 +1651,13 @@ class LivePlayerSession:
         merged, _ = merge_glossary_text(base, extra_lines, max_entries=36)
         return merged
 
-    def _effective_asr_hotwords(self) -> str:
+    def _effective_asr_hotwords(self, *, include_auto: bool = True) -> str:
         """메타데이터 기본 핫워드·사용자 통합 사전(Lexicon)·키프레임 시각 용어·자동 용어집 원어 키워드를 중복 없이 결합합니다."""
         parts: list[str] = []
         seen: set[str] = set()
         raw_base = str(getattr(self.options, "asr_hotwords", "") or "").strip()
         with self._auto_glossary_lock:
-            raw_auto = self._auto_glossary_hotwords
+            raw_auto = self._auto_glossary_hotwords if include_auto else ""
             vis_terms = list(self._visual_context_terms)
         lex_terms: list[str] = []
         try:
@@ -3403,6 +3407,9 @@ class LivePlayerSession:
             if asr_engine is None or getattr(asr_engine, "engine_id", "") != active_asr_backend:
                 asr_engine = self._asr_registry.get_engine(active_asr_backend)
 
+            # Whisper consumes hotwords as decoder text. Feeding its own inferred
+            # glossary back into later chunks can replace dialogue with that list.
+            include_auto_terms = active_asr_backend != "faster_whisper"
             asr_opts = PipelineOptions(
                 video_path=video_path,
                 asr_backend=active_asr_backend,
@@ -3420,11 +3427,11 @@ class LivePlayerSession:
                 max_line_chars=self.options.max_line_chars,
                 use_translation_cache=self.options.use_translation_cache,
                 asr_batch_size=bulk_asr_batch,
-                glossary=self._effective_glossary(),
+                glossary=self._effective_glossary(include_auto=include_auto_terms),
                 media_title=self.options.media_title,
                 media_context=getattr(self.options, "media_context", None),
                 asr_initial_prompt=getattr(self.options, "asr_initial_prompt", ""),
-                asr_hotwords=self._effective_asr_hotwords(),
+                asr_hotwords=self._effective_asr_hotwords(include_auto=include_auto_terms),
             )
 
             pending_chunk_lang: Optional[tuple[str, float]] = None
@@ -3715,6 +3722,8 @@ class LivePlayerSession:
                     source_lang=self.detected_language,
                     sample_source="first_asr_chunk",
                 )
+                if self._sato_references and self.detected_language == "ja":
+                    batch_segs = [resolve_sugar(seg, self._sato_references) for seg in batch_segs]
                 try:
                     translate_chunk_with_cache(
                         batch_segs,

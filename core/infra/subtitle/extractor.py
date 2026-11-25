@@ -239,18 +239,35 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
     if not isinstance(events, list):
         return []
 
-    raw_tokens: list[tuple[str, float, float]] = []
+    raw_tokens: list[tuple[str, float, float, bool]] = []
     cjk = is_cjk_language(language)
     spaceless = is_spaceless_cjk(language)
-    for ev in events:
-        if not isinstance(ev, dict):
-            continue
-        segs = ev.get("segs")
-        if not isinstance(segs, list) or not segs:
-            continue
+    text_events = [
+        ev for ev in events if isinstance(ev, dict) and isinstance(ev.get("segs"), list)
+        and any(isinstance(s, dict) and str(s.get("utf8") or "").strip() for s in ev["segs"])
+    ]
+    text_events.sort(key=lambda ev: float(ev.get("tStartMs") or 0))
+    for ev_idx, ev in enumerate(text_events):
+        segs = ev["segs"]
         t0 = max(0.0, float(ev.get("tStartMs", 0) or 0) / 1000.0)
         ev_dur = max(0.0, float(ev.get("dDurationMs", 0) or 0) / 1000.0)
         ev_end = t0 + ev_dur
+
+        # A caption without word offsets describes the entire display interval.
+        # Preserve styling spans and spread its words across the known interval.
+        if ev_dur > 0 and not any(isinstance(s, dict) and "tOffsetMs" in s for s in segs):
+            if ev_idx + 1 < len(text_events):
+                next_start = float(text_events[ev_idx + 1].get("tStartMs") or 0) / 1000.0
+                if next_start > t0:
+                    ev_dur = min(ev_dur, next_start - t0)
+            joined = "".join(str(s.get("utf8") or "") for s in segs if isinstance(s, dict))
+            clean = _strip_cue_noise_symbols(_ASS_OVERRIDE_RE.sub("", html.unescape(joined)))
+            parts = clean.split()
+            for idx, tok in enumerate(parts):
+                ws = t0 + ev_dur * idx / len(parts)
+                we = t0 + ev_dur * (idx + 1) / len(parts)
+                raw_tokens.append((tok, ws, we, True))
+            continue
 
         for seg in segs:
             if not isinstance(seg, dict):
@@ -265,7 +282,7 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
             parts = [raw_piece] if (spaceless and " " not in raw_piece) else [p for p in raw_piece.split() if p]
             step = 0.14 if not cjk else 0.12
             for p_idx, tok in enumerate(parts):
-                raw_tokens.append((tok, w_start + p_idx * step, ev_end))
+                raw_tokens.append((tok, w_start + p_idx * step, ev_end, False))
 
     if not raw_tokens:
         return []
@@ -273,8 +290,10 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
     raw_tokens.sort(key=lambda item: item[1])
     words: list[AsrWord] = []
     word_dur_cap = 0.38 if not cjk else 0.34
-    for i, (tok, ws, ev_end) in enumerate(raw_tokens):
-        if i + 1 < len(raw_tokens):
+    for i, (tok, ws, ev_end, interpolated) in enumerate(raw_tokens):
+        if interpolated:
+            we = ev_end
+        elif i + 1 < len(raw_tokens):
             nxt_s = raw_tokens[i + 1][1]
             # 어절 사이 간격이 0.65초 이상이면 실제 호흡/문장 휴지가 보존되도록 단어 길이를 자연스럽게 제한
             eff_cap = word_dur_cap if (nxt_s - ws) >= 0.65 else 0.55
@@ -285,7 +304,7 @@ def parse_youtube_json3_to_asr_segments(content: str, *, language: str = "ja") -
             AsrWord(
                 text=tok if (spaceless or i == 0) else f" {tok}",
                 start_sec=round(ws, 3),
-                end_sec=round(max(ws + 0.04, we), 3),
+                end_sec=round(we if interpolated else max(ws + 0.04, we), 3),
                 probability=0.95,
             )
         )

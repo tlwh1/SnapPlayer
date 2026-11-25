@@ -59,7 +59,7 @@ _JA_CASUAL_SLANG_RE = re.compile(r"(?:マジ|ヤバい|やばい|めっちゃ|�
 # ── 3) 메타데이터(제목·설명·챕터) 장르 단서 ──
 _META_POLITE_RE = re.compile(
     r"(?:"
-    r"\b(?:tutorial|course|lecture|lesson|guide|how\s+to|explained|walkthrough|masterclass|workshop|documentary|news|interview|seminar|conference|keynote|presentation|ted\s+talk|review|breakdown|analysis)\b"
+    r"\b(?:tutorial|course|lecture|lesson|guide|how\s+(?:\([^()]{1,32}\)\s+)?to|explained|walkthrough|masterclass|workshop|documentary|news|interview|seminar|conference|keynote|presentation|ted\s+talk|review|breakdown|analysis)\b"
     r"|(?:강의|강좌|튜토리얼|가이드|설명|해설|리뷰|인터뷰|다큐|뉴스|발표|세미나|입문|기초)"
     r")",
     re.IGNORECASE,
@@ -101,6 +101,8 @@ class RegisterPolicyConfig:
     weight_discourse: float = 1.6
     weight_tempo: float = 1.25
     weight_metadata: float = 1.15
+    # 빠른 말은 청자의 지위를 알려주지 않는다. 독립된 친근 구어 단서가 없으면 보조 신호로만 쓴다.
+    uncorroborated_fast_scale: float = 0.35
     # 의사결정 최소 우세 마진
     decision_margin: float = 0.35
 
@@ -321,13 +323,22 @@ def extract_register_evidence(
         elif lang == "ja":
             casual_disc += len(_JA_CASUAL_SLANG_RE.findall(txt))
 
+    # A closing address immediately followed by audience applause supplies context
+    # even when uniform sampling misses the last spoken line of a long talk.
+    if lang == "en":
+        tail = [_seg_text(seg).lower() for seg in segments[-5:]]
+        if any(re.search(r"\bthank you(?: very much| so much)?[.!]*$", speech)
+               and reaction in {"(applause)", "[applause]"}
+               for speech, reaction in zip(tail, tail[1:])):
+            polite_disc += 2
+
     chapter_texts = [
         str(ch.get("title") or "") if isinstance(ch, dict) else str(getattr(ch, "title", "") or "")
         for ch in (chapters or ())
     ]
     meta_blob = " ".join(part for part in (media_title, media_context, *chapter_texts) if part)
-    polite_meta = len(_META_POLITE_RE.findall(meta_blob))
-    casual_meta = len(_META_CASUAL_RE.findall(meta_blob))
+    polite_meta = len({cue.casefold() for cue in _META_POLITE_RE.findall(meta_blob)})
+    casual_meta = len({cue.casefold() for cue in _META_CASUAL_RE.findall(meta_blob)})
 
     return RegisterEvidence(
         source_lang=lang,
@@ -393,7 +404,13 @@ def resolve_auto_register(
         and evidence.casual_grammar_hits == 0
         and evidence.casual_meta_hits == 0
     )
-    fast_tempo_scale = 0.35 if cut_edited_polite_host else 1.0
+    casual_context = evidence.casual_discourse_hits or evidence.casual_meta_hits or evidence.casual_grammar_hits
+    clear_polite_grammar = evidence.polite_grammar_hits >= 3 and evidence.polite_grammar_hits >= 3 * evidence.casual_grammar_hits
+    fast_tempo_scale = (
+        config.uncorroborated_fast_scale
+        if cut_edited_polite_host or clear_polite_grammar or not casual_context
+        else 1.0
+    )
     if evidence.speech_rate > 0:
         is_cjk = evidence.speech_rate_unit == "CPS"
         fast_th = config.cjk_fast_cps if is_cjk else config.en_fast_wpm

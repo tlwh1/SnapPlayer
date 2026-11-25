@@ -22,7 +22,7 @@ from core.infra.translation.register_policy import (
 )
 
 _STAGE_TAG_ONLY_RE = re.compile(r"^[\[(].*[\])]$")
-_TRAILING_PUNCT_RE = re.compile(r"(?P<body>.*?)(?P<punct>[.?!~\s\"”’\)\]]*)$", re.DOTALL)
+_TRAILING_PUNCT_RE = re.compile(r"(?P<body>.*?)(?P<punct>[,.?!~\s\"”’\)\]]*)$", re.DOTALL)
 
 # 한국어 요체 종결 중 명사 어근('-요') 오탐 방지 목록
 _NOMINAL_YO_STEMS = (
@@ -46,7 +46,7 @@ _POLITE_END_RE = re.compile(
     r"|[가-힣]*(?:아니|이)?에요|[가-힣]*(?:거|아니|[가-힣])예요"
     r"|[가-힣]*(?:해요|돼요|봐요|줘요|와요|가요|써요|커요|타요|사요|자요|파요|차요|네요|죠|거요|때요)"
     r"|[가-힣]+(?:어요|아요|여요|워요|라요|나요|까요|군요|래요|대요|잖아요|거든요|던데요|는데요|은데요|ㄴ데요|인데요|데요|게요|려요|져요|쳐요|켜요|펴요|혀요|고요|서요|도요)"
-    r"|[가-힣]+(?:까지|에도|처럼|보다|지만|니까|면서|으면|면|이고|라서|에서|부터|한테|께|랑|하고|말고|때|들|은|는)요"
+    r"|[가-힣]+(?:까지|에도|처럼|보다|지만|니까|면서|으면|면|이고|라서|에서|부터|한테|께|랑|하고|말고|으로|때|들|은|는)요"
     r"|[가-힣]{2,}이요|[가-힣]+거요"
     r")$"
 )
@@ -283,7 +283,7 @@ _POLITE_TO_CASUAL_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"([가-힣]+)워요$"), r"\1워"),
     (re.compile(r"([가-힣]*(?:몰|달|빨|올|골|잘|불))라요$"), r"\1라"),
     (re.compile(r"([가-힣]*(?:잖아|거든|던데|는데|인데|은데|ㄴ데|군|네|래|대))요$"), r"\1"),
-    (re.compile(r"([가-힣]*(?:까지|에도|처럼|보다|지만|니까|면서|으면|면|이고|라서|에서|부터|한테|께|랑|하고|말고|도|고|서))요$"), r"\1"),
+    (re.compile(r"([가-힣]*(?:까지|에도|처럼|보다|지만|니까|면서|으면|면|이고|라서|에서|부터|한테|께|랑|하고|말고|으로|도|고|서))요$"), r"\1"),
     (re.compile(r"([가-힣]+(?:들|은|는))요$"), r"\1"),
     (re.compile(r"([가-힣]*)때요$"), r"\1때"),
     (re.compile(r"([가-힣]+)게요$"), r"\1게"),
@@ -416,6 +416,7 @@ def _convert_last_token(last_tok: str, target_register: str) -> Optional[str]:
 
 
 _FORMAL_TO_HAEYO_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"나뉩니다$"), "나뉘어요"),
     (re.compile(r"^합니다$"), "해요"),
     (re.compile(r"^됩니다$"), "돼요"),
     (re.compile(r"^있습니다$"), "있어요"),
@@ -693,7 +694,16 @@ def _convert_single_clause(
     if target_register == "polite" and last_space < 0 and body == "와요" and "?" not in punct:
         return f"와{punct}"
 
-    if harmonize_formal and target_register == "polite" and last_tok.endswith(("합니다", "됩니다", "있습니다", "없습니다")):
+    if target_register == "polite" and last_tok == "말하길요" and punct in ("", ".", ","):
+        return f"{prefix}말하길,"
+
+    if harmonize_formal and target_register == "polite" and last_tok.endswith("니다"):
+        # '보입니다/줄입니다' 같은 동사를 명사+서술격 조사로 오인하지 않는다.
+        if last_tok.endswith(("것입니다", "셈입니다", "뜻입니다", "예시입니다", "이유입니다", "문제입니다")):
+            ending = "이에요" if _has_jongseong(last_tok[-4]) else "예요"
+            return f"{prefix}{last_tok[:-3]}{ending}{punct}"
+        if len(last_tok) > 3 and last_tok.endswith("습니다") and _is_past_or_exist_stem(last_tok[-4]):
+            return f"{prefix}{last_tok[:-3]}어요{punct}"
         for pat, repl in _FORMAL_TO_HAEYO_TABLE:
             if pat.search(last_tok):
                 converted = pat.sub(repl, last_tok, count=1)
@@ -900,6 +910,12 @@ class SpeakerRegisterTracker:
                 if eff_target
                 else ko_txt
             )
+            # A standalone source connective introduces the next subtitle. Keep an
+            # actual question ("And then?") or a complete Korean answer intact.
+            if (eff_target == "polite" and source_lang == "en"
+                    and src_txt.strip().rstrip(".,").lower() in {"and then", "after that", "and after that"}
+                    and harmonized.strip().rstrip(".,") in {"그리고 나서요", "그러고 나서요"}):
+                harmonized = "그러고 나서,"
             out.append(harmonized)
 
             final_reg = detect_korean_register(harmonized) or target_reg
