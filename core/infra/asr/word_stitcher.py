@@ -12,7 +12,11 @@ import re
 from typing import Optional, Sequence
 
 from core.domain.models import AsrWord
-from core.infra.asr.vad_segmenter import ends_with_sentence_punct, is_spaceless_cjk
+from core.infra.asr.vad_segmenter import (
+    ends_with_sentence_punct,
+    is_spaceless_cjk,
+    score_ja_word_boundary,
+)
 
 _EDGE_PUNCT_RE = re.compile(r"^[\s.,!?;:\"'`()\[\]{}<>…—–\-~·、。！？「」『』【】]+|[\s.,!?;:\"'`()\[\]{}<>…—–\-~·、。！？「」『』【】]+$")
 _NON_ALNUM_RE = re.compile(r"[^\w\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+")
@@ -405,6 +409,58 @@ class TimeAwareWordStitcher:
         return pairs[len(pairs) // 2]
 
 
+def _choose_ja_holdback_cut(
+    word_list: Sequence[AsrWord],
+    *,
+    base_cut: int,
+    earliest_hold_sec: float,
+    chunk_end_sec: float,
+    speaker_breaks: Optional[frozenset[int]] = None,
+) -> int:
+    """일본어 청크 말미 Holdback 경계에서 복합어·가타카나·조사 직전 절단을 회피하는 분할 인덱스를 찾습니다."""
+    n = len(word_list)
+    if base_cut <= 0 or base_cut >= n:
+        return base_cut
+
+    max_hold_span = max(0.8, float(chunk_end_sec) - float(earliest_hold_sec))
+    lo = max(1, base_cut - 6)
+    hi = min(n - 1, base_cut + 2)
+    best_k = base_cut
+    best_score = float("inf")
+
+    for k in range(lo, hi + 1):
+        left_w = word_list[k - 1]
+        right_w = word_list[k]
+        # max_holdback_sec 상한 및 최소 꼬리 유예 보호
+        if float(left_w.end_sec) < earliest_hold_sec:
+            continue
+        if float(right_w.start_sec) > float(chunk_end_sec) - 0.35:
+            continue
+
+        prev2_tok = (word_list[k - 2].text or "").strip() if k >= 2 else ""
+        left_tok = (left_w.text or "").strip()
+        right_tok = (right_w.text or "").strip()
+        b_gap = float(right_w.start_sec) - float(left_w.end_sec)
+        score, _reason = score_ja_word_boundary(prev2_tok, left_tok, right_tok, b_gap)
+        if speaker_breaks and k in speaker_breaks:
+            score -= 12.0
+        score += abs(k - base_cut) * 0.35
+
+        if score < best_score - 1e-6:
+            best_score = score
+            best_k = k
+
+    # 짧은 보류 가능 꼬리 구간 전체에 안전한 경계가 없으면(예: `料理|って`) max_holdback_sec 내에서 통째 이월
+    if (
+        best_score >= 4.0
+        and base_cut <= 5
+        and float(word_list[0].start_sec) >= earliest_hold_sec
+        and (float(word_list[-1].end_sec) - float(word_list[0].start_sec)) <= max_hold_span * 0.90
+    ):
+        return 0
+    return best_k
+
+
 def split_committed_and_holdback_words(
     words: Sequence[AsrWord],
     *,
@@ -414,6 +470,8 @@ def split_committed_and_holdback_words(
     max_holdback_sec: float = 4.2,
     silence_flush_margin_sec: float = 0.65,
     pause_cut_gap_sec: float = 0.38,
+    language: str = "",
+    speaker_breaks: Optional[frozenset[int]] = None,
 ) -> tuple[list[AsrWord], list[AsrWord]]:
     """청크 끝 미완결 꼬리를 다음 청크로 이월(Uncommitted Tail Holdback)해 경계 충돌을 원천 방지합니다.
 
@@ -433,6 +491,7 @@ def split_committed_and_holdback_words(
 
     safe_cut_sec = float(chunk_end_sec) - max(0.4, float(holdback_sec))
     earliest_hold_sec = float(chunk_end_sec) - max(float(holdback_sec) + 0.5, float(max_holdback_sec))
+    is_ja = (language or "").split("-")[0].strip().lower() == "ja"
 
     # 1순위: safe_cut_sec 이전의 가장 최근 문장 종결 부호(.?!。！？) 뒤에서 분할
     for idx in range(len(word_list) - 1, -1, -1):
@@ -444,7 +503,15 @@ def split_committed_and_holdback_words(
         if ends_with_sentence_punct((w.text or "").strip()):
             return word_list[: idx + 1], word_list[idx + 1 :]
 
-    # 2순위: safe_cut_sec 이전의 명확한 호흡 휴지(pause_cut_gap_sec 이상)에서 분할
+    # 2순위: 청크 말미 보류 범위 내 화자 전환 경계 우선 분할
+    if speaker_breaks:
+        for idx in sorted(speaker_breaks, reverse=True):
+            if 0 < idx < len(word_list):
+                prev_end = float(word_list[idx - 1].end_sec)
+                if earliest_hold_sec <= prev_end <= safe_cut_sec + 0.35:
+                    return word_list[:idx], word_list[idx:]
+
+    # 3순위: safe_cut_sec 이전의 명확한 호흡 휴지(pause_cut_gap_sec 이상)에서 분할
     for idx in range(len(word_list) - 2, -1, -1):
         w = word_list[idx]
         nxt = word_list[idx + 1]
@@ -454,9 +521,14 @@ def split_committed_and_holdback_words(
             break
         gap = float(nxt.start_sec) - float(w.end_sec)
         if gap >= pause_cut_gap_sec:
+            if is_ja and gap < 0.48:
+                prev2_tok = (word_list[idx - 1].text or "").strip() if idx >= 1 else ""
+                b_sc, _ = score_ja_word_boundary(prev2_tok, (w.text or "").strip(), (nxt.text or "").strip(), gap)
+                if b_sc >= 6.0:
+                    continue
             return word_list[: idx + 1], word_list[idx + 1 :]
 
-    # 3순위: 문장이 길게 이어진 경우 safe_cut_sec 경계 단어 직전에서 보류
+    # 4순위: 문장이 길게 이어진 경우 safe_cut_sec 경계에서 보류 (일본어는 P4-B 비용 탐색으로 단어 내부 절단 회피)
     # (단, 전체가 max_holdback_sec 이내이고 앞쪽 확정부가 1~3단어 미완결 고아 조각이면 통째 보류)
     cut_idx = len(word_list)
     for idx, w in enumerate(word_list):
@@ -464,7 +536,17 @@ def split_committed_and_holdback_words(
             cut_idx = idx
             break
     if 0 < cut_idx < len(word_list):
-        if cut_idx > 3 or float(word_list[0].start_sec) < earliest_hold_sec:
+        if is_ja:
+            cut_idx = _choose_ja_holdback_cut(
+                word_list,
+                base_cut=cut_idx,
+                earliest_hold_sec=earliest_hold_sec,
+                chunk_end_sec=float(chunk_end_sec),
+                speaker_breaks=speaker_breaks,
+            )
+            if cut_idx == 0:
+                return [], word_list
+        if cut_idx > 3 or float(word_list[0].start_sec) < earliest_hold_sec or (is_ja and cut_idx >= 2):
             return word_list[:cut_idx], word_list[cut_idx:]
 
     # 전체 청크가 holdback 구간보다 짧으면 다음 청크 문맥과 합칠 수 있도록 보류

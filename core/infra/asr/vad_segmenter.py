@@ -480,6 +480,49 @@ def _is_natural_ja_particle_boundary(prev2_tok: str, left_tok: str, right_tok: s
     return True
 
 
+def score_ja_word_boundary(
+    prev2_tok: str,
+    left_tok: str,
+    right_tok: str,
+    b_gap: float,
+    *,
+    pause_gap: float = 0.42,
+) -> tuple[float, str]:
+    """일본어 인접 토큰 경계(left_tok | right_tok)의 분할 비용과 판별 사유를 계산합니다."""
+    score = 0.0
+    reason = "shifted_clean"
+
+    if left_tok.endswith(("。", "！", "？", ".", "!", "?")):
+        score -= 8.0
+        reason = "punct"
+    elif left_tok.endswith(("、", ",", "：", ":")):
+        score -= 5.5
+        reason = "comma"
+    elif b_gap >= pause_gap:
+        score -= 4.5 + min(2.0, b_gap)
+        reason = "pause"
+    elif b_gap >= 0.18:
+        score -= 2.2
+        reason = "short_pause"
+
+    if _is_natural_ja_particle_boundary(prev2_tok, left_tok, right_tok):
+        score -= 2.6
+        if reason == "shifted_clean":
+            reason = "particle"
+
+    if _JA_SMALL_OR_LONG_HEAD_RE.search(right_tok) and b_gap < 0.36:
+        score += 11.0
+    if _JA_NUM_TAIL_RE.search(left_tok) and _JA_UNIT_HEAD_RE.search(right_tok) and b_gap < 0.28:
+        score += 10.5
+    if _JA_KANJI_TAIL_RE.search(left_tok) and _JA_KANJI_HEAD_RE.search(right_tok) and b_gap < 0.25:
+        short_kanji_pair = len(left_tok) <= 2 and len(right_tok) <= 2
+        score += 9.5 if short_kanji_pair else 6.0
+    if _JA_KATA_TAIL_RE.search(left_tok) and _JA_KATA_HEAD_RE.search(right_tok) and b_gap < 0.25:
+        score += 8.5
+
+    return score, reason
+
+
 def choose_ja_split_index(
     raw_items: Sequence[tuple[str, float, float, float]],
     *,
@@ -527,39 +570,13 @@ def choose_ja_split_index(
         prev2_tok = raw_items[k - 2][0].strip() if (k - group_start) >= 2 else ""
         b_gap = raw_items[k][1] - raw_items[k - 1][2]
 
-        score = 0.0
-        reason = "shifted_clean"
-
-        # 낮은 비용 (선호 분할점): 구두점 / 실제 음성 휴지 / 문맥 고려 조사 뒤
-        if left_tok.endswith(("。", "！", "？", ".", "!", "?")):
-            score -= 8.0
-            reason = "punct"
-        elif left_tok.endswith(("、", ",", "：", ":")):
-            score -= 5.5
-            reason = "comma"
-        elif b_gap >= pause_gap:
-            score -= 4.5 + min(2.0, b_gap)
-            reason = "pause"
-        elif b_gap >= 0.18:
-            score -= 2.2
-            reason = "short_pause"
-
-        if _is_natural_ja_particle_boundary(prev2_tok, left_tok, right_tok):
-            score -= 2.6
-            if reason == "shifted_clean":
-                reason = "particle"
-
-        # 높은 비용 (단어 내부 절단 억제 — 절대 금지는 아니며 대안 없을 시 비교 선택)
-        if _JA_SMALL_OR_LONG_HEAD_RE.search(right_tok) and b_gap < 0.28:
-            score += 11.0
-        if _JA_NUM_TAIL_RE.search(left_tok) and _JA_UNIT_HEAD_RE.search(right_tok) and b_gap < 0.28:
-            score += 10.5
-        if _JA_KANJI_TAIL_RE.search(left_tok) and _JA_KANJI_HEAD_RE.search(right_tok) and b_gap < 0.25:
-            # 짧은 한자 토큰 쌍(一|人, 血|液, 協|力) 내부 절단에 가장 높은 비용 부여
-            short_kanji_pair = len(left_tok) <= 2 and len(right_tok) <= 2
-            score += 9.5 if short_kanji_pair else 6.0
-        if _JA_KATA_TAIL_RE.search(left_tok) and _JA_KATA_HEAD_RE.search(right_tok) and b_gap < 0.25:
-            score += 8.5
+        score, reason = score_ja_word_boundary(
+            prev2_tok,
+            left_tok,
+            right_tok,
+            b_gap,
+            pause_gap=pause_gap,
+        )
 
         # 거리 및 소프트 상한 초과 페널티
         score += abs(k - base_idx) * 0.45

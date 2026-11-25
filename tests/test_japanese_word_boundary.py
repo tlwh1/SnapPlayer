@@ -167,3 +167,72 @@ def test_zh_and_ko_paths_remain_unchanged() -> None:
     ])
     cues_ko = split_words_to_cues(ko_words, lang="ko", max_dur=5.5, max_chars=22)
     assert "".join(c[2] for c in cues_ko).replace(" ", "") == "".join(w.text for w in ko_words).replace(" ", "")
+
+
+def test_p4d_chunk_holdback_prevents_ketsueki_and_ryouri_tte_splits() -> None:
+    # 1) YNEe6ld_vnk 16.82s 실사례 재현: `血` (15.36..16.82) | `液` (16.82..17.14)가 safe_cut=16.40에 걸쳐도 내부 절단 금지
+    coord = ChunkWordBoundaryCoordinator()
+    w0 = _mk_words([
+        ("一回", 13.94, 14.54), ("そぎ", 14.54, 14.76), ("落", 14.76, 14.84), ("とした", 14.84, 14.96), ("ら", 14.96, 14.98),
+        ("ちょっと", 14.98, 15.36), ("血", 15.36, 16.82), ("液", 16.82, 17.14), ("チ", 17.14, 17.24), ("ーム", 17.24, 17.42), ("さん", 17.42, 17.56),
+    ])
+    seg0 = AsrSegment(index=1, start_sec=13.94, end_sec=17.56, text="".join(w.text for w in w0), language="ja", words=w0)
+    com0 = coord.apply_trailing_holdback([seg0], chunk_end=18.0, is_final_chunk=False, language="ja")
+    hold_txt = "".join(w.text for w in coord.holdback_words)
+    com_txt = "".join(s.text for s in com0)
+    assert "血液" in hold_txt
+    assert not com_txt.endswith("血")
+
+    # 다음 청크(15.5~20.8s)가 겹쳐 도착하면 `血液チェック...`가 손실·중복 없이 이어져야 함
+    w1 = _mk_words([
+        ("あ、", 16.14, 16.56), ("ちょっと", 16.56, 16.68), ("血", 16.68, 16.84), ("液", 16.84, 17.16),
+        ("チェック", 17.16, 17.6), ("と", 17.6, 17.75), ("検査", 17.75, 18.2), ("戻したい", 18.2, 19.0),
+    ])
+    seg1 = AsrSegment(index=1, start_sec=16.14, end_sec=19.0, text="".join(w.text for w in w1), language="ja", words=w1)
+    rec1 = coord.reconcile_leading_segments([seg1], chunk_start=15.5, language="ja")
+    assert any("血液チェック" in s.text for s in rec1)
+
+    # 2) GZRCpEGmhS0 16.70s 실사례 재현: `堀本さん料理 | ってどういう...` -> 소문자 'っ' 조사 직전 분리 회피
+    coord2 = ChunkWordBoundaryCoordinator()
+    gw0 = _mk_words([
+        ("堀本", 15.26, 15.65), ("さん", 15.65, 15.95), ("料", 15.95, 16.21), ("理", 16.21, 16.70),
+        ("って", 16.70, 16.80), ("どう", 16.80, 16.96), ("いう", 16.96, 17.04), ("意味", 17.04, 17.10),
+        ("ですか", 17.10, 17.26), ("待って", 17.26, 17.62), ("俺", 17.62, 17.88),
+    ])
+    gseg0 = AsrSegment(index=1, start_sec=15.26, end_sec=17.88, text="".join(w.text for w in gw0), language="ja", words=gw0)
+    gcom0 = coord2.apply_trailing_holdback([gseg0], chunk_end=18.0, is_final_chunk=False, language="ja")
+    ghold_txt = "".join(w.text for w in coord2.holdback_words)
+    gcom_txt = "".join(s.text for s in gcom0)
+    assert not ghold_txt.startswith("って")
+    assert ("料理って" in gcom_txt) or ("料理って" in ghold_txt)
+
+
+def test_p4d_preserves_speaker_boundary_silence_and_seek_reset() -> None:
+    # 1) 청크 경계 직전 화자 전환(S1 -> S2) 시 화자 경계에서 holdback 분리 및 병합 금지
+    coord = ChunkWordBoundaryCoordinator()
+    w_s1 = _mk_words([("今日", 15.0, 15.5), ("の", 15.5, 15.7), ("会議", 15.7, 16.3), ("は", 16.3, 16.5), ("終わりです", 16.5, 16.8)])
+    w_s2 = _mk_words([("ありがとう", 16.9, 17.4), ("ございます", 17.4, 17.85)])
+    seg1 = AsrSegment(index=1, start_sec=15.0, end_sec=16.8, text="今日の会議は終わりです", language="ja", speaker="S1", words=w_s1)
+    seg2 = AsrSegment(index=2, start_sec=16.9, end_sec=17.85, text="ありがとうございます", language="ja", speaker="S2", words=w_s2)
+    com0 = coord.apply_trailing_holdback([seg1, seg2], chunk_end=18.0, is_final_chunk=False, language="ja")
+    assert com0 and all(s.speaker == "S1" for s in com0)
+    assert [w.text for w in coord.holdback_words] == ["ありがとう", "ございます"]
+
+    # 2) Seek / generation 변경 시 reset()으로 이전 holdback 완전 초기화 + 긴 무음 뒤 새 발화 오염 없음
+    coord.reset()
+    assert coord.holdback_words == []
+    assert coord.committed_tail_words == []
+    assert coord.has_continuous_anchor(60.0) is False
+
+    w_after = _mk_words([("新しい", 60.2, 60.7), ("シーン", 60.7, 61.2), ("です。", 61.2, 61.6)])
+    seg_after = AsrSegment(index=1, start_sec=60.2, end_sec=61.6, text="新しいシーンです。", language="ja", speaker="S1", words=w_after)
+    rec_after = coord.reconcile_leading_segments([seg_after], chunk_start=60.0, language="ja")
+    assert len(rec_after) == 1 and rec_after[0].text == "新しいシーンです。"
+
+    # 3) 料理 중복 재인식 및 긴 무음 뒤 정상 flush
+    w_dup = _mk_words([("料", 15.9, 16.2), ("理", 16.2, 16.6), ("の", 16.6, 16.75), ("量", 16.75, 17.1), ("です。", 17.1, 17.5)])
+    seg_dup = AsrSegment(index=1, start_sec=15.9, end_sec=17.5, text="料理の量です。", language="ja", words=w_dup)
+    # 17.5 -> 20.0 (끝 무음 2.5s >= silence_flush_margin_sec) => holdback 없이 전량 확정
+    com_silent = coord.apply_trailing_holdback([seg_dup], chunk_end=20.0, is_final_chunk=False, language="ja")
+    assert len(com_silent) == 1 and coord.holdback_words == []
+

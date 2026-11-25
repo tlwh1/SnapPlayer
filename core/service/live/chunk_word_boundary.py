@@ -9,7 +9,11 @@ from __future__ import annotations
 from typing import Optional, Sequence
 
 from core.domain.models import AsrSegment, AsrWord
-from core.infra.asr.vad_segmenter import split_words_to_cues
+from core.infra.asr.vad_segmenter import (
+    default_max_chars_for_lang,
+    is_cjk_language,
+    split_words_to_cues,
+)
 from core.infra.asr.word_stitcher import (
     TimeAwareWordStitcher,
     split_committed_and_holdback_words,
@@ -94,43 +98,61 @@ class ChunkWordBoundaryCoordinator:
             or self.holdback_lang
             or "en"
         )
-        cues = split_words_to_cues(
-            word_list,
-            lang=eff_lang,
-            max_dur=5.4,
-            pause_gap=0.45,
-            max_chars=78,
-        )
-        if not cues:
-            return []
+        max_chars = default_max_chars_for_lang(eff_lang) if is_cjk_language(eff_lang) else 78
+
+        # 템플릿 세그먼트에 복수 화자가 있으면 화자 전환 경계를 먼저 분리해 큐 병합을 방지
+        distinct_speakers = {getattr(s, "speaker", "") for s in (template_segments or []) if getattr(s, "speaker", "")}
+        if len(distinct_speakers) > 1:
+            word_groups: list[tuple[str, list[AsrWord]]] = []
+            for w in word_list:
+                ref = self._find_nearest_template(float(w.start_sec), float(w.end_sec), template_segments)
+                spk = (getattr(ref, "speaker", "") if ref is not None else "") or default_meta[0]
+                if not word_groups or word_groups[-1][0] != spk:
+                    word_groups.append((spk, [w]))
+                else:
+                    word_groups[-1][1].append(w)
+        else:
+            word_groups = [("", word_list)]
 
         rebuilt: list[AsrSegment] = []
-        for idx, (c_start, c_end, c_text, _avg_p, c_words) in enumerate(cues, start=1):
-            cleaned = (c_text or "").strip()
-            if not cleaned:
-                continue
-            ref = self._find_nearest_template(float(c_start), float(c_end), template_segments)
-            spk = getattr(ref, "speaker", "") if ref is not None else default_meta[0]
-            gender = getattr(ref, "speaker_gender", "") if ref is not None else default_meta[1]
-            voice_id = getattr(ref, "voice_id", "") if ref is not None else default_meta[2]
-            avg_lp = getattr(ref, "avg_logprob", None) if ref is not None else None
-            no_sp = getattr(ref, "no_speech_prob", None) if ref is not None else None
-            rebuilt.append(
-                AsrSegment(
-                    index=idx,
-                    start_sec=round(float(c_start), 3),
-                    end_sec=round(max(float(c_start) + 0.05, float(c_end)), 3),
-                    text=cleaned,
-                    language=eff_lang,
-                    avg_logprob=avg_lp,
-                    no_speech_prob=no_sp,
-                    words=list(c_words),
-                    speaker=spk,
-                    speaker_gender=gender,
-                    voice_id=voice_id,
-                    speech_onset_sec=round(float(c_start), 3),
-                )
+        next_idx = 1
+        for _group_spk, group_words in word_groups:
+            cues = split_words_to_cues(
+                group_words,
+                lang=eff_lang,
+                max_dur=5.4,
+                pause_gap=0.45,
+                max_chars=max_chars,
             )
+            if not cues:
+                continue
+            for c_start, c_end, c_text, _avg_p, c_words in cues:
+                cleaned = (c_text or "").strip()
+                if not cleaned:
+                    continue
+                ref = self._find_nearest_template(float(c_start), float(c_end), template_segments)
+                spk = getattr(ref, "speaker", "") if ref is not None else default_meta[0]
+                gender = getattr(ref, "speaker_gender", "") if ref is not None else default_meta[1]
+                voice_id = getattr(ref, "voice_id", "") if ref is not None else default_meta[2]
+                avg_lp = getattr(ref, "avg_logprob", None) if ref is not None else None
+                no_sp = getattr(ref, "no_speech_prob", None) if ref is not None else None
+                rebuilt.append(
+                    AsrSegment(
+                        index=next_idx,
+                        start_sec=round(float(c_start), 3),
+                        end_sec=round(max(float(c_start) + 0.05, float(c_end)), 3),
+                        text=cleaned,
+                        language=eff_lang,
+                        avg_logprob=avg_lp,
+                        no_speech_prob=no_sp,
+                        words=list(c_words),
+                        speaker=spk,
+                        speaker_gender=gender,
+                        voice_id=voice_id,
+                        speech_onset_sec=round(float(c_start), 3),
+                    )
+                )
+                next_idx += 1
         return rebuilt
 
     @staticmethod
@@ -256,8 +278,15 @@ class ChunkWordBoundaryCoordinator:
         tail_segs = seg_list[tail_seg_idx:]
 
         tail_words: list[AsrWord] = []
+        speaker_breaks_set: set[int] = set()
+        prev_spk: Optional[str] = None
         for s in tail_segs:
+            cur_spk = (getattr(s, "speaker", "") or "").strip()
+            if tail_words and prev_spk and cur_spk and cur_spk != prev_spk:
+                speaker_breaks_set.add(len(tail_words))
             tail_words.extend(s.words)
+            if cur_spk:
+                prev_spk = cur_spk
 
         committed_words, hold_words = split_committed_and_holdback_words(
             tail_words,
@@ -266,6 +295,8 @@ class ChunkWordBoundaryCoordinator:
             holdback_sec=self.holdback_sec,
             max_holdback_sec=self.max_holdback_sec,
             silence_flush_margin_sec=self.silence_flush_margin_sec,
+            language=eff_lang,
+            speaker_breaks=frozenset(speaker_breaks_set) if speaker_breaks_set else None,
         )
 
         if hold_words:
