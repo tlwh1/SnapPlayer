@@ -1,0 +1,321 @@
+{
+  "rows": [
+    {
+      "id": "xe_116s_wsola_cap_cross",
+      "note": "XeSu9fBJ2sI 116.68s: 1.42x WSOLA 상한 초과(5.40s/3.52s) -> 폐루프 축약 후 슬롯 내 정렬",
+      "slotSec": 3.52,
+      "variants": {
+        "before_no_iso": {
+          "file": "xe_116s_wsola_cap_cross_before_no_iso.wav",
+          "text": "잠자는 미녀가 동전이 앞면이 나올 확률이 절반이라고 말해야 하는 간단한 이유는,",
+          "rawDurationSec": 5.404,
+          "outputDurationSec": 3.405,
+          "appliedSpeed": 1.71,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 3.405,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.38,
+            "peakDbfs": -7.59,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -42.18
+          }
+        },
+        "after_no_iso": {
+          "file": "xe_116s_wsola_cap_cross_after_no_iso.wav",
+          "text": "잠자는 미녀가 동전 앞면 확률이 절반이라고 말해야 하는 간단한 이유는,",
+          "rawDurationSec": 4.71,
+          "outputDurationSec": 3.405,
+          "appliedSpeed": 1.49,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 3.405,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.19,
+            "peakDbfs": -7.93,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -38.94
+          }
+        },
+        "before_wsola": {
+          "file": "xe_116s_wsola_cap_cross_before_wsola.wav",
+          "text": "잠자는 미녀가 동전이 앞면이 나올 확률이 절반이라고 말해야 하는 간단한 이유는,",
+          "rawDurationSec": 5.427,
+          "outputDurationSec": 3.398,
+          "appliedSpeed": 1.71,
+          "isochronous": true,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 3.398,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.3,
+            "peakDbfs": -9.09,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -34.64
+          }
+        },
+        "after_wsola": {
+          "file": "xe_116s_wsola_cap_cross_after_wsola.wav",
+          "text": "잠자는 미녀가 동전 앞면 확률이 절반이라고 말해야 하는 간단한 이유는,",
+          "rawDurationSec": 4.654,
+          "outputDurationSec": 3.503,
+          "appliedSpeed": 1.43,
+          "isochronous": true,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 3.503,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.98,
+            "peakDbfs": -9.55,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -44.37
+          }
+        }
+      }
+    },
+    {
+      "id": "xe_109s_target_cross",
+      "note": "XeSu9fBJ2sI 109.09s: 1.35x 목표 상한 초과(3.57s/2.575s) -> 간결화 후 자연 배속 구간 진입",
+      "slotSec": 2.575,
+      "variants": {
+        "before_no_iso": {
+          "file": "xe_109s_target_cross_before_no_iso.wav",
+          "text": "그녀의 입장에서 보면 답은 3분의 1이라고 할 수 있겠네요.",
+          "rawDurationSec": 3.729,
+          "outputDurationSec": 2.494,
+          "appliedSpeed": 1.61,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 2.494,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.65,
+            "peakDbfs": -9.15,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -45.0
+          }
+        },
+        "after_no_iso": {
+          "file": "xe_109s_target_cross_after_no_iso.wav",
+          "text": "그녀의 입장에서 보면 답은 3분의 1이에요.",
+          "rawDurationSec": 2.605,
+          "outputDurationSec": 2.605,
+          "appliedSpeed": 1.08,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 2.605,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -24.56,
+            "peakDbfs": -6.9,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -60.91
+          }
+        },
+        "before_wsola": {
+          "file": "xe_109s_target_cross_before_wsola.wav",
+          "text": "그녀의 입장에서 보면 답은 3분의 1이라고 할 수 있겠네요.",
+          "rawDurationSec": 3.637,
+          "outputDurationSec": 2.571,
+          "appliedSpeed": 1.52,
+          "isochronous": true,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 2.571,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -24.92,
+            "peakDbfs": -8.84,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -48.17
+          }
+        },
+        "after_wsola": {
+          "file": "xe_109s_target_cross_after_wsola.wav",
+          "text": "그녀의 입장에서 보면 답은 3분의 1이에요.",
+          "rawDurationSec": 2.596,
+          "outputDurationSec": 2.596,
+          "appliedSpeed": 1.08,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 2.596,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.54,
+            "peakDbfs": -8.67,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -61.79
+          }
+        }
+      }
+    },
+    {
+      "id": "xe_95s_specific_preserved",
+      "note": "XeSu9fBJ2sI 95.91s: 'specific question' 의미 보존('정확히 뭘') 대조",
+      "slotSec": 3.0,
+      "variants": {
+        "before_no_iso": {
+          "file": "xe_95s_specific_preserved_before_no_iso.wav",
+          "text": "제 생각에 이건 그녀에게 어떤 구체적인 질문을 하느냐에 따라 크게 달라지는 것 같아요.",
+          "rawDurationSec": 5.81,
+          "outputDurationSec": 3.517,
+          "appliedSpeed": 1.78,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 3.517,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.34,
+            "peakDbfs": -9.96,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -41.08
+          }
+        },
+        "after_no_iso": {
+          "file": "xe_95s_specific_preserved_after_no_iso.wav",
+          "text": "그녀에게 정확히 뭘 묻느냐에 따라 달라지는 것 같아요.",
+          "rawDurationSec": 3.254,
+          "outputDurationSec": 2.901,
+          "appliedSpeed": 1.21,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 2.901,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -24.67,
+            "peakDbfs": -8.36,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -44.07
+          }
+        },
+        "before_wsola": {
+          "file": "xe_95s_specific_preserved_before_wsola.wav",
+          "text": "제 생각에 이건 그녀에게 어떤 구체적인 질문을 하느냐에 따라 크게 달라지는 것 같아요.",
+          "rawDurationSec": 5.73,
+          "outputDurationSec": 3.447,
+          "appliedSpeed": 1.78,
+          "isochronous": true,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 3.447,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -24.25,
+            "peakDbfs": -7.86,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -39.94
+          }
+        },
+        "after_wsola": {
+          "file": "xe_95s_specific_preserved_after_wsola.wav",
+          "text": "그녀에게 정확히 뭘 묻느냐에 따라 달라지는 것 같아요.",
+          "rawDurationSec": 3.209,
+          "outputDurationSec": 2.978,
+          "appliedSpeed": 1.16,
+          "isochronous": true,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 2.978,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -24.12,
+            "peakDbfs": -7.92,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -47.87
+          }
+        }
+      }
+    },
+    {
+      "id": "ja_3q_65s_natural_ko",
+      "note": "3qJXDMMXUpI 65.18s P4-B/D 경계 통합 후 한국어 더빙 자연성 샘플",
+      "slotSec": 5.2,
+      "variants": {
+        "before_no_iso": {
+          "file": "ja_3q_65s_natural_ko_before_no_iso.wav",
+          "text": "훈련 전까지는 모든 소개 같은 거 전부 혼자서 다 준비했거든.",
+          "rawDurationSec": 3.679,
+          "outputDurationSec": 3.679,
+          "appliedSpeed": 1.08,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 3.679,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -24.78,
+            "peakDbfs": -9.93,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -42.99
+          }
+        },
+        "after_no_iso": {
+          "file": "ja_3q_65s_natural_ko_after_no_iso.wav",
+          "text": "훈련 전엔 소개를 혼자서 전부 준비했어요.",
+          "rawDurationSec": 2.335,
+          "outputDurationSec": 2.335,
+          "appliedSpeed": 1.08,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 2.335,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.75,
+            "peakDbfs": -10.25,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -59.8
+          }
+        },
+        "before_wsola": {
+          "file": "ja_3q_65s_natural_ko_before_wsola.wav",
+          "text": "훈련 전까지는 모든 소개 같은 거 전부 혼자서 다 준비했거든.",
+          "rawDurationSec": 3.757,
+          "outputDurationSec": 3.757,
+          "appliedSpeed": 1.08,
+          "isochronous": false,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 3.757,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.84,
+            "peakDbfs": -9.49,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -43.74
+          }
+        },
+        "after_wsola": {
+          "file": "ja_3q_65s_natural_ko_after_wsola.wav",
+          "text": "훈련 전엔 소개를 혼자서 전부 준비했어요.",
+          "rawDurationSec": 2.369,
+          "outputDurationSec": 2.733,
+          "appliedSpeed": 0.93,
+          "isochronous": true,
+          "effectiveSpeedCap": 1.58,
+          "acoustic": {
+            "durationSec": 2.733,
+            "sampleRate": 44100,
+            "channels": 1,
+            "rmsDbfs": -25.17,
+            "peakDbfs": -10.46,
+            "clippedSamples": 0,
+            "tail100msRmsDbfs": -60.4
+          }
+        }
+      }
+    }
+  ],
+  "note": "AI 에이전트는 물리 청취 불가; WAV 파일 생성 및 객관 음향 지표(길이/RMS/Peak/Clipping)만 실측"
+}

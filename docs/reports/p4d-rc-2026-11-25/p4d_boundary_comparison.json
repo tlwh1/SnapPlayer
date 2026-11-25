@@ -1,0 +1,189 @@
+{
+  "totalElapsedSec": 52.65,
+  "rssMb": 1085.2,
+  "videos": [
+    {
+      "videoId": "3qJXDMMXUpI",
+      "durationAnalyzedSec": 108.0,
+      "elapsedSec": 11.22,
+      "preP4BBoundary": {
+        "word_internal_split": 0,
+        "chunk_boundary_missing": 0,
+        "duplicate_recognition": 0,
+        "homophone_or_low_conf": 0,
+        "proper_noun_issue": 0,
+        "number_unit_issue": 0,
+        "silence_hallucination": 11,
+        "timestamp_anomaly": 0
+      },
+      "postP4BOnlyBoundary": {
+        "segmentCount": 23,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [],
+        "smallKanaLeadingSplits": [],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 0
+      },
+      "postP4DBoundary": {
+        "segmentCount": 23,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [],
+        "smallKanaLeadingSplits": [],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 0
+      },
+      "spotChecks": [
+        {
+          "start": 69.46,
+          "end": 73.74,
+          "text": "全部一人で準備するつもりでいたんですけれども"
+        },
+        {
+          "start": 86.86,
+          "end": 88.82,
+          "text": "自分一人で考えていたのでは"
+        },
+        {
+          "start": 91.72,
+          "end": 93.18,
+          "text": "一人ではやらなくていいんだ"
+        }
+      ],
+      "concatCharCount": 355
+    },
+    {
+      "videoId": "GZRCpEGmhS0",
+      "durationAnalyzedSec": 180.0,
+      "elapsedSec": 15.13,
+      "preP4BBoundary": {
+        "word_internal_split": 4,
+        "chunk_boundary_missing": 0,
+        "duplicate_recognition": 1,
+        "homophone_or_low_conf": 0,
+        "proper_noun_issue": 0,
+        "number_unit_issue": 0,
+        "silence_hallucination": 40,
+        "timestamp_anomaly": 0
+      },
+      "postP4BOnlyBoundary": {
+        "segmentCount": 67,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [
+          {
+            "atSec": 97.56,
+            "gapSec": 0.0,
+            "prev": "料理",
+            "cur": "料理の量って"
+          }
+        ],
+        "smallKanaLeadingSplits": [
+          {
+            "atSec": 16.7,
+            "gapSec": 0.0,
+            "prev": "堀本さん料理",
+            "cur": "ってどういう意味ですかあー待って俺それ知"
+          }
+        ],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 2
+      },
+      "postP4DBoundary": {
+        "segmentCount": 69,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [
+          {
+            "atSec": 97.56,
+            "gapSec": 0.0,
+            "prev": "料理",
+            "cur": "料理の量って"
+          }
+        ],
+        "smallKanaLeadingSplits": [],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 1
+      },
+      "spotChecks": [
+        {
+          "start": 4.7,
+          "end": 6.62,
+          "text": "データベース化してありますので"
+        },
+        {
+          "start": 15.255,
+          "end": 16.8,
+          "text": "堀本さん料理って"
+        },
+        {
+          "start": 86.2,
+          "end": 88.58,
+          "text": "そうなんですよねこれ堀本さんご存知でしたけど"
+        },
+        {
+          "start": 102.06,
+          "end": 105.12,
+          "text": "そっかそっかなから断りに合うようにするみたいな意味かってこと"
+        }
+      ],
+      "concatCharCount": 1232
+    },
+    {
+      "videoId": "YNEe6ld_vnk",
+      "durationAnalyzedSec": 180.0,
+      "elapsedSec": 26.26,
+      "preP4BBoundary": {
+        "word_internal_split": 1,
+        "chunk_boundary_missing": 0,
+        "duplicate_recognition": 0,
+        "homophone_or_low_conf": 0,
+        "proper_noun_issue": 0,
+        "number_unit_issue": 0,
+        "silence_hallucination": 0,
+        "timestamp_anomaly": 0
+      },
+      "postP4BOnlyBoundary": {
+        "segmentCount": 87,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [
+          {
+            "atSec": 16.82,
+            "gapSec": 0.0,
+            "prev": "くるってわけ一回そぎ落としたらちょっと血",
+            "cur": "液チェックと検査戻したい"
+          },
+          {
+            "atSec": 156.09,
+            "gapSec": 0.0,
+            "prev": "深澤みんなだってルンボ欲しい人でしょ、今",
+            "cur": "佐藂ルーバー…"
+          }
+        ],
+        "smallKanaLeadingSplits": [],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 2
+      },
+      "postP4DBoundary": {
+        "segmentCount": 87,
+        "katakanaInternalSplits": [],
+        "kanjiAdjacentLowGapSplits": [
+          {
+            "atSec": 156.09,
+            "gapSec": 0.0,
+            "prev": "深澤みんなだってルンボ欲しい人でしょ、今",
+            "cur": "佐藂ルーバー…"
+          }
+        ],
+        "smallKanaLeadingSplits": [],
+        "targetedPatternSplits": [],
+        "totalBoundaryAnomalies": 1
+      },
+      "spotChecks": [
+        {
+          "start": 15.36,
+          "end": 20.72,
+          "text": "血液チェックと検査戻したい"
+        }
+      ],
+      "concatCharCount": 1141
+    }
+  ]
+}

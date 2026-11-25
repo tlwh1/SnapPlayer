@@ -1,0 +1,103 @@
+{
+  "chromeExe": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "autoplayCheck": {
+    "stateBefore": "suspended",
+    "sampleRate": 48000
+  },
+  "postGestureCheck": {
+    "stateAfter": "running"
+  },
+  "uiDomCheck": {
+    "defaultsAllOff": true,
+    "initialHudText": "더빙 끔",
+    "noticeVisibleForQwen": true
+  },
+  "browserE2e": {
+    "videoDurationSec": 18,
+    "offReadiness": {
+      "ready": true,
+      "reason": "dubbing_disabled",
+      "targetIndex": -1
+    },
+    "silenceBypass": {
+      "ready": true,
+      "reason": "initial_silence",
+      "targetIndex": 0
+    },
+    "preGate": {
+      "ready": false,
+      "reason": "awaiting_first_dub",
+      "targetIndex": 0
+    },
+    "postGate": {
+      "ready": true,
+      "reason": "first_dub_ready",
+      "targetIndex": 0
+    },
+    "observedSpeaking": true,
+    "observedDucked": true,
+    "rateDuring125": 1.25,
+    "afterPauseSpeaking": -1,
+    "afterSeekSpeakingIdx": 2,
+    "errMsgCaptured": "Simulated 500",
+    "maxConcurrentNative": 1,
+    "telemetry": {
+      "enabled": true,
+      "contiguousReadyUntilSec": 15.175,
+      "bufferSec": 0,
+      "productionRate": null,
+      "inflightCount": 0,
+      "cachedCount": 3,
+      "synthCount": 3,
+      "lastSynthMs": 0,
+      "lastClipMeta": {
+        "rawDurationSec": 1.9,
+        "adjustedDurationSec": 1.9,
+        "targetDurationSec": 2.5,
+        "requiredSpeed": 0.76,
+        "appliedSpeed": 1.08,
+        "baseSpeed": 1.08,
+        "isochronous": false,
+        "effectiveSpeedCap": 1.58,
+        "requiredRatioCap": 1.463,
+        "synthMs": 0,
+        "cached": true
+      },
+      "closedLoopRecompress": false,
+      "isochronousMode": false,
+      "closedLoopInflightCount": 0,
+      "requiredDeadlineSlackSec": 2.85,
+      "engineSpeedProfile": {
+        "engineId": "supertonic",
+        "closedLoopEligible": true,
+        "supportsNativeSpeed": true,
+        "nativeSpeedCap": 1.58,
+        "wsolaStretchCap": 1.42,
+        "isIsochronous": false,
+        "effectiveSpeedCap": 1.58,
+        "requiredRatioCap": 1.463
+      },
+      "condenseStats": {
+        "attempts": 0,
+        "accepted": 0,
+        "playedCondensedCount": 0,
+        "rejected": 0,
+        "rejectedQuality": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "skippedDeadline": 0,
+        "skippedEngine": 0,
+        "skippedPrePlayback": 0,
+        "acceptedCapCross": 0,
+        "acceptedTargetCross": 0,
+        "acceptedGain": 0,
+        "rejectedSmallGain": 0,
+        "rejectedNotShorter": 0,
+        "rejectedAdjustedWorse": 0
+      }
+    },
+    "hasBgmPreserver": true,
+    "statusSampleCount": 15
+  },
+  "passed": true
+}
