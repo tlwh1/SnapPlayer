@@ -1209,7 +1209,7 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
   assert.match(appJs, /state\.liveSessionId\s*\|\|\s*state\.liveExportSessionId\s*\|\|\s*null/);
   assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=20261123_3/);
   assert.match(indexHtml, /\/static\/modules\/bgm-preserver\.js\?v=20261124_\d+/);
-  assert.match(indexHtml, /\/static\/app\.js\?v=20261124_\d+/);
+  assert.match(indexHtml, /\/static\/app\.js\?v=2026112[45]_\d+/);
   assert.match(indexHtml, /\/static\/style\.css\?v=20261124_\d+/);
 
   const elems = new Map();

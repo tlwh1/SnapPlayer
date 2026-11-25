@@ -187,6 +187,11 @@ class PlayerSeekRequest(BaseModel):
 class PlayerHeartbeatRequest(BaseModel):
     position_sec: float
     paused: bool = False
+    playback_rate: float = 1.0
+    tts_ready_until_sec: Optional[float] = None
+    tts_buffer_sec: Optional[float] = None
+    tts_production_rate: Optional[float] = None
+    tts_active: bool = False
 
 
 class GlossaryExtractRequest(BaseModel):

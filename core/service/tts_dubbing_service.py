@@ -6,6 +6,7 @@ import inspect
 import io
 import re
 import threading
+import time
 import wave
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -177,6 +178,8 @@ class TtsClipResult:
     sample_rate: int
     cached: bool = False
     isochronous_applied: bool = False
+    raw_duration_sec: float = 0.0
+    synth_elapsed_ms: float = 0.0
 
 
 class TtsDubbingService:
@@ -232,6 +235,8 @@ class TtsDubbingService:
                 sample_rate=item.sample_rate,
                 cached=True,
                 isochronous_applied=item.isochronous_applied,
+                raw_duration_sec=item.raw_duration_sec,
+                synth_elapsed_ms=0.0,
             )
 
     def _cache_put(self, key: tuple[Any, ...], result: TtsClipResult) -> None:
@@ -417,6 +422,7 @@ class TtsDubbingService:
 
             engine = self._registry.get(clean_engine)
             supports_dur_ctrl = bool(getattr(engine, "supports_duration_control", False))
+            t_synth_start = time.perf_counter()
             raw_wave, sr = self._invoke_synth(
                 engine,
                 clean_text,
@@ -439,6 +445,7 @@ class TtsDubbingService:
 
             applied_speed = base_speed
             active_dur = trimmed.size / float(sr)
+            raw_active_dur = active_dur
             isochronous_applied = supports_dur_ctrl and target_dur >= 0.45
 
             # 범용 등시성(Isochronous) 발화 길이 예산 맞춤:
@@ -498,6 +505,7 @@ class TtsDubbingService:
                             applied_speed = target_speed
 
             wav_bytes = encode_wav_pcm16(trimmed, sr)
+            synth_elapsed_ms = max(0.0, (time.perf_counter() - t_synth_start) * 1000.0)
             result = TtsClipResult(
                 wav_bytes=wav_bytes,
                 duration_sec=round(float(active_dur), 3),
@@ -505,6 +513,8 @@ class TtsDubbingService:
                 sample_rate=int(sr),
                 cached=False,
                 isochronous_applied=isochronous_applied,
+                raw_duration_sec=round(float(raw_active_dur), 3),
+                synth_elapsed_ms=round(float(synth_elapsed_ms), 1),
             )
             self._cache_put(cache_key, result)
             return result

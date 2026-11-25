@@ -142,6 +142,8 @@ class LiveStatePersistence:
                 s._locked_source_lang = effective_saved.detected_language
         for iv_s, iv_e in effective_saved.intervals:
             s._intervals.add(iv_s, iv_e)
+            if hasattr(s, "_asr_intervals"):
+                s._asr_intervals.add(iv_s, iv_e)
         s._segments = []
         s._next_seg_id = 1
         s._merge_and_collect_new_locked(list(effective_saved.segments))

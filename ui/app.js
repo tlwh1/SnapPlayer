@@ -6854,18 +6854,32 @@ function jumpLiveVideoTo(targetSec, autoPlay = false) {
 async function sendLiveHeartbeat() {
   if (!state.liveSessionId) return;
   const video = el("liveVideo");
+  const ttsTelemetry = liveTtsDubber?.getTelemetry?.();
   try {
+    const payload = {
+      position_sec: Number(video.currentTime || 0),
+      paused: Boolean(video.paused),
+      playback_rate: Number(video.playbackRate || 1.0),
+      tts_active: Boolean(ttsTelemetry?.enabled),
+    };
+    if (ttsTelemetry?.enabled) {
+      payload.tts_ready_until_sec = ttsTelemetry.contiguousReadyUntilSec;
+      payload.tts_buffer_sec = ttsTelemetry.bufferSec;
+      if (ttsTelemetry.productionRate !== null && ttsTelemetry.productionRate !== undefined) {
+        payload.tts_production_rate = ttsTelemetry.productionRate;
+      }
+    }
     const res = await fetch(`/api/player/sessions/${state.liveSessionId}/heartbeat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        position_sec: Number(video.currentTime || 0),
-        paused: Boolean(video.paused),
-      }),
+      body: JSON.stringify(payload),
     });
     if (res.ok) {
       const data = await res.json();
       state.liveIntervals = data.covered_intervals || state.liveIntervals;
+      if (data.telemetry) {
+        state.liveTelemetry = data.telemetry;
+      }
       setBufferedAheadLabel(data.buffered_ahead_sec || 0);
       if (!state.liveWorkActive && state.liveWorkPhase === "ready" && data.buffer_percent !== undefined) {
         setLiveWorkProgress({

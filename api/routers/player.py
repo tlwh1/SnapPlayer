@@ -279,7 +279,15 @@ def heartbeat_player_session(session_id: str, req: PlayerHeartbeatRequest) -> di
     session = srv.player_manager.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
-    return session.heartbeat(req.position_sec, paused=req.paused)
+    return session.heartbeat(
+        req.position_sec,
+        paused=req.paused,
+        playback_rate=req.playback_rate,
+        tts_ready_until_sec=req.tts_ready_until_sec,
+        tts_buffer_sec=req.tts_buffer_sec,
+        tts_production_rate=req.tts_production_rate,
+        tts_active=req.tts_active,
+    )
 
 
 @router.post("/api/player/sessions/{session_id}/enable-speaker-analysis")

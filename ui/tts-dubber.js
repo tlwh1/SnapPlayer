@@ -194,6 +194,40 @@
     return segEnd;
   }
 
+  function computeTtsContiguousReadyUntil(
+    segments,
+    isSegmentReadyFn,
+    currentTime = 0,
+    subtitleOffsetSec = 0,
+    resolveTextFn = resolveSegmentTtsText
+  ) {
+    const cur = Math.max(0, Number(currentTime || 0));
+    if (!Array.isArray(segments) || !segments.length) return cur;
+    const off = Number(subtitleOffsetSec || 0);
+    let readyUntil = cur;
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      const sStart = getSegmentSyncStart(seg, off);
+      const sEnd = Math.max(sStart + 0.4, Number(seg?.end_sec || 0) + off);
+      if (sEnd <= cur) continue;
+      const text = resolveTextFn(segments, i, off);
+      if (!text) {
+        readyUntil = Math.max(readyUntil, sEnd);
+        continue;
+      }
+      if (isSegmentReadyFn(seg, i, text)) {
+        readyUntil = Math.max(readyUntil, sEnd);
+      } else {
+        if (sStart > readyUntil) {
+          // 정상 무음 구간은 누락으로 취급하지 않고 다음 미합성 대사 시작점까지 준비된 것으로 계산
+          readyUntil = sStart;
+        }
+        break;
+      }
+    }
+    return Number(readyUntil.toFixed(3));
+  }
+
   function findActiveSegmentIndex(segments, timeSec, subtitleOffsetSec = 0, tailGraceSec = 0.2) {
     if (!Array.isArray(segments) || !segments.length) return -1;
     const t = Number(timeSec);
@@ -447,11 +481,18 @@
     const onSpeakingChange = options.onSpeakingChange || (() => {});
 
     const bufferCache = new Map(); // clipKey -> AudioBuffer | null(무음)
+    const clipMetaCache = new Map(); // clipKey -> { rawDurationSec, adjustedDurationSec, ... }
     const inflight = new Map(); // clipKey -> AbortController
     const failedClips = new Map(); // clipKey -> retryAllowedAtMs
     const triggeredKeys = new Set();
     const elementSources = new WeakMap();
     const speakerVoiceOverrides = new Map();
+    let synthCount = 0;
+    let lastSynthMs = null;
+    let lastClipMeta = null;
+    let ttsRateBaselineReady = null;
+    let ttsRateBaselineMs = null;
+    let ttsProductionRateEwma = null;
 
     let warmupCooldownUntil = 0;
     let synthCooldownUntil = 0;
@@ -895,15 +936,80 @@
       }
     }
 
-    function putBufferCache(key, value) {
+    function putBufferCache(key, value, meta = null) {
       if (bufferCache.has(key)) {
         bufferCache.delete(key);
       }
       bufferCache.set(key, value);
+      if (meta) {
+        clipMetaCache.delete(key);
+        clipMetaCache.set(key, meta);
+      }
       while (bufferCache.size > maxBufferEntries) {
         const oldestKey = bufferCache.keys().next().value;
         bufferCache.delete(oldestKey);
+        clipMetaCache.delete(oldestKey);
       }
+    }
+
+    function resetTelemetryRate() {
+      ttsRateBaselineReady = null;
+      ttsRateBaselineMs = null;
+      ttsProductionRateEwma = null;
+    }
+
+    function observeTtsRate(readyUntil, isWorking) {
+      const nowMs = Date.now();
+      if (ttsRateBaselineReady === null || ttsRateBaselineMs === null || readyUntil + 0.5 < ttsRateBaselineReady) {
+        ttsRateBaselineReady = readyUntil;
+        ttsRateBaselineMs = nowMs;
+        return;
+      }
+      const dtSec = (nowMs - ttsRateBaselineMs) / 1000;
+      if (dtSec < 0.25) return;
+      const deltaMedia = Math.max(0, readyUntil - ttsRateBaselineReady);
+      if (isWorking || deltaMedia > 0.05) {
+        const inst = Math.min(20, deltaMedia / dtSec);
+        ttsProductionRateEwma =
+          ttsProductionRateEwma === null ? inst : 0.35 * inst + 0.65 * ttsProductionRateEwma;
+      }
+      ttsRateBaselineReady = readyUntil;
+      ttsRateBaselineMs = nowMs;
+    }
+
+    function getTelemetry() {
+      const video = getVideo();
+      const curTime = Math.max(0, Number(video?.currentTime || 0));
+      const segments = getSegments();
+      const offsetSec = Number(getSubtitleOffsetSec() || 0);
+      const readyUntil = enabled
+        ? computeTtsContiguousReadyUntil(
+            segments,
+            (seg, idx, text) => {
+              const cap = computeSlotMaxDuration(segments, idx, offsetSec);
+              const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+              const segLang = normalizeTtsLang(seg?.target_lang || lang);
+              const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
+              return bufferCache.has(clipKey);
+            },
+            curTime,
+            offsetSec
+          )
+        : curTime;
+      if (enabled) {
+        observeTtsRate(readyUntil, inflight.size > 0);
+      }
+      return {
+        enabled,
+        contiguousReadyUntilSec: readyUntil,
+        bufferSec: Number(Math.max(0, readyUntil - curTime).toFixed(3)),
+        productionRate: ttsProductionRateEwma === null ? null : Number(ttsProductionRateEwma.toFixed(3)),
+        inflightCount: inflight.size,
+        cachedCount: bufferCache.size,
+        synthCount,
+        lastSynthMs,
+        lastClipMeta,
+      };
     }
 
     function abortAllInflight() {
@@ -1042,7 +1148,30 @@
         const ctx = ensureAudioGraph(true);
         if (!ctx) return;
         const decoded = await ctx.decodeAudioData(arrBuf);
-        putBufferCache(clipKey, decoded);
+        const rawDurHeader = Number(res.headers?.get?.("X-Substream-TTS-Raw-Duration"));
+        const adjDurHeader = Number(res.headers?.get?.("X-Substream-TTS-Duration"));
+        const spdHeader = Number(res.headers?.get?.("X-Substream-TTS-Speed"));
+        const synthMsHeader = Number(res.headers?.get?.("X-Substream-TTS-Synth-Ms"));
+        const rawDurationSec = Number.isFinite(rawDurHeader) && rawDurHeader > 0 ? rawDurHeader : Number(decoded.duration || 0);
+        const adjustedDurationSec = Number.isFinite(adjDurHeader) && adjDurHeader > 0 ? adjDurHeader : Number(decoded.duration || 0);
+        const slotBudgetSec = targetDurationSec || (maxDurationSec > 0 ? maxDurationSec : null);
+        const clipMeta = {
+          rawDurationSec: Number(rawDurationSec.toFixed(3)),
+          adjustedDurationSec: Number(adjustedDurationSec.toFixed(3)),
+          targetDurationSec: slotBudgetSec,
+          requiredSpeed:
+            rawDurationSec > 0 && slotBudgetSec > 0
+              ? Number((rawDurationSec / slotBudgetSec).toFixed(3))
+              : null,
+          appliedSpeed: Number.isFinite(spdHeader) && spdHeader > 0 ? spdHeader : speed,
+          synthMs: Number.isFinite(synthMsHeader) && synthMsHeader >= 0 ? synthMsHeader : 0,
+          cached: res.headers?.get?.("X-Substream-TTS-Cache") === "hit",
+        };
+        synthCount += 1;
+        lastSynthMs = clipMeta.synthMs;
+        lastClipMeta = clipMeta;
+        putBufferCache(clipKey, decoded, clipMeta);
+        if (enabled) getTelemetry();
         failedClips.delete(clipKey);
         warmedUp = true;
       } catch (err) {
@@ -1505,6 +1634,7 @@
       stopActivePlayback(true);
       abortAllInflight();
       triggeredKeys.clear();
+      resetTelemetryRate();
     }
 
     function refreshPrefetch() {
@@ -1554,6 +1684,7 @@
         stopActivePlayback(true);
         abortAllInflight();
         triggeredKeys.clear();
+        resetTelemetryRate();
         applyGainTargets(true);
         if (!testSampleSource) {
           emitStatus("꺼짐", "idle");
@@ -1753,6 +1884,7 @@
      */
     function invalidateSegments(indices = null, { clearAudioCache = true } = {}) {
       planned = null;
+      resetTelemetryRate();
       const targetSet = indices instanceof Set
         ? indices
         : Array.isArray(indices)
@@ -1846,6 +1978,7 @@
       invalidateSegments,
       getSpeakingSegmentIndex,
       getSpeakingSegment,
+      getTelemetry,
       isEnabled: () => enabled,
       getState: () => ({
         enabled,
@@ -1869,6 +2002,7 @@
     resolveSegmentTtsText,
     computeSlotMaxDuration,
     computePlaybackSlotEnd,
+    computeTtsContiguousReadyUntil,
     findActiveSegmentIndex,
     selectPrefetchIndices,
     buildClipKey,

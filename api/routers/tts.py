@@ -276,15 +276,23 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
     if clip is None:
         return Response(status_code=204)
 
+    raw_dur = (
+        clip.raw_duration_sec
+        if getattr(clip, "raw_duration_sec", 0.0) > 0.0
+        else clip.duration_sec
+    )
+    synth_ms = max(0.0, float(getattr(clip, "synth_elapsed_ms", 0.0) or 0.0))
     return Response(
         content=clip.wav_bytes,
         media_type="audio/wav",
         headers={
             "Cache-Control": "no-store",
             "X-Substream-TTS-Duration": f"{clip.duration_sec:.3f}",
+            "X-Substream-TTS-Raw-Duration": f"{raw_dur:.3f}",
             "X-Substream-TTS-Speed": f"{clip.applied_speed:.2f}",
             "X-Substream-TTS-Cache": "hit" if clip.cached else "miss",
             "X-Substream-TTS-Isochronous": "1" if clip.isochronous_applied else "0",
+            "X-Substream-TTS-Synth-Ms": f"{synth_ms:.1f}",
         },
     )
 

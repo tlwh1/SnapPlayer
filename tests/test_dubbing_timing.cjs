@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { planDubbingTimeline, computeSlotMaxDuration, getSegmentSyncStart, resolveSegmentTtsText, createTtsDubber } = require("../ui/tts-dubber.js");
+const { planDubbingTimeline, computeSlotMaxDuration, computeTtsContiguousReadyUntil, getSegmentSyncStart, resolveSegmentTtsText, createTtsDubber } = require("../ui/tts-dubber.js");
 
 function cue(index, start, end, speaker, text) {
   return {index, start_sec: start, end_sec: end, speaker, translated_text: text};
@@ -107,5 +107,78 @@ test("live synthesis uses the planned slot and sends the original source coordin
   } finally {
     dubber.setEnabled(false);
     globalThis.fetch = fetchBefore;
+  }
+});
+
+test("computeTtsContiguousReadyUntil preserves silence gaps and stops at missing speech", () => {
+  const rows = [
+    cue(1, 0, 2, "S1", "첫 문장."),
+    cue(2, 5, 7, "S1", "둘째 문장."),
+    cue(3, 7, 9, "S1", ""), // 비발화/무음 큐는 커버된 것으로 처리
+    cue(4, 9, 11, "S1", "넷째 문장."),
+  ];
+  // 1, 2번은 준비되고 4번만 미준비 -> 9초(3번 무음 끝이자 4번 시작)까지 연속 준비
+  assert.equal(
+    computeTtsContiguousReadyUntil(rows, (seg) => seg.index <= 2, 1.0, 0),
+    9
+  );
+  // 2~5초 무음 구간 재생 중 2번 미준비 -> 무음 끝(5초)까지 준비, 누락으로 오인하지 않음
+  assert.equal(
+    computeTtsContiguousReadyUntil(rows, () => false, 3.0, 0),
+    5
+  );
+  // 2번 재생 직전/중간에 미준비면 현재 위치에서 정지
+  assert.equal(
+    computeTtsContiguousReadyUntil(rows, () => false, 5.5, 0),
+    5.5
+  );
+});
+
+test("dubber getTelemetry parses raw duration headers and tracks contiguous TTS buffer", async () => {
+  const rows = [cue(1, 0, 2.0, "S1", "테스트 대사입니다.")];
+  const fetchBefore = globalThis.fetch;
+  const AudioCtxBefore = globalThis.AudioContext;
+  globalThis.AudioContext = class {
+    constructor() { this.currentTime = 0; this.destination = {}; }
+    createGain() { return { gain: { value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {} }, connect() {} }; }
+    createMediaElementSource() { return { connect() {} }; }
+    createBufferSource() { return { buffer: null, playbackRate: { value: 1 }, connect() {}, start() {}, stop() {} }; }
+    async decodeAudioData() { return { duration: 1.95 }; }
+  };
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("synthesize")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "X-Substream-TTS-Duration": "1.950",
+          "X-Substream-TTS-Raw-Duration": "2.600",
+          "X-Substream-TTS-Speed": "1.33",
+          "X-Substream-TTS-Synth-Ms": "18.4",
+          "X-Substream-TTS-Cache": "miss",
+        }),
+        arrayBuffer: async () => new ArrayBuffer(8),
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const video = { currentTime: 0, paused: false, ended: false, readyState: 4, playbackRate: 1 };
+  const dubber = createTtsDubber({ getSegments: () => rows, getVideo: () => video, getSegmentsRevision: () => 0 });
+  try {
+    dubber.setEnabled(true);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const tel = dubber.getTelemetry();
+    assert.equal(tel.enabled, true);
+    assert.equal(tel.contiguousReadyUntilSec, 2);
+    assert.equal(tel.bufferSec, 2);
+    assert.equal(tel.synthCount, 1);
+    assert.equal(tel.lastSynthMs, 18.4);
+    assert.equal(tel.lastClipMeta.rawDurationSec, 2.6);
+    assert.equal(tel.lastClipMeta.adjustedDurationSec, 1.95);
+    assert.equal(tel.lastClipMeta.requiredSpeed, 1.3);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.fetch = fetchBefore;
+    globalThis.AudioContext = AudioCtxBefore;
   }
 });

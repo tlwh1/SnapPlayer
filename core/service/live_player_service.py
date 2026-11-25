@@ -31,6 +31,13 @@ from core.domain.models import (
     SavedSessionState,
     SubtitleSegment,
 )
+from core.domain.runtime_metrics import (
+    LatencyWindowStats,
+    ProductionRateTracker,
+    StageTelemetryInput,
+    build_runtime_telemetry_snapshot,
+    contiguous_ready_until,
+)
 from core.infra.asr.language_detector import (
     AsrRouteDecision,
     ChunkLanguageLockTracker,
@@ -213,6 +220,7 @@ class LivePlayerSession:
         self.status: LiveSessionStatus = LiveSessionStatus.IDLE
         self.duration_sec: float = max(0.0, float(options.media_duration_sec or 0.0))
         self.playback_sec: float = max(0.0, float(options.start_sec))
+        self.playback_rate: float = 1.0
         self.is_paused: bool = False
         self.generation_id: int = 1
         self.stop_flag: bool = False
@@ -242,6 +250,16 @@ class LivePlayerSession:
         self.subtitle_source_label: str = str(preloaded_source_label or "").strip()
 
         self._intervals = IntervalTracker()
+        self._asr_intervals = IntervalTracker()
+        self._asr_rate_tracker = ProductionRateTracker()
+        self._translation_rate_tracker = ProductionRateTracker()
+        self._asr_latency = LatencyWindowStats()
+        self._translate_latency = LatencyWindowStats()
+        self._queue_wait_latency = LatencyWindowStats()
+        self._tts_ready_until_sec: Optional[float] = None
+        self._tts_buffer_sec: Optional[float] = None
+        self._tts_production_rate: Optional[float] = None
+        self._tts_active: bool = False
         self._batch_scheduler = AdaptiveBatchScheduler(options.batch_schedule)
         self._segments: list[SubtitleSegment] = []
         self._next_seg_id: int = 1
@@ -403,8 +421,10 @@ class LivePlayerSession:
                     self._lang_lock_tracker.force_lock(snap.detected_language)
             for iv_s, iv_e in snap.intervals or []:
                 self._intervals.add(iv_s, iv_e)
+                self._asr_intervals.add(iv_s, iv_e)
             if not snap.intervals and self.duration_sec > 0 and snap.segments:
                 self._intervals.add(0.0, self.duration_sec)
+                self._asr_intervals.add(0.0, self.duration_sec)
             self._segments = []
             self._next_seg_id = 1
             self._merge_and_collect_new_locked(list(snap.segments or []))
@@ -760,6 +780,7 @@ class LivePlayerSession:
                     "batch_label": "전체 완료",
                     "saved_bytes": self.saved_compressed_bytes,
                     "status": self.status.value,
+                    "telemetry": self._build_telemetry_locked(),
                 }
                 self._publish_locked(payload)
                 return payload
@@ -828,20 +849,46 @@ class LivePlayerSession:
                 "batch_target": cur_policy.target_count,
                 "batch_label": cur_policy.label,
                 "status": self.status.value,
+                "telemetry": self._build_telemetry_locked(),
             }
             self._publish_locked(payload)
         if preempted:
             self._prefetcher.clear()
         return payload
 
-    def heartbeat(self, position_sec: float, paused: bool = False) -> dict[str, Any]:
-        """플레이어 현재 재생 위치·일시정지 상태를 갱신하고 선행 버퍼가 필요해지면 워커를 깨웁니다."""
+    def heartbeat(
+        self,
+        position_sec: float,
+        paused: bool = False,
+        *,
+        playback_rate: float = 1.0,
+        tts_ready_until_sec: Optional[float] = None,
+        tts_buffer_sec: Optional[float] = None,
+        tts_production_rate: Optional[float] = None,
+        tts_active: bool = False,
+    ) -> dict[str, Any]:
+        """플레이어 현재 재생 위치·일시정지 상태 및 프론트엔드 TTS 버퍼 계측을 갱신합니다."""
         pos = max(0.0, float(position_sec))
+        rate = max(0.25, min(4.0, float(playback_rate or 1.0)))
         with self._cond:
             if self.duration_sec > 0:
                 pos = min(pos, self.duration_sec)
             self.playback_sec = pos
+            self.playback_rate = rate
             self.is_paused = bool(paused)
+            self._tts_active = bool(tts_active)
+            if tts_ready_until_sec is not None:
+                self._tts_ready_until_sec = max(0.0, float(tts_ready_until_sec))
+            elif not self._tts_active:
+                self._tts_ready_until_sec = None
+            if tts_buffer_sec is not None:
+                self._tts_buffer_sec = max(0.0, float(tts_buffer_sec))
+            elif not self._tts_active:
+                self._tts_buffer_sec = None
+            if tts_production_rate is not None:
+                self._tts_production_rate = max(0.0, float(tts_production_rate))
+            elif not self._tts_active:
+                self._tts_production_rate = None
 
             # Full 모드에서 앞부분 백필 중인데 사용자가 전방 미처리 구간에 근접하면 즉시 전방 우선 전환
             if (
@@ -866,6 +913,7 @@ class LivePlayerSession:
                 self._cond.notify_all()
 
             cur_policy = self._current_policy_locked()
+            telemetry = self._build_telemetry_locked()
             return {
                 "session_id": self.session_id,
                 "status": self.status.value,
@@ -879,6 +927,7 @@ class LivePlayerSession:
                 "batch_target": cur_policy.target_count,
                 "batch_label": cur_policy.label,
                 "segment_count": len(self._segments),
+                "telemetry": telemetry,
             }
 
     def subscribe_with_snapshot(self) -> tuple[dict[str, Any], Queue[Optional[dict[str, Any]]]]:
@@ -1114,6 +1163,65 @@ class LivePlayerSession:
             is_backfill=is_backfill,
         )
 
+    def _observe_stage_rates_locked(self, now_mono: Optional[float] = None) -> tuple[float, float, str]:
+        now = time.monotonic() if now_mono is None else float(now_mono)
+        asr_until = contiguous_ready_until(self._asr_intervals.as_tuples(), self.playback_sec)
+        tr_until = contiguous_ready_until(self._intervals.as_tuples(), self.playback_sec)
+        if self.status == LiveSessionStatus.COMPLETED:
+            idle_state = "completed"
+        elif self.status == LiveSessionStatus.PAUSED_LOOKAHEAD:
+            idle_state = "buffer_full"
+        elif self.is_paused:
+            idle_state = "paused"
+        elif self.current_chunk is not None or self.status in (
+            LiveSessionStatus.LOADING,
+            LiveSessionStatus.STREAMING,
+            LiveSessionStatus.SEEKING,
+        ):
+            idle_state = "active"
+        else:
+            idle_state = "idle"
+        is_working = idle_state == "active"
+        buffer_full = idle_state in ("completed", "buffer_full")
+        self._asr_rate_tracker.observe(
+            asr_until,
+            now,
+            generation_id=self.generation_id,
+            is_working=is_working,
+            buffer_full=buffer_full,
+        )
+        self._translation_rate_tracker.observe(
+            tr_until,
+            now,
+            generation_id=self.generation_id,
+            is_working=is_working,
+            buffer_full=buffer_full,
+        )
+        return asr_until, tr_until, idle_state
+
+    def _build_telemetry_locked(self) -> dict[str, Any]:
+        asr_until, tr_until, idle_state = self._observe_stage_rates_locked()
+        return build_runtime_telemetry_snapshot(
+            StageTelemetryInput(
+                generation_id=self.generation_id,
+                playhead_sec=self.playback_sec,
+                playback_rate=self.playback_rate,
+                paused=self.is_paused,
+                idle_state=idle_state,
+                contiguous_asr_ready_until=asr_until,
+                contiguous_translation_ready_until=tr_until,
+                asr_production_rate=self._asr_rate_tracker.rate,
+                translation_production_rate=self._translation_rate_tracker.rate,
+                contiguous_tts_ready_until=self._tts_ready_until_sec,
+                tts_buffer_sec=self._tts_buffer_sec,
+                tts_production_rate=self._tts_production_rate,
+                tts_active=self._tts_active,
+                asr_stats=self._asr_latency.snapshot(),
+                translate_stats=self._translate_latency.snapshot(),
+                queue_wait_stats=self._queue_wait_latency.snapshot(),
+            )
+        )
+
     def _build_snapshot_locked(self) -> dict[str, Any]:
         gpu = get_gpu_status()
         cur_policy = self._current_policy_locked()
@@ -1151,6 +1259,7 @@ class LivePlayerSession:
             "saved_bytes": self.saved_compressed_bytes,
             "gpu_used_vram_mb": gpu.used_vram_mb,
             "gpu_total_vram_mb": gpu.total_vram_mb,
+            "telemetry": self._build_telemetry_locked(),
             **self.get_auto_glossary_state(),
             "error": self.error,
         }
@@ -2346,6 +2455,7 @@ class LivePlayerSession:
             with self._cond:
                 self.status = LiveSessionStatus.STREAMING
                 self._intervals.add(0.0, max(self.duration_sec, last_cue_end))
+                self._asr_intervals.add(0.0, max(self.duration_sec, last_cue_end))
                 covered_snapshot = self._intervals.to_list()
                 added = self._merge_and_collect_new_locked(pre_list)
                 for sub in added:
@@ -2450,6 +2560,9 @@ class LivePlayerSession:
                 prev_idx = idx
             if prev_idx == total_cues - 1 and self.duration_sec > segs[-1].end_sec:
                 self._intervals.add(segs[-1].end_sec, self.duration_sec)
+            if segs:
+                self._asr_intervals.add(0.0, max(self.duration_sec, segs[-1].end_sec))
+            self._observe_stage_rates_locked()
 
         while True:
             with self._cond:
@@ -2702,6 +2815,7 @@ class LivePlayerSession:
                 source_lang=self.detected_language,
                 sample_source="reference_subtitles",
             )
+            t_tr_ext = time.perf_counter()
             try:
                 translated = translate_chunk_with_cache(
                     batch_segs,
@@ -2734,6 +2848,7 @@ class LivePlayerSession:
                 with self._cond:
                     self._consecutive_translation_failures = 0
                     self._has_successful_translation = True
+                    self._translate_latency.record((time.perf_counter() - t_tr_ext) * 1000.0)
             except TranslationResponseError as tr_exc:
                 if self._is_stale(epoch_gen):
                     continue
@@ -3600,10 +3715,14 @@ class LivePlayerSession:
                 trans_msg: str,
                 flush_reason: str,
                 advance_scheduler: bool,
+                queue_wait_ms: Optional[float] = None,
             ) -> None:
                 nonlocal asr_done_sec, trans_done_sec
                 if not batch_segs or self._is_stale(plan.epoch_gen):
                     return
+                if queue_wait_ms is not None:
+                    with self._cond:
+                        self._queue_wait_latency.record(queue_wait_ms)
                 batch_segs = coalesce_asr_segments(batch_segs)
                 if not batch_segs:
                     return
@@ -3724,6 +3843,7 @@ class LivePlayerSession:
                 )
                 if self._sato_references and self.detected_language == "ja":
                     batch_segs = [resolve_sugar(seg, self._sato_references) for seg in batch_segs]
+                t_tr_start = time.perf_counter()
                 try:
                     translate_chunk_with_cache(
                         batch_segs,
@@ -3760,6 +3880,7 @@ class LivePlayerSession:
                     with self._cond:
                         self._consecutive_translation_failures = 0
                         self._has_successful_translation = True
+                        self._translate_latency.record((time.perf_counter() - t_tr_start) * 1000.0)
                 except TranslationResponseError as tr_exc:
                     if self._is_stale(plan.epoch_gen):
                         return
@@ -3775,12 +3896,18 @@ class LivePlayerSession:
 
                 if self._is_stale(plan.epoch_gen):
                     return
+                with self._cond:
+                    self._asr_latency.record((time.perf_counter() - t_asr_chunk_start) * 1000.0)
+                    self._asr_intervals.add(plan.chunk_start, plan.chunk_end)
+                    self._observe_stage_rates_locked()
 
                 with self._cond:
                     if self.stop_flag or self.generation_id != plan.epoch_gen:
                         return
                     trans_done_sec = max(trans_done_sec, batch_end)
+                    self._asr_intervals.add(plan.chunk_start, max(asr_done_sec, batch_end))
                     self._intervals.add(plan.chunk_start, trans_done_sec)
+                    self._observe_stage_rates_locked()
                     for sub in sorted(context_subs, key=lambda s: (s.start_sec, s.index)):
                         if getattr(sub, "tier", "") == "fallback":
                             continue
@@ -3864,6 +3991,11 @@ class LivePlayerSession:
                     else:
                         trans_msg = f"[3/3] {batch_used}문장 한국어 문맥 번역 중 ({range_txt})..."
                     self._yield_for_gpu_tts(plan, eff_ahead)
+                    q_wait_ms = (
+                        (time.monotonic() - pending_started_at) * 1000.0
+                        if pending_started_at is not None
+                        else None
+                    )
                     translate_and_publish_batch(
                         batch_to_send,
                         batch_target=used_policy.target_count,
@@ -3871,6 +4003,7 @@ class LivePlayerSession:
                         trans_msg=trans_msg,
                         flush_reason=flush_reason,
                         advance_scheduler=True,
+                        queue_wait_ms=q_wait_ms,
                     )
                 pending_batch.clear()
                 if carry_orphan is not None:
@@ -3900,6 +4033,7 @@ class LivePlayerSession:
                 batch_label="일괄 고속" if plan.use_bulk_pipeline else None,
             )
 
+            t_asr_chunk_start = time.perf_counter()
             if plan.use_bulk_pipeline:
                 bulk_segments: list[AsrSegment] = []
                 last_asr_emit_at = time.monotonic()
@@ -3938,6 +4072,10 @@ class LivePlayerSession:
 
                 if self._is_stale(plan.epoch_gen):
                     return
+                with self._cond:
+                    self._asr_latency.record((time.perf_counter() - t_asr_chunk_start) * 1000.0)
+                    self._asr_intervals.add(plan.chunk_start, plan.chunk_end)
+                    self._observe_stage_rates_locked()
 
                 if not bulk_segments and has_word_anchor and self._word_boundary.holdback_words:
                     bulk_segments = self._word_boundary.drain_holdback_as_segments(
@@ -4081,12 +4219,18 @@ class LivePlayerSession:
                             advance_scheduler=False,
                         )
                 self._word_boundary.last_chunk_end_sec = float(plan.chunk_end)
+                with self._cond:
+                    self._asr_latency.record((time.perf_counter() - t_asr_chunk_start) * 1000.0)
+                    self._asr_intervals.add(plan.chunk_start, plan.chunk_end)
+                    self._observe_stage_rates_locked()
 
             if self._is_stale(plan.epoch_gen):
                 return
 
             with self._cond:
+                self._asr_intervals.add(plan.chunk_start, plan.chunk_end)
                 self._intervals.add(plan.chunk_start, plan.chunk_end)
+                telemetry_snapshot = self._build_telemetry_locked()
                 self._epoch_first_chunk = False
                 self._epoch_chunk_index += 1
                 done_buf_pct = self._compute_lookahead_percent_locked()
@@ -4117,6 +4261,7 @@ class LivePlayerSession:
                         "segment_count": len(self._segments),
                         "gpu_used_vram_mb": gpu.used_vram_mb,
                         "gpu_total_vram_mb": gpu.total_vram_mb,
+                        "telemetry": telemetry_snapshot,
                         "message": done_msg,
                     }
                 )
