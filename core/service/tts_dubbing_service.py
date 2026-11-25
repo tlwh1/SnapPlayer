@@ -180,6 +180,41 @@ class TtsClipResult:
     isochronous_applied: bool = False
     raw_duration_sec: float = 0.0
     synth_elapsed_ms: float = 0.0
+    effective_speed_cap: float = 1.58
+
+
+def get_engine_speed_profile(
+    engine_id: str = "supertonic",
+    *,
+    base_speed: float = 1.08,
+    isochronous_mode: bool = False,
+    supports_native_speed: Optional[bool] = None,
+) -> dict[str, Any]:
+    """TTS 엔진과 등시성 모드별 실제 유효 배속 상한 및 폐루프 적격성을 반환합니다."""
+    clean_id = (engine_id or "supertonic").strip().lower()
+    if clean_id in {"edge", "edge_tts"}:
+        clean_id = "edge_tts"
+    base = max(0.75, min(1.55, float(base_speed or 1.08)))
+    if supports_native_speed is None:
+        native = clean_id not in {"qwen3", "qwen3_clone"}
+    else:
+        native = bool(supports_native_speed)
+    wsola_cap = 1.42
+    native_cap = 1.58
+    if isochronous_mode and clean_id != "indextts2":
+        eff_cap = round(min(1.78, max(native_cap if native else 1.58, base * wsola_cap)), 3)
+    else:
+        eff_cap = native_cap if native else round(min(1.78, max(1.58, base * 1.65)), 3)
+    closed_loop_eligible = clean_id in {"supertonic", "indextts2"}
+    return {
+        "engine_id": clean_id,
+        "supports_native_speed": native,
+        "native_speed_cap": native_cap if native else None,
+        "wsola_stretch_cap": wsola_cap,
+        "isochronous_mode": bool(isochronous_mode),
+        "effective_speed_cap": eff_cap,
+        "closed_loop_eligible": closed_loop_eligible,
+    }
 
 
 class TtsDubbingService:
@@ -237,6 +272,7 @@ class TtsDubbingService:
                 isochronous_applied=item.isochronous_applied,
                 raw_duration_sec=item.raw_duration_sec,
                 synth_elapsed_ms=0.0,
+                effective_speed_cap=item.effective_speed_cap,
             )
 
     def _cache_put(self, key: tuple[Any, ...], result: TtsClipResult) -> None:
@@ -504,6 +540,12 @@ class TtsDubbingService:
                             active_dur = trimmed.size / float(sr)
                             applied_speed = target_speed
 
+            speed_prof = get_engine_speed_profile(
+                clean_engine,
+                base_speed=base_speed,
+                isochronous_mode=iso_enabled,
+                supports_native_speed=has_native_speed,
+            )
             wav_bytes = encode_wav_pcm16(trimmed, sr)
             synth_elapsed_ms = max(0.0, (time.perf_counter() - t_synth_start) * 1000.0)
             result = TtsClipResult(
@@ -515,6 +557,7 @@ class TtsDubbingService:
                 isochronous_applied=isochronous_applied,
                 raw_duration_sec=round(float(raw_active_dur), 3),
                 synth_elapsed_ms=round(float(synth_elapsed_ms), 1),
+                effective_speed_cap=float(speed_prof["effective_speed_cap"]),
             )
             self._cache_put(cache_key, result)
             return result

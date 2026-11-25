@@ -1460,11 +1460,12 @@ def build_json_dubbing_condense_messages(
         f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
         "The DRAFT translations below are too long to be spoken naturally within each video slot (`Slot Xs`), which would force fast-forward audio.\n"
         f"Rewrite EACH DRAFT into crisp, idiomatic spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} that fits comfortably within its `Target <= N spoken syllables` budget:\n"
-        "1. Keep the core meaning, key facts, and exact numbers from SRC intact, while cutting filler words, redundant modifiers, and wordy connective phrases.\n"
-        "2. If DRAFT leaked extra clauses or context words NOT present in SRC (e.g. from a previous sentence), drop those leaked parts immediately so the output translates ONLY SRC.\n"
-        f"{reg_rule}"
-        "4. Never cut a sentence off mid-thought, never leave untranslated source common words, and strictly preserve [Glossary] terms.\n"
-        '5. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering ids 1..'
+        "1. Keep the core meaning, key facts, exact numbers, units, negations, conditions/exceptions (e.g. if/unless/only/at least), time/order, subject/object roles, and core qualifiers (e.g. specific/exact/never) intact, while cutting filler words and redundant connective phrases.\n"
+        "2. Preserve the sentence type (question/command/statement). If fitting the syllable budget conflicts with meaning preservation, ALWAYS prioritize meaning over brevity; keep DRAFT intact if it cannot be shortened safely.\n"
+        "3. If DRAFT leaked extra clauses or context words NOT present in SRC (e.g. from a previous sentence), drop those leaked parts immediately so the output translates ONLY SRC.\n"
+        f"{reg_rule.replace('3.', '4.')}"
+        "5. Never cut a sentence off mid-thought, never leave untranslated source common words, and strictly preserve [Glossary] terms.\n"
+        '6. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering ids 1..'
         f"{len(items)} strictly 1:1."
         f"{glossary_block}"
     )
@@ -1495,7 +1496,7 @@ def build_numbered_dubbing_condense_messages(
     user_msg = (
         f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
         f"Rewrite each DRAFT into crisp, natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} within its `Target <= N spoken syllables` budget.\n"
-        f"Keep core meaning, numbers, [Glossary] terms{reg_clause}, drop any leaked words NOT in SRC, and trim redundant fillers or wordy phrasing.\n"
+        f"Keep core meaning, numbers, units, negations, conditions (only/unless/at least), core qualifiers (specific/exact), sentence type, [Glossary] terms{reg_clause}; if shortening loses meaning, keep DRAFT intact.\n"
         f"Output ONLY numbered lines `1. ...`..`{len(items)}. ...` with plain text.\n\n"
         f"{glossary_block}"
         f"[Over-budget lines ({len(items)})]\n{rows_txt}\n\n"

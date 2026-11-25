@@ -229,3 +229,80 @@ def select_best_translation_candidate(
             best_score = sc
             best_text = cand
     return best_text
+
+
+_CONDENSE_QUALIFIER_SPECS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
+    (
+        "specific",
+        re.compile(r"\bspecific(?:ally)?\b", re.IGNORECASE),
+        re.compile(r"(?:구체|특정|정확)"),
+    ),
+    (
+        "only",
+        re.compile(r"\b(?:only|solely|merely)\b", re.IGNORECASE),
+        re.compile(r"(?:만\b|만[^들]|뿐|오직|단지|딱\b|유일)"),
+    ),
+    (
+        "at_least",
+        re.compile(r"\bat\s+least\b", re.IGNORECASE),
+        re.compile(r"(?:적어도|최소|아무리|그나마)"),
+    ),
+    (
+        "unless_except",
+        re.compile(r"\b(?:unless|except(?:\s+for)?)\b", re.IGNORECASE),
+        re.compile(r"(?:않으면|않는\s*한|제외|말고|아니면|빼고)"),
+    ),
+    (
+        "temporal_order",
+        re.compile(r"\b(?:until|before|after)\b", re.IGNORECASE),
+        re.compile(r"(?:까지|전|후|뒤|다음|이후|먼저|나중|아직)"),
+    ),
+)
+_KO_NEGATION_RE = re.compile(r"(?:안\s|못\s|않|말[라아]|없|아닌|아니|절대)")
+_KO_QUESTION_RE = re.compile(r"(?:\?$|까[.?!]?$|나요[.?!]?$|가요[.?!]?$|는지[.?!]?$)")
+_BEFORE_EN_RE = re.compile(r"\b(?:before|prior\s+to)\b", re.IGNORECASE)
+_AFTER_EN_RE = re.compile(r"\b(?:after|following)\b", re.IGNORECASE)
+_KO_BEFORE_RE = re.compile(r"(?:전에|이전|먼저|앞서|앞선)")
+_KO_AFTER_RE = re.compile(r"(?:후에|이후|뒤에|다음|나중)")
+
+
+def detect_condense_semantic_risks(
+    source_text: str,
+    current_text: str,
+    candidate_text: str,
+    *,
+    source_lang: str = "en",
+    target_lang: str = "ko",
+) -> list[str]:
+    """더빙 축약 후보가 기존 번역 대비 핵심 한정·조건·부정·시간·문장 기능을 손실했는지 보수적으로 점검합니다."""
+    src = str(source_text or "").strip()
+    cur = str(current_text or "").strip()
+    cand = str(candidate_text or "").strip()
+    if not src or not cur or not cand:
+        return []
+
+    tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
+    if tgt_base != "ko":
+        return []
+
+    risks: list[str] = []
+    src_base = (source_lang or "").split("-")[0].strip().lower()
+    if src_base not in {"ja", "zh"}:
+        for key, src_pat, ko_pat in _CONDENSE_QUALIFIER_SPECS:
+            if src_pat.search(src) and ko_pat.search(cur) and not ko_pat.search(cand):
+                risks.append(f"missing_qualifier_{key}")
+        if (
+            (_BEFORE_EN_RE.search(src) and _KO_BEFORE_RE.search(cur) and not _KO_BEFORE_RE.search(cand) and _KO_AFTER_RE.search(cand))
+            or (_AFTER_EN_RE.search(src) and _KO_AFTER_RE.search(cur) and not _KO_AFTER_RE.search(cand) and _KO_BEFORE_RE.search(cand))
+        ):
+            risks.append("temporal_order_mismatch")
+
+    # 기존 번역의 부정 의미가 축약본에서 사라진 경우 차단
+    if _KO_NEGATION_RE.search(cur) and not _KO_NEGATION_RE.search(cand):
+        risks.append("negation_omission_condense")
+
+    # 원문·기존 번역이 모두 질문형인데 축약본이 평서형으로 바뀐 경우 차단
+    if src.rstrip().endswith("?") and _KO_QUESTION_RE.search(cur) and not _KO_QUESTION_RE.search(cand):
+        risks.append("sentence_type_mismatch")
+
+    return risks

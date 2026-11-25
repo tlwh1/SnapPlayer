@@ -335,6 +335,105 @@
       : { ready: false, reason: "awaiting_first_dub", targetIndex: firstSpeechIdx };
   }
 
+  function resolveEngineClosedLoopProfile(engineId = "supertonic", opts = {}) {
+    const norm = normalizeEngineId(engineId || "supertonic");
+    const baseSpeed = Math.max(0.75, Math.min(1.55, Number(opts?.baseSpeed || 1.08)));
+    const isIsochronous = Boolean(opts?.isochronousMode ?? opts?.isochronous);
+    const isGpu = norm === "qwen3" || norm === "qwen3_clone";
+    const supportsNativeSpeed = !isGpu;
+    const nativeSpeedCap = supportsNativeSpeed ? 1.58 : null;
+    const wsolaStretchCap = 1.42;
+    const headerCap = Number(opts?.effectiveSpeedCap);
+    const effectiveSpeedCap =
+      Number.isFinite(headerCap) && headerCap > 0.8
+        ? Number(headerCap.toFixed(3))
+        : supportsNativeSpeed
+          ? nativeSpeedCap
+          : Number(Math.min(1.78, Math.max(1.58, baseSpeed * 1.65)).toFixed(3));
+    const requiredRatioCap = isIsochronous
+      ? wsolaStretchCap
+      : Number((effectiveSpeedCap / baseSpeed).toFixed(3));
+    return {
+      engineId: norm,
+      closedLoopEligible: norm === "supertonic" || norm === "indextts2",
+      supportsNativeSpeed,
+      nativeSpeedCap,
+      wsolaStretchCap,
+      isIsochronous,
+      effectiveSpeedCap,
+      requiredRatioCap,
+    };
+  }
+
+  function computeClosedLoopRequiredSlackSec(opts = {}) {
+    const minFloorSec = Math.max(1.2, Number(opts?.minFloorSec ?? 1.2));
+    const percentile = (arr, q, fallbackMs) => {
+      const valid = Array.isArray(arr)
+        ? arr.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0)
+        : [];
+      if (!valid.length) return fallbackMs;
+      valid.sort((a, b) => a - b);
+      const idx = Math.min(valid.length - 1, Math.max(0, Math.ceil(valid.length * q) - 1));
+      return valid[idx];
+    };
+    const queueWaitMs = Math.max(0, Number(opts?.queueWaitMs ?? 300));
+    const condenseMs = Number.isFinite(Number(opts?.condenseMs)) && Number(opts.condenseMs) > 0
+      ? Number(opts.condenseMs)
+      : percentile(opts?.condenseHistoryMs, 0.9, 900);
+    const resynthMs = Number.isFinite(Number(opts?.resynthMs)) && Number(opts.resynthMs) > 0
+      ? Number(opts.resynthMs)
+      : percentile(opts?.resynthHistoryMs, 0.9, 1400);
+    const decodeMarginMs = Math.max(50, Number(opts?.decodeMarginMs ?? 150));
+    const safetyMarginMs = Math.max(100, Number(opts?.safetyMarginMs ?? 250));
+    const totalSec = (queueWaitMs + condenseMs + resynthMs + decodeMarginMs + safetyMarginMs) / 1000;
+    return Number(Math.max(minFloorSec, totalSec).toFixed(3));
+  }
+
+  function evaluateClosedLoopResynthAdoption(origMeta, resynthMeta, opts = {}) {
+    const raw1 = Number(origMeta?.rawDurationSec || 0);
+    const adj1 = Number(origMeta?.adjustedDurationSec || raw1 || 0);
+    const slot = Number(origMeta?.targetDurationSec || resynthMeta?.targetDurationSec || 0);
+    const raw2 = Number(resynthMeta?.rawDurationSec || 0);
+    const adj2 = Number(resynthMeta?.adjustedDurationSec || raw2 || 0);
+    const effectiveCap = Math.max(
+      1.2,
+      Number(opts?.effectiveCap || origMeta?.requiredRatioCap || origMeta?.effectiveSpeedCap || 1.42)
+    );
+    const targetSpeedThreshold = Math.max(1.1, Number(opts?.targetSpeedThreshold || 1.35));
+    const minGainSec = Math.max(0.05, Number(opts?.minGainSec ?? 0.15));
+    const minRatioDrop = Math.max(0.01, Number(opts?.minRatioDrop ?? 0.05));
+    const minCrossRawDeltaSec = Math.max(0.01, Number(opts?.minCrossRawDeltaSec ?? 0.04));
+
+    if (!(raw1 > 0 && raw2 > 0)) {
+      return { adopt: false, reason: "invalid_duration", rawDeltaSec: 0, ratioDelta: 0 };
+    }
+    const rawDeltaSec = Number((raw1 - raw2).toFixed(3));
+    if (raw2 >= raw1) {
+      return { adopt: false, reason: "not_shorter_raw", rawDeltaSec, ratioDelta: 0 };
+    }
+    const fitsSlotOrNotWorse = adj2 <= adj1 + 0.01 || (slot > 0 && adj2 <= slot * 1.03);
+    if (!fitsSlotOrNotWorse) {
+      return { adopt: false, reason: "adjusted_duration_worse", rawDeltaSec, ratioDelta: 0 };
+    }
+    const r1 = Number(origMeta?.requiredSpeed || (slot > 0 ? raw1 / slot : 0));
+    const r2 = Number(resynthMeta?.requiredSpeed || (slot > 0 ? raw2 / slot : 0));
+    const ratioDelta = Number((r1 - r2).toFixed(3));
+
+    const crossedCap = r1 > effectiveCap && r2 <= effectiveCap && rawDeltaSec >= minCrossRawDeltaSec;
+    if (crossedCap) {
+      return { adopt: true, reason: "accepted_cap_cross", rawDeltaSec, ratioDelta, r1, r2 };
+    }
+    const crossedTarget =
+      r1 > targetSpeedThreshold && r2 <= targetSpeedThreshold && rawDeltaSec >= minCrossRawDeltaSec;
+    if (crossedTarget) {
+      return { adopt: true, reason: "accepted_target_cross", rawDeltaSec, ratioDelta, r1, r2 };
+    }
+    if (rawDeltaSec >= minGainSec && ratioDelta >= minRatioDrop) {
+      return { adopt: true, reason: "accepted_gain", rawDeltaSec, ratioDelta, r1, r2 };
+    }
+    return { adopt: false, reason: "insufficient_gain", rawDeltaSec, ratioDelta, r1, r2 };
+  }
+
   const EDGE_TTS_CANONICAL = new Map([
     ["ko-kr-sunhineural", "ko-KR-SunHiNeural"],
     ["ko-kr-injoonneural", "ko-KR-InJoonNeural"],
@@ -540,7 +639,23 @@
     const speakerVoiceOverrides = new Map();
     const dubTextOverrides = new Map(); // condenseKey -> condensed dub text (자막 원문과 분리)
     const condensedAttempted = new Set(); // condenseKey (큐 리비전당 최대 1회)
-    const condenseStats = { attempts: 0, accepted: 0, rejected: 0 };
+    const condenseLatencyHistory = [];
+    const resynthLatencyHistory = [];
+    const condenseStats = {
+      attempts: 0,
+      accepted: 0,
+      rejected: 0,
+      failed: 0,
+      skippedDeadline: 0,
+      skippedEngine: 0,
+      skippedPlayback: 0,
+      acceptedCapCross: 0,
+      acceptedTargetCross: 0,
+      acceptedGain: 0,
+      rejectedSmallGain: 0,
+      rejectedNotShorter: 0,
+      rejectedAdjustedWorse: 0,
+    };
     let synthCount = 0;
     let lastSynthMs = null;
     let lastClipMeta = null;
@@ -1088,6 +1203,8 @@
         lastSynthMs,
         lastClipMeta,
         closedLoopRecompress,
+        requiredDeadlineSlackSec: getCurrentRequiredDeadlineSlackSec(),
+        engineSpeedProfile: resolveEngineClosedLoopProfile(engine, { baseSpeed: speed }),
         condenseStats: { ...condenseStats },
       };
     }
@@ -1195,10 +1312,18 @@
       const adjDurHeader = Number(res.headers?.get?.("X-Substream-TTS-Duration"));
       const spdHeader = Number(res.headers?.get?.("X-Substream-TTS-Speed"));
       const synthMsHeader = Number(res.headers?.get?.("X-Substream-TTS-Synth-Ms"));
+      const isoHeader = res.headers?.get?.("X-Substream-TTS-Isochronous");
+      const effCapHeader = Number(res.headers?.get?.("X-Substream-TTS-Effective-Cap"));
       const rawDurationSec =
         Number.isFinite(rawDurHeader) && rawDurHeader > 0 ? rawDurHeader : Number(decoded.duration || 0);
       const adjustedDurationSec =
         Number.isFinite(adjDurHeader) && adjDurHeader > 0 ? adjDurHeader : Number(decoded.duration || 0);
+      const isochronous = isoHeader === "1" || isoHeader === "true";
+      const engProfile = resolveEngineClosedLoopProfile(engine, {
+        baseSpeed: speed,
+        isochronousMode: isochronous,
+        effectiveSpeedCap: Number.isFinite(effCapHeader) && effCapHeader > 0.8 ? effCapHeader : null,
+      });
       const slotBudgetSec = targetDurationSec || (maxDurationSec > 0 ? maxDurationSec : null);
       const clipMeta = {
         rawDurationSec: Number(rawDurationSec.toFixed(3)),
@@ -1209,10 +1334,34 @@
             ? Number((rawDurationSec / slotBudgetSec).toFixed(3))
             : null,
         appliedSpeed: Number.isFinite(spdHeader) && spdHeader > 0 ? spdHeader : speed,
+        baseSpeed: speed,
+        isochronous,
+        effectiveSpeedCap: engProfile.effectiveSpeedCap,
+        requiredRatioCap: engProfile.requiredRatioCap,
         synthMs: Number.isFinite(synthMsHeader) && synthMsHeader >= 0 ? synthMsHeader : 0,
         cached: res.headers?.get?.("X-Substream-TTS-Cache") === "hit",
       };
       return { status: 200, decoded, clipMeta };
+    }
+
+    function pushLatencySample(historyArr, valueMs) {
+      const n = Number(valueMs);
+      if (!Number.isFinite(n) || n <= 0) return;
+      historyArr.push(n);
+      if (historyArr.length > 16) historyArr.shift();
+    }
+
+    function getCurrentRequiredDeadlineSlackSec() {
+      const queueWaitMs =
+        inflight.size > 0
+          ? Math.min(1800, inflight.size * (Number(lastSynthMs) > 0 ? Number(lastSynthMs) * 0.5 : 300))
+          : 150;
+      return computeClosedLoopRequiredSlackSec({
+        minFloorSec: closedLoopMinDeadlineSec,
+        queueWaitMs,
+        condenseHistoryMs: condenseLatencyHistory,
+        resynthHistoryMs: resynthLatencyHistory,
+      });
     }
 
     async function maybeCondenseAndResynth({
@@ -1235,6 +1384,16 @@
       const sourceText = normalizeSegmentText(seg?.source_text || "");
       if (!sourceText) return;
 
+      const engProfile = resolveEngineClosedLoopProfile(engine, {
+        baseSpeed: speed,
+        isochronousMode: Boolean(clipMeta?.isochronous),
+        effectiveSpeedCap: clipMeta?.effectiveSpeedCap,
+      });
+      if (!engProfile.closedLoopEligible) {
+        condenseStats.skippedEngine += 1;
+        return;
+      }
+
       const condenseKey = buildCondenseKey(seg, segIdxHint, text);
       if (condensedAttempted.has(condenseKey)) return;
 
@@ -1242,29 +1401,51 @@
       const offNow = Number(getSubtitleOffsetSec() || 0);
       const segStartSec = getSegmentSyncStart(seg, offNow);
       const curTime = vNow ? Number(vNow.currentTime || 0) : 0;
-      if (vNow && segStartSec - curTime < closedLoopMinDeadlineSec) return;
+      const playbackRate = vNow ? Math.max(0.5, Number(vNow.playbackRate || 1)) : 1;
+      const requiredSlackSec = getCurrentRequiredDeadlineSlackSec();
+      const wallSlackSec = vNow ? (segStartSec - curTime) / playbackRate : requiredSlackSec + 1;
+      if (vNow && wallSlackSec < requiredSlackSec) {
+        condenseStats.skippedDeadline += 1;
+        return;
+      }
 
       const startGenId = getGenerationId();
       const startRevision = options.getSegmentsRevision?.();
       const segUid = seg?.index !== undefined && seg?.index !== null ? seg.index : segIdxHint;
       const origSegKey = `${segUid}:${buildClipKey(seg, resolvedVoiceId, speed, 0, engine, reqLang, text)}`;
-      if (triggeredKeys.has(origSegKey) || activeSegKey === origSegKey) return;
+      const isAlreadyQueuedOrScheduled = () => {
+        if (triggeredKeys.has(origSegKey) || activeSegKey === origSegKey) return true;
+        if (activeMeta && activeMeta.idx >= 0 && activeMeta.idx === segIdxHint) return true;
+        if (activeMeta && seg?.index !== undefined && seg?.index !== null && activeMeta.segIndex === seg.index) {
+          return true;
+        }
+        if (pendingQueue.some((q) => q.segKey === origSegKey)) return true;
+        return false;
+      };
+      if (isAlreadyQueuedOrScheduled()) {
+        condenseStats.skippedPlayback += 1;
+        return;
+      }
 
       condensedAttempted.add(condenseKey);
       condenseStats.attempts += 1;
 
-      const isStaleOrPlaying = (minLeadSec = 0.25) => {
+      const isStaleOrPlaying = (minWallLeadSec = 0.25) => {
         if (!enabled || ctrl.signal.aborted) return true;
         if (startGenId !== null && startGenId !== undefined && getGenerationId() !== startGenId) return true;
         if (startRevision !== undefined && options.getSegmentsRevision?.() !== startRevision) return true;
-        if (triggeredKeys.has(origSegKey) || activeSegKey === origSegKey) return true;
-        if (pendingQueue.some((q) => q.segKey === origSegKey)) return true;
+        if (isAlreadyQueuedOrScheduled()) return true;
         const vCheck = getVideo();
-        if (vCheck && segStartSec - Number(vCheck.currentTime || 0) < minLeadSec) return true;
+        if (vCheck) {
+          const rateCheck = Math.max(0.5, Number(vCheck.playbackRate || 1));
+          const leadWallSec = (segStartSec - Number(vCheck.currentTime || 0)) / rateCheck;
+          if (leadWallSec < minWallLeadSec) return true;
+        }
         return false;
       };
 
       try {
+        const tCondenseStart = Date.now();
         const condenseRes = await root.fetch("/api/tts/condense-dub", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1280,18 +1461,24 @@
             generation_id: startGenId !== null && startGenId !== undefined ? Number(startGenId) : null,
           }),
         });
+        pushLatencySample(condenseLatencyHistory, Date.now() - tCondenseStart);
         if (!condenseRes.ok) {
+          condenseStats.failed += 1;
           condenseStats.rejected += 1;
           return;
         }
         const condenseData = await condenseRes.json();
-        if (isStaleOrPlaying(0.35)) return;
+        if (isStaleOrPlaying(0.35)) {
+          condenseStats.skippedPlayback += 1;
+          return;
+        }
         const candidateText = normalizeSegmentText(condenseData?.dub_text || "");
         if (!condenseData?.accepted || !candidateText || candidateText === text) {
           condenseStats.rejected += 1;
           return;
         }
 
+        const tResynthStart = Date.now();
         const res2 = await synthesizeAndDecodeSingle({
           text: candidateText,
           resolvedVoiceId,
@@ -1304,15 +1491,29 @@
           sid,
           signal: ctrl.signal,
         });
+        const resynthElapsedMs = Date.now() - tResynthStart;
+        pushLatencySample(resynthLatencyHistory, res2?.clipMeta?.synthMs > 0 ? res2.clipMeta.synthMs : resynthElapsedMs);
         if (!res2.decoded || !res2.clipMeta) {
+          condenseStats.failed += 1;
           condenseStats.rejected += 1;
           return;
         }
-        if (!(res2.clipMeta.rawDurationSec > 0 && res2.clipMeta.rawDurationSec < clipMeta.rawDurationSec)) {
+
+        const adoption = evaluateClosedLoopResynthAdoption(clipMeta, res2.clipMeta, {
+          effectiveCap: clipMeta.requiredRatioCap || engProfile.requiredRatioCap,
+          targetSpeedThreshold: closedLoopMinRequiredSpeed,
+        });
+        if (!adoption.adopt) {
           condenseStats.rejected += 1;
+          if (adoption.reason === "not_shorter_raw") condenseStats.rejectedNotShorter += 1;
+          else if (adoption.reason === "adjusted_duration_worse") condenseStats.rejectedAdjustedWorse += 1;
+          else if (adoption.reason === "insufficient_gain") condenseStats.rejectedSmallGain += 1;
           return;
         }
-        if (isStaleOrPlaying(0.01)) return;
+        if (isStaleOrPlaying(0.05)) {
+          condenseStats.skippedPlayback += 1;
+          return;
+        }
 
         const condensedClipKey = buildClipKey(
           seg,
@@ -1325,6 +1526,9 @@
         );
         dubTextOverrides.set(condenseKey, candidateText);
         condenseStats.accepted += 1;
+        if (adoption.reason === "accepted_cap_cross") condenseStats.acceptedCapCross += 1;
+        else if (adoption.reason === "accepted_target_cross") condenseStats.acceptedTargetCross += 1;
+        else condenseStats.acceptedGain += 1;
         synthCount += 1;
         lastSynthMs = res2.clipMeta.synthMs;
         lastClipMeta = res2.clipMeta;
@@ -1332,6 +1536,7 @@
         if (enabled) getTelemetry();
       } catch (err) {
         if (err && err.name === "AbortError") throw err;
+        condenseStats.failed += 1;
         condenseStats.rejected += 1;
       }
     }
@@ -1970,6 +2175,8 @@
           speakerVoiceOverrides.clear();
           dubTextOverrides.clear();
           condensedAttempted.clear();
+          condenseLatencyHistory.length = 0;
+          resynthLatencyHistory.length = 0;
           voiceOrSpeedChanged = true;
           engineChanged = true;
         }
@@ -2322,6 +2529,9 @@
     computePlaybackSlotEnd,
     computeTtsContiguousReadyUntil,
     assessInitialDubReadiness,
+    resolveEngineClosedLoopProfile,
+    computeClosedLoopRequiredSlackSec,
+    evaluateClosedLoopResynthAdoption,
     findActiveSegmentIndex,
     selectPrefetchIndices,
     buildClipKey,

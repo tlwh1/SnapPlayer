@@ -117,6 +117,8 @@ def list_tts_voices(engine: Optional[str] = Query(default=None)) -> dict[str, An
     import server as srv
 
     settings = srv.settings
+    from core.service.tts_dubbing_service import get_engine_speed_profile
+
     eff_engine = engine if engine is not None else settings.default_tts_engine
     try:
         voices = srv.tts_dubbing_service.list_voices(eff_engine)
@@ -129,6 +131,11 @@ def list_tts_voices(engine: Optional[str] = Query(default=None)) -> dict[str, An
         "default_voice": settings.default_tts_voice,
         "default_speed": settings.default_tts_speed,
         "closed_loop_dubbing": bool(getattr(settings, "enable_closed_loop_dubbing", False)),
+        "speed_profile": get_engine_speed_profile(
+            eff_engine,
+            base_speed=settings.default_tts_speed,
+            isochronous_mode=bool(getattr(settings, "enable_isochronous_dubbing", False)),
+        ),
         "cache": srv.tts_dubbing_service.get_cache_stats(),
     }
 
@@ -294,6 +301,7 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
             "X-Substream-TTS-Cache": "hit" if clip.cached else "miss",
             "X-Substream-TTS-Isochronous": "1" if clip.isochronous_applied else "0",
             "X-Substream-TTS-Synth-Ms": f"{synth_ms:.1f}",
+            "X-Substream-TTS-Effective-Cap": f"{getattr(clip, 'effective_speed_cap', 1.58):.3f}",
         },
     )
 

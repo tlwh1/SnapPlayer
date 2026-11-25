@@ -1,6 +1,17 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { planDubbingTimeline, computeSlotMaxDuration, computeTtsContiguousReadyUntil, assessInitialDubReadiness, getSegmentSyncStart, resolveSegmentTtsText, createTtsDubber } = require("../ui/tts-dubber.js");
+const {
+  planDubbingTimeline,
+  computeSlotMaxDuration,
+  computeTtsContiguousReadyUntil,
+  assessInitialDubReadiness,
+  resolveEngineClosedLoopProfile,
+  computeClosedLoopRequiredSlackSec,
+  evaluateClosedLoopResynthAdoption,
+  getSegmentSyncStart,
+  resolveSegmentTtsText,
+  createTtsDubber,
+} = require("../ui/tts-dubber.js");
 
 function cue(index, start, end, speaker, text) {
   return {index, start_sec: start, end_sec: end, speaker, translated_text: text};
@@ -295,7 +306,9 @@ test("closedLoopRecompress condenses once when requiredSpeed >= 1.35 and keeps s
     assert.equal(rows[0].translated_text, origText);
     const tel = dubber.getTelemetry();
     assert.equal(tel.closedLoopRecompress, true);
-    assert.deepEqual(tel.condenseStats, { attempts: 1, accepted: 1, rejected: 0 });
+    assert.equal(tel.condenseStats.attempts, 1);
+    assert.equal(tel.condenseStats.accepted, 1);
+    assert.equal(tel.condenseStats.rejected, 0);
     assert.equal(tel.lastClipMeta.rawDurationSec, 1.9);
   } finally {
     dubber.setEnabled(false);
@@ -354,7 +367,11 @@ test("closedLoopRecompress rejects non-shorter re-synthesis and respects deadlin
     await new Promise(resolve => setTimeout(resolve, 60));
     assert.equal(condenseCount, 1);
     const tel = dubber.getTelemetry();
-    assert.deepEqual(tel.condenseStats, { attempts: 1, accepted: 0, rejected: 1 });
+    assert.equal(tel.condenseStats.attempts, 1);
+    assert.equal(tel.condenseStats.accepted, 0);
+    assert.equal(tel.condenseStats.rejected, 1);
+    assert.equal(tel.condenseStats.rejectedNotShorter, 1);
+    assert.equal(tel.condenseStats.skippedDeadline, 1);
     assert.equal(tel.lastClipMeta.rawDurationSec, 3.2);
   } finally {
     dubber.setEnabled(false);
@@ -429,6 +446,131 @@ test("dubber assessFirstDubReadiness transitions from awaiting_first_dub to firs
     assert.equal(dubber.assessFirstDubReadiness().reason, "first_dub_ready");
   } finally {
     dubber.setEnabled(false);
+    globalThis.fetch = fetchBefore;
+    globalThis.AudioContext = AudioCtxBefore;
+  }
+});
+
+test("resolveEngineClosedLoopProfile distinguishes WSOLA 1.42x vs native 1.58x and excludes GPU TTS", () => {
+  const supWsola = resolveEngineClosedLoopProfile("supertonic", { isochronousMode: true, baseSpeed: 1.08 });
+  assert.equal(supWsola.closedLoopEligible, true);
+  assert.equal(supWsola.wsolaStretchCap, 1.42);
+  assert.equal(supWsola.requiredRatioCap, 1.42);
+
+  const supNative = resolveEngineClosedLoopProfile("supertonic", { isochronousMode: false, baseSpeed: 1.08 });
+  assert.equal(supNative.closedLoopEligible, true);
+  assert.equal(supNative.nativeSpeedCap, 1.58);
+  assert.equal(supNative.effectiveSpeedCap, 1.58);
+
+  assert.equal(resolveEngineClosedLoopProfile("qwen3").closedLoopEligible, false);
+  assert.equal(resolveEngineClosedLoopProfile("qwen3_clone").closedLoopEligible, false);
+  assert.equal(resolveEngineClosedLoopProfile("edge_tts").closedLoopEligible, false);
+});
+
+test("evaluateClosedLoopResynthAdoption blocks micro-gains unless crossing effective cap or 1.35x", () => {
+  // 1) WSOLA 1.42x 상한 하회 교차 (1.462 -> 1.400): 채택
+  const capCross = evaluateClosedLoopResynthAdoption(
+    { rawDurationSec: 2.924, adjustedDurationSec: 2.06, targetDurationSec: 2.0, requiredSpeed: 1.462 },
+    { rawDurationSec: 2.8, adjustedDurationSec: 2.0, targetDurationSec: 2.0, requiredSpeed: 1.4 },
+    { effectiveCap: 1.42, targetSpeedThreshold: 1.35 }
+  );
+  assert.equal(capCross.adopt, true);
+  assert.equal(capCross.reason, "accepted_cap_cross");
+
+  // 2) 미미한 감소 (1.40 -> 1.38, raw 감소 < 0.15초, 상한/1.35 교차 없음): 기각
+  const tiny = evaluateClosedLoopResynthAdoption(
+    { rawDurationSec: 2.8, adjustedDurationSec: 2.0, targetDurationSec: 2.0, requiredSpeed: 1.4 },
+    { rawDurationSec: 2.76, adjustedDurationSec: 1.98, targetDurationSec: 2.0, requiredSpeed: 1.38 },
+    { effectiveCap: 1.42, targetSpeedThreshold: 1.35 }
+  );
+  assert.equal(tiny.adopt, false);
+  assert.equal(tiny.reason, "insufficient_gain");
+
+  // 3) 1.35x 목표 상한 하회 교차 (1.40 -> 1.32): 채택
+  const targetCross = evaluateClosedLoopResynthAdoption(
+    { rawDurationSec: 2.8, adjustedDurationSec: 2.0, targetDurationSec: 2.0, requiredSpeed: 1.4 },
+    { rawDurationSec: 2.64, adjustedDurationSec: 1.95, targetDurationSec: 2.0, requiredSpeed: 1.32 },
+    { effectiveCap: 1.42, targetSpeedThreshold: 1.35 }
+  );
+  assert.equal(targetCross.adopt, true);
+  assert.equal(targetCross.reason, "accepted_target_cross");
+
+  // 4) 조정 재생 길이(adjusted)가 오히려 나빠지면 기각
+  const worseAdj = evaluateClosedLoopResynthAdoption(
+    { rawDurationSec: 3.1, adjustedDurationSec: 2.0, targetDurationSec: 2.0, requiredSpeed: 1.55 },
+    { rawDurationSec: 2.8, adjustedDurationSec: 2.25, targetDurationSec: 2.0, requiredSpeed: 1.4 },
+    { effectiveCap: 1.42 }
+  );
+  assert.equal(worseAdj.adopt, false);
+  assert.equal(worseAdj.reason, "adjusted_duration_worse");
+});
+
+test("closedLoopRecompress skips GPU TTS engines and respects dynamic deadline slack", async () => {
+  const rows = [
+    { ...cue(1, 2.2, 4.2, "S1", "마감 부족 구간 한국어 대사입니다."), source_text: "Deadline tight sentence." },
+  ];
+  const fetchBefore = globalThis.fetch;
+  const AudioCtxBefore = globalThis.AudioContext;
+  let condenseCalls = 0;
+  globalThis.AudioContext = createFakeAudioCtxClass();
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("condense-dub")) {
+      condenseCalls += 1;
+      return { ok: true, status: 200, json: async () => ({ ok: true, accepted: true, dub_text: "짧은 대사." }) };
+    }
+    if (u.includes("synthesize")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "X-Substream-TTS-Duration": "2.000",
+          "X-Substream-TTS-Raw-Duration": "3.100",
+          "X-Substream-TTS-Speed": "1.55",
+          "X-Substream-TTS-Isochronous": "1",
+          "X-Substream-TTS-Synth-Ms": "12",
+        }),
+        arrayBuffer: async () => makeAudioArrayBuf(2.0),
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+
+  const reqSlack = computeClosedLoopRequiredSlackSec({});
+  assert.equal(reqSlack, 3.0);
+
+  // currentTime=0.5, cueStart=2.2 -> slack=1.7s < 3.0s 동적 마감 -> 스킵
+  const video = { currentTime: 0.5, paused: false, ended: false, readyState: 4, playbackRate: 1 };
+  const supDubber = createTtsDubber({
+    getSegments: () => rows,
+    getVideo: () => video,
+    getSegmentsRevision: () => 0,
+    closedLoopRecompress: true,
+    engine: "supertonic",
+  });
+  try {
+    supDubber.setEnabled(true);
+    await new Promise(resolve => setTimeout(resolve, 45));
+    assert.equal(condenseCalls, 0);
+    assert.equal(supDubber.getTelemetry().condenseStats.skippedDeadline, 1);
+
+    // GPU 엔진(qwen3)은 여유 시간이 충분해도 자동 폐루프 제외
+    video.currentTime = 0;
+    const rowsFar = [{ ...cue(1, 8.0, 10.0, "S1", "GPU 엔진 테스트 대사입니다."), source_text: "GPU engine sentence." }];
+    const gpuDubber = createTtsDubber({
+      getSegments: () => rowsFar,
+      getVideo: () => video,
+      getSegmentsRevision: () => 0,
+      closedLoopRecompress: true,
+      engine: "qwen3",
+    });
+    gpuDubber.setEnabled(true);
+    await new Promise(resolve => setTimeout(resolve, 45));
+    assert.equal(condenseCalls, 0);
+    assert.equal(gpuDubber.getTelemetry().condenseStats.skippedEngine, 1);
+    gpuDubber.setEnabled(false);
+  } finally {
+    supDubber.setEnabled(false);
     globalThis.fetch = fetchBefore;
     globalThis.AudioContext = AudioCtxBefore;
   }

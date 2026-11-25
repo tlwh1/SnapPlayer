@@ -22,6 +22,7 @@ from core.infra.translation.clause_projection import (
 )
 from core.infra.translation.quantity_check import has_quantity_mismatch
 from core.infra.translation.quality_gate import (
+    detect_condense_semantic_risks,
     detect_translation_quality_risks,
     select_best_translation_candidate,
 )
@@ -423,6 +424,9 @@ _CLOSED_LOOP_BLOCKING_RISKS = frozenset(
         "missing_negation",
         "quantity_mismatch",
         "register_mismatch",
+        "qualifier_omission",
+        "negation_omission_condense",
+        "sentence_type_mismatch",
     }
 )
 
@@ -531,6 +535,16 @@ def condense_dubbing_candidate(
         str(expected_register or "").strip().lower(),
         expected_register,
     )
+    base_risks = set(
+        detect_translation_quality_risks(
+            src,
+            cur,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            expected_register=norm_expected_reg,
+            glossary_terms=glossary_keys,
+        )
+    )
     risks = detect_translation_quality_risks(
         src,
         accepted,
@@ -539,13 +553,22 @@ def condense_dubbing_candidate(
         expected_register=norm_expected_reg,
         glossary_terms=glossary_keys,
     )
+    semantic_risks = detect_condense_semantic_risks(
+        src,
+        cur,
+        accepted,
+        source_lang=source_lang,
+        target_lang=target_lang,
+    )
+    new_risks = [r for r in risks if r not in base_risks and r not in semantic_risks]
     blocking = [r for r in risks if r in _CLOSED_LOOP_BLOCKING_RISKS]
-    if blocking:
+    all_blocking = list(dict.fromkeys([*blocking, *semantic_risks, *new_risks]))
+    if all_blocking:
         return {
             "accepted": False,
             "dub_text": cur,
-            "reason": f"quality_rejected:{','.join(blocking)}",
-            "risks": blocking,
+            "reason": f"quality_rejected:{','.join(all_blocking)}",
+            "risks": all_blocking,
         }
     return {"accepted": True, "dub_text": accepted, "reason": "condensed", "risks": []}
 

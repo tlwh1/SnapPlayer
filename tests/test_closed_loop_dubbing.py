@@ -194,3 +194,113 @@ def test_condense_dub_endpoint_accepts_verified_candidate(monkeypatch) -> None:
     assert body["dub_text"] == "6시간마다 2알씩 드세요."
     assert body["generation_id"] == 7
     assert tr.calls == 1
+
+
+def test_condense_dubbing_rejects_omitted_specific_and_accepts_preserved_qualifier() -> None:
+    src = "I guess it really depends on the specific question you are asking her."
+    cur = "그녀에게 어떤 구체적인 질문을 하느냐에 따라 정말 달라지는 것 같네요."
+
+    # P3.1-A: 구체 한정어(specific) 누락 후보는 거부되어야 함
+    bad_tr = _StubTranslator("그녀에게 무엇을 물어보느냐에 따라 달라요.")
+    bad_out = condense_dubbing_candidate(
+        source_text=src,
+        current_text=cur,
+        slot_budget_sec=2.0,
+        raw_duration_sec=3.1,
+        translator=bad_tr,
+        expected_register="yo",
+    )
+    assert bad_out["accepted"] is False
+    assert "missing_qualifier_specific" in bad_out["risks"]
+
+    # 구체 한정어(정확히)와 의문 의미가 보존된 간결 대사는 채택 가능해야 함
+    good_tr = _StubTranslator("그녀에게 정확히 뭘 묻느냐에 따라 달라지는 것 같아요.")
+    good_out = condense_dubbing_candidate(
+        source_text=src,
+        current_text=cur,
+        slot_budget_sec=2.0,
+        raw_duration_sec=3.1,
+        translator=good_tr,
+        expected_register="yo",
+    )
+    assert good_out["accepted"] is True
+    assert good_out["dub_text"] == "그녀에게 정확히 뭘 묻느냐에 따라 달라지는 것 같아요."
+
+
+def test_condense_dubbing_preserves_only_at_least_unless_temporal_and_question() -> None:
+    # 1) only 누락 거부
+    out_only = condense_dubbing_candidate(
+        source_text="Only administrators can change the backup policy.",
+        current_text="오직 관리자만 백업 정책을 변경할 수 있습니다.",
+        slot_budget_sec=1.6,
+        raw_duration_sec=2.8,
+        translator=_StubTranslator("관리자가 백업 정책을 바꿉니다."),
+    )
+    assert out_only["accepted"] is False
+    assert "missing_qualifier_only" in out_only["risks"]
+
+    # 2) at least 누락 거부
+    out_least = condense_dubbing_candidate(
+        source_text="You need at least 3 backups before deploying.",
+        current_text="배포 전에 최소 3개의 백업이 필요합니다.",
+        slot_budget_sec=1.5,
+        raw_duration_sec=2.7,
+        translator=_StubTranslator("배포 전에 3개 백업이 필요해요."),
+    )
+    assert out_least["accepted"] is False
+    assert "missing_qualifier_at_least" in out_least["risks"]
+
+    # 3) unless 누락 거부
+    out_unless = condense_dubbing_candidate(
+        source_text="Do not restart the node unless the queue is empty.",
+        current_text="대기열이 비어 있지 않으면 노드를 재시작하지 마세요.",
+        slot_budget_sec=1.6,
+        raw_duration_sec=2.9,
+        translator=_StubTranslator("대기열 확인 후 노드를 재시작하지 마세요."),
+    )
+    assert out_unless["accepted"] is False
+    assert "missing_qualifier_unless_except" in out_unless["risks"]
+
+    # 4) 의문형 -> 평서형 변질 거부
+    out_q = condense_dubbing_candidate(
+        source_text="Did you really test that module?",
+        current_text="그 모듈을 정말 테스트해 보셨나요?",
+        slot_budget_sec=1.3,
+        raw_duration_sec=2.3,
+        translator=_StubTranslator("그 모듈을 테스트했어요."),
+    )
+    assert out_q["accepted"] is False
+    assert "sentence_type_mismatch" in out_q["risks"]
+
+    # 5) 시간 관계(before -> 후) 변질 거부
+    out_time = condense_dubbing_candidate(
+        source_text="Save the snapshot before you close the session.",
+        current_text="세션을 닫기 전에 스냅샷을 저장하세요.",
+        slot_budget_sec=1.4,
+        raw_duration_sec=2.6,
+        translator=_StubTranslator("닫은 후에 저장하세요."),
+    )
+    assert out_time["accepted"] is False
+    assert "temporal_order_mismatch" in out_time["risks"]
+
+
+def test_engine_speed_profile_caps_and_gpu_exclusion() -> None:
+    from core.service.tts_dubbing_service import get_engine_speed_profile
+
+    sup_native = get_engine_speed_profile("supertonic", base_speed=1.08, isochronous_mode=False)
+    assert sup_native["closed_loop_eligible"] is True
+    assert sup_native["supports_native_speed"] is True
+    assert sup_native["native_speed_cap"] == 1.58
+    assert sup_native["wsola_stretch_cap"] == 1.42
+    assert sup_native["effective_speed_cap"] == 1.58
+
+    qwen = get_engine_speed_profile("qwen3", base_speed=1.08, isochronous_mode=True)
+    assert qwen["closed_loop_eligible"] is False
+    assert qwen["supports_native_speed"] is False
+
+    clone = get_engine_speed_profile("qwen3_clone", base_speed=1.08, isochronous_mode=False)
+    assert clone["closed_loop_eligible"] is False
+
+    edge = get_engine_speed_profile("edge_tts", base_speed=1.08, isochronous_mode=True)
+    assert edge["closed_loop_eligible"] is False
+
