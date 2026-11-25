@@ -304,3 +304,36 @@ def test_engine_speed_profile_caps_and_gpu_exclusion() -> None:
     edge = get_engine_speed_profile("edge_tts", base_speed=1.08, isochronous_mode=True)
     assert edge["closed_loop_eligible"] is False
 
+
+def test_condense_dubbing_allows_valid_korean_paraphrases_without_false_rejection() -> None:
+    # 1) "at least 3" -> "3개 이상" 정상 의역은 기각하지 않아야 함
+    out_ge = condense_dubbing_candidate(
+        source_text="You need at least 3 backups before deploying.",
+        current_text="배포 전 최소 3개의 백업이 꼭 필요합니다.",
+        slot_budget_sec=1.5,
+        raw_duration_sec=2.7,
+        translator=_StubTranslator("배포 전 백업 3개 이상 필요해요."),
+    )
+    assert out_ge["accepted"] is True
+
+    # 2) "not only A but also B" 누적 표현 축약 시 배타 한정어(only)로 오인해 기각하지 않아야 함
+    out_not_only = condense_dubbing_candidate(
+        source_text="This design is not only faster, but also much safer for users.",
+        current_text="이 설계는 더 빠를 뿐만 아니라 사용자에게도 훨씬 안전합니다.",
+        slot_budget_sec=1.5,
+        raw_duration_sec=2.8,
+        translator=_StubTranslator("더 빠르고 훨씬 안전한 설계입니다."),
+    )
+    assert out_not_only["accepted"] is True
+
+    # 3) 띄어쓰기 없는 부정어('안돼요', '못해요') 보존 정상 통과 확인
+    out_neg = condense_dubbing_candidate(
+        source_text="You cannot skip the backup check here.",
+        current_text="여기서는 백업 점검을 절대 건너뛸 수 없습니다.",
+        slot_budget_sec=1.3,
+        raw_duration_sec=2.5,
+        translator=_StubTranslator("백업 점검 생략은 안돼요."),
+    )
+    assert out_neg["accepted"] is True
+
+

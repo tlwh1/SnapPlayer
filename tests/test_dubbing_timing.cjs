@@ -309,7 +309,18 @@ test("closedLoopRecompress condenses once when requiredSpeed >= 1.35 and keeps s
     assert.equal(tel.condenseStats.attempts, 1);
     assert.equal(tel.condenseStats.accepted, 1);
     assert.equal(tel.condenseStats.rejected, 0);
+    assert.equal(
+      tel.condenseStats.attempts,
+      tel.condenseStats.accepted + tel.condenseStats.rejected + tel.condenseStats.failed + tel.condenseStats.cancelled
+    );
+    // 프리페치 채택만 완료되고 아직 재생 시점(5.0초) 미도달 -> playedCondensedCount == 0
+    assert.equal(tel.condenseStats.playedCondensedCount, 0);
     assert.equal(tel.lastClipMeta.rawDurationSec, 1.9);
+
+    // 실제 5.0초 재생 시점에서만 playedCondensedCount가 1로 증가해야 함
+    video.currentTime = 5.05;
+    dubber.tick();
+    assert.equal(dubber.getTelemetry().condenseStats.playedCondensedCount, 1);
   } finally {
     dubber.setEnabled(false);
     globalThis.fetch = fetchBefore;
@@ -553,6 +564,8 @@ test("closedLoopRecompress skips GPU TTS engines and respects dynamic deadline s
     await new Promise(resolve => setTimeout(resolve, 45));
     assert.equal(condenseCalls, 0);
     assert.equal(supDubber.getTelemetry().condenseStats.skippedDeadline, 1);
+    const stSup = supDubber.getTelemetry().condenseStats;
+    assert.equal(stSup.attempts, stSup.accepted + stSup.rejected + stSup.failed + stSup.cancelled);
 
     // GPU 엔진(qwen3)은 여유 시간이 충분해도 자동 폐루프 제외
     video.currentTime = 0;

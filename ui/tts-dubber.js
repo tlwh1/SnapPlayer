@@ -639,16 +639,21 @@
     const speakerVoiceOverrides = new Map();
     const dubTextOverrides = new Map(); // condenseKey -> condensed dub text (자막 원문과 분리)
     const condensedAttempted = new Set(); // condenseKey (큐 리비전당 최대 1회)
+    const condensedSegKeys = new Set(); // 프리페치 채택 완료된 condensed segKey
+    const playedCondensedSegKeys = new Set(); // 실제 WebAudio 재생까지 진입한 condensed segKey
     const condenseLatencyHistory = [];
     const resynthLatencyHistory = [];
     const condenseStats = {
       attempts: 0,
       accepted: 0,
+      playedCondensedCount: 0,
       rejected: 0,
+      rejectedQuality: 0,
       failed: 0,
+      cancelled: 0,
       skippedDeadline: 0,
       skippedEngine: 0,
-      skippedPlayback: 0,
+      skippedPrePlayback: 0,
       acceptedCapCross: 0,
       acceptedTargetCross: 0,
       acceptedGain: 0,
@@ -1423,7 +1428,7 @@
         return false;
       };
       if (isAlreadyQueuedOrScheduled()) {
-        condenseStats.skippedPlayback += 1;
+        condenseStats.skippedPrePlayback += 1;
         return;
       }
 
@@ -1464,17 +1469,17 @@
         pushLatencySample(condenseLatencyHistory, Date.now() - tCondenseStart);
         if (!condenseRes.ok) {
           condenseStats.failed += 1;
-          condenseStats.rejected += 1;
           return;
         }
         const condenseData = await condenseRes.json();
         if (isStaleOrPlaying(0.35)) {
-          condenseStats.skippedPlayback += 1;
+          condenseStats.cancelled += 1;
           return;
         }
         const candidateText = normalizeSegmentText(condenseData?.dub_text || "");
         if (!condenseData?.accepted || !candidateText || candidateText === text) {
           condenseStats.rejected += 1;
+          condenseStats.rejectedQuality += 1;
           return;
         }
 
@@ -1495,7 +1500,6 @@
         pushLatencySample(resynthLatencyHistory, res2?.clipMeta?.synthMs > 0 ? res2.clipMeta.synthMs : resynthElapsedMs);
         if (!res2.decoded || !res2.clipMeta) {
           condenseStats.failed += 1;
-          condenseStats.rejected += 1;
           return;
         }
 
@@ -1511,7 +1515,7 @@
           return;
         }
         if (isStaleOrPlaying(0.05)) {
-          condenseStats.skippedPlayback += 1;
+          condenseStats.cancelled += 1;
           return;
         }
 
@@ -1524,7 +1528,17 @@
           reqLang,
           candidateText
         );
+        const condensedSegKey = `${segUid}:${buildClipKey(
+          seg,
+          resolvedVoiceId,
+          speed,
+          0,
+          engine,
+          reqLang,
+          candidateText
+        )}`;
         dubTextOverrides.set(condenseKey, candidateText);
+        condensedSegKeys.add(condensedSegKey);
         condenseStats.accepted += 1;
         if (adoption.reason === "accepted_cap_cross") condenseStats.acceptedCapCross += 1;
         else if (adoption.reason === "accepted_target_cross") condenseStats.acceptedTargetCross += 1;
@@ -1535,9 +1549,11 @@
         putBufferCache(condensedClipKey, res2.decoded, res2.clipMeta);
         if (enabled) getTelemetry();
       } catch (err) {
-        if (err && err.name === "AbortError") throw err;
+        if (err && err.name === "AbortError") {
+          condenseStats.cancelled += 1;
+          throw err;
+        }
         condenseStats.failed += 1;
-        condenseStats.rejected += 1;
       }
     }
 
@@ -1718,6 +1734,10 @@
         ctx.resume().catch(() => {});
       }
       stopActivePlayback(false, false);
+      if (condensedSegKeys.has(segKey) && !playedCondensedSegKeys.has(segKey)) {
+        playedCondensedSegKeys.add(segKey);
+        condenseStats.playedCondensedCount += 1;
+      }
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       const effRate = Math.max(0.5, Math.min(2.0, Number(playbackRate || 1)));

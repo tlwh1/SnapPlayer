@@ -245,3 +245,24 @@ def test_p31b_startup_seeking_paused_lifecycle_separation(tmp_path: Path) -> Non
     assert hb_start["telemetry"]["adaptive_state"] == STATE_NORMAL
     assert hb_start["telemetry"]["startup_fast_path"] is True
     assert hb_start["telemetry"]["deferred_low_risk_reflection_count"] == 0
+
+    # 6) 재생 진행(position > 0.5) 또는 STARTUP 장기 대기(25s 초과) 시 startup_fast_path 고착 방지
+    hb_prog = sess.heartbeat(1.2, paused=False, tts_active=True, tts_buffer_sec=0.0, tts_production_rate=None)
+    assert hb_prog["telemetry"]["lifecycle"] == LIFECYCLE_PLAYING
+    assert hb_prog["telemetry"]["startup_fast_path"] is False
+
+    sess_stall = LivePlayerSession(
+        session_id="startup_timeout",
+        options=LivePlayerOptions(video_path=video, media_duration_sec=120.0, enable_adaptive_degradation=True),
+        settings=AppSettings(_env_file=None),
+        audio_extractor=_NoopExtractor(),
+        asr_registry=None,  # type: ignore[arg-type]
+        translator_registry=None,  # type: ignore[arg-type]
+        cache_repo=_NoopCache(),
+    )
+    sess_stall.heartbeat(0.0, paused=False, tts_active=True, tts_buffer_sec=0.0, tts_production_rate=None)
+    sess_stall._startup_entered_mono = 1.0  # type: ignore[attr-defined]
+    hb_after_25s = sess_stall.heartbeat(0.0, paused=False, tts_active=True, tts_buffer_sec=0.0, tts_production_rate=None)
+    assert hb_after_25s["telemetry"]["lifecycle"] == LIFECYCLE_PLAYING
+    assert hb_after_25s["telemetry"]["startup_fast_path"] is False
+

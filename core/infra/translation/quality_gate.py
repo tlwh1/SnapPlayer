@@ -235,22 +235,22 @@ _CONDENSE_QUALIFIER_SPECS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], .
     (
         "specific",
         re.compile(r"\bspecific(?:ally)?\b", re.IGNORECASE),
-        re.compile(r"(?:구체|특정|정확)"),
+        re.compile(r"(?:구체|특정|정확|콕\s*집|세부|딱\s*정|별도)"),
     ),
     (
         "only",
         re.compile(r"\b(?:only|solely|merely)\b", re.IGNORECASE),
-        re.compile(r"(?:만\b|만[^들]|뿐|오직|단지|딱\b|유일)"),
+        re.compile(r"(?:만(?:\b|[^들])|뿐|오직|단지|딱\b|유일|한정|전용|단\s)"),
     ),
     (
         "at_least",
         re.compile(r"\bat\s+least\b", re.IGNORECASE),
-        re.compile(r"(?:적어도|최소|아무리|그나마)"),
+        re.compile(r"(?:적어도|최소|아무리|그나마|이상|넘게|일단)"),
     ),
     (
         "unless_except",
         re.compile(r"\b(?:unless|except(?:\s+for)?)\b", re.IGNORECASE),
-        re.compile(r"(?:않으면|않는\s*한|제외|말고|아니면|빼고)"),
+        re.compile(r"(?:않으면|않는\s*한|제외|말고|아니면|빼고|외에|않고서|없이는)"),
     ),
     (
         "temporal_order",
@@ -258,7 +258,11 @@ _CONDENSE_QUALIFIER_SPECS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], .
         re.compile(r"(?:까지|전|후|뒤|다음|이후|먼저|나중|아직)"),
     ),
 )
-_KO_NEGATION_RE = re.compile(r"(?:안\s|못\s|않|말[라아]|없|아닌|아니|절대)")
+_CUMULATIVE_NOT_ONLY_RE = re.compile(r"\b(?:not|never)\s+only\b", re.IGNORECASE)
+_STANDALONE_ONLY_RE = re.compile(r"\b(?:solely|merely)\b|(?<!not\s)(?<!never\s)\bonly\b", re.IGNORECASE)
+_KO_NEGATION_RE = re.compile(
+    r"(?:안(?:\s|돼|되|될|됐|한|할|해|겠|나|니)|못(?:\s|해|하|할|했|한|될|돼)|않|말[라아]|없|아닌|아니|절대|불가|금지)"
+)
 _KO_QUESTION_RE = re.compile(r"(?:\?$|까[.?!]?$|나요[.?!]?$|가요[.?!]?$|는지[.?!]?$)")
 _BEFORE_EN_RE = re.compile(r"\b(?:before|prior\s+to)\b", re.IGNORECASE)
 _AFTER_EN_RE = re.compile(r"\b(?:after|following)\b", re.IGNORECASE)
@@ -289,6 +293,8 @@ def detect_condense_semantic_risks(
     src_base = (source_lang or "").split("-")[0].strip().lower()
     if src_base not in {"ja", "zh"}:
         for key, src_pat, ko_pat in _CONDENSE_QUALIFIER_SPECS:
+            if key == "only" and _CUMULATIVE_NOT_ONLY_RE.search(src) and not _STANDALONE_ONLY_RE.search(src):
+                continue
             if src_pat.search(src) and ko_pat.search(cur) and not ko_pat.search(cand):
                 risks.append(f"missing_qualifier_{key}")
         if (
@@ -297,8 +303,9 @@ def detect_condense_semantic_risks(
         ):
             risks.append("temporal_order_mismatch")
 
-    # 기존 번역의 부정 의미가 축약본에서 사라진 경우 차단
-    if _KO_NEGATION_RE.search(cur) and not _KO_NEGATION_RE.search(cand):
+    # 기존 번역의 부정 의미가 축약본에서 사라진 경우 차단 ("뿐만 아니라" 관용 접속은 부정어에서 제외)
+    cur_neg_check = re.sub(r"뿐(?:만)?\s*아니라", " ", cur)
+    if _KO_NEGATION_RE.search(cur_neg_check) and not _KO_NEGATION_RE.search(cand):
         risks.append("negation_omission_condense")
 
     # 원문·기존 번역이 모두 질문형인데 축약본이 평서형으로 바뀐 경우 차단

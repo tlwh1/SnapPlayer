@@ -853,6 +853,7 @@ class LivePlayerSession:
                     now_mono=now_m,
                     reason="seek_reset",
                 )
+                self._startup_entered_mono = None
                 if not already_covered:
                     self._batch_scheduler.reset()
                     self._epoch_first_chunk = True
@@ -1229,20 +1230,31 @@ class LivePlayerSession:
         )
         return asr_until, tr_until, idle_state
 
-    def _resolve_lifecycle_locked(self, idle_state: str, tr_buf: float) -> str:
+    def _resolve_lifecycle_locked(
+        self,
+        idle_state: str,
+        tr_buf: float,
+        now_mono: Optional[float] = None,
+    ) -> str:
         """현재 세션의 실제 재생 라이프사이클(STARTUP/PLAYING/SEEKING/PAUSED)을 판정합니다."""
         if self.status == LiveSessionStatus.SEEKING:
+            self._startup_entered_mono = None
             return LIFECYCLE_SEEKING
         if self.is_paused or idle_state in ("paused", "completed", "buffer_full"):
             return LIFECYCLE_PAUSED
-        if self.playback_sec <= 0.1 and (
+        t_now = float(now_mono) if now_mono is not None else time.monotonic()
+        if self.playback_sec <= 0.5 and (
             len(self._segments) == 0
             or tr_buf < 3.0
             or (self._tts_active and (self._tts_buffer_sec or 0.0) <= 0.05)
         ):
-            return LIFECYCLE_STARTUP
-        if len(self._segments) == 0 and tr_buf <= 0.0:
-            return LIFECYCLE_STARTUP
+            entered = getattr(self, "_startup_entered_mono", None)
+            if entered is None:
+                self._startup_entered_mono = t_now
+                return LIFECYCLE_STARTUP
+            if (t_now - entered) <= 25.0:
+                return LIFECYCLE_STARTUP
+        self._startup_entered_mono = None
         return LIFECYCLE_PLAYING
 
     def _evaluate_adaptive_policy_locked(
@@ -1275,7 +1287,7 @@ class LivePlayerSession:
             if tts_t_empty is not None and (eff_t_empty is None or tts_t_empty < eff_t_empty):
                 eff_t_empty = tts_t_empty
 
-        lifecycle = self._resolve_lifecycle_locked(idle_state, tr_buf)
+        lifecycle = self._resolve_lifecycle_locked(idle_state, tr_buf, now_mono=now_mono)
 
         if not self._adaptive_enabled:
             return AdaptivePolicyDecision(
