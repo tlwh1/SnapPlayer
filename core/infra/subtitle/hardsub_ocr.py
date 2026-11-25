@@ -466,7 +466,7 @@ def _process_hardsub_chunk_worker(task: dict[str, Any]) -> dict[str, Any]:
         "-i",
         video_path,
         "-vf",
-        f"fps={scan_fps},crop={crop_w}:{crop_h}:{crop_x}:{crop_y}",
+        f"fps={scan_fps},crop={crop_w}:{crop_h}:{crop_x}:{crop_y}:exact=1",
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -474,61 +474,75 @@ def _process_hardsub_chunk_worker(task: dict[str, Any]) -> dict[str, Any]:
         "-",
     ]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    raw = subprocess.check_output(cmd, creationflags=creationflags)
     frame_bytes = crop_w * crop_h * 3
-    n = len(raw) // frame_bytes if frame_bytes > 0 else 0
-    if n == 0:
-        return {"chunk_idx": chunk_idx, "cues": []}
-
-    frames = np.frombuffer(raw[: n * frame_bytes], dtype=np.uint8).reshape(
-        (n, crop_h, crop_w, 3)
-    )
-    segs: list[list[int]] = []
-    cur: Optional[list[int]] = None
-    prev_mask: Optional[np.ndarray] = None
-    for i in range(n):
-        mask, cnt = compute_text_stroke_mask(frames[i])
-        if cnt < min_stroke:
-            if cur is not None:
-                segs.append(cur)
-                cur = None
-                prev_mask = None
-        else:
-            if cur is None:
-                cur = [i, i, i]
-            elif prev_mask is not None and compute_mask_iou(prev_mask, mask) < 0.45:
-                segs.append(cur)
-                cur = [i, i, i]
-            else:
-                cur[1] = i
-                cur[2] = (cur[0] + cur[1]) // 2
-            prev_mask = mask
-    if cur is not None:
-        segs.append(cur)
-
     cues: list[dict[str, Any]] = []
-    for s0, s1, sm in segs:
-        txt, _ = _recognize_crop_with_engine(ocr_primary, ocr_multi, frames[sm], crop_w, lang)
-        if not txt:
-            continue
-        start_sec = round(t_start + (s0 / scan_fps), 3)
-        end_sec = round(t_start + ((s1 + 1) / scan_fps), 3)
-        if (
-            cues
-            and _caption_similarity(str(cues[-1]["text"]), txt, lang) >= 0.86
-            and (start_sec - float(cues[-1]["end_sec"])) <= 1.5
-        ):
-            cues[-1]["end_sec"] = end_sec
-            if len(txt) > len(str(cues[-1]["text"])):
-                cues[-1]["text"] = txt
+    first = representative = last = None
+    prev_mask = None
+    start_frame = 0
+
+    def finish(stop_frame: int) -> None:
+        if representative is None:
+            return
+        text, score = _recognize_crop_with_engine(ocr_primary, ocr_multi, representative, crop_w, lang)
+        if score < 0.88:
+            # Compare distinct samples at the two ends of an uncertain caption.
+            readings = [(text, score)] if text else []
+            compared = [representative]
+            for alternate in (first, last):
+                if alternate is None or any(np.array_equal(alternate, other) for other in compared):
+                    continue
+                compared.append(alternate)
+                alt_text, alt_score = _recognize_crop_with_engine(ocr_primary, ocr_multi, alternate, crop_w, lang)
+                if alt_text:
+                    readings.append((alt_text, alt_score))
+            if readings:
+                def rank(reading: tuple[str, float]) -> tuple[int, float]:
+                    votes = sum(_caption_similarity(reading[0], other, lang) == 1 for other, _ in readings)
+                    return votes, reading[1]
+                text, _ = max(readings, key=rank)
+        if not text:
+            return
+        start = round(t_start + start_frame / scan_fps, 3)
+        end = round(t_start + min(t_dur, stop_frame / scan_fps), 3)
+        if end <= start:
+            return
+        if cues and cues[-1]["end_sec"] == start and _caption_similarity(cues[-1]["text"], text, lang) == 1:
+            cues[-1]["end_sec"] = end
         else:
-            cues.append(
-                {
-                    "start_sec": start_sec,
-                    "end_sec": max(round(start_sec + 0.3, 3), end_sec),
-                    "text": txt,
-                }
-            )
+            cues.append({"start_sec": start, "end_sec": end, "text": text})
+
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, creationflags=creationflags) as decoder:
+        assert decoder.stdout is not None
+        i = 0
+        try:
+            while raw := decoder.stdout.read(frame_bytes):
+                if len(raw) != frame_bytes:
+                    raise RuntimeError("Incomplete subtitle crop from FFmpeg")
+                frame = np.frombuffer(raw, np.uint8).reshape(crop_h, crop_w, 3)
+                mask, count = compute_text_stroke_mask(frame)
+                visible = count >= min_stroke
+                if prev_mask is not None and (
+                    not visible or (not np.array_equal(prev_mask, mask) and compute_mask_iou(prev_mask, mask) < 0.45)
+                ):
+                    finish(i)
+                    first = representative = last = prev_mask = None
+                if visible:
+                    if first is None:
+                        first = frame
+                        start_frame = i
+                    # Retain one interior sample even for arbitrarily long captions.
+                    age = i - start_frame + 1
+                    if (age & (age - 1)) == 0:
+                        representative = frame
+                    last = frame
+                    prev_mask = mask
+                i += 1
+            if decoder.wait():
+                raise subprocess.CalledProcessError(decoder.returncode, cmd)
+            finish(i)
+        finally:
+            if decoder.poll() is None:
+                decoder.kill()
     return {"chunk_idx": chunk_idx, "cues": cues}
 
 
@@ -688,7 +702,7 @@ class HardsubOcrEngine:
         y_band: tuple[float, float] = (0.8600, 0.9889),
         coarse_step: int = 5,
         min_stroke_pixels: Optional[int] = None,
-        scan_fps: float = 2.0,
+        scan_fps: float = 12.0,
         parallel_workers: Optional[int] = None,
         chunk_sec: float = 240.0,
         ffmpeg_bin: str = "ffmpeg",
@@ -826,8 +840,8 @@ class HardsubOcrEngine:
                 e_sec = float(item["end_sec"])
                 if (
                     merged
-                    and _caption_similarity(str(merged[-1]["text"]), txt, self.lang) >= 0.86
-                    and (s_sec - float(merged[-1]["end_sec"])) <= 1.5
+                    and _caption_similarity(str(merged[-1]["text"]), txt, self.lang) == 1.0
+                    and (s_sec - float(merged[-1]["end_sec"])) <= 0.001
                 ):
                     merged[-1]["end_sec"] = max(float(merged[-1]["end_sec"]), e_sec)
                     if len(txt) > len(str(merged[-1]["text"])):
@@ -1248,7 +1262,7 @@ def extract_hardsub_subtitle_segments(
     x_band: Optional[tuple[float, float]] = None,
     y_band: Optional[tuple[float, float]] = None,
     coarse_step: int = 5,
-    scan_fps: float = 2.0,
+    scan_fps: float = 12.0,
     parallel_workers: Optional[int] = None,
     ffmpeg_bin: str = "ffmpeg",
     save_sidecar: bool = True,

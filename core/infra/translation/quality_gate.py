@@ -15,6 +15,7 @@ from core.infra.translation.prompt_utils import (
     has_cross_line_translation_overlap,
     has_source_negation_omission,
 )
+from core.infra.translation.quantity_check import has_quantity_mismatch
 from core.infra.translation.register_consistency import detect_korean_register
 
 _STAGE_CUE_RE = re.compile(r"^\[[^\]]{1,24}\]$")
@@ -111,6 +112,9 @@ def detect_translation_quality_risks(
     if src_base not in {"ja", "zh"} and has_source_negation_omission(src, tgt):
         risks.append("missing_negation")
 
+    if has_quantity_mismatch(src, tgt, src_base):
+        risks.append("quantity_mismatch")
+
     return risks
 
 
@@ -135,6 +139,8 @@ def score_translation_candidate(
         glossary_terms=glossary_terms,
     )
     score = -3.0 * len(risks)
+    if "quantity_mismatch" in risks:
+        score -= 8.0
     if "untranslated_cjk" in risks:
         # 일본어 가나·한자 혼입('바レル' 등)은 어떤 경미한 문체 감점보다도 최우선 배제
         score -= 8.0

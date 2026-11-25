@@ -20,6 +20,7 @@ from core.infra.translation.clause_projection import (
     build_clause_merge_plan,
     project_merged_korean_pair,
 )
+from core.infra.translation.quantity_check import has_quantity_mismatch
 from core.infra.translation.quality_gate import (
     detect_translation_quality_risks,
     select_best_translation_candidate,
@@ -407,7 +408,7 @@ def _condense_overbudget_translations(
     for item, candidate in zip(over_items, rewritten):
         idx = int(item["index"])
         accepted = _accept_condensed_translation(result[idx], str(candidate or ""), target_lang=target_lang)
-        if accepted is not None:
+        if accepted is not None and not has_quantity_mismatch(str(item["src"]), accepted, source_lang, target_lang):
             result[idx] = accepted
     return result
 
@@ -622,7 +623,11 @@ def translate_chunk_with_cache(
                         batch_source_context=batch_src_context,
                         custom_glossary=norm_glossary,
                     )
-                    if not has_foreign_script_bleed(sanitized_cached, target_lang=target_lang):
+                    needs_number_review = (
+                        (selective_reflection or reflection_pass or defer_cache_write)
+                        and has_quantity_mismatch(seg.text, sanitized_cached, source_lang, target_lang)
+                    )
+                    if not needs_number_review and not has_foreign_script_bleed(sanitized_cached, target_lang=target_lang):
                         if sanitized_cached != cached:
                             cache_repo.put(seg.text, sanitized_cached, source_lang, target_lang, storage_keys[idx])
                         translated_map[idx] = sanitized_cached
@@ -984,6 +989,7 @@ def translate_chunk_with_cache(
                         changed_by_refine = bool(ref_clean and ref_clean != orig_draft)
                         need_isolated_retranslate = (
                             "untranslated_cjk" in rem_risks
+                            or "quantity_mismatch" in rem_risks
                             or "missing_negation" in rem_risks
                             or "neighbor_duplicate" in rem_risks
                             or (not changed_by_refine and "missing_negation" in orig_tags)

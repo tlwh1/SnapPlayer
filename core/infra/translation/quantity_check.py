@@ -1,0 +1,140 @@
+"""Compare explicit time and quantity expressions before selective translation review."""
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable
+from decimal import Decimal
+import re
+import unicodedata
+
+from core.infra.tts.korean_number_reader import int_to_native_ko, int_to_sino_ko
+
+
+def _choices(values: Iterable[str]) -> str:
+    return "|".join(re.escape(value) for value in sorted(values, key=len, reverse=True))
+
+
+_EN_WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_EN = {word: n for n, word in enumerate(_EN_WORDS)}
+for tens, word in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2):
+    _EN[word] = tens * 10
+    _EN.update({f"{word} {one}": tens * 10 + n for n, one in enumerate(_EN_WORDS[1:10], 1)})
+_KO = {form(n): n for n in range(100) for form in (int_to_native_ko, int_to_sino_ko)}
+_DIGITS = r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_EN_NUM = rf"(?:{_DIGITS}|{_choices(_EN).replace(re.escape(' '), '[ -]')})"
+_KO_NUM = rf"(?:{_DIGITS}|{_choices(_KO)})"
+# All aliases within a dimension share a base unit.
+_UNITS = {}
+for kind, factor, aliases in (
+    ("duration", 1, "seconds second sec 초 秒"),
+    ("duration", 60, "minutes minute min 분 分"),
+    ("duration", 3600, "hours hour hr 시간 小时 小時 時間"),
+    ("mass", 1, "grams gram g 그램 克 グラム"),
+    ("mass", 1000, "kilograms kilogram kg 킬로그램 公斤 キログラム"),
+    ("length", 1, "meters meter metres metre m 미터 米 メートル"),
+    ("length", 1000, "kilometers kilometer kilometres kilometre km 킬로미터 公里 キロメートル"),
+    ("length", Decimal("0.01"), "centimeters centimeter cm 센티미터 厘米 センチメートル"),
+    ("percent", 1, "% percent 퍼센트 프로 パーセント"),
+    ("count", 1, "items item pieces piece 개 個 个"),
+    ("people", 1, "people persons 명 사람 人"),
+):
+    _UNITS.update({alias: (kind, factor) for alias in aliases.split()})
+
+_UNIT = _choices(_UNITS)
+# Do not extract suffixes from identifiers, fractions or partially understood compound numerals.
+_LEFT = r"(?<![A-Za-z0-9.,/+가-힣])"
+_EN_Q = re.compile(rf"{_LEFT}({_EN_NUM})\s*({_UNIT})(?![a-z])")
+_KO_Q = re.compile(rf"{_LEFT}({_KO_NUM})\s*({_UNIT})(?![a-z])")
+_EAST = {"零": 0, "〇": 0, "两": 2, "兩": 2}
+for n in range(1, 100):
+    tens, ones = divmod(n, 10)
+    glyphs = "零一二三四五六七八九"
+    spelling = glyphs[tens] if tens > 1 else ""
+    if tens:
+        spelling += "十"
+    if ones:
+        spelling += glyphs[ones]
+    _EAST[spelling] = n
+_EAST_NUM = rf"(?:{_DIGITS}|{_choices(_EAST)})"
+_EAST_LEFT = r"(?<![\d.,/点點零一二两兩三四五六七八九十百千万萬])"
+_EAST_Q = re.compile(rf"{_EAST_LEFT}({_EAST_NUM})\s*({_UNIT})(?![a-z])")
+_EN_CLOCK = re.compile(
+    rf"(?<![\w:])(?:(?:by|at|until|before|after|around)\s+({_EN_NUM})(?=:\d{{2}}|\s+(?:today|tomorrow|tonight|yesterday|o'clock|[ap]\.?m)\b|[.?!,]?$)"
+    rf"|({_EN_NUM})(?=:\d{{2}}\b|\s*(?:[ap]\.?m\.?|o'clock)\b))(?::(\d{{2}}))?\s*(?:o'clock\s*)?([ap]\.?m\.?)?"
+)
+_KO_CLOCK = re.compile(rf"{_LEFT}(?:(오전|오후)\s*)?({_KO_NUM})\s*시(?!간)(?:\s*({_KO_NUM})\s*분|\s*(반))?")
+_EAST_CLOCK = re.compile(rf"{_EAST_LEFT}({_EAST_NUM})\s*(?:時(?!間)|时(?!间)|点|點)(?:\s*({_EAST_NUM})\s*分|\s*(半))?(?![零一二两兩三四五六七八九十\d])")
+_COMPLEX_PREFIX = re.compile(r"(?:hundred|thousand|million|billion|point|minus|negative)(?:\s+and)?[\s-]+$")
+
+
+_PARSERS = {"ko": (_KO, _KO_CLOCK, _KO_Q), "en": (_EN, _EN_CLOCK, _EN_Q),
+            "ja": (_EAST, _EAST_CLOCK, _EAST_Q), "zh": (_EAST, _EAST_CLOCK, _EAST_Q)}
+
+
+def _number(raw: str, words: dict[str, int]) -> Decimal:
+    if raw[0].isalpha():
+        return Decimal(words[raw.replace("-", " ")])
+    return Decimal(raw.replace(",", ""))
+
+
+def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
+    text = unicodedata.normalize("NFKC", text).lower().replace("−", "-")
+    quantities: dict[str, list[Decimal]] = defaultdict(list)
+    words, clock, pattern = _PARSERS[lang]
+    for match in clock.finditer(text):
+        if lang == "en":
+            hour = _number(match[1] or match[2], words)
+            minute = _number(match[3], words) if match[3] else 0
+            period = (match[4] or "").lower().replace(".", "")
+        elif lang == "ko":
+            hour = _number(match[2], words)
+            minute = _number(match[3], words) if match[3] else 30 if match[4] else 0
+            period = {"오전": "am", "오후": "pm"}.get(match[1], "")
+        else:
+            hour = _number(match[1], words)
+            minute = _number(match[2], words) if match[2] else 30 if match[3] else 0
+            period = ""
+        if 0 <= hour < 24 and 0 <= minute < 60:
+            value = (hour % 12) * 60 + minute
+            quantities["clock"].append(value)
+            if period or hour > 12 or hour == 0:
+                quantities["clock24"].append(value + (720 if period == "pm" or hour > 12 else 0))
+
+    if "clock" in quantities:
+        text = clock.sub(" ", text)
+    for match in pattern.finditer(text):
+        if lang == "en" and _COMPLEX_PREFIX.search(text[:match.start()]):
+            continue
+        kind, factor = _UNITS[match[2]]
+        number = _number(match[1], words)
+        if lang == "ko" and kind == "duration" and text[match.end():].lstrip().startswith("반"):
+            number += Decimal("0.5")
+        quantities[kind].append(number * factor)
+    halves = ()
+    if lang == "ko":
+        halves = re.findall(r"(?<![가-힣])반\s*시간", text)
+    elif lang == "en":
+        halves = re.findall(r"\bhalf (?:an? )?hour\b", text)
+    if halves:
+        quantities["duration"].extend([Decimal(1800)] * len(halves))
+    return quantities
+
+
+def has_quantity_mismatch(source: str, translation: str, source_lang: str, target_lang: str = "ko") -> bool:
+    """Flag contradictory comparable quantities. Leave ambiguous or unparsed forms to the translator."""
+    source_lang = source_lang.lower().split("-")[0]
+    if target_lang.lower().split("-")[0] != "ko" or source_lang not in {"en", "ja", "zh"}:
+        return False
+    original = _quantities(source, source_lang)
+    if not original:
+        return False
+    translated = _quantities(translation, "ko")
+    physical = {"mass", "length"}
+    source_units = physical.intersection(original)
+    target_units = physical.intersection(translated)
+    if len(source_units) == len(target_units) == 1 and source_units != target_units:
+        return True
+    return any(
+        len(values) == len(translated[kind]) and sorted(values) != sorted(translated[kind])
+        for kind, values in original.items()
+    )
