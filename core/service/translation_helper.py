@@ -413,6 +413,143 @@ def _condense_overbudget_translations(
     return result
 
 
+_CLOSED_LOOP_BLOCKING_RISKS = frozenset(
+    {
+        "source_copy",
+        "untranslated_cjk",
+        "untranslated_english",
+        "truncated_meaning",
+        "overexpanded_text",
+        "missing_negation",
+        "quantity_mismatch",
+        "register_mismatch",
+    }
+)
+
+_CLOSED_LOOP_REGISTER_ALIASES = {
+    "casual": "casual",
+    "banmal": "casual",
+    "반말": "casual",
+    "polite": "polite",
+    "yo": "polite",
+    "해요": "polite",
+    "해요체": "polite",
+    "존댓말": "polite",
+}
+
+
+def condense_dubbing_candidate(
+    *,
+    source_text: str,
+    current_text: str,
+    slot_budget_sec: float,
+    raw_duration_sec: float,
+    translator: TranslatorInterface,
+    source_lang: str = "en",
+    target_lang: str = "ko",
+    glossary: str = "",
+    expected_register: Optional[str] = None,
+    min_required_speed: float = 1.35,
+) -> dict[str, Any]:
+    """실제 TTS 원시 길이가 배정 슬롯 대비 과도할 때 1회 간결화 대안을 생성하고 수치·의미·어조를 검증합니다."""
+    src = str(source_text or "").strip()
+    cur = str(current_text or "").strip()
+    if not src or not cur or slot_budget_sec <= 0.0 or raw_duration_sec <= 0.0:
+        return {"accepted": False, "dub_text": cur, "reason": "invalid_input", "risks": []}
+
+    req_speed = float(raw_duration_sec) / float(slot_budget_sec)
+    if req_speed < float(min_required_speed):
+        return {"accepted": False, "dub_text": cur, "reason": "within_budget", "risks": []}
+
+    cur_spoken = count_spoken_chars(cur, target_lang)
+    if cur_spoken < 4:
+        return {"accepted": False, "dub_text": cur, "reason": "already_short", "risks": []}
+
+    target_ratio = min(0.82, max(0.45, (float(slot_budget_sec) * 1.15) / float(raw_duration_sec)))
+    target_chars = max(4, min(cur_spoken - 1, int(round(cur_spoken * target_ratio))))
+    item: dict[str, Any] = {
+        "index": 0,
+        "src": src,
+        "draft": cur,
+        "target_chars": target_chars,
+        "max_sec": round(float(slot_budget_sec), 2),
+    }
+    norm_glossary = normalize_glossary(glossary)
+    raw_candidate: Optional[str] = None
+    condense_fn = getattr(translator, "condense_for_dubbing_batch", None)
+    if callable(condense_fn):
+        try:
+            kwargs: dict[str, object] = {
+                "source_lang": source_lang,
+                "target_lang": target_lang,
+            }
+            if norm_glossary and _supports_kwarg(condense_fn, "glossary"):
+                kwargs["glossary"] = norm_glossary
+            out = condense_fn([item], **kwargs)
+            if isinstance(out, list) and len(out) == 1:
+                raw_candidate = str(out[0] or "")
+        except Exception as exc:
+            logger.debug("폐루프 더빙 축약 호출 실패: %s", exc)
+            raw_candidate = None
+    elif callable(getattr(translator, "complete_chat", None)):
+        try:
+            msgs = build_json_dubbing_condense_messages(
+                [item],
+                src_name=resolve_llm_language_name(source_lang, default="English"),
+                tgt_name=resolve_llm_language_name(target_lang, default="Korean"),
+                glossary=norm_glossary,
+            )
+            raw = translator.complete_chat(
+                msgs[0]["content"],
+                msgs[1]["content"],
+                max_tokens=192,
+            )
+            parsed = parse_json_translation_output(raw, 1) or parse_numbered_output(raw, 1)
+            if isinstance(parsed, list) and len(parsed) == 1:
+                raw_candidate = str(parsed[0] or "")
+        except Exception as exc:
+            logger.debug("폐루프 범용 LLM 축약 호출 실패: %s", exc)
+            raw_candidate = None
+
+    if not raw_candidate:
+        return {"accepted": False, "dub_text": cur, "reason": "empty_candidate", "risks": []}
+
+    accepted = _accept_condensed_translation(cur, raw_candidate, target_lang=target_lang)
+    if accepted is None:
+        return {"accepted": False, "dub_text": cur, "reason": "not_shorter_or_overcut", "risks": []}
+
+    if has_quantity_mismatch(src, accepted, source_lang, target_lang):
+        return {
+            "accepted": False,
+            "dub_text": cur,
+            "reason": "quantity_mismatch",
+            "risks": ["quantity_mismatch"],
+        }
+
+    glossary_keys = extract_custom_glossary_keys(norm_glossary)
+    norm_expected_reg = _CLOSED_LOOP_REGISTER_ALIASES.get(
+        str(expected_register or "").strip().lower(),
+        expected_register,
+    )
+    risks = detect_translation_quality_risks(
+        src,
+        accepted,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        expected_register=norm_expected_reg,
+        glossary_terms=glossary_keys,
+    )
+    blocking = [r for r in risks if r in _CLOSED_LOOP_BLOCKING_RISKS]
+    if blocking:
+        return {
+            "accepted": False,
+            "dub_text": cur,
+            "reason": f"quality_rejected:{','.join(blocking)}",
+            "risks": blocking,
+        }
+    return {"accepted": True, "dub_text": accepted, "reason": "condensed", "risks": []}
+
+
 _MANDATORY_SELECTIVE_RISKS = frozenset(
     {
         "source_copy",

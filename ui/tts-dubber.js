@@ -476,6 +476,7 @@
     }
     const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
     const getSessionId = options.getSessionId || (() => "");
+    const getGenerationId = options.getGenerationId || (() => null);
     const onStatus = options.onStatus || (() => {});
     const onError = options.onError || (() => {});
     const onSpeakingChange = options.onSpeakingChange || (() => {});
@@ -487,6 +488,9 @@
     const triggeredKeys = new Set();
     const elementSources = new WeakMap();
     const speakerVoiceOverrides = new Map();
+    const dubTextOverrides = new Map(); // condenseKey -> condensed dub text (자막 원문과 분리)
+    const condensedAttempted = new Set(); // condenseKey (큐 리비전당 최대 1회)
+    const condenseStats = { attempts: 0, accepted: 0, rejected: 0 };
     let synthCount = 0;
     let lastSynthMs = null;
     let lastClipMeta = null;
@@ -507,6 +511,24 @@
     let ttsVolume = Math.max(0, Math.min(2.0, Number(options.ttsVolume ?? 1.0)));
     let engine = normalizeEngineId(options.engine || "supertonic");
     let lang = normalizeTtsLang(options.lang || "ko");
+    let closedLoopRecompress = Boolean(options.closedLoopRecompress);
+    const closedLoopMinRequiredSpeed = Math.max(1.1, Number(options.closedLoopMinRequiredSpeed || 1.35));
+    const closedLoopMinDeadlineSec = Math.max(0.2, Number(options.closedLoopMinDeadlineSec ?? 1.2));
+
+    function buildCondenseKey(seg, idx, baseText) {
+      const uid = seg?.index !== undefined && seg?.index !== null ? seg.index : idx;
+      return `${uid}|${normalizeSegmentText(baseText)}`;
+    }
+
+    function resolveEffectiveTtsText(segments, index, offsetSec = 0) {
+      const baseText = resolveSegmentTtsText(segments, index, offsetSec);
+      if (!baseText) return "";
+      const seg = segments[index];
+      const explicitDub = normalizeSegmentText(seg?.dub_text || "");
+      if (explicitDub) return explicitDub;
+      const override = dubTextOverrides.get(buildCondenseKey(seg, index, baseText));
+      return override || baseText;
+    }
 
     let audioCtx = null;
     let videoGain = null;
@@ -990,7 +1012,13 @@
               const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
               const segLang = normalizeTtsLang(seg?.target_lang || lang);
               const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
-              return bufferCache.has(clipKey);
+              if (bufferCache.has(clipKey)) return true;
+              const effText = resolveEffectiveTtsText(segments, idx, offsetSec);
+              if (effText && effText !== text) {
+                const effClipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, effText);
+                if (bufferCache.has(effClipKey)) return true;
+              }
+              return false;
             },
             curTime,
             offsetSec
@@ -1009,6 +1037,8 @@
         synthCount,
         lastSynthMs,
         lastClipMeta,
+        closedLoopRecompress,
+        condenseStats: { ...condenseStats },
       };
     }
 
@@ -1070,7 +1100,201 @@
       return warmupPromise;
     }
 
-    async function fetchAndDecodeClip(text, resolvedVoiceId, maxDurationSec, clipKey, seg = null, segLangOverride = null) {
+    async function synthesizeAndDecodeSingle({
+      text,
+      resolvedVoiceId,
+      maxDurationSec,
+      targetDurationSec,
+      reqLang,
+      seg,
+      rawStart,
+      rawEnd,
+      sid,
+      signal,
+    }) {
+      const res = await root.fetch("/api/tts/synthesize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          text,
+          engine,
+          voice_id: resolvedVoiceId,
+          lang: reqLang,
+          speed,
+          max_duration_sec: maxDurationSec > 0 ? maxDurationSec : null,
+          target_duration_sec: targetDurationSec,
+          session_id: sid || null,
+          speaker: seg?.speaker ? String(seg.speaker) : null,
+          speaker_gender: seg?.speaker_gender ? String(seg.speaker_gender) : null,
+          segment_start_sec: Number.isFinite(rawStart) && rawStart >= 0 ? rawStart : null,
+          segment_end_sec: Number.isFinite(rawEnd) && rawEnd >= 0 ? rawEnd : null,
+        }),
+      });
+      if (res.status === 204) {
+        return { status: 204, decoded: null, clipMeta: null };
+      }
+      if (!res.ok) {
+        return { status: res.status, errorRes: res, decoded: null, clipMeta: null };
+      }
+      const arrBuf = await res.arrayBuffer();
+      const ctx = ensureAudioGraph(true);
+      if (!ctx) return { status: 200, decoded: null, clipMeta: null };
+      const decoded = await ctx.decodeAudioData(arrBuf);
+      const rawDurHeader = Number(res.headers?.get?.("X-Substream-TTS-Raw-Duration"));
+      const adjDurHeader = Number(res.headers?.get?.("X-Substream-TTS-Duration"));
+      const spdHeader = Number(res.headers?.get?.("X-Substream-TTS-Speed"));
+      const synthMsHeader = Number(res.headers?.get?.("X-Substream-TTS-Synth-Ms"));
+      const rawDurationSec =
+        Number.isFinite(rawDurHeader) && rawDurHeader > 0 ? rawDurHeader : Number(decoded.duration || 0);
+      const adjustedDurationSec =
+        Number.isFinite(adjDurHeader) && adjDurHeader > 0 ? adjDurHeader : Number(decoded.duration || 0);
+      const slotBudgetSec = targetDurationSec || (maxDurationSec > 0 ? maxDurationSec : null);
+      const clipMeta = {
+        rawDurationSec: Number(rawDurationSec.toFixed(3)),
+        adjustedDurationSec: Number(adjustedDurationSec.toFixed(3)),
+        targetDurationSec: slotBudgetSec,
+        requiredSpeed:
+          rawDurationSec > 0 && slotBudgetSec > 0
+            ? Number((rawDurationSec / slotBudgetSec).toFixed(3))
+            : null,
+        appliedSpeed: Number.isFinite(spdHeader) && spdHeader > 0 ? spdHeader : speed,
+        synthMs: Number.isFinite(synthMsHeader) && synthMsHeader >= 0 ? synthMsHeader : 0,
+        cached: res.headers?.get?.("X-Substream-TTS-Cache") === "hit",
+      };
+      return { status: 200, decoded, clipMeta };
+    }
+
+    async function maybeCondenseAndResynth({
+      text,
+      resolvedVoiceId,
+      maxDurationSec,
+      targetDurationSec,
+      reqLang,
+      seg,
+      rawStart,
+      rawEnd,
+      sid,
+      segIdxHint,
+      clipMeta,
+      ctrl,
+    }) {
+      if (!closedLoopRecompress || !seg || seg.dub_text) return;
+      if (!(clipMeta?.requiredSpeed >= closedLoopMinRequiredSpeed)) return;
+      if (!(clipMeta?.targetDurationSec > 0 && clipMeta?.rawDurationSec > 0)) return;
+      const sourceText = normalizeSegmentText(seg?.source_text || "");
+      if (!sourceText) return;
+
+      const condenseKey = buildCondenseKey(seg, segIdxHint, text);
+      if (condensedAttempted.has(condenseKey)) return;
+
+      const vNow = getVideo();
+      const offNow = Number(getSubtitleOffsetSec() || 0);
+      const segStartSec = getSegmentSyncStart(seg, offNow);
+      const curTime = vNow ? Number(vNow.currentTime || 0) : 0;
+      if (vNow && segStartSec - curTime < closedLoopMinDeadlineSec) return;
+
+      const startGenId = getGenerationId();
+      const startRevision = options.getSegmentsRevision?.();
+      const segUid = seg?.index !== undefined && seg?.index !== null ? seg.index : segIdxHint;
+      const origSegKey = `${segUid}:${buildClipKey(seg, resolvedVoiceId, speed, 0, engine, reqLang, text)}`;
+      if (triggeredKeys.has(origSegKey) || activeSegKey === origSegKey) return;
+
+      condensedAttempted.add(condenseKey);
+      condenseStats.attempts += 1;
+
+      const isStaleOrPlaying = (minLeadSec = 0.25) => {
+        if (!enabled || ctrl.signal.aborted) return true;
+        if (startGenId !== null && startGenId !== undefined && getGenerationId() !== startGenId) return true;
+        if (startRevision !== undefined && options.getSegmentsRevision?.() !== startRevision) return true;
+        if (triggeredKeys.has(origSegKey) || activeSegKey === origSegKey) return true;
+        if (pendingQueue.some((q) => q.segKey === origSegKey)) return true;
+        const vCheck = getVideo();
+        if (vCheck && segStartSec - Number(vCheck.currentTime || 0) < minLeadSec) return true;
+        return false;
+      };
+
+      try {
+        const condenseRes = await root.fetch("/api/tts/condense-dub", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            source_text: sourceText,
+            current_text: text,
+            slot_budget_sec: clipMeta.targetDurationSec,
+            raw_duration_sec: clipMeta.rawDurationSec,
+            source_lang: String(seg?.source_lang || "en"),
+            target_lang: reqLang,
+            session_id: sid || null,
+            generation_id: startGenId !== null && startGenId !== undefined ? Number(startGenId) : null,
+          }),
+        });
+        if (!condenseRes.ok) {
+          condenseStats.rejected += 1;
+          return;
+        }
+        const condenseData = await condenseRes.json();
+        if (isStaleOrPlaying(0.35)) return;
+        const candidateText = normalizeSegmentText(condenseData?.dub_text || "");
+        if (!condenseData?.accepted || !candidateText || candidateText === text) {
+          condenseStats.rejected += 1;
+          return;
+        }
+
+        const res2 = await synthesizeAndDecodeSingle({
+          text: candidateText,
+          resolvedVoiceId,
+          maxDurationSec,
+          targetDurationSec,
+          reqLang,
+          seg,
+          rawStart,
+          rawEnd,
+          sid,
+          signal: ctrl.signal,
+        });
+        if (!res2.decoded || !res2.clipMeta) {
+          condenseStats.rejected += 1;
+          return;
+        }
+        if (!(res2.clipMeta.rawDurationSec > 0 && res2.clipMeta.rawDurationSec < clipMeta.rawDurationSec)) {
+          condenseStats.rejected += 1;
+          return;
+        }
+        if (isStaleOrPlaying(0.01)) return;
+
+        const condensedClipKey = buildClipKey(
+          seg,
+          resolvedVoiceId,
+          speed,
+          maxDurationSec,
+          engine,
+          reqLang,
+          candidateText
+        );
+        dubTextOverrides.set(condenseKey, candidateText);
+        condenseStats.accepted += 1;
+        synthCount += 1;
+        lastSynthMs = res2.clipMeta.synthMs;
+        lastClipMeta = res2.clipMeta;
+        putBufferCache(condensedClipKey, res2.decoded, res2.clipMeta);
+        if (enabled) getTelemetry();
+      } catch (err) {
+        if (err && err.name === "AbortError") throw err;
+        condenseStats.rejected += 1;
+      }
+    }
+
+    async function fetchAndDecodeClip(
+      text,
+      resolvedVoiceId,
+      maxDurationSec,
+      clipKey,
+      seg = null,
+      segLangOverride = null,
+      segIdxHint = -1
+    ) {
       const reqLang = normalizeTtsLang(segLangOverride || seg?.target_lang || lang);
       if (bufferCache.has(clipKey) || inflight.has(clipKey)) return;
       if ((failedClips.get(clipKey) || 0) > Date.now()) return;
@@ -1108,34 +1332,27 @@
           Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawEnd - rawStart >= 0.45
             ? Number(Math.min(60, seg.dubbingTargetSec ?? (rawEnd - rawStart)).toFixed(3))
             : null;
-        const res = await root.fetch("/api/tts/synthesize", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
+        const synthRes = await synthesizeAndDecodeSingle({
+          text,
+          resolvedVoiceId,
+          maxDurationSec,
+          targetDurationSec,
+          reqLang,
+          seg,
+          rawStart,
+          rawEnd,
+          sid,
           signal: ctrl.signal,
-          body: JSON.stringify({
-            text,
-            engine,
-            voice_id: resolvedVoiceId,
-            lang: reqLang,
-            speed,
-            max_duration_sec: maxDurationSec > 0 ? maxDurationSec : null,
-            target_duration_sec: targetDurationSec,
-            session_id: sid || null,
-            speaker: seg?.speaker ? String(seg.speaker) : null,
-            speaker_gender: seg?.speaker_gender ? String(seg.speaker_gender) : null,
-            segment_start_sec: Number.isFinite(rawStart) && rawStart >= 0 ? rawStart : null,
-            segment_end_sec: Number.isFinite(rawEnd) && rawEnd >= 0 ? rawEnd : null,
-          }),
         });
-        if (res.status === 204) {
+        if (synthRes.status === 204) {
           putBufferCache(clipKey, null);
           return;
         }
-        if (!res.ok) {
+        if (synthRes.errorRes) {
           hadError = true;
-          const errMsg = await extractResponseError(res, "TTS 합성 실패");
+          const errMsg = await extractResponseError(synthRes.errorRes, "TTS 합성 실패");
           failedClips.set(clipKey, Date.now() + 10000);
-          if (res.status >= 500) {
+          if (synthRes.status >= 500) {
             synthCooldownUntil = Date.now() + 6000;
           }
           notifyError(errMsg);
@@ -1144,29 +1361,8 @@
           }
           return;
         }
-        const arrBuf = await res.arrayBuffer();
-        const ctx = ensureAudioGraph(true);
-        if (!ctx) return;
-        const decoded = await ctx.decodeAudioData(arrBuf);
-        const rawDurHeader = Number(res.headers?.get?.("X-Substream-TTS-Raw-Duration"));
-        const adjDurHeader = Number(res.headers?.get?.("X-Substream-TTS-Duration"));
-        const spdHeader = Number(res.headers?.get?.("X-Substream-TTS-Speed"));
-        const synthMsHeader = Number(res.headers?.get?.("X-Substream-TTS-Synth-Ms"));
-        const rawDurationSec = Number.isFinite(rawDurHeader) && rawDurHeader > 0 ? rawDurHeader : Number(decoded.duration || 0);
-        const adjustedDurationSec = Number.isFinite(adjDurHeader) && adjDurHeader > 0 ? adjDurHeader : Number(decoded.duration || 0);
-        const slotBudgetSec = targetDurationSec || (maxDurationSec > 0 ? maxDurationSec : null);
-        const clipMeta = {
-          rawDurationSec: Number(rawDurationSec.toFixed(3)),
-          adjustedDurationSec: Number(adjustedDurationSec.toFixed(3)),
-          targetDurationSec: slotBudgetSec,
-          requiredSpeed:
-            rawDurationSec > 0 && slotBudgetSec > 0
-              ? Number((rawDurationSec / slotBudgetSec).toFixed(3))
-              : null,
-          appliedSpeed: Number.isFinite(spdHeader) && spdHeader > 0 ? spdHeader : speed,
-          synthMs: Number.isFinite(synthMsHeader) && synthMsHeader >= 0 ? synthMsHeader : 0,
-          cached: res.headers?.get?.("X-Substream-TTS-Cache") === "hit",
-        };
+        if (!synthRes.decoded || !synthRes.clipMeta) return;
+        const { decoded, clipMeta } = synthRes;
         synthCount += 1;
         lastSynthMs = clipMeta.synthMs;
         lastClipMeta = clipMeta;
@@ -1174,6 +1370,21 @@
         if (enabled) getTelemetry();
         failedClips.delete(clipKey);
         warmedUp = true;
+
+        await maybeCondenseAndResynth({
+          text,
+          resolvedVoiceId,
+          maxDurationSec,
+          targetDurationSec,
+          reqLang,
+          seg,
+          rawStart,
+          rawEnd,
+          sid,
+          segIdxHint,
+          clipMeta,
+          ctrl,
+        });
       } catch (err) {
         if (err && err.name === "AbortError") {
           wasAborted = true;
@@ -1220,7 +1431,7 @@
         if (inflight.size >= maxConc) break;
         const idx = indices[pos];
         const seg = segments[idx];
-        const text = resolveSegmentTtsText(segments, idx, offsetSec);
+        const text = resolveEffectiveTtsText(segments, idx, offsetSec);
         if (!text) continue;
         const cap = computeSlotMaxDuration(segments, idx, offsetSec);
         const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
@@ -1232,7 +1443,7 @@
           const sEnd = Math.max(getSegmentSyncStart(seg, offsetSec) + 0.4, Number(seg?.end_sec || 0) + offsetSec);
           if (sEnd < Number(currentTime || 0) + 0.45) continue;
         }
-        void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang);
+        void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang, idx);
       }
     }
 
@@ -1463,7 +1674,7 @@
       if (idx < 0) return;
 
       let seg = segments[idx];
-      let text = resolveSegmentTtsText(segments, idx, offsetSec);
+      let text = resolveEffectiveTtsText(segments, idx, offsetSec);
       if (!text) return;
 
       let cap = computeSlotMaxDuration(segments, idx, offsetSec);
@@ -1519,7 +1730,7 @@
           }
           if (!bufferCache.has(clipKey)) {
             if (!inflight.has(clipKey)) {
-              void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang);
+              void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang, idx);
             }
             return;
           }
@@ -1550,14 +1761,14 @@
 
       if (!bufferCache.has(clipKey)) {
         if (!inflight.has(clipKey)) {
-          void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang);
+          void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang, idx);
         }
         if (gpuMode && !activeSource && idx > 0) {
           const readyPrevIdx = findReadyRecentGpuSegment(segments, t, offsetSec, idx - 1);
           if (readyPrevIdx >= 0) {
             idx = readyPrevIdx;
             seg = segments[idx];
-            text = resolveSegmentTtsText(segments, idx, offsetSec);
+            text = resolveEffectiveTtsText(segments, idx, offsetSec);
             cap = computeSlotMaxDuration(segments, idx, offsetSec);
             segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
             segLang = normalizeTtsLang(seg?.target_lang || lang);
@@ -1649,7 +1860,7 @@
         const indices = selectPrefetchIndices(segments, curTime, 30, offsetSec, 8);
         for (const idx of indices) {
           const seg = segments[idx];
-          const text = resolveSegmentTtsText(segments, idx, offsetSec);
+          const text = resolveEffectiveTtsText(segments, idx, offsetSec);
           if (!text) continue;
           const cap = computeSlotMaxDuration(segments, idx, offsetSec);
           const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
@@ -1707,6 +1918,8 @@
           bufferCache.clear();
           failedClips.clear();
           speakerVoiceOverrides.clear();
+          dubTextOverrides.clear();
+          condensedAttempted.clear();
           voiceOrSpeedChanged = true;
           engineChanged = true;
         }
@@ -1726,6 +1939,9 @@
           voiceOrSpeedChanged = true;
         }
       }
+      if (next.closedLoopRecompress !== undefined) {
+        closedLoopRecompress = Boolean(next.closedLoopRecompress);
+      }
       if (next.duckLevel !== undefined) {
         duckLevel = Math.max(0, Math.min(1, Number(next.duckLevel)));
         applyGainTargets(false);
@@ -1740,6 +1956,8 @@
         stopActivePlayback(true);
         abortAllInflight();
         triggeredKeys.clear();
+        dubTextOverrides.clear();
+        condensedAttempted.clear();
         if (enabled) {
           if (engineChanged) void ensureWarmup();
           tick();
@@ -1752,6 +1970,8 @@
       stopActivePlayback(true);
       abortAllInflight();
       triggeredKeys.clear();
+      dubTextOverrides.clear();
+      condensedAttempted.clear();
       lastObservedTime = -1;
       applyGainTargets(true);
     }
@@ -1898,11 +2118,25 @@
         stopActivePlayback(true);
         abortAllInflight();
         triggeredKeys.clear();
+        dubTextOverrides.clear();
+        condensedAttempted.clear();
         if (clearAudioCache) {
           bufferCache.clear();
           failedClips.clear();
         }
       } else {
+        for (const cKey of Array.from(dubTextOverrides.keys())) {
+          const prefix = String(cKey).split("|")[0];
+          if (targetSet.has(prefix)) {
+            dubTextOverrides.delete(cKey);
+          }
+        }
+        for (const aKey of Array.from(condensedAttempted)) {
+          const prefix = String(aKey).split("|")[0];
+          if (targetSet.has(prefix)) {
+            condensedAttempted.delete(aKey);
+          }
+        }
         if (pausedResume) {
           const resumePrefix = String(pausedResume.segKey || "").split(":")[0];
           if (targetSet.has(resumePrefix)) {

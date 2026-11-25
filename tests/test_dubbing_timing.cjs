@@ -182,3 +182,183 @@ test("dubber getTelemetry parses raw duration headers and tracks contiguous TTS 
     globalThis.AudioContext = AudioCtxBefore;
   }
 });
+
+function createFakeAudioCtxClass() {
+  return class {
+    constructor() { this.currentTime = 0; this.destination = {}; }
+    createGain() { return { gain: { value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {} }, connect() {} }; }
+    createMediaElementSource() { return { connect() {} }; }
+    createBufferSource() { return { buffer: null, playbackRate: { value: 1 }, connect() {}, start() {}, stop() {} }; }
+    async decodeAudioData(buf) {
+      const view = new Float64Array(buf);
+      return { duration: view[0] > 0 ? view[0] : 1.5 };
+    }
+  };
+}
+
+function makeAudioArrayBuf(durationSec) {
+  const arr = new Float64Array([durationSec]);
+  return arr.buffer;
+}
+
+test("closedLoopRecompress defaults to false and avoids condense-dub call", async () => {
+  const rows = [
+    { ...cue(1, 5.0, 7.0, "S1", "물과 함께 여섯 시간마다 두 알씩 꼭 복용하세요."), source_text: "Take 2 pills every 6 hours with water." },
+  ];
+  const fetchBefore = globalThis.fetch;
+  const AudioCtxBefore = globalThis.AudioContext;
+  const calls = [];
+  globalThis.AudioContext = createFakeAudioCtxClass();
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("synthesize")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "X-Substream-TTS-Duration": "2.000",
+          "X-Substream-TTS-Raw-Duration": "3.100",
+          "X-Substream-TTS-Speed": "1.55",
+          "X-Substream-TTS-Synth-Ms": "15",
+        }),
+        arrayBuffer: async () => makeAudioArrayBuf(2.0),
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const video = { currentTime: 0, paused: false, ended: false, readyState: 4, playbackRate: 1 };
+  const dubber = createTtsDubber({ getSegments: () => rows, getVideo: () => video, getSegmentsRevision: () => 0 });
+  try {
+    dubber.setEnabled(true);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(calls.some(u => u.includes("condense-dub")), false);
+    assert.equal(dubber.getTelemetry().closedLoopRecompress, false);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.fetch = fetchBefore;
+    globalThis.AudioContext = AudioCtxBefore;
+  }
+});
+
+test("closedLoopRecompress condenses once when requiredSpeed >= 1.35 and keeps subtitle text unchanged", async () => {
+  const origText = "물과 함께 여섯 시간마다 알약 두 알을 복용해 주세요.";
+  const condensedText = "6시간마다 2알씩 드세요.";
+  const rows = [
+    { ...cue(1, 5.0, 7.0, "S1", origText), source_text: "Take 2 pills every 6 hours with water." },
+  ];
+  const fetchBefore = globalThis.fetch;
+  const AudioCtxBefore = globalThis.AudioContext;
+  const synthTexts = [];
+  let condenseCount = 0;
+  globalThis.AudioContext = createFakeAudioCtxClass();
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("condense-dub")) {
+      condenseCount += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, accepted: true, dub_text: condensedText, reason: "condensed", risks: [] }),
+      };
+    }
+    if (u.includes("synthesize")) {
+      const body = JSON.parse(init.body);
+      synthTexts.push(body.text);
+      const isSecond = body.text === condensedText;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "X-Substream-TTS-Duration": isSecond ? "1.900" : "2.000",
+          "X-Substream-TTS-Raw-Duration": isSecond ? "1.900" : "3.200",
+          "X-Substream-TTS-Speed": isSecond ? "1.08" : "1.55",
+          "X-Substream-TTS-Synth-Ms": "12",
+        }),
+        arrayBuffer: async () => makeAudioArrayBuf(isSecond ? 1.9 : 2.0),
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const video = { currentTime: 0, paused: false, ended: false, readyState: 4, playbackRate: 1 };
+  const dubber = createTtsDubber({
+    getSegments: () => rows,
+    getVideo: () => video,
+    getSegmentsRevision: () => 1,
+    getGenerationId: () => 3,
+    closedLoopRecompress: true,
+  });
+  try {
+    dubber.setEnabled(true);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(condenseCount, 1);
+    assert.deepEqual(synthTexts, [origText, condensedText]);
+    assert.equal(rows[0].translated_text, origText);
+    const tel = dubber.getTelemetry();
+    assert.equal(tel.closedLoopRecompress, true);
+    assert.deepEqual(tel.condenseStats, { attempts: 1, accepted: 1, rejected: 0 });
+    assert.equal(tel.lastClipMeta.rawDurationSec, 1.9);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.fetch = fetchBefore;
+    globalThis.AudioContext = AudioCtxBefore;
+  }
+});
+
+test("closedLoopRecompress rejects non-shorter re-synthesis and respects deadline slack", async () => {
+  const rows = [
+    { ...cue(1, 5.0, 7.0, "S1", "매우 긴 첫 번째 한국어 대사입니다."), source_text: "First very long source sentence." },
+    { ...cue(2, 1.8, 3.8, "S1", "마감 임박 두 번째 한국어 대사입니다."), source_text: "Second urgent source sentence." },
+  ];
+  const fetchBefore = globalThis.fetch;
+  const AudioCtxBefore = globalThis.AudioContext;
+  let condenseCount = 0;
+  globalThis.AudioContext = createFakeAudioCtxClass();
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("condense-dub")) {
+      condenseCount += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, accepted: true, dub_text: "더 길어진 후보 문장입니다만.", reason: "condensed", risks: [] }),
+      };
+    }
+    if (u.includes("synthesize")) {
+      const body = JSON.parse(init.body);
+      const isSecond = body.text === "더 길어진 후보 문장입니다만.";
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "X-Substream-TTS-Duration": "2.000",
+          // 재합성이 원시 길이(3.2초)보다 길거나 같으면(3.4초) 기각하고 기존 오디오 유지
+          "X-Substream-TTS-Raw-Duration": isSecond ? "3.400" : "3.200",
+          "X-Substream-TTS-Speed": "1.55",
+          "X-Substream-TTS-Synth-Ms": "12",
+        }),
+        arrayBuffer: async () => makeAudioArrayBuf(2.0),
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  // currentTime=1.0 -> 큐 2(1.8초 시작)는 slack=0.8초 < 1.2초이므로 폐루프 생략, 큐 1(5.0초 시작)만 시도 후 길이 미감소로 기각
+  const video = { currentTime: 1.0, paused: false, ended: false, readyState: 4, playbackRate: 1 };
+  const dubber = createTtsDubber({
+    getSegments: () => rows,
+    getVideo: () => video,
+    getSegmentsRevision: () => 0,
+    closedLoopRecompress: true,
+  });
+  try {
+    dubber.setEnabled(true);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(condenseCount, 1);
+    const tel = dubber.getTelemetry();
+    assert.deepEqual(tel.condenseStats, { attempts: 1, accepted: 0, rejected: 1 });
+    assert.equal(tel.lastClipMeta.rawDurationSec, 3.2);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.fetch = fetchBefore;
+    globalThis.AudioContext = AudioCtxBefore;
+  }
+});

@@ -9,7 +9,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
-from api.schemas import TtsSynthesizeRequest
+from api.schemas import TtsCondenseDubRequest, TtsSynthesizeRequest
 from core.logger import get_logger
 from core.runtime_env import (
     get_gpu_status,
@@ -128,6 +128,7 @@ def list_tts_voices(engine: Optional[str] = Query(default=None)) -> dict[str, An
         "default_engine": settings.default_tts_engine,
         "default_voice": settings.default_tts_voice,
         "default_speed": settings.default_tts_speed,
+        "closed_loop_dubbing": bool(getattr(settings, "enable_closed_loop_dubbing", False)),
         "cache": srv.tts_dubbing_service.get_cache_stats(),
     }
 
@@ -295,6 +296,97 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
             "X-Substream-TTS-Synth-Ms": f"{synth_ms:.1f}",
         },
     )
+
+
+@router.post("/api/tts/condense-dub")
+async def condense_dubbing_text_endpoint(req: TtsCondenseDubRequest) -> dict[str, Any]:
+    """원시 TTS 길이가 배정 슬롯을 크게 초과(>=1.35x)할 때 검증된 간결 더빙 대사 1회 대안을 생성합니다."""
+    import server as srv
+    from core.domain.models import PipelineOptions
+    from core.service.translation_helper import condense_dubbing_candidate
+
+    sess = srv.player_manager.get_session(req.session_id) if req.session_id else None
+    cur_gen = getattr(sess, "generation_id", None) if sess is not None else None
+    if sess is not None and req.generation_id is not None and cur_gen != req.generation_id:
+        return {
+            "ok": True,
+            "accepted": False,
+            "dub_text": req.current_text,
+            "reason": "stale_generation",
+            "risks": [],
+            "generation_id": cur_gen,
+        }
+
+    src_lang = (
+        str(getattr(sess, "detected_language", "") or req.source_lang or "en").strip()
+        if sess is not None
+        else (req.source_lang or "en")
+    )
+    glossary = sess._effective_glossary() if sess is not None else ""
+    expected_reg = req.expected_register
+    if expected_reg is None and sess is not None and hasattr(sess, "_register_tracker"):
+        expected_reg = getattr(sess._register_tracker, "locked_register", None) or getattr(
+            sess._register_tracker, "preferred_register", None
+        )
+        if expected_reg == "auto":
+            expected_reg = None
+
+    if sess is not None:
+        p_opts = PipelineOptions(
+            video_path=sess.options.video_path,
+            source_lang=src_lang,
+            target_lang=req.target_lang,
+            translator_backend=sess.options.translator_backend,
+            translator_model=sess.options.translator_model,
+        )
+        translator = srv.player_manager._translator_registry.get_translator(p_opts)
+    else:
+        p_opts = PipelineOptions(
+            video_path=srv.settings.output_dir,
+            source_lang=src_lang,
+            target_lang=req.target_lang,
+            translator_backend=srv.settings.default_translator,
+            translator_model=srv.settings.default_local_llm_model,
+        )
+        translator = srv.shared_translator_registry.get_translator(p_opts)
+
+    tr_id = getattr(translator, "translator_id", "")
+    if tr_id == "passthrough" or (tr_id == "llm_local" and not getattr(translator, "is_loaded", False)):
+        return {
+            "ok": True,
+            "accepted": False,
+            "dub_text": req.current_text,
+            "reason": "translator_unavailable",
+            "risks": [],
+            "generation_id": cur_gen,
+        }
+
+    outcome = await asyncio.to_thread(
+        condense_dubbing_candidate,
+        source_text=req.source_text,
+        current_text=req.current_text,
+        slot_budget_sec=req.slot_budget_sec,
+        raw_duration_sec=req.raw_duration_sec,
+        translator=translator,
+        source_lang=src_lang,
+        target_lang=req.target_lang,
+        glossary=glossary,
+        expected_register=expected_reg,
+    )
+    if sess is not None and req.generation_id is not None and getattr(sess, "generation_id", None) != req.generation_id:
+        return {
+            "ok": True,
+            "accepted": False,
+            "dub_text": req.current_text,
+            "reason": "stale_generation",
+            "risks": [],
+            "generation_id": getattr(sess, "generation_id", None),
+        }
+    return {
+        "ok": True,
+        "generation_id": cur_gen,
+        **outcome,
+    }
 
 
 @router.post("/api/tts/cache/clear")

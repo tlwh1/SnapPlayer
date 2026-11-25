@@ -5020,6 +5020,11 @@ function ensureTtsDubber() {
     getSegmentsRevision: () => liveDubbingRevision,
     getSubtitleOffsetSec: () => Number(state.liveSubtitleOffsetSec || 0),
     getSessionId: () => state.liveSessionId || "",
+    getGenerationId: () => {
+      const gen = Number(state.liveTelemetry?.generation_id);
+      return Number.isFinite(gen) && gen >= 0 ? gen : null;
+    },
+    closedLoopRecompress: Boolean(state.liveTelemetry?.closed_loop_dubbing),
     enabled: false, // 페이지 최초 로드는 항상 대기 후 사용자/초기화 시 활성화
     engine: prefs.engine,
     voiceId: prefs.voiceId,
@@ -6879,6 +6884,11 @@ async function sendLiveHeartbeat() {
       state.liveIntervals = data.covered_intervals || state.liveIntervals;
       if (data.telemetry) {
         state.liveTelemetry = data.telemetry;
+        if (data.telemetry.closed_loop_dubbing !== undefined) {
+          liveTtsDubber?.updateConfig?.({
+            closedLoopRecompress: Boolean(data.telemetry.closed_loop_dubbing),
+          });
+        }
       }
       setBufferedAheadLabel(data.buffered_ahead_sec || 0);
       if (!state.liveWorkActive && state.liveWorkPhase === "ready" && data.buffer_percent !== undefined) {

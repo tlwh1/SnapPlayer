@@ -385,6 +385,20 @@ class TtsSynthesizeRequest(BaseModel):
     emotion_alpha: float = Field(default=0.6, ge=0.0, le=1.0)
 
 
+class TtsCondenseDubRequest(BaseModel):
+    """원시 TTS 길이가 슬롯 예산을 크게 초과할 때 간결 더빙 대사 1회 압축 요청 모델."""
+
+    source_text: str = Field(..., min_length=1, max_length=1000)
+    current_text: str = Field(..., min_length=1, max_length=1000)
+    slot_budget_sec: float = Field(..., gt=0.0, le=60.0)
+    raw_duration_sec: float = Field(..., gt=0.0, le=120.0)
+    source_lang: str = Field(default="en", max_length=16)
+    target_lang: str = Field(default="ko", max_length=16)
+    session_id: Optional[str] = Field(default=None, max_length=128)
+    generation_id: Optional[int] = Field(default=None, ge=0)
+    expected_register: Optional[str] = Field(default=None, max_length=32)
+
+
 class SystemClipboardWriteRequest(BaseModel):
     """로컬 시스템 클립보드 텍스트 쓰기 요청 모델."""
 

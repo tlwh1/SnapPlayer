@@ -1326,6 +1326,7 @@ class LivePlayerSession:
         snap["adaptive_enabled"] = self._adaptive_enabled
         snap["adaptive_state"] = adaptive.state
         snap["adaptive_reason"] = adaptive.reason
+        snap["closed_loop_dubbing"] = bool(getattr(self._settings, "enable_closed_loop_dubbing", False))
         return snap
 
     def _build_snapshot_locked(self) -> dict[str, Any]:
