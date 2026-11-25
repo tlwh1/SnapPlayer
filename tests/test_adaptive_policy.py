@@ -7,6 +7,10 @@ from typing import Any
 
 from config import AppSettings
 from core.domain.adaptive_policy import (
+    LIFECYCLE_PAUSED,
+    LIFECYCLE_PLAYING,
+    LIFECYCLE_SEEKING,
+    LIFECYCLE_STARTUP,
     STATE_CAUTION,
     STATE_CRITICAL,
     STATE_EMERGENCY,
@@ -180,3 +184,64 @@ def test_live_session_adaptive_feature_flag_and_heartbeat_transitions(tmp_path: 
     assert hb_on["telemetry"]["adaptive_state"] == STATE_EMERGENCY
     seek_res = sess_on.seek(60.0)
     assert seek_res["telemetry"]["adaptive_state"] == STATE_NORMAL
+
+
+def test_p31b_startup_seeking_paused_lifecycle_separation(tmp_path: Path) -> None:
+    ctrl = AdaptiveDegradationController()
+    # 1) STARTUP에서는 B=0.0s여도 EMERGENCY로 강등하지 않고 startup_fast_path 반환
+    d_startup = ctrl.evaluate(0.0, 0.0, 10.0, generation_id=1, lifecycle=LIFECYCLE_STARTUP)
+    assert d_startup.state == STATE_NORMAL
+    assert d_startup.lifecycle == LIFECYCLE_STARTUP
+    assert d_startup.startup_fast_path is True
+    assert d_startup.reason == "startup_fast_path"
+    assert d_startup.prioritize_near_playback is True
+    assert d_startup.defer_low_risk_reflection is True
+    assert d_startup.emergency_essential_only is False
+
+    # 2) SEEKING에서도 B=0.0s만으로 EMERGENCY 진입하지 않음
+    d_seek = ctrl.evaluate(0.0, 0.0, 12.0, generation_id=2, lifecycle=LIFECYCLE_SEEKING)
+    assert d_seek.state == STATE_NORMAL
+    assert d_seek.lifecycle == LIFECYCLE_SEEKING
+    assert d_seek.reason == "seeking_fast_path"
+    assert d_seek.emergency_essential_only is False
+
+    # 3) 실제 PLAYING 중 B=0.0s 버퍼 고갈만 EMERGENCY 진입 허용
+    d_play_emg = ctrl.evaluate(0.0, 0.0, 14.0, generation_id=2, lifecycle=LIFECYCLE_PLAYING)
+    assert d_play_emg.state == STATE_EMERGENCY
+    assert d_play_emg.lifecycle == LIFECYCLE_PLAYING
+    assert d_play_emg.emergency_essential_only is True
+
+    # 4) PAUSED 상태 전환 시 상태 고착/오작동 방지
+    d_paused = ctrl.evaluate(0.0, 0.0, 15.0, generation_id=2, paused=True, lifecycle=LIFECYCLE_PLAYING)
+    assert d_paused.lifecycle == LIFECYCLE_PAUSED
+    assert d_paused.reason == "paused"
+
+    # 5) LivePlayerSession 단위 검증: 첫 자막 도착 전 position=0.0 heartbeat는 STARTUP 유지
+    video = tmp_path / "sample2.mp4"
+    video.write_bytes(b"00")
+
+    class _NoopExtractor:
+        def get_media_duration(self, _p: Path) -> float:
+            return 120.0
+
+    class _NoopCache:
+        def get(self, *_a: Any, **_kw: Any) -> None:
+            return None
+
+        def put(self, *_a: Any, **_kw: Any) -> None:
+            return None
+
+    sess = LivePlayerSession(
+        session_id="startup_sep",
+        options=LivePlayerOptions(video_path=video, media_duration_sec=120.0, enable_adaptive_degradation=True),
+        settings=AppSettings(_env_file=None),
+        audio_extractor=_NoopExtractor(),
+        asr_registry=None,  # type: ignore[arg-type]
+        translator_registry=None,  # type: ignore[arg-type]
+        cache_repo=_NoopCache(),
+    )
+    hb_start = sess.heartbeat(0.0, paused=False, tts_active=True, tts_buffer_sec=0.0, tts_production_rate=None)
+    assert hb_start["telemetry"]["lifecycle"] == LIFECYCLE_STARTUP
+    assert hb_start["telemetry"]["adaptive_state"] == STATE_NORMAL
+    assert hb_start["telemetry"]["startup_fast_path"] is True
+    assert hb_start["telemetry"]["deferred_low_risk_reflection_count"] == 0

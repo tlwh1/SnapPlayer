@@ -10,6 +10,11 @@ STATE_CAUTION = "CAUTION"
 STATE_CRITICAL = "CRITICAL"
 STATE_EMERGENCY = "EMERGENCY"
 
+LIFECYCLE_STARTUP = "STARTUP"
+LIFECYCLE_PLAYING = "PLAYING"
+LIFECYCLE_SEEKING = "SEEKING"
+LIFECYCLE_PAUSED = "PAUSED"
+
 _SEVERITY_ORDER: tuple[str, ...] = (
     STATE_NORMAL,
     STATE_CAUTION,
@@ -48,6 +53,8 @@ class AdaptivePolicyDecision:
     defer_background_enrichment: bool
     prioritize_near_playback: bool
     emergency_essential_only: bool
+    lifecycle: str = LIFECYCLE_PLAYING
+    startup_fast_path: bool = False
 
 
 def _decision_for_state(
@@ -56,6 +63,8 @@ def _decision_for_state(
     reason: str,
     buffer_sec: float,
     t_empty_sec: Optional[float],
+    lifecycle: str = LIFECYCLE_PLAYING,
+    startup_fast_path: bool = False,
 ) -> AdaptivePolicyDecision:
     rank = _SEVERITY_RANK.get(state, 0)
     return AdaptivePolicyDecision(
@@ -63,10 +72,12 @@ def _decision_for_state(
         reason=reason,
         effective_buffer_sec=round(max(0.0, float(buffer_sec)), 3),
         effective_t_empty_sec=round(float(t_empty_sec), 2) if t_empty_sec is not None else None,
-        defer_low_risk_reflection=rank >= 1,
-        defer_background_enrichment=rank >= 1,
-        prioritize_near_playback=rank >= 2,
-        emergency_essential_only=rank >= 3,
+        defer_low_risk_reflection=rank >= 1 or startup_fast_path,
+        defer_background_enrichment=rank >= 1 or startup_fast_path,
+        prioritize_near_playback=rank >= 2 or startup_fast_path,
+        emergency_essential_only=rank >= 3 and not startup_fast_path,
+        lifecycle=lifecycle,
+        startup_fast_path=startup_fast_path,
     )
 
 
@@ -150,8 +161,9 @@ class AdaptiveDegradationController:
         paused: bool = False,
         buffer_full: bool = False,
         has_valid_sample: bool = True,
+        lifecycle: str = LIFECYCLE_PLAYING,
     ) -> AdaptivePolicyDecision:
-        """최신 버퍼 여유 및 고갈 예측치를 평가해 상태 전이 및 정책 결정을 반환합니다."""
+        """최신 버퍼 여유 및 고갈 예측치를 평가해 라이프사이클별 상태 전이 및 정책 결정을 반환합니다."""
         now = float(now_mono)
         if generation_id is not None and self._generation_id is not None and generation_id != self._generation_id:
             self.reset(generation_id=generation_id, now_mono=now, reason="generation_reset")
@@ -161,16 +173,49 @@ class AdaptiveDegradationController:
         if self._last_transition_mono is None:
             self._last_transition_mono = now
 
-        # 일시정지·버퍼 만충·계측 미확보 구간에서는 의도적 idle로 보고 상태를 흔들지 않음
-        if paused or buffer_full or not has_valid_sample:
+        lc = str(lifecycle or LIFECYCLE_PLAYING).strip().upper()
+        if paused:
+            lc = LIFECYCLE_PAUSED
+
+        # SEEKING: 새 위치 준비 우선 (B=0으로 EMERGENCY 강등하지 않음)
+        if lc == LIFECYCLE_SEEKING:
             self._consecutive_degrade_hits = 0
             self._recovery_since_mono = None
-            idle_reason = "paused" if paused else ("buffer_full" if buffer_full else "insufficient_sample")
+            return _decision_for_state(
+                self._state,
+                reason="seeking_fast_path",
+                buffer_sec=buffer_sec,
+                t_empty_sec=t_empty_sec,
+                lifecycle=LIFECYCLE_SEEKING,
+                startup_fast_path=True,
+            )
+
+        # STARTUP: 첫 자막/첫 오디오 준비 전 B=0만으로 EMERGENCY에 진입하지 않고 별도 startup_fast_path 적용
+        if lc == LIFECYCLE_STARTUP:
+            self._consecutive_degrade_hits = 0
+            self._recovery_since_mono = None
+            return _decision_for_state(
+                self._state,
+                reason="startup_fast_path",
+                buffer_sec=buffer_sec,
+                t_empty_sec=t_empty_sec,
+                lifecycle=LIFECYCLE_STARTUP,
+                startup_fast_path=True,
+            )
+
+        # 일시정지·버퍼 만충·계측 미확보 구간에서는 의도적 idle로 보고 상태를 흔들지 않음
+        if lc == LIFECYCLE_PAUSED or paused or buffer_full or not has_valid_sample:
+            self._consecutive_degrade_hits = 0
+            self._recovery_since_mono = None
+            idle_reason = "paused" if (paused or lc == LIFECYCLE_PAUSED) else (
+                "buffer_full" if buffer_full else "insufficient_sample"
+            )
             return _decision_for_state(
                 self._state,
                 reason=idle_reason,
                 buffer_sec=buffer_sec,
                 t_empty_sec=t_empty_sec,
+                lifecycle=LIFECYCLE_PAUSED if (paused or lc == LIFECYCLE_PAUSED) else lc,
             )
 
         cur_rank = _SEVERITY_RANK[self._state]
@@ -180,7 +225,7 @@ class AdaptiveDegradationController:
         if raw_rank > cur_rank:
             self._recovery_since_mono = None
             if raw_rank == 3:
-                # EMERGENCY는 최소 유지 시간·연속 횟수 대기 없이 즉시 강등
+                # EMERGENCY는 실제 PLAYING 중 버퍼 고갈에 대해서만 즉시 강등
                 self._state = STATE_EMERGENCY
                 self._last_transition_mono = now
                 self._consecutive_degrade_hits = 0
@@ -217,4 +262,5 @@ class AdaptiveDegradationController:
             reason=self._last_reason,
             buffer_sec=buffer_sec,
             t_empty_sec=t_empty_sec,
+            lifecycle=LIFECYCLE_PLAYING,
         )

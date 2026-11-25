@@ -22,6 +22,10 @@ from core.domain.interfaces import (
     TranslationCacheRepositoryInterface,
 )
 from core.domain.adaptive_policy import (
+    LIFECYCLE_PAUSED,
+    LIFECYCLE_PLAYING,
+    LIFECYCLE_SEEKING,
+    LIFECYCLE_STARTUP,
     STATE_NORMAL,
     AdaptiveDegradationController,
     AdaptivePolicyDecision,
@@ -274,6 +278,7 @@ class LivePlayerSession:
             else bool(getattr(settings, "enable_adaptive_degradation", False))
         )
         self._adaptive_controller = AdaptiveDegradationController()
+        self._deferred_low_risk_reflection_count: int = 0
         self._batch_scheduler = AdaptiveBatchScheduler(options.batch_schedule)
         self._segments: list[SubtitleSegment] = []
         self._next_seg_id: int = 1
@@ -1224,6 +1229,22 @@ class LivePlayerSession:
         )
         return asr_until, tr_until, idle_state
 
+    def _resolve_lifecycle_locked(self, idle_state: str, tr_buf: float) -> str:
+        """현재 세션의 실제 재생 라이프사이클(STARTUP/PLAYING/SEEKING/PAUSED)을 판정합니다."""
+        if self.status == LiveSessionStatus.SEEKING:
+            return LIFECYCLE_SEEKING
+        if self.is_paused or idle_state in ("paused", "completed", "buffer_full"):
+            return LIFECYCLE_PAUSED
+        if self.playback_sec <= 0.1 and (
+            len(self._segments) == 0
+            or tr_buf < 3.0
+            or (self._tts_active and (self._tts_buffer_sec or 0.0) <= 0.05)
+        ):
+            return LIFECYCLE_STARTUP
+        if len(self._segments) == 0 and tr_buf <= 0.0:
+            return LIFECYCLE_STARTUP
+        return LIFECYCLE_PLAYING
+
     def _evaluate_adaptive_policy_locked(
         self,
         *,
@@ -1254,6 +1275,8 @@ class LivePlayerSession:
             if tts_t_empty is not None and (eff_t_empty is None or tts_t_empty < eff_t_empty):
                 eff_t_empty = tts_t_empty
 
+        lifecycle = self._resolve_lifecycle_locked(idle_state, tr_buf)
+
         if not self._adaptive_enabled:
             return AdaptivePolicyDecision(
                 state=STATE_NORMAL,
@@ -1264,6 +1287,8 @@ class LivePlayerSession:
                 defer_background_enrichment=False,
                 prioritize_near_playback=False,
                 emergency_essential_only=False,
+                lifecycle=lifecycle,
+                startup_fast_path=False,
             )
 
         prev_state = self._adaptive_controller.state
@@ -1284,13 +1309,15 @@ class LivePlayerSession:
             paused=self.is_paused,
             buffer_full=idle_state in ("completed", "buffer_full"),
             has_valid_sample=has_sample,
+            lifecycle=lifecycle,
         )
         if decision.state != prev_state:
             logger.info(
-                "LivePlayerSession %s: 적응 제어 전이 %s -> %s (reason=%s, B=%.2fs, T_empty=%s)",
+                "LivePlayerSession %s: 적응 제어 전이 %s -> %s (lifecycle=%s, reason=%s, B=%.2fs, T_empty=%s)",
                 self.session_id,
                 prev_state,
                 decision.state,
+                decision.lifecycle,
                 decision.reason,
                 decision.effective_buffer_sec,
                 decision.effective_t_empty_sec,
@@ -1326,6 +1353,9 @@ class LivePlayerSession:
         snap["adaptive_enabled"] = self._adaptive_enabled
         snap["adaptive_state"] = adaptive.state
         snap["adaptive_reason"] = adaptive.reason
+        snap["lifecycle"] = adaptive.lifecycle
+        snap["startup_fast_path"] = adaptive.startup_fast_path
+        snap["deferred_low_risk_reflection_count"] = self._deferred_low_risk_reflection_count
         snap["closed_loop_dubbing"] = bool(getattr(self._settings, "enable_closed_loop_dubbing", False))
         return snap
 
@@ -2932,6 +2962,8 @@ class LivePlayerSession:
             )
             with self._cond:
                 adaptive_ext = self._evaluate_adaptive_policy_locked()
+                if adaptive_ext.defer_low_risk_reflection:
+                    self._deferred_low_risk_reflection_count += 1
             t_tr_ext = time.perf_counter()
             try:
                 translated = translate_chunk_with_cache(
@@ -3963,6 +3995,8 @@ class LivePlayerSession:
                     batch_segs = [resolve_sugar(seg, self._sato_references) for seg in batch_segs]
                 with self._cond:
                     adaptive_chunk = self._evaluate_adaptive_policy_locked()
+                    if adaptive_chunk.defer_low_risk_reflection:
+                        self._deferred_low_risk_reflection_count += 1
                 t_tr_start = time.perf_counter()
                 try:
                     translate_chunk_with_cache(
