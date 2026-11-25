@@ -42,6 +42,20 @@ from core.infra.asr.speech_profile import (
 CJK_LANG_CODES = frozenset({"ja", "zh", "yue", "ko"})
 SPACELESS_CJK_LANG_CODES = frozenset({"ja", "zh", "yue"})
 _SPACELESS_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_JA_KANA_CHAR_RE = re.compile(r"[\u3040-\u30ff]")
+_JA_KANJI_TAIL_RE = re.compile(r"[\u4e00-\u9fff]$")
+_JA_KANJI_HEAD_RE = re.compile(r"^[\u4e00-\u9fff]")
+_JA_KATA_TAIL_RE = re.compile(r"[\u30a1-\u30f6ー]$")
+_JA_KATA_HEAD_RE = re.compile(r"^[\u30a1-\u30f6ー]")
+_JA_SMALL_OR_LONG_HEAD_RE = re.compile(r"^[ーっゃゅょぁぃぅぇぉゎッャュョァィゥェォヮんン]")
+_JA_NUM_TAIL_RE = re.compile(r"[0-9０-９一二三四五六七八九十百千万億]$")
+_JA_UNIT_HEAD_RE = re.compile(r"^(?:人|分|時|日|月|年|回|個|本|枚|円|歳|才|番|割|倍|つ|名|社|件|度|％|%|km|cm|mm|m|kg|g)")
+_JA_PARTICLE_ENDINGS = (
+    "けれども", "けれど", "ながら", "から", "まで", "より", "けど", "ので", "のに", "とか", "など",
+    "は", "が", "を", "に", "で", "と", "へ", "も", "し", "て",
+)
+_JA_AUXILIARY_AFTER_TE = ("いる", "いた", "い", "ある", "しま", "くる", "いく", "みる", "おる", "てる", "おく", "おい")
+_JA_NO_ATTACH_PARTICLE_HEADS = ("は", "も", "の", "が", "を", "に", "で", "と", "へ", "や")
 _HANGUL_CHAR_RE = re.compile(r"[\uac00-\ud7af]")
 
 # 일본어 후속 문장에 붙어야 자연스러운 조사·어미·접속사 (앞에서 분할 금지)
@@ -436,6 +450,152 @@ def _split_group_at_clean_boundary(
     if best_clause_idx > 0:
         return cur[:best_clause_idx], cur[best_clause_idx:]
     return cur, []
+
+
+def _is_natural_ja_particle_boundary(prev2_tok: str, left_tok: str, right_tok: str) -> bool:
+    """문자열 끝 단독 판정을 피하고 앞뒤 토큰 문맥을 고려해 자연스러운 일본어 조사·접속 경계인지 판별합니다."""
+    if not left_tok or not right_tok:
+        return False
+    if _JA_SMALL_OR_LONG_HEAD_RE.search(right_tok):
+        return False
+    if right_tok.startswith(_JA_NO_ATTACH_PARTICLE_HEADS):
+        return False
+    matched_ending = ""
+    for ending in _JA_PARTICLE_ENDINGS:
+        if left_tok.endswith(ending):
+            matched_ending = ending
+            break
+    if not matched_ending:
+        return False
+    # 1글자 토큰이 한자/가타카나 등 독립 어간 일부일 수 있고 직전 토큰 문맥도 비어있으면 신중히 배제
+    if len(left_tok) == 1 and left_tok in {"し", "て", "で", "と", "に"}:
+        if not prev2_tok:
+            return False
+    # 'て/で + いる/ある/しまう/くる/いく/みる' 보조용언 결합 내부는 떼지 않음
+    if matched_ending in {"て", "で"} and right_tok.startswith(_JA_AUXILIARY_AFTER_TE):
+        return False
+    # 'と' 뒤가 'いう/思/言/か' 인용 동사/조사 연결이면 가급적 붙여서 유지
+    if matched_ending == "と" and right_tok.startswith(("いう", "思", "言", "か", "し")):
+        return False
+    return True
+
+
+def choose_ja_split_index(
+    raw_items: Sequence[tuple[str, float, float, float]],
+    *,
+    group_start: int,
+    base_idx: int,
+    eff_max_chars: int,
+    eff_max_dur: float,
+    pause_gap: float = 0.42,
+    search_radius: int = 4,
+    soft_char_slack: int = 4,
+    soft_dur_slack: float = 0.6,
+) -> tuple[int, str]:
+    """일본어 자막 큐 분할 시 ±search_radius 토큰 범위에서 단어 내부 절단을 피하는 최적 분할점을 선택합니다.
+
+    안전한 대안이 없으면 기존 `base_idx`로 폴백하고 사유를 함께 반환합니다.
+    """
+    n = len(raw_items)
+    if base_idx <= group_start + 1 or base_idx >= n:
+        return base_idx, "fallback_boundary_edge"
+
+    lo = max(group_start + 2, base_idx - search_radius)
+    hi = min(n - 1, base_idx + search_radius)
+    base_chars = sum(len(x[0].strip()) for x in raw_items[group_start:base_idx])
+    base_dur = raw_items[base_idx - 1][2] - raw_items[group_start][1]
+
+    best_k = base_idx
+    best_score = float("inf")
+    best_reason = "fallback_no_clean_alternative"
+
+    for k in range(lo, hi + 1):
+        left_slice = raw_items[group_start:k]
+        l_chars = sum(len(x[0].strip()) for x in left_slice)
+        l_dur = left_slice[-1][2] - left_slice[0][1]
+        if l_chars < 6:
+            continue
+        # 기본 분할점(k == base_idx)은 기존 한도 초과 상태여도 폴백 비교 대상으로 허용
+        if k != base_idx:
+            if l_chars > max(eff_max_chars + soft_char_slack, base_chars):
+                continue
+            if l_dur > max(eff_max_dur + soft_dur_slack, base_dur):
+                continue
+
+        left_tok = raw_items[k - 1][0].strip()
+        right_tok = raw_items[k][0].strip()
+        prev2_tok = raw_items[k - 2][0].strip() if (k - group_start) >= 2 else ""
+        b_gap = raw_items[k][1] - raw_items[k - 1][2]
+
+        score = 0.0
+        reason = "shifted_clean"
+
+        # 낮은 비용 (선호 분할점): 구두점 / 실제 음성 휴지 / 문맥 고려 조사 뒤
+        if left_tok.endswith(("。", "！", "？", ".", "!", "?")):
+            score -= 8.0
+            reason = "punct"
+        elif left_tok.endswith(("、", ",", "：", ":")):
+            score -= 5.5
+            reason = "comma"
+        elif b_gap >= pause_gap:
+            score -= 4.5 + min(2.0, b_gap)
+            reason = "pause"
+        elif b_gap >= 0.18:
+            score -= 2.2
+            reason = "short_pause"
+
+        if _is_natural_ja_particle_boundary(prev2_tok, left_tok, right_tok):
+            score -= 2.6
+            if reason == "shifted_clean":
+                reason = "particle"
+
+        # 높은 비용 (단어 내부 절단 억제 — 절대 금지는 아니며 대안 없을 시 비교 선택)
+        if _JA_SMALL_OR_LONG_HEAD_RE.search(right_tok) and b_gap < 0.28:
+            score += 11.0
+        if _JA_NUM_TAIL_RE.search(left_tok) and _JA_UNIT_HEAD_RE.search(right_tok) and b_gap < 0.28:
+            score += 10.5
+        if _JA_KANJI_TAIL_RE.search(left_tok) and _JA_KANJI_HEAD_RE.search(right_tok) and b_gap < 0.25:
+            # 짧은 한자 토큰 쌍(一|人, 血|液, 協|力) 내부 절단에 가장 높은 비용 부여
+            short_kanji_pair = len(left_tok) <= 2 and len(right_tok) <= 2
+            score += 9.5 if short_kanji_pair else 6.0
+        if _JA_KATA_TAIL_RE.search(left_tok) and _JA_KATA_HEAD_RE.search(right_tok) and b_gap < 0.25:
+            score += 8.5
+
+        # 거리 및 소프트 상한 초과 페널티
+        score += abs(k - base_idx) * 0.45
+        if l_chars > eff_max_chars:
+            score += (l_chars - eff_max_chars) * 0.9
+        if l_dur > eff_max_dur:
+            score += (l_dur - eff_max_dur) * 3.5
+
+        if score < best_score - 1e-6:
+            best_score = score
+            best_k = k
+            best_reason = reason
+
+    if best_k == base_idx and best_score >= 4.0:
+        best_reason = "fallback_no_clean_alternative"
+        logger.debug(
+            "일본어 경계 폴백 유지: base=%d (%s|%s) score=%.2f reason=%s",
+            base_idx,
+            raw_items[base_idx - 1][0].strip(),
+            raw_items[base_idx][0].strip(),
+            best_score,
+            best_reason,
+        )
+    elif best_k != base_idx:
+        logger.debug(
+            "일본어 경계 이동: %d->%d (%s|%s -> %s|%s) score=%.2f reason=%s",
+            base_idx,
+            best_k,
+            raw_items[base_idx - 1][0].strip(),
+            raw_items[base_idx][0].strip(),
+            raw_items[best_k - 1][0].strip(),
+            raw_items[best_k][0].strip(),
+            best_score,
+            best_reason,
+        )
+    return best_k, best_reason
 _STANDALONE_SHORT_UTTERANCES = frozenset({
     "yes", "no", "yeah", "yep", "nope", "nah", "ok", "okay", "alright",
     "right", "sure", "wait", "stop", "hey", "hi", "hello", "bye",
@@ -596,6 +756,9 @@ def split_words_to_cues(
     sample_text = "".join(item[0] for item in raw_items[:60])
     is_cjk = is_cjk_language(lang) or bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", sample_text))
     spaceless = is_spaceless_cjk(lang, sample_text)
+    lang_base = (lang or "").split("-")[0].strip().lower()
+    has_ja_kana = bool(_JA_KANA_CHAR_RE.search(sample_text))
+    is_ja = (lang_base not in {"zh", "yue", "ko", "en"}) and (has_ja_kana or lang_base == "ja")
     preserve_subword_spaces = (not spaceless) and any(it[0][:1].isspace() for it in raw_items)
     if max_chars is None:
         eff_max_chars = default_max_chars_for_lang(lang) if is_cjk else 88
@@ -622,7 +785,9 @@ def split_words_to_cues(
             return False
         return True
 
-    for idx, item in enumerate(raw_items):
+    idx = 0
+    while idx < len(raw_items):
+        item = raw_items[idx]
         w_str, w_start, w_end, _ = item
         w_clean = w_str.strip()
 
@@ -632,6 +797,7 @@ def split_words_to_cues(
                 groups.append(cur)
                 cur = []
             groups.append([item])
+            idx += 1
             continue
         if cur and len(cur) == 1 and _is_non_speech_tag(cur[0][0].strip()):
             groups.append(cur)
@@ -723,7 +889,7 @@ def split_words_to_cues(
                 (cur_dur > eff_max_dur or cur_len + len(w_clean) + (0 if is_cjk else 1) > eff_max_chars)
                 and cur_len >= min_hard_len
                 and not near_sent_end
-                and not next_cont
+                and (is_ja or not next_cont)
                 and not dangling_en_tail
             )
 
@@ -770,21 +936,46 @@ def split_words_to_cues(
                     cur = reanchored
                 else:
                     if not prev_punct and (length_limit or (acoustic_pause and not hard_acoustic_pause)):
-                        left_grp, carry_grp = _split_group_at_clean_boundary(
-                            cur,
-                            is_cjk=is_cjk,
-                            spaceless=spaceless,
-                            preserve_subword_spaces=preserve_subword_spaces,
-                            min_left_chars=min_hard_len,
-                            prefer_backtrack=bool(length_limit),
-                        )
-                        groups.append(left_grp)
-                        cur = carry_grp
+                        if is_ja:
+                            group_start = idx - len(cur)
+                            best_k, _reason = choose_ja_split_index(
+                                raw_items,
+                                group_start=group_start,
+                                base_idx=idx,
+                                eff_max_chars=eff_max_chars,
+                                eff_max_dur=eff_max_dur,
+                                pause_gap=pause_gap,
+                            )
+                            if best_k < idx:
+                                back = idx - best_k
+                                groups.append(cur[:-back])
+                                cur = cur[-back:]
+                            elif best_k > idx:
+                                cur.extend(raw_items[idx:best_k])
+                                groups.append(cur)
+                                cur = []
+                                idx = best_k
+                                continue
+                            else:
+                                groups.append(cur)
+                                cur = []
+                        else:
+                            left_grp, carry_grp = _split_group_at_clean_boundary(
+                                cur,
+                                is_cjk=is_cjk,
+                                spaceless=spaceless,
+                                preserve_subword_spaces=preserve_subword_spaces,
+                                min_left_chars=min_hard_len,
+                                prefer_backtrack=bool(length_limit),
+                            )
+                            groups.append(left_grp)
+                            cur = carry_grp
                     else:
                         groups.append(cur)
                         cur = []
 
         cur.append(item)
+        idx += 1
 
     if cur:
         # 고립 꼬리 토큰(1~2어절, 예: "seconds.")은 간격이 짧으면 직전 그룹에 흡수
