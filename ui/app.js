@@ -2431,6 +2431,17 @@ function syncSettingsTtsMirrors() {
   if (el("settingsTtsSpeed") && liveSpeed) {
     el("settingsTtsSpeed").value = liveSpeed.value;
   }
+  const savedPrefs = loadTtsPrefs();
+  if (el("settingsOptAdaptiveDegradation")) {
+    el("settingsOptAdaptiveDegradation").checked = Boolean(savedPrefs.adaptiveDegradation);
+  }
+  if (el("settingsOptClosedLoopDubbing")) {
+    el("settingsOptClosedLoopDubbing").checked = Boolean(savedPrefs.closedLoopDubbing);
+  }
+  if (el("settingsOptIsochronousDubbing")) {
+    el("settingsOptIsochronousDubbing").checked = Boolean(savedPrefs.isochronousDubbing);
+  }
+  syncDubbingOptCompatibilityNotice(activeEngine, savedPrefs.closedLoopDubbing);
 
   // 빠른 설정 팝오버(#playerQuickProfilePopover) 3단계 스피커 동기화
   if (el("quickTtsEnabledChk") && liveEnabled) {
@@ -4766,6 +4777,9 @@ function loadTtsPrefs() {
       speed: Number(parsed.speed || 1.08),
       ttsVolume: parsed.ttsVolume !== undefined ? normalizeTtsVolume(parsed.ttsVolume) : TTS_MIXER_DEFAULT_VOLUME,
       duckLevel: parsed.duckLevel !== undefined ? normalizeTtsDuckLevel(parsed.duckLevel) : TTS_MIXER_DEFAULT_DUCK,
+      adaptiveDegradation: Boolean(parsed.adaptiveDegradation),
+      closedLoopDubbing: Boolean(parsed.closedLoopDubbing),
+      isochronousDubbing: Boolean(parsed.isochronousDubbing),
     };
   } catch {
     return {
@@ -4776,6 +4790,9 @@ function loadTtsPrefs() {
       speed: 1.08,
       ttsVolume: TTS_MIXER_DEFAULT_VOLUME,
       duckLevel: TTS_MIXER_DEFAULT_DUCK,
+      adaptiveDegradation: false,
+      closedLoopDubbing: false,
+      isochronousDubbing: false,
     };
   }
 }
@@ -4974,10 +4991,70 @@ function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
   }
 }
 
+function syncDubbingOptCompatibilityNotice(engineId, closedLoopChecked) {
+  const notice = el("settingsOptClosedLoopNotice");
+  if (!notice) return;
+  const eng = normalizeTtsEngineChoice(engineId || "supertonic");
+  const prof = window.SubstreamTtsDubber?.resolveEngineClosedLoopProfile?.(eng) || {
+    closedLoopEligible: eng === "supertonic" || eng === "indextts2",
+  };
+  if (closedLoopChecked && !prof.closedLoopEligible) {
+    notice.textContent = `설정은 켜져 있으나 현재 TTS 엔진(${eng})은 자동 길이 조절 미지원으로 실제 세션에서는 비활성 상태로 유지됩니다.`;
+    notice.classList.remove("hidden");
+  } else {
+    notice.textContent = "";
+    notice.classList.add("hidden");
+  }
+}
+
+function syncMinimalHudAndDevDiagnostics() {
+  const prefs = loadTtsPrefs();
+  const dubOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
+  const srvTel = state.liveTelemetry || null;
+  const dubTel = liveTtsDubber?.getTelemetry?.() || null;
+  const hudResolver = window.SubstreamTtsDubber?.resolveMinimalDubHudState;
+  const hud = typeof hudResolver === "function"
+    ? hudResolver({
+        dubbingEnabled: dubOn,
+        ttsPhase: state.liveLastTtsPhase || "idle",
+        firstDubDelayed: Boolean(state.liveFirstDubDelayed),
+        adaptiveEnabled: Boolean(srvTel?.adaptive_enabled ?? prefs.adaptiveDegradation),
+        adaptiveState: srvTel?.adaptive_state || "NORMAL",
+        closedLoopEnabled: Boolean(srvTel?.closed_loop_dubbing ?? prefs.closedLoopDubbing),
+        closedLoopActive: Boolean((dubTel?.closedLoopInflightCount || 0) > 0),
+      })
+    : { text: dubOn ? "더빙 준비 중" : "더빙 끔", phase: dubOn ? "loading" : "idle" };
+
+  const labelEl = el("liveHudTtsLabel");
+  if (labelEl) {
+    labelEl.textContent = hud.text;
+  }
+
+  const detailsEl = el("settingsDevDiagnosticsDetails");
+  const devPre = el("settingsDevDiagnosticsContent");
+  if (detailsEl?.open && devPre) {
+    const cStats = dubTel?.condenseStats || {};
+    const lines = [
+      `lifecycle=${srvTel?.lifecycle ?? "-"} adaptive=${srvTel?.adaptive_enabled ? srvTel.adaptive_state : "OFF"}(${srvTel?.adaptive_reason ?? "-"}) startup_fast=${Boolean(srvTel?.startup_fast_path)}`,
+      `closed_loop_cfg=${Boolean(prefs.closedLoopDubbing)} active=${Boolean(srvTel?.closed_loop_dubbing)} eligible=${Boolean(dubTel?.engineSpeedProfile?.closedLoopEligible)} isochronous_cfg=${Boolean(prefs.isochronousDubbing)} active=${Boolean(srvTel?.isochronous_dubbing)}`,
+      `buf_tts=${dubTel?.bufferSec ?? "-"}s rate=${dubTel?.productionRate ?? "-"} B_srv=${srvTel?.tts_buffer_sec ?? "-"} T_empty=${srvTel?.tts_t_empty_sec ?? "-"}`,
+      `condense attempts=${cStats.attempts ?? 0} accepted=${cStats.accepted ?? 0} played=${cStats.playedCondensedCount ?? 0} rejected=${cStats.rejected ?? 0} skipped(deadline=${cStats.skippedDeadline ?? 0}, engine=${cStats.skippedEngine ?? 0}, pre=${cStats.skippedPrePlayback ?? 0}, cancel=${cStats.cancelled ?? 0})`,
+      `startup_gate=${JSON.stringify(state.liveStartupMetrics || null)}`,
+    ];
+    devPre.textContent = lines.join("\n");
+  }
+}
+
 function renderTtsStatusBadge(statusObj) {
   const badge = el("liveTtsStatusBadge");
-  if (!badge || !statusObj) return;
+  if (!statusObj) return;
   const phase = String(statusObj.phase || "idle");
+  state.liveLastTtsPhase = phase;
+  if (phase === "speaking" || phase === "ready") {
+    state.liveFirstDubDelayed = false;
+  }
+  syncMinimalHudAndDevDiagnostics();
+  if (!badge) return;
   const text = String(statusObj.text || "대기").trim();
   const detail = String(statusObj.detail || "").trim();
   const tooltip = detail ? `${text} — ${detail}` : text;
@@ -5024,7 +5101,8 @@ function ensureTtsDubber() {
       const gen = Number(state.liveTelemetry?.generation_id);
       return Number.isFinite(gen) && gen >= 0 ? gen : null;
     },
-    closedLoopRecompress: Boolean(state.liveTelemetry?.closed_loop_dubbing),
+    closedLoopRecompress: Boolean(state.liveTelemetry?.closed_loop_dubbing ?? prefs.closedLoopDubbing),
+    isochronousMode: Boolean(state.liveTelemetry?.isochronous_dubbing ?? prefs.isochronousDubbing),
     enabled: false, // 페이지 최초 로드는 항상 대기 후 사용자/초기화 시 활성화
     engine: prefs.engine,
     voiceId: prefs.voiceId,
@@ -6884,11 +6962,17 @@ async function sendLiveHeartbeat() {
       state.liveIntervals = data.covered_intervals || state.liveIntervals;
       if (data.telemetry) {
         state.liveTelemetry = data.telemetry;
+        const cfgPatch = {};
         if (data.telemetry.closed_loop_dubbing !== undefined) {
-          liveTtsDubber?.updateConfig?.({
-            closedLoopRecompress: Boolean(data.telemetry.closed_loop_dubbing),
-          });
+          cfgPatch.closedLoopRecompress = Boolean(data.telemetry.closed_loop_dubbing);
         }
+        if (data.telemetry.isochronous_dubbing !== undefined) {
+          cfgPatch.isochronousMode = Boolean(data.telemetry.isochronous_dubbing);
+        }
+        if (Object.keys(cfgPatch).length) {
+          liveTtsDubber?.updateConfig?.(cfgPatch);
+        }
+        syncMinimalHudAndDevDiagnostics();
       }
       setBufferedAheadLabel(data.buffered_ahead_sec || 0);
       if (!state.liveWorkActive && state.liveWorkPhase === "ready" && data.buffer_percent !== undefined) {
@@ -7028,11 +7112,19 @@ function startFirstDubGatedPlayback({
       releasePlayback(assessment.reason);
       return;
     }
+    if (firstSubtitleSeenAtMs !== null && nowMs - firstSubtitleSeenAtMs >= 1800) {
+      state.liveFirstDubDelayed = true;
+      syncMinimalHudAndDevDiagnostics();
+    }
     if (firstSubtitleSeenAtMs !== null && nowMs - firstSubtitleSeenAtMs >= afterSubtitleTimeoutMs) {
+      state.liveFirstDubDelayed = true;
+      syncMinimalHudAndDevDiagnostics();
       releasePlayback("after_subtitle_timeout_fallback");
       return;
     }
     if (nowMs - startedAtMs >= timeoutMs) {
+      state.liveFirstDubDelayed = true;
+      syncMinimalHudAndDevDiagnostics();
       releasePlayback("startup_timeout_fallback");
     }
   };
@@ -7058,6 +7150,9 @@ async function stopLiveSession(notifyServer = true, opts = {}) {
   state.liveSessionId = null;
   state.liveCompleted = false;
   state.liveActiveChunk = null;
+  state.liveFirstDubDelayed = false;
+  state.liveLastTtsPhase = "idle";
+  syncMinimalHudAndDevDiagnostics();
   if (typeof clearAbLoop === "function") clearAbLoop({ silent: true });
   el("playerStartBtn").disabled = false;
   el("playerStopBtn").disabled = true;
@@ -7299,6 +7394,7 @@ async function startLiveSession(opts = {}) {
       resetClock: !state.liveWorkStartedAt,
     });
 
+    const liveTtsPrefs = loadTtsPrefs();
     const res = await fetch("/api/player/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -7327,6 +7423,9 @@ async function startLiveSession(opts = {}) {
         selective_reflection: Boolean(el("playerSelectiveReflection")?.checked ?? true),
         preferred_register: el("playerPreferredRegister")?.value || "auto",
         concise_dubbing: false,
+        enable_adaptive_degradation: Boolean(liveTtsPrefs.adaptiveDegradation),
+        enable_closed_loop_dubbing: Boolean(liveTtsPrefs.closedLoopDubbing),
+        enable_isochronous_dubbing: Boolean(liveTtsPrefs.isochronousDubbing),
         prefer_existing_subtitles: effPreferExisting,
         prefer_hardsub_ocr: effPreferHardsub,
         hardsub_band: effHardsubBand,
@@ -8049,7 +8148,7 @@ function setupCustomPlayerHud(video) {
         }
       }
       if (ttsHudLabel) {
-        ttsHudLabel.textContent = ttsOn ? `더빙 · ${voiceTag}` : "더빙 끔";
+        syncMinimalHudAndDevDiagnostics();
       }
       ttsHudBtn.title = ttsOn
         ? `실시간 한국어 AI 더빙 끄기 (우클릭·▾: 성우·엔진·음량 믹서 설정 · 현재: ${voiceTag})`
@@ -9030,9 +9129,11 @@ function setupLivePlayerControls() {
     };
 
     const persistAndApplyTts = (toggleEnabled = null) => {
+      const prevPrefs = loadTtsPrefs();
       const nextEngine = normalizeTtsEngineChoice(ttsEngineSel?.value || "supertonic");
       const nextVoice = populateTtsVoiceOptions(ttsVoiceSel, nextEngine, ttsVoiceSel?.value || "auto");
       const next = {
+        ...prevPrefs,
         enabled: Boolean(toggleEnabled !== null ? toggleEnabled : ttsChk.checked),
         engine: nextEngine,
         voiceId: nextVoice,
@@ -9979,6 +10080,57 @@ el("settingsTtsSpeed")?.addEventListener("change", () => {
 el("settingsTtsTestBtn")?.addEventListener("click", (e) => {
   e.stopPropagation();
   void runTtsVoiceTestSample(el("settingsTtsTestBtn"));
+});
+
+const applyIndependentDubbingOptToggles = async () => {
+  const prevPrefs = loadTtsPrefs();
+  const next = {
+    ...prevPrefs,
+    adaptiveDegradation: Boolean(el("settingsOptAdaptiveDegradation")?.checked),
+    closedLoopDubbing: Boolean(el("settingsOptClosedLoopDubbing")?.checked),
+    isochronousDubbing: Boolean(el("settingsOptIsochronousDubbing")?.checked),
+  };
+  saveTtsPrefs(next);
+  syncDubbingOptCompatibilityNotice(next.engine, next.closedLoopDubbing);
+  if (liveTtsDubber) {
+    // 설정 변경 시 진행 중·예약 오디오와 구식 캐시를 안전하게 정지하고 새 옵션으로 재동기화
+    liveTtsDubber.handleSeek?.();
+    liveTtsDubber.updateConfig?.({
+      closedLoopRecompress: next.closedLoopDubbing,
+      isochronousMode: next.isochronousDubbing,
+    });
+  }
+  if (state.liveSessionId) {
+    try {
+      const res = await fetch(`/api/player/sessions/${encodeURIComponent(state.liveSessionId)}/dubbing-options`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enable_adaptive_degradation: next.adaptiveDegradation,
+          enable_closed_loop_dubbing: next.closedLoopDubbing,
+          enable_isochronous_dubbing: next.isochronousDubbing,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.telemetry) {
+          state.liveTelemetry = data.telemetry;
+        }
+      }
+    } catch {
+      // 세션 동기화 일시 실패 무시
+    }
+  }
+  syncMinimalHudAndDevDiagnostics();
+};
+
+["settingsOptAdaptiveDegradation", "settingsOptClosedLoopDubbing", "settingsOptIsochronousDubbing"].forEach((id) => {
+  el(id)?.addEventListener("change", () => {
+    void applyIndependentDubbingOptToggles();
+  });
+});
+el("settingsDevDiagnosticsDetails")?.addEventListener("toggle", () => {
+  syncMinimalHudAndDevDiagnostics();
 });
 el("quickOpenFullSettingsBtn")?.addEventListener("click", () => {
   openSettingsModal("quick");

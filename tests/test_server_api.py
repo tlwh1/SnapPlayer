@@ -1046,3 +1046,71 @@ def test_quality_gate_and_auto_glossary_api_and_ui_contract(tmp_path, monkeypatc
     assert "auto_glossary:" in batch_js
 
 
+def test_dubbing_optimization_toggles_default_false_and_independent_api_update(tmp_path, monkeypatch) -> None:
+    from config import AppSettings
+    from core.domain.models import LivePlayerOptions
+    from core.infra.ffmpeg_audio import FfmpegAudioExtractor
+    from core.service.live_player_service import LivePlayerSession
+    import server
+
+    defaults = AppSettings(_env_file=None)
+    assert defaults.enable_adaptive_degradation is False
+    assert defaults.enable_closed_loop_dubbing is False
+    assert defaults.enable_isochronous_dubbing is False
+
+    ui_dir = Path(__file__).resolve().parent.parent / "ui"
+    html = (ui_dir / "index.html").read_text(encoding="utf-8")
+    for elem_id in (
+        "settingsOptAdaptiveDegradation",
+        "settingsOptClosedLoopDubbing",
+        "settingsOptIsochronousDubbing",
+        "settingsOptClosedLoopNotice",
+        "settingsDevDiagnosticsDetails",
+    ):
+        assert f'id="{elem_id}"' in html
+    # 기본 OFF 보장: HTML 상에 checked 속성 미포함
+    assert 'id="settingsOptAdaptiveDegradation" type="checkbox">' in html
+    assert 'id="settingsOptClosedLoopDubbing" type="checkbox">' in html
+    assert 'id="settingsOptIsochronousDubbing" type="checkbox">' in html
+
+    video_file = tmp_path / "opt_toggle.mp4"
+    video_file.write_bytes(b"00")
+    sess = LivePlayerSession(
+        session_id="sess_opt_1",
+        options=LivePlayerOptions(video_path=video_file, media_duration_sec=120.0),
+        settings=defaults,
+        audio_extractor=FfmpegAudioExtractor("ffmpeg", "ffprobe"),
+        asr_registry=None,
+        translator_registry=None,
+        cache_repo=None,
+    )
+    gen_init = sess.generation_id
+    monkeypatch.setattr(server.player_manager, "get_session", lambda sid: sess if sid == "sess_opt_1" else None)
+
+    resp = client.post(
+        "/api/player/sessions/sess_opt_1/dubbing-options",
+        json={"enable_closed_loop_dubbing": True},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["changed"] is True
+    tel = body["telemetry"]
+    assert tel["adaptive_enabled"] is False
+    assert tel["closed_loop_dubbing"] is True
+    assert tel["isochronous_dubbing"] is False
+    assert tel["generation_id"] == gen_init + 1
+
+    # 나머지 2종도 독립 토글 확인
+    resp2 = client.post(
+        "/api/player/sessions/sess_opt_1/dubbing-options",
+        json={"enable_adaptive_degradation": True, "enable_isochronous_dubbing": True},
+    )
+    assert resp2.status_code == 200
+    tel2 = resp2.json()["telemetry"]
+    assert tel2["adaptive_enabled"] is True
+    assert tel2["closed_loop_dubbing"] is True
+    assert tel2["isochronous_dubbing"] is True
+    assert tel2["generation_id"] == gen_init + 2
+
+
+

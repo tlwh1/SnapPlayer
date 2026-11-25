@@ -169,6 +169,9 @@ class CreatePlayerSessionRequest(BaseModel):
     selective_reflection: bool = True
     preferred_register: str = "auto"
     concise_dubbing: bool = False
+    enable_adaptive_degradation: Optional[bool] = None
+    enable_closed_loop_dubbing: Optional[bool] = None
+    enable_isochronous_dubbing: Optional[bool] = None
     prefer_existing_subtitles: bool = False
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"
@@ -182,6 +185,12 @@ class CreatePlayerSessionRequest(BaseModel):
 
 class PlayerSeekRequest(BaseModel):
     position_sec: float
+
+
+class UpdatePlayerDubbingOptionsRequest(BaseModel):
+    enable_adaptive_degradation: Optional[bool] = None
+    enable_closed_loop_dubbing: Optional[bool] = None
+    enable_isochronous_dubbing: Optional[bool] = None
 
 
 class PlayerHeartbeatRequest(BaseModel):

@@ -8,6 +8,7 @@ const {
   resolveEngineClosedLoopProfile,
   computeClosedLoopRequiredSlackSec,
   evaluateClosedLoopResynthAdoption,
+  resolveMinimalDubHudState,
   getSegmentSyncStart,
   resolveSegmentTtsText,
   createTtsDubber,
@@ -587,4 +588,36 @@ test("closedLoopRecompress skips GPU TTS engines and respects dynamic deadline s
     globalThis.fetch = fetchBefore;
     globalThis.AudioContext = AudioCtxBefore;
   }
+});
+
+test("resolveMinimalDubHudState emits only concise 5-state user labels", () => {
+  assert.equal(resolveMinimalDubHudState({ dubbingEnabled: false }).text, "더빙 끔");
+  assert.equal(resolveMinimalDubHudState({ dubbingEnabled: true, ttsPhase: "loading" }).text, "더빙 준비 중");
+  assert.equal(resolveMinimalDubHudState({ dubbingEnabled: true, ttsPhase: "speaking" }).text, "AI 더빙 재생 중");
+  assert.equal(
+    resolveMinimalDubHudState({
+      dubbingEnabled: true,
+      ttsPhase: "speaking",
+      adaptiveEnabled: true,
+      adaptiveState: "EMERGENCY",
+    }).text,
+    "재생 안정화 중"
+  );
+  assert.equal(
+    resolveMinimalDubHudState({
+      dubbingEnabled: true,
+      ttsPhase: "ready",
+      closedLoopEnabled: true,
+      closedLoopActive: true,
+    }).text,
+    "더빙 길이 최적화 중"
+  );
+  assert.equal(
+    resolveMinimalDubHudState({
+      dubbingEnabled: true,
+      ttsPhase: "loading",
+      firstDubDelayed: true,
+    }).text,
+    "더빙 준비 지연"
+  );
 });

@@ -1789,6 +1789,30 @@
                     </div>
                   </div>
                 </div>
+
+                <details class="pipe-sub-details">
+                  <summary>더빙 · 재생 고급 최적화 (실험적 · 기본 꺼짐)</summary>
+                  <div class="pipe-sub-grid">
+                    <label class="pipe-check-row" title="버퍼 부족 예측 시 비필수 후처리·백그라운드 보강을 우선 유예합니다">
+                      <span>적응형 재생 안정화</span>
+                      <input id="settingsOptAdaptiveDegradation" type="checkbox">
+                    </label>
+                    <label class="pipe-check-row" title="대사가 자막 슬롯보다 과도하게 길면 의미를 보존해 1회 간결화합니다 (Supertonic·IndexTTS2 지원)">
+                      <span>자연스러운 더빙 길이 조절</span>
+                      <input id="settingsOptClosedLoopDubbing" type="checkbox">
+                    </label>
+                    <label class="pipe-check-row" title="WSOLA 피치 보존 배속(최대 1.42x)으로 발화 길이를 자막 슬롯에 맞춥니다">
+                      <span>음성 싱크 정밀 보정</span>
+                      <input id="settingsOptIsochronousDubbing" type="checkbox">
+                    </label>
+                    <div id="settingsOptClosedLoopNotice" class="switch-sub hidden" style="color:#f59e0b; padding:4px 2px;"></div>
+                  </div>
+                </details>
+
+                <details id="settingsDevDiagnosticsDetails" class="pipe-sub-details">
+                  <summary>개발자 상세 계측 (Debug)</summary>
+                  <pre id="settingsDevDiagnosticsContent" class="switch-sub" style="white-space:pre-wrap; margin:6px 0 0; font-size:11px; line-height:1.4;">세션 미실행</pre>
+                </details>
               </section>
             </div>
           </div>
@@ -2459,7 +2483,7 @@
   <script src="/static/vendor/hls.min.js?v=1.7.4"></script>
   <script src="/static/player-audio.js?v=20261118_1"></script>
   <script src="/static/auto-scroll-controller.js?v=20261119_1"></script>
-  <script src="/static/tts-dubber.js?v=20261125_5"></script>
+  <script src="/static/tts-dubber.js?v=20261125_6"></script>
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
   <script src="/static/modules/core-state.js?v=20261124_1"></script>
@@ -2472,6 +2496,6 @@
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
   <script src="/static/modules/bgm-preserver.js?v=20261124_4"></script>
-  <script src="/static/app.js?v=20261125_3"></script>
+  <script src="/static/app.js?v=20261125_6"></script>
 </body>
 </html>

@@ -217,11 +217,12 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
         span = float(req.segment_end_sec) - float(req.segment_start_sec)
         if span >= 0.45:
             eff_target_dur = round(span, 3)
-    eff_iso = (
-        bool(req.isochronous_mode)
-        if req.isochronous_mode is not None
-        else bool(getattr(settings, "enable_isochronous_dubbing", False))
-    )
+    if req.isochronous_mode is not None:
+        eff_iso = bool(req.isochronous_mode)
+    elif sess is not None:
+        eff_iso = bool(getattr(sess, "_isochronous_enabled", getattr(settings, "enable_isochronous_dubbing", False)))
+    else:
+        eff_iso = bool(getattr(settings, "enable_isochronous_dubbing", False))
 
     try:
         if clean_engine in ("qwen3", "qwen3_clone"):

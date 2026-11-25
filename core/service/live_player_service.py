@@ -277,7 +277,20 @@ class LivePlayerSession:
             if opt_adaptive is not None
             else bool(getattr(settings, "enable_adaptive_degradation", False))
         )
+        opt_closed_loop = getattr(options, "enable_closed_loop_dubbing", None)
+        self._closed_loop_enabled: bool = (
+            bool(opt_closed_loop)
+            if opt_closed_loop is not None
+            else bool(getattr(settings, "enable_closed_loop_dubbing", False))
+        )
+        opt_iso = getattr(options, "enable_isochronous_dubbing", None)
+        self._isochronous_enabled: bool = (
+            bool(opt_iso)
+            if opt_iso is not None
+            else bool(getattr(settings, "enable_isochronous_dubbing", False))
+        )
         self._adaptive_controller = AdaptiveDegradationController()
+        self._startup_entered_mono: Optional[float] = None
         self._deferred_low_risk_reflection_count: int = 0
         self._batch_scheduler = AdaptiveBatchScheduler(options.batch_schedule)
         self._segments: list[SubtitleSegment] = []
@@ -1368,8 +1381,39 @@ class LivePlayerSession:
         snap["lifecycle"] = adaptive.lifecycle
         snap["startup_fast_path"] = adaptive.startup_fast_path
         snap["deferred_low_risk_reflection_count"] = self._deferred_low_risk_reflection_count
-        snap["closed_loop_dubbing"] = bool(getattr(self._settings, "enable_closed_loop_dubbing", False))
+        snap["closed_loop_dubbing"] = self._closed_loop_enabled
+        snap["isochronous_dubbing"] = self._isochronous_enabled
         return snap
+
+    def update_dubbing_options(
+        self,
+        *,
+        enable_adaptive_degradation: Optional[bool] = None,
+        enable_closed_loop_dubbing: Optional[bool] = None,
+        enable_isochronous_dubbing: Optional[bool] = None,
+    ) -> dict[str, Any]:
+        """세션 중 3종 최적화 플래그를 독립 전환하고 적응 상태/generation_id를 안전하게 동기화합니다."""
+        with self._cond:
+            changed = False
+            if enable_adaptive_degradation is not None and bool(enable_adaptive_degradation) != self._adaptive_enabled:
+                self._adaptive_enabled = bool(enable_adaptive_degradation)
+                self._adaptive_controller.reset(
+                    generation_id=self.generation_id,
+                    now_mono=time.monotonic(),
+                    reason="option_toggle",
+                )
+                self._startup_entered_mono = None
+                changed = True
+            if enable_closed_loop_dubbing is not None and bool(enable_closed_loop_dubbing) != self._closed_loop_enabled:
+                self._closed_loop_enabled = bool(enable_closed_loop_dubbing)
+                changed = True
+            if enable_isochronous_dubbing is not None and bool(enable_isochronous_dubbing) != self._isochronous_enabled:
+                self._isochronous_enabled = bool(enable_isochronous_dubbing)
+                changed = True
+            if changed:
+                self.generation_id += 1
+            tel = self._build_telemetry_locked()
+            return {"ok": True, "changed": changed, "telemetry": tel}
 
     def _build_snapshot_locked(self) -> dict[str, Any]:
         gpu = get_gpu_status()

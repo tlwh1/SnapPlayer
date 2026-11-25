@@ -434,6 +434,35 @@
     return { adopt: false, reason: "insufficient_gain", rawDeltaSec, ratioDelta, r1, r2 };
   }
 
+  function resolveMinimalDubHudState({
+    dubbingEnabled = false,
+    ttsPhase = "idle",
+    firstDubDelayed = false,
+    adaptiveEnabled = false,
+    adaptiveState = "NORMAL",
+    closedLoopEnabled = false,
+    closedLoopActive = false,
+  } = {}) {
+    if (!dubbingEnabled) {
+      return { text: "더빙 끔", phase: "idle" };
+    }
+    const ph = String(ttsPhase || "idle");
+    const adState = String(adaptiveState || "NORMAL").toUpperCase();
+    if (ph === "error" || Boolean(firstDubDelayed)) {
+      return { text: "더빙 준비 지연", phase: "warning" };
+    }
+    if (adaptiveEnabled && (adState === "CAUTION" || adState === "CRITICAL" || adState === "EMERGENCY")) {
+      return { text: "재생 안정화 중", phase: "warning" };
+    }
+    if (closedLoopEnabled && Boolean(closedLoopActive)) {
+      return { text: "더빙 길이 최적화 중", phase: "active" };
+    }
+    if (ph === "speaking") {
+      return { text: "AI 더빙 재생 중", phase: "speaking" };
+    }
+    return { text: "더빙 준비 중", phase: "loading" };
+  }
+
   const EDGE_TTS_CANONICAL = new Map([
     ["ko-kr-sunhineural", "ko-KR-SunHiNeural"],
     ["ko-kr-injoonneural", "ko-KR-InJoonNeural"],
@@ -682,6 +711,11 @@
     let engine = normalizeEngineId(options.engine || "supertonic");
     let lang = normalizeTtsLang(options.lang || "ko");
     let closedLoopRecompress = Boolean(options.closedLoopRecompress);
+    let isochronousMode =
+      options.isochronousMode !== undefined && options.isochronousMode !== null
+        ? Boolean(options.isochronousMode)
+        : null;
+    let condenseInflightCount = 0;
     const closedLoopMinRequiredSpeed = Math.max(1.1, Number(options.closedLoopMinRequiredSpeed || 1.35));
     const closedLoopMinDeadlineSec = Math.max(0.2, Number(options.closedLoopMinDeadlineSec ?? 1.2));
 
@@ -1208,8 +1242,13 @@
         lastSynthMs,
         lastClipMeta,
         closedLoopRecompress,
+        isochronousMode: Boolean(isochronousMode),
+        closedLoopInflightCount: condenseInflightCount,
         requiredDeadlineSlackSec: getCurrentRequiredDeadlineSlackSec(),
-        engineSpeedProfile: resolveEngineClosedLoopProfile(engine, { baseSpeed: speed }),
+        engineSpeedProfile: resolveEngineClosedLoopProfile(engine, {
+          baseSpeed: speed,
+          isochronousMode: Boolean(isochronousMode),
+        }),
         condenseStats: { ...condenseStats },
       };
     }
@@ -1296,6 +1335,7 @@
           speed,
           max_duration_sec: maxDurationSec > 0 ? maxDurationSec : null,
           target_duration_sec: targetDurationSec,
+          isochronous_mode: isochronousMode,
           session_id: sid || null,
           speaker: seg?.speaker ? String(seg.speaker) : null,
           speaker_gender: seg?.speaker_gender ? String(seg.speaker_gender) : null,
@@ -1434,6 +1474,7 @@
 
       condensedAttempted.add(condenseKey);
       condenseStats.attempts += 1;
+      condenseInflightCount += 1;
 
       const isStaleOrPlaying = (minWallLeadSec = 0.25) => {
         if (!enabled || ctrl.signal.aborted) return true;
@@ -1554,6 +1595,8 @@
           throw err;
         }
         condenseStats.failed += 1;
+      } finally {
+        condenseInflightCount = Math.max(0, condenseInflightCount - 1);
       }
     }
 
@@ -2219,6 +2262,17 @@
       if (next.closedLoopRecompress !== undefined) {
         closedLoopRecompress = Boolean(next.closedLoopRecompress);
       }
+      if (next.isochronousMode !== undefined) {
+        const nextIso = next.isochronousMode === null ? null : Boolean(next.isochronousMode);
+        if (nextIso !== isochronousMode) {
+          isochronousMode = nextIso;
+          bufferCache.clear();
+          failedClips.clear();
+          dubTextOverrides.clear();
+          condensedAttempted.clear();
+          voiceOrSpeedChanged = true;
+        }
+      }
       if (next.duckLevel !== undefined) {
         duckLevel = Math.max(0, Math.min(1, Number(next.duckLevel)));
         applyGainTargets(false);
@@ -2552,6 +2606,7 @@
     resolveEngineClosedLoopProfile,
     computeClosedLoopRequiredSlackSec,
     evaluateClosedLoopResynthAdoption,
+    resolveMinimalDubHudState,
     findActiveSegmentIndex,
     selectPrefetchIndices,
     buildClipKey,

@@ -19,6 +19,7 @@ from api.schemas import (
     PlayerMuxRequest,
     PlayerSeekRequest,
     SegmentEditItem,
+    UpdatePlayerDubbingOptionsRequest,
 )
 from config import resolve_asr_backend
 from core.domain.models import LivePlayerOptions, SubtitleSegment
@@ -195,6 +196,9 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         selective_reflection=req.selective_reflection,
         preferred_register=(req.preferred_register or "auto").strip().lower(),
         concise_dubbing=req.concise_dubbing,
+        enable_adaptive_degradation=req.enable_adaptive_degradation,
+        enable_closed_loop_dubbing=req.enable_closed_loop_dubbing,
+        enable_isochronous_dubbing=req.enable_isochronous_dubbing,
         prefer_existing_subtitles=req.prefer_existing_subtitles,
         prefer_hardsub_ocr=req.prefer_hardsub_ocr,
         hardsub_band=req.hardsub_band,
@@ -287,6 +291,24 @@ def heartbeat_player_session(session_id: str, req: PlayerHeartbeatRequest) -> di
         tts_buffer_sec=req.tts_buffer_sec,
         tts_production_rate=req.tts_production_rate,
         tts_active=req.tts_active,
+    )
+
+
+@router.post("/api/player/sessions/{session_id}/dubbing-options")
+def update_player_dubbing_options(
+    session_id: str,
+    req: UpdatePlayerDubbingOptionsRequest,
+) -> dict[str, Any]:
+    """실시간 세션의 3종 더빙·안정화 최적화 플래그를 독립 전환하고 텔레메트리를 반환합니다."""
+    import server as srv
+
+    session = srv.player_manager.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
+    return session.update_dubbing_options(
+        enable_adaptive_degradation=req.enable_adaptive_degradation,
+        enable_closed_loop_dubbing=req.enable_closed_loop_dubbing,
+        enable_isochronous_dubbing=req.enable_isochronous_dubbing,
     )
 
 

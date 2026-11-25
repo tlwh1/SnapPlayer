@@ -201,7 +201,9 @@ def get_engine_speed_profile(
         native = bool(supports_native_speed)
     wsola_cap = 1.42
     native_cap = 1.58
-    if isochronous_mode and clean_id != "indextts2":
+    if clean_id == "supertonic":
+        eff_cap = native_cap
+    elif isochronous_mode and clean_id != "indextts2":
         eff_cap = round(min(1.78, max(native_cap if native else 1.58, base * wsola_cap)), 3)
     else:
         eff_cap = native_cap if native else round(min(1.78, max(1.58, base * 1.65)), 3)
