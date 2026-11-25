@@ -285,6 +285,56 @@
     return out;
   }
 
+  function assessInitialDubReadiness(
+    segments,
+    hasClipFn,
+    playheadSec = 0,
+    subtitleOffsetSec = 0,
+    sessionStatus = "running",
+    silenceBypassLeadSec = 2.5
+  ) {
+    const t = Math.max(0, Number(playheadSec || 0));
+    const off = Number(subtitleOffsetSec || 0);
+    const st = String(sessionStatus || "running").toLowerCase();
+    if (!Array.isArray(segments) || !segments.length) {
+      if (st === "completed" || st === "failed" || st === "cancelled") {
+        return { ready: true, reason: "session_ended_empty", targetIndex: -1 };
+      }
+      return { ready: false, reason: "awaiting_subtitles", targetIndex: -1 };
+    }
+
+    let firstSpeechIdx = -1;
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      const text = resolveSegmentTtsText(segments, i, off);
+      if (!text) continue;
+      const segEnd = Math.max(getSegmentSyncStart(seg, off) + 0.3, Number(seg?.end_sec || 0) + off);
+      if (segEnd < t + 0.15) continue;
+      firstSpeechIdx = i;
+      break;
+    }
+
+    if (firstSpeechIdx < 0) {
+      return {
+        ready: st === "completed" || st === "failed" || st === "cancelled",
+        reason: st === "completed" ? "no_speech_segments" : "awaiting_upcoming_speech",
+        targetIndex: -1,
+      };
+    }
+
+    const firstSeg = segments[firstSpeechIdx];
+    const firstStart = getSegmentSyncStart(firstSeg, off);
+    if (firstStart - t > Math.max(0.5, Number(silenceBypassLeadSec || 2.5))) {
+      return { ready: true, reason: "initial_silence", targetIndex: firstSpeechIdx };
+    }
+
+    const text = resolveSegmentTtsText(segments, firstSpeechIdx, off);
+    const clipReady = typeof hasClipFn === "function" ? Boolean(hasClipFn(firstSeg, firstSpeechIdx, text)) : false;
+    return clipReady
+      ? { ready: true, reason: "first_dub_ready", targetIndex: firstSpeechIdx }
+      : { ready: false, reason: "awaiting_first_dub", targetIndex: firstSpeechIdx };
+  }
+
   const EDGE_TTS_CANONICAL = new Map([
     ["ko-kr-sunhineural", "ko-KR-SunHiNeural"],
     ["ko-kr-injoonneural", "ko-KR-InJoonNeural"],
@@ -2198,6 +2248,38 @@
       }
     }
 
+    function assessFirstDubReadiness(targetTimeSec = null, sessionStatus = "running") {
+      if (!enabled) {
+        return { ready: true, reason: "dubbing_disabled", targetIndex: -1 };
+      }
+      const video = getVideo();
+      const t =
+        targetTimeSec !== null && targetTimeSec !== undefined && Number.isFinite(Number(targetTimeSec))
+          ? Number(targetTimeSec)
+          : Math.max(0, Number(video?.currentTime || 0));
+      const segments = getSegments();
+      const offsetSec = Number(getSubtitleOffsetSec() || 0);
+      return assessInitialDubReadiness(
+        segments,
+        (seg, idx, text) => {
+          const cap = computeSlotMaxDuration(segments, idx, offsetSec);
+          const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+          const segLang = normalizeTtsLang(seg?.target_lang || lang);
+          const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
+          if (bufferCache.has(clipKey)) return true;
+          const effText = resolveEffectiveTtsText(segments, idx, offsetSec);
+          if (effText && effText !== text) {
+            const effClipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, effText);
+            if (bufferCache.has(effClipKey)) return true;
+          }
+          return false;
+        },
+        t,
+        offsetSec,
+        sessionStatus
+      );
+    }
+
     return {
       tick,
       handleSeek,
@@ -2212,6 +2294,7 @@
       invalidateSegments,
       getSpeakingSegmentIndex,
       getSpeakingSegment,
+      assessFirstDubReadiness,
       getTelemetry,
       isEnabled: () => enabled,
       getState: () => ({
@@ -2223,6 +2306,7 @@
         ttsVolume,
         ducked,
         statusMessage,
+        lastErrorMessage,
         queuedCount: pendingQueue.length,
         speakingIndex: getSpeakingSegmentIndex(),
       }),
@@ -2237,6 +2321,7 @@
     computeSlotMaxDuration,
     computePlaybackSlotEnd,
     computeTtsContiguousReadyUntil,
+    assessInitialDubReadiness,
     findActiveSegmentIndex,
     selectPrefetchIndices,
     buildClipKey,

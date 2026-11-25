@@ -11,6 +11,7 @@ const path = require("node:path");
 
 const args = process.argv.slice(2);
 const lifecycleProbe = args.includes("--lifecycle-probe");
+const gateFirstDub = args.includes("--gate-first-dub");
 const positional = args.filter((a) => !a.startsWith("--"));
 
 const BASE_URL = positional[0];
@@ -52,11 +53,18 @@ function percentile(values, p) {
 }
 
 const activeSources = new Set();
+const playedSegIndices = new Set();
+const completedSegIndices = new Set();
 const audioPlaybackEvents = [];
 let earlyCutCount = 0;
 let concurrentOverlapCount = 0;
 let firstDubReadySec = null;
 let firstAudioPlayWallSec = null;
+
+let seekStopCount = 0;
+let userPauseCount = 0;
+let nonSeekEarlyCutCount = 0;
+let currentStopReason = "none";
 
 class SimAudioContext {
   constructor() {
@@ -96,9 +104,14 @@ class SimAudioContext {
         activeSources.add(src);
         const nowWall = Number(((Date.now() - runStartedMs) / 1000).toFixed(3));
         if (firstAudioPlayWallSec === null) firstAudioPlayWallSec = nowWall;
+        const curSpkIdx = dubber?.getState?.()?.speakingIndex ?? -1;
+        if (curSpkIdx >= 0) {
+          playedSegIndices.add(curSpkIdx);
+        }
         audioPlaybackEvents.push({
           wallSec: nowWall,
           videoSec: Number(video.currentTime.toFixed(3)),
+          speakingIndex: curSpkIdx,
           durationSec: Number(dur.toFixed(3)),
           offsetSec: Number(offset || 0),
           playbackRate: Number(rate.toFixed(3)),
@@ -108,12 +121,18 @@ class SimAudioContext {
           src._timer = null;
           src._playing = false;
           activeSources.delete(src);
+          if (curSpkIdx >= 0) {
+            completedSegIndices.add(curSpkIdx);
+          }
           if (typeof src.onended === "function") src.onended();
         }, remMs);
       },
       stop() {
         if (src._playing) {
           earlyCutCount += 1;
+          if (currentStopReason === "seek") seekStopCount += 1;
+          else if (currentStopReason === "pause") userPauseCount += 1;
+          else if (currentStopReason !== "teardown") nonSeekEarlyCutCount += 1;
         }
         if (src._timer) {
           clearTimeout(src._timer);
@@ -296,7 +315,7 @@ async function consumeSse() {
         } else if (msg.type === "subtitle_segment" && msg.segment) {
           upsertSegment(msg.segment);
           if (ttfsSec === null) ttfsSec = Number(((Date.now() - runStartedMs) / 1000).toFixed(3));
-          if (video.paused && currentLifecycle === "STARTUP") {
+          if (!gateFirstDub && video.paused && currentLifecycle === "STARTUP") {
             video.paused = false;
             currentLifecycle = "PLAYING";
             playbackStartWallSec = Number(((Date.now() - runStartedMs) / 1000).toFixed(3));
@@ -391,10 +410,19 @@ async function sendHeartbeat() {
   });
 }
 
-// PLAYING 중 오디오 누락(underrun) 추적 (자연 무음 구간 제외)
-let underrunCount = 0;
-let underrunTotalSec = 0;
-let inUnderrun = false;
+// 3.1 정밀 오디오 이벤트 & 고갈 분류 (정상 발화 후 무음 vs 실제 합성 미완료 누락 vs 초반 첫 더빙 지연)
+let missingSynthUnderrunEvents = 0;
+let missingSynthUnderrunTicks = 0;
+let missingSynthUnderrunSec = 0;
+let inMissingUnderrun = false;
+
+let firstDubDelayEvents = 0;
+let firstDubDelaySec = 0;
+let inFirstDubDelay = false;
+
+let normalPostSpeechSilenceTicks = 0;
+let normalPostSpeechSilenceSec = 0;
+
 let lastUnderrunCheckWallMs = Date.now();
 let pauseTested = false;
 let seekTested = false;
@@ -405,28 +433,66 @@ function sampleUnderrun() {
   const dt = Math.min(0.5, Math.max(0, (nowMs - lastUnderrunCheckWallMs) / 1000));
   lastUnderrunCheckWallMs = nowMs;
   if (video.paused || currentLifecycle !== "PLAYING") {
-    inUnderrun = false;
+    inMissingUnderrun = false;
+    inFirstDubDelay = false;
     return;
   }
   const t = Number(video.currentTime || 0);
-  const activeSeg = segments.find((s) => {
+  let activeSegIdx = -1;
+  const activeSeg = segments.find((s, i) => {
     const hasText = Boolean(String(s.translated_text || s.source_text || "").trim());
     if (!hasText) return false;
     const st = getSegmentSyncStart(s, 0);
     const en = Math.max(st + 0.35, Number(s.end_sec || 0));
-    return t >= st + 0.18 && t <= en - 0.08;
-  });
-  const dubState = dubber.getState();
-  const isMissingAudio = Boolean(activeSeg && activeSources.size === 0 && dubState.speakingIndex < 0);
-  if (isMissingAudio) {
-    if (!inUnderrun) {
-      underrunCount += 1;
-      inUnderrun = true;
+    if (t >= st + 0.15 && t <= en - 0.08) {
+      activeSegIdx = i;
+      return true;
     }
-    underrunTotalSec += dt;
-  } else {
-    inUnderrun = false;
+    return false;
+  });
+
+  if (!activeSeg) {
+    // 자연 무음 구간 — 절대 underrun에 포함하지 않음
+    inMissingUnderrun = false;
+    inFirstDubDelay = false;
+    return;
   }
+
+  const dubState = dubber.getState();
+  const hasSoundNow = activeSources.size > 0 || dubState.speakingIndex >= 0;
+  if (hasSoundNow) {
+    inMissingUnderrun = false;
+    inFirstDubDelay = false;
+    return;
+  }
+
+  // 이미 해당 세그먼트를 정상 재생 완료(또는 재생 시작)한 뒤 남은 여유 시간 -> 정상 발화 종료 후 무음!
+  if (completedSegIndices.has(activeSegIdx) || playedSegIndices.has(activeSegIdx)) {
+    normalPostSpeechSilenceTicks += 1;
+    normalPostSpeechSilenceSec += dt;
+    inMissingUnderrun = false;
+    inFirstDubDelay = false;
+    return;
+  }
+
+  // 첫 더빙 오디오가 아직 한 번도 준비되지 않은 상태에서 재생 중 -> 첫 더빙 준비 지연
+  if (firstDubReadySec === null) {
+    if (!inFirstDubDelay) {
+      firstDubDelayEvents += 1;
+      inFirstDubDelay = true;
+    }
+    firstDubDelaySec += dt;
+    inMissingUnderrun = false;
+    return;
+  }
+
+  // 실제 합성 미완료/미준비로 인한 재생 누락
+  missingSynthUnderrunTicks += 1;
+  if (!inMissingUnderrun) {
+    missingSynthUnderrunEvents += 1;
+    inMissingUnderrun = true;
+  }
+  missingSynthUnderrunSec += dt;
 }
 
 async function main() {
@@ -441,6 +507,7 @@ async function main() {
 
   let lastLoopMs = Date.now();
   let lastHbMs = 0;
+  let firstDubGateReason = gateFirstDub ? null : "disabled_legacy_mode";
   const maxWallMs = (MAX_PLAY_SEC + 160) * 1000;
 
   while (Date.now() - runStartedMs < maxWallMs) {
@@ -448,12 +515,28 @@ async function main() {
     const dt = (now - lastLoopMs) / 1000;
     lastLoopMs = now;
 
+    if (gateFirstDub && video.paused && currentLifecycle === "STARTUP") {
+      const readiness = dubber.assessFirstDubReadiness(video.currentTime, sessionStatus);
+      const dubErr = dubber.getState()?.lastErrorMessage;
+      const wallElapsedSec = (now - runStartedMs) / 1000;
+      const sinceSubSec = ttfsSec !== null ? wallElapsedSec - ttfsSec : 0;
+      if (readiness.ready || dubErr || sinceSubSec >= 4.5 || wallElapsedSec >= 22.0) {
+        firstDubGateReason = dubErr ? "tts_error_fallback" : (readiness.ready ? readiness.reason : "timeout_fallback");
+        video.paused = false;
+        currentLifecycle = "PLAYING";
+        playbackStartWallSec = Number(wallElapsedSec.toFixed(3));
+      }
+    }
+
     if (lifecycleProbe) {
       if (!pauseTested && !video.paused && video.currentTime >= 25.0) {
         pauseTested = true;
+        currentStopReason = "pause";
         video.paused = true;
         currentLifecycle = "PAUSED";
         pauseUntilMs = now + 3200;
+        dubber.tick();
+        currentStopReason = "none";
         await sendHeartbeat();
       } else if (currentLifecycle === "PAUSED" && now >= pauseUntilMs) {
         video.paused = false;
@@ -467,8 +550,10 @@ async function main() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ position_sec: seekTarget }),
         });
+        currentStopReason = "seek";
         video.currentTime = seekTarget;
         dubber.tick();
+        currentStopReason = "none";
         await sendHeartbeat();
         currentLifecycle = "PLAYING";
       }
@@ -494,7 +579,9 @@ async function main() {
   }
 
   const finalDubberTelemetry = dubber.getTelemetry();
+  currentStopReason = "teardown";
   dubber.setEnabled(false);
+  currentStopReason = "none";
   sseAbort.abort();
   await sseTask;
 
@@ -515,9 +602,15 @@ async function main() {
 
   const okSynths = synthLogs.filter((s) => s.status === 200 && s.rawDurationSec);
   const synthLatencies = okSynths.map((s) => s.synthMs || s.elapsedMs).filter((v) => Number.isFinite(v));
+  const slotOverflowCount = okSynths.filter(
+    (s) => s.targetDurationSec && s.adjustedDurationSec && s.adjustedDurationSec > s.targetDurationSec * 1.03
+  ).length;
+
   const out = {
     sessionId: SESSION_ID,
     lifecycleProbe,
+    gateFirstDub,
+    firstDubGateReason,
     maxPlaySec: MAX_PLAY_SEC,
     wallTotalSec: Number(((Date.now() - runStartedMs) / 1000).toFixed(3)),
     ttfsSec,
@@ -544,11 +637,21 @@ async function main() {
     },
     audioPlaybackQuality: {
       playEventsCount: audioPlaybackEvents.length,
-      underrunCount,
-      underrunTotalSec: Number(underrunTotalSec.toFixed(3)),
+      underrunCount: missingSynthUnderrunEvents,
+      underrunTotalSec: Number(missingSynthUnderrunSec.toFixed(3)),
+      underrunSampleTicks: missingSynthUnderrunTicks,
+      firstDubDelayEvents,
+      firstDubDelaySec: Number(firstDubDelaySec.toFixed(3)),
+      normalPostSpeechSilenceTicks,
+      normalPostSpeechSilenceSec: Number(normalPostSpeechSilenceSec.toFixed(3)),
+      seekStopCount,
+      userPauseCount,
       earlyCutCount,
+      nonSeekEarlyCutCount,
       concurrentOverlapCount,
+      slotOverflowCount,
     },
+    simAudioLimitations: "Node SimAudioContext uses WAV header duration and setTimeout; real Chrome WebAudio GainNode ramping, device buffer latency, and autoplay gesture lock are not executed here.",
     adaptiveSummary: {
       durationsSec: adaptiveDurationsSec,
       transitionCountFromTimeline: adaptiveTransitionCount,

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { planDubbingTimeline, computeSlotMaxDuration, computeTtsContiguousReadyUntil, getSegmentSyncStart, resolveSegmentTtsText, createTtsDubber } = require("../ui/tts-dubber.js");
+const { planDubbingTimeline, computeSlotMaxDuration, computeTtsContiguousReadyUntil, assessInitialDubReadiness, getSegmentSyncStart, resolveSegmentTtsText, createTtsDubber } = require("../ui/tts-dubber.js");
 
 function cue(index, start, end, speaker, text) {
   return {index, start_sec: start, end_sec: end, speaker, translated_text: text};
@@ -356,6 +356,77 @@ test("closedLoopRecompress rejects non-shorter re-synthesis and respects deadlin
     const tel = dubber.getTelemetry();
     assert.deepEqual(tel.condenseStats, { attempts: 1, accepted: 0, rejected: 1 });
     assert.equal(tel.lastClipMeta.rawDurationSec, 3.2);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.fetch = fetchBefore;
+    globalThis.AudioContext = AudioCtxBefore;
+  }
+});
+
+test("assessInitialDubReadiness gates first playback until first dub audio is ready and bypasses initial silence", () => {
+  // 자막 미도착 -> 대기
+  assert.deepEqual(
+    assessInitialDubReadiness([], () => false, 0, 0, "running"),
+    { ready: false, reason: "awaiting_subtitles", targetIndex: -1 }
+  );
+  // 세션 종료(무자막) -> 즉시 재생 허용
+  assert.deepEqual(
+    assessInitialDubReadiness([], () => false, 0, 0, "completed"),
+    { ready: true, reason: "session_ended_empty", targetIndex: -1 }
+  );
+  // 영상 시작부 정상 무음 (첫 발화가 12초부터) -> 불필요한 대기 없이 즉시 재생 허용
+  const lateSpeech = [cue(1, 12.0, 14.5, "S1", "인트로 이후 첫 대사입니다.")];
+  assert.deepEqual(
+    assessInitialDubReadiness(lateSpeech, () => false, 0, 0, "running"),
+    { ready: true, reason: "initial_silence", targetIndex: 0 }
+  );
+  // 0.2초부터 시작하는 첫 발화 -> 미합성이면 대기, 합성 완료 시 즉시 준비 완료
+  const earlySpeech = [cue(1, 0.2, 2.5, "S1", "안녕하세요.")];
+  assert.deepEqual(
+    assessInitialDubReadiness(earlySpeech, () => false, 0, 0, "running"),
+    { ready: false, reason: "awaiting_first_dub", targetIndex: 0 }
+  );
+  assert.deepEqual(
+    assessInitialDubReadiness(earlySpeech, () => true, 0, 0, "running"),
+    { ready: true, reason: "first_dub_ready", targetIndex: 0 }
+  );
+});
+
+test("dubber assessFirstDubReadiness transitions from awaiting_first_dub to first_dub_ready and bypasses when disabled", async () => {
+  const rows = [cue(1, 0.2, 2.4, "S1", "첫 문장입니다.")];
+  const fetchBefore = globalThis.fetch;
+  const AudioCtxBefore = globalThis.AudioContext;
+  globalThis.AudioContext = createFakeAudioCtxClass();
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("synthesize")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "X-Substream-TTS-Duration": "2.000",
+          "X-Substream-TTS-Raw-Duration": "2.100",
+          "X-Substream-TTS-Speed": "1.08",
+          "X-Substream-TTS-Synth-Ms": "10",
+        }),
+        arrayBuffer: async () => makeAudioArrayBuf(2.0),
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const video = { currentTime: 0, paused: true, ended: false, readyState: 4, playbackRate: 1 };
+  const dubber = createTtsDubber({ getSegments: () => rows, getVideo: () => video, getSegmentsRevision: () => 0 });
+  try {
+    // 더빙 OFF 시에는 항상 즉시 재생 가능
+    assert.equal(dubber.assessFirstDubReadiness().ready, true);
+    assert.equal(dubber.assessFirstDubReadiness().reason, "dubbing_disabled");
+
+    // 더빙 ON 직후 아직 합성 전 -> false, 합성 완료 후 -> true
+    dubber.setEnabled(true);
+    assert.equal(dubber.assessFirstDubReadiness().ready, false);
+    assert.equal(dubber.assessFirstDubReadiness().reason, "awaiting_first_dub");
+    await new Promise(resolve => setTimeout(resolve, 45));
+    assert.equal(dubber.assessFirstDubReadiness().ready, true);
+    assert.equal(dubber.assessFirstDubReadiness().reason, "first_dub_ready");
   } finally {
     dubber.setEnabled(false);
     globalThis.fetch = fetchBefore;

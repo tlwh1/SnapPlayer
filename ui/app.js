@@ -6905,7 +6905,144 @@ async function sendLiveHeartbeat() {
   }
 }
 
+let activeFirstDubGate = null;
+
+function cancelFirstDubPlaybackGate() {
+  if (!activeFirstDubGate) return;
+  activeFirstDubGate.cancelled = true;
+  if (activeFirstDubGate.timer) {
+    clearInterval(activeFirstDubGate.timer);
+  }
+  if (typeof activeFirstDubGate.cleanupListeners === "function") {
+    activeFirstDubGate.cleanupListeners();
+  }
+  activeFirstDubGate = null;
+}
+
+function startFirstDubGatedPlayback({
+  video,
+  sessionId,
+  timeoutMs = 18000,
+  afterSubtitleTimeoutMs = 4500,
+} = {}) {
+  cancelFirstDubPlaybackGate();
+  if (!video || !sessionId || state.liveSessionId !== sessionId) return;
+
+  const startedAtMs = Date.now();
+  state.liveStartupMetrics = {
+    sessionId,
+    startedAtMs,
+    firstSubtitleSec: state.liveSegments.length > 0 ? 0 : null,
+    firstDubReadySec: null,
+    playbackStartSec: null,
+    gateReason: null,
+  };
+
+  const dubEnabled = Boolean(liveTtsDubber?.isEnabled?.() || el("liveTtsEnabled")?.checked);
+  if (!dubEnabled) {
+    state.liveStartupMetrics.playbackStartSec = 0;
+    state.liveStartupMetrics.gateReason = "dubbing_disabled";
+    video.play().catch(() => {});
+    return;
+  }
+
+  try {
+    video.pause();
+  } catch {
+    // 무시
+  }
+
+  let firstSubtitleSeenAtMs = state.liveSegments.length > 0 ? startedAtMs : null;
+  let settled = false;
+  let listenersCleaned = false;
+
+  const onUserPlayOrSeek = () => {
+    if (settled) return;
+    settled = true;
+    if (state.liveStartupMetrics && state.liveStartupMetrics.playbackStartSec === null) {
+      state.liveStartupMetrics.playbackStartSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(3));
+      state.liveStartupMetrics.gateReason = "user_manual_control";
+    }
+    cancelFirstDubPlaybackGate();
+  };
+
+  const cleanupListeners = () => {
+    if (listenersCleaned) return;
+    listenersCleaned = true;
+    video.removeEventListener?.("play", onUserPlayOrSeek);
+    video.removeEventListener?.("seeking", onUserPlayOrSeek);
+  };
+  video.addEventListener?.("play", onUserPlayOrSeek);
+  video.addEventListener?.("seeking", onUserPlayOrSeek);
+
+  const gate = {
+    cancelled: false,
+    timer: null,
+    cleanupListeners,
+  };
+  activeFirstDubGate = gate;
+
+  const releasePlayback = (reason) => {
+    if (settled || gate.cancelled || state.liveSessionId !== sessionId) {
+      cancelFirstDubPlaybackGate();
+      return;
+    }
+    settled = true;
+    cleanupListeners();
+    if (gate.timer) clearInterval(gate.timer);
+    if (activeFirstDubGate === gate) activeFirstDubGate = null;
+    if (state.liveStartupMetrics) {
+      state.liveStartupMetrics.playbackStartSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(3));
+      state.liveStartupMetrics.gateReason = reason;
+    }
+    video.play().catch(() => {});
+  };
+
+  const probeReadiness = () => {
+    if (gate.cancelled || settled || state.liveSessionId !== sessionId) {
+      cancelFirstDubPlaybackGate();
+      return;
+    }
+    const nowMs = Date.now();
+    if (firstSubtitleSeenAtMs === null && state.liveSegments.length > 0) {
+      firstSubtitleSeenAtMs = nowMs;
+      if (state.liveStartupMetrics && state.liveStartupMetrics.firstSubtitleSec === null) {
+        state.liveStartupMetrics.firstSubtitleSec = Number(((nowMs - startedAtMs) / 1000).toFixed(3));
+      }
+    }
+    const dubErr = liveTtsDubber?.getState?.()?.lastErrorMessage;
+    if (dubErr) {
+      releasePlayback("tts_error_fallback");
+      return;
+    }
+    const status = state.liveCompleted ? "completed" : "running";
+    const assessment = liveTtsDubber?.assessFirstDubReadiness?.(Number(video.currentTime || 0), status);
+    if (assessment?.ready) {
+      if (
+        state.liveStartupMetrics &&
+        state.liveStartupMetrics.firstDubReadySec === null &&
+        assessment.reason === "first_dub_ready"
+      ) {
+        state.liveStartupMetrics.firstDubReadySec = Number(((nowMs - startedAtMs) / 1000).toFixed(3));
+      }
+      releasePlayback(assessment.reason);
+      return;
+    }
+    if (firstSubtitleSeenAtMs !== null && nowMs - firstSubtitleSeenAtMs >= afterSubtitleTimeoutMs) {
+      releasePlayback("after_subtitle_timeout_fallback");
+      return;
+    }
+    if (nowMs - startedAtMs >= timeoutMs) {
+      releasePlayback("startup_timeout_fallback");
+    }
+  };
+
+  gate.timer = setInterval(probeReadiness, 120);
+  probeReadiness();
+}
+
 async function stopLiveSession(notifyServer = true, opts = {}) {
+  cancelFirstDubPlaybackGate();
   const preserveBootUi = Boolean(opts.preserveBootUi);
   stopSpeakerBackfillPoll();
   clearInterval(state.liveHeartbeatTimer);
@@ -7243,7 +7380,7 @@ async function startLiveSession(opts = {}) {
         renderBufferMap();
         scrollLiveTranscriptToTime(resumeSec);
         if (autoPlayAfterSeek) {
-          liveVideo.play().catch(() => {});
+          startFirstDubGatedPlayback({ video: liveVideo, sessionId: data.session_id });
         }
       };
       if (liveVideo.readyState >= 1) {
@@ -7555,7 +7692,7 @@ async function startLiveSession(opts = {}) {
       state.liveHeartbeatTimer = setInterval(sendLiveHeartbeat, 1000);
     }
     if (!deferInitialPlay) {
-      video.play().catch(() => {});
+      startFirstDubGatedPlayback({ video, sessionId: data.session_id });
     }
   } catch (err) {
     await showAppAlert(err.message, { title: "실시간 자막 오류", tone: "danger" });
