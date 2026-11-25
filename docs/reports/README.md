@@ -4,6 +4,8 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
+| [TED 지연 원인과 자동 반말 더빙 검증](youtube-auto-register-2026-11-25/followup.html) | 2026-11-25 | 9B 서버 처리량과 단계별 시간, 친구 대화 두 편의 실제 더빙, 조미료 동음이의어·조사·화자 표기 교정 |
+| [유튜브 자동 말투와 일본어 인식 전후 비교](youtube-auto-register-2026-11-25/report.html) | 2026-11-25 | 영어 2편·일본어 1편의 5분 구간, 9B 자동 말투·Whisper 용어 반복·M3 더빙 비교 및 청취 샘플 |
 | `substream-studio-review-2026-11-16/` | 2026-11-16 | 초기 아키텍처·프론트엔드 전수 감사 리포트 (`substream-studio-deep-review.html`) |
 | `substream-studio-improvements-2026-11-16/` | 2026-11-16 | 4B 모델 퇴출 검증, E2B/Moonshine/ASR 벤치마크, 적용 리포트 (`implementation-report.html`, `low-spec-model-experiments.html`, `benchmark-comparison.html`) |
 | `substream-studio-recovery-2026-11-18/` | 2026-11-18 | 실제 모델 복구 및 실행 검증 기록 (`verify_real_models.py`, `verification.json`) |

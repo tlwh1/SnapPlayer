@@ -1,0 +1,219 @@
+{
+  "ldxFjLJ3rVY": {
+    "parse_and_policy_ms": [
+      204.6,
+      204.6
+    ],
+    "before": {
+      "cues": 90,
+      "asr": "Parakeet v3 · 무VRAM",
+      "register": "casual",
+      "speech_rate": 373.0,
+      "pause_ratio": 0.482,
+      "polite_score": 1.346,
+      "casual_score": 1.812,
+      "reference_units": 937,
+      "asr_units": 947,
+      "edit_distance": 34,
+      "error_percent": 3.6,
+      "voiced_clips": 90,
+      "overflow_100ms": 0,
+      "overflow_sec": 0,
+      "subtitles_sec": 48.2,
+      "tts_sec": 48.9,
+      "endings": {
+        "N": 34,
+        "C": 54,
+        "H": 2
+      },
+      "same_speaker_pairs": 33,
+      "casual_polite_switches": 2
+    },
+    "after": {
+      "cues": 92,
+      "asr": "Parakeet v3 · 무VRAM",
+      "register": "polite",
+      "speech_rate": 207.9,
+      "pause_ratio": 0.071,
+      "polite_score": 1.15,
+      "casual_score": 0.875,
+      "reference_units": 937,
+      "asr_units": 947,
+      "edit_distance": 34,
+      "error_percent": 3.6,
+      "voiced_clips": 92,
+      "overflow_100ms": 0,
+      "overflow_sec": 0.02,
+      "subtitles_sec": 120.2,
+      "tts_sec": 65.8,
+      "endings": {
+        "N": 19,
+        "H": 73
+      },
+      "same_speaker_pairs": 56,
+      "casual_polite_switches": 0
+    },
+    "background": {
+      "backend_id": "htdemucs",
+      "model_name": "htdemucs",
+      "decoded_duration": 300.0,
+      "instrumental_ready": true,
+      "original_dbfs": -21.6,
+      "stem_dbfs": -48.5
+    }
+  },
+  "arj7oStGLkU": {
+    "parse_and_policy_ms": [
+      48.6,
+      49.8
+    ],
+    "before": {
+      "cues": 102,
+      "asr": "Parakeet v3 · 무VRAM",
+      "register": "casual",
+      "speech_rate": 351.0,
+      "pause_ratio": 0.523,
+      "polite_score": 0.812,
+      "casual_score": 1.812,
+      "reference_units": 836,
+      "asr_units": 820,
+      "edit_distance": 69,
+      "error_percent": 8.3,
+      "voiced_clips": 102,
+      "overflow_100ms": 1,
+      "overflow_sec": 0.34,
+      "subtitles_sec": 65.8,
+      "tts_sec": 49.2,
+      "endings": {
+        "C": 76,
+        "H": 1,
+        "N": 25
+      },
+      "same_speaker_pairs": 51,
+      "casual_polite_switches": 2
+    },
+    "after": {
+      "cues": 102,
+      "asr": "Parakeet v3 · 무VRAM",
+      "register": "polite",
+      "speech_rate": 196.0,
+      "pause_ratio": 0.152,
+      "polite_score": 1.68,
+      "casual_score": 0.875,
+      "reference_units": 836,
+      "asr_units": 820,
+      "edit_distance": 69,
+      "error_percent": 8.3,
+      "voiced_clips": 102,
+      "overflow_100ms": 2,
+      "overflow_sec": 0.58,
+      "subtitles_sec": 218.0,
+      "tts_sec": 54.3,
+      "endings": {
+        "H": 89,
+        "N": 13
+      },
+      "same_speaker_pairs": 63,
+      "casual_polite_switches": 0
+    },
+    "asr_only_replay": {
+      "register": "casual",
+      "pass_lines": 114,
+      "changes": [
+        {
+          "before": "뭐 이런 식으로요.",
+          "after": "뭐 이런 식으로."
+        }
+      ]
+    },
+    "background": {
+      "backend_id": "htdemucs",
+      "model_name": "htdemucs",
+      "decoded_duration": 300.0,
+      "instrumental_ready": true,
+      "original_dbfs": -20.5,
+      "stem_dbfs": -43.5
+    }
+  },
+  "GZRCpEGmhS0": {
+    "parse_and_policy_ms": [
+      252.4,
+      270.0
+    ],
+    "before": {
+      "cues": 67,
+      "asr": "Large-v3 통합 추천",
+      "register": "casual",
+      "speech_rate": 7.32,
+      "pause_ratio": 0.048,
+      "polite_score": 2.571,
+      "casual_score": 3.729,
+      "reference_units": 2078,
+      "asr_units": 1064,
+      "edit_distance": 1310,
+      "error_percent": 63.0,
+      "voiced_clips": 67,
+      "overflow_100ms": 0,
+      "overflow_sec": 0.07,
+      "subtitles_sec": 53.0,
+      "tts_sec": 33.4,
+      "endings": {
+        "C": 25,
+        "N": 41,
+        "H": 1
+      },
+      "same_speaker_pairs": 14,
+      "casual_polite_switches": 2
+    },
+    "after": {
+      "cues": 83,
+      "asr": "Large-v3 통합 추천",
+      "register": "polite",
+      "speech_rate": 7.31,
+      "pause_ratio": 0.048,
+      "polite_score": 2.571,
+      "casual_score": 2.104,
+      "reference_units": 2078,
+      "asr_units": 1995,
+      "edit_distance": 445,
+      "error_percent": 21.4,
+      "voiced_clips": 83,
+      "overflow_100ms": 0,
+      "overflow_sec": 0.01,
+      "subtitles_sec": 81.4,
+      "tts_sec": 55.2,
+      "endings": {
+        "N": 28,
+        "H": 55
+      },
+      "same_speaker_pairs": 39,
+      "casual_polite_switches": 0
+    },
+    "register_only": {
+      "cues": 74,
+      "asr": "Large-v3 통합 추천",
+      "register": "polite",
+      "speech_rate": 7.31,
+      "pause_ratio": 0.048,
+      "polite_score": 2.571,
+      "casual_score": 2.104,
+      "reference_units": 2078,
+      "asr_units": 1141,
+      "edit_distance": 1186,
+      "error_percent": 57.1,
+      "voiced_clips": 74,
+      "overflow_100ms": 0,
+      "overflow_sec": 0,
+      "subtitles_sec": 59.3,
+      "tts_sec": 37.9
+    },
+    "background": {
+      "backend_id": "htdemucs",
+      "model_name": "htdemucs",
+      "decoded_duration": 300.0,
+      "instrumental_ready": true,
+      "original_dbfs": -16.3,
+      "stem_dbfs": -51.8
+    }
+  }
+}

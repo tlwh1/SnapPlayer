@@ -1,0 +1,142 @@
+{
+  "ted1": {
+    "register": "polite",
+    "cues": 102,
+    "first": 20.1,
+    "subtitles": 206.8,
+    "tts": 56.8,
+    "over_100ms": 2,
+    "seconds": {
+      "_start_server": 15.4,
+      "translate_batch": 127.5,
+      "asr": 11.9,
+      "_chat_complete": 14.9,
+      "refine_batch": 12.6
+    },
+    "other": 24.4,
+    "retry_messages": 6
+  },
+  "ted2": {
+    "register": "polite",
+    "cues": 102,
+    "first": 14.0,
+    "subtitles": 92.4,
+    "tts": 51.3,
+    "over_100ms": 2,
+    "seconds": {
+      "_start_server": 6.9,
+      "asr": 13.0,
+      "translate_batch": 36.5,
+      "_chat_complete": 5.6,
+      "refine_batch": 3.8
+    },
+    "other": 26.7,
+    "retry_messages": 5
+  },
+  "casual-en": {
+    "register": "casual",
+    "cues": 114,
+    "first": 12.2,
+    "subtitles": 94.0,
+    "tts": 45.7,
+    "over_100ms": 0,
+    "seconds": {
+      "_start_server": 5.1,
+      "asr": 13.0,
+      "translate_batch": 49.9,
+      "_chat_complete": 0.2,
+      "refine_batch": 1.4
+    },
+    "other": 24.4,
+    "retry_messages": 0,
+    "background_seconds": 300.0,
+    "polite_ending_candidates": [],
+    "speakers": {
+      "S1": 112,
+      "": 2
+    },
+    "preview": {
+      "text": "한 번도 먹어본 적 없어.",
+      "source_sec": 135.35
+    }
+  },
+  "casual-ja": {
+    "register": "casual",
+    "cues": 117,
+    "first": 17.3,
+    "subtitles": 139.2,
+    "tts": 56.0,
+    "over_100ms": 3,
+    "seconds": {
+      "_start_server": 4.5,
+      "asr": 78.5,
+      "translate_batch": 25.3,
+      "_chat_complete": 4.8,
+      "refine_batch": 0.4
+    },
+    "other": 25.7,
+    "retry_messages": 0,
+    "background_seconds": 300.0,
+    "polite_ending_candidates": [
+      3,
+      87,
+      116
+    ],
+    "speakers": {
+      "S1": 18,
+      "S2": 99
+    },
+    "preview": {
+      "text": "시치고산에서 칠리 때문에 칠리가 나왔잖아.",
+      "source_sec": 135.14
+    }
+  },
+  "sugar-final": {
+    "register": "polite",
+    "cues": 87,
+    "first": 13.3,
+    "subtitles": 307.5,
+    "tts": 53.6,
+    "over_100ms": 1,
+    "seconds": {
+      "asr": 64.6,
+      "_start_server": 12.3,
+      "translate_batch": 171.1,
+      "refine_batch": 31.0,
+      "_chat_complete": 6.7
+    },
+    "other": 21.7,
+    "retry_messages": 27,
+    "preview": {
+      "text": "설탕이 필요하다고? 왜 두반장, 톈몐장까지?",
+      "source_sec": 263.39
+    },
+    "corrected_cues": 2
+  },
+  "historical_server": {
+    "before": {
+      "requests": 51,
+      "server_busy_sec": 30.9,
+      "prompt": {
+        "tokens": 41519,
+        "tokens_per_sec": 1297.9
+      },
+      "decode": {
+        "tokens": 2112,
+        "tokens_per_sec": 47.5
+      }
+    },
+    "after": {
+      "requests": 47,
+      "server_busy_sec": 164.1,
+      "prompt": {
+        "tokens": 36072,
+        "tokens_per_sec": 167.8
+      },
+      "decode": {
+        "tokens": 2052,
+        "tokens_per_sec": 15.0
+      }
+    }
+  }
+}

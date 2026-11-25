@@ -1,0 +1,44 @@
+{
+  "ldxFjLJ3rVY": {
+    "before": {
+      "index": 21,
+      "source_sec": 129.19,
+      "duration_sec": 3.222,
+      "text": "바로 이 그림의 가운데에 정확히 뭘 넣어야 할지에 대한 답이야."
+    },
+    "after": {
+      "index": 22,
+      "source_sec": 129.19,
+      "duration_sec": 3.298,
+      "text": "바로 이 그림의 중앙에 정확히 뭘 넣어야 할지에 대한 답이에요."
+    }
+  },
+  "arj7oStGLkU": {
+    "before": {
+      "index": 17,
+      "source_sec": 98.66,
+      "duration_sec": 1.513,
+      "text": "그리고 난 글자를 거의 안 썼어."
+    },
+    "after": {
+      "index": 17,
+      "source_sec": 98.66,
+      "duration_sec": 1.593,
+      "text": "그리고 저는 딱히 글을 쓰지 않았어요."
+    }
+  },
+  "GZRCpEGmhS0": {
+    "before": {
+      "index": 49,
+      "source_sec": 266.99,
+      "duration_sec": 0.505,
+      "text": "코쿠에레,"
+    },
+    "after": {
+      "index": 54,
+      "source_sec": 263.39,
+      "duration_sec": 4.915,
+      "text": "설탕이 필요하다고요? 왜 두반장, 천몐장을 먼저 산 거죠? 게다가 전 처음엔 향신료…"
+    }
+  }
+}

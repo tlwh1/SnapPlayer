@@ -42,6 +42,7 @@
 - **원클릭 번역 모델 프로필 (`TRANSLATION_OPTIMIZED_PRESETS`)**:
   - **`⚡ E2B 초고속 · 더빙`** (`17slever17/translate-gemma-4-sub-e2b-GGUF`): 1줄 병렬 번역(`group_size=1`), 줄밀림 제로, 전체 Reflection OFF
   - **`🚀 9B 고속 · 정확`** (`IndexTeam/Index-Translate-9B-GGUF`): Q4_K_M 양자화 + 고속 번호 모드(`prefer_plain_numbered`, 4문장×6병렬 슬롯) 기반 일/영/중 고속·저오류 번역 (`Qwen3-4B-Instruct` 요약 사이드카 무스왑 공존 지원)
+  - 선별 품질 검수는 영어·일본어·중국어 원문과 한국어 번역의 시각·수량·단위를 대조하고 값이 어긋나는 문장을 다시 검토합니다.
   - **`💎 Gemma-3 12B 정밀 · 균형`** (`unsloth/gemma-3-12b-it-GGUF`): 4줄 문맥(`group_size=4`), 전체 Reflection OFF(선별 품질 게이트 ON), 원문 어휘·관용구 뉘앙스 최상 보존
 - **단일 자동 스마트 ASR 라우팅 (`language_detector.py`) & Word-Timeline SSOT (`firered_vad.py`, `word_stitcher.py`, `coverage_guard.py`)**:
   - **`자동 스마트`** (`auto`): 유튜브 원어 트랙 + 무VRAM CPU ONNX 언어 감지(LID) + 무음·BGM 인트로 환각 차단 가드로 초반 언어를 판별해 **영어·유럽 25개국어는 `Parakeet-TDT 0.6B v3`(무VRAM · 물리 코어 스레드 최적화)**, **일본어·기타 다국어는 `Whisper Large-v3`**로 중복 옵션 없이 자동 라우팅합니다.
@@ -83,6 +84,7 @@
   - **`Supertonic-3` (CPU ONNX, 44.1kHz)**: VRAM 충돌 없는 초고속 합성 (`F1~F5`, `M1~M5`, 96MB 인메모리 캐시 · C/SIMD 벡터 WSOLA 배속 7.9× 가속 · 다중 코어 2-슬롯 동시 프리페치)
   - **`Edge-TTS` (`edge_adapter.py`)**: Microsoft 신경망 성우(`SunHi`, `InJoon` 등) 초경량 스트리밍 합성 및 타임아웃 시 Supertonic 자동 폴백
   - **`Qwen3-TTS 0.6B` (격리 CUDA 워커 `data/runtime/qwen_tts_venv`)**: 성우 모드(`CustomVoice`) 및 원음 클론(`Base`) 지원 (`data/models/` 오프라인 로드 연동)
+  - 확인된 동일 화자의 연속 한국어 대사는 뒤에 남는 시간을 앞 대사에 배분합니다. 대사 시작을 조정하는 범위는 최대 0.35초이며 화자 전환 시각과 원본 자막 시각은 유지합니다.
   - **`IndexTTS 2.5` (`indextts_adapter.py`, arXiv:2506.21619/2601.03888)**: 명시적 토큰 길이(`duration_tokens`) 제어 + 음색/감정 분리 제어(`emotion_prompt`, `emotion_alpha`) 지원, 미연동 시 Supertonic 자동 폴백 + 전 엔진 범용 벡터 WSOLA 등시성 길이 예산 맞춤(`0.86x~1.42x`) 제공
 - **0ms 실시간 + 초고속 HTDemucs(20×) 배경음 보존 음원 분리 더빙 (`vocal_separator.py`, `vocal_separation_service.py`, `bgm-preserver.js`)**:
   - 토글 즉시 **0ms WebAudio 3밴드 크로스오버 필터(`135~6200Hz`, `-22dB`)**로 보컬을 억제하고, 백그라운드에서 **초고속·저VRAM `HTDemucs v4`**(RTX 4080 기준 ~20× 실시간 · ~760MB VRAM, 미설치 시 `BS-RoFormer` → `FFmpeg` 3밴드 자동 폴백)가 버전별 불변 롤링 청크(`18s → +40s → +60s → +90s…`, Windows `WinError 32` 방지)를 생성해 **더블 버퍼(`<audio>` 2중 선로딩)**로 0ms 무중단 승격합니다.
@@ -98,6 +100,7 @@
 - **차세대 ASR 프리셋 7종 (`faster_whisper_adapter.py`, `parakeet_adapter.py`, `qwen3_asr_adapter.py`, `crisper_whisper_adapter.py`, `nextgen_streaming_adapters.py`)**:
   - `Whisper Large-v3`, `Parakeet-TDT 0.6B v3`(무VRAM), `Qwen3-ASR 0.6B/1.7B`에 더해 **`CrisperWhisper 2.0`**(`intended`/`verbatim` 이중 전사 정책), **`VibeVoice-ASR`**(단일 패스 ASR+화자+핫워드), **`Moonshine v2`**(에르고딕 슬라이딩 윈도우 ONNX) 어댑터를 지원합니다.
 - **30fps 하드섭 OCR 추출 (`core/infra/subtitle/hardsub_ocr.py`, 에이전트 스킬 `.agents/skills/hardsub-smi-extractor`)**:
+  - 120초 이상 영상의 병렬 경로는 기본 초당 12회 자막 획의 변화를 검사합니다. 각 구간의 대표 프레임을 읽고 인식 신뢰도가 낮으면 앞뒤 프레임과 대조합니다.
   - 화면 하단 고정 자막을 프레임 단위로 추출해 한/영 통합 `.smi`(KRCC+ENCC) 및 `.ko.smi`/`.en.smi`/`.srt` 생성
 - **단어 클릭 사전 & 어학 단어장 (`lookup_service.py`, `vocabulary_repo.py`)**: Jisho / Free Dictionary API 조회, Anki/CSV/TSV 내보내기, 용어집 일괄 반영
 
