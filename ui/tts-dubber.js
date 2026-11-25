@@ -14,9 +14,9 @@
   const PRE_SCHEDULE_SEC = 0.095;
   const NO_CLIP_LATE_TOLERANCE_SEC = 0.12;
 
-  function getSegmentSyncStart(seg, subtitleOffsetSec = 0) {
+  function getSegmentSyncStart(seg, subtitleOffsetSec = 0, useDubbingPlan = true) {
     const off = Number(subtitleOffsetSec || 0);
-    const onset = seg?.speech_onset_sec;
+    const onset = (useDubbingPlan ? seg?.dubbingStartSec : null) ?? seg?.speech_onset_sec;
     const raw =
       onset !== undefined && onset !== null && Number.isFinite(Number(onset))
         ? Number(onset)
@@ -35,7 +35,27 @@
   function resolveSegmentTtsText(segments, index, subtitleOffsetSec = 0) {
     if (!Array.isArray(segments) || index < 0 || index >= segments.length) return "";
     const seg = segments[index];
-    const baseText = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+    let baseText = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+    if (seg?.source_lang === "ja" && /[가-힣][:：]\s/.test(baseText)) {
+      // Japanese conversational transcripts sometimes prefix each turn with a single
+      // kana. Only suppress a translated label when nearby turns corroborate it.
+      const labels = new Map();
+      for (const cue of segments.slice(Math.max(0, index - 12), index + 13)) {
+        const kana = /^([ァ-ヶ])(?=[ぁ-ん一-龯])/u.exec((cue.source_text || "").trim())?.[1];
+        const label = /^([가-힣])[:：]\s/u.exec((cue.translated_text || "").trim())?.[1];
+        if (kana && label && cue.source_lang === "ja") {
+          const key = kana + label;
+          labels.set(key, (labels.get(key) || 0) + 1);
+        }
+      }
+      const verified = [...labels].filter(([, count]) => count >= 2).map(([key]) => key);
+      if (verified.length >= 2 && new Set(verified.map(key => key[0])).size === verified.length &&
+          new Set(verified.map(key => key[1])).size === verified.length) {
+        baseText = baseText.replace(/(^|\s)([가-힣])[:：]\s+/gu, (whole, space, label) =>
+          verified.some(key => key[1] === label && (seg.source_text || "").includes(key[0])) ? space : whole
+        ).trim();
+      }
+    }
     if (!baseText || index + 1 >= segments.length) return baseText;
 
     const nextSeg = segments[index + 1];
@@ -50,9 +70,9 @@
     if (!sameSpk) return baseText;
 
     const off = Number(subtitleOffsetSec || 0);
-    const startSec = getSegmentSyncStart(seg, off);
+    const startSec = getSegmentSyncStart(seg, off, false);
     const endSec = Math.max(startSec + 0.05, Number(seg?.end_sec || 0) + off);
-    const nextStart = getSegmentSyncStart(nextSeg, off);
+    const nextStart = getSegmentSyncStart(nextSeg, off, false);
     const gapSec = nextStart - endSec;
     const segDur = endSec - startSec;
     const isShortTail = segDur < 1.5 || baseText.split(" ").length <= 4;
@@ -60,6 +80,71 @@
       return `${baseText.slice(0, -1)},`;
     }
     return baseText;
+  }
+
+  // Backward pass reserves speaking time for later cues. The forward pass uses only
+  // that slack, so the first cue of each speaker turn stays on its original onset.
+  function planDubbingTimeline(segments, speed = 1.08) {
+    const result = segments.slice();
+    const guard = 0.06;
+    const syllablesPerSecond = 5.5 * Math.max(0.5, Number(speed) || 1.08);
+    function speechDemand(seg) {
+      if (!seg?.speaker || !seg.translated_text || (seg.target_lang && normalizeTtsLang(seg.target_lang) !== "ko")) return 0;
+      // Very short clauses use the existing comma/continuous-speech fit.
+      if (!(Number(seg.end_sec) - getSegmentSyncStart(seg) >= 0.45)) return 0;
+      const syllables = seg.translated_text.match(/[가-힣]/g);
+      return syllables ? Math.max(0.45, syllables.length / syllablesPerSecond + 0.12) : 0;
+    }
+    for (let first = 0; first < segments.length;) {
+      const needs = [speechDemand(segments[first])];
+      let end = first + 1;
+      while (needs[0] && end < segments.length) {
+        const prev = segments[end - 1];
+        const next = segments[end];
+        const gap = getSegmentSyncStart(next) - Number(prev.end_sec);
+        const need = speechDemand(next);
+        if (!need || next.speaker !== prev.speaker || next.voice_id !== prev.voice_id ||
+            next.speaker_gender !== prev.speaker_gender || !Number.isFinite(gap) ||
+            gap < -0.10 || gap > 0.35 || getSegmentSyncStart(next) <= getSegmentSyncStart(prev)) break;
+        needs.push(need);
+        end++;
+      }
+      if (end - first > 1) {
+        const slack = new Array(needs.length);
+        const limit = new Array(needs.length + 1).fill(0);
+        let tailRoom = 0;
+        for (let j = needs.length - 1; j >= 0; j--) {
+          const idx = first + j;
+          const seg = segments[idx];
+          const onset = getSegmentSyncStart(seg);
+          const cueEnd = Number(seg.end_sec);
+          const nextStart = idx + 1 < segments.length ? getSegmentSyncStart(segments[idx + 1]) : cueEnd;
+          const boundary = j + 1 < needs.length ? nextStart : Math.min(nextStart, cueEnd + 0.35);
+          if (j === needs.length - 1) tailRoom = Math.max(0, boundary - cueEnd);
+          slack[j] = boundary - onset - guard - needs[j];
+          limit[j] = Math.max(0, Math.min(0.35, cueEnd - onset - 0.45, slack[j] + limit[j + 1]));
+        }
+        let delay = 0;
+        for (let j = 0; j < needs.length; j++) {
+          const nextDelay = Math.min(limit[j + 1], Math.max(0, delay - slack[j]));
+          if (delay > 0 || nextDelay > 0) {
+            const seg = segments[first + j];
+            const start = getSegmentSyncStart(seg);
+            const originalDuration = Number(seg.end_sec) - start;
+            const tailUsed = j === needs.length - 1
+              ? Math.min(tailRoom, Math.max(0, needs[j] + guard + delay - originalDuration)) : 0;
+            result[first + j] = {
+              ...seg,
+              dubbingStartSec: start + delay,
+              dubbingTargetSec: Math.max(0.45, originalDuration + nextDelay + tailUsed - delay),
+            };
+          }
+          delay = nextDelay;
+        }
+      }
+      first = end;
+    }
+    return result;
   }
 
   function computeSlotMaxDuration(segments, index, subtitleOffsetSec = 0) {
@@ -221,7 +306,8 @@
       ? normalizeSegmentText(ttsTextOverride)
       : normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
     const spd = Number(speed || 1.08).toFixed(2);
-    const cap = Number(maxDurationSec || 0).toFixed(2);
+    let cap = Number(maxDurationSec || 0).toFixed(2);
+    if (maxDurationSec && seg?.dubbingTargetSec) cap += "/" + seg.dubbingTargetSec.toFixed(3);
     const eng = normalizeEngineId(engine);
     const lng = normalizeTtsLang(seg?.target_lang || targetLang || "ko");
     const spk = eng === "qwen3_clone" ? `:${String(seg?.speaker || "S1").trim().toUpperCase() || "S1"}` : "";
@@ -342,7 +428,18 @@
     const isPairedAudioActive = options.isPairedAudioActive || (() => false);
     const isBgmStemActive = options.isBgmStemActive || (() => false);
     const isRealtimeVocalCancelActive = options.isRealtimeVocalCancelActive || (() => false);
-    const getSegments = options.getSegments || (() => []);
+    const readSegments = options.getSegments || (() => []);
+    let planned = null;
+    function getSegments() {
+      const rows = readSegments();
+      const revision = options.getSegmentsRevision?.();
+      if (revision !== undefined && planned && planned.rows === rows && planned.revision === revision && planned.speed === speed && planned.length === rows.length) {
+        return planned.timeline;
+      }
+      const timeline = planDubbingTimeline(rows, speed);
+      planned = { rows, length: rows.length, revision, speed, timeline };
+      return timeline;
+    }
     const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
     const getSessionId = options.getSessionId || (() => "");
     const onStatus = options.onStatus || (() => {});
@@ -903,7 +1000,7 @@
         const rawEnd = Number(seg?.end_sec);
         const targetDurationSec =
           Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawEnd - rawStart >= 0.45
-            ? Number((rawEnd - rawStart).toFixed(3))
+            ? Number(Math.min(60, seg.dubbingTargetSec ?? (rawEnd - rawStart)).toFixed(3))
             : null;
         const res = await root.fetch("/api/tts/synthesize", {
           method: "POST",
@@ -1141,7 +1238,7 @@
         const cVoice = resolveSegmentVoiceId(cand, voiceId, speakerVoiceOverrides, engine);
         const cClipKey = buildClipKey(cand, cVoice, speed, cCap, engine, lang, cText);
         const cUid = cand?.index !== undefined ? cand.index : i;
-        const cSegKey = `${cUid}:${cClipKey}`;
+        const cSegKey = `${cUid}:${buildClipKey(cand, cVoice, speed, 0, engine, lang, cText)}`;
         if (!triggeredKeys.has(cSegKey) && bufferCache.get(cClipKey)) {
           return i;
         }
@@ -1225,10 +1322,9 @@
           idx = lookIdx;
         } else {
           const curSeg = segments[idx];
-          const curCap = computeSlotMaxDuration(segments, idx, offsetSec);
           const curVoice = resolveSegmentVoiceId(curSeg, voiceId, speakerVoiceOverrides, engine);
           const curText = resolveSegmentTtsText(segments, idx, offsetSec);
-          const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, curCap, engine, lang, curText)}`;
+          const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, 0, engine, lang, curText)}`;
           const lookStart = getSegmentSyncStart(segments[lookIdx], offsetSec);
           if (triggeredKeys.has(curKey) && lookStart - t >= 0 && lookStart - t <= PRE_SCHEDULE_SEC) {
             idx = lookIdx;
@@ -1246,7 +1342,7 @@
       let segLang = normalizeTtsLang(seg?.target_lang || lang);
       let clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
       let segUid = seg?.index !== undefined ? seg.index : idx;
-      let segKey = `${segUid}:${clipKey}`;
+      let segKey = `${segUid}:${buildClipKey(seg, segVoice, speed, 0, engine, segLang, text)}`;
       const videoRate = Math.max(0.5, Math.min(2.0, Number(video.playbackRate || 1)));
       let segStart = getSegmentSyncStart(seg, offsetSec);
       let segEnd = Math.max(segStart + 0.4, Number(seg.end_sec || 0) + offsetSec);
@@ -1338,7 +1434,7 @@
             segLang = normalizeTtsLang(seg?.target_lang || lang);
             clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
             segUid = seg?.index !== undefined ? seg.index : idx;
-            segKey = `${segUid}:${clipKey}`;
+            segKey = `${segUid}:${buildClipKey(seg, segVoice, speed, 0, engine, segLang, text)}`;
             segStart = getSegmentSyncStart(seg, offsetSec);
             segEnd = Math.max(segStart + 0.4, Number(seg.end_sec || 0) + offsetSec);
             slotEnd = Math.max(segEnd, computePlaybackSlotEnd(segments, idx, offsetSec));
@@ -1412,6 +1508,7 @@
     }
 
     function refreshPrefetch() {
+      planned = null;
       if (!enabled) return;
       const video = getVideo();
       const curTime = Number(video?.currentTime || 0);
@@ -1655,6 +1752,7 @@
      * 사용자가 자막이나 화자/성별을 실시간 교정했을 때 해당 구간의 프리페치/재생 잠금 캐시를 무효화하고 즉시 재합성합니다.
      */
     function invalidateSegments(indices = null, { clearAudioCache = true } = {}) {
+      planned = null;
       const targetSet = indices instanceof Set
         ? indices
         : Array.isArray(indices)
@@ -1716,7 +1814,7 @@
             failedClips.clear();
           } else {
             for (const cKey of Array.from(bufferCache.keys())) {
-              const tail = String(cKey).split("|").slice(4).join("|");
+              const tail = String(cKey).split("|").slice(5).join("|");
               if (!affectedKeys.size || affectedKeys.has(tail)) {
                 bufferCache.delete(cKey);
               }
@@ -1766,6 +1864,7 @@
 
   const api = {
     getSegmentSyncStart,
+    planDubbingTimeline,
     normalizeSegmentText,
     resolveSegmentTtsText,
     computeSlotMaxDuration,

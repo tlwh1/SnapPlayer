@@ -5000,6 +5000,8 @@ function renderTtsStatusBadge(statusObj) {
   badge.classList.toggle("is-error", phase === "error");
 }
 
+let liveDubbingRevision = 0;
+
 function ensureTtsDubber() {
   if (liveTtsDubber || !window.SubstreamTtsDubber) return liveTtsDubber;
   const prefs = loadTtsPrefs();
@@ -5015,6 +5017,7 @@ function ensureTtsDubber() {
           !liveBgmPreserver?.isActive?.()
       ),
     getSegments: () => state.liveSegments || [],
+    getSegmentsRevision: () => liveDubbingRevision,
     getSubtitleOffsetSec: () => Number(state.liveSubtitleOffsetSec || 0),
     getSessionId: () => state.liveSessionId || "",
     enabled: false, // 페이지 최초 로드는 항상 대기 후 사용자/초기화 시 활성화
@@ -6276,6 +6279,7 @@ const inlineSpeakerToggleCtrl = (() => {
 })();
 
 function upsertLiveTranscriptCard(seg) {
+  liveDubbingRevision++;
   const wrap = el("liveTranscriptWrap");
   const placeholder = wrap.querySelector(".empty-transcript, .live-waiting-card");
   if (placeholder) placeholder.remove();
