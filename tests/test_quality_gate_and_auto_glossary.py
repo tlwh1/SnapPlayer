@@ -179,6 +179,9 @@ def test_live_session_auto_glossary_background_seeding_preserves_user_priority(t
     assert "TK9=티케이9" not in merged
     assert "RapidMask=래피드 마스크" in merged
     assert "Sean Bagshaw=션 백쇼" in merged
+    scoped = session._effective_glossary(source_texts=["RapidMasks are useful.", "RapidMasking is different."])
+    assert scoped.splitlines() == ["TK9=티케이나인", "RapidMask=래피드 마스크"]
+    assert session._effective_glossary(source_texts=["RapidMasking"]) == "TK9=티케이나인"
 
     hotwords = session._effective_asr_hotwords()
     assert "Lightroom" in hotwords
@@ -581,3 +584,29 @@ def test_cross_line_proper_noun_leak_detection_and_rescue(tmp_path: Path) -> Non
         ["이게 Context 7 API 코딩 워크플로우를 정말 빠르게 해줘."],
         context_before=["Context 7 API is an MCP server for docs. => Context 7 API는 문서용 MCP 서버야."],
     ) is False
+
+
+def test_quality_gate_flags_casual_internal_yo_ne_and_honorific_leaks() -> None:
+    assert "register_mismatch" in detect_translation_quality_risks(
+        "What I started to think about was",
+        "내가 생각하기 시작한 건요…",
+        expected_register="casual",
+    )
+    assert "register_mismatch" in detect_translation_quality_risks(
+        "Is it the tree where yes it was the light",
+        "배경 나무 때문일까? 네, 사실 빛 때문이었어.",
+        expected_register="casual",
+    )
+    assert "register_mismatch" in detect_translation_quality_risks(
+        "This is JPEG.",
+        "이건 JPEG예요.",
+        expected_register="casual",
+    )
+    assert (
+        detect_translation_quality_risks(
+            "Please be sure to give me a thumbs up.",
+            "꼭 좋아요 눌러줘!",
+            expected_register="casual",
+        )
+        == []
+    )

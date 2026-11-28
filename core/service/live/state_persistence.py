@@ -21,7 +21,7 @@ from core.infra.subtitle.portable_backup import (
 from core.infra.subtitle.source_profile import build_subtitle_input_profile
 from core.infra.subtitle.writers import get_subtitle_writer
 from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
-from core.infra.translation.register_consistency import format_bilingual_context_entry
+from core.infra.translation.register_consistency import convert_korean_register, format_bilingual_context_entry
 from core.logger import get_logger
 from core.service.live.overlap_merger import _has_corrupted_spaceless_korean
 
@@ -38,6 +38,30 @@ class LiveStatePersistence:
 
     def __init__(self, session: "LivePlayerSession") -> None:
         self._s = session
+
+    def segments_for_restore(self, saved: SavedSessionState) -> list[SubtitleSegment]:
+        segments = list(saved.segments or [])
+        if saved.has_user_edits or str(self._s.options.preferred_register or "").strip().lower() != "casual":
+            return segments
+        normalized = []
+        for seg in segments:
+            if not seg.target_lang.lower().startswith("ko"):
+                normalized.append(seg)
+                continue
+            source_lang = seg.source_lang
+            if not source_lang or source_lang == "auto":
+                source_lang = saved.detected_language
+            if (source_lang or "").lower().startswith("ko"):
+                normalized.append(seg)
+                continue
+            text = convert_korean_register(
+                seg.translated_text,
+                "casual",
+                source_text=seg.source_text,
+                source_lang=source_lang,
+            )
+            normalized.append(replace(seg, translated_text=text) if text != seg.translated_text else seg)
+        return normalized
 
     def restore_saved_state(self) -> None:
         """저장된 DB 작업 상태 또는 영상 폴더의 `.substream.json` 백업을 자동 복원합니다."""
@@ -146,7 +170,7 @@ class LiveStatePersistence:
                 s._asr_intervals.add(iv_s, iv_e)
         s._segments = []
         s._next_seg_id = 1
-        s._merge_and_collect_new_locked(list(effective_saved.segments))
+        s._merge_and_collect_new_locked(self.segments_for_restore(effective_saved))
         sanitized_restored = False
         if s._segments:
             kept_segs: list[SubtitleSegment] = []

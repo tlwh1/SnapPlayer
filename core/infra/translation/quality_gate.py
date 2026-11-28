@@ -16,7 +16,7 @@ from core.infra.translation.prompt_utils import (
     has_source_negation_omission,
 )
 from core.infra.translation.quantity_check import has_quantity_mismatch
-from core.infra.translation.register_consistency import detect_korean_register
+from core.infra.translation.register_consistency import detect_korean_register, has_casual_register_leak
 
 _STAGE_CUE_RE = re.compile(r"^\[[^\]]{1,24}\]$")
 _HANGUL_SYLLABLE_RE = re.compile(r"[\uac00-\ud7af]")
@@ -106,6 +106,8 @@ def detect_translation_quality_risks(
     if exp in {"casual", "polite"}:
         actual = detect_korean_register(tgt)
         if actual is not None and actual != exp:
+            risks.append("register_mismatch")
+        elif exp == "casual" and has_casual_register_leak(tgt, source_text=src, source_lang=src_base):
             risks.append("register_mismatch")
 
     # 6) 원문 명확한 부정어가 한국어 번역에서 통째로 누락된 경우

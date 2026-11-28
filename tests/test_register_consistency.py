@@ -507,6 +507,86 @@ def test_register_policy_calm_tutorial_chooses_polite_and_locks_session() -> Non
     assert all(detect_korean_register(x) == "polite" for x in out)
 
 
+def test_ted_ed_channel_sets_polite_education_register() -> None:
+    from core.infra.translation.register_policy import decide_auto_register_from_media
+
+    decision = decide_auto_register_from_media(
+        [], source_lang="en", media_title="The benefits of a bilingual brain",
+        media_context="TED-Ed | The benefits of a bilingual brain",
+    )
+    assert decision.register == "polite"
+
+
+def test_casual_second_person_replacement_preserves_particles() -> None:
+    assert convert_korean_register("당신은 여기에 오세요.", "casual") == "너는 여기에 와."
+    assert convert_korean_register("우리는 당신을 기다렸어요.", "casual") == "우리는 너를 기다렸어."
+    assert convert_korean_register("당신들은 알고 있었어요.", "casual") == "너희는 알고 있었어."
+    assert convert_korean_register("당신들을 기다리고 있었어요.", "casual") == "너희를 기다리고 있었어."
+
+
+def test_casual_dasipi_removes_honorifics_and_corrects_spelling() -> None:
+    text = "보시다시피, 아시다싶이, 방분하셨다싶이, 보셨다시피, 확인하시다 싶이, 다시 해봤다싶이 그래."
+    assert convert_korean_register(text, "casual") == (
+        "보다시피, 알다시피, 방문했듯이, 봤듯이, 확인하다시피, 다시 해봤듯이 그래."
+    )
+    assert convert_korean_register("마시다시피 했어.", "casual") == "마시다시피 했어."
+    assert convert_korean_register("보시다시피 오늘 날씨가 좋네요.", "polite") == "보시다시피 오늘 날씨가 좋네요."
+
+
+def test_casual_address_tracks_singular_and_explicit_groups() -> None:
+    tracker = SpeakerRegisterTracker(preferred_register="casual")
+    result = tracker.resolve_batch_targets(
+        ["S1"] * 5,
+        ["You can use it in your toolkit.", "Hi guys, welcome!", "Some of you do that.", "You can all try.", "The tool is ready."],
+        ["여러분이 여러분의 툴킷에 넣으면 돼.", "안녕, 여러분! 채널에 오신 걸 환영해.",
+         "여러분 중에는 그렇게 하는 사람도 있어.", "여러분이 해 봐.", "여러분이라는 말도 써."],
+    )
+    assert result == [
+        "네가 네 툴킷에 넣으면 돼.", "다들 안녕! 채널에 온 걸 환영해.",
+        "너희 중에는 그렇게 하는 사람도 있어.", "너희가 해 봐.", "여러분이라는 말도 써.",
+    ]
+    assert convert_korean_register(
+        "여러분을 기다렸어.", "casual", source_text="君を待ってた。", source_lang="ja",
+    ) == "너를 기다렸어."
+
+
+def test_casual_saved_subtitles_are_cleaned_on_restore_without_overwriting_edits() -> None:
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from core.domain.models import SavedSessionState, SubtitleSegment
+    from core.service.live.state_persistence import LiveStatePersistence
+
+    segment = SubtitleSegment(3, 1, 4, "As you can see, your photo is darker.",
+                              "보시다시피, 여러분의 사진이 더 어두워.", source_lang="auto")
+    saved = SavedSessionState("", "", 4, 0, "en", "auto", "ko", [(0, 4)], [segment], True)
+    persistence = LiveStatePersistence(SimpleNamespace(options=SimpleNamespace(preferred_register="casual")))
+    assert persistence.segments_for_restore(saved) == [
+        replace(segment, translated_text="보다시피, 네 사진이 더 어두워.")
+    ]
+    assert persistence.segments_for_restore(replace(saved, has_user_edits=True)) == [segment]
+
+
+def test_casual_cached_translation_is_corrected_before_emission() -> None:
+    class OldTranslationCache:
+        def get(self, *args):
+            return "보시다시피, 여러분의 사진이 더 어두워."
+
+        def put(self, *args):
+            pass
+
+    emitted = []
+    result = translate_chunk_with_cache(
+        [AsrSegment(1, 0, 3, "As you can see, your photo is darker.", language="en")],
+        object(), OldTranslationCache(), source_lang="en", target_lang="ko",
+        model_cache_key="cached-casual", use_cache=True, context_before=[],
+        register_tracker=SpeakerRegisterTracker(preferred_register="casual"),
+        on_partial_translated=emitted.extend,
+    )
+    assert [row.translated_text for row in result] == ["보다시피, 네 사진이 더 어두워."]
+    assert [row.translated_text for row in emitted] == ["보다시피, 네 사진이 더 어두워."]
+
+
 def test_register_policy_fast_dense_chatter_chooses_casual_and_locks_session() -> None:
     from core.infra.translation.register_policy import decide_auto_register_from_media
 
@@ -674,3 +754,83 @@ def test_creator_opening_routes_to_polite_and_casual_never_produces_mixed_gibber
     assert convert_korean_register("이번 주 영상 후원해 주신 Squarespace에 정말 감사드립니다!", "casual") == "이번 주 영상 후원해 준 Squarespace에 정말 고마워!"
     # 서수/관용 표현('제 1회', '제대로')은 '내'로 오변환하지 않음
     assert convert_korean_register("제 1회 사진 공모전이야.", "casual") == "제 1회 사진 공모전이야."
+
+
+def test_casual_mode_eliminates_yo_ellipsis_affirmative_ne_and_honorific_leaks() -> None:
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from core.domain.models import SavedSessionState, SubtitleSegment
+    from core.service.live.state_persistence import LiveStatePersistence
+
+    # 1) 말줄임표·쉼표·숫자·영문·따옴표 결합 요체 및 -답니다 정규화
+    assert detect_korean_register("내가 생각하기 시작한 건요…") == "polite"
+    assert detect_korean_register("바로 ‘글로우’예요.") == "polite"
+    assert detect_korean_register("91.7%예요.") == "polite"
+    assert convert_korean_register("내가 생각하기 시작한 건요…", "casual") == "내가 생각하기 시작한 건…"
+    assert convert_korean_register("그래서 내가 한 건요…", "casual") == "그래서 내가 한 건…"
+    assert convert_korean_register("이 쿨러에서 내가 진짜 마음에 드는 건요,", "casual") == "이 쿨러에서 내가 진짜 마음에 드는 건,"
+    assert convert_korean_register("근데 이 쿨러는 진짜 좋은 게요.", "casual") == "근데 이 쿨러는 진짜 좋은 게."
+    assert convert_korean_register("여기 있는 이걸요.", "casual") == "여기 있는 이걸."
+    assert convert_korean_register("고를 수 있도록요.", "casual") == "고를 수 있도록."
+    assert convert_korean_register("내가 실제로 이 버튼들을 어떻게 프로그래밍했는지요.", "casual") == "내가 실제로 이 버튼들을 어떻게 프로그래밍했는지."
+    assert convert_korean_register("심지어 32GB짜리 Dell XPS도요.", "casual") == "심지어 32GB짜리 Dell XPS도."
+    assert convert_korean_register("하지만 2028년쯤에는요.", "casual") == "하지만 2028년쯤에는."
+    assert convert_korean_register("지금 내가 쓰고 있는 드론이 바로 미니 5예요.", "casual") == "지금 내가 쓰고 있는 드론이 바로 미니 5야."
+    assert convert_korean_register("4달러 99센트예요.", "casual") == "4달러 99센트야."
+    assert convert_korean_register("제미니 4 카본은 92.6%, 4 아르곤은 91.7%예요.", "casual") == "제미니 4 카본은 92.6%, 4 아르곤은 91.7%야."
+    assert convert_korean_register("다시 말하지만, 이건 JPEG예요.", "casual") == "다시 말하지만, 이건 JPEG야."
+    assert convert_korean_register("그리고 라이트룸의 새로운 기능은 바로 ‘글로우’예요.", "casual") == "그리고 라이트룸의 새로운 기능은 바로 ‘글로우’야."
+    assert convert_korean_register("라이트룸이나 포토샵에도 통합해서 쓸 수 있답니다.", "casual") == "라이트룸이나 포토샵에도 통합해서 쓸 수 있어."
+    assert convert_korean_register("폴 톰슨 씨랑 저요.", "casual") == "폴 톰슨 씨랑 나."
+
+    # 2) 반말 내 대답 '네/예/아니요' 교정 및 소유격 '네(<명사>)'·수사 '네 시'·인용문 보존
+    assert (
+        convert_korean_register(
+            "배경에 있는 그 나무 때문일까? 네, 사실 이 구역으로 끌린 건 그 빛 때문이었어.",
+            "casual",
+            source_text="Is it the tree in the background where yes it was it was kinda the light that attracted me to this area",
+            source_lang="en",
+        )
+        == "배경에 있는 그 나무 때문일까? 응, 사실 이 구역으로 끌린 건 그 빛 때문이었어."
+    )
+    assert convert_korean_register("네, 레날토, 다 끝났어?", "casual", source_text="Yeah, are you done Renalto?", source_lang="en") == "응, 레날토, 다 끝났어?"
+    assert convert_korean_register("네.", "casual", source_text="Yeah.", source_lang="en") == "응."
+    assert convert_korean_register("네.", "casual", source_text="Four", source_lang="en") == "넷."
+    assert convert_korean_register("예, 맞아요.", "casual") == "응, 맞아."
+    assert convert_korean_register("아니요, 그건 달라.", "casual") == "아니, 그건 달라."
+    assert convert_korean_register("겨우 네 시인데도 네 사진이 더 나아.", "casual") == "겨우 네 시인데도 네 사진이 더 나아."
+    assert convert_korean_register('그가 "네."라고 말했어.', "casual") == '그가 "네."라고 말했어.'
+
+    # 3) 작별/사과/겸양/주체높임/호칭 정제 + 부모님 등 3인칭 존대 보존
+    assert convert_korean_register("안녕히 가!", "casual") == "잘 가!"
+    assert convert_korean_register("죄송한데, 패티는 추가 못 해 드려.", "casual") == "미안한데, 패티는 추가 못 해 줘."
+    assert convert_korean_register("모자나 스티커를 사주시면 정말 도움이 돼.", "casual") == "모자나 스티커를 사주면 정말 도움이 돼."
+    assert convert_korean_register("응원하고 싶으시면, 음…", "casual") == "응원하고 싶으면, 음…"
+    assert convert_korean_register("영상도 다 보셨을 거야.", "casual") == "영상도 다 봤을 거야."
+    assert convert_korean_register("이거 요청하셨나?", "casual") == "이거 요청했나?"
+    assert convert_korean_register("오직 당신한테서만 명령을 받아.", "casual") == "오직 너한테서만 명령을 받아."
+    assert convert_korean_register("당신만큼이나 독특해.", "casual") == "너만큼이나 독특해."
+    assert convert_korean_register("모든 분들께 추천해 온 거야.", "casual") == "모든 사람들한테 추천해 온 거야."
+    assert convert_korean_register("게스트분들 대부분이 소니를 썼는데,", "casual") == "게스트들 대부분이 소니를 썼는데,"
+    assert convert_korean_register("이 영상이 마음에 드셨고, 기대한다면", "casual") == "이 영상이 마음에 들었고, 기대한다면"
+    assert (
+        convert_korean_register("어렸을 때 아빠가 알파벳을 쓰셨고, 난 그걸 따라 써.", "casual")
+        == "어렸을 때 아빠가 알파벳을 쓰셨고, 난 그걸 따라 써."
+    )
+
+    # 4) 저장 세션 복원 시에도 반말체 누수('건요…', '네, 사실')가 자동 정리됨
+    seg = SubtitleSegment(
+        106,
+        418.0,
+        419.0,
+        "What I started to think about was",
+        "내가 생각하기 시작한 건요…",
+        source_lang="en",
+    )
+    saved = SavedSessionState("", "", 420, 0, "en", "en", "ko", [(0, 420)], [seg], True)
+    persistence = LiveStatePersistence(SimpleNamespace(options=SimpleNamespace(preferred_register="casual")))
+    assert persistence.segments_for_restore(saved) == [
+        replace(seg, translated_text="내가 생각하기 시작한 건…")
+    ]
+    assert persistence.segments_for_restore(replace(saved, has_user_edits=True)) == [seg]
