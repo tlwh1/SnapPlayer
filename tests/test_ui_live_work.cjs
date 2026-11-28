@@ -512,8 +512,20 @@ test("syncLiveAutoGlossaryState, applyLiveAutoGlossaryToInput, and startLiveSess
   assert.equal(toastCalls.length, 1);
 });
 
-test("renderTtsEngineOptions hides uninstalled Qwen3 TTS engines from dropdowns and falls back to supertonic", () => {
-  const { ctx, state } = bootUiRuntime();
+test("TTS dropdowns hide unavailable Qwen3 modes and expose clone after a catalog refresh", async () => {
+  const cloneModel = {
+    model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+    category: "tts",
+    preset_id: "qwen3_clone",
+    installed: true,
+    runtime_ready: true,
+  };
+  const { ctx, state } = bootUiRuntime({
+    fetchImpl: async (url) => ({
+      ok: true,
+      json: async () => url === "/api/models" ? { models: [cloneModel] } : {},
+    }),
+  });
   const liveSel = ctx.document.getElementById("liveTtsEngine");
   const settingsSel = ctx.document.getElementById("settingsTtsEngine");
   const voiceSel = ctx.document.getElementById("liveTtsVoice");
@@ -562,6 +574,12 @@ test("renderTtsEngineOptions hides uninstalled Qwen3 TTS engines from dropdowns 
     liveSel.children.map((o) => o.value),
     ["edge_tts", "supertonic", "qwen3"]
   );
+  assert.equal(liveSel.value, "supertonic");
+
+  // 3) 다운로드가 끝난 Base 모델의 런타임이 준비되면 같은 페이지에서 클론을 노출한다.
+  await ctx.refreshModelsState();
+  assert.deepEqual(liveSel.children.map((o) => o.value), ["edge_tts", "supertonic", "qwen3_clone"]);
+  assert.deepEqual(settingsSel.children.map((o) => o.value), ["edge_tts", "supertonic", "qwen3_clone"]);
   assert.equal(liveSel.value, "supertonic");
 });
 
@@ -1771,4 +1789,91 @@ test("SnapPlayerBgmPreserver streams progressPct/etaSec/stageLabel telemetry and
   } finally {
     ctrl.destroy();
   }
+});
+
+test("resetWorkspaceToInitial restores chapters, subtitle source bar, BGM chip/layer, search, and count pill to clean initial state", async () => {
+  const { ctx, state } = bootUiRuntime();
+
+  // 사전 요소 준비 (초기 DOM 상태 모사)
+  const chapterWrap = ctx.document.getElementById("liveChapterWrap");
+  const chapterBtnText = ctx.document.getElementById("liveChapterBtnText");
+  const sourceBtn = ctx.document.getElementById("liveSourceSwitchBtn");
+  const sourceText = ctx.document.getElementById("liveSourceBadgeText");
+  const sourceRestored = ctx.document.getElementById("liveSourceRestoredTag");
+  const revertBtn = ctx.document.getElementById("liveRevertSourceBtn");
+  const bgmChip = ctx.document.getElementById("liveBgmStatusChip");
+  const bgmText = ctx.document.getElementById("liveBgmStatusText");
+  const bgmLayer = ctx.document.getElementById("bufferBgmLayer");
+  const searchBar = ctx.document.getElementById("liveSearchBar");
+  const searchInput = ctx.document.getElementById("liveSearchInput");
+  const countPill = ctx.document.getElementById("liveCountPill");
+
+  // 1) 재생/완료 후 오염된 UI 상태 설정
+  state.liveVideoPath = "https://www.youtube.com/watch?v=sPGzM3ktJVE";
+  state.liveDurationSec = 697;
+  state.liveOfficialChapters = [{ start_sec: 0, title: "Intro" }];
+  state.liveChapterVideoId = "sPGzM3ktJVE";
+  state.liveChapterVariants = [{ source_kind: "ai_summary", lang: "ko" }];
+  ctx.setupChaptersForMedia(
+    [{ start_sec: 9, title: "AI의 우주 확장과 인간 역할", source: "ai_summary" }],
+    { source: "ai_summary", lang: "ko", restored: true, variants: state.liveChapterVariants }
+  );
+  assert.equal(chapterWrap.classList.contains("hidden"), false);
+
+  ctx.updateLiveSubtitleSourceBar({
+    kind: "youtube",
+    label: "유튜브 자동 CC (en/json3)",
+    restoredFromSave: true,
+  });
+  state.liveHasPreviousSource = true;
+  revertBtn.classList.remove("hidden");
+  assert.equal(sourceText.textContent, "유튜브 자동 CC (en/json3)");
+  assert.equal(sourceRestored.classList.contains("hidden"), false);
+
+  // BGM ready 상태 모사 (실제 BGM 보존 활성 상태 기준)
+  const ttsChk = ctx.document.getElementById("liveTtsEnabled");
+  ttsChk.checked = true;
+  ctx.setPreserveBgmMode?.(true, { fromToggle: false });
+  bgmChip.classList.remove("hidden");
+  bgmChip.classList.add("is-ready");
+  bgmText.textContent = "🎵 AI 보컬 제거";
+  bgmLayer.classList.remove("hidden");
+  bgmLayer.style.width = "100%";
+
+  state.liveSearchQuery = "테스트";
+  searchInput.value = "테스트";
+  searchBar.classList.remove("hidden");
+  countPill.textContent = "271개 자막";
+
+  // 2) 로고 클릭 시 실행되는 resetWorkspaceToInitial() 호출
+  await ctx.resetWorkspaceToInitial();
+
+  // 3) 새로고침 초기 상태와 동일하게 복원되었는지 검증
+  assert.equal(state.liveVideoPath, "");
+  assert.equal(state.liveDurationSec, 0);
+  assert.equal(state.liveOfficialChapters.length, 0);
+  assert.equal(state.liveChapterVariants.length, 0);
+  assert.equal(state.liveChapterVideoId, "");
+  assert.equal(state.liveChapterSource, "");
+  assert.equal(chapterWrap.classList.contains("hidden"), true);
+  assert.equal(chapterBtnText.textContent, "00:00 · 챕터");
+
+  assert.equal(sourceBtn.dataset.sourceKind, "idle");
+  assert.equal(sourceText.textContent, "대기 중");
+  assert.equal(sourceRestored.classList.contains("hidden"), true);
+  assert.equal(revertBtn.classList.contains("hidden"), true);
+  assert.equal(state.liveHasPreviousSource, false);
+
+  assert.equal(bgmLayer.classList.contains("hidden"), true);
+  assert.equal(bgmLayer.style.width, "0%");
+  assert.notEqual(bgmText.textContent, "🎵 AI 보컬 제거");
+
+  assert.equal(state.liveSearchQuery, "");
+  assert.equal(searchInput.value, "");
+  assert.equal(searchBar.classList.contains("hidden"), true);
+  assert.equal(countPill.textContent, "0");
+  assert.equal(
+    ctx.document.getElementById("liveStatusMessage").textContent,
+    "영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다."
+  );
 });

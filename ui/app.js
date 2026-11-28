@@ -2496,7 +2496,7 @@ function findCatalogModelByPreset(presetId) {
   return state.modelsData.models.find((m) => m.preset_id === presetId) || null;
 }
 
-function _applyInstallBadgeToButton(btn, installedState, modelTitle = "") {
+function _applyInstallBadgeToButton(btn, installedState, modelTitle = "", needsRuntime = false) {
   if (!btn) return;
   const isUnknown = installedState === null || installedState === undefined;
   const isInstalled = isUnknown ? true : Boolean(installedState);
@@ -2519,12 +2519,14 @@ function _applyInstallBadgeToButton(btn, installedState, modelTitle = "") {
     }
     badge.classList.toggle("is-installed", isInstalled);
     badge.classList.toggle("is-uninstalled", !isInstalled);
-    badge.textContent = isInstalled ? "설치됨" : "미설치";
+    badge.textContent = isInstalled ? "설치됨" : needsRuntime ? "런타임 미설치" : "미설치";
   } else if (badge) {
     badge.remove();
   }
 
-  if (!isInstalled) {
+  if (needsRuntime) {
+    btn.title = `${modelTitle} 모델 다운로드 완료 · Qwen3-TTS 런타임 필요`;
+  } else if (!isInstalled) {
     btn.title = `${modelTitle || "모델"} 미설치 · 클릭 시 모델 관리에서 설치할 수 있습니다`;
   } else if (modelTitle) {
     btn.title = `${modelTitle} (설치됨)`;
@@ -2572,7 +2574,8 @@ function syncModelInstallBadges() {
     }
     const meta = findCatalogModelByPreset(eng);
     const installed = meta ? meta.installed !== false && meta.runtime_ready !== false : null;
-    _applyInstallBadgeToButton(btn, installed, meta?.title || eng);
+    const needsRuntime = Boolean(meta?.installed && meta.runtime_ready === false);
+    _applyInstallBadgeToButton(btn, installed, meta?.title || eng, needsRuntime);
   });
 
   updateQuickProfileChipText();
@@ -2680,6 +2683,7 @@ function openSettingsModal(initialTab = "quick") {
   setSettingsModalTab(initialTab);
   modal.classList.remove("hidden");
   el("tabSettingsBtn")?.classList.add("is-active");
+  void refreshModelsState();
   if (initialTab !== "storage") {
     refreshSystemCacheStats();
   }
@@ -4047,6 +4051,15 @@ function setupChaptersForMedia(
   if (!state.liveChapters.length && !hasVariants) {
     wrap.classList.add("hidden");
     if (progressWrap) progressWrap.classList.remove("has-chapters");
+    const btn = el("liveChapterBtn");
+    const btnText = el("liveChapterBtnText");
+    if (btnText) btnText.textContent = "00:00 · 챕터";
+    if (btn) {
+      delete btn.dataset.activeIdx;
+      btn.title = "유튜브·AI 챕터 빠른 이동";
+    }
+    const listEl = el("liveChapterMenuList");
+    if (listEl) listEl.innerHTML = "";
     setChapterStatusBadge("", { visible: false });
     _bufferRenderCache.lastChapterKey = "";
     renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
@@ -5137,6 +5150,28 @@ let liveBgmProgressInfo = {
   error: "",
 };
 
+function resetLiveBgmState() {
+  liveBgmPhase = "idle";
+  liveBgmProgressInfo = {
+    phase: "idle",
+    backendId: "",
+    stemId: "",
+    readyStartSec: 0,
+    readyEndSec: 0,
+    durationSec: 0,
+    progressPct: 0,
+    etaSec: null,
+    stageLabel: "",
+    isPartial: false,
+    error: "",
+  };
+  liveBgmPreserver?.resetMedia?.();
+  syncPreserveBgmControls();
+  if (typeof syncTtsMixerUI === "function") {
+    syncTtsMixerUI();
+  }
+}
+
 function formatBgmTimeShort(sec) {
   const safe = Math.max(0, Math.round(Number(sec) || 0));
   const mins = Math.floor(safe / 60);
@@ -5269,6 +5304,10 @@ function syncPreserveBgmControls() {
           "클릭해 믹서 열기",
         ].filter(Boolean).join(" · ");
       }
+    } else {
+      chip.classList.remove("is-realtime", "is-partial", "is-ready", "is-error");
+      chip.style.setProperty("--bgm-pct", "0%");
+      chipText.textContent = "실시간 보컬 제거";
     }
   }
 
@@ -5707,7 +5746,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
     state.liveNextUpTimer = null;
     clearSwapSnapshot(true);
     liveTtsDubber?.resetMedia();
-    liveBgmPreserver?.resetMedia();
+    resetLiveBgmState();
     state.liveSubtitleOffsetSec = 0;
     video.pause();
     video.dataset.h264FallbackApplied = "";
@@ -5741,6 +5780,10 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
       variants: [],
     });
     state.liveYoutubeSubtitleInfo = mediaMeta?.subtitle_info || null;
+    closeLiveSourcePopover();
+    updateLiveSubtitleSourceBar({ kind: "", label: "", restoredFromSave: false });
+    state.liveHasPreviousSource = false;
+    el("liveRevertSourceBtn")?.classList.add("hidden");
     rebuildLiveTranscript([]);
     void restoreSavedChaptersForMedia(videoPath, mediaMeta);
     setBufferedAheadLabel(0);
@@ -8455,6 +8498,7 @@ function setupCustomPlayerHud(video) {
       closeSpeedPopover();
       ttsPopover.classList.remove("hidden");
       syncExtraControls();
+      void refreshModelsState();
     } else {
       closeTtsPopover();
     }
@@ -9999,9 +10043,10 @@ document.querySelectorAll("[data-bgm-mode]").forEach((btn) => {
 });
 syncPreserveBgmControls();
 document.querySelectorAll("[data-quick-tts-engine]").forEach((btn) => {
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", async () => {
     const eng = normalizeTtsEngineChoice(btn.dataset.quickTtsEngine);
     if (eng === "qwen3" || eng === "qwen3_clone") {
+      if (!isTtsEngineAvailable(eng)) await refreshModelsState();
       const meta = findCatalogModelByPreset(eng);
       if (meta && (meta.installed === false || meta.runtime_ready === false)) {
         const missingNote = meta.installed === false
@@ -11666,6 +11711,7 @@ function bindToolbarDropdown(btnId, menuId) {
     if (opening) {
       menu.classList.remove("hidden");
       btn.setAttribute("aria-expanded", "true");
+      if (menuId === "playerQuickProfilePopover") void refreshModelsState();
     }
   });
   menu.addEventListener("click", (evt) => {
@@ -11786,6 +11832,10 @@ async function resetWorkspaceToInitial() {
   state.liveNextUpTimer = null;
   clearSwapSnapshot(true);
   liveTtsDubber?.resetMedia?.();
+  resetLiveBgmState();
+  closeLiveSourcePopover();
+  closeDictPopover?.();
+  closeRecentVideosMenu?.();
 
   const video = el("liveVideo");
   const pairedAudio = el("livePairedAudio");
@@ -11832,22 +11882,42 @@ async function resetWorkspaceToInitial() {
   state.livePlaylist = [];
   state.livePlaylistIndex = -1;
   state.liveSubtitleOffsetSec = 0;
+  state.liveHasPreviousSource = false;
+  state.liveSearchQuery = "";
+  _chapterRestoreToken += 1;
+  state.liveOfficialChapters = [];
+  state.liveChapterVideoId = "";
+  state.liveChapterVariants = [];
+  state.liveChapterRestored = false;
 
   if (el("playerVideoPath")) {
     el("playerVideoPath").value = "";
   }
+  if (el("liveSearchInput")) {
+    el("liveSearchInput").value = "";
+  }
+  el("liveSearchBar")?.classList.add("hidden");
+  el("liveRevertSourceBtn")?.classList.add("hidden");
+  updateLiveSubtitleSourceBar({ kind: "", label: "", restoredFromSave: false });
   syncPlayerPathDisplay();
   syncLiveMediaMetaBar();
   syncLiveHeaderTitle();
   setupYouTubeQualityForMedia("", null);
-  setupChaptersForMedia([]);
+  setupChaptersForMedia([], { variants: [] });
   syncPlaylistBarUI();
   rebuildLiveTranscript([]);
+  if (el("liveCountPill")) {
+    el("liveCountPill").textContent = "0";
+  }
   setBufferedAheadLabel(0);
   setLiveStatusBadge("idle");
   syncLiveStageEmptyState();
   syncPlayerExportButtons({ disabled: true, ready: false });
   syncPlayerReprocessBtn();
+  _bufferRenderCache.lastTimeLabel = "00:00 / 00:00";
+  if (el("liveTimeLabel")) {
+    el("liveTimeLabel").textContent = "00:00 / 00:00";
+  }
   renderBufferMap();
   setLiveWorkProgress({
     active: false,
@@ -11857,7 +11927,7 @@ async function resetWorkspaceToInitial() {
     message: "",
   });
   if (el("liveStatusMessage")) {
-    el("liveStatusMessage").textContent = "영상을 열어 실시간 자막을 시작하세요.";
+    el("liveStatusMessage").textContent = "영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.";
   }
 }
 
