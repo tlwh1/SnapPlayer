@@ -58,7 +58,7 @@ _HAS_LATIN_WORD_RE = re.compile(r"[A-Za-z]{3,}")
 _SINGLE_PASS_TOKEN_BUDGET = 500
 _MAP_CHUNK_TOKEN_BUDGET = 430
 _REDUCE_NOTES_TOKEN_BUDGET = 470
-_MAX_MAP_CHUNKS = 6
+_MAX_MAP_CHUNKS = 12
 
 
 def _estimate_tokens(text: str) -> int:
@@ -70,8 +70,17 @@ def _estimate_tokens(text: str) -> int:
     return int(ascii_chars * 0.38 + non_ascii * 1.05) + 8
 
 
+def _estimate_line_tokens(line: str) -> int:
+    """단일 줄의 순수 토큰 증가량(블록 헤더 +8 중복 과금 제외)을 추정합니다."""
+    if not line:
+        return 0
+    ascii_chars = sum(1 for ch in line if ord(ch) < 128)
+    non_ascii = len(line) - ascii_chars
+    return max(1, int(ascii_chars * 0.38 + non_ascii * 1.05) + 1)
+
+
 def _fit_lines_to_token_budget(lines: Sequence[str], token_budget: int) -> str:
-    """줄 단위 경계를 유지하면서 지정된 토큰 예산 이내로 텍스트를 균형 있게 축약합니다."""
+    """줄 단위 경계를 유지하면서 처음부터 끝까지 전 구간을 균등하게 보존해 토큰 예산 내로 축약합니다."""
     clean_lines = [ln.strip() for ln in lines if ln and ln.strip()]
     if not clean_lines:
         return ""
@@ -79,29 +88,95 @@ def _fit_lines_to_token_budget(lines: Sequence[str], token_budget: int) -> str:
     if _estimate_tokens(joined) <= token_budget:
         return joined
 
-    # 전체 흐름(앞·중간·뒤)을 고르게 보존하기 위해 간격 샘플링 후 예산 내 채우기
-    picked: list[str] = []
-    used_tokens = 0
-    step = 1
-    while step <= 4:
-        picked = []
-        used_tokens = 0
-        for ln in clean_lines[::step]:
-            est = _estimate_tokens(ln) + 2
-            if picked and used_tokens + est > token_budget:
-                continue
-            if not picked and est > token_budget:
-                # 단일 줄이 너무 길면 문자 단위로 절단
-                max_chars = max(80, int(token_budget * 0.8))
-                picked.append(ln[:max_chars].rstrip() + "...")
-                used_tokens = token_budget
-                break
-            picked.append(ln)
-            used_tokens += est
-        if len(picked) >= min(4, len(clean_lines)) or step == 4:
+    n = len(clean_lines)
+    eff_budget = max(32, int(token_budget) - 8)
+    costs = [_estimate_line_tokens(ln) for ln in clean_lines]
+    total_cost = sum(costs)
+    if total_cost <= eff_budget:
+        return joined
+
+    if n == 1:
+        max_chars = max(64, int(eff_budget * 0.8))
+        return clean_lines[0][:max_chars].rstrip() + "..."
+
+    # 전체 흐름(0%..100%)이 균등하게 남도록 목표 샘플 수를 산출하고 시작·끝 줄을 우선 보존
+    avg_cost = max(1.0, total_cost / float(n))
+    target_count = max(2, min(n, int(eff_budget / avg_cost)))
+
+    while target_count >= 2:
+        if target_count >= n:
+            indices = list(range(n))
+        else:
+            indices = sorted(
+                {0, n - 1, *(int(round(i * (n - 1) / float(target_count - 1))) for i in range(target_count))}
+            )
+        picked = [clean_lines[i] for i in indices]
+        candidate = "\n".join(picked)
+        if _estimate_tokens(candidate) <= token_budget:
+            return candidate
+        if target_count <= 2:
             break
-        step += 1
-    return "\n".join(picked)
+        target_count = max(2, int(target_count * 0.82))
+
+    # 극단적으로 예산이 작을 때는 첫 줄·마지막 줄을 예산 내 길이로 축약
+    half_chars = max(36, int(eff_budget * 0.38))
+    first = clean_lines[0][:half_chars].rstrip() + ("..." if len(clean_lines[0]) > half_chars else "")
+    last = clean_lines[-1][:half_chars].rstrip() + ("..." if len(clean_lines[-1]) > half_chars else "")
+    return f"{first}\n{last}" if first != last else first
+
+
+def partition_lines_for_map(
+    lines: Sequence[str],
+    *,
+    chunk_token_budget: int,
+    max_chunks: int = _MAX_MAP_CHUNKS,
+    overlap_lines: int = 1,
+) -> list[list[str]]:
+    """전체 대본 줄을 누락 없이 시간순 청크로 분할합니다(초장편은 균등 창 분할 후 예산 맞춤)."""
+    clean_lines = [ln.strip() for ln in lines if ln and ln.strip()]
+    if not clean_lines:
+        return []
+    eff_budget = max(240, int(chunk_token_budget) - 8)
+
+    chunks: list[list[str]] = []
+    cur: list[str] = []
+    cur_tokens = 0
+    for idx, ln in enumerate(clean_lines):
+        ln_tok = _estimate_line_tokens(ln)
+        if ln_tok > eff_budget:
+            max_chars = max(80, int(eff_budget * 0.75))
+            ln = ln[:max_chars].rstrip() + "..."
+            ln_tok = _estimate_line_tokens(ln)
+        if cur and (cur_tokens + ln_tok > eff_budget):
+            chunks.append(cur)
+            ov_start = max(0, len(cur) - max(0, int(overlap_lines)))
+            ov = cur[ov_start:] if overlap_lines > 0 else []
+            cur = [*ov, ln]
+            cur_tokens = sum(_estimate_line_tokens(x) for x in cur)
+        else:
+            cur.append(ln)
+            cur_tokens += ln_tok
+    if cur:
+        chunks.append(cur)
+
+    if len(chunks) <= max_chunks:
+        return chunks
+
+    # 초장편 영상은 max_chunks개의 균등 시간 창으로 나눈 뒤 각 창을 균등 샘플링해 전 구간을 유지
+    n = len(clean_lines)
+    win_count = max(1, int(max_chunks))
+    bounded_chunks: list[list[str]] = []
+    for w in range(win_count):
+        lo = int(round(w * n / float(win_count)))
+        hi = int(round((w + 1) * n / float(win_count)))
+        if w > 0 and overlap_lines > 0:
+            lo = max(0, lo - overlap_lines)
+        window_lines = clean_lines[lo:hi]
+        if not window_lines:
+            continue
+        fitted = _fit_lines_to_token_budget(window_lines, chunk_token_budget)
+        bounded_chunks.append([ln for ln in fitted.splitlines() if ln.strip()])
+    return bounded_chunks
 
 
 def format_timestamp_clock(seconds: float) -> str:
@@ -146,7 +221,7 @@ def compute_summary_key(
 ) -> str:
     """미디어 식별자·목표 언어·자막 출처·자막 내용 기반 고유 요약 캐시 키를 생성합니다."""
     hasher = hashlib.sha256()
-    hasher.update(b"summary-v4|")
+    hasher.update(b"summary-v5|")
     hasher.update(str(summary_source or "translated_subtitles").strip().lower().encode("utf-8"))
     hasher.update(b"|")
     hasher.update(str(media_identity or "").strip().lower().encode("utf-8"))
@@ -221,27 +296,29 @@ def _strip_json_fences(raw: str) -> str:
 
 
 def _recover_truncated_json(raw: str) -> Optional[dict[str, Any]]:
-    """출력 한도 등으로 닫히지 못한 JSON에서 완료된 타임라인 객체까지 안전하게 복구합니다."""
+    """출력 한도 등으로 닫히지 못한 JSON에서 완료된 타임라인/토픽 객체까지 안전하게 복구합니다."""
     start = raw.find("{")
     if start < 0:
         return None
     frag = raw[start:]
-    # 마지막으로 온전하게 닫힌 타임라인 항목(`}`) 위치까지 잘라 배열/루트 닫기 시도
-    tl_idx = frag.find('"timeline"')
-    if tl_idx >= 0:
+    for array_key in ("timeline", "topics"):
+        tl_idx = frag.find(f'"{array_key}"')
+        if tl_idx < 0:
+            continue
         arr_start = frag.find("[", tl_idx)
-        if arr_start >= 0:
-            last_obj_end = frag.rfind("}")
-            while last_obj_end > arr_start:
-                candidate = frag[: last_obj_end + 1].rstrip(", \r\n\t") + "]}"
-                candidate = re.sub(r",(\s*[}\]])", r"\1", candidate)
-                try:
-                    parsed = json.loads(candidate)
-                    if isinstance(parsed, dict) and parsed.get("timeline"):
-                        return parsed
-                except json.JSONDecodeError:
-                    pass
-                last_obj_end = frag.rfind("}", 0, last_obj_end)
+        if arr_start < 0:
+            continue
+        last_obj_end = frag.rfind("}")
+        while last_obj_end > arr_start:
+            candidate = frag[: last_obj_end + 1].rstrip(", \r\n\t") + "]}"
+            candidate = re.sub(r",(\s*[}\]])", r"\1", candidate)
+            try:
+                parsed = json.loads(candidate)
+                if isinstance(parsed, dict) and parsed.get(array_key):
+                    return parsed
+            except json.JSONDecodeError:
+                pass
+            last_obj_end = frag.rfind("}", 0, last_obj_end)
     return None
 
 
@@ -339,7 +416,7 @@ def compute_target_section_bounds(
         if isinstance(ch, dict) and str(ch.get("translated_title") or ch.get("title") or "").strip()
     ]
     if len(clean_ch) >= 2:
-        n_ch = min(10, len(clean_ch))
+        n_ch = min(14, len(clean_ch))
         return max(2, min(n_ch, 4)), n_ch
 
     eff_dur = max(0.0, float(duration_sec or 0.0))
@@ -348,10 +425,85 @@ def compute_target_section_bounds(
     if segment_count <= 12 or (0.0 < eff_dur <= 60.0):
         return 1, 3
     if eff_dur <= 240.0 or segment_count <= 45:
-        return 2, 4
+        return 2, 6
     if eff_dur <= 900.0:
-        return 3, 6
-    return 4, 7
+        if segment_count >= 120 or eff_dur >= 420.0:
+            return 4, 12
+        return 3, 8
+    return 5, 14
+
+
+def parse_map_chunk_notes(
+    raw_text: str,
+    *,
+    fallback_lines: Sequence[str] = (),
+) -> tuple[str, list[dict[str, Any]]]:
+    """Map 단계 LLM 응답에서 청크 요지(chunk_gist)와 시간순 소주제 노트 목록을 추출합니다."""
+    parsed = _parse_json_object(raw_text)
+    topics_out: list[dict[str, Any]] = []
+    gist = ""
+
+    if isinstance(parsed, dict):
+        gist = re.sub(r"\s+", " ", str(parsed.get("chunk_gist") or parsed.get("gist") or "")).strip()
+        raw_topics = parsed.get("topics") or parsed.get("beats") or parsed.get("timeline") or []
+        if isinstance(raw_topics, list):
+            for item in raw_topics:
+                if not isinstance(item, dict):
+                    continue
+                ts_raw = item.get("start_time") or item.get("timestamp") or item.get("time")
+                ts_sec = parse_timestamp_to_sec(ts_raw)
+                title = re.sub(r"\s+", " ", str(item.get("title") or item.get("topic") or "")).strip()
+                detail = re.sub(r"\s+", " ", str(item.get("detail") or item.get("summary") or "")).strip()
+                facts = _clean_list_str(item.get("facts") or item.get("key_points") or [], limit=2)
+                if ts_sec is None and not title and not detail:
+                    continue
+                topics_out.append(
+                    {
+                        "start_sec": ts_sec if ts_sec is not None else 0.0,
+                        "start_time": format_timestamp_clock(ts_sec) if ts_sec is not None else str(ts_raw or "0:00"),
+                        "title": title or detail[:36],
+                        "detail": detail,
+                        "facts": facts,
+                    }
+                )
+
+    if not topics_out and raw_text:
+        for line in raw_text.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            m = _NUMBERED_TIMELINE_RE.match(s)
+            if m:
+                t_part, ts_str, d_part = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+                ts_sec = parse_timestamp_to_sec(ts_str)
+                if ts_sec is not None:
+                    topics_out.append(
+                        {
+                            "start_sec": ts_sec,
+                            "start_time": format_timestamp_clock(ts_sec),
+                            "title": t_part.strip(":- "),
+                            "detail": d_part,
+                            "facts": [],
+                        }
+                    )
+
+    if not topics_out and fallback_lines:
+        sample = _fit_lines_to_token_budget(fallback_lines, 180)
+        for ln in sample.splitlines():
+            ts_sec = parse_timestamp_to_sec(ln)
+            body = re.sub(r"^\[\d{1,2}:[0-5]\d(?::[0-5]\d)?\]\s*", "", ln).strip()
+            if body:
+                topics_out.append(
+                    {
+                        "start_sec": ts_sec if ts_sec is not None else 0.0,
+                        "start_time": format_timestamp_clock(ts_sec or 0.0),
+                        "title": body[:36],
+                        "detail": body[:110],
+                        "facts": [],
+                    }
+                )
+
+    return gist, topics_out
 
 
 def _tokenize_topic_terms(text: str) -> set[str]:

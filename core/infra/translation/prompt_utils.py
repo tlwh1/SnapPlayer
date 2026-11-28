@@ -506,7 +506,7 @@ def is_translation_specialized_model(model_name: Optional[str]) -> bool:
     return is_lightweight_translation_model(norm)
 
 
-def build_summary_json_schema(min_sections: int = 1, max_sections: int = 8) -> dict[str, Any]:
+def build_summary_json_schema(min_sections: int = 1, max_sections: int = 14) -> dict[str, Any]:
     """요약 타임라인 JSON 출력 구조를 GBNF 문법 수준으로 강제하는 스키마를 생성합니다."""
     lo = max(1, int(min_sections))
     hi = max(lo, int(max_sections))
@@ -527,6 +527,12 @@ def build_summary_json_schema(min_sections: int = 1, max_sections: int = 8) -> d
                         "minItems": 2,
                         "maxItems": 6,
                     },
+                    "takeaways": {
+                        "type": "array",
+                        "items": {"type": "string", "minLength": 4},
+                        "minItems": 1,
+                        "maxItems": 4,
+                    },
                     "timeline": {
                         "type": "array",
                         "items": {
@@ -538,7 +544,7 @@ def build_summary_json_schema(min_sections: int = 1, max_sections: int = 8) -> d
                                 "key_points": {
                                     "type": "array",
                                     "items": {"type": "string", "minLength": 2},
-                                    "maxItems": 3,
+                                    "maxItems": 2,
                                 },
                             },
                             "required": ["start_time", "title", "summary", "key_points"],
@@ -547,14 +553,48 @@ def build_summary_json_schema(min_sections: int = 1, max_sections: int = 8) -> d
                         "minItems": lo,
                         "maxItems": hi,
                     },
-                    "takeaways": {
+                },
+                "required": ["title", "category", "overview", "keywords", "takeaways", "timeline"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def build_summary_map_json_schema(max_topics: int = 6) -> dict[str, Any]:
+    """장편 대본 Map 단계(청크별 소주제·핵심 근거 추출) JSON 출력 스키마를 생성합니다."""
+    hi = max(2, int(max_topics))
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "video_chunk_topic_notes",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "chunk_gist": {"type": "string", "minLength": 4},
+                    "topics": {
                         "type": "array",
-                        "items": {"type": "string", "minLength": 4},
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "start_time": {"type": "string", "minLength": 3},
+                                "title": {"type": "string", "minLength": 2},
+                                "detail": {"type": "string", "minLength": 4},
+                                "facts": {
+                                    "type": "array",
+                                    "items": {"type": "string", "minLength": 2},
+                                    "maxItems": 2,
+                                },
+                            },
+                            "required": ["start_time", "title", "detail", "facts"],
+                            "additionalProperties": False,
+                        },
                         "minItems": 1,
-                        "maxItems": 4,
+                        "maxItems": hi,
                     },
                 },
-                "required": ["title", "category", "overview", "keywords", "timeline", "takeaways"],
+                "required": ["chunk_gist", "topics"],
                 "additionalProperties": False,
             },
         },

@@ -7,6 +7,7 @@ YouTube AI 요약처럼 타임스탬프 클릭으로 영상 해당 위치에 즉
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 from pathlib import Path
 import re
@@ -23,6 +24,7 @@ from core.domain.models import (
 )
 from core.infra.translation.prompt_utils import (
     build_summary_json_schema,
+    build_summary_map_json_schema,
     is_lightweight_translation_model,
     is_translation_specialized_model,
     is_translategemma_model,
@@ -32,10 +34,8 @@ from core.infra.translation.registry import TranslatorRegistry
 from core.infra.translation.scheduling import BACKGROUND, LIVE
 from core.logger import get_logger
 from core.service.summary_helpers import (
-    _MAP_CHUNK_TOKEN_BUDGET,
     _MAX_MAP_CHUNKS,
     _REDUCE_NOTES_TOKEN_BUDGET,
-    _SINGLE_PASS_TOKEN_BUDGET,
     _build_extractive_summary,
     _clean_list_str,
     _estimate_tokens,
@@ -60,6 +60,7 @@ from core.service.summary_helpers import (
     format_summary_markdown,
     format_timestamp_clock,
     localize_summary_headings,
+    parse_map_chunk_notes,
     parse_timestamp_to_sec,
     segment_transcript_by_topics,
 )
@@ -313,15 +314,19 @@ class VideoSummaryService:
         user_prompt: str,
         *,
         max_tokens: int,
+        slot_limit: int = 1536,
         work_priority: int = BACKGROUND,
         response_format: Optional[dict[str, Any]] = None,
     ) -> str:
-        """컨텍스트 예산 초과 에러 시 입력을 토큰 예산에 맞춰 단계적으로 축약 재시도합니다."""
+        """컨텍스트 예산 초과 에러 시 전 구간 분포를 보존한 채 단계적으로 축약 재시도합니다."""
         prompt_lines = user_prompt.splitlines()
+        cur_tokens = _estimate_tokens(user_prompt)
+        shrink_1 = max(240, min(int(cur_tokens * 0.72), max(340, slot_limit - _estimate_tokens(system_prompt) - max_tokens - 96)))
+        shrink_2 = max(180, int(shrink_1 * 0.72))
         attempts = [
             (user_prompt, max_tokens),
-            (_fit_lines_to_token_budget(prompt_lines, 340), min(max_tokens, 560)),
-            (_fit_lines_to_token_budget(prompt_lines, 240), min(max_tokens, 460)),
+            (_fit_lines_to_token_budget(prompt_lines, shrink_1), min(max_tokens, max(280, int(max_tokens * 0.85)))),
+            (_fit_lines_to_token_budget(prompt_lines, shrink_2), min(max_tokens, max(240, int(max_tokens * 0.7)))),
         ]
         last_exc: Optional[Exception] = None
         for idx, (prompt_body, tok_budget) in enumerate(attempts):
@@ -357,6 +362,280 @@ class VideoSummaryService:
             raise last_exc
         return ""
 
+    @staticmethod
+    def _clamp_prompt_to_slot(
+        system_prompt: str,
+        header_blocks: Sequence[str],
+        body_lines: Sequence[str],
+        *,
+        slot_limit: int,
+        desired_max_out: int,
+    ) -> tuple[str, int]:
+        """시스템 프롬프트+사용자 프롬프트+출력 토큰 합이 슬롯 컨텍스트 한도를 넘지 않도록 안전하게 맞춥니다."""
+        sys_tokens = _estimate_tokens(system_prompt)
+        header_text = "\n\n".join(b for b in header_blocks if b)
+        header_tokens = _estimate_tokens(header_text) if header_text else 0
+        # 48토큰 여유로 특수 토큰 및 템플릿 오버헤드(+32 등)를 흡수
+        body_budget = max(140, int(slot_limit) - sys_tokens - header_tokens - int(desired_max_out) - 48)
+        fitted_body = _fit_lines_to_token_budget(body_lines, body_budget)
+        user_prompt = "\n\n".join(p for p in (*header_blocks, fitted_body) if p)
+        used_prompt = sys_tokens + _estimate_tokens(user_prompt) + 36
+        eff_max_out = min(int(desired_max_out), max(220, int(slot_limit) - used_prompt))
+        return user_prompt, eff_max_out
+
+    def _map_chunk_topics(
+        self,
+        translator: TranslatorInterface,
+        *,
+        chunk_idx: int,
+        total_chunks: int,
+        chunk_lines: Sequence[str],
+        clean_title: str,
+        tgt_base: str,
+        tgt_lang_name: str,
+        slot_limit: int,
+        map_max_out: int,
+        work_priority: int,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """장편 대본의 단일 시간순 청크 전체를 읽고 소주제 전환과 핵심 근거를 추출합니다."""
+        if tgt_base == "ko":
+            map_sys = (
+                "당신은 영상 대본 분석가입니다. 주어진 시간순 대본 구간의 모든 내용을 빠짐없이 읽고, "
+                "화자가 다루는 **모든 세부 소주제(트렌드·단계·논점)와 구체적 근거**를 시간순 JSON으로 추출하십시오.\n"
+                "규칙:\n"
+                "- 구간의 요지(chunk_gist)를 1문장으로 정리하십시오.\n"
+                "- 대본에 등장하는 세부 주제 전환(번호 매긴 항목, 새 도구/사례/개념 도입)을 빠뜨리지 말고 1~6개의 topics로 추출하십시오.\n"
+                "- start_time은 해당 소주제가 시작되는 대본의 정확한 [M:SS] 타임스탬프를 사용하십시오.\n"
+                "- title은 자연스러운 한국어 명사구로 쓰되 핵심 영문·고유명사·트렌드명은 괄호로 병기할 수 있습니다(예: 일회용 소프트웨어(Disposable Software)).\n"
+                "- detail은 화자의 핵심 주장·인과관계를 1문장으로, facts는 수치·도구명·고유명사 등 구체 사실 0~2개를 담으십시오."
+            )
+            header = [f"영상 제목: {clean_title[:70]} | 구간 {chunk_idx}/{total_chunks}"]
+            body_header = "[대본 구간]"
+        else:
+            map_sys = (
+                f"You are a transcript analyst. Read the entire chronological transcript chunk carefully and extract "
+                f"EVERY distinct subtopic, trend, or argument shift in natural {tgt_lang_name} as JSON.\n"
+                "Rules:\n"
+                "- Summarize chunk_gist in 1 crisp sentence.\n"
+                "- Capture 1-6 distinct chronological topics without skipping late-chunk transitions.\n"
+                "- Use exact [M:SS] start_time from the chunk, concise noun-phrase title, 1-sentence detail, and 0-2 concrete facts."
+            )
+            header = [f"Video Title: {clean_title[:70]} | Chunk {chunk_idx}/{total_chunks}"]
+            body_header = "[Transcript Chunk]"
+
+        body_lines = [body_header, *chunk_lines]
+        user_prompt, eff_out = self._clamp_prompt_to_slot(
+            map_sys,
+            header,
+            body_lines,
+            slot_limit=slot_limit,
+            desired_max_out=map_max_out,
+        )
+        map_schema = build_summary_map_json_schema(max_topics=6)
+        try:
+            raw = self._call_chat_safe(
+                translator,
+                map_sys,
+                user_prompt,
+                max_tokens=eff_out,
+                slot_limit=slot_limit,
+                work_priority=work_priority,
+                response_format=map_schema,
+            )
+            return parse_map_chunk_notes(raw, fallback_lines=chunk_lines)
+        except Exception as exc:
+            logger.warning("요약 Map 청크(%d/%d) 추출 실패로 원문 대표선 폴백: %s", chunk_idx, total_chunks, exc)
+            return parse_map_chunk_notes("", fallback_lines=chunk_lines)
+
+    def _run_map_reduce_notes(
+        self,
+        translator: TranslatorInterface,
+        *,
+        lines: Sequence[tuple[float, str]],
+        clean_title: str,
+        tgt_base: str,
+        tgt_lang_name: str,
+        slot_limit: int,
+        work_priority: int,
+    ) -> tuple[list[str], list[dict[str, Any]]]:
+        """장편 대본 전체를 누락 없이 청크로 분할해 Map 분석을 수행하고 시간순 토픽 노트를 모읍니다."""
+        from core.service.summary_helpers import partition_lines_for_map
+
+        raw_lines = [text for _, text in lines]
+        if slot_limit >= 3072:
+            map_max_out = 520
+            chunk_budget = 1750
+        elif slot_limit >= 2048:
+            map_max_out = 380
+            chunk_budget = 1050
+        else:
+            map_max_out = 280
+            chunk_budget = 640
+
+        chunks = partition_lines_for_map(
+            raw_lines,
+            chunk_token_budget=chunk_budget,
+            max_chunks=_MAX_MAP_CHUNKS,
+            overlap_lines=1,
+        )
+        if not chunks:
+            return [], []
+
+        parallel_slots = int(getattr(translator, "_active_parallel_groups", getattr(translator, "_parallel_groups", 1)) or 1)
+        is_multi_slot = (
+            getattr(translator, "translator_id", "") == "openai_compat"
+            or (parallel_slots > 1 and len(chunks) > 1)
+        )
+
+        results: dict[int, tuple[str, list[dict[str, Any]]]] = {}
+        if is_multi_slot:
+            max_workers = min(4, len(chunks))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                fut_map = {
+                    pool.submit(
+                        self._map_chunk_topics,
+                        translator,
+                        chunk_idx=idx + 1,
+                        total_chunks=len(chunks),
+                        chunk_lines=chunk,
+                        clean_title=clean_title,
+                        tgt_base=tgt_base,
+                        tgt_lang_name=tgt_lang_name,
+                        slot_limit=slot_limit,
+                        map_max_out=map_max_out,
+                        work_priority=work_priority,
+                    ): idx
+                    for idx, chunk in enumerate(chunks)
+                }
+                for fut in concurrent.futures.as_completed(fut_map):
+                    idx = fut_map[fut]
+                    results[idx] = fut.result()
+        else:
+            for idx, chunk in enumerate(chunks):
+                results[idx] = self._map_chunk_topics(
+                    translator,
+                    chunk_idx=idx + 1,
+                    total_chunks=len(chunks),
+                    chunk_lines=chunk,
+                    clean_title=clean_title,
+                    tgt_base=tgt_base,
+                    tgt_lang_name=tgt_lang_name,
+                    slot_limit=slot_limit,
+                    map_max_out=map_max_out,
+                    work_priority=work_priority,
+                )
+
+        gists: list[str] = []
+        all_beats: list[dict[str, Any]] = []
+        seen_beat_keys: set[tuple[int, str]] = set()
+        for idx in range(len(chunks)):
+            gist, beats = results.get(idx, ("", []))
+            if gist:
+                gists.append(f"- 구간 {idx + 1}: {gist}" if tgt_base == "ko" else f"- Part {idx + 1}: {gist}")
+            for b in beats:
+                ts_bucket = int(round(float(b.get("start_sec") or 0.0) / 8.0))
+                title_key = _norm_dedup_key(str(b.get("title") or ""))[:20]
+                dedup_sig = (ts_bucket, title_key)
+                if dedup_sig in seen_beat_keys and title_key:
+                    continue
+                seen_beat_keys.add(dedup_sig)
+                all_beats.append(b)
+        all_beats.sort(key=lambda b: float(b.get("start_sec") or 0.0))
+        return gists, all_beats
+
+    @staticmethod
+    def _build_reduce_prompts(
+        *,
+        tgt_base: str,
+        tgt_lang_name: str,
+        clean_title: str,
+        eff_dur: float,
+        min_sections: int,
+        max_sections: int,
+        chap_trimmed: str,
+        gists: Sequence[str],
+        beats: Sequence[dict[str, Any]],
+        transcript_lines: Sequence[str],
+        is_map_reduced: bool,
+    ) -> tuple[str, list[str], list[str]]:
+        """전역 종합(Reduce) 또는 단일 패스용 시스템 프롬프트, 헤더, 본문 줄 목록을 구성합니다."""
+        if tgt_base == "ko":
+            sys_prompt = (
+                "타임스탬프가 포함된 영상 대본(또는 구간별 분석 노트)을 읽고, 전체 맥락과 모든 세부 소주제를 빠짐없이 담은 "
+                "자연스러운 한국어 JSON 객체로 요약하십시오.\n"
+                "JSON 스키마:\n"
+                "{\n"
+                '  "title": "#해시태그 없는 깔끔한 한국어 주제 제목 (입력 제목이 영어여도 한국어로 작성)",\n'
+                '  "category": "튜토리얼|강의|리뷰|인터뷰|정보|대화",\n'
+                '  "overview": "영상 전체가 다루는 핵심 주제·전체 구조(예: N가지 트렌드/단계)·핵심 관점을 **굵게** 강조한 간결한 2문장 전체 요약",\n'
+                '  "keywords": ["한국어_키워드1", "한국어_키워드2", "한국어_키워드3", "한국어_키워드4"],\n'
+                '  "takeaways": ["영상 전체를 관통하는 핵심 결론 1", "핵심 결론 2"],\n'
+                '  "timeline": [\n'
+                '    {"start_time": "M:SS", "title": "짧은 한국어 명사구 소제목 (핵심 영문·원어는 괄호 병기 가능)", "summary": "해당 소주제의 핵심 주장·원리를 **굵게** 강조한 1문장 요약", "key_points": ["구체 수치·도구·사례 (없으면 [])"]}\n'
+                "  ]\n"
+                "}\n"
+                f"필수 규칙:\n"
+                f"1. 시작(0:00)부터 끝({format_timestamp_clock(eff_dur)})까지 전 구간을 빠짐없이 다루며 {min_sections}~{max_sections}개의 시간순 소주제 구간을 생성하십시오.\n"
+                "2. 중·후반부의 서로 다른 소주제나 번호 매긴 항목(예: 트렌드 1~10, 단계 1~N)을 하나로 뭉개지 말고 각각 독립된 timeline 항목으로 분리하십시오.\n"
+                "3. 짧은 클립은 대사 한 줄씩 쪼개지 마십시오.\n"
+                "4. timeline[].title은 '~요/~다/~네/~하는 경우' 같은 문장 어미 없이 목차형 명사구로 작성하십시오. "
+                "고유 트렌드명이나 영문 핵심 개념이 중요할 때는 '슬롭 유지보수자(The Slop Maintainer)', '자체 호스팅(Self-hosting)'처럼 자연스럽게 병기하십시오.\n"
+                "5. summary는 title 단어를 반복하지 말고 핵심 인과관계·주장을 선명하게 담으며, key_points는 summary를 되풀이하지 말고 추가 수치·도구명·사례만 최대 2개 넣으십시오(없으면 []).\n"
+                "6. takeaways는 반드시 1~3개의 전체 결론을 작성하십시오."
+            )
+            headers = [f"제목: {clean_title[:80]} | 길이: {format_timestamp_clock(eff_dur)}"]
+            if chap_trimmed:
+                headers.append(f"[공식 챕터]\n{chap_trimmed}")
+            if is_map_reduced:
+                body_lines: list[str] = []
+                if gists:
+                    body_lines.append("[구간별 전체 흐름]")
+                    body_lines.extend(gists)
+                body_lines.append("[시간순 세부 소주제·근거 노트]")
+                for b in beats:
+                    ts = b.get("start_time") or format_timestamp_clock(float(b.get("start_sec") or 0.0))
+                    facts_str = f" | 근거: {', '.join(b['facts'])}" if b.get("facts") else ""
+                    body_lines.append(f"[{ts}] {b.get('title', '')}: {b.get('detail', '')}{facts_str}")
+            else:
+                body_lines = ["[전체 대본]", *transcript_lines]
+        else:
+            sys_prompt = (
+                f"Synthesize the timestamped transcript (or chronological topic notes) into a thorough, insightful {tgt_lang_name} JSON summary.\n"
+                "Schema:\n"
+                "{\n"
+                f'  "title": "clean main topic title in {tgt_lang_name} without #hashtags",\n'
+                f'  "category": "short category label in {tgt_lang_name}",\n'
+                f'  "overview": "crisp 2-sentence holistic overview in {tgt_lang_name} stating the video\'s full scope and thesis (**bold** key terms)",\n'
+                '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
+                f'  "takeaways": ["overarching conclusion 1 in {tgt_lang_name}", "conclusion 2 in {tgt_lang_name}"],\n'
+                '  "timeline": [\n'
+                f'    {{"start_time": "M:SS", "title": "concise noun-phrase TOC heading in {tgt_lang_name}", "summary": "1 crisp claim/mechanism sentence in {tgt_lang_name} (**bold** key terms)", "key_points": ["distinct concrete fact/stat or []"]}}\n'
+                "  ]\n"
+                "}\n"
+                f"Rules:\n"
+                f"1. Cover the ENTIRE video from 0:00 to {format_timestamp_clock(eff_dur)} with {min_sections}-{max_sections} chronological subtopic sections.\n"
+                "2. NEVER lump distinct middle/late topics or enumerated trends/steps into one vague section; keep each distinct topic as its own timeline item.\n"
+                "3. Format every timeline[].title as a compact noun-phrase TOC label (2-6 words), NEVER a full sentence. "
+                f"Write EVERY field in natural {tgt_lang_name}.\n"
+                "4. Never split short clips line-by-line, repeat title words in summary, or restate summary in key_points (max 2 items, or [])."
+            )
+            headers = [f"Title: {clean_title[:80]} | Duration: {format_timestamp_clock(eff_dur)}"]
+            if chap_trimmed:
+                headers.append(f"[Official Chapters]\n{chap_trimmed}")
+            if is_map_reduced:
+                body_lines = []
+                if gists:
+                    body_lines.append("[Section Flow]")
+                    body_lines.extend(gists)
+                body_lines.append("[Chronological Subtopic Notes]")
+                for b in beats:
+                    ts = b.get("start_time") or format_timestamp_clock(float(b.get("start_sec") or 0.0))
+                    facts_str = f" | Facts: {', '.join(b['facts'])}" if b.get("facts") else ""
+                    body_lines.append(f"[{ts}] {b.get('title', '')}: {b.get('detail', '')}{facts_str}")
+            else:
+                body_lines = ["[Full Transcript]", *transcript_lines]
+        return sys_prompt, headers, body_lines
+
     def _summarize_with_llm(
         self,
         translator: TranslatorInterface,
@@ -381,123 +660,92 @@ class VideoSummaryService:
 
         raw_slot_limit = getattr(translator, "max_prompt_token_budget", 1536)
         try:
-            slot_limit = int(raw_slot_limit) if raw_slot_limit is not None else 1536
+            slot_limit = max(512, int(raw_slot_limit) if raw_slot_limit is not None else 1536)
         except (TypeError, ValueError):
             slot_limit = 1536
 
-        use_dual_source = slot_limit >= 2048 and len(segments) <= 120
-        lines = self._build_timestamped_lines(
+        compact_lines = self._build_timestamped_lines(
             segments,
             target_lang=target_lang,
-            include_dual_source=use_dual_source,
+            include_dual_source=False,
         )
+        use_dual_source = slot_limit >= 2048 and len(segments) <= 120
+        lines = (
+            self._build_timestamped_lines(segments, target_lang=target_lang, include_dual_source=True)
+            if use_dual_source
+            else compact_lines
+        )
+
+        # 실제 유튜브 공식 챕터가 있을 때만 [공식 챕터] 힌트를 제공 (기계적 window 분할 주입으로 인한 토픽 왜곡 방지)
         chap_hint = self._format_chapters_hint(chapters)
-        if not chap_hint and slot_limit >= 2048 and len(segments) >= 6:
-            topic_buckets = segment_transcript_by_topics(
-                segments,
-                duration_sec=eff_dur,
-                target_lang=target_lang,
-                chapters=(),
-            )
-            if len(topic_buckets) >= 2:
-                window_prefix = "구간" if tgt_base == "ko" else "Window"
-                chap_hint = "\n".join(
-                    f"[{format_timestamp_clock(b_start)}] {window_prefix} {i}"
-                    for i, (b_start, _be, _bt, _grp) in enumerate(topic_buckets, start=1)
-                )
+        chap_trimmed = _fit_lines_to_token_budget(chap_hint.splitlines(), 140) if chap_hint else ""
 
-        chap_trimmed = _fit_lines_to_token_budget(chap_hint.splitlines(), 100) if chap_hint else ""
-        header_tokens = 35 + (_estimate_tokens(chap_trimmed) if chap_trimmed else 0)
         if slot_limit >= 3072:
-            content_budget = max(1400, 2200 - header_tokens)
-            max_out_tokens = 1100
-            target_anchors = 60
+            reduce_max_out = 1500
         elif slot_limit >= 2048:
-            content_budget = max(760, 920 - header_tokens)
-            max_out_tokens = 800
-            target_anchors = 36
+            reduce_max_out = 920
         else:
-            content_budget = max(410, 520 - header_tokens)
-            max_out_tokens = 720
-            target_anchors = 26
+            reduce_max_out = 580
 
-        fitted_context = self._build_chronological_digest(
-            lines,
-            token_budget=content_budget,
-            target_anchors=target_anchors,
+        # 전체 대본이 단일 패스 예산(슬롯 - 출력예산 - 시스템/헤더 오버헤드)에 온전히 들어가면 1회 추론,
+        # 초과 시 전 구간을 청크로 누락 없이 읽는 계층적 Map-Reduce 실행
+        single_pass_input_budget = max(320, slot_limit - reduce_max_out - 460)
+        full_tokens = _estimate_tokens("\n".join(t for _, t in lines))
+        if use_dual_source and full_tokens > single_pass_input_budget:
+            lines = compact_lines
+            full_tokens = _estimate_tokens("\n".join(t for _, t in lines))
+
+        gists: list[str] = []
+        beats: list[dict[str, Any]] = []
+        is_map_reduced = False
+        if full_tokens > single_pass_input_budget and len(lines) >= 8:
+            gists, beats = self._run_map_reduce_notes(
+                translator,
+                lines=lines,
+                clean_title=clean_title,
+                tgt_base=tgt_base,
+                tgt_lang_name=tgt_lang_name,
+                slot_limit=slot_limit,
+                work_priority=work_priority,
+            )
+            if beats:
+                is_map_reduced = True
+                if not chapters and eff_dur > 60.0:
+                    # Map 단계가 포착한 실제 소주제 수에 맞춰 목표 구간 범위를 동적으로 조율
+                    max_sections = min(14, max(max_sections, min(14, len(beats))))
+                    min_sections = min(
+                        max_sections,
+                        max(min_sections, min(len(beats), 8 if eff_dur >= 360.0 else 5)),
+                    )
+
+        reduce_sys, headers, body_lines = self._build_reduce_prompts(
+            tgt_base=tgt_base,
+            tgt_lang_name=tgt_lang_name,
+            clean_title=clean_title,
+            eff_dur=eff_dur,
+            min_sections=min_sections,
+            max_sections=max_sections,
+            chap_trimmed=chap_trimmed,
+            gists=gists,
+            beats=beats,
+            transcript_lines=[t for _, t in lines],
+            is_map_reduced=is_map_reduced,
         )
-        if use_dual_source and _estimate_tokens(fitted_context) > content_budget:
-            lines_compact = self._build_timestamped_lines(segments, target_lang=target_lang, include_dual_source=False)
-            fitted_context = self._build_chronological_digest(
-                lines_compact,
-                token_budget=content_budget,
-                target_anchors=target_anchors,
-            )
-
-        if tgt_base == "ko":
-            reduce_sys = (
-                "타임스탬프가 포함된 영상 대본을 자연스러운 한국어 JSON 객체로만 요약하십시오.\n"
-                "JSON 스키마:\n"
-                "{\n"
-                '  "title": "#해시태그 없는 깔끔한 한국어 주제 제목 (입력 제목이 영어여도 한국어로 작성)",\n'
-                '  "category": "튜토리얼|강의|리뷰|인터뷰|정보|대화",\n'
-                '  "overview": "핵심 용어를 **굵게** 강조한 간결한 2문장 한국어 전체 요약",\n'
-                '  "keywords": ["한국어_키워드1", "한국어_키워드2", "한국어_키워드3", "한국어_키워드4"],\n'
-                '  "timeline": [\n'
-                '    {"start_time": "M:SS", "title": "짧은 한국어 명사구 소제목 (문장 금지)", "summary": "핵심 원리·주장을 **굵게** 강조한 1문장 한국어 요약", "key_points": ["추가 구체 수치·사실 (없으면 [])"]}\n'
-                "  ],\n"
-                '  "takeaways": ["한국어 핵심 결론 1", "한국어 핵심 결론 2"]\n'
-                "}\n"
-                f"규칙: 시작부터 끝까지 제공된 타임스탬프만 사용하여 {min_sections}~{max_sections}개의 시간순 주제 구간을 생성하십시오. "
-                "짧은 클립을 대사 한 줄씩 쪼개지 마십시오. "
-                "구간 말머리(timeline[].title)는 '~요/~다/~네/~하는 경우' 같은 문장 어미 없이 목차형 핵심 명사구 조합으로 작성하십시오. "
-                "제목(title)·구간 말머리(timeline[].title)를 포함한 모든 JSON 텍스트 값은 영어 소제목으로 남기지 말고 반드시 자연스러운 한국어로 작성하십시오(고유명사·모델 코드명 제외). "
-                "summary는 title 단어를 반복하지 말고, key_points는 summary를 되풀이하지 마십시오(추가 수치·스펙·사례가 없으면 []). "
-                "실제 인물/도구명, 수치, 인과관계, 화자의 핵심 관점을 정확히 담으십시오."
-            )
-            user_parts = [
-                f"제목: {clean_title[:80]} | 길이: {format_timestamp_clock(eff_dur)}",
-            ]
-            if chap_trimmed:
-                label = "챕터" if chapters else "주제 구간"
-                user_parts.append(f"[{label}]\n{chap_trimmed}")
-            user_parts.append(f"[대본]\n{fitted_context}")
-        else:
-            cat_examples = f"short label in {tgt_lang_name}"
-            reduce_sys = (
-                f"Summarize the timestamped transcript in natural {tgt_lang_name} as structured JSON ONLY.\n"
-                "Schema:\n"
-                "{\n"
-                f'  "title": "clean main topic title in {tgt_lang_name} without #hashtags",\n'
-                f'  "category": "{cat_examples}",\n'
-                f'  "overview": "concise 2-sentence dense overview in {tgt_lang_name} (**bold** key terms)",\n'
-                '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
-                '  "timeline": [\n'
-                f'    {{"start_time": "M:SS", "title": "concise noun-phrase heading in {tgt_lang_name} (no full sentence)", "summary": "1 crisp mechanism/claim sentence in {tgt_lang_name} (**bold** key terms)", "key_points": ["distinct fact or [] if none"]}}\n'
-                "  ],\n"
-                f'  "takeaways": ["insight 1 in {tgt_lang_name}", "insight 2 in {tgt_lang_name}"]\n'
-                "}\n"
-                f"Rules: Create {min_sections}-{max_sections} chronological topic sections covering start to end using ONLY provided timestamps. "
-                "Format every timeline[].title as a compact noun-phrase TOC label (2-6 words), NEVER a conversational or full sentence. "
-                f"Write EVERY field value (including title, timeline[].title, overview, keywords, summary, key_points, takeaways) in natural {tgt_lang_name}; do NOT leave English titles or headings when {tgt_lang_name} is not English. "
-                "NEVER split short clips line-by-line. Never repeat title words in summary or restate summary in key_points (use [] when no extra concrete spec/number/fact). "
-                "Pack real named entities, numbers, causal links, and speaker stance."
-            )
-            user_parts = [
-                f"Title: {clean_title[:80]} | Duration: {format_timestamp_clock(eff_dur)}",
-            ]
-            if chap_trimmed:
-                label = "Chapters" if chapters else "Topic Windows"
-                user_parts.append(f"[{label}]\n{chap_trimmed}")
-            user_parts.append(f"[Transcript]\n{fitted_context}")
-        user_prompt = "\n\n".join(user_parts)
+        user_prompt, eff_reduce_out = self._clamp_prompt_to_slot(
+            reduce_sys,
+            headers,
+            body_lines,
+            slot_limit=slot_limit,
+            desired_max_out=reduce_max_out,
+        )
 
         schema_obj = build_summary_json_schema(min_sections=min_sections, max_sections=max_sections)
         raw_out = self._call_chat_safe(
             translator,
             reduce_sys,
             user_prompt,
-            max_tokens=max_out_tokens,
+            max_tokens=eff_reduce_out,
+            slot_limit=slot_limit,
             work_priority=work_priority,
             response_format=schema_obj,
         )
@@ -519,9 +767,16 @@ class VideoSummaryService:
             or parsed.get("items")
             or []
         )
-        min_spacing = 0.0 if (eff_dur <= 15.0 or max_sections <= 1) else max(6.0, eff_dur / float(max_sections + 1.5))
-        if chapters and len(chapters) >= 2:
+        # 40초 내외 소주제(예: 10가지 트렌드)가 과도하게 병합되지 않도록 최소 간격을 18초 이내로 제한
+        if eff_dur <= 15.0 or max_sections <= 1:
             min_spacing = 0.0
+        elif chapters and len(chapters) >= 2:
+            min_spacing = 0.0
+        elif eff_dur <= 60.0:
+            min_spacing = min(12.0, max(5.0, eff_dur / float(max_sections + 1.5)))
+        else:
+            min_spacing = min(18.0, max(6.0, eff_dur / float(max_sections * 3.0)))
+
         timeline_items = _normalize_timeline_items(
             raw_timeline,
             segments=segments,
@@ -540,10 +795,16 @@ class VideoSummaryService:
                 [item.title + " " + item.summary for item in timeline_items],
                 limit=5,
             )
-        takeaways = _clean_list_str(parsed.get("takeaways"), limit=4)
         overview = str(parsed.get("overview") or "").strip()
         if not overview:
             overview = f"{clean_title}의 주요 흐름을 {len(timeline_items)}개 핵심 타임라인으로 정리한 요약입니다."
+        takeaways = _clean_list_str(parsed.get("takeaways"), limit=4)
+        if not takeaways:
+            # JSON 잘림 등으로 takeaways가 비었을 때 마지막 구간·개요 기반으로 보강
+            if len(timeline_items) >= 2 and timeline_items[-1].summary:
+                takeaways = [timeline_items[-1].summary]
+            elif overview:
+                takeaways = [overview]
         parsed_title, _ = clean_summary_media_title(str(parsed.get("title") or ""), fallback=clean_title)
         parsed_title = localize_summary_headings(
             translator,

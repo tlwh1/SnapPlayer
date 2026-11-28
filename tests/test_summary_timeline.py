@@ -175,26 +175,39 @@ def test_long_transcript_uses_hierarchical_map_reduce(tmp_path: Path) -> None:
             )
         )
 
+    map_json = json.dumps(
+        {
+            "chunk_gist": "풍경 사진 노출 및 색감 보정 단계를 설명합니다.",
+            "topics": [
+                {"start_time": "0:00", "title": "도입 및 노출 설정", "detail": "기본 노출 균형을 맞춥니다.", "facts": []},
+                {"start_time": "10:00", "title": "후반 색감 보정", "detail": "HSL 균형을 조정합니다.", "facts": []},
+            ],
+        },
+        ensure_ascii=False,
+    )
     reduce_json = json.dumps(
         {
             "title": "장편 풍경 보정 마스터 클래스",
             "category": "강의",
             "overview": "전체 보정 파이프라인을 단계별로 다룹니다.",
             "keywords": ["노출", "색감"],
+            "takeaways": ["일관된 톤 유지"],
             "timeline": [
                 {"start_time": "0:00", "title": "도입 및 노출 설정", "summary": "기본 노출 정리", "key_points": []},
                 {"start_time": "10:00", "title": "후반 색감 보정", "summary": "HSL 균형 조정", "key_points": []},
             ],
-            "takeaways": ["일관된 톤 유지"],
         },
         ensure_ascii=False,
     )
-    class _SinglePassDigestStub(_StubTranslator):
+
+    class _HierarchicalMapReduceStub(_StubTranslator):
         def complete_chat(self, system_prompt: str, user_prompt: str, *, max_tokens: int = 384) -> str:
             self.calls.append((system_prompt, user_prompt, max_tokens))
+            if "chunk_gist" in system_prompt:
+                return map_json
             return reduce_json
 
-    stub = _SinglePassDigestStub()
+    stub = _HierarchicalMapReduceStub()
     svc = VideoSummaryService(
         settings=AppSettings(),
         translator_registry=_StubRegistry(stub),  # type: ignore[arg-type]
@@ -206,7 +219,9 @@ def test_long_transcript_uses_hierarchical_map_reduce(tmp_path: Path) -> None:
         media_title="Masterclass",
         duration_sec=1200.0,
     )
-    assert len(stub.calls) == 1  # 장편 대본도 1회 압축 다이제스트 추론으로 지연 최소화
+    assert len(stub.calls) >= 2  # 장편 대본은 Map(전 구간 청크 분석) -> Reduce(전역 종합) 순으로 실행
+    assert any("chunk_gist" in call[0] for call in stub.calls[:-1])
+    assert "chunk_gist" not in stub.calls[-1][0]
     assert res["summary"]["generator_mode"] == "ai"
     assert len(res["summary"]["timeline"]) == 2
 
@@ -388,7 +403,25 @@ def test_map_reduce_stays_within_1536_token_slot_budget_and_translates_fallback(
         def complete_chat(self, system_prompt: str, user_prompt: str, *, max_tokens: int = 384) -> str:
             est_prompt = _estimate_tokens(system_prompt) + _estimate_tokens(user_prompt) + 32
             assert est_prompt + max_tokens <= 1536, f"Token budget exceeded: {est_prompt} + {max_tokens} > 1536"
-            return super().complete_chat(system_prompt, user_prompt, max_tokens=max_tokens)
+            self.calls.append((system_prompt, user_prompt, max_tokens))
+            if "chunk_gist" in system_prompt:
+                return json.dumps(
+                    {
+                        "chunk_gist": "35mm 필름 사진 비용과 노출 관리를 다룹니다.",
+                        "topics": [
+                            {
+                                "start_time": "0:00",
+                                "title": "필름 사진 비용",
+                                "detail": "35mm 필름 촬영 비용 증가와 노출 관리의 중요성을 설명합니다.",
+                                "facts": ["35mm 필름"],
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+            if self.responses:
+                return self.responses.pop(0)
+            return ""
 
     # 300개 장문 한국어/영어 혼합 세그먼트 -> 1536 토큰 슬롯 초과 없이 Map-Reduce 성공 검증
     segs: list[SubtitleSegment] = []
@@ -435,7 +468,7 @@ def test_map_reduce_stays_within_1536_token_slot_budget_and_translates_fallback(
     )
     assert res["summary"]["generator_mode"] == "ai"
     assert res["summary"]["title"] == "필름 사진의 현실과 비용"
-    assert len(stub.calls) == 1
+    assert len(stub.calls) >= 2  # Map 청크 분석 + Reduce 종합 모두 1536 슬롯 내에서 완료
 
     # 스트리밍 중 번역 특화(E2B) 모델 사용 시 12B 모델 스왑(핑퐁 병목) 없이 즉시 translate_batch 폴백 검증
     e2b_stub = _CtxEnforcingTranslator()
@@ -1139,4 +1172,147 @@ def test_media_title_translate_endpoint_and_cache(tmp_path: Path, monkeypatch) -
     assert r3.json()["translated_title"] == "니콘 Z8 실사용 리뷰"
     assert r3.json()["translated"] is False
     assert len(chat_calls) == 1
+
+
+def test_fit_lines_to_token_budget_preserves_full_span_without_tail_drop() -> None:
+    """토큰 예산을 초과해도 초반만 남기고 후반부를 절단하지 않고 0%~100% 구간을 균등 보존해야 합니다."""
+    from core.service.summary_helpers import _estimate_tokens, _fit_lines_to_token_budget
+
+    lines = [
+        f"[{i // 6}:{i % 6}0] 구간 {i}번에서는 새로운 기술 트렌드와 구체적인 사례를 설명하고 있습니다."
+        for i in range(80)
+    ]
+    fitted = _fit_lines_to_token_budget(lines, 520)
+    assert _estimate_tokens(fitted) <= 520
+    assert "구간 0번" in fitted
+    assert "구간 79번" in fitted
+    assert any(f"구간 {k}번" in fitted for k in range(30, 50))
+
+
+def test_dense_10_trend_video_map_reduce_captures_all_subtopics_to_end(tmp_path: Path) -> None:
+    """11분대 271문장·10개 트렌드 장편 영상에서 후반부 누락·구간 병합 없이 10개 소주제를 모두 보존하는지 검증합니다."""
+    from core.service.summary_helpers import compute_target_section_bounds
+
+    # 11:38(698초), 271세그먼트 기준 4~12구간 허용 확인
+    assert compute_target_section_bounds(698.3, 271) == (4, 12)
+
+    trend_anchors = [
+        (73.0, "1번 트렌드 슬롭 유지보수자(The Slop Maintainer) 역할이 부상합니다."),
+        (136.0, "2번 트렌드 오픈소스의 위기(Open-source Slop)와 저품질 PR 문제입니다."),
+        (200.0, "3번 트렌드 일회용 소프트웨어(Disposable Software)로 SaaS가 대체됩니다."),
+        (245.0, "4번 트렌드 제로 의존성 미니멀리즘(Zero-dependency Minimalism) 확산입니다."),
+        (315.0, "5번 트렌드 AI 에이전트와 하네스(AI Agents & Harnesses) 제어가 중요해집니다."),
+        (427.0, "6번 트렌드 RAMageddon으로 고대역폭 메모리 수요와 RAM 가격이 폭등합니다."),
+        (468.0, "7번 트렌드 자체 호스팅(Self-hosting)으로 클라우드 비용을 절감합니다."),
+        (527.0, "8번 트렌드 우주 데이터 센터(Data Centers in Space) 배치가 시도됩니다."),
+        (570.0, "9번 트렌드 취약점 헝거 게임(Vulnerability Hunger Games)으로 보안이 험난해집니다."),
+        (612.0, "10번 트렌드 로봇(Robots)과 VR 원격 조종 가사 로봇 시대가 열립니다."),
+    ]
+    segs: list[SubtitleSegment] = []
+    for i in range(271):
+        start = round(i * (695.0 / 271.0), 2)
+        end = round(start + 2.3, 2)
+        text = f"일반 해설 문장 {i + 1}번에서는 소프트웨어 생태계의 변화와 개발자 환경을 계속 설명합니다."
+        for anchor_sec, anchor_txt in trend_anchors:
+            if abs(start - anchor_sec) < 1.4:
+                text = anchor_txt
+                break
+        segs.append(
+            SubtitleSegment(
+                index=i + 1,
+                start_sec=start,
+                end_sec=end,
+                source_text=f"English line {i + 1}",
+                translated_text=text,
+                source_lang="en",
+                target_lang="ko",
+            )
+        )
+
+    map_prompts: list[str] = []
+    reduce_prompts: list[str] = []
+
+    class _Trend4kLLM(TranslatorInterface):
+        translator_id = "qwen3_4b_4k"
+        max_prompt_token_budget = 4096
+
+        def translate_batch(self, texts, *, source_lang, target_lang, context_before=None, glossary=None):
+            return list(texts)
+
+        def complete_chat(self, system_prompt, user_prompt, *, max_tokens=512, work_priority=20, response_format=None):
+            if "chunk_gist" in system_prompt:
+                map_prompts.append(user_prompt)
+                topics = []
+                for anchor_sec, anchor_txt in trend_anchors:
+                    mm = int(anchor_sec // 60)
+                    ss = int(anchor_sec % 60)
+                    ts_tag = f"[{mm}:{ss:02d}]"
+                    if ts_tag in user_prompt or anchor_txt[:12] in user_prompt:
+                        topics.append(
+                            {
+                                "start_time": f"{mm}:{ss:02d}",
+                                "title": anchor_txt.split("(", 1)[0].replace("번 트렌드 ", "").strip()
+                                + "("
+                                + anchor_txt.split("(", 1)[1].split(")", 1)[0]
+                                + ")",
+                                "detail": anchor_txt,
+                                "facts": [],
+                            }
+                        )
+                if not topics:
+                    topics = [{"start_time": "0:00", "title": "2027년 소프트웨어 변화", "detail": "도입 설명", "facts": []}]
+                return json.dumps({"chunk_gist": f"구간 {len(map_prompts)} 흐름", "topics": topics}, ensure_ascii=False)
+
+            reduce_prompts.append(user_prompt)
+            return json.dumps(
+                {
+                    "title": "2027년 소프트웨어 업계 10대 기술 트렌드",
+                    "category": "정보",
+                    "overview": "이 영상은 2027년을 앞두고 소프트웨어 업계가 겪는 변화와 **10가지 기술 트렌드**를 다룹니다. **슬롭 유지보수자**부터 **로봇**까지 개발 환경의 전환점을 짚습니다.",
+                    "keywords": ["슬롭 유지보수자", "일회용 소프트웨어", "RAMageddon", "자체 호스팅"],
+                    "takeaways": ["AI 코드 관리와 도메인 하네스 설계 역량이 핵심 경쟁력이 됩니다."],
+                    "timeline": [
+                        {
+                            "start_time": f"{int(sec // 60)}:{int(sec % 60):02d}",
+                            "title": txt.split("트렌드 ", 1)[1].split(")", 1)[0] + ")",
+                            "summary": txt,
+                            "key_points": [],
+                        }
+                        for sec, txt in trend_anchors
+                    ],
+                },
+                ensure_ascii=False,
+            )
+
+    svc = VideoSummaryService(
+        settings=AppSettings(models_cache_dir=str(tmp_path)),
+        translator_registry=_StubRegistry(_Trend4kLLM()),  # type: ignore[arg-type]
+        summary_repo=SqliteSummaryRepository(tmp_path / "trend10.db"),
+    )
+    res = svc.generate_summary(
+        segments=segs,
+        media_identity="fireship_2027.mp4",
+        media_title="The wild world of tech in 2027",
+        duration_sec=698.3,
+        target_lang="ko",
+    )
+
+    assert len(map_prompts) >= 3
+    joined_map = "\n".join(map_prompts)
+    assert "우주 데이터 센터" in joined_map
+    assert "취약점 헝거 게임" in joined_map
+    assert "로봇(Robots)" in joined_map
+    assert len(reduce_prompts) == 1
+    assert "우주 데이터 센터" in reduce_prompts[0]
+    assert "로봇(Robots)" in reduce_prompts[0]
+    # 기계적 window 분할 힌트가 주입되지 않아야 함
+    assert "[주제 구간]" not in reduce_prompts[0]
+
+    summary = res["summary"]
+    assert summary["generator_mode"] == "ai"
+    # 41~45초 간격의 10개 트렌드가 min_spacing에 의해 병합되지 않고 모두 보존되어야 함
+    assert len(summary["timeline"]) == 10
+    assert len(summary["takeaways"]) >= 1
+    assert "로봇" in summary["timeline"][-1]["title"]
+
 
