@@ -401,24 +401,26 @@ class VideoSummaryService:
         if tgt_base == "ko":
             map_sys = (
                 "당신은 영상 대본 분석가입니다. 주어진 시간순 대본 구간의 모든 내용을 빠짐없이 읽고, "
-                "화자가 다루는 **모든 세부 소주제(트렌드·단계·논점)와 구체적 근거**를 시간순 JSON으로 추출하십시오.\n"
+                "화자가 다루는 **실질적인 세부 소주제(트렌드·단계·도구·논점)와 핵심 근거**를 시간순 JSON으로 추출하십시오.\n"
                 "규칙:\n"
-                "- 구간의 요지(chunk_gist)를 1문장으로 정리하십시오.\n"
-                "- 대본에 등장하는 세부 주제 전환(번호 매긴 항목, 새 도구/사례/개념 도입)을 빠뜨리지 말고 1~6개의 topics로 추출하십시오.\n"
-                "- start_time은 해당 소주제가 시작되는 대본의 정확한 [M:SS] 타임스탬프를 사용하십시오.\n"
-                "- title은 자연스러운 한국어 명사구로 쓰되 핵심 영문·고유명사·트렌드명은 괄호로 병기할 수 있습니다(예: 일회용 소프트웨어(Disposable Software)).\n"
-                "- detail은 화자의 핵심 주장·인과관계를 1문장으로, facts는 수치·도구명·고유명사 등 구체 사실 0~2개를 담으십시오."
+                "- 구간의 요지(chunk_gist)를 1문장(60자 내외)으로 간결히 정리하십시오(영상 전체 주제 수·개요 선언이 있으면 반드시 포함).\n"
+                "- 대본의 핵심 소주제 전환(번호 매긴 항목, 새 도구·사례·개념 도입)을 빠짐없이 1~4개의 topics로 추출하십시오.\n"
+                "- 도입부 예고(티저 나열)는 1개 항목으로만 묶고, 스폰서/후원 멘트·구독 요청·끝인사는 제외하십시오.\n"
+                "- start_time은 해당 소주제가 본격 시작되는 [M:SS] 타임스탬프를 사용하십시오.\n"
+                "- title은 간결한 한국어 명사구로 쓰되 핵심 영문·트렌드명·제품명은 괄호 병기 가능(예: '한글 주제명(English Term)'). 고유명사는 대본 표기를 유지하십시오.\n"
+                "- detail은 핵심 주장·인과관계 1문장(50자 내외), facts는 추가 수치·도구명 0~1개만 넣으십시오."
             )
             header = [f"영상 제목: {clean_title[:70]} | 구간 {chunk_idx}/{total_chunks}"]
             body_header = "[대본 구간]"
         else:
             map_sys = (
                 f"You are a transcript analyst. Read the entire chronological transcript chunk carefully and extract "
-                f"EVERY distinct subtopic, trend, or argument shift in natural {tgt_lang_name} as JSON.\n"
+                f"EVERY substantive subtopic, trend, or argument shift in natural {tgt_lang_name} as JSON.\n"
                 "Rules:\n"
-                "- Summarize chunk_gist in 1 crisp sentence.\n"
-                "- Capture 1-6 distinct chronological topics without skipping late-chunk transitions.\n"
-                "- Use exact [M:SS] start_time from the chunk, concise noun-phrase title, 1-sentence detail, and 0-2 concrete facts."
+                "- Summarize chunk_gist in 1 crisp short sentence (include overall scope/count if stated).\n"
+                "- Capture 1-4 distinct chronological topics without skipping late-chunk transitions.\n"
+                "- Group opening teaser previews into 1 intro note; skip sponsor reads, ads, and outro sign-offs.\n"
+                "- Use exact [M:SS] start_time, concise noun-phrase title, 1 crisp short detail sentence, and 0-1 concrete fact."
             )
             header = [f"Video Title: {clean_title[:70]} | Chunk {chunk_idx}/{total_chunks}"]
             body_header = "[Transcript Chunk]"
@@ -431,7 +433,7 @@ class VideoSummaryService:
             slot_limit=slot_limit,
             desired_max_out=map_max_out,
         )
-        map_schema = build_summary_map_json_schema(max_topics=6)
+        map_schema = build_summary_map_json_schema(max_topics=4)
         try:
             raw = self._call_chat_safe(
                 translator,
@@ -463,14 +465,14 @@ class VideoSummaryService:
 
         raw_lines = [text for _, text in lines]
         if slot_limit >= 3072:
-            map_max_out = 520
-            chunk_budget = 1750
-        elif slot_limit >= 2048:
-            map_max_out = 380
+            map_max_out = 1000
             chunk_budget = 1050
+        elif slot_limit >= 2048:
+            map_max_out = 540
+            chunk_budget = 720
         else:
-            map_max_out = 280
-            chunk_budget = 640
+            map_max_out = 360
+            chunk_budget = 540
 
         chunks = partition_lines_for_map(
             raw_lines,
@@ -571,17 +573,17 @@ class VideoSummaryService:
                 '  "keywords": ["한국어_키워드1", "한국어_키워드2", "한국어_키워드3", "한국어_키워드4"],\n'
                 '  "takeaways": ["영상 전체를 관통하는 핵심 결론 1", "핵심 결론 2"],\n'
                 '  "timeline": [\n'
-                '    {"start_time": "M:SS", "title": "짧은 한국어 명사구 소제목 (핵심 영문·원어는 괄호 병기 가능)", "summary": "해당 소주제의 핵심 주장·원리를 **굵게** 강조한 1문장 요약", "key_points": ["구체 수치·도구·사례 (없으면 [])"]}\n'
+                '    {"start_time": "M:SS", "title": "짧은 한국어 명사구 소제목 (핵심 영문·원어는 괄호 병기 가능)", "summary": "핵심 주장·원리를 **굵게** 강조한 간결한 1문장 요약 (55자 내외)", "key_points": ["summary에 없는 구체 수치·사례 0~1개 (없으면 [])"]}\n'
                 "  ]\n"
                 "}\n"
                 f"필수 규칙:\n"
-                f"1. 시작(0:00)부터 끝({format_timestamp_clock(eff_dur)})까지 전 구간을 빠짐없이 다루며 {min_sections}~{max_sections}개의 시간순 소주제 구간을 생성하십시오.\n"
-                "2. 중·후반부의 서로 다른 소주제나 번호 매긴 항목(예: 트렌드 1~10, 단계 1~N)을 하나로 뭉개지 말고 각각 독립된 timeline 항목으로 분리하십시오.\n"
-                "3. 짧은 클립은 대사 한 줄씩 쪼개지 마십시오.\n"
+                f"1. 시작부터 끝({format_timestamp_clock(eff_dur)})까지 전 구간을 균형 있게 다루며 {min_sections}~{max_sections}개의 실질 소주제 구간을 생성하십시오.\n"
+                "2. 초반 목차 예고(예: 'N가지 트렌드 소개')는 overview에 녹이고 별도 구간으로 빼지 마십시오. 본문에서 각 주제(트렌드 1~10, 제품·기능별 전환 등)가 실제로 다뤄지는 시점을 기준으로 후반부까지 독립 항목으로 분리하십시오.\n"
+                "3. 짧은 클립은 대사 한 줄씩 쪼개지 말고, 스폰서·후원 감사·구독 유도·끝인사는 timeline에서 제외하십시오.\n"
                 "4. timeline[].title은 '~요/~다/~네/~하는 경우' 같은 문장 어미 없이 목차형 명사구로 작성하십시오. "
-                "고유 트렌드명이나 영문 핵심 개념이 중요할 때는 '슬롭 유지보수자(The Slop Maintainer)', '자체 호스팅(Self-hosting)'처럼 자연스럽게 병기하십시오.\n"
-                "5. summary는 title 단어를 반복하지 말고 핵심 인과관계·주장을 선명하게 담으며, key_points는 summary를 되풀이하지 말고 추가 수치·도구명·사례만 최대 2개 넣으십시오(없으면 []).\n"
-                "6. takeaways는 반드시 1~3개의 전체 결론을 작성하십시오."
+                "핵심 원어·트렌드명이 중요할 때는 '한글 주제명(English Term)' 형식으로 괄호 병기할 수 있습니다.\n"
+                "5. summary는 1문장으로 간결하게 핵심만 담고, key_points는 summary를 되풀이하지 말고 추가 수치·고유 사례가 있을 때만 1개 작성하고 없으면 []로 두십시오.\n"
+                "6. overview는 2문장으로 영상 전체의 주제·구성(예: N가지 트렌드/핵심 관점)을 선명하게 요약하고, takeaways는 1~2개의 핵심 결론을 작성하십시오."
             )
             headers = [f"제목: {clean_title[:80]} | 길이: {format_timestamp_clock(eff_dur)}"]
             if chap_trimmed:
@@ -609,15 +611,14 @@ class VideoSummaryService:
                 '  "keywords": ["tag1", "tag2", "tag3", "tag4"],\n'
                 f'  "takeaways": ["overarching conclusion 1 in {tgt_lang_name}", "conclusion 2 in {tgt_lang_name}"],\n'
                 '  "timeline": [\n'
-                f'    {{"start_time": "M:SS", "title": "concise noun-phrase TOC heading in {tgt_lang_name}", "summary": "1 crisp claim/mechanism sentence in {tgt_lang_name} (**bold** key terms)", "key_points": ["distinct concrete fact/stat or []"]}}\n'
+                f'    {{"start_time": "M:SS", "title": "concise noun-phrase TOC heading in {tgt_lang_name}", "summary": "1 crisp claim sentence in {tgt_lang_name} (**bold** key terms)", "key_points": ["at most 1 distinct stat/fact or []"]}}\n'
                 "  ]\n"
                 "}\n"
                 f"Rules:\n"
-                f"1. Cover the ENTIRE video from 0:00 to {format_timestamp_clock(eff_dur)} with {min_sections}-{max_sections} chronological subtopic sections.\n"
-                "2. NEVER lump distinct middle/late topics or enumerated trends/steps into one vague section; keep each distinct topic as its own timeline item.\n"
-                "3. Format every timeline[].title as a compact noun-phrase TOC label (2-6 words), NEVER a full sentence. "
-                f"Write EVERY field in natural {tgt_lang_name}.\n"
-                "4. Never split short clips line-by-line, repeat title words in summary, or restate summary in key_points (max 2 items, or [])."
+                f"1. Cover the ENTIRE video evenly from start to {format_timestamp_clock(eff_dur)} with {min_sections}-{max_sections} substantive subtopic sections.\n"
+                "2. Do not spend multiple items on opening teaser previews; anchor each trend/feature/topic where it is substantively discussed in the main body, including late-video topics.\n"
+                "3. Exclude sponsor reads, subscribe calls, and outro sign-offs. Format timeline[].title as a compact noun-phrase TOC label (2-6 words), NEVER a full sentence.\n"
+                f"4. Write EVERY field in natural {tgt_lang_name}. Keep summary concise (1 sentence) and leave key_points as [] unless there is a distinct concrete stat/fact."
             )
             headers = [f"Title: {clean_title[:80]} | Duration: {format_timestamp_clock(eff_dur)}"]
             if chap_trimmed:
@@ -710,6 +711,8 @@ class VideoSummaryService:
             )
             if beats:
                 is_map_reduced = True
+                if slot_limit >= 3072:
+                    reduce_max_out = 1750
                 if not chapters and eff_dur > 60.0:
                     # Map 단계가 포착한 실제 소주제 수에 맞춰 목표 구간 범위를 동적으로 조율
                     max_sections = min(14, max(max_sections, min(14, len(beats))))

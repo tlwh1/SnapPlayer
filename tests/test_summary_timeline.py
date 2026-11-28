@@ -1316,3 +1316,26 @@ def test_dense_10_trend_video_map_reduce_captures_all_subtopics_to_end(tmp_path:
     assert "로봇" in summary["timeline"][-1]["title"]
 
 
+def test_korean_inflected_redundant_key_point_pruning() -> None:
+    """조사·어미 활용이 달라져도 요약 문장과 어근이 겹치는 동어반복 key_points를 제거해야 합니다."""
+    from core.service.summary_helpers import _is_redundant_summary_point
+
+    assert (
+        _is_redundant_summary_point(
+            "지퍼 추가로 물리적 수리 가능",
+            "화면 제어와 물리적 수리 구조",
+            "와이파이로 제어되며 지퍼를 추가해 청소와 운송 시 수리 용이성을 확보한다.",
+        )
+        is True
+    )
+    assert (
+        _is_redundant_summary_point(
+            "DDR5 32G 2025년 100달러 → 2027년 400달러 초과",
+            "램 기근(RAM Shortage)",
+            "AI GPU의 메모리 수요 증가로 RAM 가격이 급등한다.",
+        )
+        is False
+    )
+
+
+

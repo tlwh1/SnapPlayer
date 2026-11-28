@@ -58,7 +58,7 @@ _HAS_LATIN_WORD_RE = re.compile(r"[A-Za-z]{3,}")
 _SINGLE_PASS_TOKEN_BUDGET = 500
 _MAP_CHUNK_TOKEN_BUDGET = 430
 _REDUCE_NOTES_TOKEN_BUDGET = 470
-_MAX_MAP_CHUNKS = 12
+_MAX_MAP_CHUNKS = 16
 
 
 def _estimate_tokens(text: str) -> int:
@@ -529,8 +529,15 @@ def _is_redundant_summary_point(point: str, title: str, summary: str) -> bool:
     ref_terms = _tokenize_topic_terms(f"{title} {summary}")
     if p_terms and ref_terms:
         overlap = len(p_terms & ref_terms) / float(len(p_terms))
-        if overlap >= 0.78:
+        if overlap >= 0.72:
             return True
+        # 한국어 조사·어미 활용('추가로' vs '추가해') 차이에도 핵심 어근 반복을 감지
+        p_stems = {t[:2] for t in p_terms if len(t) >= 2}
+        ref_stems = {t[:2] for t in ref_terms if len(t) >= 2}
+        if p_stems and ref_stems:
+            stem_overlap = len(p_stems & ref_stems) / float(len(p_stems))
+            if stem_overlap >= 0.78 and len(pk) <= 36:
+                return True
     return False
 
 

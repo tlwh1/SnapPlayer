@@ -531,7 +531,7 @@ def build_summary_json_schema(min_sections: int = 1, max_sections: int = 14) -> 
                         "type": "array",
                         "items": {"type": "string", "minLength": 4},
                         "minItems": 1,
-                        "maxItems": 4,
+                        "maxItems": 2,
                     },
                     "timeline": {
                         "type": "array",
@@ -544,7 +544,7 @@ def build_summary_json_schema(min_sections: int = 1, max_sections: int = 14) -> 
                                 "key_points": {
                                     "type": "array",
                                     "items": {"type": "string", "minLength": 2},
-                                    "maxItems": 2,
+                                    "maxItems": 1,
                                 },
                             },
                             "required": ["start_time", "title", "summary", "key_points"],
@@ -561,7 +561,7 @@ def build_summary_json_schema(min_sections: int = 1, max_sections: int = 14) -> 
     }
 
 
-def build_summary_map_json_schema(max_topics: int = 6) -> dict[str, Any]:
+def build_summary_map_json_schema(max_topics: int = 4) -> dict[str, Any]:
     """장편 대본 Map 단계(청크별 소주제·핵심 근거 추출) JSON 출력 스키마를 생성합니다."""
     hi = max(2, int(max_topics))
     return {
@@ -584,7 +584,7 @@ def build_summary_map_json_schema(max_topics: int = 6) -> dict[str, Any]:
                                 "facts": {
                                     "type": "array",
                                     "items": {"type": "string", "minLength": 2},
-                                    "maxItems": 2,
+                                    "maxItems": 1,
                                 },
                             },
                             "required": ["start_time", "title", "detail", "facts"],
