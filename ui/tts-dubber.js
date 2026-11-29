@@ -779,10 +779,16 @@
 
     const gender = String(seg?.speaker_gender || "").trim().toLowerCase();
     const segVoice = String(seg?.voice_id || "").trim().toUpperCase();
-    if (gender === "female" && (prefFemale !== "F2" || !isValidConcreteVoiceId(segVoice, "supertonic"))) {
+    if (
+      gender === "female" &&
+      (prefFemale !== "F2" || !isValidConcreteVoiceId(segVoice, "supertonic") || segVoice === "F2" || (segVoice === "F1" && (!spk || spk === "S1")))
+    ) {
       return prefFemale;
     }
-    if (gender === "male" && (prefMale !== "M3" || !isValidConcreteVoiceId(segVoice, "supertonic"))) {
+    if (
+      gender === "male" &&
+      (prefMale !== "M3" || !isValidConcreteVoiceId(segVoice, "supertonic") || segVoice === "M3")
+    ) {
       return prefMale;
     }
     if (isValidConcreteVoiceId(segVoice, "supertonic")) {

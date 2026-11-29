@@ -296,11 +296,11 @@ def extract_speaker_embedding(
 
 _FEMALE_VOICE_HIGH_PREF = ("F2", "F4", "F1", "F3", "F5")
 _FEMALE_VOICE_MID_PREF = ("F2", "F1", "F4", "F3", "F5")
-_FEMALE_VOICE_LOW_PREF = ("F3", "F5", "F2", "F1", "F4")
+_FEMALE_VOICE_LOW_PREF = ("F2", "F3", "F5", "F1", "F4")
 
-_MALE_VOICE_HIGH_PREF = ("M1", "M3", "M2", "M4", "M5")
+_MALE_VOICE_HIGH_PREF = ("M3", "M1", "M2", "M4", "M5")
 _MALE_VOICE_MID_PREF = ("M3", "M1", "M4", "M2", "M5")
-_MALE_VOICE_LOW_PREF = ("M4", "M5", "M2", "M3", "M1")
+_MALE_VOICE_LOW_PREF = ("M3", "M4", "M5", "M2", "M1")
 
 
 @dataclass(frozen=True)

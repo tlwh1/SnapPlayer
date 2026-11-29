@@ -321,14 +321,16 @@ def test_gender_classification_and_distinct_voice_assignment() -> None:
     assert pred_f.gender == "female"
     assert pred_m.gender == "male"
 
-    # 3) 같은 성별 다중 화자 시 미사용 성우 자동 순환 배정 검증
+    # 3) 같은 성별 다중 화자 시 미사용 성우 자동 순환 배정 및 첫 화자 기본 F2/M3 검증
     v1 = select_voice_for_cluster("female", 238.0, used_voices=set(), speaker_label="S1")
     v2 = select_voice_for_cluster("female", 235.0, used_voices={v1}, speaker_label="S3")
+    assert v1 == "F2"
     assert v1 != v2
     assert v1.startswith("F") and v2.startswith("F")
 
     m1 = select_voice_for_cluster("male", 104.0, used_voices=set(), speaker_label="S2")
     m2 = select_voice_for_cluster("male", 142.0, used_voices={m1}, speaker_label="S4")
+    assert m1 == "M3"
     assert m1 != m2
     assert m1.startswith("M") and m2.startswith("M")
 

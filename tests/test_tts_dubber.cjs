@@ -171,6 +171,32 @@ test("resolveSegmentVoiceId & auto mode send per-speaker voice_id per segment", 
     ),
     "F4"
   );
+  // 남·여 자동(auto) 모드에서도 고급에서 선택한 남·여 목소리를 기본값으로 사용
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId(
+      { speaker: "S1", speaker_gender: "female", voice_id: "F2" },
+      "auto",
+      null,
+      "supertonic",
+      { femaleVoiceId: "F4", maleVoiceId: "M1" }
+    ),
+    "F4"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId(
+      { speaker: "S2", speaker_gender: "male", voice_id: "M3" },
+      "auto",
+      null,
+      "supertonic",
+      { femaleVoiceId: "F4", maleVoiceId: "M1" }
+    ),
+    "M1"
+  );
+  // 구 기본값 F1이 내려와도 기본 여성값 F2로 정제
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "female", voice_id: "F1" }, "auto"),
+    "F2"
+  );
   assert.equal(
     dubberMod.resolveSegmentVoiceId({ speaker: "S2", speaker_gender: "female", voice_id: "F2" }, "M5"),
     "M5"
