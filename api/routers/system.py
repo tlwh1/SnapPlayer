@@ -121,17 +121,21 @@ def health_check() -> dict[str, Any]:
     }
 
 
+def _verify_admin_token(request: Request) -> None:
+    expected_token = os.environ.get("SNAPPLAYER_RESTART_TOKEN") or os.environ.get("SUBSTREAM_RESTART_TOKEN", "")
+    if not expected_token:
+        raise HTTPException(status_code=404, detail="Admin control token is unavailable.")
+    provided_token = request.headers.get("X-Substream-Restart-Token", "")
+    if not hmac.compare_digest(provided_token, expected_token):
+        raise HTTPException(status_code=403, detail="Invalid restart token.")
+
+
 @router.post("/api/admin/restart", status_code=202)
 def request_console_restart(request: Request) -> dict[str, Any]:
     """Request a graceful restart from the console that owns this server."""
     import server as srv
 
-    expected_token = os.environ.get("SNAPPLAYER_RESTART_TOKEN") or os.environ.get("SUBSTREAM_RESTART_TOKEN", "")
-    if not expected_token:
-        raise HTTPException(status_code=404, detail="Console restart is unavailable.")
-    provided_token = request.headers.get("X-Substream-Restart-Token", "")
-    if not hmac.compare_digest(provided_token, expected_token):
-        raise HTTPException(status_code=403, detail="Invalid restart token.")
+    _verify_admin_token(request)
     if srv.ACTIVE_UVICORN_SERVER is None:
         raise HTTPException(status_code=503, detail="Server is still starting.")
     srv._RESTART_REQUESTED.set()
@@ -139,6 +143,25 @@ def request_console_restart(request: Request) -> dict[str, Any]:
     srv._schedule_restart_failsafe_exit(timeout_sec=6.0)
     srv.ACTIVE_UVICORN_SERVER.should_exit = True
     return {"ok": True, "restarting": True}
+
+
+@router.post("/api/admin/shutdown", status_code=202)
+def request_graceful_shutdown(request: Request) -> dict[str, Any]:
+    """데스크톱 앱 종료 시 단계별 안전 종료 시퀀스를 시작합니다."""
+    import server as srv
+
+    _verify_admin_token(request)
+    status = srv.start_graceful_shutdown()
+    return {"ok": True, **status}
+
+
+@router.get("/api/admin/shutdown/status")
+def get_graceful_shutdown_status(request: Request) -> dict[str, Any]:
+    """단계별 안전 종료 진행 스냅샷을 조회합니다."""
+    import server as srv
+
+    _verify_admin_token(request)
+    return {"ok": True, **srv.get_shutdown_status()}
 
 
 @router.get("/favicon.ico")

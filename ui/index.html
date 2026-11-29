@@ -9,8 +9,18 @@
   <link rel="stylesheet" href="/static/style.css?v=20261129_1">
 </head>
 <body>
+  <div id="windowResizeEdges" class="window-resize-edges" aria-hidden="true">
+    <div class="window-resize-edge edge-n" data-resize-edge="top"></div>
+    <div class="window-resize-edge edge-s" data-resize-edge="bottom"></div>
+    <div class="window-resize-edge edge-w" data-resize-edge="left"></div>
+    <div class="window-resize-edge edge-e" data-resize-edge="right"></div>
+    <div class="window-resize-edge edge-nw" data-resize-edge="top-left"></div>
+    <div class="window-resize-edge edge-ne" data-resize-edge="top-right"></div>
+    <div class="window-resize-edge edge-sw" data-resize-edge="bottom-left"></div>
+    <div class="window-resize-edge edge-se" data-resize-edge="bottom-right"></div>
+  </div>
   <div id="appShell" class="app-shell">
-    <header class="topbar">
+    <header id="desktopTopbar" class="topbar">
       <div class="topbar-left">
         <button type="button" id="brandResetBtn" class="brand brand-reset-btn" title="클릭 시 로드된 영상 비우기 · 초기 화면으로" aria-label="SnapPlayer 초기 화면으로 돌아가기">
           <div class="logo-badge" aria-hidden="true">
@@ -56,6 +66,18 @@
           <button type="button" class="pill pill-btn topbar-action-btn" id="tabSettingsBtn" title="플레이어 · AI 환경 설정 팝업 열기 (단축키 Ctrl+,)">
             <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span>설정</span>
+          </button>
+        </div>
+        <div id="desktopWindowControls" class="window-controls" aria-label="창 제어">
+          <button type="button" id="winMinBtn" class="window-ctrl-btn" title="최소화" aria-label="창 최소화">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="2" y1="6" x2="10" y2="6"/></svg>
+          </button>
+          <button type="button" id="winMaxBtn" class="window-ctrl-btn" title="최대화 / 이전 크기" aria-label="창 최대화 또는 이전 크기">
+            <svg class="ico-win-max" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1"/></svg>
+            <svg class="ico-win-restore hidden" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="2" y="3.5" width="6.5" height="6.5" rx="1"/><path d="M3.5 3.5V2.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H8.5"/></svg>
+          </button>
+          <button type="button" id="winCloseBtn" class="window-ctrl-btn is-close" title="SnapPlayer 안전 종료" aria-label="앱 종료">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>
           </button>
         </div>
       </div>
@@ -2129,6 +2151,50 @@
         <button id="appDialogCancelBtn" type="button" class="btn btn-secondary btn-sm">취소</button>
         <button id="appDialogConfirmBtn" type="button" class="btn btn-primary btn-sm">확인</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 데스크톱 앱 안전 종료 단계 오버레이 -->
+  <div id="appShutdownOverlay" class="app-shutdown-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="appShutdownTitle">
+    <div class="app-shutdown-card">
+      <div class="app-shutdown-head">
+        <div class="app-shutdown-spinner" id="appShutdownSpinner" aria-hidden="true"></div>
+        <div>
+          <h2 id="appShutdownTitle">SnapPlayer 안전 종료 중…</h2>
+          <p id="appShutdownSubtitle" class="app-shutdown-sub">재생 기록과 백그라운드 AI 서버를 순서대로 정리하고 있습니다.</p>
+        </div>
+      </div>
+      <ol id="appShutdownSteps" class="app-shutdown-steps">
+        <li class="shutdown-step is-running" data-step-id="saving">
+          <span class="shutdown-step-dot" aria-hidden="true"></span>
+          <div class="shutdown-step-body">
+            <span class="shutdown-step-label">재생 세션 · 작업 상태 저장</span>
+            <span class="shutdown-step-detail">종료 준비 중…</span>
+          </div>
+        </li>
+        <li class="shutdown-step" data-step-id="stopping_workers">
+          <span class="shutdown-step-dot" aria-hidden="true"></span>
+          <div class="shutdown-step-body">
+            <span class="shutdown-step-label">실행 중인 AI · FFmpeg 작업 정리</span>
+            <span class="shutdown-step-detail">대기 중</span>
+          </div>
+        </li>
+        <li class="shutdown-step" data-step-id="releasing_models">
+          <span class="shutdown-step-dot" aria-hidden="true"></span>
+          <div class="shutdown-step-body">
+            <span class="shutdown-step-label">AI 모델 메모리 · 스트림 해제</span>
+            <span class="shutdown-step-detail">대기 중</span>
+          </div>
+        </li>
+        <li class="shutdown-step" data-step-id="closing_server">
+          <span class="shutdown-step-dot" aria-hidden="true"></span>
+          <div class="shutdown-step-body">
+            <span class="shutdown-step-label">로컬 서버 안전 종료</span>
+            <span class="shutdown-step-detail">대기 중</span>
+          </div>
+        </li>
+      </ol>
+      <div id="appShutdownFooterText" class="app-shutdown-footer">창을 강제로 닫지 않아도 정리가 끝나면 자동으로 종료됩니다.</div>
     </div>
   </div>
 

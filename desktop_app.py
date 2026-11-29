@@ -1,0 +1,657 @@
+"""SnapPlayer 독립 데스크톱 앱 창(pywebview 프레임리스 + 무콘솔 백그라운드 서버) 런처."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Optional
+
+import webview
+
+from config import load_settings
+from console_launcher import (
+    ConsoleOwnerLock,
+    _consume_restart_sentinel,
+    _read_owner_manifest,
+    _request_restart,
+    _terminate_old_launcher_console,
+    _terminate_pid_tree,
+    _write_json_atomic,
+    _write_restart_sentinel,
+)
+from core.infra.managed_process import close_process_job, start_owned_process
+from core.infra.port_helper import probe_app_health, resolve_server_port
+
+
+BASE_DIR = Path(__file__).resolve().parent
+
+_RESIZE_HIT_TEST = {
+    "left": 10,
+    "right": 11,
+    "top": 12,
+    "top-left": 13,
+    "top-right": 14,
+    "bottom": 15,
+    "bottom-left": 16,
+    "bottom-right": 17,
+}
+
+_LOADING_HTML = """<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #0b0d12; color: #f3f5f8;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    overflow: hidden; user-select: none;
+  }
+  .frame {
+    width: 100%; height: 100%;
+    border: 1px solid rgba(255,255,255,0.08);
+    display: flex; flex-direction: column;
+  }
+  .bar {
+    height: 44px; padding: 0 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    background: #10131a;
+    cursor: default;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px; }
+  .close-btn {
+    width: 30px; height: 26px; border: 0; border-radius: 6px;
+    background: transparent; color: #9ea7b3; font-size: 14px; cursor: pointer;
+  }
+  .close-btn:hover { background: #e5484d; color: #fff; }
+  .center {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+  }
+  .spinner {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 2.5px solid rgba(59,124,240,0.25);
+    border-top-color: #3b7cf0;
+    animation: spin 0.8s linear infinite;
+  }
+  .msg { font-size: 14px; color: #c7d0dd; }
+  .sub { font-size: 12px; color: #7e8896; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div class="frame">
+    <div class="bar" onmousedown="if(event.target===this||event.target.closest('.brand')){window.pywebview&&window.pywebview.api.start_drag();}">
+      <div class="brand">
+        <svg width="22" height="22" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+          <rect width="40" height="40" rx="10" fill="#3b7cf0"/>
+          <path d="M16 10.5L26.5 17L16 23.5V10.5Z" fill="#ffffff"/>
+          <rect x="9.5" y="27.5" width="21" height="3" rx="1.5" fill="#ffffff"/>
+          <rect x="13" y="32.5" width="14" height="2.4" rx="1.2" fill="#ffffff" fill-opacity="0.65"/>
+        </svg>
+        <span>SnapPlayer</span>
+      </div>
+      <button class="close-btn" type="button" onclick="window.pywebview&&window.pywebview.api.request_app_close()" title="닫기">✕</button>
+    </div>
+    <div class="center">
+      <div class="spinner"></div>
+      <div id="loadingMsg" class="msg">SnapPlayer 엔진을 준비하고 있습니다…</div>
+      <div id="loadingSub" class="sub">로컬 서버 및 GPU 환경 확인 중</div>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+
+def _resolve_python_for_server() -> str:
+    """pythonw에서 실행 중이어도 서버 프로세스는 인코딩/시그널이 안정적인 python.exe로 기동합니다."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":
+        candidate = exe.with_name("python.exe")
+        if candidate.is_file():
+            return str(candidate)
+    return str(exe)
+
+
+class DesktopAppSession:
+    """데스크톱 창 수명주기와 백그라운드 서버 프로세스·단계별 안전 종료를 통합 관리합니다."""
+
+    def __init__(self, *, restart: bool = True, preferred_port: Optional[int] = None) -> None:
+        self.restart = restart
+        self.preferred_port = preferred_port
+        self.settings = load_settings()
+        self.host = self.settings.substream_host
+        self.port = int(preferred_port or self.settings.substream_port)
+        self.token = secrets.token_urlsafe(32)
+        self.state_root = BASE_DIR / "data" / "tmp"
+        self.state_root.mkdir(parents=True, exist_ok=True)
+        self.owner_lock = ConsoleOwnerLock(self.state_root / "console_owner.lock")
+        self.owner_path = self.state_root / "console_owner.json"
+        self.state_dir_obj: Optional[tempfile.TemporaryDirectory[str]] = None
+        self.server_proc: Any = None
+        self.server_pid: Optional[int] = None
+        self.window: Optional[webview.Window] = None
+        self.allow_destroy = False
+        self._closing_lock = threading.Lock()
+        self._closing_started = False
+        self._normal_bounds: Optional[tuple[int, int, int, int]] = None
+        self._manual_maximized = False
+
+    def _run_on_ui_thread(self, fn: Any) -> Any:
+        native = getattr(self.window, "native", None) if self.window else None
+        if native is None:
+            return None
+        try:
+            if getattr(native, "InvokeRequired", False):
+                import System  # type: ignore
+
+                result_box: list[Any] = []
+                done = threading.Event()
+
+                def _invoke() -> None:
+                    try:
+                        result_box.append(fn(native))
+                    finally:
+                        done.set()
+
+                native.Invoke(System.Action(_invoke))
+                done.wait(timeout=2.0)
+                return result_box[0] if result_box else None
+            return fn(native)
+        except Exception:
+            return None
+
+    def _apply_win32_window_polish(self) -> None:
+        """Windows 프레임리스 창에 둥근 모서리와 작업영역 기준 최대화 보정을 적용합니다."""
+        if sys.platform != "win32":
+            return
+
+        def _apply(native: Any) -> None:
+            import ctypes
+            import ctypes.wintypes as wt
+
+            hwnd = native.Handle.ToInt32()
+            # Windows 11 DWM 둥근 모서리(DWMWCP_ROUND=2) 활성화
+            try:
+                dwm = ctypes.WinDLL("dwmapi", use_last_error=False)
+                val = ctypes.c_int(2)
+                dwm.DwmSetWindowAttribute(wt.HWND(hwnd), 33, ctypes.byref(val), ctypes.sizeof(val))
+            except Exception:
+                pass
+            # 작업표시줄을 침범하지 않도록 최대화 경계 설정
+            try:
+                import WinForms  # noqa: F401
+            except Exception:
+                pass
+            try:
+                screen = native.GetType().Assembly.GetType("System.Windows.Forms.Screen")
+                if screen is not None:
+                    wa = native.WorkingArea if hasattr(native, "WorkingArea") else None
+                    if wa is not None:
+                        native.MaximizedBounds = wa
+            except Exception:
+                pass
+
+        self._run_on_ui_thread(_apply)
+
+    def _send_win32_nclbutton(self, hit_code: int) -> None:
+        if sys.platform != "win32":
+            return
+
+        def _send(native: Any) -> None:
+            import ctypes
+            import ctypes.wintypes as wt
+
+            hwnd = native.Handle.ToInt32()
+            user32 = ctypes.WinDLL("user32", use_last_error=False)
+            user32.ReleaseCapture()
+            user32.SendMessageW(wt.HWND(hwnd), 0x00A1, hit_code, 0)  # WM_NCLBUTTONDOWN
+
+        self._run_on_ui_thread(_send)
+
+    def _is_native_fullscreen(self) -> bool:
+        if self.window is None:
+            return False
+        native = getattr(self.window, "native", None)
+        return bool(getattr(native, "is_fullscreen", False))
+
+    def _is_native_maximized(self) -> bool:
+        if self.window is None:
+            return False
+        if self._manual_maximized:
+            return True
+        native = getattr(self.window, "native", None)
+        if native is None:
+            return False
+        try:
+            return str(native.WindowState) == "Maximized"
+        except Exception:
+            return False
+
+    def _toggle_workarea_maximize(self) -> bool:
+        """프레임리스 창에서 작업표시줄을 가리지 않는 작업영역 기준 최대화/복원을 수행합니다."""
+        if self.window is None:
+            return False
+
+        if sys.platform != "win32":
+            if self._is_native_maximized():
+                self.window.restore()
+                self._manual_maximized = False
+            else:
+                self.window.maximize()
+                self._manual_maximized = True
+            return self._manual_maximized
+
+        def _toggle(native: Any) -> bool:
+            import System.Drawing as Drawing  # type: ignore
+            import System.Windows.Forms as WinForms  # type: ignore
+
+            if getattr(native, "is_fullscreen", False):
+                return True
+
+            if not self._manual_maximized and str(native.WindowState) != "Maximized":
+                loc = native.Location
+                size = native.Size
+                self._normal_bounds = (int(loc.X), int(loc.Y), int(size.Width), int(size.Height))
+                wa = WinForms.Screen.FromControl(native).WorkingArea
+                native.Location = Drawing.Point(int(wa.X), int(wa.Y))
+                native.Size = Drawing.Size(int(wa.Width), int(wa.Height))
+                self._manual_maximized = True
+                # 최대화 상태에서는 둥근 모서리 제거
+                try:
+                    import ctypes
+                    import ctypes.wintypes as wt
+
+                    val = ctypes.c_int(1)  # DWMWCP_DONOTROUND
+                    ctypes.WinDLL("dwmapi", use_last_error=False).DwmSetWindowAttribute(
+                        wt.HWND(native.Handle.ToInt32()), 33, ctypes.byref(val), ctypes.sizeof(val)
+                    )
+                except Exception:
+                    pass
+                return True
+
+            if str(native.WindowState) == "Maximized":
+                native.WindowState = WinForms.FormWindowState.Normal
+            if self._normal_bounds is not None:
+                nx, ny, nw, nh = self._normal_bounds
+                native.Location = Drawing.Point(nx, ny)
+                native.Size = Drawing.Size(nw, nh)
+            self._manual_maximized = False
+            try:
+                import ctypes
+                import ctypes.wintypes as wt
+
+                val = ctypes.c_int(2)  # DWMWCP_ROUND
+                ctypes.WinDLL("dwmapi", use_last_error=False).DwmSetWindowAttribute(
+                    wt.HWND(native.Handle.ToInt32()), 33, ctypes.byref(val), ctypes.sizeof(val)
+                )
+            except Exception:
+                pass
+            return False
+
+        res = self._run_on_ui_thread(_toggle)
+        return bool(res)
+
+    def _start_or_takeover_server(self) -> str:
+        """단일 서버 소유권을 확보하고 무콘솔(Job 연동)로 server.py를 시작합니다."""
+        deadline = time.monotonic() + 25.0
+        while time.monotonic() < deadline:
+            if self.owner_lock.acquire():
+                mode, port = resolve_server_port(
+                    "snapplayer", host=self.host, preferred_port=self.port,
+                )
+                if mode == "already_running":
+                    owner = _read_owner_manifest(self.owner_path, port)
+                    health = probe_app_health(port, host=self.host, timeout=0.35)
+                    old_server_pid = (health or {}).get("pid") or (owner or {}).get("server_pid")
+                    old_launcher_pid = (owner or {}).get("launcher_pid")
+                    self.owner_lock.release()
+                    if not self.restart:
+                        self.port = port
+                        return f"http://{self.host}:{port}/?desktop=1"
+                    requested = bool(owner and owner.get("token") and _request_restart(self.host, port, owner["token"]))
+                    if not requested:
+                        _write_restart_sentinel(self.state_root, old_launcher_pid)
+                        _terminate_pid_tree(old_server_pid)
+                    time.sleep(0.25)
+                    continue
+                self.port = port
+                return self._spawn_owned_server(port)
+
+            mode, port = resolve_server_port(
+                "snapplayer", host=self.host, preferred_port=self.port,
+            )
+            owner = _read_owner_manifest(self.owner_path, port) or _read_owner_manifest(self.owner_path)
+            health = probe_app_health(port, host=self.host, timeout=0.35)
+            old_server_pid = (health or {}).get("pid") or (owner or {}).get("server_pid")
+            old_launcher_pid = (owner or {}).get("launcher_pid")
+            if self.restart and old_launcher_pid and int(old_launcher_pid) != os.getpid():
+                requested = bool(owner and owner.get("token") and _request_restart(self.host, port, owner["token"]))
+                if not requested:
+                    _write_restart_sentinel(self.state_root, old_launcher_pid)
+                    _terminate_pid_tree(old_server_pid)
+                    _terminate_old_launcher_console(old_launcher_pid)
+                time.sleep(0.3)
+                continue
+            if mode == "already_running" and not self.restart:
+                self.port = port
+                return f"http://{self.host}:{port}/?desktop=1"
+            time.sleep(0.25)
+
+        raise RuntimeError("기존 SnapPlayer 인스턴스 정리에 실패해 새 서버를 시작하지 못했습니다.")
+
+    def _spawn_owned_server(self, port: int) -> str:
+        self.state_dir_obj = tempfile.TemporaryDirectory(prefix="desktop_", dir=self.state_root)
+        state_file = Path(self.state_dir_obj.name) / "server.json"
+        launcher_pid = os.getpid()
+        owner = {
+            "launcher_pid": launcher_pid,
+            "server_pid": None,
+            "port": port,
+            "url": f"http://{self.host}:{port}",
+            "token": self.token,
+        }
+        _write_json_atomic(self.owner_path, owner)
+
+        child_env = os.environ.copy()
+        child_env["SNAPPLAYER_HOST"] = self.host
+        child_env["SNAPPLAYER_PORT"] = str(port)
+        child_env["SNAPPLAYER_LAUNCHER_STATE"] = str(state_file)
+        child_env["SNAPPLAYER_RESTART_TOKEN"] = self.token
+        child_env["SNAPPLAYER_DESKTOP_MODE"] = "1"
+        child_env["SUBSTREAM_HOST"] = self.host
+        child_env["SUBSTREAM_PORT"] = str(port)
+        child_env["SUBSTREAM_LAUNCHER_STATE"] = str(state_file)
+        child_env["SUBSTREAM_RESTART_TOKEN"] = self.token
+        child_env["SNAPPLAYER_NO_BROWSER"] = "1"
+        child_env["WEB_JONKU_NO_BROWSER"] = "1"
+
+        python_exe = _resolve_python_for_server()
+        self.server_proc = start_owned_process(
+            [python_exe, "-u", str(BASE_DIR / "server.py")],
+            cwd=BASE_DIR,
+            env=child_env,
+        )
+
+        # 헬스체크 대기 (최대 20초)
+        wait_deadline = time.monotonic() + 20.0
+        while time.monotonic() < wait_deadline:
+            if self.allow_destroy or self._closing_started:
+                break
+            if self.server_proc.poll() is not None:
+                if _consume_restart_sentinel(self.state_root, launcher_pid):
+                    break
+                raise RuntimeError("SnapPlayer 로컬 서버가 예기치 않게 종료되었습니다.")
+            if state_file.is_file():
+                try:
+                    info = json.loads(state_file.read_text(encoding="utf-8"))
+                    health = probe_app_health(int(info["port"]), host=self.host, timeout=0.2)
+                    if health and health.get("pid") == info.get("pid"):
+                        self.server_pid = int(info["pid"])
+                        self.port = int(info["port"])
+                        owner["server_pid"] = self.server_pid
+                        owner["port"] = self.port
+                        owner["url"] = str(info["url"])
+                        _write_json_atomic(self.owner_path, owner)
+                        return f"http://{self.host}:{self.port}/?desktop=1"
+                except (OSError, ValueError, KeyError):
+                    pass
+            time.sleep(0.08)
+
+        raise RuntimeError("SnapPlayer 서버 응답 대기 시간이 초과되었습니다.")
+
+    def _push_shutdown_ui(self, payload: dict[str, Any]) -> None:
+        if self.window is None:
+            return
+        try:
+            encoded = json.dumps(payload, ensure_ascii=False)
+            self.window.evaluate_js(
+                f"window.__snapDesktopUpdateShutdown && window.__snapDesktopUpdateShutdown({encoded});"
+            )
+        except Exception:
+            pass
+
+    def _api_post_shutdown(self) -> Optional[dict[str, Any]]:
+        req = urllib.request.Request(
+            f"http://{self.host}:{self.port}/api/admin/shutdown",
+            data=b"{}",
+            headers={"Content-Type": "application/json", "X-Substream-Restart-Token": self.token},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+
+    def _api_get_shutdown_status(self) -> Optional[dict[str, Any]]:
+        req = urllib.request.Request(
+            f"http://{self.host}:{self.port}/api/admin/shutdown/status",
+            headers={"X-Substream-Restart-Token": self.token},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=0.8) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+
+    def execute_graceful_shutdown(self) -> None:
+        """서버 안전 종료 단계를 UI 오버레이에 실시간 표시한 뒤 창과 프로세스를 정리합니다."""
+        with self._closing_lock:
+            if self._closing_started:
+                return
+            self._closing_started = True
+
+        initial_steps = [
+            {"id": "saving", "label": "재생 세션 · 작업 상태 저장", "status": "running", "detail": "서버에 안전 종료 요청 중…"},
+            {"id": "stopping_workers", "label": "실행 중인 AI · FFmpeg 작업 정리", "status": "pending", "detail": ""},
+            {"id": "releasing_models", "label": "AI 모델 메모리 · 스트림 해제", "status": "pending", "detail": ""},
+            {"id": "closing_server", "label": "로컬 서버 안전 종료", "status": "pending", "detail": ""},
+        ]
+        self._push_shutdown_ui({"active": True, "done": False, "phase": "saving", "steps": initial_steps})
+
+        if self.server_proc is not None and self.server_proc.poll() is None:
+            started_resp = self._api_post_shutdown()
+            if started_resp and started_resp.get("steps"):
+                self._push_shutdown_ui(started_resp)
+
+            latest_steps = (started_resp or {}).get("steps") or initial_steps
+            deadline = time.monotonic() + 5.5
+            while time.monotonic() < deadline:
+                if self.server_proc.poll() is not None:
+                    break
+                status = self._api_get_shutdown_status()
+                if status and status.get("steps"):
+                    latest_steps = status["steps"]
+                    self._push_shutdown_ui(status)
+                time.sleep(0.09)
+
+            proc_exited = self.server_proc.poll() is not None
+            if not proc_exited:
+                # 제한 시간 내 미종료 시 Job Object로 하위 AI·FFmpeg 트리 일괄 정리
+                for step in latest_steps:
+                    if step["status"] != "done":
+                        step["status"] = "done"
+                        if step["id"] == "closing_server":
+                            step["detail"] = "잔여 프로세스 강제 정리 완료"
+                self._push_shutdown_ui({"active": True, "done": True, "phase": "done", "steps": latest_steps})
+                close_process_job()
+            else:
+                for step in latest_steps:
+                    step["status"] = "done"
+                    if step["id"] == "closing_server":
+                        pid_str = f"PID {self.server_pid}" if self.server_pid else "로컬 서버"
+                        step["detail"] = f"{pid_str} 안전 종료 확인 완료"
+                self._push_shutdown_ui({"active": True, "done": True, "phase": "done", "steps": latest_steps})
+        else:
+            for step in initial_steps:
+                step["status"] = "done"
+                step["detail"] = "완료"
+            self._push_shutdown_ui({"active": True, "done": True, "phase": "done", "steps": initial_steps})
+
+        time.sleep(0.32)
+        self.cleanup_owner_resources()
+        self.allow_destroy = True
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+
+    def cleanup_owner_resources(self) -> None:
+        close_process_job()
+        proc = self.server_proc
+        self.server_proc = None
+        if proc is not None:
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+            if hasattr(proc, "close"):
+                try:
+                    proc.close()
+                except Exception:
+                    pass
+        current_owner = _read_owner_manifest(self.owner_path, self.port)
+        if current_owner and current_owner.get("launcher_pid") == os.getpid():
+            self.owner_path.unlink(missing_ok=True)
+        self.owner_lock.release()
+        if self.state_dir_obj is not None:
+            try:
+                self.state_dir_obj.cleanup()
+            except Exception:
+                pass
+            self.state_dir_obj = None
+
+
+class WindowBridge:
+    """프론트엔드 JavaScript에서 네이티브 데스크톱 창과 종료 흐름을 제어하는 브릿지."""
+
+    def __init__(self, session: DesktopAppSession) -> None:
+        self._session = session
+
+    def get_window_state(self) -> dict[str, Any]:
+        return {
+            "desktop": True,
+            "maximized": self._session._is_native_maximized(),
+            "fullscreen": self._session._is_native_fullscreen(),
+            "server_pid": self._session.server_pid,
+            "port": self._session.port,
+        }
+
+    def start_drag(self) -> None:
+        if not self._session._is_native_fullscreen():
+            self._session._send_win32_nclbutton(2)  # HTCAPTION
+
+    def start_resize(self, edge: str) -> None:
+        hit = _RESIZE_HIT_TEST.get(str(edge or "").strip().lower())
+        if hit and not self._session._is_native_fullscreen() and not self._session._is_native_maximized():
+            self._session._send_win32_nclbutton(hit)
+
+    def minimize(self) -> None:
+        if self._session.window is not None:
+            self._session.window.minimize()
+
+    def toggle_maximize(self) -> dict[str, Any]:
+        maximized = self._session._toggle_workarea_maximize()
+        return {"maximized": maximized}
+
+    def set_fullscreen(self, enabled: bool) -> dict[str, Any]:
+        if self._session.window is None:
+            return {"fullscreen": False}
+        target = bool(enabled)
+        current = self._session._is_native_fullscreen()
+        if target != current:
+            self._session.window.toggle_fullscreen()
+            time.sleep(0.03)
+        return {"fullscreen": self._session._is_native_fullscreen()}
+
+    def toggle_fullscreen(self) -> dict[str, Any]:
+        if self._session.window is None:
+            return {"fullscreen": False}
+        self._session.window.toggle_fullscreen()
+        time.sleep(0.03)
+        return {"fullscreen": self._session._is_native_fullscreen()}
+
+    def request_app_close(self) -> dict[str, Any]:
+        threading.Thread(
+            target=self._session.execute_graceful_shutdown,
+            daemon=True,
+            name="desktop-close-runner",
+        ).start()
+        return {"closing": True}
+
+
+def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = None) -> int:
+    session = DesktopAppSession(restart=restart, preferred_port=preferred_port)
+    bridge = WindowBridge(session)
+
+    window = webview.create_window(
+        "SnapPlayer — 실시간 AI 자막 플레이어",
+        html=_LOADING_HTML,
+        js_api=bridge,
+        width=1360,
+        height=860,
+        min_size=(1000, 660),
+        resizable=True,
+        frameless=True,
+        easy_drag=False,
+        background_color="#0b0d12",
+        text_select=False,
+    )
+    session.window = window
+
+    def _on_closing() -> bool:
+        if session.allow_destroy:
+            return True
+        bridge.request_app_close()
+        return False
+
+    window.events.closing += _on_closing
+
+    def _bootstrap_worker() -> None:
+        session._apply_win32_window_polish()
+        try:
+            target_url = session._start_or_takeover_server()
+            if not session.allow_destroy and not session._closing_started:
+                window.load_url(target_url)
+        except Exception as exc:
+            err_msg = json.dumps(f"서버 시작 오류: {exc}", ensure_ascii=False)
+            try:
+                window.evaluate_js(
+                    f"document.getElementById('loadingMsg').textContent={err_msg};"
+                )
+            except Exception:
+                pass
+
+    try:
+        webview.start(_bootstrap_worker, gui="edgechromium" if sys.platform == "win32" else None, debug=False)
+    finally:
+        session.cleanup_owner_resources()
+    return 0
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="SnapPlayer 독립 데스크톱 앱")
+    parser.add_argument("--restart", dest="restart", action="store_true", help="기존 서버를 안전 재시작 후 앱 창 실행")
+    parser.add_argument("--no-restart", dest="restart", action="store_false", help="이미 실행 중이면 재시작 없이 연결")
+    parser.add_argument("--port", type=int, default=None, help="우선 사용할 로컬 포트")
+    parser.set_defaults(restart=True)
+    args = parser.parse_args()
+    raise SystemExit(run_desktop_app(restart=args.restart, preferred_port=args.port))

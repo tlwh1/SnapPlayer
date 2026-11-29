@@ -1,0 +1,125 @@
+"""독립 데스크톱 앱 셸(desktop_app.py) 및 단계별 안전 종료 API 회귀 테스트."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+import desktop_app
+import server
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_desktop_shell_dom_and_headless_launcher_present() -> None:
+    index_html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+    app_js = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+    bat = (ROOT / "start_snapplayer.bat").read_text(encoding="utf-8")
+
+    for elem_id in (
+        "desktopTopbar",
+        "windowResizeEdges",
+        "desktopWindowControls",
+        "winMinBtn",
+        "winMaxBtn",
+        "winCloseBtn",
+        "appShutdownOverlay",
+        "appShutdownSteps",
+    ):
+        assert f'id="{elem_id}"' in index_html, f"#{elem_id} 요소가 ui/index.html에 있어야 합니다."
+
+    assert "initDesktopShellIntegration" in app_js
+    assert "__snapDesktopUpdateShutdown" in app_js
+    assert "desktop_app.py" in bat
+    assert "pythonw.exe" in bat
+    assert "--console" in bat
+
+
+def test_admin_shutdown_endpoints_auth_and_steps(monkeypatch) -> None:
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+
+    monkeypatch.setenv("SNAPPLAYER_RESTART_TOKEN", "secret-desktop-token")
+    # 토큰 누락/불일치 거부
+    assert client.post("/api/admin/shutdown").status_code == 403
+    assert client.get("/api/admin/shutdown/status").status_code == 403
+
+    called = {"count": 0}
+    fake_snapshot = {
+        "active": True,
+        "done": False,
+        "phase": "saving",
+        "pid": 1234,
+        "port": 4900,
+        "steps": [
+            {"id": "saving", "label": "재생 세션 · 작업 상태 저장", "status": "running", "detail": "저장 중"},
+            {"id": "stopping_workers", "label": "실행 중인 AI · FFmpeg 작업 정리", "status": "pending", "detail": ""},
+            {"id": "releasing_models", "label": "AI 모델 메모리 · 스트림 해제", "status": "pending", "detail": ""},
+            {"id": "closing_server", "label": "로컬 서버 안전 종료", "status": "pending", "detail": ""},
+        ],
+    }
+
+    def _fake_start():
+        called["count"] += 1
+        return dict(fake_snapshot)
+
+    monkeypatch.setattr(server, "start_graceful_shutdown", _fake_start)
+    monkeypatch.setattr(server, "get_shutdown_status", lambda: dict(fake_snapshot))
+
+    headers = {"X-Substream-Restart-Token": "secret-desktop-token"}
+    res_post = client.post("/api/admin/shutdown", headers=headers)
+    assert res_post.status_code == 202
+    assert called["count"] == 1
+    body = res_post.json()
+    assert body["ok"] is True
+    assert [s["id"] for s in body["steps"]] == [
+        "saving",
+        "stopping_workers",
+        "releasing_models",
+        "closing_server",
+    ]
+
+    res_get = client.get("/api/admin/shutdown/status", headers=headers)
+    assert res_get.status_code == 200
+    assert res_get.json()["phase"] == "saving"
+
+
+def test_window_bridge_state_and_fullscreen_toggle(monkeypatch) -> None:
+    class DummyNative:
+        is_fullscreen = False
+        WindowState = "Normal"
+
+    class DummyWindow:
+        def __init__(self) -> None:
+            self.native = DummyNative()
+            self.minimized = False
+            self.destroyed = False
+
+        def minimize(self) -> None:
+            self.minimized = True
+
+        def toggle_fullscreen(self) -> None:
+            self.native.is_fullscreen = not self.native.is_fullscreen
+
+        def destroy(self) -> None:
+            self.destroyed = True
+
+    session = desktop_app.DesktopAppSession(restart=False, preferred_port=4988)
+    session.window = DummyWindow()
+    session.server_pid = 4321
+    bridge = desktop_app.WindowBridge(session)
+
+    st = bridge.get_window_state()
+    assert st["desktop"] is True
+    assert st["fullscreen"] is False
+    assert st["server_pid"] == 4321
+
+    # 이미 False면 toggle_fullscreen 미호출
+    assert bridge.set_fullscreen(False) == {"fullscreen": False}
+    assert bridge.set_fullscreen(True) == {"fullscreen": True}
+    # 이미 True면 중복 토글 방지
+    assert bridge.set_fullscreen(True) == {"fullscreen": True}
+    assert bridge.set_fullscreen(False) == {"fullscreen": False}
+
+    bridge.minimize()
+    assert session.window.minimized is True

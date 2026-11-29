@@ -1950,10 +1950,18 @@ function createOverlayController(cfg) {
     if (cfg.onFrameTick) cfg.onFrameTick({ fromAnimationFrame: false });
   }
 
+  function _isDesktopNativeWindow() {
+    return Boolean(window.pywebview?.api?.set_fullscreen) || document.body.classList.contains("desktop-app");
+  }
+
   function enterPseudoFullscreen() {
     const stage = cfg.stageEl;
     if (!stage) return;
     stage.classList.add("is-pseudo-fullscreen");
+    if (_isDesktopNativeWindow()) {
+      document.body.classList.add("desktop-fullscreen");
+      window.pywebview?.api?.set_fullscreen?.(true)?.catch?.(() => {});
+    }
     updateFullscreenUi();
   }
 
@@ -1998,6 +2006,10 @@ function createOverlayController(cfg) {
 
     if (isCurrentlyFs) {
       stage.classList.remove("is-pseudo-fullscreen");
+      document.body.classList.remove("desktop-fullscreen");
+      if (_isDesktopNativeWindow()) {
+        window.pywebview?.api?.set_fullscreen?.(false)?.catch?.(() => {});
+      }
       if (activeFs === stage || activeFs === cfg.videoEl) {
         const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
         if (typeof exitFn === "function") {
@@ -2013,6 +2025,12 @@ function createOverlayController(cfg) {
         }
       }
       updateFullscreenUi();
+      _restorePlaybackAfterFs();
+      return;
+    }
+
+    if (_isDesktopNativeWindow()) {
+      enterPseudoFullscreen();
       _restorePlaybackAfterFs();
       return;
     }
@@ -2309,6 +2327,10 @@ function createOverlayController(cfg) {
         if (e.key === "Escape" && cfg.stageEl?.classList.contains("is-pseudo-fullscreen")) {
           e.preventDefault();
           cfg.stageEl.classList.remove("is-pseudo-fullscreen");
+          document.body.classList.remove("desktop-fullscreen");
+          if (_isDesktopNativeWindow()) {
+            window.pywebview?.api?.set_fullscreen?.(false)?.catch?.(() => {});
+          }
           updateFullscreenUi();
           _restorePlaybackAfterFs();
         }
@@ -12580,3 +12602,126 @@ window.SubstreamLexicon?.initLexiconManager?.({
     liveOverlayCtrl?.sync?.();
   },
 });
+
+// ============================================================================
+// 독립 데스크톱 앱 창(pywebview) 타이틀바 드래그 · 창 제어 · 안전 종료 UI 연동
+// ============================================================================
+window.__snapDesktopUpdateShutdown = function __snapDesktopUpdateShutdown(payload) {
+  const overlay = el("appShutdownOverlay");
+  if (!overlay) return;
+  overlay.classList.remove("hidden");
+
+  const spinner = el("appShutdownSpinner");
+  const titleEl = el("appShutdownTitle");
+  const footerEl = el("appShutdownFooterText");
+  const isDone = Boolean(payload?.done);
+  if (spinner) spinner.classList.toggle("is-done", isDone);
+  if (titleEl) titleEl.textContent = isDone ? "안전 종료 완료" : "SnapPlayer 안전 종료 중…";
+  if (footerEl) {
+    footerEl.textContent = isDone
+      ? "모든 세션 저장과 서버 정리가 완료되어 창을 닫습니다."
+      : "창을 강제로 닫지 않아도 정리가 끝나면 자동으로 종료됩니다.";
+  }
+
+  const steps = Array.isArray(payload?.steps) ? payload.steps : [];
+  for (const step of steps) {
+    const li = overlay.querySelector(`.shutdown-step[data-step-id="${step.id}"]`);
+    if (!li) continue;
+    li.classList.toggle("is-running", step.status === "running");
+    li.classList.toggle("is-done", step.status === "done");
+    const detailEl = li.querySelector(".shutdown-step-detail");
+    if (detailEl) {
+      if (step.detail) {
+        detailEl.textContent = step.detail;
+      } else if (step.status === "done") {
+        detailEl.textContent = "완료";
+      } else if (step.status === "running") {
+        detailEl.textContent = "진행 중…";
+      } else {
+        detailEl.textContent = "대기 중";
+      }
+    }
+  }
+};
+
+function initDesktopShellIntegration() {
+  let bound = false;
+
+  const syncMaxButtonIcon = (maximized) => {
+    const maxBtn = el("winMaxBtn");
+    if (!maxBtn) return;
+    maxBtn.querySelector(".ico-win-max")?.classList.toggle("hidden", Boolean(maximized));
+    maxBtn.querySelector(".ico-win-restore")?.classList.toggle("hidden", !maximized);
+    maxBtn.title = maximized ? "이전 크기로 복원" : "최대화";
+  };
+
+  const activateDesktopShell = () => {
+    const isDesktop =
+      Boolean(window.pywebview?.api) ||
+      new URLSearchParams(window.location.search).get("desktop") === "1";
+    if (!isDesktop) return;
+    document.body.classList.add("desktop-app");
+
+    if (bound) {
+      window.pywebview?.api?.get_window_state?.()?.then?.((st) => {
+        if (st && typeof st.maximized === "boolean") syncMaxButtonIcon(st.maximized);
+      })?.catch?.(() => {});
+      return;
+    }
+    bound = true;
+
+    const topbar = el("desktopTopbar");
+    if (topbar) {
+      topbar.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest("button, a, input, select, textarea, [role='button'], .window-controls")) {
+          return;
+        }
+        window.pywebview?.api?.start_drag?.();
+      });
+      topbar.addEventListener("dblclick", (e) => {
+        if (e.target.closest("button, a, input, select, textarea, [role='button'], .window-controls")) {
+          return;
+        }
+        window.pywebview?.api?.toggle_maximize?.()?.then?.((res) => {
+          if (res && typeof res.maximized === "boolean") syncMaxButtonIcon(res.maximized);
+        })?.catch?.(() => {});
+      });
+    }
+
+    el("winMinBtn")?.addEventListener("click", () => {
+      window.pywebview?.api?.minimize?.();
+    });
+    el("winMaxBtn")?.addEventListener("click", () => {
+      window.pywebview?.api?.toggle_maximize?.()?.then?.((res) => {
+        if (res && typeof res.maximized === "boolean") syncMaxButtonIcon(res.maximized);
+      })?.catch?.(() => {});
+    });
+    el("winCloseBtn")?.addEventListener("click", () => {
+      if (window.pywebview?.api?.request_app_close) {
+        window.__snapDesktopUpdateShutdown({ active: true, done: false, steps: [] });
+        window.pywebview.api.request_app_close();
+      }
+    });
+
+    el("windowResizeEdges")?.querySelectorAll("[data-resize-edge]")?.forEach((edgeEl) => {
+      edgeEl.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        const edge = edgeEl.getAttribute("data-resize-edge");
+        if (edge) window.pywebview?.api?.start_resize?.(edge);
+      });
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "F11" && document.body.classList.contains("desktop-app")) {
+        e.preventDefault();
+        liveOverlayCtrl?.toggleFullscreen?.();
+      }
+    });
+  };
+
+  activateDesktopShell();
+  window.addEventListener("pywebviewready", activateDesktopShell);
+}
+
+initDesktopShellIntegration();

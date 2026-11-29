@@ -443,6 +443,47 @@ _SERVER_STOP_EVENT = threading.Event()
 _RESTART_REQUESTED = threading.Event()
 _FORCE_EXIT_LOCK = threading.Lock()
 _FORCE_EXIT_TIMER: Optional[threading.Timer] = None
+_SHUTDOWN_LOCK = threading.Lock()
+_SHUTDOWN_STARTED = False
+_RESOURCES_ALREADY_SHUTDOWN = False
+_SHUTDOWN_STATE: dict[str, Any] = {
+    "active": False,
+    "done": False,
+    "phase": "idle",
+    "pid": os.getpid(),
+    "port": 0,
+    "steps": [
+        {"id": "saving", "label": "재생 세션 · 작업 상태 저장", "status": "pending", "detail": ""},
+        {"id": "stopping_workers", "label": "실행 중인 AI · FFmpeg 작업 정리", "status": "pending", "detail": ""},
+        {"id": "releasing_models", "label": "AI 모델 메모리 · 스트림 해제", "status": "pending", "detail": ""},
+        {"id": "closing_server", "label": "로컬 서버 안전 종료", "status": "pending", "detail": ""},
+    ],
+}
+
+
+def get_shutdown_status() -> dict[str, Any]:
+    """현재 서버의 단계별 종료 진행 스냅샷을 반환합니다."""
+    with _SHUTDOWN_LOCK:
+        return {
+            "active": bool(_SHUTDOWN_STATE["active"]),
+            "done": bool(_SHUTDOWN_STATE["done"]),
+            "phase": str(_SHUTDOWN_STATE["phase"]),
+            "pid": int(os.getpid()),
+            "port": int(ACTIVE_PORT),
+            "steps": [dict(step) for step in _SHUTDOWN_STATE["steps"]],
+        }
+
+
+def _update_shutdown_step(step_id: str, status: str, detail: str = "") -> None:
+    with _SHUTDOWN_LOCK:
+        _SHUTDOWN_STATE["active"] = True
+        _SHUTDOWN_STATE["phase"] = step_id
+        for step in _SHUTDOWN_STATE["steps"]:
+            if step["id"] == step_id:
+                step["status"] = status
+                if detail:
+                    step["detail"] = detail
+                break
 
 
 def _notify_all_sse_shutdown() -> None:
@@ -536,6 +577,11 @@ class NoCacheStaticFiles(StaticFiles):
 
 
 def _shutdown_resources() -> None:
+    global _RESOURCES_ALREADY_SHUTDOWN
+    with _SHUTDOWN_LOCK:
+        if _RESOURCES_ALREADY_SHUTDOWN:
+            return
+        _RESOURCES_ALREADY_SHUTDOWN = True
     batch_queue_manager.cancel_all(active_job_canceller=_cancel_job_by_id)
     with JOBS_LOCK:
         jobs = list(JOBS.values())
@@ -552,6 +598,92 @@ def _shutdown_resources() -> None:
         logger.info("진행 상태 저장 완료. 남은 추론 프로세스는 콘솔 소유자가 정리합니다.")
 
 
+def _run_graceful_shutdown_sequence() -> None:
+    """데스크톱 앱 종료 시 UI가 단계를 추적할 수 있도록 서버 리소스를 순서대로 정리합니다."""
+    global _RESOURCES_ALREADY_SHUTDOWN
+    try:
+        # 1단계: 활성 재생 세션·자막 상태 저장 및 SSE 스트림 종료 통지
+        _update_shutdown_step("saving", "running", "재생 위치 및 자막 작업 저장 중…")
+        active_sessions = len(player_manager.get_active_session_ids())
+        _notify_all_sse_shutdown()
+        player_stopped = player_manager.stop_all(timeout=3.0)
+        _update_shutdown_step(
+            "saving",
+            "done",
+            f"재생 세션 {active_sessions}건 저장 완료" if active_sessions else "저장할 활성 세션 없음",
+        )
+
+        # 2단계: 배치 큐·백그라운드 워커 및 FFmpeg 작업 중지
+        _update_shutdown_step("stopping_workers", "running", "AI · FFmpeg 하위 작업 중지 중…")
+        batch_queue_manager.cancel_all(active_job_canceller=_cancel_job_by_id)
+        with JOBS_LOCK:
+            jobs = list(JOBS.values())
+            for job in jobs:
+                job.cancel_flag = True
+        deadline = time.monotonic() + 2.0
+        for job in jobs:
+            if job.worker is not None:
+                job.worker.join(timeout=max(0.0, deadline - time.monotonic()))
+        _update_shutdown_step(
+            "stopping_workers",
+            "done",
+            f"백그라운드 작업 {len(jobs)}건 정리 완료" if jobs else "실행 중인 AI 작업 없음",
+        )
+
+        # 3단계: AI 모델 메모리·캐시 해제
+        _update_shutdown_step("releasing_models", "running", "GPU / RAM 모델 캐시 해제 중…")
+        all_workers_done = player_stopped and all(j.worker is None or not j.worker.is_alive() for j in jobs)
+        if all_workers_done:
+            _unload_all_cached_models()
+        with _SHUTDOWN_LOCK:
+            _RESOURCES_ALREADY_SHUTDOWN = True
+        _update_shutdown_step(
+            "releasing_models",
+            "done",
+            "모델 · 메모리 해제 완료" if all_workers_done else "진행 중 워커는 소유자가 일괄 정리",
+        )
+
+        # 4단계: 로컬 HTTP/Uvicorn 서버 종료 신호 전달
+        _update_shutdown_step("closing_server", "running", f"로컬 서버(PID {os.getpid()}) 종료 중…")
+        _RESTART_REQUESTED.set()
+        _schedule_restart_failsafe_exit(timeout_sec=5.0)
+        with _SHUTDOWN_LOCK:
+            _SHUTDOWN_STATE["done"] = True
+            _SHUTDOWN_STATE["phase"] = "done"
+            for step in _SHUTDOWN_STATE["steps"]:
+                if step["id"] == "closing_server":
+                    step["status"] = "done"
+                    step["detail"] = f"서버(PID {os.getpid()}) 안전 종료 시작"
+        # UI/런처가 완료 상태를 읽을 수 있도록 짧은 여유 후 Uvicorn 루프 탈출
+        time.sleep(0.18)
+        if ACTIVE_UVICORN_SERVER is not None:
+            ACTIVE_UVICORN_SERVER.should_exit = True
+    except Exception as exc:
+        logger.warning("단계별 서버 종료 중 예외 발생: %s", exc)
+        _RESTART_REQUESTED.set()
+        if ACTIVE_UVICORN_SERVER is not None:
+            ACTIVE_UVICORN_SERVER.should_exit = True
+
+
+def start_graceful_shutdown() -> dict[str, Any]:
+    """단계별 안전 종료 스레드를 1회만 시작하고 초기 상태 스냅샷을 반환합니다."""
+    global _SHUTDOWN_STARTED
+    with _SHUTDOWN_LOCK:
+        already = _SHUTDOWN_STARTED
+        if not already:
+            _SHUTDOWN_STARTED = True
+            _SHUTDOWN_STATE["active"] = True
+            _SHUTDOWN_STATE["phase"] = "saving"
+    if not already:
+        worker = threading.Thread(
+            target=_run_graceful_shutdown_sequence,
+            daemon=True,
+            name="snapplayer-graceful-shutdown",
+        )
+        worker.start()
+    return get_shutdown_status()
+
+
 def _prune_startup_caches() -> None:
     """서버 시작 시 잔여 유튜브 영상(.mp4) 캐시와 유휴 세션 임시 WAV 폴더를 정리합니다."""
     youtube_resolver.prune_disk_cache(purge_video_files=True)
@@ -565,10 +697,20 @@ def _prune_startup_caches() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    global _SHUTDOWN_STARTED, _RESOURCES_ALREADY_SHUTDOWN
     install_proactor_connection_reset_filter()
     _SERVER_STOP_EVENT.clear()
     _RESTART_REQUESTED.clear()
     _cancel_restart_failsafe_exit()
+    with _SHUTDOWN_LOCK:
+        _SHUTDOWN_STARTED = False
+        _RESOURCES_ALREADY_SHUTDOWN = False
+        _SHUTDOWN_STATE["active"] = False
+        _SHUTDOWN_STATE["done"] = False
+        _SHUTDOWN_STATE["phase"] = "idle"
+        for step in _SHUTDOWN_STATE["steps"]:
+            step["status"] = "pending"
+            step["detail"] = ""
     try:
         try:
             await asyncio.to_thread(_prune_startup_caches)
