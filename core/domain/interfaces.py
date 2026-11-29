@@ -131,6 +131,7 @@ class SubtitleWriterInterface(ABC):
         *,
         bilingual: bool = False,
         title: str = "SubStream Studio",
+        include_speaker: bool = True,
     ) -> Path:
         """자막 세그먼트 목록을 지정 포맷 파일로 저장합니다."""
 

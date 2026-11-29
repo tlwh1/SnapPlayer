@@ -162,6 +162,7 @@ class PipelineOptions:
     enable_hallucination_filter: bool = True
     enable_speaker_diarization: bool = False
     speaker_diarization_mode: str = "gender_fixed"
+    include_speaker_labels: bool = False
     max_line_chars: int = 22
     use_translation_cache: bool = True
     unload_asr_before_translate: bool = False  # RTX 4080(16GB)에서는 동시 상주 가능, 저VRAM 시 True
@@ -283,6 +284,7 @@ class LivePlayerOptions:
     enable_hallucination_filter: bool = True
     enable_speaker_diarization: bool = False
     speaker_diarization_mode: str = "gender_fixed"
+    include_speaker_labels: bool = False
     max_line_chars: int = 22
     use_translation_cache: bool = True
     start_sec: float = 0.0

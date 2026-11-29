@@ -60,6 +60,7 @@ class CreateJobRequest(BaseModel):
     enable_hallucination_filter: bool = True
     enable_speaker_diarization: bool = False
     speaker_diarization_mode: str = "gender_fixed"
+    include_speaker_labels: bool = False
     max_line_chars: int = 22
     use_translation_cache: bool = True
     unload_asr_before_translate: bool = False
@@ -81,6 +82,7 @@ class MuxJobRequest(BaseModel):
     container: str = "auto"
     bilingual: bool = False
     save_next_to_video: bool = True
+    include_speaker_labels: bool = False
     segments: Optional[list[SegmentEditItem]] = None
 
 
@@ -118,6 +120,7 @@ class ExportEditedRequest(BaseModel):
     formats: list[str] = ["srt", "smi", "ass", "vtt", "json"]
     bilingual: bool = False
     save_next_to_video: bool = True
+    include_speaker_labels: bool = False
 
 
 class ClearCacheRequest(BaseModel):
@@ -151,6 +154,7 @@ class CreatePlayerSessionRequest(BaseModel):
     enable_hallucination_filter: bool = True
     enable_speaker_diarization: bool = False
     speaker_diarization_mode: str = "gender_fixed"
+    include_speaker_labels: bool = False
     max_line_chars: int = 22
     use_translation_cache: bool = True
     start_sec: float = 0.0

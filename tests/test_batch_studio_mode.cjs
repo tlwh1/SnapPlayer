@@ -66,6 +66,7 @@ function loadBatchStudioHarness() {
     asrBackend: createStubElement("asrBackend", { value: "faster_whisper" }),
     asrPreset: createStubElement("asrPreset", { value: "accurate_v3" }),
     bilingualCheck: createStubElement("bilingualCheck", { checked: true }),
+    batchShowSpeakerCheck: createStubElement("batchShowSpeakerCheck", { checked: false }),
     applyAudioFilter: createStubElement("applyAudioFilter", { checked: true }),
     hallucinationFilter: createStubElement("hallucinationFilter", { checked: true }),
     startSec: createStubElement("startSec", { value: "" }),
@@ -148,6 +149,17 @@ test("buildBatchJobPayload supports forcePassthrough without mutating translator
   assert.equal(normalPayload.selective_reflection, true);
   assert.equal(normalPayload.enable_speaker_diarization, true);
   assert.equal(normalPayload.speaker_diarization_mode, "gender_fixed");
+  assert.equal(normalPayload.include_speaker_labels, false);
+
+  elems.batchShowSpeakerCheck.checked = true;
+  const withSpeakerPayload = ctx.buildBatchJobPayload("demo.mp4", ["smi"], { forcePassthrough: false });
+  assert.equal(withSpeakerPayload.include_speaker_labels, true);
+
+  const indexHtml = fs.readFileSync(
+    path.resolve(__dirname, "..", "ui", "index.html"),
+    "utf8"
+  );
+  assert.match(indexHtml, /<input id="batchShowSpeakerCheck" type="checkbox">/);
 });
 
 test("resolveOrUploadDroppedFiles resolves direct local path without uploading and blocks unconfirmed upload on localhost", async () => {

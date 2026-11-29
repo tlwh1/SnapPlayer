@@ -912,6 +912,7 @@ class PipelineService:
         out_dir.mkdir(parents=True, exist_ok=True)
         output_files: dict[str, Path] = {}
 
+        include_speaker = bool(getattr(options, "include_speaker_labels", False))
         for fmt in options.output_formats:
             clean_fmt = fmt.lower().strip()
             writer = get_subtitle_writer(clean_fmt)
@@ -921,6 +922,7 @@ class PipelineService:
                 target_path,
                 bilingual=options.bilingual,
                 title=stem,
+                include_speaker=include_speaker,
             )
             output_files[clean_fmt] = target_path
 
@@ -990,6 +992,7 @@ class PipelineService:
                 subtitle_lang=options.target_lang,
                 bilingual=options.bilingual,
                 subtitle_title=f"SubStream AI ({options.target_lang})",
+                include_speaker=include_speaker,
             )
             output_files["muxed"] = mux_res.output_path
 

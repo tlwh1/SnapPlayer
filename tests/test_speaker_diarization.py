@@ -144,6 +144,7 @@ def test_optional_default_off_in_options_requests_and_state_key() -> None:
     l_opts = LivePlayerOptions(video_path=Path("sample.mp4"))
     assert p_opts.enable_speaker_diarization is False
     assert l_opts.enable_speaker_diarization is False
+    assert p_opts.include_speaker_labels is False
     assert p_opts.speaker_diarization_mode == "gender_fixed"
     assert l_opts.speaker_diarization_mode == "gender_fixed"
 
@@ -151,6 +152,7 @@ def test_optional_default_off_in_options_requests_and_state_key() -> None:
     player_req = CreatePlayerSessionRequest(video_path="sample.mp4")
     assert job_req.enable_speaker_diarization is False
     assert player_req.enable_speaker_diarization is False
+    assert job_req.include_speaker_labels is False
     assert job_req.speaker_diarization_mode == "gender_fixed"
     assert player_req.speaker_diarization_mode == "gender_fixed"
 
@@ -199,6 +201,61 @@ def test_writers_and_postprocessor_speaker_visibility(tmp_path: Path) -> None:
     assert "[화자 1] 안녕하세요" in vtt_txt
     assert "[화자 2]" in smi_txt and "font color=" in smi_txt
     assert "Style: Speaker1" in ass_txt and ",Speaker2,화자 2," in ass_txt
+
+    # include_speaker=False 지정 시 다중 화자 세그먼트여도 자막 파일에 화자 라벨을 출력하지 않음
+    srt_no_spk = SrtSubtitleWriter().write(multi_post, tmp_path / "multi_nospk.srt", include_speaker=False).read_text(encoding="utf-8-sig")
+    vtt_no_spk = VttSubtitleWriter().write(multi_post, tmp_path / "multi_nospk.vtt", include_speaker=False).read_text(encoding="utf-8")
+    smi_no_spk = SmiSubtitleWriter().write(multi_post, tmp_path / "multi_nospk.smi", include_speaker=False).read_text(encoding="utf-8-sig")
+    ass_no_spk = AssSubtitleWriter().write(multi_post, tmp_path / "multi_nospk.ass", include_speaker=False).read_text(encoding="utf-8-sig")
+
+    assert "[화자" not in srt_no_spk and "안녕하세요" in srt_no_spk
+    assert "[화자" not in vtt_no_spk and "안녕하세요" in vtt_no_spk
+    assert "[화자" not in smi_no_spk and "font color=" not in smi_no_spk
+    assert "Style: Speaker1" not in ass_no_spk and "[화자" not in ass_no_spk
+
+
+def test_export_edited_subtitles_respects_include_speaker_labels_flag(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    import server
+
+    vid = tmp_path / "batch_spk_export.mp4"
+    vid.write_bytes(b"video")
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    from api.routers.jobs import _create_registered_job
+
+    job, _ = _create_registered_job(
+        CreateJobRequest(video_path=str(vid), output_dir=str(tmp_path), save_next_to_video=False)
+    )
+    segs_payload = [
+        {"index": 1, "start_sec": 0.5, "end_sec": 2.0, "source_text": "Hi", "translated_text": "안녕", "speaker": "S1"},
+        {"index": 2, "start_sec": 2.5, "end_sec": 4.0, "source_text": "Hey", "translated_text": "야", "speaker": "S2"},
+    ]
+    res_off = client.post(
+        f"/api/jobs/{job.job_id}/export",
+        json={"segments": segs_payload, "formats": ["smi", "srt"], "bilingual": False, "save_next_to_video": False},
+    )
+    assert res_off.status_code == 200
+    smi_off = Path(res_off.json()["saved"]["smi"]).read_text(encoding="utf-8-sig")
+    srt_off = Path(res_off.json()["saved"]["srt"]).read_text(encoding="utf-8-sig")
+    assert "[화자" not in smi_off
+    assert "[화자" not in srt_off
+
+    res_on = client.post(
+        f"/api/jobs/{job.job_id}/export",
+        json={
+            "segments": segs_payload,
+            "formats": ["smi", "srt"],
+            "bilingual": False,
+            "save_next_to_video": False,
+            "include_speaker_labels": True,
+        },
+    )
+    assert res_on.status_code == 200
+    smi_on = Path(res_on.json()["saved"]["smi"]).read_text(encoding="utf-8-sig")
+    srt_on = Path(res_on.json()["saved"]["srt"]).read_text(encoding="utf-8-sig")
+    assert "[화자 1]" in smi_on
+    assert "[화자 2]" in srt_on
 
 
 def test_session_state_repo_preserves_speaker_roundtrip(tmp_path: Path) -> None:

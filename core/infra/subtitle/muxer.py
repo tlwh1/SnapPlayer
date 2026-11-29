@@ -198,6 +198,7 @@ def mux_segments_into_video(
     subtitle_lang: str = "ko",
     bilingual: bool = False,
     subtitle_title: str = "SubStream AI",
+    include_speaker: bool = True,
 ) -> SubtitleMuxResult:
     """자막 세그먼트 목록(또는 기존 .srt)을 이용해 영상과 무손실 병합 파일을 생성합니다."""
     if not segments and (existing_srt_path is None or not Path(existing_srt_path).is_file()):
@@ -222,6 +223,7 @@ def mux_segments_into_video(
             temp_srt,
             bilingual=bilingual,
             title=stem or src_video.stem,
+            include_speaker=include_speaker,
         )
         srt_path = temp_srt
 

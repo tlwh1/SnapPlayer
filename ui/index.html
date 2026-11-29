@@ -982,6 +982,10 @@
               <input id="bilingualCheck" type="checkbox">
               <span>한국어 + 원문 이중 자막</span>
             </label>
+            <label class="toggle" title="체크 시 다중 화자 대화에서 .smi/.srt/.ass/.vtt 자막 파일에 [화자 1], [화자 2] 라벨을 함께 출력합니다 (기본 꺼짐)">
+              <input id="batchShowSpeakerCheck" type="checkbox">
+              <span>자막 파일에 화자 표시</span>
+            </label>
           </div>
           <div class="mux-option-row" style="margin-bottom: 0;">
             <label class="toggle" title="재인코딩 없이(-c:v copy -c:a copy) 자막 트랙을 영상에 무손실 병합 저장합니다">
@@ -2524,7 +2528,7 @@
   <script src="/static/modules/core-state.js?v=20261124_1"></script>
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261119_1"></script>
-  <script src="/static/modules/batch-studio.js?v=20261119_1"></script>
+  <script src="/static/modules/batch-studio.js?v=20261129_1"></script>
   <script src="/static/modules/model-manager.js?v=20261122_3"></script>
   <script src="/static/modules/dict-and-vocab.js?v=20261119_1"></script>
   <script src="/static/modules/lexicon-modal.js?v=20261123_3"></script>

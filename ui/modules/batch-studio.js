@@ -316,6 +316,7 @@ function buildBatchJobPayload(videoPath, formats, { forcePassthrough = false } =
     enable_hallucination_filter: el("hallucinationFilter").checked,
     enable_speaker_diarization: true,
     speaker_diarization_mode: "gender_fixed",
+    include_speaker_labels: Boolean(el("batchShowSpeakerCheck")?.checked ?? false),
     start_sec: el("startSec").value ? Number(el("startSec").value) : null,
     duration_sec: el("durationSec").value ? Number(el("durationSec").value) : null,
     glossary: el("batchGlossary")?.value || "",
@@ -739,6 +740,7 @@ async function saveEdited() {
       formats,
       bilingual: el("bilingualCheck").checked,
       save_next_to_video: el("saveNextToVideo").checked,
+      include_speaker_labels: Boolean(el("batchShowSpeakerCheck")?.checked ?? false),
     }),
   });
   const data = await res.json();
@@ -765,6 +767,7 @@ async function muxBatchCurrentJob() {
         container: el("muxContainerSelect")?.value || "auto",
         bilingual: Boolean(el("bilingualCheck")?.checked),
         save_next_to_video: Boolean(el("saveNextToVideo")?.checked ?? true),
+        include_speaker_labels: Boolean(el("batchShowSpeakerCheck")?.checked ?? false),
       }),
     });
     const data = await res.json();

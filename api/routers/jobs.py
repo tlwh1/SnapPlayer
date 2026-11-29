@@ -205,6 +205,7 @@ def _create_registered_job(req: CreateJobRequest) -> tuple[Any, Path]:
         enable_hallucination_filter=req.enable_hallucination_filter,
         enable_speaker_diarization=req.enable_speaker_diarization,
         speaker_diarization_mode=req.speaker_diarization_mode,
+        include_speaker_labels=req.include_speaker_labels,
         max_line_chars=req.max_line_chars,
         use_translation_cache=req.use_translation_cache,
         unload_asr_before_translate=req.unload_asr_before_translate,
@@ -383,7 +384,13 @@ def export_edited_subtitles(job_id: str, req: ExportEditedRequest) -> dict[str, 
         clean_fmt = fmt.lower().strip()
         writer = get_subtitle_writer(clean_fmt)
         target = out_dir / f"{stem}.{clean_fmt}"
-        writer.write(edited_segments, target, bilingual=req.bilingual, title=stem)
+        writer.write(
+            edited_segments,
+            target,
+            bilingual=req.bilingual,
+            title=stem,
+            include_speaker=req.include_speaker_labels,
+        )
         if job.result is not None:
             job.result.output_files[clean_fmt] = target
         saved[clean_fmt] = str(target)
@@ -430,7 +437,16 @@ async def mux_job_video_endpoint(job_id: str, req: MuxJobRequest) -> dict[str, A
             raise HTTPException(status_code=400, detail=f"유튜브 원본 영상 확보 실패: {exc}") from exc
 
     out_dir, stem = _resolve_job_output_dir_and_stem(job, save_next_to_video=req.save_next_to_video)
-    existing_srt = job.result.output_files.get("srt") if (job.result and req.segments is None and req.bilingual == job.options.bilingual) else None
+    existing_srt = (
+        job.result.output_files.get("srt")
+        if (
+            job.result
+            and req.segments is None
+            and req.bilingual == job.options.bilingual
+            and req.include_speaker_labels == job.options.include_speaker_labels
+        )
+        else None
+    )
     try:
         mux_res = await asyncio.to_thread(
             mux_segments_into_video,
@@ -444,6 +460,7 @@ async def mux_job_video_endpoint(job_id: str, req: MuxJobRequest) -> dict[str, A
             subtitle_lang=job.options.target_lang,
             bilingual=req.bilingual,
             subtitle_title=f"SubStream AI ({job.options.target_lang})",
+            include_speaker=req.include_speaker_labels,
         )
     except (FileNotFoundError, ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
