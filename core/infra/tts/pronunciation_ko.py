@@ -233,6 +233,20 @@ _USB_TYPE_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}USB[\-\s]?([A-C]){_TOKEN_BOUN
 _WIFI_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}Wi[\-\s]?Fi(?:\s*(\d+[A-Za-z]?))?{_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
 _LOG_PROFILE_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}([NSCV])[\-\s]?Log(\d*){_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
 _CODEC_H26X_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}H\.?(264|265){_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
+_JS_FRAMEWORK_KO: dict[str, str] = {
+    "three": "쓰리",
+    "node": "노드",
+    "next": "넥스트",
+    "nuxt": "넉스트",
+    "vue": "뷰",
+    "react": "리액트",
+    "express": "익스프레스",
+    "nest": "네스트",
+}
+_JS_FRAMEWORK_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}({'|'.join(_JS_FRAMEWORK_KO.keys())})\.?js{_TOKEN_BOUNDARY_RIGHT}",
+    re.IGNORECASE,
+)
 _SHUTTER_FRAC_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}1\s*/\s*(\d+)\s*(?:s|sec|초){_TOKEN_BOUNDARY_RIGHT}", re.IGNORECASE)
 _APERTURE_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}[fF]\s*/?\s*(\d+(?:\.\d+)?){_TOKEN_BOUNDARY_RIGHT}")
 _RESOLUTION_K_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}(\d+(?:\.\d+)?)\s*[Kk]{_TOKEN_BOUNDARY_RIGHT}")
@@ -428,6 +442,11 @@ def _stage_compound_tech(text: str) -> str:
     out = sub_with_korean_josa(
         _DIM_G_RE,
         lambda m: f"{_SINGLE_DIGIT_EN_MAP.get(m.group(1), m.group(1))}{'디' if m.group(2) == 'D' else '지'}",
+        out,
+    )
+    out = sub_with_korean_josa(
+        _JS_FRAMEWORK_RE,
+        lambda m: f"{_JS_FRAMEWORK_KO.get(m.group(1).lower(), m.group(1))} 제이에스",
         out,
     )
     return out

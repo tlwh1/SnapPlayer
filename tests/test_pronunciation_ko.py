@@ -145,4 +145,11 @@ def test_ai_dev_camera_terms_and_decimal_versions_without_lexicon() -> None:
     assert normalize_tts_text("Synology NAS와 NVMe와 CUDA와 GGUF") == (
         "시놀로지 나스와 엔브이엠이와 쿠다와 지지유에프"
     )
+    assert normalize_tts_text("3D 말을 Three.js로 그리기와 Next.js 테스트") == (
+        "쓰리디 말을 쓰리 제이에스로 그리기와 넥스트 제이에스 테스트"
+    )
+    assert normalize_tts_text("Hydrogen과 Carbon과 Argon과 Opus 4") == (
+        "하이드로젠과 카본과 아르곤과 오푸스 포"
+    )
+
 

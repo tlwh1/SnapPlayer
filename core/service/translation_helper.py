@@ -834,13 +834,13 @@ def translate_chunk_with_cache(
         return passthrough_out
     norm_glossary = normalize_glossary(glossary)
     chunk_src_texts = [
-        repair_asr_subword_splits(s.text, source_lang=source_lang)
+        repair_asr_subword_splits(s.text, source_lang=source_lang) if getattr(s, "text", None) else ""
         for s in asr_chunk
-        if getattr(s, "text", None)
     ]
-    if term_ledger is not None and chunk_src_texts:
+    non_empty_chunk_srcs = [t for t in chunk_src_texts if t]
+    if term_ledger is not None and non_empty_chunk_srcs:
         ledger_block = term_ledger.format_glossary_for_source(
-            chunk_src_texts,
+            non_empty_chunk_srcs,
             existing_glossary=norm_glossary,
             max_entries=10,
         )
@@ -883,14 +883,18 @@ def translate_chunk_with_cache(
     emitted_indices: set[int] = set()
     batch_src_context = " ".join(
         part
-        for part in (str(video_title or "").strip(), *(getattr(s, "text", "") for s in asr_chunk))
+        for part in (
+            str(video_title or "").strip(),
+            str(media_context or "").strip(),
+            *chunk_src_texts,
+        )
         if part
     )
 
     def _apply_calque_fix(indices: list[int], texts: list[str]) -> list[str]:
         return [
             correct_korean_translation_calques(
-                asr_chunk[c_idx].text,
+                chunk_src_texts[c_idx] if c_idx < len(chunk_src_texts) else asr_chunk[c_idx].text,
                 txt,
                 source_lang=source_lang,
                 target_lang=target_lang,

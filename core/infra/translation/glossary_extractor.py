@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Iterable, Optional
 
 from core.domain.interfaces import TranslatorInterface
@@ -14,6 +15,30 @@ from core.infra.translation.prompt_utils import normalize_glossary, resolve_llm_
 
 _LINE_PREFIX_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s*")
 _CODE_FENCE_RE = re.compile(r"^\s*```")
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+
+
+def select_glossary_for_source(entries: Iterable[str], source_texts: Iterable[str]) -> list[str]:
+    """자동·OCR 용어 중 현재 원문에 나타난 항목만 후보로 남깁니다."""
+    def normalize(text: str) -> str:
+        return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+    sources = [normalize(text) for text in source_texts]
+    selected = []
+    for entry in entries:
+        term, separator, _ = entry.partition("=")
+        term = normalize(term)
+        if not separator or not term:
+            continue
+        if _CJK_RE.search(term):
+            matched = any(term in text for text in sources)
+        else:
+            suffix = r"(?:s|es)?" if term[-1].isascii() and term[-1].isalpha() else ""
+            pattern = re.compile(rf"(?<!\w){re.escape(term)}{suffix}(?!\w)")
+            matched = any(pattern.search(text) for text in sources)
+        if matched:
+            selected.append(entry)
+    return selected
 
 
 def build_glossary_extraction_prompts(
@@ -37,9 +62,14 @@ def build_glossary_extraction_prompts(
         "Output rules:\n"
         "1. Output strictly one entry per line in the exact format: OriginalTerm=TranslatedKorean\n"
         "2. Only include genuinely specific names, places, organizations, or specialized terms (exclude common words).\n"
-        f"3. Keep at most {max_entries} high-value entries. If none exist, output NONE.\n"
-        "4. Do NOT output commentary, markdown fences, or numbering."
+        "3. Keep at most {max_entries} high-value entries. If none exist, output NONE.\n"
+        "4. Even if ASR transcribes AI/software model codenames or product names in lowercase "
+        "(e.g., hydrogen, carbon, neon, argon, antigravity, artificial analysis, opus), "
+        "treat them as proper names and transliterate them phonetically into {tgt_name} "
+        "instead of literal science/common meanings when the topic is tech/AI.\n"
+        "5. Do NOT output commentary, markdown fences, or numbering."
     )
+    system_prompt = system_prompt.replace("{max_entries}", str(max_entries)).replace("{tgt_name}", tgt_name)
 
     parts: list[str] = []
     if trimmed_title:

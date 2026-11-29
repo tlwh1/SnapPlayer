@@ -194,3 +194,101 @@ def test_translate_chunk_repairs_asr_split_before_sending_to_translator() -> Non
     )
     assert subs[0].source_text == "Jer ks a bit."
     assert tr.translated_inputs[0] == "Jerks a bit."
+
+
+def test_repair_asr_spoken_tech_and_ai_vs_science_context_disambiguation() -> None:
+    from core.infra.translation.terminology_ko import correct_korean_translation_calques
+
+    # 1) ASR 구어체 분절·기술 표기·말더듬 복구
+    assert repair_asr_subword_splits("draw three D horse with three JS.") == "draw 3D horse with Three.js."
+    assert repair_asr_subword_splits("But but you might be wondering") == "But you might be wondering"
+    assert repair_asr_subword_splits("use it in their anti-gravity IDE") == "use it in their Antigravity IDE"
+    assert repair_asr_subword_splits("only includes Opus five point five") == "only includes Opus 5.5"
+    assert repair_asr_subword_splits("can Ne on generate a 3JS scene?") == "can Neon generate a Three.js scene?"
+    assert repair_asr_subword_splits("at a$1.5 trillion and fifteen $15") == "at a $1.5 trillion and $15"
+
+    # 2) 도메인 앵커: AI 영상에서는 Hydrogen/Carbon/Neon/Argon을 모델 고유명사 음차로 안내
+    ai_block = format_topic_context_block(
+        video_title="Google Neon vs Carbon & Hydrogen",
+        media_context="Google dropped Gemini 4 Neon mid-tier model.",
+        source_lines=["how it fits next to hydrogen and carbon", "use Antigravity IDE"],
+        target_lang="Korean",
+    )
+    assert "하이드로젠 / 카본 / 네온 / 아르곤" in ai_block
+    assert "안티그래비티" in ai_block
+
+    # 3) AI 문맥에서는 원소명 직역('수소', '탄소')과 제품명 직역('무중력 IDE', '인공 분석', 'D자 모양 말 세 마리') 교정
+    ai_ctx = "Google released Gemini 4 Neon, Hydrogen, Carbon, Argon, Antigravity IDE, and Artificial Analysis benchmarks."
+    assert (
+        correct_korean_translation_calques(
+            "how it fits next to hydrogen and carbon,",
+            "수소랑 탄소 옆에 어떻게 들어맞는지 알아볼 거야.",
+            source_lang="en",
+            target_lang="ko",
+            batch_source_context=ai_ctx,
+        )
+        == "하이드로젠이랑 카본 옆에 어떻게 들어맞는지 알아볼 거야."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "use it in their Antigravity IDE,",
+            "걔네의 무중력 IDE에서 쓰는 걸 추천해.",
+            source_lang="en",
+            target_lang="ko",
+            batch_source_context=ai_ctx,
+        )
+        == "걔네의 안티그래비티 IDE에서 쓰는 걸 추천해."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "On the artificial analysis intelligence index,",
+            "인공 분석 지능 지수에서는,",
+            source_lang="en",
+            target_lang="ko",
+            batch_source_context=ai_ctx,
+        )
+        == "아티피셜 어낼리시스 지능 지수에서는,"
+    )
+    assert (
+        correct_korean_translation_calques(
+            "draw 3D horse with Three.js.",
+            "D자 모양 말 세 마리를 JS 세 개로 그리는 거 말이야.",
+            source_lang="en",
+            target_lang="ko",
+            batch_source_context=ai_ctx,
+        )
+        == "3D 말을 Three.js로 그리는 거 말이야."
+    )
+
+    # 4) 반대로 실제 과학/화학/탄소배출/네온사인/우주 무중력 문맥에서는 원어 직역을 건드리지 않아야 함
+    assert (
+        correct_korean_translation_calques(
+            "Water is made of hydrogen and oxygen atoms in chemistry.",
+            "물은 화학에서 수소와 산소 원자로 이루어져 있어.",
+            source_lang="en",
+            target_lang="ko",
+            batch_source_context="chemistry hydrogen atom molecule",
+        )
+        == "물은 화학에서 수소와 산소 원자로 이루어져 있어."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "Reducing carbon emissions helps stop climate change.",
+            "탄소 배출을 줄이면 기후 변화를 막는 데 도움이 돼.",
+            source_lang="en",
+            target_lang="ko",
+            batch_source_context="carbon emissions climate change",
+        )
+        == "탄소 배출을 줄이면 기후 변화를 막는 데 도움이 돼."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "In zero gravity, astronauts float in the space station.",
+            "무중력 상태에서 우주비행사들이 우주정거장에 떠다녀.",
+            source_lang="en",
+            target_lang="ko",
+            batch_source_context="space astronauts zero gravity",
+        )
+        == "무중력 상태에서 우주비행사들이 우주정거장에 떠다녀."
+    )
+

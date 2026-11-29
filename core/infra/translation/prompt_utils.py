@@ -96,8 +96,41 @@ _ASR_SUBWORD_SPLIT_RE = re.compile(
 )
 
 
+_ASR_STUTTER_WORD_RE = re.compile(
+    r"\b(but|and|so|well|we|you|they|i|the)\s+\1\b",
+    re.IGNORECASE,
+)
+_ASR_THREE_JS_RE = re.compile(r"\b(?:three|3)\s*[-.]?\s*js\b", re.IGNORECASE)
+_ASR_THREE_D_RE = re.compile(
+    r"\bthree[\s\-]+d(?=\s+(?:horse|horses|model|models|scene|render|rendering|game|games|"
+    r"print|printing|printed|object|objects|mesh|animation|graphics?|engine|canvas|world|space|effect|video|image)\b|\s*[.,?!])",
+    re.IGNORECASE,
+)
+_ASR_ANTIGRAVITY_IDE_RE = re.compile(
+    r"\banti[\s\-]+gravity(?=\s+(?:ide|editor|coding|agents?|app|workspace|extension)\b)",
+    re.IGNORECASE,
+)
+_ASR_SPLIT_NEON_RE = re.compile(
+    r"(?:(?<=\bGoogle\s)|(?<=\bGemini\s)|(?<=\bcan\s)|(?<=\bwhat\s)|(?<=\bdoes\s))\bNe\s+on\b|\bNe\s+on(?=\s+(?:is|can|will|was|has|does|model|generates?|beats?|outscores?)\b)",
+)
+_ASR_JOINED_DOLLAR_RE = re.compile(r"\b([aA])\$(\d)")
+_ASR_SPOKEN_PLUS_DOLLAR_RE = re.compile(
+    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(\$\d+(?:\.\d+)?)\b",
+    re.IGNORECASE,
+)
+_SPOKEN_SINGLE_DIGITS: dict[str, str] = {
+    "zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+}
+_ASR_MODEL_DECIMAL_VER_RE = re.compile(
+    r"\b(Opus|Sonnet|Haiku|Claude|Fable|Gemini|GPT|Astra|Sol|Qwen|Llama|DeepSeek|Mistral|Grok|Neon|Carbon|Hydrogen|Argon|Mythos|v|version)\s+"
+    r"(zero|one|two|three|four|five|six|seven|eight|nine)\s+point\s+(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b",
+    re.IGNORECASE,
+)
+
+
 def repair_asr_subword_splits(text: str, *, source_lang: str = "en") -> str:
-    """ASR BPE/자모 분절로 공백이 잘못 끼어든 비단어 어미('Jer ks'→'Jerks')만 안전하게 복구합니다."""
+    """ASR BPE/자모 분절과 구어체 기술 표기(three JS→Three.js, three D→3D, 말더듬 반복 등)를 복구합니다."""
     clean = str(text or "")
     lang_head = (source_lang or "").strip().lower().split("-", 1)[0]
     if not clean or (lang_head not in ("", "en", "auto")):
@@ -110,7 +143,19 @@ def repair_asr_subword_splits(text: str, *, source_lang: str = "en") -> str:
             return m.group(0)
         return f"{left}{right}"
 
-    return _ASR_SUBWORD_SPLIT_RE.sub(_join_if_fragment, clean)
+    repaired = _ASR_SUBWORD_SPLIT_RE.sub(_join_if_fragment, clean)
+    repaired = _ASR_STUTTER_WORD_RE.sub(lambda m: m.group(1), repaired)
+    repaired = _ASR_THREE_JS_RE.sub("Three.js", repaired)
+    repaired = _ASR_THREE_D_RE.sub("3D", repaired)
+    repaired = _ASR_ANTIGRAVITY_IDE_RE.sub("Antigravity", repaired)
+    repaired = _ASR_SPLIT_NEON_RE.sub("Neon", repaired)
+    repaired = _ASR_JOINED_DOLLAR_RE.sub(lambda m: f"{m.group(1)} ${m.group(2)}", repaired)
+    repaired = _ASR_SPOKEN_PLUS_DOLLAR_RE.sub(lambda m: m.group(1), repaired)
+    repaired = _ASR_MODEL_DECIMAL_VER_RE.sub(
+        lambda m: f"{m.group(1)} {_SPOKEN_SINGLE_DIGITS[m.group(2).lower()]}.{_SPOKEN_SINGLE_DIGITS[m.group(3).lower()]}",
+        repaired,
+    )
+    return repaired
 
 
 def parse_numbered_output(raw_text: str, expected_count: int) -> Optional[list[str]]:

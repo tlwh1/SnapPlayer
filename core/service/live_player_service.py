@@ -2455,11 +2455,8 @@ class LivePlayerSession:
                     tier2_batch_ctx = " ".join(
                         part
                         for part in (
-                            str(
-                                getattr(self.options, "media_context", None)
-                                or getattr(self.options, "media_title", "")
-                                or ""
-                            ).strip(),
+                            str(getattr(self.options, "media_title", "") or "").strip(),
+                            str(getattr(self.options, "media_context", "") or "").strip(),
                             *src_texts,
                         )
                         if part

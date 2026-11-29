@@ -77,6 +77,24 @@ _ASTROLOGY_NEG_CTX_RE = re.compile(
     r"\b(?:zodiac|horoscope|astrology|constellation|birth\s+chart|twins|observatory)\b",
     re.IGNORECASE,
 )
+_AI_MODEL_CTX_RE = re.compile(
+    r"\b(?:gemini|claude|opus|sonnet|haiku|fable|gpt|openai|anthropic|llm|ai|subagents?|"
+    r"agents?|orchestrator|model\s*cards?|benchmarks?|lineup|flagship|ide|tokens?|"
+    r"coding\s*agents?|mid[\s\-]?tier|context\s*window|three\.?js|antigravity)\b",
+    re.IGNORECASE,
+)
+_CHEMISTRY_NEG_CTX_RE = re.compile(
+    r"\b(?:atom|atoms|atomic|molecule|molecules|molecular|chemistry|chemical|"
+    r"periodic\s+table\s+of\s+(?:the\s+)?elements|co2|h2o|climate\s+change|"
+    r"photosynthesis|proton|neutron|electron|isotope|electrolysis|"
+    r"hydrogen\s+(?:atom|bond|fuel|cell|gas|bomb|peroxide|ion)|"
+    r"carbon\s+(?:footprint|dioxide|monoxide|fiber|dating|emissions?|capture|cycle|tax))\b",
+    re.IGNORECASE,
+)
+_NEON_SIGN_NEG_CTX_RE = re.compile(
+    r"\bneon\s+(?:sign|signs|lights?|lighting|glow|color|colour|bulb|tube|green|pink|blue)\b",
+    re.IGNORECASE,
+)
 
 
 def _rule(
@@ -255,6 +273,104 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         r"(?<![가-힣])(?:제미니|게미니)(?=\s*[-_]?\s*\d|(?=$|[\s.,?!~·:;/()\[\]가-힣]))|(?<![A-Za-z0-9])Gemini(?=(?:\s*[-_]?\s*\d)|(?![A-Za-z0-9]))",
         negative_src_context_pattern=_ASTROLOGY_NEG_CTX_RE,
         prompt_note="Google Gemini AI -> 제미나이 (NEVER 제미니/게미니)",
+    ),
+    _rule(
+        "Hydrogen (AI codename)",
+        "하이드로젠",
+        r"\bhydrogen\b",
+        r"(?<![가-힣])수소(?![화물전방기차폭원])(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        negative_src_context_pattern=_CHEMISTRY_NEG_CTX_RE,
+        prompt_note="AI model codename in tech/AI context -> 하이드로젠 (NEVER 화학 원소 '수소')",
+    ),
+    _rule(
+        "Carbon (AI codename)",
+        "카본",
+        r"\bcarbon\b",
+        r"(?<![가-힣])탄소(?![배섬중산화방원])(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        negative_src_context_pattern=_CHEMISTRY_NEG_CTX_RE,
+        prompt_note="AI model codename in tech/AI context -> 카본 (NEVER 화학 원소 '탄소')",
+    ),
+    _rule(
+        "Argon (AI codename)",
+        "아르곤",
+        r"\b(?:argon|orgon)\b",
+        r"(?<![가-힣])아르고(?=$|[\s.,?!~·:;/()\[\]가-힣])|(?<![A-Za-z0-9])(?:Argon|Orgon)(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        negative_src_context_pattern=_CHEMISTRY_NEG_CTX_RE,
+        prompt_note="AI model codename -> 아르곤 (NEVER '아르고')",
+    ),
+    _rule(
+        "Neon (AI codename)",
+        "네온",
+        r"\b(?:neon|ne\s+on|neo)\b",
+        r"(?<![A-Za-z0-9])(?:Neon|Ne\s+on|NEO)(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        negative_src_context_pattern=_NEON_SIGN_NEG_CTX_RE,
+        prompt_note="AI model codename -> 네온 (consistent transliteration)",
+    ),
+    _rule(
+        "Antigravity",
+        "안티그래비티",
+        r"\banti[\s\-]?gravity\b",
+        r"무중력(?=\s*(?:IDE|아이디이|에디터|앱|도구))|(?<![A-Za-z0-9])anti[\s\-]?gravity(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        prompt_note="Google Antigravity IDE/product -> 안티그래비티 (NEVER '무중력')",
+    ),
+    _rule(
+        "Artificial Analysis",
+        "아티피셜 어낼리시스",
+        r"\bartificial\s+analysis\b",
+        r"인공\s*분석|(?<![A-Za-z0-9])artificial\s+analysis(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        prompt_note="AI benchmark organization -> 아티피셜 어낼리시스 (NEVER '인공 분석')",
+    ),
+    _rule(
+        "Three.js",
+        "Three.js",
+        r"\b(?:three\.?js|three\s*js|3\s*js)\b",
+        r"JS\s*세\s*개|(?<![A-Za-z0-9])(?:three|3)\s*JS(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        prompt_note="JavaScript 3D library Three.js (NEVER 'JS 세 개')",
+    ),
+    _rule(
+        "3D horse calque",
+        "3D 말",
+        r"\b(?:3D|three[\s\-]+d)\s+horse\b",
+        r"D자\s*모양\s*말\s*세\s*마리",
+        src_context_pattern=re.compile(r"\b(?:three\.?js|three\s*js|3\s*js|draw|create|render|model)\b", re.IGNORECASE),
+        prompt_note="3D horse (NEVER 'D자 모양 말 세 마리')",
+    ),
+    _rule(
+        "3D",
+        "3D",
+        r"\b(?:3D|three[\s\-]+d)\b",
+        r"D자\s*모양(?=\s*(?:세\s*개|모델))|D자\s*세\s*개",
+        src_context_pattern=re.compile(r"\b(?:three\.?js|three\s*js|3\s*js|model|horse|render|draw|create|print|graphic)\b", re.IGNORECASE),
+        prompt_note="3D graphics (NEVER 'D자 모양')",
+    ),
+    _rule(
+        "Claude",
+        "클로드",
+        r"(?<![A-Za-z0-9])claude(?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9])Claude(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        prompt_note="Anthropic Claude -> 클로드",
+    ),
+    _rule(
+        "Opus",
+        "오푸스",
+        r"(?<![A-Za-z0-9])opus(?![A-Za-z0-9])",
+        r"(?<![가-힣])오퍼스(?=$|[\s.,?!~·:;/()\[\]가-힣])|(?<![A-Za-z0-9])Opus(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        prompt_note="Anthropic Claude Opus -> 오푸스 (consistent Korean transliteration)",
+    ),
+    _rule(
+        "Anthropic",
+        "앤트로픽",
+        r"(?<![A-Za-z0-9])anthropics?(?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9])Anthropics?(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+        prompt_note="Anthropic AI -> 앤트로픽",
     ),
     _rule(
         "cold shoe",

@@ -90,23 +90,31 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
         label_en="Software Engineering & AI",
         label_ko="소프트웨어·AI 개발",
         keywords_re=re.compile(
-            r"\b(?:software|coding|programming|developer|agent|agents|llm|ai|token|tokens|"
-            r"prompt|kv\s*cache|latency|branch|worktree|git|repository|vram|gpu|weights|"
-            r"gemini|claude|anthropic|gpt|openai|cursor|mcp|nas|docker|context\d*|"
-            r"diff|stack|api|backend|frontend|compiler|algorithm|neural|benchmark)\b",
+            r"\b(?:software|coding|programming|developer|agent|agents|subagents?|orchestrator|"
+            r"llm|ai|token|tokens|prompt|kv\s*cache|latency|branch|worktree|git|repository|"
+            r"vram|gpu|weights|gemini|claude|opus|sonnet|haiku|fable|anthropic|gpt|openai|"
+            r"astra|cursor|antigravity|anti[\s\-]?gravity|mcp|nas|docker|context\d*|"
+            r"hydrogen|carbon|neon|argon|model\s+card|lineup|flagship|three\.?js|three\s*js|"
+            r"artificial\s+analysis|diff|stack|api|backend|frontend|compiler|algorithm|neural|benchmark)\b",
             re.IGNORECASE,
         ),
         anchors=(
             _anchor("branch", r"\b(?:worktree\s+)?branch(?:es)?\b", "브랜치(NEVER '나뭇가지/지점')"),
             _anchor("weights", r"\b(?:model\s+)?weights?\b", "가중치/모델 웨이트(NEVER '무게')"),
-            _anchor("agent", r"\bagents?\b", "에이전트(NEVER '요원')"),
+            _anchor("agent", r"\b(?:sub)?agents?\b", "에이전트/서브에이전트(NEVER '요원')"),
             _anchor("Gemini", r"\bgemini(?:\s*[-_]?\s*\d+(?:\.\d+)?)?\b", "제미나이(NEVER '제미니')"),
+            _anchor("Hydrogen/Carbon/Neon/Argon", r"\b(?:hydrogen|carbon|neon|argon|orgon)\b", "AI 모델 고유명사 음차: 하이드로젠 / 카본 / 네온 / 아르곤 (NEVER 화학 원소명 '수소/탄소')"),
+            _anchor("Antigravity", r"\banti[\s\-]?gravity\b", "안티그래비티(제품·IDE 고유명사, NEVER '무중력')"),
+            _anchor("Artificial Analysis", r"\bartificial\s+analysis\b", "아티피셜 어낼리시스(AI 벤치마크 기관 고유명사, NEVER '인공 분석')"),
+            _anchor("Three.js / 3D", r"\b(?:three\.?js|three\s*js|three[\s\-]+d)\b", "Three.js / 3D(NEVER 'JS 세 개' 또는 'D자')"),
+            _anchor("Opus / Anthropic", r"\b(?:opus|anthropic)\b", "오푸스 / 앤트로픽(일관 음차 유지)"),
+            _anchor("model card", r"\bmodel\s+cards?\b", "모델 카드"),
             _anchor("latency", r"\blatency\b", "지연 시간/레이턴시"),
             _anchor("stack", r"\bstack\b", "스택/코드베이스"),
             _anchor("diff", r"\bdiffs?\b", "디프/변경 내역"),
             _anchor("commit", r"\bcommits?\b", "커밋"),
         ),
-        style_hint_ko="Use natural Korean developer/AI terminology (제미나이, 브랜치, 가중치, 지연 시간, 에이전트, 캐시).",
+        style_hint_ko="Use natural Korean developer/AI terminology and transliterate AI model/codenames phonetically (제미나이, 네온, 하이드로젠, 카본, 아르곤, 오푸스, 앤트로픽, 안티그래비티).",
     ),
     DomainProfile(
         domain_id="cooking_food",
@@ -259,7 +267,7 @@ def format_topic_context_block(
     source_lines: Iterable[str] = (),
     target_lang: str = "Korean",
     topic_premise: str = "",
-    max_anchors: int = 5,
+    max_anchors: int = 8,
 ) -> str:
     """번역 프롬프트에 삽입할 간결한 주제·도메인 다의어 가이드를 생성합니다."""
     clean_title = _CLEAN_TITLE_SPACE_RE.sub(" ", str(video_title or "").strip())[:140]
