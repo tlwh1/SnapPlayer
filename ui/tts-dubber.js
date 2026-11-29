@@ -668,7 +668,7 @@
     const eng = normalizeEngineId(engine);
     const lng = normalizeTtsLang(seg?.target_lang || targetLang || "ko");
     const spk = eng === "qwen3_clone" ? `:${String(seg?.speaker || "S1").trim().toUpperCase() || "S1"}` : "";
-    return `${lng}|${eng}|${voiceId || "F1"}${spk}|${spd}|${cap}|${txt}`;
+    return `${lng}|${eng}|${voiceId || "F2"}${spk}|${spd}|${cap}|${txt}`;
   }
 
   function canonicalEdgeVoiceId(voiceId) {
@@ -693,7 +693,8 @@
     seg,
     configVoiceId = "auto",
     speakerVoiceOverrides = null,
-    engine = "supertonic"
+    engine = "supertonic",
+    genderVoicePrefs = null
   ) {
     const eng = normalizeEngineId(engine);
     if (eng === "qwen3_clone") {
@@ -701,7 +702,14 @@
     }
 
     const mode = String(configVoiceId || "auto").trim();
+    const modeLow = mode.toLowerCase();
     const spk = String(seg?.speaker || "").trim().toUpperCase();
+    const prefFemale = isValidConcreteVoiceId(genderVoicePrefs?.femaleVoiceId, "supertonic")
+      ? String(genderVoicePrefs.femaleVoiceId).trim().toUpperCase()
+      : "F2";
+    const prefMale = isValidConcreteVoiceId(genderVoicePrefs?.maleVoiceId, "supertonic")
+      ? String(genderVoicePrefs.maleVoiceId).trim().toUpperCase()
+      : "M3";
 
     if (eng === "edge_tts") {
       if (mode && mode.toLowerCase() !== "auto") {
@@ -749,8 +757,15 @@
       return mixed[spkIdx % mixed.length];
     }
 
-    if (mode && mode.toLowerCase() !== "auto") {
-      return isValidConcreteVoiceId(mode, "supertonic") ? mode.toUpperCase() : "F1";
+    if (modeLow === "female") {
+      return prefFemale;
+    }
+    if (modeLow === "male") {
+      return prefMale;
+    }
+
+    if (mode && modeLow !== "auto") {
+      return isValidConcreteVoiceId(mode, "supertonic") ? mode.toUpperCase() : prefFemale;
     }
 
     if (speakerVoiceOverrides && spk) {
@@ -762,21 +777,27 @@
       }
     }
 
+    const gender = String(seg?.speaker_gender || "").trim().toLowerCase();
     const segVoice = String(seg?.voice_id || "").trim().toUpperCase();
+    if (gender === "female" && (prefFemale !== "F2" || !isValidConcreteVoiceId(segVoice, "supertonic"))) {
+      return prefFemale;
+    }
+    if (gender === "male" && (prefMale !== "M3" || !isValidConcreteVoiceId(segVoice, "supertonic"))) {
+      return prefMale;
+    }
     if (isValidConcreteVoiceId(segVoice, "supertonic")) {
       return segVoice;
     }
 
-    const gender = String(seg?.speaker_gender || "").trim().toLowerCase();
-    if (gender === "male") return "M3";
-    if (gender === "female") return "F1";
+    if (gender === "male") return prefMale;
+    if (gender === "female") return prefFemale;
 
     if (spk.startsWith("S") && /^\d+$/.test(spk.slice(1))) {
       const spkIdx = Number(spk.slice(1));
-      const autoRotation = ["F1", "M3", "F4", "M1", "F2", "M4"];
+      const autoRotation = [prefFemale, prefMale, "F4", "M1", "F3", "M4"];
       return autoRotation[(Math.max(1, spkIdx) - 1) % autoRotation.length];
     }
-    return "F1";
+    return prefFemale;
   }
 
   function createTtsDubber(options = {}) {
@@ -864,6 +885,14 @@
 
     let enabled = Boolean(options.enabled);
     let voiceId = String(options.voiceId || "auto");
+    let femaleVoiceId = isValidConcreteVoiceId(options.femaleVoiceId, "supertonic")
+      ? String(options.femaleVoiceId).trim().toUpperCase()
+      : "F2";
+    let maleVoiceId = isValidConcreteVoiceId(options.maleVoiceId, "supertonic")
+      ? String(options.maleVoiceId).trim().toUpperCase()
+      : "M3";
+    const resolveScopedVoice = (seg) =>
+      resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine, { femaleVoiceId, maleVoiceId });
     let testSampleTurn = 0;
     let speed = Number(options.speed || 1.08);
     let duckLevel = Math.max(0, Math.min(1, Number(options.duckLevel ?? 0.15)));
@@ -1381,7 +1410,7 @@
             segments,
             (seg, idx, text) => {
               const cap = computeSlotMaxDuration(segments, idx, offsetSec);
-              const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+              const segVoice = resolveScopedVoice(seg);
               const segLang = normalizeTtsLang(seg?.target_lang || lang);
               const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
               if (bufferCache.has(clipKey)) return true;
@@ -1990,7 +2019,7 @@
         const text = resolveEffectiveTtsText(segments, idx, offsetSec);
         if (!text) continue;
         const cap = computeSlotMaxDuration(segments, idx, offsetSec);
-        const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+        const segVoice = resolveScopedVoice(seg);
         const segLang = normalizeTtsLang(seg?.target_lang || lang);
         const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
         if (bufferCache.has(clipKey) || inflight.has(clipKey)) continue;
@@ -2135,7 +2164,7 @@
         const cText = resolveSegmentTtsText(segments, i, offsetSec);
         if (!cText) continue;
         const cCap = computeSlotMaxDuration(segments, i, offsetSec);
-        const cVoice = resolveSegmentVoiceId(cand, voiceId, speakerVoiceOverrides, engine);
+        const cVoice = resolveScopedVoice(cand);
         const cClipKey = buildClipKey(cand, cVoice, speed, cCap, engine, lang, cText);
         const cUid = cand?.index !== undefined ? cand.index : i;
         const cSegKey = `${cUid}:${buildClipKey(cand, cVoice, speed, 0, engine, lang, cText)}`;
@@ -2222,7 +2251,7 @@
           idx = lookIdx;
         } else {
           const curSeg = segments[idx];
-          const curVoice = resolveSegmentVoiceId(curSeg, voiceId, speakerVoiceOverrides, engine);
+          const curVoice = resolveScopedVoice(curSeg);
           const curText = resolveSegmentTtsText(segments, idx, offsetSec);
           const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, 0, engine, lang, curText)}`;
           const lookStart = getSegmentSyncStart(segments[lookIdx], offsetSec);
@@ -2238,7 +2267,7 @@
       if (!text) return;
 
       let cap = computeSlotMaxDuration(segments, idx, offsetSec);
-      let segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+      let segVoice = resolveScopedVoice(seg);
       let segLang = normalizeTtsLang(seg?.target_lang || lang);
       let clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
       let segUid = seg?.index !== undefined ? seg.index : idx;
@@ -2337,7 +2366,7 @@
             seg = segments[idx];
             text = resolveEffectiveTtsText(segments, idx, offsetSec);
             cap = computeSlotMaxDuration(segments, idx, offsetSec);
-            segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+            segVoice = resolveScopedVoice(seg);
             segLang = normalizeTtsLang(seg?.target_lang || lang);
             clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
             segUid = seg?.index !== undefined ? seg.index : idx;
@@ -2431,7 +2460,7 @@
           const text = resolveEffectiveTtsText(segments, idx, offsetSec);
           if (!text) continue;
           const cap = computeSlotMaxDuration(segments, idx, offsetSec);
-          const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+          const segVoice = resolveScopedVoice(seg);
           wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine, lang, text));
         }
       }
@@ -2497,6 +2526,24 @@
       if (next.voiceId !== undefined && String(next.voiceId) !== voiceId) {
         voiceId = String(next.voiceId || "auto");
         voiceOrSpeedChanged = true;
+      }
+      if (next.femaleVoiceId !== undefined) {
+        const nextFemale = isValidConcreteVoiceId(next.femaleVoiceId, "supertonic")
+          ? String(next.femaleVoiceId).trim().toUpperCase()
+          : "F2";
+        if (nextFemale !== femaleVoiceId) {
+          femaleVoiceId = nextFemale;
+          voiceOrSpeedChanged = true;
+        }
+      }
+      if (next.maleVoiceId !== undefined) {
+        const nextMale = isValidConcreteVoiceId(next.maleVoiceId, "supertonic")
+          ? String(next.maleVoiceId).trim().toUpperCase()
+          : "M3";
+        if (nextMale !== maleVoiceId) {
+          maleVoiceId = nextMale;
+          voiceOrSpeedChanged = true;
+        }
       }
       if (next.speed !== undefined && Math.abs(Number(next.speed) - speed) > 0.005) {
         speed = Math.max(0.75, Math.min(1.55, Number(next.speed) || 1.08));
@@ -2576,15 +2623,20 @@
         }
       }
       let testVoice = voiceId;
+      const testLow = String(voiceId || "").trim().toLowerCase();
       if (engine === "qwen3_clone") {
         testVoice = "clone";
-      } else if (String(voiceId || "").trim().toLowerCase() === "auto") {
+      } else if (testLow === "female") {
+        testVoice = femaleVoiceId;
+      } else if (testLow === "male") {
+        testVoice = maleVoiceId;
+      } else if (testLow === "auto") {
         if (engine === "edge_tts") {
           testVoice = (testSampleTurn % 2 === 0) ? "ko-KR-SunHiNeural" : "ko-KR-InJoonNeural";
         } else if (engine === "qwen3") {
           testVoice = (testSampleTurn % 2 === 0) ? "sohee" : "ryan";
         } else {
-          testVoice = (testSampleTurn % 2 === 0) ? "F1" : "M3";
+          testVoice = (testSampleTurn % 2 === 0) ? femaleVoiceId : maleVoiceId;
         }
         testSampleTurn += 1;
       }
@@ -2796,7 +2848,7 @@
         segments,
         (seg, idx, text) => {
           const cap = computeSlotMaxDuration(segments, idx, offsetSec);
-          const segVoice = resolveSegmentVoiceId(seg, voiceId, speakerVoiceOverrides, engine);
+          const segVoice = resolveScopedVoice(seg);
           const segLang = normalizeTtsLang(seg?.target_lang || lang);
           const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
           if (bufferCache.has(clipKey)) return true;

@@ -2458,6 +2458,12 @@ function syncSettingsTtsMirrors() {
     el("settingsTtsSpeed").value = liveSpeed.value;
   }
   const savedPrefs = loadTtsPrefs();
+  if (el("settingsFemaleVoicePreset")) {
+    el("settingsFemaleVoicePreset").value = savedPrefs.femaleVoice;
+  }
+  if (el("settingsMaleVoicePreset")) {
+    el("settingsMaleVoicePreset").value = savedPrefs.maleVoice;
+  }
   if (el("settingsOptAdaptiveDegradation")) {
     el("settingsOptAdaptiveDegradation").checked = Boolean(savedPrefs.adaptiveDegradation);
   }
@@ -2662,12 +2668,16 @@ function syncSettingsPipelineSummary() {
       const engVal = normalizeTtsEngineChoice(el("settingsTtsEngine")?.value || el("liveTtsEngine")?.value || "supertonic");
       const engMap = {
         supertonic: "Supertonic",
-        qwen3: "Qwen3",
-        qwen3_clone: "음성복제",
-        edge_tts: "Edge",
       };
       const voiceSel = el("settingsTtsVoice") || el("liveTtsVoice");
-      const voiceRaw = voiceSel?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim() || "자동";
+      const voiceVal = String(voiceSel?.value || "auto");
+      const savedPrefs = loadTtsPrefs();
+      const voiceRaw =
+        voiceVal === "female"
+          ? `여성(${savedPrefs.femaleVoice})`
+          : voiceVal === "male"
+            ? `남성(${savedPrefs.maleVoice})`
+            : `자동(${savedPrefs.femaleVoice}/${savedPrefs.maleVoice})`;
       const speedVal = (el("settingsTtsSpeed") || el("liveTtsSpeed"))?.value || "1.0";
       ttsSumEl.textContent = `${engMap[engVal] || engVal} · ${voiceRaw} (${speedVal}x)`;
     }
@@ -4615,45 +4625,18 @@ function updatePlayerTranslatorFields() {
 }
 
 const TTS_PREFS_STORAGE_KEY = "substream.ttsPrefs.v1";
+const TTS_DEFAULT_FEMALE_VOICE = "F2";
+const TTS_DEFAULT_MALE_VOICE = "M3";
 const TTS_ENGINE_VOICE_OPTIONS = {
-  edge_tts: [
-    { value: "auto", label: "자동 (남·여 매칭)" },
-    { value: "ko-KR-SunHiNeural", label: "여성 선희 (선명·자연스러움)" },
-    { value: "ko-KR-InJoonNeural", label: "남성 인준 (차분·아나운서)" },
-    { value: "ko-KR-HyunsuMultilingualNeural", label: "남성 현수 (부드러움·다국어)" },
-  ],
   supertonic: [
     { value: "auto", label: "자동 (남·여 매칭)" },
-    { value: "F1", label: "여성 F1 (차분)" },
-    { value: "F2", label: "여성 F2 (또렷)" },
-    { value: "F3", label: "여성 F3 (부드러움)" },
-    { value: "F4", label: "여성 F4 (밝음)" },
-    { value: "F5", label: "여성 F5 (활기)" },
-    { value: "M1", label: "남성 M1 (차분)" },
-    { value: "M2", label: "남성 M2 (또렷)" },
-    { value: "M3", label: "남성 M3 (부드러움)" },
-    { value: "M4", label: "남성 M4 (중저음)" },
-    { value: "M5", label: "남성 M5 (묵직함)" },
-  ],
-  qwen3: [
-    { value: "auto", label: "자동 (성별·음색 매칭)" },
-    { value: "sohee", label: "여성 소희 (차분·한국어)" },
-    { value: "serena", label: "여성 세레나 (부드러움)" },
-    { value: "vivian", label: "여성 비비안 (선명함)" },
-    { value: "ryan", label: "남성 라이언 (중저음)" },
-    { value: "dylan", label: "남성 딜런 (자연스러움)" },
-    { value: "aiden", label: "남성 에이든 (또렷함)" },
-  ],
-  qwen3_clone: [
-    { value: "clone", label: "원본 화자 자동 복제" },
+    { value: "female", label: "여성" },
+    { value: "male", label: "남성" },
   ],
 };
 
 const TTS_ENGINE_CATALOG = [
-  { id: "edge_tts", label: "Edge-TTS (클라우드·고음질)", requiresLocalModel: false },
   { id: "supertonic", label: "Supertonic-3 (CPU·초고속)", requiresLocalModel: false },
-  { id: "qwen3", label: "Qwen3 0.6B (성우·GPU)", requiresLocalModel: true },
-  { id: "qwen3_clone", label: "Qwen3 0.6B (원음 클론)", requiresLocalModel: true },
 ];
 
 let liveTtsDubber = null;
@@ -4705,11 +4688,18 @@ function renderTtsEngineOptions() {
   syncSettingsTtsMirrors();
 }
 
-function normalizeTtsEngineChoice(engine) {
-  const clean = String(engine || "supertonic").trim().toLowerCase();
-  if (clean === "edge_tts" || clean === "edge") return "edge_tts";
-  if (clean === "qwen3" || clean === "qwen3_clone") return clean;
+function normalizeTtsEngineChoice(_engine) {
   return "supertonic";
+}
+
+function normalizeFemaleVoicePreset(raw) {
+  const up = String(raw || "").trim().toUpperCase();
+  return /^F[1-5]$/.test(up) ? up : TTS_DEFAULT_FEMALE_VOICE;
+}
+
+function normalizeMaleVoicePreset(raw) {
+  const up = String(raw || "").trim().toUpperCase();
+  return /^M[1-5]$/.test(up) ? up : TTS_DEFAULT_MALE_VOICE;
 }
 
 function populateTtsVoiceOptions(voiceSel, engineId, preferredVoiceId = "auto") {
@@ -4764,17 +4754,27 @@ function loadTtsPrefs() {
   try {
     const parsed = JSON.parse(localStorage.getItem(TTS_PREFS_STORAGE_KEY) || "{}");
     const engine = normalizeTtsEngineChoice(parsed.engine);
-    const items = TTS_ENGINE_VOICE_OPTIONS[engine] || TTS_ENGINE_VOICE_OPTIONS.supertonic;
-    const allowed = new Set(items.map((x) => x.value));
-    const migratedVoice = parsed.v >= 2
-      ? String(parsed.voiceId || items[0].value)
-      : (!parsed.voiceId || parsed.voiceId === "F1" ? "auto" : String(parsed.voiceId));
-    const voiceId = allowed.has(migratedVoice) ? migratedVoice : items[0].value;
+    let femaleVoice = normalizeFemaleVoicePreset(parsed.femaleVoice);
+    let maleVoice = normalizeMaleVoicePreset(parsed.maleVoice);
+    const rawVoice = String(parsed.voiceId || "auto").trim();
+    const rawUp = rawVoice.toUpperCase();
+    let voiceId = "auto";
+    if (rawVoice === "female" || rawVoice === "male" || rawVoice === "auto") {
+      voiceId = rawVoice;
+    } else if (/^F[1-5]$/.test(rawUp)) {
+      voiceId = "female";
+      if (!parsed.femaleVoice) femaleVoice = rawUp;
+    } else if (/^M[1-5]$/.test(rawUp)) {
+      voiceId = "male";
+      if (!parsed.maleVoice) maleVoice = rawUp;
+    }
     return {
-      v: 4,
+      v: 5,
       enabled: Boolean(parsed.enabled),
       engine,
       voiceId,
+      femaleVoice,
+      maleVoice,
       speed: Number(parsed.speed || 1.08),
       ttsVolume: parsed.ttsVolume !== undefined ? normalizeTtsVolume(parsed.ttsVolume) : TTS_MIXER_DEFAULT_VOLUME,
       duckLevel: parsed.duckLevel !== undefined ? normalizeTtsDuckLevel(parsed.duckLevel) : TTS_MIXER_DEFAULT_DUCK,
@@ -4784,10 +4784,12 @@ function loadTtsPrefs() {
     };
   } catch {
     return {
-      v: 4,
+      v: 5,
       enabled: false,
       engine: "supertonic",
       voiceId: "auto",
+      femaleVoice: TTS_DEFAULT_FEMALE_VOICE,
+      maleVoice: TTS_DEFAULT_MALE_VOICE,
       speed: 1.08,
       ttsVolume: TTS_MIXER_DEFAULT_VOLUME,
       duckLevel: TTS_MIXER_DEFAULT_DUCK,
@@ -4800,7 +4802,7 @@ function loadTtsPrefs() {
 
 function saveTtsPrefs(prefs) {
   try {
-    localStorage.setItem(TTS_PREFS_STORAGE_KEY, JSON.stringify({ ...prefs, v: 4 }));
+    localStorage.setItem(TTS_PREFS_STORAGE_KEY, JSON.stringify({ ...prefs, v: 5 }));
   } catch {
     // 무시
   }
@@ -5109,6 +5111,8 @@ function ensureTtsDubber() {
     enabled: false, // 페이지 최초 로드는 항상 대기 후 사용자/초기화 시 활성화
     engine: prefs.engine,
     voiceId: prefs.voiceId,
+    femaleVoiceId: prefs.femaleVoice,
+    maleVoiceId: prefs.maleVoice,
     lang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto"),
     speed: prefs.speed,
     ttsVolume: prefs.ttsVolume,
@@ -5374,9 +5378,12 @@ async function runTtsVoiceTestSample(triggerBtn = null) {
     b.disabled = true;
   });
 
+  const curTtsPrefs = loadTtsPrefs();
   dubber.updateConfig({
     engine: normalizeTtsEngineChoice(ttsEngineSel?.value || el("settingsTtsEngine")?.value || "supertonic"),
     voiceId: ttsVoiceSel?.value || el("settingsTtsVoice")?.value || el("quickTtsVoiceSelect")?.value || "auto",
+    femaleVoiceId: curTtsPrefs.femaleVoice,
+    maleVoiceId: curTtsPrefs.maleVoice,
     speed: Number(ttsSpeedSel?.value || el("settingsTtsSpeed")?.value || el("quickTtsSpeedSelect")?.value || 1.08),
     lang: resolvePlayerTargetLangForSource(state.liveDetectedLanguage || el("playerSourceLang")?.value || "auto"),
   });
@@ -6315,10 +6322,28 @@ function buildCorrectionDiffLinesHtml(beforeText, afterText) {
   };
   return (
     `<div class="corr-diff-row">` +
-      `<div class="corr-diff-before">전: ${renderHighlighted(bTokens, "del")}</div>` +
-      `<div class="corr-diff-after">후: ${renderHighlighted(aTokens, "ins")}</div>` +
+      `<div class="corr-diff-before"><span class="corr-diff-tag is-before">전</span><span class="corr-diff-text">${renderHighlighted(bTokens, "del")}</span></div>` +
+      `<div class="corr-diff-after"><span class="corr-diff-tag is-after">후</span><span class="corr-diff-text">${renderHighlighted(aTokens, "ins")}</span></div>` +
     `</div>`
   );
+}
+
+function formatTranscriptCardDisplayText(rawText) {
+  const clean = String(rawText || "").replace(/\r\n?/g, "\n").trim();
+  if (!clean.includes("\n")) return clean;
+  // 영상 중앙 오버레이용 2줄 개행(\n)을 사이드바 자막 목록에서는 여유 폭에 맞춰 한 줄로 이어 표시
+  const lines = clean.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length <= 1) return lines[0] || "";
+  let out = lines[0];
+  for (let i = 1; i < lines.length; i += 1) {
+    const nextLine = lines[i];
+    if (/^[-•*]\s/.test(nextLine) || /^[-•*]\s/.test(lines[i - 1])) {
+      out += `\n${nextLine}`;
+    } else {
+      out += ` ${nextLine}`;
+    }
+  }
+  return out;
 }
 
 function syncCardCorrectionTag(card, seg) {
@@ -6327,14 +6352,13 @@ function syncCardCorrectionTag(card, seg) {
   const items = Array.isArray(seg?.corrections) ? seg.corrections : [];
   const hasInfo = items.length > 0;
   idxBadge.classList?.toggle?.("has-correction-info", hasInfo);
+  idxBadge.setAttribute?.("data-tooltip-disabled", "true");
+  idxBadge.removeAttribute?.("title");
+  idxBadge.removeAttribute?.("data-tooltip");
   if (hasInfo) {
     idxBadge.tabIndex = 0;
-    const latest = items[items.length - 1];
-    const ruleTxt = latest.rules?.length ? ` [${latest.rules.join(", ")}]` : "";
-    idxBadge.title = `${latest.label}${ruleTxt}\n전: ${latest.before}\n후: ${latest.after}`;
   } else {
     idxBadge.removeAttribute?.("tabindex");
-    idxBadge.title = "";
   }
 }
 
@@ -6351,6 +6375,8 @@ function showCorrectionHoverPopover(badgeEl, segIndex) {
     hideCorrectionHoverPopover();
     return;
   }
+  const latest = items[items.length - 1];
+  const latestTitle = escapeHtml(latest?.label || "문맥 검수");
   const rowsHtml = [...items]
     .reverse()
     .map((it) => {
@@ -6359,18 +6385,26 @@ function showCorrectionHoverPopover(badgeEl, segIndex) {
       const rulesHtml = (it.rules || [])
         .map((r) => `<span class="corr-rule-chip">${escapeHtml(r)}</span>`)
         .join("");
+      const showSubHead = items.length > 1 || rulesHtml || it.kind === "lexicon" || it.kind === "user";
       return (
         `<div class="corr-item">` +
-          `<div class="corr-item-head">` +
-            `<span class="corr-kind-badge ${kindCls}">${kindTag} · ${escapeHtml(it.label || "교정")}</span>` +
-            `${rulesHtml}` +
-          `</div>` +
+          (showSubHead
+            ? `<div class="corr-item-head">` +
+                `<span class="corr-kind-badge ${kindCls}">${kindTag} · ${escapeHtml(it.label || "교정")}</span>` +
+                `${rulesHtml}` +
+              `</div>`
+            : "") +
           `${buildCorrectionDiffLinesHtml(it.before, it.after)}` +
         `</div>`
       );
     })
     .join("");
-  pop.innerHTML = `<div class="corr-hover-title">#${Number(segIndex)} 교정 내역 (${items.length}건)</div>${rowsHtml}`;
+  pop.innerHTML =
+    `<div class="corr-hover-head">` +
+      `<span class="corr-hover-title">#${Number(segIndex)} · ${latestTitle}</span>` +
+      `<span class="corr-count-pill">교정 ${items.length}건</span>` +
+    `</div>` +
+    `${rowsHtml}`;
   pop.classList.remove("hidden");
 
   const rect = badgeEl.getBoundingClientRect?.();
@@ -6928,7 +6962,7 @@ function upsertLiveTranscriptCard(seg) {
       if (target) target.translated_text = editor.value;
     }
   } else if (document.activeElement !== editor && !editor.classList.contains("is-edit-pending")) {
-    editor.value = effectiveSeg.translated_text || "";
+    editor.value = formatTranscriptCardDisplayText(effectiveSeg.translated_text || "");
     autoResizeKoEditor(editor);
   }
   const tier = effectiveSeg.tier || "final";
@@ -9401,11 +9435,19 @@ function setupLivePlayerControls() {
       const prevPrefs = loadTtsPrefs();
       const nextEngine = normalizeTtsEngineChoice(ttsEngineSel?.value || "supertonic");
       const nextVoice = populateTtsVoiceOptions(ttsVoiceSel, nextEngine, ttsVoiceSel?.value || "auto");
+      const nextFemale = normalizeFemaleVoicePreset(
+        el("settingsFemaleVoicePreset")?.value || prevPrefs.femaleVoice
+      );
+      const nextMale = normalizeMaleVoicePreset(
+        el("settingsMaleVoicePreset")?.value || prevPrefs.maleVoice
+      );
       const next = {
         ...prevPrefs,
         enabled: Boolean(toggleEnabled !== null ? toggleEnabled : ttsChk.checked),
         engine: nextEngine,
         voiceId: nextVoice,
+        femaleVoice: nextFemale,
+        maleVoice: nextMale,
         speed: Number(ttsSpeedSel?.value || 1.08),
         ttsVolume: curTtsVolume,
         duckLevel: curDuckLevel,
@@ -9415,6 +9457,8 @@ function setupLivePlayerControls() {
       dubber.updateConfig({
         engine: next.engine,
         voiceId: next.voiceId,
+        femaleVoiceId: next.femaleVoice,
+        maleVoiceId: next.maleVoice,
         speed: next.speed,
         ttsVolume: next.ttsVolume,
         duckLevel: next.duckLevel,
@@ -10295,6 +10339,18 @@ el("settingsTtsVoice")?.addEventListener("change", () => {
   el("liveTtsVoice").value = el("settingsTtsVoice").value;
   el("liveTtsVoice").dispatchEvent(new Event("change"));
 });
+const onGenderVoicePresetChanged = () => {
+  const prevPrefs = loadTtsPrefs();
+  const nextFemale = normalizeFemaleVoicePreset(el("settingsFemaleVoicePreset")?.value);
+  const nextMale = normalizeMaleVoicePreset(el("settingsMaleVoicePreset")?.value);
+  saveTtsPrefs({ ...prevPrefs, femaleVoice: nextFemale, maleVoice: nextMale });
+  if (liveTtsDubber && typeof liveTtsDubber.updateConfig === "function") {
+    liveTtsDubber.updateConfig({ femaleVoiceId: nextFemale, maleVoiceId: nextMale });
+  }
+  syncSettingsTtsMirrors();
+};
+el("settingsFemaleVoicePreset")?.addEventListener("change", onGenderVoicePresetChanged);
+el("settingsMaleVoicePreset")?.addEventListener("change", onGenderVoicePresetChanged);
 el("settingsTtsSpeed")?.addEventListener("change", () => {
   if (!el("liveTtsSpeed")) return;
   el("liveTtsSpeed").value = el("settingsTtsSpeed").value;

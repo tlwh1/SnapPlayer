@@ -104,10 +104,15 @@ class SupertonicTtsAdapter(TtsEngineInterface):
 
     def _get_voice_style(self, voice_id: str) -> Any:
         tts = self._ensure_loaded()
-        clean_id = str(voice_id or "F1").strip().upper()
+        clean_id = str(voice_id or "F2").strip().upper()
         available = list(getattr(tts, "voice_style_names", []) or [])
         if available and clean_id not in available:
-            clean_id = "F1" if "F1" in available else available[0]
+            if "F2" in available:
+                clean_id = "F2"
+            elif "F1" in available:
+                clean_id = "F1"
+            else:
+                clean_id = available[0]
         cached = self._style_cache.get(clean_id)
         if cached is not None:
             return cached
@@ -120,7 +125,7 @@ class SupertonicTtsAdapter(TtsEngineInterface):
 
     def warmup(self) -> dict[str, Any]:
         tts = self._ensure_loaded()
-        self._get_voice_style("F1")
+        self._get_voice_style("F2")
         return {
             "engine": self.engine_id,
             "loaded": True,

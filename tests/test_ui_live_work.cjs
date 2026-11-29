@@ -512,75 +512,39 @@ test("syncLiveAutoGlossaryState, applyLiveAutoGlossaryToInput, and startLiveSess
   assert.equal(toastCalls.length, 1);
 });
 
-test("TTS dropdowns hide unavailable Qwen3 modes and expose clone after a catalog refresh", async () => {
-  const cloneModel = {
-    model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
-    category: "tts",
-    preset_id: "qwen3_clone",
-    installed: true,
-    runtime_ready: true,
-  };
-  const { ctx, state } = bootUiRuntime({
-    fetchImpl: async (url) => ({
-      ok: true,
-      json: async () => url === "/api/models" ? { models: [cloneModel] } : {},
-    }),
-  });
+test("TTS dropdowns normalize legacy engines to Supertonic and expose Auto/Female/Male with F2/M3 defaults", async () => {
+  const { ctx } = bootUiRuntime();
   const liveSel = ctx.document.getElementById("liveTtsEngine");
   const settingsSel = ctx.document.getElementById("settingsTtsEngine");
   const voiceSel = ctx.document.getElementById("liveTtsVoice");
 
-  // 이전 세션에 qwen3가 저장된 상태 가정
+  // 이전 세션에 edge_tts/F1이 저장된 상태라도 Supertonic + female/F2로 안전 정규화
   ctx.saveTtsPrefs({
     enabled: true,
-    engine: "qwen3",
-    voiceId: "sohee",
+    engine: "edge_tts",
+    voiceId: "F1",
     speed: 1.08,
   });
-  liveSel.value = "qwen3";
-
-  // 1) Qwen3 모델 삭제 또는 런타임 미설치 상태 -> 드롭다운에서 숨김 + supertonic 폴백
-  state.modelsData = {
-    models: [
-      { model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", category: "tts", preset_id: "qwen3", installed: false, runtime_ready: false },
-      { model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-Base", category: "tts", preset_id: "qwen3_clone", installed: true, runtime_ready: false },
-    ],
-  };
   ctx.renderTtsEngineOptions();
+  ctx.populateTtsVoiceOptions(voiceSel, "supertonic", ctx.loadTtsPrefs().voiceId);
 
   assert.deepEqual(
     liveSel.children.map((o) => o.value),
-    ["edge_tts", "supertonic"]
+    ["supertonic"]
   );
   assert.deepEqual(
     settingsSel.children.map((o) => o.value),
-    ["edge_tts", "supertonic"]
+    ["supertonic"]
+  );
+  assert.deepEqual(
+    voiceSel.children.map((o) => o.value),
+    ["auto", "female", "male"]
   );
   assert.equal(liveSel.value, "supertonic");
   assert.equal(settingsSel.value, "supertonic");
-  assert.equal(voiceSel.value, "auto");
   assert.equal(ctx.loadTtsPrefs().engine, "supertonic");
-
-  // 2) Qwen3 CustomVoice 설치 + 런타임 준비 시 -> qwen3만 즉시 복원 노출
-  state.modelsData = {
-    models: [
-      { model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", category: "tts", preset_id: "qwen3", installed: true, runtime_ready: true },
-      { model_id: "Qwen/Qwen3-TTS-12Hz-0.6B-Base", category: "tts", preset_id: "qwen3_clone", installed: false, runtime_ready: true },
-    ],
-  };
-  ctx.renderTtsEngineOptions();
-
-  assert.deepEqual(
-    liveSel.children.map((o) => o.value),
-    ["edge_tts", "supertonic", "qwen3"]
-  );
-  assert.equal(liveSel.value, "supertonic");
-
-  // 3) 다운로드가 끝난 Base 모델의 런타임이 준비되면 같은 페이지에서 클론을 노출한다.
-  await ctx.refreshModelsState();
-  assert.deepEqual(liveSel.children.map((o) => o.value), ["edge_tts", "supertonic", "qwen3_clone"]);
-  assert.deepEqual(settingsSel.children.map((o) => o.value), ["edge_tts", "supertonic", "qwen3_clone"]);
-  assert.equal(liveSel.value, "supertonic");
+  assert.equal(ctx.loadTtsPrefs().femaleVoice, "F2");
+  assert.equal(ctx.loadTtsPrefs().maleVoice, "M3");
 });
 
 test("applySummaryChaptersIfMissing populates distinguishable AI chapters only when official chapters are absent", () => {
@@ -607,7 +571,7 @@ test("applySummaryChaptersIfMissing populates distinguishable AI chapters only w
   assert.equal(wrap.classList.contains("hidden"), false);
   assert.equal(wrap.classList.contains("is-generated-chapters"), true);
   assert.equal(label.textContent, "AI 챕터");
-  assert.match(btnText.textContent, /^✨ /);
+  assert.match(btnText.textContent, /^AI · /);
   assert.match(menuTitle.textContent, /AI 생성 챕터/);
   assert.equal(statusBadge.textContent, "AI 요약 자동 생성");
   assert.equal(statusBadge.classList.contains("is-ai-generated"), true);
@@ -752,7 +716,7 @@ test("renderAutoRoutingBar and summary chips display live auto-routed ASR model 
   ctx.updatePlayerSettingSummary();
 
   assert.match(ctx.document.getElementById("playerSettingSummaryText").textContent, /자동 \(영어\) · Parakeet 무VRAM/);
-  assert.match(ctx.document.getElementById("playerQuickProfileChipText").textContent, /🎤 영어·Parakeet/);
+  assert.match(ctx.document.getElementById("playerQuickProfileChipText").textContent, /영어 · 더빙 끔/);
   assert.match(ctx.document.getElementById("playerQuickProfileBtn").title, /en-orig/);
 });
 
@@ -1199,11 +1163,7 @@ test("setPlayerWideMode toggles appShell single-row cinema header on player mode
   assert.equal(appShell.classList.contains("is-wide-mode"), true);
   assert.equal(playerGrid.classList.contains("is-wide-mode"), true);
 
-  // 일괄 자막 탭에서는 상단바(.topbar)를 다시 표시해야 하므로 appShell.is-wide-mode 해제
-  ctx.switchMode("batch");
-  assert.equal(appShell.classList.contains("is-wide-mode"), false);
-
-  // 플레이어 탭 복귀 시 와이드 1줄 시네마 바 유지
+  // 일괄 자막 폐기 후에도 플레이어 단일 모드로 와이드 1줄 시네마 바 일관 유지
   ctx.switchMode("player");
   assert.equal(appShell.classList.contains("is-wide-mode"), true);
 
@@ -1227,8 +1187,8 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
   assert.match(appJs, /state\.liveSessionId\s*\|\|\s*state\.liveExportSessionId\s*\|\|\s*null/);
   assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=20261123_3/);
   assert.match(indexHtml, /\/static\/modules\/bgm-preserver\.js\?v=20261124_\d+/);
-  assert.match(indexHtml, /\/static\/app\.js\?v=2026112[45]_\d+/);
-  assert.match(indexHtml, /\/static\/style\.css\?v=20261124_\d+/);
+  assert.match(indexHtml, /\/static\/app\.js\?v=2026112[459]_\d+/);
+  assert.match(indexHtml, /\/static\/style\.css\?v=2026112[49]_\d+/);
 
   const elems = new Map();
   const getElem = (id) => {
@@ -2029,4 +1989,32 @@ test("SubstreamLexicon supports 3-intent payload resolution, token chips, scan/q
   assert.ok(hoverPop.innerHTML.includes("<ins>제미나이</ins>"));
   ctx.hideCorrectionHoverPopover();
   assert.equal(hoverPop.classList.contains("hidden"), true);
+});
+
+test("formatTranscriptCardDisplayText merges 2-line subtitle breaks cleanly and syncCardCorrectionTag disables duplicate native/custom tooltip", () => {
+  const { ctx } = bootUiRuntime();
+  assert.equal(
+    ctx.formatTranscriptCardDisplayText("하지만 이제 심해 동물들을\n찾을 새로운 방법도 생겼어요."),
+    "하지만 이제 심해 동물들을 찾을 새로운 방법도 생겼어요."
+  );
+  // 화자 구분 대시(-) 목록 개행은 보존
+  assert.equal(
+    ctx.formatTranscriptCardDisplayText("- 안녕하세요\n- 반갑습니다"),
+    "- 안녕하세요\n- 반갑습니다"
+  );
+
+  const badge = makeMockElement("idxBadge");
+  badge.classList.add("hint-text");
+  const card = {
+    querySelector(sel) {
+      return sel === ".transcript-card-head .hint-text" ? badge : null;
+    },
+  };
+  ctx.syncCardCorrectionTag(card, {
+    index: 19,
+    corrections: [{ kind: "refined", label: "AI 문맥 검수", before: "전 문장", after: "후 문장", rules: [] }],
+  });
+  assert.equal(badge.classList.contains("has-correction-info"), true);
+  assert.equal(badge.getAttribute("data-tooltip-disabled"), "true");
+  assert.ok(!badge.getAttribute("title"));
 });

@@ -1149,11 +1149,11 @@ class LivePlayerSession:
                     if raw_voice is not None:
                         next_voice = str(raw_voice).strip()
                     elif next_gender != old_gender and next_gender in ("male", "female"):
-                        next_voice = "M3" if next_gender == "male" else "F1"
+                        next_voice = "M3" if next_gender == "male" else "F2"
                     elif next_spk != old_spk and next_spk in known_meta and known_meta[next_spk][1]:
                         next_voice = known_meta[next_spk][1]
                     elif not getattr(target, "voice_id", "") and next_gender in ("male", "female"):
-                        next_voice = "M3" if next_gender == "male" else "F1"
+                        next_voice = "M3" if next_gender == "male" else "F2"
                     else:
                         next_voice = str(getattr(target, "voice_id", "") or "")
 

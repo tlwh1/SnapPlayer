@@ -151,7 +151,25 @@ test("resolveSegmentVoiceId & auto mode send per-speaker voice_id per segment", 
   );
   assert.equal(
     dubberMod.resolveSegmentVoiceId({ speaker: "S2", speaker_gender: "female", voice_id: "" }, "auto"),
-    "F1"
+    "F2"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S2", speaker_gender: "female", voice_id: "" }, "female"),
+    "F2"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId({ speaker: "S1", speaker_gender: "female", voice_id: "" }, "male"),
+    "M3"
+  );
+  assert.equal(
+    dubberMod.resolveSegmentVoiceId(
+      { speaker: "S2", speaker_gender: "female", voice_id: "" },
+      "female",
+      null,
+      "supertonic",
+      { femaleVoiceId: "F4", maleVoiceId: "M1" }
+    ),
+    "F4"
   );
   assert.equal(
     dubberMod.resolveSegmentVoiceId({ speaker: "S2", speaker_gender: "female", voice_id: "F2" }, "M5"),
@@ -2222,14 +2240,18 @@ test("edge_tts engine voice mapping, gender marks, and UI burden ordering", () =
   assert.equal(dubberMod.genderMarkForVoice("ko-KR-InJoonNeural"), "♂");
   assert.equal(dubberMod.genderMarkForVoice("ko-KR-SunHiNeural"), "♀");
 
-  // ui/index.html 내 더빙 엔진 옵션 순서 검증 (부담순: edge_tts -> supertonic -> qwen3 -> qwen3_clone)
+  // ui/index.html 내 더빙 엔진 단일화(supertonic) 및 일반 성우 드롭다운(auto/female/male) 검증
   const html = fs.readFileSync(path.join(__dirname, "..", "ui", "index.html"), "utf8");
   for (const selectId of ["liveTtsEngine", "settingsTtsEngine"]) {
     const m = html.match(new RegExp(`<select[^>]*id="${selectId}"[\\s\\S]*?<\\/select>`));
     assert.ok(m, `${selectId} select missing`);
     const opts = Array.from(m[0].matchAll(/value="([^"]+)"/g)).map((x) => x[1]);
-    assert.deepEqual(opts, ["edge_tts", "supertonic", "qwen3", "qwen3_clone"]);
+    assert.deepEqual(opts, ["supertonic"]);
   }
+  const voiceMatch = html.match(/<select[^>]*id="liveTtsVoice"[\s\S]*?<\/select>/);
+  assert.ok(voiceMatch, "liveTtsVoice select missing");
+  const voiceOpts = Array.from(voiceMatch[0].matchAll(/value="([^"]+)"/g)).map((x) => x[1]);
+  assert.deepEqual(voiceOpts, ["auto", "female", "male"]);
 });
 
 test("tts-dubber: playTestSample은 영상 미로드/일시정지/음소거 상태 및 tick() 반복 호출에도 끊기지 않고 독립 재생된다", async () => {
