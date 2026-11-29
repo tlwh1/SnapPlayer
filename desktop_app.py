@@ -37,6 +37,80 @@ BASE_DIR = Path(__file__).resolve().parent
 APP_USER_MODEL_ID = "SnapPlayer.Desktop.App.1"
 APP_ICON_PATH = BASE_DIR / "ui" / "app_icon.ico"
 WEBVIEW_PROFILE_DIR = BASE_DIR / "data" / "webview_profile"
+WINDOW_STATE_PATH = WEBVIEW_PROFILE_DIR / "window_state.json"
+DEFAULT_WIN_WIDTH = 1360
+DEFAULT_WIN_HEIGHT = 860
+
+
+def _sanitize_normal_bounds(bounds: Any) -> Optional[tuple[int, int, int, int]]:
+    if not isinstance(bounds, (list, tuple)) or len(bounds) != 4:
+        return None
+    try:
+        x, y, w, h = (int(bounds[0]), int(bounds[1]), int(bounds[2]), int(bounds[3]))
+    except (TypeError, ValueError):
+        return None
+    if w < 640 or h < 420:
+        return None
+    return (x, y, w, h)
+
+
+def load_window_state(state_path: Path = WINDOW_STATE_PATH) -> dict[str, Any]:
+    """직전 실행의 창 최대화 여부 및 일반 크기 좌표를 로드합니다."""
+    default_state: dict[str, Any] = {"maximized": False, "normal_bounds": None}
+    try:
+        if not state_path.is_file():
+            return default_state
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return default_state
+        return {
+            "maximized": bool(raw.get("maximized", False)),
+            "normal_bounds": _sanitize_normal_bounds(raw.get("normal_bounds")),
+        }
+    except Exception:
+        return default_state
+
+
+def save_window_state(
+    *,
+    maximized: bool,
+    normal_bounds: Any = None,
+    state_path: Path = WINDOW_STATE_PATH,
+) -> None:
+    """창 최대화 여부 및 일반 크기 좌표를 원자적으로 저장합니다."""
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        clean_bounds = _sanitize_normal_bounds(normal_bounds)
+        payload = {
+            "maximized": bool(maximized),
+            "normal_bounds": list(clean_bounds) if clean_bounds is not None else None,
+        }
+        _write_json_atomic(state_path, payload)
+    except Exception:
+        pass
+
+
+def _apply_dwm_win11_frame(hwnd: int, *, maximized: bool) -> None:
+    """Windows 11 DWM 다크 프레임·둥근 모서리·미세 외곽 테두리를 상태에 맞게 적용합니다."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+
+        dwm = ctypes.WinDLL("dwmapi", use_last_error=False)
+        h = wt.HWND(hwnd)
+        # 20: DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 11 다크 섀도·애니메이션 연동)
+        dark_val = ctypes.c_int(1)
+        dwm.DwmSetWindowAttribute(h, 20, ctypes.byref(dark_val), ctypes.sizeof(dark_val))
+        # 33: DWMWA_WINDOW_CORNER_PREFERENCE (최대화 시 직각=1, 일반 시 둥근 모서리=2)
+        corner_val = ctypes.c_int(1 if maximized else 2)
+        dwm.DwmSetWindowAttribute(h, 33, ctypes.byref(corner_val), ctypes.sizeof(corner_val))
+        # 34: DWMWA_BORDER_COLOR (일반 창에는 절제된 1px 다크 보더 #2b3240, 최대화 시 제거)
+        border_val = ctypes.c_uint(0xFFFFFFFE if maximized else 0x0040322B)
+        dwm.DwmSetWindowAttribute(h, 34, ctypes.byref(border_val), ctypes.sizeof(border_val))
+    except Exception:
+        pass
 
 
 def _is_pid_running(pid: int | None) -> bool:
@@ -280,7 +354,13 @@ def _resolve_python_for_server() -> str:
 class DesktopAppSession:
     """데스크톱 창 수명주기와 백그라운드 서버 프로세스·단계별 안전 종료를 통합 관리합니다."""
 
-    def __init__(self, *, restart: bool = True, preferred_port: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        *,
+        restart: bool = True,
+        preferred_port: Optional[int] = None,
+        window_state_path: Optional[Path] = None,
+    ) -> None:
         self.restart = restart
         self.preferred_port = preferred_port
         self.settings = load_settings()
@@ -298,9 +378,12 @@ class DesktopAppSession:
         self.allow_destroy = False
         self._closing_lock = threading.Lock()
         self._closing_started = False
-        self._normal_bounds: Optional[tuple[int, int, int, int]] = None
-        self._manual_maximized = False
+        self.window_state_path = Path(window_state_path) if window_state_path else WINDOW_STATE_PATH
+        saved_window_state = load_window_state(self.window_state_path)
+        self._normal_bounds: Optional[tuple[int, int, int, int]] = saved_window_state.get("normal_bounds")
+        self._manual_maximized = bool(saved_window_state.get("maximized", False))
         self._centered_once = False
+        self._state_saved_on_close = False
 
     def _run_on_ui_thread(self, fn: Any) -> Any:
         native = getattr(self.window, "native", None) if self.window else None
@@ -362,21 +445,26 @@ class DesktopAppSession:
                 except Exception:
                     pass
 
-            # Windows 11 DWM 둥근 모서리(DWMWCP_ROUND=2) 활성화
-            try:
-                dwm = ctypes.WinDLL("dwmapi", use_last_error=False)
-                val = ctypes.c_int(2)
-                dwm.DwmSetWindowAttribute(wt.HWND(hwnd), 33, ctypes.byref(val), ctypes.sizeof(val))
-            except Exception:
-                pass
-            # 작업표시줄을 침범하지 않도록 최대화 경계 설정 및 바탕화면 정중앙 최초 1회 배치
+            # Windows 11 DWM 프레임·둥근 모서리·미세 외곽 테두리 적용
+            _apply_dwm_win11_frame(hwnd, maximized=self._manual_maximized)
+            # 작업표시줄을 침범하지 않도록 최대화 경계 설정 및 저장된 상태/정중앙 배치
             try:
                 import System.Drawing as Drawing  # type: ignore
                 import System.Windows.Forms as WinForms  # type: ignore
 
                 wa = WinForms.Screen.FromControl(native).WorkingArea
                 native.MaximizedBounds = wa
-                if (
+                if self._manual_maximized and not getattr(native, "is_fullscreen", False):
+                    native.Location = Drawing.Point(int(wa.X), int(wa.Y))
+                    native.Size = Drawing.Size(int(wa.Width), int(wa.Height))
+                    if self._normal_bounds is None:
+                        fb_w = min(DEFAULT_WIN_WIDTH, int(wa.Width))
+                        fb_h = min(DEFAULT_WIN_HEIGHT, int(wa.Height))
+                        fb_x = int(wa.X + max(0, (int(wa.Width) - fb_w) // 2))
+                        fb_y = int(wa.Y + max(0, (int(wa.Height) - fb_h) // 2))
+                        self._normal_bounds = (fb_x, fb_y, fb_w, fb_h)
+                    self._centered_once = True
+                elif (
                     not self._centered_once
                     and not self._manual_maximized
                     and not getattr(native, "is_fullscreen", False)
@@ -503,6 +591,35 @@ class DesktopAppSession:
         except Exception:
             return False
 
+    def persist_window_state(self) -> None:
+        """현재 창의 최대화 여부 및 일반 크기 좌표를 디스크에 기록합니다."""
+        maximized = bool(self._manual_maximized)
+        normal_bounds = self._normal_bounds
+        if sys.platform == "win32" and self.window is not None:
+            def _capture(native: Any) -> tuple[bool, Optional[tuple[int, int, int, int]]]:
+                if getattr(native, "is_fullscreen", False):
+                    return (bool(self._manual_maximized), self._normal_bounds)
+                ws = str(getattr(native, "WindowState", "Normal"))
+                if self._manual_maximized or ws == "Maximized":
+                    return (True, self._normal_bounds)
+                if ws == "Normal":
+                    loc = native.Location
+                    size = native.Size
+                    bounds = _sanitize_normal_bounds((int(loc.X), int(loc.Y), int(size.Width), int(size.Height)))
+                    return (False, bounds or self._normal_bounds)
+                return (bool(self._manual_maximized), self._normal_bounds)
+
+            captured = self._run_on_ui_thread(_capture)
+            if isinstance(captured, tuple) and len(captured) == 2:
+                maximized, normal_bounds = bool(captured[0]), captured[1]
+                self._normal_bounds = normal_bounds
+
+        save_window_state(
+            maximized=maximized,
+            normal_bounds=normal_bounds,
+            state_path=self.window_state_path,
+        )
+
     def _toggle_workarea_maximize(self) -> bool:
         """프레임리스 창에서 작업표시줄을 가리지 않는 작업영역 기준 최대화/복원을 수행합니다."""
         if self.window is None:
@@ -515,6 +632,7 @@ class DesktopAppSession:
             else:
                 self.window.maximize()
                 self._manual_maximized = True
+            self.persist_window_state()
             return self._manual_maximized
 
         def _toggle(native: Any) -> bool:
@@ -524,47 +642,39 @@ class DesktopAppSession:
             if getattr(native, "is_fullscreen", False):
                 return True
 
+            wa = WinForms.Screen.FromControl(native).WorkingArea
             if not self._manual_maximized and str(native.WindowState) != "Maximized":
                 loc = native.Location
                 size = native.Size
-                self._normal_bounds = (int(loc.X), int(loc.Y), int(size.Width), int(size.Height))
-                wa = WinForms.Screen.FromControl(native).WorkingArea
+                self._normal_bounds = _sanitize_normal_bounds((int(loc.X), int(loc.Y), int(size.Width), int(size.Height))) or self._normal_bounds
                 native.Location = Drawing.Point(int(wa.X), int(wa.Y))
                 native.Size = Drawing.Size(int(wa.Width), int(wa.Height))
                 self._manual_maximized = True
-                # 최대화 상태에서는 둥근 모서리 제거
-                try:
-                    import ctypes
-                    import ctypes.wintypes as wt
-
-                    val = ctypes.c_int(1)  # DWMWCP_DONOTROUND
-                    ctypes.WinDLL("dwmapi", use_last_error=False).DwmSetWindowAttribute(
-                        wt.HWND(native.Handle.ToInt32()), 33, ctypes.byref(val), ctypes.sizeof(val)
-                    )
-                except Exception:
-                    pass
+                _apply_dwm_win11_frame(native.Handle.ToInt32(), maximized=True)
                 return True
 
             if str(native.WindowState) == "Maximized":
                 native.WindowState = WinForms.FormWindowState.Normal
-            if self._normal_bounds is not None:
-                nx, ny, nw, nh = self._normal_bounds
-                native.Location = Drawing.Point(nx, ny)
-                native.Size = Drawing.Size(nw, nh)
-            self._manual_maximized = False
-            try:
-                import ctypes
-                import ctypes.wintypes as wt
-
-                val = ctypes.c_int(2)  # DWMWCP_ROUND
-                ctypes.WinDLL("dwmapi", use_last_error=False).DwmSetWindowAttribute(
-                    wt.HWND(native.Handle.ToInt32()), 33, ctypes.byref(val), ctypes.sizeof(val)
+            bounds = _sanitize_normal_bounds(self._normal_bounds)
+            if bounds is None:
+                fb_w = min(DEFAULT_WIN_WIDTH, int(wa.Width))
+                fb_h = min(DEFAULT_WIN_HEIGHT, int(wa.Height))
+                bounds = (
+                    int(wa.X + max(0, (int(wa.Width) - fb_w) // 2)),
+                    int(wa.Y + max(0, (int(wa.Height) - fb_h) // 2)),
+                    fb_w,
+                    fb_h,
                 )
-            except Exception:
-                pass
+            nx, ny, nw, nh = bounds
+            native.Location = Drawing.Point(nx, ny)
+            native.Size = Drawing.Size(nw, nh)
+            self._manual_maximized = False
+            self._normal_bounds = bounds
+            _apply_dwm_win11_frame(native.Handle.ToInt32(), maximized=False)
             return False
 
         res = self._run_on_ui_thread(_toggle)
+        self.persist_window_state()
         return bool(res)
 
     def _start_or_takeover_server(self) -> str:
@@ -725,6 +835,9 @@ class DesktopAppSession:
                 return
             self._closing_started = True
 
+        self.persist_window_state()
+        self._state_saved_on_close = True
+
         initial_steps = [
             {"id": "saving", "label": "재생 세션 · 작업 상태 저장", "status": "running", "detail": "서버에 안전 종료 요청 중…"},
             {"id": "stopping_workers", "label": "실행 중인 AI · FFmpeg 작업 정리", "status": "pending", "detail": ""},
@@ -782,6 +895,9 @@ class DesktopAppSession:
                 pass
 
     def cleanup_owner_resources(self) -> None:
+        if not self._state_saved_on_close:
+            self.persist_window_state()
+            self._state_saved_on_close = True
         close_process_job()
         proc = self.server_proc
         self.server_proc = None
@@ -888,39 +1004,45 @@ class WindowBridge:
         return {"closing": True}
 
 
-def _compute_initial_centered_origin(win_width: int, win_height: int) -> tuple[Optional[int], Optional[int]]:
-    """창 생성 첫 프레임부터 작업표시줄을 제외한 주 모니터 정중앙에 배치되도록 초기 논리 좌표를 계산합니다."""
+def _compute_primary_workarea_rect() -> Optional[tuple[int, int, int, int]]:
+    """작업표시줄을 제외한 주 모니터 작업영역 (x, y, width, height)을 계산합니다."""
     try:
         screens = webview.screens
         if not screens:
-            return (None, None)
+            return None
         scr = screens[0]
         if sys.platform == "win32":
             import ctypes
-            import ctypes.wintypes as wt
 
             class RECT(ctypes.Structure):
                 _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
 
             wa = RECT()
-            mon_w = int(ctypes.WinDLL("user32", use_last_error=False).GetSystemMetrics(0) or 0)
-            mon_h = int(ctypes.WinDLL("user32", use_last_error=False).GetSystemMetrics(1) or 0)
-            ok = bool(ctypes.WinDLL("user32", use_last_error=False).SystemParametersInfoW(0x0030, 0, ctypes.byref(wa), 0))  # SPI_GETWORKAREA
+            user32 = ctypes.WinDLL("user32", use_last_error=False)
+            mon_w = int(user32.GetSystemMetrics(0) or 0)
+            mon_h = int(user32.GetSystemMetrics(1) or 0)
+            ok = bool(user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(wa), 0))  # SPI_GETWORKAREA
             if ok and mon_w > 0 and mon_h > 0:
                 wa_x = int(scr.x + (wa.left / mon_w) * scr.width)
                 wa_y = int(scr.y + (wa.top / mon_h) * scr.height)
                 wa_w = int(((wa.right - wa.left) / mon_w) * scr.width)
                 wa_h = int(((wa.bottom - wa.top) / mon_h) * scr.height)
-                return (
-                    wa_x + max(0, (wa_w - win_width) // 2),
-                    wa_y + max(0, (wa_h - win_height) // 2),
-                )
-        return (
-            int(scr.x + max(0, (scr.width - win_width) // 2)),
-            int(scr.y + max(0, (scr.height - win_height) // 2)),
-        )
+                return (wa_x, wa_y, max(640, wa_w), max(420, wa_h))
+        return (int(scr.x), int(scr.y), int(scr.width), int(scr.height))
     except Exception:
+        return None
+
+
+def _compute_initial_centered_origin(win_width: int, win_height: int) -> tuple[Optional[int], Optional[int]]:
+    """창 생성 첫 프레임부터 작업표시줄을 제외한 주 모니터 정중앙에 배치되도록 초기 논리 좌표를 계산합니다."""
+    rect = _compute_primary_workarea_rect()
+    if rect is None:
         return (None, None)
+    wa_x, wa_y, wa_w, wa_h = rect
+    return (
+        wa_x + max(0, (wa_w - win_width) // 2),
+        wa_y + max(0, (wa_h - win_height) // 2),
+    )
 
 
 def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = None) -> int:
@@ -934,8 +1056,15 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
     # WebView2 UserDataFolder 경합 및 _LOADING_HTML->load_url 전환 검은 화면을 원천 방지
     target_url = session._start_or_takeover_server()
 
-    win_width, win_height = 1360, 860
-    init_x, init_y = _compute_initial_centered_origin(win_width, win_height)
+    win_width, win_height = DEFAULT_WIN_WIDTH, DEFAULT_WIN_HEIGHT
+    if session._manual_maximized:
+        wa_rect = _compute_primary_workarea_rect()
+        if wa_rect is not None:
+            init_x, init_y, win_width, win_height = wa_rect
+        else:
+            init_x, init_y = _compute_initial_centered_origin(win_width, win_height)
+    else:
+        init_x, init_y = _compute_initial_centered_origin(win_width, win_height)
 
     window = webview.create_window(
         "SnapPlayer — 실시간 AI 자막 플레이어",

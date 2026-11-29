@@ -138,3 +138,54 @@ def test_desktop_persistent_profile_and_takeover_flag(tmp_path: Path) -> None:
 
     x, y = desktop_app._compute_initial_centered_origin(1360, 860)
     assert (x is None and y is None) or (x >= 0 and y >= 0)
+
+
+def test_window_maximized_state_persistence_and_win11_full_buffer_defaults(tmp_path: Path) -> None:
+    state_file = tmp_path / "window_state.json"
+    assert desktop_app.load_window_state(state_file) == {"maximized": False, "normal_bounds": None}
+
+    desktop_app.save_window_state(
+        maximized=True,
+        normal_bounds=(120, 80, 1360, 860),
+        state_path=state_file,
+    )
+    loaded = desktop_app.load_window_state(state_file)
+    assert loaded == {"maximized": True, "normal_bounds": (120, 80, 1360, 860)}
+
+    # 잘못된 크기의 normal_bounds는 무시되어야 함
+    desktop_app.save_window_state(
+        maximized=False,
+        normal_bounds=(0, 0, 100, 100),
+        state_path=state_file,
+    )
+    assert desktop_app.load_window_state(state_file) == {"maximized": False, "normal_bounds": None}
+
+    # 세션 초기 생성 시 저장된 최대화 상태 복원 확인
+    desktop_app.save_window_state(
+        maximized=True,
+        normal_bounds=(200, 100, 1360, 860),
+        state_path=state_file,
+    )
+    session = desktop_app.DesktopAppSession(
+        restart=False,
+        preferred_port=4989,
+        window_state_path=state_file,
+    )
+    assert session._manual_maximized is True
+    assert session._normal_bounds == (200, 100, 1360, 860)
+
+    # Full 버퍼 기본값 및 선행 버퍼 선택 UI 폐기 검증
+    html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+    assert 'name="playerBufferStrategy"' not in html
+    assert 'id="playerLookaheadSec"' not in html
+    assert "3분 선행 버퍼" not in html
+    assert 'id="liveStageMixerBtn"' not in html
+    assert 'class="cp-hud-sep"' in html
+
+    from api.schemas import CreatePlayerSessionRequest
+    from core.domain.models import LivePlayerOptions
+
+    req = CreatePlayerSessionRequest(video_path="dummy.mp4")
+    opts = LivePlayerOptions(video_path="dummy.mp4")
+    assert req.buffer_mode == "full" and float(req.lookahead_sec) == 0.0
+    assert opts.buffer_mode == "full" and float(opts.lookahead_sec) == 0.0

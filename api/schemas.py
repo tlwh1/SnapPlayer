@@ -158,8 +158,8 @@ class CreatePlayerSessionRequest(BaseModel):
     max_line_chars: int = 22
     use_translation_cache: bool = True
     start_sec: float = 0.0
-    buffer_mode: str = "lookahead_3m"
-    lookahead_sec: float = 180.0
+    buffer_mode: str = "full"
+    lookahead_sec: float = 0.0
     first_chunk_sec: float = 18.0
     chunk_sec: float = 30.0
     batch_schedule: list[int] = [2, 4, 8]

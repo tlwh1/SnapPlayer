@@ -223,7 +223,9 @@ function syncYouTubeQualityUI(switchingLabel = "") {
   wrap.classList.remove("hidden");
   const activeId = state.ytActiveQuality || variants[variants.length - 1]?.id || "";
   const activeVar = variants.find((v) => v.id === activeId);
-  const autoSuffix = activeId ? `자동 (${activeVar?.label || activeId})` : "자동 (최적)";
+  const activeLabel = activeVar?.label || activeId;
+  const autoSuffix = activeId ? `자동 · ${activeLabel}` : "자동 · 최적";
+  const isHdActive = Number(activeVar?.height || 0) >= 720;
 
   const desiredKeys = ["auto", ...variants.map((v) => v.id)];
   const currentKeys = Array.from(select.options).map((o) => o.value);
@@ -259,16 +261,14 @@ function syncYouTubeQualityUI(switchingLabel = "") {
     select.value = "auto";
   }
 
+  wrap.classList.toggle("is-hd", isHdActive && !switchingLabel);
   if (switchingLabel) {
-    badge.textContent = `${switchingLabel} 버퍼링…`;
+    badge.textContent = `${switchingLabel} 전환 중`;
     badge.classList.remove("hidden", "is-hd");
     badge.classList.add("is-switching");
-  } else if (activeId && state.ytQualityPref === "auto") {
-    badge.textContent = activeVar?.label || activeId;
-    badge.classList.remove("hidden", "is-switching");
-    badge.classList.toggle("is-hd", Number(activeVar?.height || 0) >= 720);
   } else {
     badge.classList.add("hidden");
+    badge.classList.remove("is-switching", "is-hd");
   }
   if (typeof syncLiveMediaMetaBar === "function") {
     syncLiveMediaMetaBar();

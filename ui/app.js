@@ -2426,11 +2426,6 @@ function syncSettingsControlMirrors() {
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
 
-  const bufVal = el("playerLookaheadSec")?.value === "full" ? "full" : "180";
-  document.querySelectorAll('input[name="playerBufferStrategy"]').forEach((r) => {
-    r.checked = r.value === bufVal;
-  });
-
   syncSettingsTtsMirrors();
 }
 
@@ -2969,11 +2964,8 @@ function updatePlayerSettingSummary() {
   const presetLabel =
     presetShortMap[presetKey] || presetInfo?.short_label || (presetInfo ? presetInfo.label.split("(")[0].trim() : presetKey);
 
-  const bufRaw = el("playerLookaheadSec")?.value || "180";
-  const bufLabel = bufRaw === "full" ? "Full 전체" : "3분 버퍼";
-
   const summaryTextEl = el("playerSettingSummaryText");
-  const text = `${langLabel} · ${presetLabel} · ${bufLabel}`;
+  const text = `${langLabel} · ${presetLabel}`;
   if (btn) {
     if (summaryTextEl) {
       summaryTextEl.textContent = text;
@@ -3216,7 +3208,6 @@ function savePlayerSettings() {
       autoUnifiedDefaultApplied: true,
       translatorBackend: el("playerTranslatorBackend")?.value || "llm_local",
       localLlmModel: state.localLlmModel,
-      lookaheadSec: el("playerLookaheadSec")?.value || "180",
       useSavedState: Boolean(el("playerUseSavedState")?.checked ?? true),
       llmBaseUrl: el("playerLlmBaseUrl")?.value || "",
       llmModel: el("playerLlmModel")?.value || "",
@@ -3280,9 +3271,6 @@ function loadSavedPlayerSettings() {
     }
     if (saved.translatorBackend && el("playerTranslatorBackend")) {
       el("playerTranslatorBackend").value = saved.translatorBackend;
-    }
-    if (saved.lookaheadSec && el("playerLookaheadSec")) {
-      el("playerLookaheadSec").value = saved.lookaheadSec;
     }
     if (typeof saved.useSavedState === "boolean" && el("playerUseSavedState")) {
       el("playerUseSavedState").checked = saved.useSavedState;
@@ -3478,20 +3466,11 @@ function syncSubtitleOverlay() {
 // ============================================================================
 
 function syncBufferModeSelection() {
-  const raw = el("playerLookaheadSec")?.value || "180";
-  if (raw === "full") {
-    state.liveBufferMode = "full";
-    state.liveLookaheadSec = 0;
-  } else {
-    state.liveBufferMode = "lookahead_3m";
-    state.liveLookaheadSec = Number(raw || 180);
-  }
+  state.liveBufferMode = "full";
+  state.liveLookaheadSec = 0;
   const legendEl = el("bufferHorizonLegendText");
   if (legendEl) {
-    legendEl.textContent =
-      state.liveBufferMode === "full"
-        ? "미처리 · 스마트 전체 목표"
-        : "미처리 · 선행 목표 (3분)";
+    legendEl.textContent = "미처리 · 스마트 전체 목표";
   }
   syncLiveWorkUI();
   renderBufferMap();
@@ -7706,8 +7685,8 @@ async function startLiveSession(opts = {}) {
         translator_model: translatorModel,
         llm_base_url: el("playerLlmBaseUrl").value.trim(),
         start_sec: startPos,
-        buffer_mode: forceHardsubOcr ? "full" : state.liveBufferMode,
-        lookahead_sec: forceHardsubOcr || state.liveBufferMode === "full" ? 0 : state.liveLookaheadSec,
+        buffer_mode: "full",
+        lookahead_sec: 0,
         use_saved_state: useSavedState,
         ignore_saved_state: ignoreSavedState,
         rerun_mode: rerunMode,
@@ -10311,14 +10290,6 @@ document.querySelectorAll('input[name="playerSourcePriority"]').forEach((radio) 
     onPlayerSettingChanged("full_asr");
   });
 });
-document.querySelectorAll('input[name="playerBufferStrategy"]').forEach((radio) => {
-  radio.addEventListener("change", () => {
-    if (!radio.checked) return;
-    if (el("playerLookaheadSec")) el("playerLookaheadSec").value = radio.value;
-    syncBufferModeSelection();
-    onPlayerSettingChanged();
-  });
-});
 el("settingsTtsEnabled")?.addEventListener("change", () => {
   if (!el("liveTtsEnabled")) return;
   el("liveTtsEnabled").checked = Boolean(el("settingsTtsEnabled").checked);
@@ -10453,7 +10424,6 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   state.localLlmModel = state.defaultLocalLlmModel;
   state.liveModelDirty = true;
   renderLocalModelOptions();
-  if (el("playerLookaheadSec")) el("playerLookaheadSec").value = "180";
   if (el("playerUseSavedState")) el("playerUseSavedState").checked = true;
   if (el("playerPreferSubtitles")) el("playerPreferSubtitles").checked = false;
   if (el("playerPreferHardsubOcr")) el("playerPreferHardsubOcr").checked = false;
@@ -10479,10 +10449,6 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   liveOverlayCtrl.sync();
   syncLiveSpeakerBadges();
   showToast("플레이어 설정 초기화", "권장 기본값으로 복원했습니다.");
-});
-el("playerLookaheadSec").addEventListener("change", () => {
-  syncBufferModeSelection();
-  onPlayerSettingChanged();
 });
 el("playerTranslatorBackend").addEventListener("change", () => {
   updatePlayerTranslatorFields();
@@ -12766,11 +12732,13 @@ function initDesktopShellIntegration() {
   let bound = false;
 
   const syncMaxButtonIcon = (maximized) => {
+    const isMax = Boolean(maximized);
+    document.body.classList.toggle("desktop-maximized", isMax);
     const maxBtn = el("winMaxBtn");
     if (!maxBtn) return;
-    maxBtn.querySelector(".ico-win-max")?.classList.toggle("hidden", Boolean(maximized));
-    maxBtn.querySelector(".ico-win-restore")?.classList.toggle("hidden", !maximized);
-    maxBtn.title = maximized ? "이전 크기로 복원" : "최대화";
+    maxBtn.querySelector(".ico-win-max")?.classList.toggle("hidden", isMax);
+    maxBtn.querySelector(".ico-win-restore")?.classList.toggle("hidden", !isMax);
+    maxBtn.title = isMax ? "이전 크기로 복원" : "최대화";
   };
 
   const activateDesktopShell = () => {
@@ -12780,10 +12748,11 @@ function initDesktopShellIntegration() {
     if (!isDesktop) return;
     document.body.classList.add("desktop-app");
 
+    window.pywebview?.api?.get_window_state?.()?.then?.((st) => {
+      if (st && typeof st.maximized === "boolean") syncMaxButtonIcon(st.maximized);
+    })?.catch?.(() => {});
+
     if (bound) {
-      window.pywebview?.api?.get_window_state?.()?.then?.((st) => {
-        if (st && typeof st.maximized === "boolean") syncMaxButtonIcon(st.maximized);
-      })?.catch?.(() => {});
       return;
     }
     bound = true;

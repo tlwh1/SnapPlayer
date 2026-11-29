@@ -70,14 +70,14 @@
         </div>
         <div id="desktopWindowControls" class="window-controls" aria-label="창 제어">
           <button type="button" id="winMinBtn" class="window-ctrl-btn" title="최소화" aria-label="창 최소화">
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><line x1="2" y1="6" x2="10" y2="6"/></svg>
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.15" aria-hidden="true"><line x1="1" y1="5" x2="9" y2="5"/></svg>
           </button>
           <button type="button" id="winMaxBtn" class="window-ctrl-btn" title="최대화 / 이전 크기" aria-label="창 최대화 또는 이전 크기">
-            <svg class="ico-win-max" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1"/></svg>
-            <svg class="ico-win-restore hidden" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="2" y="3.5" width="6.5" height="6.5" rx="1"/><path d="M3.5 3.5V2.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H8.5"/></svg>
+            <svg class="ico-win-max" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><rect x="1.2" y="1.2" width="7.6" height="7.6" rx="1"/></svg>
+            <svg class="ico-win-restore hidden" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><rect x="1.2" y="3" width="5.8" height="5.8" rx="0.8"/><path d="M3 3V2a0.8 0.8 0 0 1 0.8-0.8h4.2a0.8 0.8 0 0 1 0.8 0.8v4.2a0.8 0.8 0 0 1-0.8 0.8H7"/></svg>
           </button>
           <button type="button" id="winCloseBtn" class="window-ctrl-btn is-close" title="SnapPlayer 안전 종료" aria-label="앱 종료">
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" aria-hidden="true"><line x1="1.5" y1="1.5" x2="8.5" y2="8.5"/><line x1="8.5" y1="1.5" x2="1.5" y2="8.5"/></svg>
           </button>
         </div>
       </div>
@@ -279,7 +279,7 @@
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                 <div class="dropdown-setting-texts">
                   <span>상세 AI · 번역 옵션 설정</span>
-                  <small id="playerSettingSummaryText">자동 스마트 · Large-v3 통합 · 3분 버퍼</small>
+                  <small id="playerSettingSummaryText">자동 스마트 · Large-v3 통합</small>
                 </div>
               </button>
             </div>
@@ -449,18 +449,6 @@
                         aria-label="음량 조절"
                       />
                       <span id="liveStageVolumePct" class="cp-vol-pct">100%</span>
-                      <button
-                        id="liveStageMixerBtn"
-                        type="button"
-                        class="stage-inline-btn cp-btn cp-stage-mixer-btn hidden"
-                        title="통합 오디오 믹서 (메인 · AI 더빙 · 더빙 중 원음)"
-                        aria-label="통합 오디오 믹서 열기"
-                        aria-haspopup="dialog"
-                        aria-expanded="false"
-                      >
-                        <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-                        <span class="cp-stage-mixer-caret" aria-hidden="true">▾</span>
-                      </button>
                     </div>
                     <span id="liveHudTime" class="cp-time">00:00 / 00:00</span>
                   </div>
@@ -517,14 +505,15 @@
                         aria-expanded="false"
                       >▾</button>
                     </div>
-                    <label id="liveQualityWrap" class="cp-quality-wrap hidden" title="유튜브 화질 설정 (자동 승격 또는 수동 고정)">
+                    <label id="liveQualityWrap" class="cp-quality-wrap hidden" title="유튜브 화질 설정 (자동 전환 또는 수동 고정)">
                       <select id="liveQualitySelect" class="cp-pill-select" aria-label="유튜브 재생 화질">
-                        <option value="auto" selected>자동 (최적)</option>
+                        <option value="auto" selected>자동 · 최적</option>
                       </select>
                       <span id="liveQualityBadge" class="quality-badge cp-quality-badge hidden">360p</span>
                     </label>
                     <button id="liveHudSpeedBtn" type="button" class="cp-btn cp-pill-btn" aria-haspopup="dialog" aria-expanded="false" title="재생 배속 세부 조절 (클릭: 배속 패널 · 휠: 0.05x 미세 조절 · 우클릭: 1.0x)">1.0x</button>
-                    <button id="livePipBtn" type="button" class="cp-btn hidden" title="작은 창(PiP) 모드 (단축키 P)" aria-label="작은 창 모드">
+                    <span class="cp-hud-sep" aria-hidden="true"></span>
+                    <button id="livePipBtn" type="button" class="cp-btn cp-view-btn hidden" title="작은 창(PiP) 모드 (단축키 P)" aria-label="작은 창 모드">
                       <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="10" width="8" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
                     </button>
                     <button
@@ -735,7 +724,7 @@
             <div class="buffer-legend">
               <span><i class="swatch covered"></i>완료</span>
               <span><i class="swatch active"></i>처리 중</span>
-              <span><i class="swatch horizon"></i><span id="bufferHorizonLegendText">미처리 · 목표 (3분)</span></span>
+              <span><i class="swatch horizon"></i><span id="bufferHorizonLegendText">미처리 · 스마트 전체 목표</span></span>
               <span><i class="swatch playhead"></i>현재 재생 위치</span>
               <span id="liveTimeLabel" class="time-readout">00:00 / 00:00</span>
             </div>
@@ -1053,9 +1042,9 @@
           <div class="settings-title-row">
             <svg class="ui-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <h2 id="settingsModalTitle">환경 설정</h2>
-            <span id="settingsActiveProfileBadge" class="pill ok">자동 · 9B · 3분 버퍼</span>
+            <span id="settingsActiveProfileBadge" class="pill ok">자동 · 9B</span>
           </div>
-          <p class="modal-sub">자주 쓰는 언어·말투·자막 디자인과 AI 더빙을 간편하게 설정하세요. 모델·버퍼 등 세부 옵션은 고급 탭에 있습니다.</p>
+          <p class="modal-sub">자주 쓰는 언어·말투·자막 디자인과 AI 더빙을 간편하게 설정하세요. 모델·사전 등 세부 옵션은 고급 탭에 있습니다.</p>
         </div>
         <div class="settings-header-actions">
           <button id="resetPlayerSettingsBtn" type="button" class="btn btn-secondary btn-xs" title="설정을 권장 기본값으로 되돌립니다">기본값 초기화</button>
@@ -1524,28 +1513,8 @@
               <div class="settings-storage-col">
                 <section class="settings-storage-card">
                   <div class="settings-section-head">
-                    <h3>선행 버퍼 전략 &amp; 작업 이어보기</h3>
+                    <h3>작업 이어보기 · 자동 저장</h3>
                   </div>
-                  <div class="buffer-strategy-grid compact-buffer-grid" role="radiogroup" aria-label="선행 버퍼 전략 선택">
-                    <label class="source-priority-card">
-                      <input type="radio" name="playerBufferStrategy" value="180" checked>
-                      <div class="source-priority-copy">
-                        <strong>3분 선행 버퍼</strong>
-                        <span>현재 앞 3분만 빠르게 유지해 스킵·탐색 반응 최우선</span>
-                      </div>
-                    </label>
-                    <label class="source-priority-card">
-                      <input type="radio" name="playerBufferStrategy" value="full">
-                      <div class="source-priority-copy">
-                        <strong>Full 스마트 전체화</strong>
-                        <span>시청 구간 우선 띄운 뒤 영상 끝까지 자막·더빙 완성</span>
-                      </div>
-                    </label>
-                  </div>
-                  <select id="playerLookaheadSec" class="sr-only" aria-hidden="true" tabindex="-1">
-                    <option value="180" selected>3분 선행 버퍼 (180초 · 시청 구간 우선)</option>
-                    <option value="full">Full 스마트 전체 자막화 (시청 우선 → 전체 자동 완성)</option>
-                  </select>
                   <label class="settings-switch-row compact-switch-row" title="작업 상태를 압축 자동 저장하고, 다음 영상 열람 시 이어서/즉시 불러옵니다">
                     <div class="switch-copy">
                       <span class="switch-title">작업 상태 자동 저장 · 이어보기</span>
