@@ -72,3 +72,25 @@ def test_dynamic_hud_buttons_lock_width_to_prevent_layout_shift() -> None:
     labels = re.findall(r'text:\s*"([^"]+)"', hud_body)
     assert len(labels) >= 5, f"HUD 상태 라벨 목록을 추출하지 못했습니다: {labels}"
     assert all(len(lbl) <= 5 for lbl in labels), f"HUD 더빙 상태 라벨은 짧게 유지되어야 합니다: {labels}"
+
+
+def test_player_only_ui_and_simplified_settings_structure() -> None:
+    index_html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+    app_js = (UI_DIR / "app.js").read_text(encoding="utf-8")
+
+    # 일괄 자막 UI 제거 및 공용 미디어 I/O 모듈 분리 확인
+    assert 'id="tabBatchBtn"' not in index_html, "#tabBatchBtn 은 UI에서 제거되어야 합니다."
+    assert 'id="batchWorkspace"' not in index_html, "#batchWorkspace 는 UI에서 제거되어야 합니다."
+    assert "batch-studio.js" not in index_html, "batch-studio.js 로드는 index.html에서 제거되어야 합니다."
+    assert "/static/modules/media-io.js" in index_html, "공용 media-io.js 모듈이 index.html에 로드되어야 합니다."
+    assert (UI_DIR / "modules" / "media-io.js").is_file(), "ui/modules/media-io.js 파일이 존재해야 합니다."
+
+    # 설정 모달 4개 탭 구조(일반·자막 / AI 더빙 / 고급 / 단축키) 확인
+    for tab_id in ("general", "dubbing", "advanced", "shortcuts"):
+        assert f'data-settings-tab="{tab_id}"' in index_html, f"설정 탭 {tab_id} 가 index.html에 있어야 합니다."
+        assert f'data-settings-panel="{tab_id}"' in index_html, f"설정 패널 {tab_id} 가 index.html에 있어야 합니다."
+
+    # 간편 설정 팝오버 간소화 및 고급 탭 이동 버튼 확인
+    assert "data-quick-lang=" in index_html, "간편 팝오버에 언어 선택 버튼이 있어야 합니다."
+    assert 'id="quickOpenAdvancedSettingsBtn"' in index_html, "고급·모델 설정 바로가기 버튼이 있어야 합니다."
+    assert "quickOpenAdvancedSettingsBtn" in app_js, "고급·모델 설정 버튼 이벤트 바인딩이 app.js에 있어야 합니다."

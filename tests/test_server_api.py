@@ -91,8 +91,8 @@ def test_index_serves_html() -> None:
     resp = client.get("/")
     assert resp.status_code == 200
     assert "SnapPlayer" in resp.text
-    assert 'id="subtitleOverlay"' in resp.text
-    assert 'id="videoStage"' in resp.text
+    assert 'id="tabBatchBtn"' not in resp.text
+    assert 'id="batchWorkspace"' not in resp.text
     assert 'id="liveVideoStage"' in resp.text
     assert 'id="liveEmptyState"' in resp.text
     assert 'id="liveInlineFullscreenBtn"' in resp.text
@@ -100,8 +100,9 @@ def test_index_serves_html() -> None:
     assert 'id="bufferTimeline"' in resp.text
     assert 'id="tabSettingsBtn"' in resp.text
     assert 'id="settingsModal"' in resp.text
-    assert 'data-settings-tab="quick"' in resp.text
-    assert 'data-settings-tab="storage"' in resp.text
+    assert 'data-settings-tab="general"' in resp.text
+    assert 'data-settings-tab="dubbing"' in resp.text
+    assert 'data-settings-tab="advanced"' in resp.text
     assert 'data-settings-tab="shortcuts"' in resp.text
     assert 'id="settingsPipelineStrip"' in resp.text
     assert 'id="settingsPipeAsrCard"' in resp.text
@@ -111,21 +112,20 @@ def test_index_serves_html() -> None:
     assert 'id="playerOpenMenuBtn"' in resp.text
     assert 'id="playerBrowseFolderBtn"' in resp.text
     assert 'settings-storage-grid' in resp.text
-    assert 'batch-step-card' in resp.text
     assert 'data-sub-bg-style="clear"' in resp.text
     assert 'data-sub-outline="strong"' in resp.text
     assert 'data-sub-size-preset="115"' in resp.text
     assert 'data-translation-profile="e2b_fast"' in resp.text
     assert 'id="playerQuickProfileBtn"' in resp.text
-    assert 'data-quick-source="asr"' in resp.text
-    assert 'data-quick-tts-engine="supertonic"' in resp.text
+    assert 'data-quick-lang="auto"' in resp.text
     assert 'id="quickTtsEnabledChk"' in resp.text
     assert 'id="quickTtsPreserveBgmChk"' in resp.text
     assert 'id="liveHudTtsPreserveBgmChk"' in resp.text
     assert 'id="settingsTtsPreserveBgmChk"' in resp.text
     assert 'data-bgm-mode="bgm_only"' in resp.text
     assert 'id="quickTtsVoiceSelect"' in resp.text
-    assert 'id="quickOpenModelsBtn"' in resp.text
+    assert 'id="quickOpenFullSettingsBtn"' in resp.text
+    assert 'id="quickOpenAdvancedSettingsBtn"' in resp.text
     assert 'data-lang-profile="en"' not in resp.text
     assert 'data-batch-lang-profile="en"' not in resp.text
     assert 'data-lang-profile="ja"' not in resp.text
@@ -1023,8 +1023,6 @@ def test_quality_gate_and_auto_glossary_api_and_ui_contract(tmp_path, monkeypatc
     app_js = (ui_dir / "app.js").read_text(encoding="utf-8")
     batch_js = (ui_dir / "modules" / "batch-studio.js").read_text(encoding="utf-8")
     for elem_id in (
-        'id="batchSelectiveReflection"',
-        'id="batchAutoGlossary"',
         'id="playerSelectiveReflection"',
         'id="playerAutoGlossary"',
         'id="playerApplyAutoGlossaryBtn"',

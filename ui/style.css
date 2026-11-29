@@ -6838,6 +6838,18 @@ button.speaker-badge:hover,
   gap: 5px;
 }
 
+.quick-pop-seg.quick-lang-seg {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.quick-pop-seg.quick-lang-seg .quick-seg-btn {
+  padding: 5px 2px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .quick-pop-pill,
 .quick-seg-btn {
   display: inline-flex;

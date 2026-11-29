@@ -2359,11 +2359,11 @@ function focusSettingsPipelineCard(cardId) {
   }, 1100);
 }
 
-function setSettingsModalTab(tabId = "quick") {
-  const legacyTabMap = { dubbing: "quick", source: "quick", advanced: "quick" };
+function setSettingsModalTab(tabId = "general") {
+  const legacyTabMap = { quick: "general", source: "general", storage: "advanced" };
   const mappedTab = legacyTabMap[tabId] || tabId;
-  const validTabs = new Set(["quick", "storage", "shortcuts"]);
-  const activeTab = validTabs.has(mappedTab) ? mappedTab : "quick";
+  const validTabs = new Set(["general", "dubbing", "advanced", "shortcuts"]);
+  const activeTab = validTabs.has(mappedTab) ? mappedTab : "general";
   document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
     const active = btn.dataset.settingsTab === activeTab;
     btn.classList.toggle("is-active", active);
@@ -2372,15 +2372,19 @@ function setSettingsModalTab(tabId = "quick") {
   document.querySelectorAll("[data-settings-panel]").forEach((panel) => {
     panel.classList.toggle("is-active", panel.dataset.settingsPanel === activeTab);
   });
-  if (activeTab === "storage") {
+  if (activeTab === "advanced") {
     refreshSystemCacheStats();
-  }
-  if (tabId === "dubbing") {
-    focusSettingsPipelineCard("settingsPipeTtsCard");
   }
 }
 
 function syncSettingsControlMirrors() {
+  const srcLang = el("playerSourceLang")?.value || "auto";
+  document.querySelectorAll("[data-quick-lang]").forEach((btn) => {
+    const active = btn.dataset.quickLang === srcLang;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+
   const register = el("playerPreferredRegister")?.value || "auto";
   document.querySelectorAll("[data-register-choice]").forEach((btn) => {
     const active = btn.dataset.registerChoice === register;
@@ -2672,7 +2676,7 @@ function syncSettingsReapplyBar() {
   }
 }
 
-function openSettingsModal(initialTab = "quick") {
+function openSettingsModal(initialTab = "general") {
   closeAllToolbarDropdowns();
   const modal = el("settingsModal");
   if (!modal) return;
@@ -2684,7 +2688,7 @@ function openSettingsModal(initialTab = "quick") {
   modal.classList.remove("hidden");
   el("tabSettingsBtn")?.classList.add("is-active");
   void refreshModelsState();
-  if (initialTab !== "storage") {
+  if (initialTab !== "advanced" && initialTab !== "storage") {
     refreshSystemCacheStats();
   }
 }
@@ -2696,24 +2700,16 @@ function closeSettingsModal() {
 
 function switchMode(mode) {
   if (mode === "settings") {
-    openSettingsModal("quick");
+    openSettingsModal("general");
     return;
   }
-  if (mode === "batch") {
-    state.mode = "batch";
-  } else {
-    state.mode = "player";
-  }
-  el("playerWorkspace").classList.toggle("hidden", state.mode !== "player");
-  el("batchWorkspace").classList.toggle("hidden", state.mode !== "batch");
-  el("tabPlayerBtn").classList.toggle("active", state.mode === "player");
-  el("tabBatchBtn").classList.toggle("active", state.mode === "batch");
-  const badgeMap = {
-    player: "실시간 플레이어",
-    batch: "일괄 자막 생성",
-  };
+  state.mode = "player";
+  el("playerWorkspace")?.classList.remove("hidden");
+  el("batchWorkspace")?.classList.add("hidden");
+  el("tabPlayerBtn")?.classList.add("active");
+  el("tabBatchBtn")?.classList.remove("active");
   if (el("modeBadge")) {
-    el("modeBadge").textContent = badgeMap[state.mode] || "실시간 플레이어";
+    el("modeBadge").textContent = "실시간 플레이어";
   }
   syncAppShellWideClass();
 }
@@ -2965,60 +2961,31 @@ function updateQuickProfileChipText() {
   const quickChipText = el("playerQuickProfileChipText");
   if (!quickChipText) return;
 
-  // 1) 인식 (소스 라벨 + 언어 + 자동 라우팅된 ASR 엔진 약칭)
-  const hardsub = Boolean(el("playerPreferHardsubOcr")?.checked);
-  const sidecar = Boolean(el("playerPreferSubtitles")?.checked);
-  const srcPrefix = hardsub ? "OCR·" : sidecar ? "자막·" : "";
+  // 1) 영상 언어 + 말투 (일반인이 한눈에 읽기 쉬운 표기)
   const langCode = el("playerSourceLang")?.value || "auto";
   const detectedCode = String(state.liveDetectedLanguage || "").trim().toLowerCase();
-  const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
-  let srcShort = langShortMap[langCode] || langCode;
-  let routeSuffix = "";
-  if (!hardsub && !sidecar && langCode === "auto" && detectedCode && detectedCode !== "auto") {
-    srcShort = langShortMap[detectedCode] || detectedCode.toUpperCase();
-    const routedShortMap = {
-      english_fast: "Parakeet",
-      accurate_v3: "Large-v3",
-      anime_whisper: "Anime",
-    };
-    const routedShort = routedShortMap[state.liveResolvedAsrPreset || ""];
-    if (routedShort) {
-      routeSuffix = `·${routedShort}`;
-    }
+  const langShortMap = { auto: "자동", ja: "일본어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
+  let langShort = langShortMap[langCode] || langCode;
+  if (langCode === "auto" && detectedCode && detectedCode !== "auto") {
+    langShort = langShortMap[detectedCode] || detectedCode.toUpperCase();
   }
   const effKoTgt = getEffectiveKoreanTargetLang();
   const koOutBadge =
     effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
       ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
       : "";
-  const asrPart = `${srcPrefix}${srcShort}${routeSuffix}${koOutBadge}`;
+  const regMap = { auto: "", polite: "·해요", casual: "·반말" };
+  const regSuffix = regMap[el("playerPreferredRegister")?.value || "auto"] || "";
+  const langPart = `${langShort}${koOutBadge}${regSuffix}`;
+
   const quickBtn = el("playerQuickProfileBtn");
   if (quickBtn) {
     quickBtn.title = state.liveLangDetectDetail
-      ? `인식 · 번역 · 스피커 빠른 파이프라인 설정 (자동 판별: ${state.liveLangDetectDetail})`
-      : "인식 · 번역 · 스피커 빠른 파이프라인 설정";
+      ? `영상 언어 · 번역 말투 · AI 더빙 설정 (감지됨: ${state.liveLangDetectDetail})`
+      : "영상 언어 · 번역 말투 · AI 더빙 설정";
   }
 
-  // 2) 번역 (모델 + 말투 + 미설치 경고)
-  const backend = el("playerTranslatorBackend")?.value || "llm_local";
-  const regMap = { auto: "", polite: "(해요)", casual: "(반말)" };
-  const regSuffix = regMap[el("playerPreferredRegister")?.value || "auto"] || "";
-  let transPart = "원문";
-  if (backend === "llm_local") {
-    const modelId = state.localLlmModel || el("playerLocalLlmModel")?.value || "";
-    const meta = findCatalogModelById(modelId);
-    const missingMark = meta && meta.installed === false ? "!" : "";
-    let modelShort = getShortLocalModelLabel(modelId);
-    if (modelId === "17slever17/translate-gemma-4-sub-e2b-GGUF") modelShort = "E2B";
-    else if (modelId === "IndexTeam/Index-Translate-9B-GGUF") modelShort = "9B";
-    else if (modelId === "unsloth/gemma-3-12b-it-GGUF") modelShort = "12B";
-    else if (modelId === "bullerwins/translategemma-12b-it-GGUF") modelShort = "TG12B";
-    transPart = `${missingMark}${modelShort}${regSuffix}`;
-  } else if (backend === "openai_compat") {
-    transPart = `외부LLM${regSuffix}`;
-  }
-
-  // 3) 스피커 (더빙 ON/OFF + 성우/엔진 약칭)
+  // 2) AI 더빙 상태
   const ttsOn = Boolean((el("liveTtsEnabled") || el("settingsTtsEnabled"))?.checked);
   let ttsPart = "더빙 끔";
   if (ttsOn) {
@@ -3037,7 +3004,7 @@ function updateQuickProfileChipText() {
     ttsPart = `더빙·${ttsWarn}${voiceShort}`;
   }
 
-  quickChipText.textContent = `${asrPart} · ${transPart} · ${ttsPart}`;
+  quickChipText.textContent = `${langPart} · ${ttsPart}`;
 }
 
 function normalizeComparableSubtitleText(text) {
@@ -3404,23 +3371,23 @@ async function loadSystemStatus() {
     [el("asrPreset"), el("playerAsrPreset")].forEach((sel) => {
       if (sel) sel.value = state.defaultAsrPreset;
     });
-    updatePresetDescription();
+    if (typeof updatePresetDescription === "function") updatePresetDescription();
 
     if (data.defaults.local_llm_model) {
       state.localLlmModel = data.defaults.local_llm_model;
       state.defaultLocalLlmModel = data.defaults.local_llm_model;
     }
     if (data.defaults.translator) {
-      el("translatorBackend").value = data.defaults.translator;
-      el("playerTranslatorBackend").value = data.defaults.translator;
+      if (el("translatorBackend")) el("translatorBackend").value = data.defaults.translator;
+      if (el("playerTranslatorBackend")) el("playerTranslatorBackend").value = data.defaults.translator;
     }
-    el("llmBaseUrl").value = data.defaults.llm_base_url || "http://localhost:11434/v1";
-    el("llmModel").value = data.defaults.llm_model || "qwen2.5:14b";
-    el("playerLlmBaseUrl").value = data.defaults.llm_base_url || "http://localhost:11434/v1";
-    el("playerLlmModel").value = data.defaults.llm_model || "qwen2.5:14b";
+    if (el("llmBaseUrl")) el("llmBaseUrl").value = data.defaults.llm_base_url || "http://localhost:11434/v1";
+    if (el("llmModel")) el("llmModel").value = data.defaults.llm_model || "qwen2.5:14b";
+    if (el("playerLlmBaseUrl")) el("playerLlmBaseUrl").value = data.defaults.llm_base_url || "http://localhost:11434/v1";
+    if (el("playerLlmModel")) el("playerLlmModel").value = data.defaults.llm_model || "qwen2.5:14b";
 
     loadSavedPlayerSettings();
-    updateTranslatorFields();
+    if (typeof updateTranslatorFields === "function") updateTranslatorFields();
     updatePlayerTranslatorFields();
     updatePlayerPresetDescription();
     syncBufferModeSelection();
@@ -3439,45 +3406,43 @@ async function loadSystemStatus() {
   }
 }
 
-// ============================================================================
-// Phase 1: 일괄 자막 생성기 & 미리보기 오버레이
-// ============================================================================
-
-const batchOverlayCtrl = createOverlayController({
-  videoEl: el("videoPreview"),
-  stageEl: el("videoStage"),
-  overlayEl: el("subtitleOverlay"),
-  speakerEl: el("overlaySpeaker"),
-  koEl: el("overlayKo"),
-  srcEl: el("overlaySrc"),
-  enabledEl: el("overlayEnabled"),
-  modeButtonsEl: el("overlayMode"),
-  modeStorageKey: "substream.overlayMode.preview.v1",
-  sizeCtrl: {
-    wrapEl: el("batchSubSizeCtrl"),
-    sliderEl: el("batchSubSizeSlider"),
-    pctBtnEl: el("batchSubSizePctBtn"),
-    downBtnEl: el("batchSubSizeDownBtn"),
-    upBtnEl: el("batchSubSizeUpBtn"),
-  },
-  fullscreenBtnEl: el("fullscreenStageBtn"),
-  getSegments: () => state.segments,
-  isVisible: () => !el("previewBox").classList.contains("hidden"),
-  onActiveSegment: (segIndex, meta = null) => {
-    updateSegmentHighlightClasses({
-      containerEl: el("subtitleBody"),
-      itemSelector: "tr",
-      activeKey: "activeSegIndex",
-      recentKey: "recentSegIndex",
-      segIndex,
-      meta,
-      segmentsList: meta?.segmentsList || state.segments,
-    });
-  },
-});
+const batchOverlayCtrl = el("videoPreview")
+  ? createOverlayController({
+      videoEl: el("videoPreview"),
+      stageEl: el("videoStage"),
+      overlayEl: el("subtitleOverlay"),
+      speakerEl: el("overlaySpeaker"),
+      koEl: el("overlayKo"),
+      srcEl: el("overlaySrc"),
+      enabledEl: el("overlayEnabled"),
+      modeButtonsEl: el("overlayMode"),
+      modeStorageKey: "substream.overlayMode.preview.v1",
+      sizeCtrl: {
+        wrapEl: el("batchSubSizeCtrl"),
+        sliderEl: el("batchSubSizeSlider"),
+        pctBtnEl: el("batchSubSizePctBtn"),
+        downBtnEl: el("batchSubSizeDownBtn"),
+        upBtnEl: el("batchSubSizeUpBtn"),
+      },
+      fullscreenBtnEl: el("fullscreenStageBtn"),
+      getSegments: () => state.segments,
+      isVisible: () => Boolean(el("previewBox") && !el("previewBox").classList.contains("hidden")),
+      onActiveSegment: (segIndex, meta = null) => {
+        updateSegmentHighlightClasses({
+          containerEl: el("subtitleBody"),
+          itemSelector: "tr",
+          activeKey: "activeSegIndex",
+          recentKey: "recentSegIndex",
+          segIndex,
+          meta,
+          segmentsList: meta?.segmentsList || state.segments,
+        });
+      },
+    })
+  : null;
 
 function syncSubtitleOverlay() {
-  batchOverlayCtrl.sync();
+  batchOverlayCtrl?.sync();
 }
 
 
@@ -9945,19 +9910,21 @@ function bindVideoCodecFallback(videoEl, getPathFn, getStatusElFn = null) {
 // ============================================================================
 
 bindVideoCodecFallback(el("liveVideo"), () => state.liveVideoPath, () => el("liveStatusMessage"));
-bindVideoCodecFallback(el("videoPreview"), () => state.activeVideoPath, () => el("statusMessage"));
+if (el("videoPreview")) {
+  bindVideoCodecFallback(el("videoPreview"), () => state.activeVideoPath, () => el("statusMessage"));
+}
 
-el("tabPlayerBtn").addEventListener("click", () => switchMode("player"));
-el("tabBatchBtn").addEventListener("click", () => switchMode("batch"));
+el("tabPlayerBtn")?.addEventListener("click", () => switchMode("player"));
+el("tabBatchBtn")?.addEventListener("click", () => switchMode("batch"));
 if (el("tabSettingsBtn")) {
   el("tabSettingsBtn").addEventListener("click", () => {
     const modal = el("settingsModal");
     if (modal && !modal.classList.contains("hidden")) closeSettingsModal();
-    else openSettingsModal("quick");
+    else openSettingsModal("general");
   });
 }
 if (el("playerSettingSummaryBtn")) {
-  el("playerSettingSummaryBtn").addEventListener("click", () => openSettingsModal("quick"));
+  el("playerSettingSummaryBtn").addEventListener("click", () => openSettingsModal("general"));
 }
 if (el("closeSettingsModalBtn")) {
   el("closeSettingsModalBtn").addEventListener("click", closeSettingsModal);
@@ -9972,138 +9939,64 @@ if (el("settingsModal")) {
 }
 document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    setSettingsModalTab(btn.dataset.settingsTab || "quick");
+    setSettingsModalTab(btn.dataset.settingsTab || "general");
   });
 });
 
 document.querySelectorAll("#settingsPipelineStrip [data-pipe-focus]").forEach((chip) => {
   chip.addEventListener("click", () => {
-    setSettingsModalTab("quick");
-    focusSettingsPipelineCard(chip.dataset.pipeFocus);
+    const focusId = chip.dataset.pipeFocus;
+    setSettingsModalTab(focusId === "settingsPipeTtsCard" ? "dubbing" : "advanced");
+    focusSettingsPipelineCard(focusId);
   });
 });
 if (el("settingsOpenModelsBtn")) {
   el("settingsOpenModelsBtn").addEventListener("click", openModelManagerModal);
 }
 
-// Phase 1 바인딩
-el("asrPreset").addEventListener("change", updatePresetDescription);
-el("sourceLang")?.addEventListener("change", () => {
-  const lang = el("sourceLang")?.value || "auto";
-  const rec = getRecommendedPresetForLang(lang);
-  if (el("asrPreset") && state.presets?.[rec]) {
-    el("asrPreset").value = rec;
-    renderPresetOptions();
-  }
-  updatePresetDescription();
-  syncLangProfileButtons();
-});
-document.querySelectorAll("[data-batch-lang-profile]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const lang = btn.dataset.batchLangProfile || "auto";
-    const preset = btn.dataset.preset || getRecommendedPresetForLang(lang);
-    if (el("sourceLang")) el("sourceLang").value = lang;
-    if (el("asrPreset") && state.presets?.[preset]) {
-      el("asrPreset").value = preset;
-      renderPresetOptions();
-    }
-    updatePresetDescription();
-    syncLangProfileButtons();
-  });
-});
-if (el("asrBackend")) {
-  el("asrBackend").addEventListener("change", () => {
-    const backend = el("asrBackend").value;
-    const presetSel = el("asrPreset");
-    if (!presetSel || !state.presets) return;
-    const curInfo = state.presets[presetSel.value];
-    if (backend === "qwen3_asr" && curInfo?.backend !== "qwen3_asr") {
-      const firstQwen = Object.keys(state.presets).find((k) => state.presets[k]?.backend === "qwen3_asr");
-      if (firstQwen) {
-        presetSel.value = firstQwen;
-        updatePresetDescription();
-      }
-    } else if (backend === "faster_whisper" && curInfo?.backend === "qwen3_asr") {
-      const fallbackPreset = state.presets[state.defaultAsrPreset]?.backend === "qwen3_asr"
-        ? "accurate_v3"
-        : (state.defaultAsrPreset || "accurate_v3");
-      if (state.presets[fallbackPreset]) {
-        presetSel.value = fallbackPreset;
-        updatePresetDescription();
-      }
-    }
-  });
+// 일괄 자막 폐기 후에도 DOM이 남아있는 경우만 선택적으로 바인딩
+if (el("asrPreset") && typeof updatePresetDescription === "function") {
+  el("asrPreset").addEventListener("change", updatePresetDescription);
 }
-el("translatorBackend").addEventListener("change", updateTranslatorFields);
-el("startBtn").addEventListener("click", () => startJob());
-el("startRawExtractBtn")?.addEventListener("click", () => startJob({ forcePassthrough: true }));
-el("cancelBtn").addEventListener("click", cancelJob);
-el("browseBtn").addEventListener("click", () =>
-  browseLocalVideo("videoPathInput", el("browseBtn"), attachVideoSource)
-);
-el("browseMultiBtn")?.addEventListener("click", async () => {
-  const btn = el("browseMultiBtn");
-  if (btn) btn.disabled = true;
-  try {
-    const res = await fetch("/api/system/browse-videos", { method: "POST" });
-    const data = await res.json();
-    if (!data.cancelled && (data.paths || []).length) {
-      await expandAndAddSourcesToQueue(data.paths);
-    }
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-});
-el("browseFolderBtn")?.addEventListener("click", async () => {
-  const btn = el("browseFolderBtn");
-  if (btn) btn.disabled = true;
-  try {
-    const res = await fetch("/api/system/browse-folder", { method: "POST" });
-    const data = await res.json();
-    if (!data.cancelled && data.path) {
-      await expandAndAddSourcesToQueue([data.path]);
-    }
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-});
-el("addToQueueBtn")?.addEventListener("click", async () => {
-  const raw = (el("videoPathInput")?.value || "").trim();
-  if (!raw) return;
-  await expandAndAddSourcesToQueue([raw], { clearInput: true });
-});
-el("clearQueueBtn")?.addEventListener("click", () => {
-  if (state.batchQueueRunning) return;
-  state.batchQueueItems = [];
-  state.batchQueueLocked = false;
-  state.batchQueueId = null;
-  renderBatchQueueUI();
-});
-el("retryQueueFailedBtn")?.addEventListener("click", async () => {
-  if (!state.batchQueueId || state.batchQueueRunning) return;
-  const res = await fetch(`/api/batch-queues/${state.batchQueueId}/retry-failed`, { method: "POST" });
-  const data = await res.json();
-  if (res.ok) {
-    state.batchQueueItems = data.items || [];
-    subscribeBatchQueueStream(data.queue_id);
-  }
-});
-el("batchMuxNowBtn")?.addEventListener("click", muxBatchCurrentJob);
-el("saveEditedBtn").addEventListener("click", saveEdited);
-bindFileDropZone(
-  el("dropZone"),
-  (path, _filename, uploadedList) => {
-    const paths = (uploadedList || []).map((u) => u.path).filter(Boolean);
-    if (paths.length > 1 || state.batchQueueItems.length > 0) {
-      expandAndAddSourcesToQueue(paths);
-    } else if (path) {
-      el("videoPathInput").value = path;
-      attachVideoSource(path);
-    }
-  },
-  { allowMultiple: true }
-);
-batchOverlayCtrl.bindEvents();
+if (el("translatorBackend") && typeof updateTranslatorFields === "function") {
+  el("translatorBackend").addEventListener("change", updateTranslatorFields);
+}
+if (el("startBtn") && typeof startJob === "function") {
+  el("startBtn").addEventListener("click", () => startJob());
+}
+if (el("startRawExtractBtn") && typeof startJob === "function") {
+  el("startRawExtractBtn").addEventListener("click", () => startJob({ forcePassthrough: true }));
+}
+if (el("cancelBtn") && typeof cancelJob === "function") {
+  el("cancelBtn").addEventListener("click", cancelJob);
+}
+if (el("browseBtn")) {
+  el("browseBtn").addEventListener("click", () =>
+    browseLocalVideo("videoPathInput", el("browseBtn"), attachVideoSource)
+  );
+}
+if (el("batchMuxNowBtn") && typeof muxBatchCurrentJob === "function") {
+  el("batchMuxNowBtn").addEventListener("click", muxBatchCurrentJob);
+}
+if (el("saveEditedBtn") && typeof saveEdited === "function") {
+  el("saveEditedBtn").addEventListener("click", saveEdited);
+}
+if (el("dropZone") && typeof bindFileDropZone === "function") {
+  bindFileDropZone(
+    el("dropZone"),
+    (path, _filename, uploadedList) => {
+      const paths = (uploadedList || []).map((u) => u.path).filter(Boolean);
+      if ((paths.length > 1 || state.batchQueueItems.length > 0) && typeof expandAndAddSourcesToQueue === "function") {
+        expandAndAddSourcesToQueue(paths);
+      } else if (path && typeof attachVideoSource === "function") {
+        if (el("videoPathInput")) el("videoPathInput").value = path;
+        attachVideoSource(path);
+      }
+    },
+    { allowMultiple: true }
+  );
+}
+batchOverlayCtrl?.bindEvents();
 
 // Phase 2 & 설정 모달 바인딩
 const onPlayerSettingChanged = (suggestedScope = null) => {
@@ -10194,6 +10087,17 @@ document.querySelectorAll("[data-translation-profile]").forEach((btn) => {
   btn.addEventListener("click", () => {
     _settingsModalLastReapplyScope = "retranslate_only";
     applyTranslationProfile(btn.dataset.translationProfile || "");
+  });
+});
+document.querySelectorAll("[data-quick-lang]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const lang = btn.dataset.quickLang || "auto";
+    if (el("playerSourceLang")) {
+      el("playerSourceLang").value = lang;
+      el("playerSourceLang").dispatchEvent(new Event("change"));
+    }
+    const langLabelMap = { auto: "자동 감지", ja: "일본어", en: "영어", zh: "중국어", ko: "한국어" };
+    showToast("영상 언어 변경", langLabelMap[lang] || lang);
   });
 });
 document.querySelectorAll("[data-register-choice]").forEach((btn) => {
@@ -10371,7 +10275,10 @@ el("settingsDevDiagnosticsDetails")?.addEventListener("toggle", () => {
   syncMinimalHudAndDevDiagnostics();
 });
 el("quickOpenFullSettingsBtn")?.addEventListener("click", () => {
-  openSettingsModal("quick");
+  openSettingsModal("general");
+});
+el("quickOpenAdvancedSettingsBtn")?.addEventListener("click", () => {
+  openSettingsModal("advanced");
 });
 
 const reapplyCurrentVideoFromSettings = async (forcedScope = null) => {
@@ -12458,8 +12365,8 @@ function tickShadowing() {
 
 
 
-updateTranslatorFields();
-updatePlayerTranslatorFields();
+if (typeof updateTranslatorFields === "function") updateTranslatorFields();
+if (typeof updatePlayerTranslatorFields === "function") updatePlayerTranslatorFields();
 applySubtitleColorSettings(
   (() => {
     try {
@@ -12564,75 +12471,77 @@ liveSummaryCtrl = createSummaryController({
   onSummaryChange: (summary, extra) => applySummaryChaptersIfMissing(summary, extra),
 });
 
-batchSummaryCtrl = createSummaryController({
-  scope: "batch",
-  panelEl: null,
-  primaryTabBtnEl: el("batchTabTableBtn"),
-  summaryTabBtnEl: el("batchTabSummaryBtn"),
-  badgeEl: el("batchSummaryTabBadge"),
-  primaryWrapEl: el("batchTableWrap"),
-  summaryWrapEl: el("batchSummaryWrap"),
-  getSegments: () => state.segments,
-  getMeta: () => {
-    const translator = el("translatorBackend")?.value || "llm_local";
-    const translatorModel =
-      translator === "llm_local"
-        ? state.localLlmModel || null
-        : translator === "openai_compat"
-        ? el("llmModel")?.value?.trim() || null
-        : null;
-    const srcLang = el("sourceLang")?.value || "auto";
-    const koTgt = el("batchKoreanTargetLang")?.value || "ko";
-    const outputLang = srcLang === "ko" ? koTgt : "ko";
-    const sumCfg = getSummaryLanguageConfig();
-    return {
-      mediaTitle: (state.activeVideoPath || "").split(/[\\/]/).pop() || "",
-      mediaIdentity: state.activeVideoPath || "",
-      durationSec: Number(el("videoPreview")?.duration || 0),
-      sourceLang: srcLang,
-      outputTargetLang: outputLang,
-      targetLang: resolveSummaryTargetLang(outputLang),
-      summaryLangMode: sumCfg.mode,
-      summaryFixedLang: sumCfg.fixedLang,
-      translatorBackend: translator,
-      translatorModel,
-      llmBaseUrl: el("llmBaseUrl")?.value?.trim() || "",
-      chapters: [],
-    };
-  },
-  getRequestTarget: () => {
-    if (state.currentJobId) {
-      return { url: `/api/jobs/${state.currentJobId}/summary`, includeSegments: false };
-    }
-    return { url: "/api/summary/generate", includeSegments: true };
-  },
-  onJumpToTime: (sec) => {
-    const video = el("videoPreview");
-    if (!video) return;
-    const previewBox = el("previewBox");
-    if (previewBox && !previewBox.classList.contains("hidden")) {
-      video.currentTime = Math.max(0, Number(sec || 0));
-      video.play().catch(() => {});
-    } else {
-      showToast("미리보기 영상 없음", "영상 미리보기가 로드된 상태에서 타임라인 이동이 가능합니다.", true);
-    }
-  },
-  onJumpToTranscript: (sec) => {
-    const segs = state.segments || [];
-    if (!segs.length) return;
-    const target = segs.reduce((best, cur) =>
-      Math.abs(Number(cur.start_sec || 0) - sec) < Math.abs(Number(best.start_sec || 0) - sec) ? cur : best
-    );
-    const row = el("subtitleBody")?.querySelector(`tr[data-index="${target.index}"]`);
-    if (row) {
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
-      row.classList.add("active-seg");
-    }
-  },
-});
+batchSummaryCtrl = el("batchTableWrap") && el("batchSummaryWrap")
+  ? createSummaryController({
+      scope: "batch",
+      panelEl: null,
+      primaryTabBtnEl: el("batchTabTableBtn"),
+      summaryTabBtnEl: el("batchTabSummaryBtn"),
+      badgeEl: el("batchSummaryTabBadge"),
+      primaryWrapEl: el("batchTableWrap"),
+      summaryWrapEl: el("batchSummaryWrap"),
+      getSegments: () => state.segments,
+      getMeta: () => {
+        const translator = el("translatorBackend")?.value || "llm_local";
+        const translatorModel =
+          translator === "llm_local"
+            ? state.localLlmModel || null
+            : translator === "openai_compat"
+            ? el("llmModel")?.value?.trim() || null
+            : null;
+        const srcLang = el("sourceLang")?.value || "auto";
+        const koTgt = el("batchKoreanTargetLang")?.value || "ko";
+        const outputLang = srcLang === "ko" ? koTgt : "ko";
+        const sumCfg = getSummaryLanguageConfig();
+        return {
+          mediaTitle: (state.activeVideoPath || "").split(/[\\/]/).pop() || "",
+          mediaIdentity: state.activeVideoPath || "",
+          durationSec: Number(el("videoPreview")?.duration || 0),
+          sourceLang: srcLang,
+          outputTargetLang: outputLang,
+          targetLang: resolveSummaryTargetLang(outputLang),
+          summaryLangMode: sumCfg.mode,
+          summaryFixedLang: sumCfg.fixedLang,
+          translatorBackend: translator,
+          translatorModel,
+          llmBaseUrl: el("llmBaseUrl")?.value?.trim() || "",
+          chapters: [],
+        };
+      },
+      getRequestTarget: () => {
+        if (state.currentJobId) {
+          return { url: `/api/jobs/${state.currentJobId}/summary`, includeSegments: false };
+        }
+        return { url: "/api/summary/generate", includeSegments: true };
+      },
+      onJumpToTime: (sec) => {
+        const video = el("videoPreview");
+        if (!video) return;
+        const previewBox = el("previewBox");
+        if (previewBox && !previewBox.classList.contains("hidden")) {
+          video.currentTime = Math.max(0, Number(sec || 0));
+          video.play().catch(() => {});
+        } else {
+          showToast("미리보기 영상 없음", "영상 미리보기가 로드된 상태에서 타임라인 이동이 가능합니다.", true);
+        }
+      },
+      onJumpToTranscript: (sec) => {
+        const segs = state.segments || [];
+        if (!segs.length) return;
+        const target = segs.reduce((best, cur) =>
+          Math.abs(Number(cur.start_sec || 0) - sec) < Math.abs(Number(best.start_sec || 0) - sec) ? cur : best
+        );
+        const row = el("subtitleBody")?.querySelector(`tr[data-index="${target.index}"]`);
+        if (row) {
+          row.scrollIntoView({ behavior: "smooth", block: "center" });
+          row.classList.add("active-seg");
+        }
+      },
+    })
+  : null;
 
 el("videoPreview")?.addEventListener("timeupdate", () => {
-  batchSummaryCtrl.syncPlaybackTime(Number(el("videoPreview")?.currentTime || 0));
+  batchSummaryCtrl?.syncPlaybackTime(Number(el("videoPreview")?.currentTime || 0));
 });
 
 window.SubstreamLexicon?.initLexiconManager?.({

@@ -23,19 +23,9 @@
           </div>
           <span class="brand-text">
             <span class="brand-title">SnapPlayer <span id="modeBadge" class="tag sr-only">실시간 플레이어</span></span>
-            <span class="subtitle">실시간 AI 음성인식 · 한국어 문맥 번역 미디어 플레이어</span>
+            <span class="subtitle">실시간 AI 자막 미디어 플레이어</span>
           </span>
         </button>
-        <div class="mode-tabs" role="tablist">
-          <button type="button" id="tabPlayerBtn" class="mode-tab active" data-mode="player">
-            <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-            <span>플레이어</span>
-          </button>
-          <button type="button" id="tabBatchBtn" class="mode-tab" data-mode="batch">
-            <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-            <span>일괄 자막</span>
-          </button>
-        </div>
       </div>
       <div class="topbar-right">
         <div class="status-pills status-inline-group" id="statusPills">
@@ -168,39 +158,28 @@
           <span class="toolbar-group-sep" aria-hidden="true"></span>
           <div class="toolbar-util-group">
             <div class="toolbar-popover-wrap" id="playerQuickProfileWrap">
-              <button id="playerQuickProfileBtn" type="button" class="btn btn-secondary btn-sm toolbar-menu-btn quick-profile-btn" aria-haspopup="true" aria-expanded="false" title="인식 · 번역 · 스피커 빠른 파이프라인 설정">
+              <button id="playerQuickProfileBtn" type="button" class="btn btn-secondary btn-sm toolbar-menu-btn quick-profile-btn" aria-haspopup="true" aria-expanded="false" title="영상 언어 · 번역 말투 · AI 더빙 빠른 설정">
                 <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-                <span id="playerQuickProfileChipText">자동 · E2B · 더빙 끔</span>
+                <span id="playerQuickProfileChipText">자동 · 더빙 끔</span>
                 <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </button>
-            <div id="playerQuickProfilePopover" class="toolbar-dropdown-menu quick-profile-popover hidden" role="dialog" aria-label="인식 · 번역 · 스피커 빠른 설정">
+            <div id="playerQuickProfilePopover" class="toolbar-dropdown-menu quick-profile-popover hidden" role="dialog" aria-label="언어 · 말투 · 더빙 빠른 설정">
               <div class="quick-pop-stage">
                 <div class="quick-pop-stage-head">
-                  <span class="quick-stage-num">1</span>
-                  <span class="quick-pop-label">인식 · 자막 소스</span>
+                  <span class="quick-pop-label">영상 언어</span>
                 </div>
-                <div class="quick-pop-seg" role="group" aria-label="빠른 자막 소스 선택">
-                  <button type="button" class="quick-seg-btn is-active" data-quick-source="asr">AI인식</button>
-                  <button type="button" class="quick-seg-btn" data-quick-source="sidecar">기존자막</button>
-                  <button type="button" class="quick-seg-btn" data-quick-source="hardsub_ocr">화면OCR</button>
+                <div class="quick-pop-seg quick-lang-seg" role="group" aria-label="빠른 원본 언어 선택">
+                  <button type="button" class="quick-seg-btn is-active" data-quick-lang="auto">자동</button>
+                  <button type="button" class="quick-seg-btn" data-quick-lang="ja">일본어</button>
+                  <button type="button" class="quick-seg-btn" data-quick-lang="en">영어</button>
+                  <button type="button" class="quick-seg-btn" data-quick-lang="zh">중국어</button>
+                  <button type="button" class="quick-seg-btn" data-quick-lang="ko">한국어</button>
                 </div>
               </div>
 
               <div class="quick-pop-stage">
                 <div class="quick-pop-stage-head">
-                  <span class="quick-stage-num">2</span>
-                  <span class="quick-pop-label">번역 · 로컬 모델 &amp; 말투</span>
-                </div>
-                <div class="quick-pop-grid-3" role="group" aria-label="번역 모델 프로필">
-                  <button type="button" class="quick-pop-pill" data-translation-profile="e2b_fast">
-                    <span class="quick-btn-main">E2B</span>
-                  </button>
-                  <button type="button" class="quick-pop-pill" data-translation-profile="index9b_balanced">
-                    <span class="quick-btn-main">9B</span>
-                  </button>
-                  <button type="button" class="quick-pop-pill" data-translation-profile="gemma12b_balanced">
-                    <span class="quick-btn-main">12B</span>
-                  </button>
+                  <span class="quick-pop-label">번역 말투</span>
                 </div>
                 <div class="quick-pop-seg" role="group" aria-label="빠른 말투 선택">
                   <button type="button" class="quick-seg-btn" data-register-choice="auto">자동</button>
@@ -212,8 +191,7 @@
               <div class="quick-pop-stage">
                 <div class="quick-pop-stage-head quick-pop-stage-head-between">
                   <div class="quick-pop-stage-title">
-                    <span class="quick-stage-num">3</span>
-                    <span class="quick-pop-label">스피커 · AI 더빙</span>
+                    <span class="quick-pop-label">한국어 AI 더빙</span>
                   </div>
                   <div class="quick-pop-tts-actions">
                     <button id="quickTtsTestBtn" type="button" class="btn btn-secondary btn-xs quick-tts-mini-btn" title="현재 성우 목소리 미리듣기">테스트</button>
@@ -224,20 +202,6 @@
                   </div>
                 </div>
                 <div id="quickTtsSubControls" class="quick-pop-tts-sub">
-                  <div class="quick-pop-grid-4" role="group" aria-label="TTS 스피커 엔진">
-                    <button type="button" class="quick-seg-btn" data-quick-tts-engine="supertonic">
-                      <span class="quick-btn-main">Supertonic</span>
-                    </button>
-                    <button type="button" class="quick-seg-btn" data-quick-tts-engine="edge_tts">
-                      <span class="quick-btn-main">Edge</span>
-                    </button>
-                    <button type="button" class="quick-seg-btn" data-quick-tts-engine="qwen3">
-                      <span class="quick-btn-main">Qwen3</span>
-                    </button>
-                    <button type="button" class="quick-seg-btn" data-quick-tts-engine="qwen3_clone">
-                      <span class="quick-btn-main">클론</span>
-                    </button>
-                  </div>
                   <div class="quick-pop-tts-selects">
                     <select id="quickTtsVoiceSelect" class="overlay-size-select" aria-label="빠른 성우 목소리 선택"></select>
                     <select id="quickTtsSpeedSelect" class="overlay-size-select" aria-label="빠른 말하기 속도 선택">
@@ -249,7 +213,7 @@
                   </div>
                   <label class="quick-tts-bgm-row" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 AI 더빙합니다">
                     <input id="quickTtsPreserveBgmChk" type="checkbox">
-                    <span>원음 보컬 제거 · 배경음(BGM/SFX) 유지</span>
+                    <span>원음 목소리 줄이고 배경음(BGM) 유지</span>
                   </label>
                 </div>
               </div>
@@ -259,11 +223,11 @@
                 <div class="quick-pop-footer-row">
                   <button id="quickOpenFullSettingsBtn" type="button" class="dropdown-action-item">
                     <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                    <span>상세 설정…</span>
+                    <span>자막·더빙 설정…</span>
                   </button>
-                  <button id="quickOpenModelsBtn" type="button" class="dropdown-action-item">
-                    <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-                    <span>모델 설치·관리…</span>
+                  <button id="quickOpenAdvancedSettingsBtn" type="button" class="dropdown-action-item">
+                    <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                    <span>고급 · 모델…</span>
                   </button>
                 </div>
                 <button id="quickReapplyVideoBtn" type="button" class="dropdown-action-item quick-reapply-item hidden">
@@ -931,365 +895,6 @@
         </aside>
       </div>
     </section>
-
-    <main id="batchWorkspace" class="workspace hidden">
-      <!-- 왼쪽: 입력 및 파이프라인 설정 패널 (3단계 카드 구조) -->
-      <section class="panel config-panel batch-config-panel">
-        <div class="panel-header batch-panel-head">
-          <h2>일괄 자막 스튜디오</h2>
-          <span class="counter-badge">다중 파일 · 폴더 · 재생목록</span>
-        </div>
-
-        <div class="batch-step-card">
-          <div class="batch-step-head">
-            <span class="pipe-badge">STEP 1</span>
-            <h3>대상 영상 &amp; 출력 포맷</h3>
-          </div>
-          <div class="field-group compact-field-group">
-            <label for="videoPathInput">영상 파일 · 폴더 · 유튜브 URL/재생목록 (줄바꿈으로 여러 개 입력)</label>
-            <textarea id="videoPathInput" class="batch-paths-input" rows="2" placeholder="예: D:\Videos\ep01.mp4&#10;D:\Videos\시리즈폴더 또는 https://www.youtube.com/playlist?list=..."></textarea>
-            <div class="batch-input-actions">
-              <button id="browseBtn" type="button" class="btn btn-secondary btn-xs" title="단일 영상 파일 선택">파일 선택</button>
-              <button id="browseMultiBtn" type="button" class="btn btn-secondary btn-xs" title="여러 영상 파일을 한 번에 큐에 추가">여러 파일 추가</button>
-              <button id="browseFolderBtn" type="button" class="btn btn-secondary btn-xs" title="폴더 안의 모든 영상을 순서대로 큐에 추가">폴더 추가</button>
-              <button id="addToQueueBtn" type="button" class="btn btn-secondary btn-xs" title="입력창의 경로·유튜브 재생목록을 대기 큐에 펼치기">+ 큐에 담기</button>
-            </div>
-            <div id="dropZone" class="drop-zone">
-              여기에 영상 파일(여러 개 동시 가능)을 드래그하거나 위 버튼으로 폴더·재생목록을 추가하세요
-            </div>
-          </div>
-
-          <div id="batchQueueBox" class="batch-queue-box hidden">
-            <div class="batch-queue-head">
-              <span class="batch-queue-title">일괄 처리 대기 큐</span>
-              <div class="batch-queue-meta">
-                <span id="batchQueueCountPill" class="pill">0건</span>
-                <button id="retryQueueFailedBtn" type="button" class="btn btn-secondary btn-xs hidden" title="실패 또는 취소된 항목만 다시 큐에 넣습니다">실패 재시도</button>
-                <button id="clearQueueBtn" type="button" class="btn btn-secondary btn-xs" title="대기 큐 목록 비우기">비우기</button>
-              </div>
-            </div>
-            <div id="batchQueueList" class="batch-queue-list"></div>
-          </div>
-
-          <div class="field-group compact-field-group">
-            <label>출력 자막 포맷</label>
-            <div class="checkbox-grid" id="formatCheckboxes">
-              <label class="chip"><input type="checkbox" value="srt" checked> .srt (표준)</label>
-              <label class="chip"><input type="checkbox" value="smi" checked> .smi (SAMI)</label>
-              <label class="chip"><input type="checkbox" value="ass"> .ass (스타일)</label>
-              <label class="chip"><input type="checkbox" value="vtt" checked> .vtt (웹)</label>
-              <label class="chip"><input type="checkbox" value="json"> .json</label>
-            </div>
-          </div>
-
-          <div class="toggle-row" style="margin-bottom: 0;">
-            <label class="toggle">
-              <input id="saveNextToVideo" type="checkbox" checked>
-              <span>원본 영상과 같은 폴더에 저장</span>
-            </label>
-            <label class="toggle">
-              <input id="bilingualCheck" type="checkbox">
-              <span>한국어 + 원문 이중 자막</span>
-            </label>
-            <label class="toggle" title="체크 시 다중 화자 대화에서 .smi/.srt/.ass/.vtt 자막 파일에 [화자 1], [화자 2] 라벨을 함께 출력합니다 (기본 꺼짐)">
-              <input id="batchShowSpeakerCheck" type="checkbox">
-              <span>자막 파일에 화자 표시</span>
-            </label>
-          </div>
-          <div class="mux-option-row" style="margin-bottom: 0;">
-            <label class="toggle" title="재인코딩 없이(-c:v copy -c:a copy) 자막 트랙을 영상에 무손실 병합 저장합니다">
-              <input id="muxVideoCheck" type="checkbox">
-              <span>완료 후 영상+자막 무손실 병합</span>
-            </label>
-            <select id="muxContainerSelect" class="overlay-size-select" title="병합 출력 컨테이너 포맷">
-              <option value="auto" selected>자동 (.mp4/.mkv)</option>
-              <option value="mp4">.mp4 (호환)</option>
-              <option value="mkv">.mkv (범용)</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="batch-step-card">
-          <div class="batch-step-head">
-            <span class="pipe-badge">STEP 2</span>
-            <h3>자막 추출 &amp; 언어 · 음성인식</h3>
-          </div>
-          <div class="field-group compact-field-group">
-            <label>자막 추출 방식</label>
-            <div class="batch-source-mode-group" role="radiogroup" aria-label="일괄 자막 추출 방식">
-              <button type="button" class="batch-source-mode-btn is-active" data-batch-source-mode="asr">
-                <strong>음성인식(ASR)</strong>
-                <span>GPU 음성 직접 인식</span>
-              </button>
-              <button type="button" class="batch-source-mode-btn" data-batch-source-mode="sidecar">
-                <strong>기존 자막 우선</strong>
-                <span>SMI/SRT · CC · 내장</span>
-              </button>
-              <button type="button" class="batch-source-mode-btn" data-batch-source-mode="hardsub_ocr">
-                <strong>하드섭(OCR)</strong>
-                <span>소리인식 X · 병렬</span>
-              </button>
-            </div>
-            <input id="batchPreferSubtitles" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
-            <input id="batchPreferHardsubOcr" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
-          </div>
-
-          <div id="batchLangAsrRow" class="two-col">
-            <div class="field-group compact-field-group">
-              <label id="sourceLangLabel" for="sourceLang">원본 음성 언어</label>
-              <select id="sourceLang">
-                <option value="auto" selected>자동 감지 (auto · 통합 추천)</option>
-                <option value="ja">일본어 (ja)</option>
-                <option value="en">영어 (en)</option>
-                <option value="zh">중국어 (zh)</option>
-                <option value="ko">한국어 (ko)</option>
-              </select>
-            </div>
-            <div id="batchAsrPresetField" class="field-group compact-field-group">
-              <label for="asrPreset">음성 인식 프리셋</label>
-              <select id="asrPreset"></select>
-            </div>
-          </div>
-          <p id="presetDesc" class="hint-text pipe-compact-hint"></p>
-
-          <div id="batchHardsubBandRow" class="batch-hardsub-box hidden" style="margin-bottom: 0;">
-            <div class="field-group compact-field-group">
-              <label for="batchHardsubBand">하드섭 자막 화면 위치</label>
-              <select id="batchHardsubBand">
-                <option value="auto" selected>자동 감지 (단일/이중 자막·언어 자동 구분 · 권장)</option>
-                <option value="bottom_line">최하단 1줄만 (중/일 2단 자막 중 아랫줄 등)</option>
-                <option value="bottom_full">하단 전체 (표준 1~2줄 자막)</option>
-                <option value="upper_line">하단 윗줄 (2단 자막 중 윗줄)</option>
-              </select>
-              <p class="hint-text pipe-compact-hint" style="margin-top: 4px;">음성인식(Whisper)을 생략하고 8-워커 병렬 OCR로 화면 자막만 즉시 추출합니다.</p>
-            </div>
-          </div>
-
-          <div class="two-col">
-            <div id="batchKoreanTargetField" class="field-group compact-field-group">
-              <label for="batchKoreanTargetLang">한국어 영상 출력 언어</label>
-              <select id="batchKoreanTargetLang">
-                <option value="ko" selected>한국어 그대로 (기본)</option>
-                <option value="en">영어 (en)</option>
-                <option value="ja">일본어 (ja)</option>
-                <option value="zh">중국어 (zh)</option>
-                <option value="es">스페인어 (es)</option>
-                <option value="fr">프랑스어 (fr)</option>
-                <option value="de">독일어 (de)</option>
-              </select>
-            </div>
-            <div id="batchAsrBackendField" class="field-group compact-field-group">
-              <label for="asrBackend">음성 인식(ASR) 엔진</label>
-              <select id="asrBackend">
-                <option value="faster_whisper">faster-whisper + Silero VAD</option>
-                <option value="whisperjav_cli">WhisperJAV CLI</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div class="batch-step-card">
-          <div class="batch-step-head">
-            <span class="pipe-badge">STEP 3</span>
-            <h3>번역 엔진 &amp; 용어집</h3>
-          </div>
-          <div class="two-col">
-            <div class="field-group compact-field-group">
-              <label for="translatorBackend">한국어 번역 엔진</label>
-              <select id="translatorBackend">
-                <option value="llm_local" selected>로컬 AI 번역 (GGUF/CUDA)</option>
-                <option value="openai_compat">외부 LLM (Ollama · OpenAI)</option>
-                <option value="passthrough">번역 안 함 (원문만)</option>
-              </select>
-            </div>
-            <div id="batchLocalModelBox" class="field-group compact-field-group">
-              <div class="glossary-label-row" style="margin-bottom: 6px;">
-                <label for="batchLocalLlmModel" style="margin:0;">로컬 번역 모델</label>
-                <button id="batchLocalModelsBtn" type="button" class="btn btn-secondary btn-xs">관리</button>
-              </div>
-              <select id="batchLocalLlmModel" aria-describedby="batchLocalModelHint"></select>
-            </div>
-          </div>
-          <p id="batchLocalModelHint" class="hint-text pipe-compact-hint"></p>
-
-          <div id="llmExtraBox" class="sub-box hidden">
-            <div class="field-group">
-              <label for="llmBaseUrl">LLM API Base URL</label>
-              <input id="llmBaseUrl" type="text" placeholder="http://localhost:11434/v1">
-            </div>
-            <div class="two-col">
-              <div class="field-group compact-field-group">
-                <label for="llmModel">모델명</label>
-                <input id="llmModel" type="text" placeholder="qwen2.5:14b">
-              </div>
-              <div class="field-group compact-field-group">
-                <label for="llmApiKey">API Key</label>
-                <input id="llmApiKey" type="password" placeholder="ollama">
-              </div>
-            </div>
-          </div>
-
-          <div class="field-group compact-field-group">
-            <div class="glossary-label-row">
-              <label for="batchGlossary">용어집 / 인명 사전 (선택)</label>
-              <button id="batchExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="영상 제목/내장 자막·유튜브 CC에서 AI가 고유명사를 자동 추출합니다">자동 추출</button>
-            </div>
-            <textarea id="batchGlossary" class="glossary-textarea" rows="2" placeholder="예: ケンジ=켄지 (반말)&#10;新宿区=신주쿠구"></textarea>
-            <p id="batchGlossaryHint" class="hint-text pipe-compact-hint"></p>
-          </div>
-          <div class="toggle-row" style="margin-bottom: 0;">
-            <label class="toggle" title="초벌 번역 후 원문·어조·미번역 위험이 감지된 문장만 2차 구제·재랭킹합니다 (속도 저하 최소)">
-              <input id="batchSelectiveReflection" type="checkbox" checked>
-              <span>선별 품질 게이트 자동 구제 (권장)</span>
-            </label>
-            <label class="toggle" title="초기 대사·제목에서 고유명사와 전문용어를 자동 추출해 번역과 ASR에 시딩합니다">
-              <input id="batchAutoGlossary" type="checkbox" checked>
-              <span>자동 용어집 시딩</span>
-            </label>
-            <label class="toggle" title="초벌 번역 후 원문·문맥·용어집 기준으로 모든 문장을 2단계 Reflection 문맥 검수합니다 (소요 시간 약 2배)">
-              <input id="batchReflectionPass" type="checkbox">
-              <span>전체 2단계 Reflection 검수</span>
-            </label>
-          </div>
-
-          <details class="pipe-details">
-            <summary>고급 옵션 / 구간 테스트 (선택)</summary>
-            <div class="pipe-details-body">
-              <div class="two-col">
-                <div class="field-group compact-field-group">
-                  <label for="startSec">시작 시간 (초)</label>
-                  <input id="startSec" type="number" min="0" step="1" placeholder="전체 (빈칸)">
-                </div>
-                <div class="field-group compact-field-group">
-                  <label for="durationSec">테스트 길이 (초)</label>
-                  <input id="durationSec" type="number" min="1" step="1" placeholder="전체 (빈칸)">
-                </div>
-              </div>
-              <div id="batchAsrAdvancedToggles" class="toggle-row" style="margin-bottom: 0;">
-                <label class="toggle">
-                  <input id="applyAudioFilter" type="checkbox" checked>
-                  <span>FFmpeg 음성 대역통과 필터</span>
-                </label>
-                <label class="toggle">
-                  <input id="hallucinationFilter" type="checkbox" checked>
-                  <span>WhisperJAV 환각 루프 필터</span>
-                </label>
-              </div>
-            </div>
-          </details>
-        </div>
-
-        <div class="action-bar action-bar-triple batch-sticky-actions">
-          <button id="startBtn" type="button" class="btn btn-primary">자막 생성 시작</button>
-          <button id="startRawExtractBtn" type="button" class="btn btn-secondary" title="번역 모델 실행 없이 원문 자막(.smi/.srt/.json 등)만 초고속으로 추출합니다">원문만 추출</button>
-          <button id="cancelBtn" type="button" class="btn btn-danger" disabled>중단</button>
-        </div>
-      </section>
-
-      <!-- 오른쪽: 실시간 스트림, 미리보기 플레이어, 자막 편집기 -->
-      <section class="panel result-panel">
-        <div class="panel-header">
-          <h2>2. 실시간 처리 현황 및 한국어 자막 편집</h2>
-          <div class="header-actions">
-            <span id="segmentCounter" class="counter-badge">0개 자막</span>
-          </div>
-        </div>
-
-        <div class="progress-card">
-          <div class="progress-meta">
-            <span id="stageLabel" class="stage-badge">대기 중</span>
-            <span id="progressText" class="progress-msg">영상을 선택하고 '자막 생성 시작'을 눌러주세요.</span>
-            <span id="percentText" class="percent-num">0%</span>
-          </div>
-          <div class="progress-track">
-            <div id="progressBar" class="progress-fill" style="width: 0%"></div>
-          </div>
-        </div>
-
-        <div id="outputBar" class="output-bar hidden">
-          <div class="output-links" id="outputLinks"></div>
-          <div class="output-actions">
-            <button id="batchMuxNowBtn" type="button" class="btn btn-secondary btn-sm" title="현재(수정된) 자막을 원본 영상과 재인코딩 없이 무손실 병합 저장">영상+자막 병합</button>
-            <button id="saveEditedBtn" type="button" class="btn btn-secondary btn-sm">수정된 자막 다시 저장</button>
-          </div>
-        </div>
-
-        <div id="previewBox" class="preview-box hidden">
-          <div id="videoStage" class="video-stage">
-            <video id="videoPreview" controls preload="metadata" playsinline>
-              <track id="subtitleTrack" kind="subtitles" srclang="ko" label="한국어">
-            </video>
-            <div id="subtitleOverlay" class="subtitle-overlay hidden" aria-live="polite">
-              <div id="overlaySpeaker" class="overlay-speaker hidden"></div>
-              <div id="overlayKo" class="overlay-ko"></div>
-              <div id="overlaySrc" class="overlay-src hidden"></div>
-            </div>
-          </div>
-          <div class="preview-toolbar">
-            <div class="preview-controls">
-              <label class="toggle">
-                <input id="overlayEnabled" type="checkbox" checked>
-                <span>영상 하단 자막 오버레이</span>
-              </label>
-              <div id="overlayMode" class="overlay-mode-switch" role="group" aria-label="오버레이 자막 표시 모드">
-                <button type="button" class="overlay-mode-btn is-active" data-overlay-mode="translated" aria-pressed="true" title="번역 자막만 표시">번역</button>
-                <button type="button" class="overlay-mode-btn" data-overlay-mode="source" aria-pressed="false" title="원문 자막만 표시">원문</button>
-                <button type="button" class="overlay-mode-btn" data-overlay-mode="both" aria-pressed="false" title="원문과 번역 함께 표시">원문+번역</button>
-              </div>
-              <div id="batchSubSizeCtrl" class="sub-size-ctrl" role="group" aria-label="미리보기 자막 글자 크기 조절">
-                <span class="sub-size-label">자막 크기</span>
-                <button id="batchSubSizeDownBtn" type="button" class="sub-size-step-btn" title="자막 글자 작게 (단축키 -)">A-</button>
-                <input id="batchSubSizeSlider" type="range" class="sub-size-slider" min="60" max="200" step="5" value="100" aria-label="미리보기 자막 크기 퍼센트">
-                <button id="batchSubSizePctBtn" type="button" class="sub-size-pct-btn" title="클릭 시 100% 초기화 (단축키 Shift+R)">100%</button>
-                <button id="batchSubSizeUpBtn" type="button" class="sub-size-step-btn" title="자막 글자 크게 (단축키 =/+)">A+</button>
-              </div>
-            </div>
-            <button id="fullscreenStageBtn" type="button" class="btn btn-secondary btn-xs">자막 포함 전체화면</button>
-          </div>
-        </div>
-
-        <div class="batch-result-tabs" role="tablist" aria-label="일괄 작업 결과 보기 전환">
-          <button type="button" id="batchTabTableBtn" class="side-panel-tab is-active" data-batch-tab="table" role="tab" aria-selected="true">
-            <span>자막 편집 테이블</span>
-          </button>
-          <button type="button" id="batchTabSummaryBtn" class="side-panel-tab" data-batch-tab="summary" role="tab" aria-selected="false">
-            <span>요약 타임라인</span>
-            <span id="batchSummaryTabBadge" class="tab-mini-badge hidden"></span>
-          </button>
-        </div>
-
-        <div id="batchTableWrap" class="table-wrap">
-          <table class="sub-table">
-            <thead>
-              <tr>
-                <th style="width: 48px;">#</th>
-                <th style="width: 150px;">타임라인</th>
-                <th style="width: 38%;">원문 (일본어 등)</th>
-                <th>한국어 자막 (클릭하여 직접 수정 가능)</th>
-              </tr>
-            </thead>
-            <tbody id="subtitleBody">
-              <tr class="empty-row">
-                <td colspan="4">아직 생성된 자막이 없습니다. 작업이 시작되면 실시간으로 한 줄씩 표시됩니다.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div id="batchSummaryWrap" class="batch-summary-wrap hidden" role="tabpanel" aria-labelledby="batchTabSummaryBtn">
-          <div class="summary-empty-card">
-            <div class="summary-empty-title">요약 타임라인</div>
-            <p class="summary-empty-desc">자막 생성이 완료되면 전체 개요, 핵심 키워드, 클릭 시 해당 구간으로 이동하는 타임라인 요약이 자동으로 생성됩니다.</p>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <!-- 통합 설정 팝업 모달 (#settingsModal)로 이전됨 -->
-
-
-
-
   </div>
 
   <div id="dictPopover" class="dict-popover hidden" role="dialog" aria-label="단어 사전 조회">
@@ -1436,7 +1041,7 @@
 
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <!-- 통합 파이프라인 환경 설정 모달 -->
+  <!-- 환경 설정 모달 (일반 · 더빙 · 고급 · 단축키) -->
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="modal-dialog settings-modal-dialog">
       <div class="modal-head settings-modal-head">
@@ -1444,9 +1049,9 @@
           <div class="settings-title-row">
             <svg class="ui-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <h2 id="settingsModalTitle">환경 설정</h2>
-            <span id="settingsActiveProfileBadge" class="pill ok">자동 스마트 · Large-v3 · 3분 버퍼</span>
+            <span id="settingsActiveProfileBadge" class="pill ok">자동 · 9B · 3분 버퍼</span>
           </div>
-          <p class="modal-sub">음성인식 → 번역 모델 → 스피커(더빙) 순서대로 한 화면에서 직관적으로 구성합니다.</p>
+          <p class="modal-sub">자주 쓰는 언어·말투·자막 디자인과 AI 더빙을 간편하게 설정하세요. 모델·버퍼 등 세부 옵션은 고급 탭에 있습니다.</p>
         </div>
         <div class="settings-header-actions">
           <button id="resetPlayerSettingsBtn" type="button" class="btn btn-secondary btn-xs" title="설정을 권장 기본값으로 되돌립니다">기본값 초기화</button>
@@ -1455,386 +1060,103 @@
       </div>
 
       <div class="settings-topbar-tabs" role="tablist" aria-label="설정 분류 탭">
-        <button type="button" class="settings-top-tab is-active" data-settings-tab="quick" role="tab" aria-selected="true">
-          <span>1. AI 파이프라인 (음성인식 · 번역 · 스피커)</span>
+        <button type="button" class="settings-top-tab is-active" data-settings-tab="general" role="tab" aria-selected="true">
+          <span>1. 일반 · 자막</span>
         </button>
-        <button type="button" class="settings-top-tab" data-settings-tab="storage" role="tab" aria-selected="false">
-          <span>2. 자막 스타일 · 버퍼 · 저장소</span>
+        <button type="button" class="settings-top-tab" data-settings-tab="dubbing" role="tab" aria-selected="false">
+          <span>2. AI 더빙</span>
+        </button>
+        <button type="button" class="settings-top-tab" data-settings-tab="advanced" role="tab" aria-selected="false">
+          <span>3. 고급</span>
         </button>
         <button type="button" class="settings-top-tab" data-settings-tab="shortcuts" role="tab" aria-selected="false">
-          <span>3. 단축키 안내</span>
+          <span>4. 단축키</span>
         </button>
       </div>
 
       <div class="settings-modal-shell">
         <div class="settings-tab-panels">
-          <!-- 탭 1: 한 화면 3단 AI 파이프라인 (입력·음성인식 -> 번역·말투 -> 스피커·더빙) -->
-          <div class="settings-tab-panel is-active" data-settings-panel="quick" role="tabpanel">
-            <div id="settingsPipelineStrip" class="settings-pipeline-strip" aria-live="polite">
-              <button type="button" class="pipe-chip" data-pipe-focus="settingsPipeAsrCard">
-                <span class="pipe-step-num">1</span>
-                <span class="pipe-step-label">음성인식</span>
-                <strong id="pipeSummaryAsr">자동 · Large-v3</strong>
-              </button>
-              <span class="pipe-arrow" aria-hidden="true">→</span>
-              <button type="button" class="pipe-chip" data-pipe-focus="settingsPipeTransCard">
-                <span class="pipe-step-num">2</span>
-                <span class="pipe-step-label">번역</span>
-                <strong id="pipeSummaryTrans">12B · 자동말투</strong>
-              </button>
-              <span class="pipe-arrow" aria-hidden="true">→</span>
-              <button type="button" class="pipe-chip" data-pipe-focus="settingsPipeTtsCard">
-                <span class="pipe-step-num">3</span>
-                <span class="pipe-step-label">스피커</span>
-                <strong id="pipeSummaryTts">더빙 꺼짐</strong>
-              </button>
-            </div>
-
-            <div class="settings-pipeline-grid">
-              <!-- STEP 1: 입력 · 음성 인식 (ASR) -->
-              <section id="settingsPipeAsrCard" class="settings-pipe-card">
-                <div class="pipe-card-head">
-                  <div class="pipe-card-title">
-                    <span class="pipe-badge">STEP 1</span>
-                    <h3>듣기 · 자막 소스 &amp; 음성인식</h3>
-                    <span class="pipe-card-sub">어디서 자막을 뽑고 어떻게 들을지</span>
-                  </div>
-                </div>
-
-                <div class="field-group">
-                  <label>자막 추출 방식</label>
-                  <div class="pipe-seg-3" role="radiogroup" aria-label="자막 소스 우선순위 선택">
-                    <label class="pipe-radio-pill" title="영상 음성을 GPU(Whisper)로 직접 인식해 가장 정확한 타임라인 생성">
-                      <input type="radio" name="playerSourcePriority" value="asr" checked>
-                      <span>AI 음성인식</span>
-                    </label>
-                    <label class="pipe-radio-pill" title="유튜브 CC, SMI/SRT, 내장 자막이 있으면 우선 사용">
-                      <input type="radio" name="playerSourcePriority" value="sidecar">
-                      <span>기존 자막</span>
-                    </label>
-                    <label class="pipe-radio-pill" title="화면 하단 하드섭 자막을 RapidOCR로 고속 추출">
-                      <input type="radio" name="playerSourcePriority" value="hardsub_ocr">
-                      <span>화면 OCR</span>
-                    </label>
-                  </div>
-                  <input id="playerPreferSubtitles" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
-                  <input id="playerPreferHardsubOcr" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
-                </div>
-
-                <div class="two-col">
-                  <div class="field-group">
-                    <label for="playerSourceLang">원본 언어</label>
-                    <select id="playerSourceLang">
-                      <option value="auto" selected>자동 감지 (auto)</option>
-                      <option value="ja">일본어 (ja)</option>
-                      <option value="en">영어 (en)</option>
-                      <option value="zh">중국어 (zh)</option>
-                      <option value="ko">한국어 (ko)</option>
-                    </select>
-                  </div>
-                  <div class="field-group">
-                    <label for="playerAsrPreset">음성 인식 모델</label>
-                    <select id="playerAsrPreset"></select>
-                  </div>
-                </div>
-
-                <div id="playerPresetSpecPills" class="preset-spec-pills"></div>
-                <div id="playerAutoRouteBar" class="auto-route-bar hidden" aria-live="polite"></div>
-                <p id="playerPresetDesc" class="hint-text pipe-compact-hint"></p>
-
-                <details class="pipe-details">
-                  <summary>세부 인식 옵션 (자동 일본어 모델 · 한국어→외국어 · OCR)</summary>
-                  <div class="pipe-details-body">
-                    <div class="field-group">
-                      <label for="playerAutoSmartJaPreset">자동 스마트 · 일본어 우선 모델</label>
-                      <select id="playerAutoSmartJaPreset">
-                        <option value="accurate_v3" selected>Large-v3 (정밀 단어 싱크 · 권장)</option>
-                        <option value="anime_whisper">Anime-Whisper (애니메이션·성우 특화)</option>
-                      </select>
-                    </div>
-                    <label class="pipe-check-row" title="원본 언어를 바꿀 때 추천 ASR 프리셋을 자동으로 연결">
-                      <span>언어 변경 시 추천 ASR 자동 맞춤</span>
-                      <input id="playerAutoLangPreset" type="checkbox" checked>
-                    </label>
-                    <div class="field-group">
-                      <label for="playerHardsubBand">하드섭(OCR) 화면 위치</label>
-                      <select id="playerHardsubBand">
-                        <option value="auto" selected>자동 감지 (권장)</option>
-                        <option value="bottom_line">최하단 1줄만</option>
-                        <option value="bottom_full">하단 전체 (1~2줄)</option>
-                        <option value="upper_line">하단 윗줄</option>
-                      </select>
-                    </div>
-                    <label class="pipe-check-row" title="한국어 영상 시청 시 자막과 AI 더빙을 타국어로 번역 출력">
-                      <span>한국어 영상 → 타국어 번역·더빙</span>
-                      <div style="display:inline-flex;align-items:center;gap:6px;">
-                        <select id="playerKoreanForeignLang" style="min-width:96px;" aria-label="한국어 영상 출력 타국어">
-                          <option value="en" selected>영어 (en)</option>
-                          <option value="ja">일본어 (ja)</option>
-                          <option value="zh">중국어 (zh)</option>
-                          <option value="es">스페인어 (es)</option>
-                          <option value="fr">프랑스어 (fr)</option>
-                          <option value="de">독일어 (de)</option>
-                        </select>
-                        <input id="playerKoreanForeignEnabled" type="checkbox">
-                      </div>
-                    </label>
-                  </div>
-                </details>
-              </section>
-
-              <!-- STEP 2: 번역 모델 · 말투 · 용어집 -->
-              <section id="settingsPipeTransCard" class="settings-pipe-card">
-                <div class="pipe-card-head">
-                  <div class="pipe-card-title">
-                    <span class="pipe-badge">STEP 2</span>
-                    <h3>옮기기 · 번역 모델 &amp; 말투</h3>
-                    <span class="pipe-card-sub">어떤 모델과 어조로 번역할지</span>
-                  </div>
-                </div>
-
-                <div class="field-group">
-                  <label>번역 모델 프리셋</label>
-                  <div class="pipe-seg-3 translation-profile-grid" role="group" aria-label="번역 모델별 원클릭 최적화 프리셋">
-                    <button type="button" class="pipe-choice-btn" data-translation-profile="e2b_fast">
-                      <strong>E2B 초고속</strong>
-                      <span>1줄 · 더빙 최적</span>
-                    </button>
-                    <button type="button" class="pipe-choice-btn" data-translation-profile="index9b_balanced">
-                      <strong>9B 고속</strong>
-                      <span>1.5배 · 일영중</span>
-                    </button>
-                    <button type="button" class="pipe-choice-btn" data-translation-profile="gemma12b_balanced">
-                      <strong>12B 정밀</strong>
-                      <span>문맥 · 어휘</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div class="field-group">
-                  <label>한국어 말투</label>
-                  <div class="register-segment-group" role="group" aria-label="한국어 말투(어조) 선택">
-                    <button type="button" class="register-seg-btn" data-register-choice="auto">
-                      <strong>자동 감지</strong>
-                      <span>문맥·화자 기준</span>
-                    </button>
-                    <button type="button" class="register-seg-btn" data-register-choice="polite">
-                      <strong>해요체</strong>
-                      <span>~해요 · 강의</span>
-                    </button>
-                    <button type="button" class="register-seg-btn" data-register-choice="casual">
-                      <strong>반말</strong>
-                      <span>~어 · 브이로그</span>
-                    </button>
-                  </div>
-                  <select id="playerPreferredRegister" class="sr-only" aria-hidden="true" tabindex="-1">
-                    <option value="auto" selected>자동 감지 (문맥·화자 기준)</option>
-                    <option value="polite">해요체 고정 (~해요 / ~예요)</option>
-                    <option value="casual">반말 고정 (~어 / ~야 / ~지)</option>
-                  </select>
-                </div>
-
-                <div class="field-group">
-                  <div class="glossary-label-row">
-                    <label for="playerGlossary">용어집 / 인명 사전 (선택)</label>
-                    <div class="glossary-label-actions">
-                      <button id="playerApplyAutoGlossaryBtn" type="button" class="btn btn-secondary btn-xs hidden" title="백그라운드에서 자동 추출된 용어를 내 용어집에 중복 없이 병합합니다">+ 자동 용어 병합</button>
-                      <button id="playerExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="현재 재생 대사/유튜브 제목·CC에서 AI가 고유명사를 자동 추출합니다">자동 추출</button>
-                    </div>
-                  </div>
-                  <textarea id="playerGlossary" class="glossary-textarea" rows="2" placeholder="예: ケンジ=켄지 (반말)&#10;美咲=미사키"></textarea>
-                  <p id="playerGlossaryHint" class="hint-text pipe-compact-hint"></p>
-                </div>
-
-                <details class="pipe-details">
-                  <summary>세부 번역 엔진 · 요약 언어 · 2차 검수</summary>
-                  <div class="pipe-details-body">
-                    <div class="settings-head-btn-row" style="justify-content: space-between;">
-                      <span class="hint-text" style="margin:0;">직접 백엔드/모델 지정</span>
-                      <button id="playerLocalModelsBtn" type="button" class="btn btn-secondary btn-xs">모델 관리</button>
-                    </div>
-                    <div class="two-col">
-                      <div class="field-group">
-                        <label for="playerTranslatorBackend">번역 백엔드</label>
-                        <select id="playerTranslatorBackend">
-                          <option value="llm_local" selected>로컬 AI (GGUF/CUDA)</option>
-                          <option value="openai_compat">외부 LLM (Ollama 등)</option>
-                          <option value="passthrough">원문만 표시</option>
-                        </select>
-                      </div>
-                      <div id="playerLocalModelBox" class="field-group">
-                        <label for="playerLocalLlmModel">로컬 번역 모델</label>
-                        <select id="playerLocalLlmModel" aria-describedby="playerLocalModelHint"></select>
-                      </div>
-                    </div>
-                    <p id="playerLocalModelHint" class="hint-text pipe-compact-hint"></p>
-                    <div id="playerLlmExtraBox" class="sub-box hidden">
-                      <div class="two-col">
-                        <div class="field-group">
-                          <label for="playerLlmBaseUrl">LLM API Base URL</label>
-                          <input id="playerLlmBaseUrl" type="text" placeholder="http://localhost:11434/v1">
-                        </div>
-                        <div class="field-group">
-                          <label for="playerLlmModel">모델명</label>
-                          <input id="playerLlmModel" type="text" placeholder="qwen2.5:14b">
-                        </div>
-                      </div>
-                    </div>
-                    <div class="field-group">
-                      <label for="playerSummaryLangMode">요약 타임라인 언어</label>
-                      <div class="two-col">
-                        <select id="playerSummaryLangMode" aria-label="요약 정리 언어 기준">
-                          <option value="fixed" selected>언어 고정 (기본)</option>
-                          <option value="output">자막 출력 언어</option>
-                        </select>
-                        <select id="playerSummaryFixedLang" aria-label="요약 고정 언어">
-                          <option value="ko" selected>한국어 (ko)</option>
-                          <option value="en">영어 (en)</option>
-                          <option value="ja">일본어 (ja)</option>
-                          <option value="zh">중국어 (zh)</option>
-                          <option value="es">스페인어 (es)</option>
-                          <option value="fr">프랑스어 (fr)</option>
-                          <option value="de">독일어 (de)</option>
-                        </select>
-                      </div>
-                    </div>
-                    <label class="pipe-check-row" title="미번역·직역투·어조 이탈 등 품질 위험이 감지된 문장만 2차 정제·다중 후보 재랭킹으로 구제합니다 (권장)">
-                      <span>선별 품질 게이트 자동 구제 (위험 문장만 정제)</span>
-                      <input id="playerSelectiveReflection" type="checkbox" checked>
-                    </label>
-                    <label class="pipe-check-row" title="초기 대사 확보 직후 백그라운드에서 고유명사/전문용어를 자동 추출해 번역·ASR에 반영합니다 (권장)">
-                      <span>자동 용어집 백그라운드 시딩</span>
-                      <input id="playerAutoGlossary" type="checkbox" checked>
-                    </label>
-                    <label class="pipe-check-row" title="초벌 번역을 원문·용어집 기준으로 전 문장 한 번 더 다듬어 정밀도 향상 (처리 시간 약 2배)">
-                      <span>전체 2단계 Reflection 문맥 검수</span>
-                      <input id="playerReflectionPass" type="checkbox">
-                    </label>
-                  </div>
-                </details>
-              </section>
-
-              <!-- STEP 3: 스피커 · AI 더빙 (TTS) -->
-              <section id="settingsPipeTtsCard" class="settings-pipe-card">
-                <div class="pipe-card-head">
-                  <div class="pipe-card-title">
-                    <span class="pipe-badge">STEP 3</span>
-                    <h3>말하기 · 스피커 (AI 더빙)</h3>
-                  </div>
-                  <div class="pipe-tts-head-actions">
-                    <button id="settingsTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="현재 설정한 목소리 샘플 미리듣기">테스트</button>
-                    <label class="pipe-master-toggle" title="실시간 한국어 AI 더빙 켜기/끄기">
-                      <input id="settingsTtsEnabled" type="checkbox">
-                      <span>더빙</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div class="field-group">
-                  <label for="settingsTtsEngine">TTS 스피커 엔진</label>
-                  <select id="settingsTtsEngine">
-                    <option value="edge_tts">Edge-TTS (클라우드·고음질)</option>
-                    <option value="supertonic" selected>Supertonic-3 (CPU·초고속)</option>
-                    <option value="qwen3">Qwen3 0.6B (성우·GPU)</option>
-                    <option value="qwen3_clone">Qwen3 0.6B (원음 클론)</option>
-                  </select>
-                </div>
-
-                <div class="two-col">
-                  <div class="field-group">
-                    <label for="settingsTtsVoice">성우 목소리</label>
-                    <select id="settingsTtsVoice"></select>
-                  </div>
-                  <div class="field-group">
-                    <label for="settingsTtsSpeed">말하기 속도</label>
-                    <select id="settingsTtsSpeed">
-                      <option value="1.0">1.0x</option>
-                      <option value="1.08" selected>1.08x (권장)</option>
-                      <option value="1.2">1.2x</option>
-                      <option value="1.3">1.3x</option>
-                    </select>
-                  </div>
-                </div>
-
-                <label class="pipe-check-row settings-tts-bgm-row" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 AI 더빙합니다">
-                  <span>원음 보컬 제거 · 배경음(BGM/SFX) 유지</span>
-                  <input id="settingsTtsPreserveBgmChk" type="checkbox">
-                </label>
-
-                <div class="tts-settings-mixer-card pipe-mixer-compact">
-                  <div class="tts-settings-mixer-head">
-                    <span class="tts-settings-mixer-title">더빙 · 원음 밸런스</span>
-                    <div class="tts-mixer-presets" role="group" aria-label="오디오 밸런스 빠른 프리셋">
-                      <button type="button" class="tts-preset-chip" data-tts-preset="dub_only">더빙 집중</button>
-                      <button type="button" class="tts-preset-chip" data-tts-preset="balanced">표준</button>
-                      <button type="button" class="tts-preset-chip" data-tts-preset="blend">함께</button>
-                      <button type="button" class="tts-preset-chip" data-tts-preset="study">리스닝</button>
-                    </div>
-                  </div>
-                  <div class="pipe-mixer-sliders">
-                    <div class="tts-mixer-channel">
-                      <div class="tts-channel-top">
-                        <span class="tts-channel-label">
-                          <span class="tts-channel-dot is-dub"></span>
-                          더빙 목소리
-                          <span id="settingsTtsVolumeBoostTag" class="tts-boost-badge">부스트</span>
-                        </span>
-                        <span id="settingsTtsVolumeVal" class="tts-channel-val">130%</span>
-                      </div>
-                      <div class="tts-slider-wrap has-center-notch">
-                        <input id="settingsTtsVolumeRange" type="range" class="tts-mixer-range is-dub" min="0" max="200" step="5" value="130" aria-label="설정 더빙 목소리 음량">
-                        <span class="tts-slider-notch" title="원래 음량 100%"></span>
-                      </div>
-                    </div>
-                    <div class="tts-mixer-channel">
-                      <div class="tts-channel-top">
-                        <span class="tts-channel-label">
-                          <span class="tts-channel-dot is-orig"></span>
-                          <span id="settingsTtsDuckingLabel">더빙 중 원음</span>
-                        </span>
-                        <span id="settingsTtsDuckingVal" class="tts-channel-val is-orig">15%</span>
-                      </div>
-                      <div class="tts-slider-wrap">
-                        <input id="settingsTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="설정 더빙 중 원음 크기">
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <details class="pipe-sub-details">
-                  <summary>더빙 · 재생 고급 최적화 (실험적 · 기본 꺼짐)</summary>
-                  <div class="pipe-sub-grid">
-                    <label class="pipe-check-row" title="버퍼 부족 예측 시 비필수 후처리·백그라운드 보강을 우선 유예합니다">
-                      <span>적응형 재생 안정화</span>
-                      <input id="settingsOptAdaptiveDegradation" type="checkbox">
-                    </label>
-                    <label class="pipe-check-row" title="긴 대사를 의미가 유지되도록 간결하게 조정합니다. Supertonic 한국어 더빙은 합성 전에 길이를 예측합니다.">
-                      <span>자연스러운 더빙 길이 조절</span>
-                      <input id="settingsOptClosedLoopDubbing" type="checkbox">
-                    </label>
-                    <label class="pipe-check-row" title="같은 화자의 이어지는 한국어 대사를 묶고, 피치를 보존하면서 발화 길이를 맞춥니다.">
-                      <span>음성 싱크 정밀 보정</span>
-                      <input id="settingsOptIsochronousDubbing" type="checkbox">
-                    </label>
-                    <div id="settingsOptClosedLoopNotice" class="switch-sub hidden" style="color:#f59e0b; padding:4px 2px;"></div>
-                  </div>
-                </details>
-
-                <details id="settingsDevDiagnosticsDetails" class="pipe-sub-details">
-                  <summary>개발자 상세 계측 (Debug)</summary>
-                  <pre id="settingsDevDiagnosticsContent" class="switch-sub" style="white-space:pre-wrap; margin:6px 0 0; font-size:11px; line-height:1.4;">세션 미실행</pre>
-                </details>
-              </section>
-            </div>
-          </div>
-
-          <!-- 탭 2: 자막 스타일 · 버퍼 · 저장소 (1화면 2열 대시보드) -->
-          <div class="settings-tab-panel" data-settings-panel="storage" role="tabpanel">
+          <!-- 탭 1: 일반 사용자용 (언어 · 말투 · 자막 방식 · 자막 스타일) -->
+          <div class="settings-tab-panel is-active" data-settings-panel="general" role="tabpanel">
             <div class="settings-storage-grid">
               <div class="settings-storage-col">
                 <section class="settings-storage-card">
                   <div class="settings-section-head">
-                    <h3>영상 자막 색상 · 가독성</h3>
+                    <h3>영상 언어 · 번역 말투</h3>
+                  </div>
+
+                  <div class="field-group">
+                    <label for="playerSourceLang">영상 원본 언어</label>
+                    <select id="playerSourceLang">
+                      <option value="auto" selected>자동 감지 (추천)</option>
+                      <option value="ja">일본어</option>
+                      <option value="en">영어</option>
+                      <option value="zh">중국어</option>
+                      <option value="ko">한국어</option>
+                    </select>
+                  </div>
+
+                  <div class="field-group">
+                    <label>한국어 말투</label>
+                    <div class="register-segment-group" role="group" aria-label="한국어 말투(어조) 선택">
+                      <button type="button" class="register-seg-btn" data-register-choice="auto">
+                        <strong>자동 감지</strong>
+                        <span>문맥·화자 기준</span>
+                      </button>
+                      <button type="button" class="register-seg-btn" data-register-choice="polite">
+                        <strong>해요체</strong>
+                        <span>~해요 · 강의</span>
+                      </button>
+                      <button type="button" class="register-seg-btn" data-register-choice="casual">
+                        <strong>반말</strong>
+                        <span>~어 · 브이로그</span>
+                      </button>
+                    </div>
+                    <select id="playerPreferredRegister" class="sr-only" aria-hidden="true" tabindex="-1">
+                      <option value="auto" selected>자동 감지 (문맥·화자 기준)</option>
+                      <option value="polite">해요체 고정 (~해요 / ~예요)</option>
+                      <option value="casual">반말 고정 (~어 / ~야 / ~지)</option>
+                    </select>
+                  </div>
+
+                  <div class="field-group">
+                    <label>자막 가져오는 방식</label>
+                    <div class="pipe-seg-3" role="radiogroup" aria-label="자막 소스 우선순위 선택">
+                      <label class="pipe-radio-pill" title="영상 음성을 AI로 직접 받아적어 가장 자연스러운 자막 생성 (기본)">
+                        <input type="radio" name="playerSourcePriority" value="asr" checked>
+                        <span>AI 음성인식</span>
+                      </label>
+                      <label class="pipe-radio-pill" title="유튜브 CC, SMI/SRT, 영상 내장 자막이 있으면 먼저 사용">
+                        <input type="radio" name="playerSourcePriority" value="sidecar">
+                        <span>기존 자막 우선</span>
+                      </label>
+                      <label class="pipe-radio-pill" title="영상 화면에 찍힌 외국어 자막을 읽어서 번역">
+                        <input type="radio" name="playerSourcePriority" value="hardsub_ocr">
+                        <span>화면 자막 인식</span>
+                      </label>
+                    </div>
+                    <input id="playerPreferSubtitles" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
+                    <input id="playerPreferHardsubOcr" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
+                  </div>
+
+                  <div class="field-group">
+                    <div class="glossary-label-row">
+                      <label for="playerGlossary">고유명사 · 인명 메모 (선택)</label>
+                      <div class="glossary-label-actions">
+                        <button id="playerApplyAutoGlossaryBtn" type="button" class="btn btn-secondary btn-xs hidden" title="백그라운드에서 자동 추출된 용어를 내 용어집에 중복 없이 병합합니다">+ 자동 용어 병합</button>
+                        <button id="playerExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="현재 영상에서 고유명사를 자동 추출합니다">자동 추출</button>
+                      </div>
+                    </div>
+                    <textarea id="playerGlossary" class="glossary-textarea" rows="2" placeholder="예: ケンジ=켄지 (반말)&#10;美咲=미사키"></textarea>
+                    <p id="playerGlossaryHint" class="hint-text pipe-compact-hint"></p>
+                  </div>
+                </section>
+              </div>
+
+              <div class="settings-storage-col">
+                <section class="settings-storage-card">
+                  <div class="settings-section-head">
+                    <h3>영상 자막 디자인 · 가독성</h3>
                     <span class="counter-badge">즉시 적용</span>
                   </div>
                   <div id="settingsSubColorPreview" class="sub-color-preview-box storage-preview-compact" aria-live="polite">
@@ -1901,7 +1223,281 @@
                     <input id="playerSubColorBilingualOnly" type="checkbox" checked>
                   </label>
                 </section>
+              </div>
+            </div>
+          </div>
 
+          <!-- 탭 2: AI 더빙 (일반 사용자용 성우·속도·음량 밸런스) -->
+          <div class="settings-tab-panel" data-settings-panel="dubbing" role="tabpanel">
+            <div class="settings-storage-grid">
+              <div class="settings-storage-col">
+                <section id="settingsPipeTtsCard" class="settings-storage-card">
+                  <div class="settings-section-head">
+                    <h3>한국어 AI 더빙</h3>
+                    <div class="pipe-tts-head-actions">
+                      <button id="settingsTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="현재 설정한 목소리 샘플 미리듣기">미리듣기</button>
+                      <label class="pipe-master-toggle" title="실시간 한국어 AI 더빙 켜기/끄기">
+                        <input id="settingsTtsEnabled" type="checkbox">
+                        <span>더빙 켜기</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="two-col">
+                    <div class="field-group">
+                      <label for="settingsTtsVoice">성우 목소리</label>
+                      <select id="settingsTtsVoice"></select>
+                    </div>
+                    <div class="field-group">
+                      <label for="settingsTtsSpeed">말하기 속도</label>
+                      <select id="settingsTtsSpeed">
+                        <option value="1.0">1.0x (보통)</option>
+                        <option value="1.08" selected>1.08x (권장)</option>
+                        <option value="1.2">1.2x (약간 빠르게)</option>
+                        <option value="1.3">1.3x (빠르게)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <label class="settings-switch-row compact-switch-row" title="원음 목소리만 줄이고 배경음·효과음(BGM/SFX)은 살려 더빙합니다">
+                    <div class="switch-copy">
+                      <span class="switch-title">원음 목소리 줄이고 배경음(BGM) 유지</span>
+                      <span class="switch-sub">배경 음악과 효과음을 살린 채 한국어 음성만 얹습니다</span>
+                    </div>
+                    <input id="settingsTtsPreserveBgmChk" type="checkbox">
+                  </label>
+                </section>
+              </div>
+
+              <div class="settings-storage-col">
+                <section class="settings-storage-card">
+                  <div class="tts-settings-mixer-head" style="margin-bottom: 10px;">
+                    <span class="tts-settings-mixer-title">더빙 · 원음 음량 밸런스</span>
+                    <div class="tts-mixer-presets" role="group" aria-label="오디오 밸런스 빠른 프리셋">
+                      <button type="button" class="tts-preset-chip" data-tts-preset="dub_only">더빙 집중</button>
+                      <button type="button" class="tts-preset-chip" data-tts-preset="balanced">표준</button>
+                      <button type="button" class="tts-preset-chip" data-tts-preset="blend">함께</button>
+                      <button type="button" class="tts-preset-chip" data-tts-preset="study">리스닝</button>
+                    </div>
+                  </div>
+                  <div class="pipe-mixer-sliders">
+                    <div class="tts-mixer-channel">
+                      <div class="tts-channel-top">
+                        <span class="tts-channel-label">
+                          <span class="tts-channel-dot is-dub"></span>
+                          더빙 목소리
+                          <span id="settingsTtsVolumeBoostTag" class="tts-boost-badge">부스트</span>
+                        </span>
+                        <span id="settingsTtsVolumeVal" class="tts-channel-val">130%</span>
+                      </div>
+                      <div class="tts-slider-wrap has-center-notch">
+                        <input id="settingsTtsVolumeRange" type="range" class="tts-mixer-range is-dub" min="0" max="200" step="5" value="130" aria-label="설정 더빙 목소리 음량">
+                        <span class="tts-slider-notch" title="원래 음량 100%"></span>
+                      </div>
+                    </div>
+                    <div class="tts-mixer-channel">
+                      <div class="tts-channel-top">
+                        <span class="tts-channel-label">
+                          <span class="tts-channel-dot is-orig"></span>
+                          <span id="settingsTtsDuckingLabel">더빙 중 원음</span>
+                        </span>
+                        <span id="settingsTtsDuckingVal" class="tts-channel-val is-orig">15%</span>
+                      </div>
+                      <div class="tts-slider-wrap">
+                        <input id="settingsTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="설정 더빙 중 원음 크기">
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+
+          <!-- 탭 3: 고급 사용자용 (번역 모델 · ASR 프리셋 · 버퍼 · 캐시 · 쿠키 · 디버그) -->
+          <div class="settings-tab-panel" data-settings-panel="advanced" role="tabpanel">
+            <div id="settingsPipelineStrip" class="settings-pipeline-strip" aria-live="polite" style="margin-bottom: 12px;">
+              <button type="button" class="pipe-chip" data-pipe-focus="settingsPipeAsrCard">
+                <span class="pipe-step-num">1</span>
+                <span class="pipe-step-label">음성인식</span>
+                <strong id="pipeSummaryAsr">자동 · Large-v3</strong>
+              </button>
+              <span class="pipe-arrow" aria-hidden="true">→</span>
+              <button type="button" class="pipe-chip" data-pipe-focus="settingsPipeTransCard">
+                <span class="pipe-step-num">2</span>
+                <span class="pipe-step-label">번역</span>
+                <strong id="pipeSummaryTrans">9B · 자동말투</strong>
+              </button>
+              <span class="pipe-arrow" aria-hidden="true">→</span>
+              <button type="button" class="pipe-chip" data-pipe-focus="settingsPipeTtsCard">
+                <span class="pipe-step-num">3</span>
+                <span class="pipe-step-label">스피커</span>
+                <strong id="pipeSummaryTts">더빙 꺼짐</strong>
+              </button>
+            </div>
+
+            <div class="settings-storage-grid">
+              <div class="settings-storage-col">
+                <section id="settingsPipeTransCard" class="settings-storage-card">
+                  <div class="settings-section-head">
+                    <h3>번역 모델 · 품질 보정</h3>
+                    <button id="playerLocalModelsBtn" type="button" class="btn btn-secondary btn-xs">모델 관리</button>
+                  </div>
+                  <div class="field-group">
+                    <label>번역 모델 프리셋 (권장 기본: 9B 고속)</label>
+                    <div class="pipe-seg-3 translation-profile-grid" role="group" aria-label="번역 모델별 원클릭 최적화 프리셋">
+                      <button type="button" class="pipe-choice-btn" data-translation-profile="e2b_fast">
+                        <strong>E2B 초고속</strong>
+                        <span>1줄 · 더빙 최적</span>
+                      </button>
+                      <button type="button" class="pipe-choice-btn" data-translation-profile="index9b_balanced">
+                        <strong>9B 고속 (기본)</strong>
+                        <span>1.5배 · 일영중</span>
+                      </button>
+                      <button type="button" class="pipe-choice-btn" data-translation-profile="gemma12b_balanced">
+                        <strong>12B 정밀</strong>
+                        <span>문맥 · 어휘</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="two-col">
+                    <div class="field-group">
+                      <label for="playerTranslatorBackend">번역 백엔드</label>
+                      <select id="playerTranslatorBackend">
+                        <option value="llm_local" selected>로컬 AI (GGUF/CUDA)</option>
+                        <option value="openai_compat">외부 LLM (Ollama 등)</option>
+                        <option value="passthrough">원문만 표시</option>
+                      </select>
+                    </div>
+                    <div id="playerLocalModelBox" class="field-group">
+                      <label for="playerLocalLlmModel">로컬 번역 모델</label>
+                      <select id="playerLocalLlmModel" aria-describedby="playerLocalModelHint"></select>
+                    </div>
+                  </div>
+                  <p id="playerLocalModelHint" class="hint-text pipe-compact-hint"></p>
+                  <div id="playerLlmExtraBox" class="sub-box hidden">
+                    <div class="two-col">
+                      <div class="field-group">
+                        <label for="playerLlmBaseUrl">LLM API Base URL</label>
+                        <input id="playerLlmBaseUrl" type="text" placeholder="http://localhost:11434/v1">
+                      </div>
+                      <div class="field-group">
+                        <label for="playerLlmModel">모델명</label>
+                        <input id="playerLlmModel" type="text" placeholder="qwen2.5:14b">
+                      </div>
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label for="playerSummaryLangMode">요약 타임라인 언어</label>
+                    <div class="two-col">
+                      <select id="playerSummaryLangMode" aria-label="요약 정리 언어 기준">
+                        <option value="fixed" selected>언어 고정 (기본)</option>
+                        <option value="output">자막 출력 언어</option>
+                      </select>
+                      <select id="playerSummaryFixedLang" aria-label="요약 고정 언어">
+                        <option value="ko" selected>한국어 (ko)</option>
+                        <option value="en">영어 (en)</option>
+                        <option value="ja">일본어 (ja)</option>
+                        <option value="zh">중국어 (zh)</option>
+                        <option value="es">스페인어 (es)</option>
+                        <option value="fr">프랑스어 (fr)</option>
+                        <option value="de">독일어 (de)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label class="pipe-check-row" title="미번역·직역투·어조 이탈 등 품질 위험이 감지된 문장만 2차 정제·다중 후보 재랭킹으로 구제합니다 (권장)">
+                    <span>선별 품질 게이트 자동 구제 (위험 문장만 정제)</span>
+                    <input id="playerSelectiveReflection" type="checkbox" checked>
+                  </label>
+                  <label class="pipe-check-row" title="초기 대사 확보 직후 백그라운드에서 고유명사/전문용어를 자동 추출해 번역·ASR에 반영합니다 (권장)">
+                    <span>자동 용어집 백그라운드 시딩</span>
+                    <input id="playerAutoGlossary" type="checkbox" checked>
+                  </label>
+                  <label class="pipe-check-row" title="초벌 번역을 원문·용어집 기준으로 전 문장 한 번 더 다듬어 정밀도 향상 (처리 시간 약 2배)">
+                    <span>전체 2단계 Reflection 문맥 검수</span>
+                    <input id="playerReflectionPass" type="checkbox">
+                  </label>
+                </section>
+
+                <section id="settingsPipeAsrCard" class="settings-storage-card">
+                  <div class="settings-section-head">
+                    <h3>음성 인식(ASR) · OCR · 더빙 엔진</h3>
+                  </div>
+                  <div class="field-group">
+                    <label for="playerAsrPreset">음성 인식 모델 프리셋</label>
+                    <select id="playerAsrPreset"></select>
+                  </div>
+                  <div id="playerPresetSpecPills" class="preset-spec-pills"></div>
+                  <div id="playerAutoRouteBar" class="auto-route-bar hidden" aria-live="polite"></div>
+                  <p id="playerPresetDesc" class="hint-text pipe-compact-hint"></p>
+
+                  <div class="two-col">
+                    <div class="field-group">
+                      <label for="playerAutoSmartJaPreset">자동 스마트 · 일본어 모델</label>
+                      <select id="playerAutoSmartJaPreset">
+                        <option value="accurate_v3" selected>Large-v3 (정밀 단어 싱크 · 권장)</option>
+                        <option value="anime_whisper">Anime-Whisper (애니·성우 특화)</option>
+                      </select>
+                    </div>
+                    <div class="field-group">
+                      <label for="playerHardsubBand">하드섭(OCR) 화면 위치</label>
+                      <select id="playerHardsubBand">
+                        <option value="auto" selected>자동 감지 (권장)</option>
+                        <option value="bottom_line">최하단 1줄만</option>
+                        <option value="bottom_full">하단 전체 (1~2줄)</option>
+                        <option value="upper_line">하단 윗줄</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label class="pipe-check-row" title="원본 언어를 바꿀 때 추천 ASR 프리셋을 자동으로 연결">
+                    <span>언어 변경 시 추천 ASR 자동 맞춤</span>
+                    <input id="playerAutoLangPreset" type="checkbox" checked>
+                  </label>
+                  <label class="pipe-check-row" title="한국어 영상 시청 시 자막과 AI 더빙을 타국어로 번역 출력">
+                    <span>한국어 영상 → 타국어 번역·더빙</span>
+                    <div style="display:inline-flex;align-items:center;gap:6px;">
+                      <select id="playerKoreanForeignLang" style="min-width:96px;" aria-label="한국어 영상 출력 타국어">
+                        <option value="en" selected>영어 (en)</option>
+                        <option value="ja">일본어 (ja)</option>
+                        <option value="zh">중국어 (zh)</option>
+                        <option value="es">스페인어 (es)</option>
+                        <option value="fr">프랑스어 (fr)</option>
+                        <option value="de">독일어 (de)</option>
+                      </select>
+                      <input id="playerKoreanForeignEnabled" type="checkbox">
+                    </div>
+                  </label>
+
+                  <div class="field-group" style="margin-top: 8px;">
+                    <label for="settingsTtsEngine">TTS 스피커 엔진</label>
+                    <select id="settingsTtsEngine">
+                      <option value="edge_tts">Edge-TTS (클라우드·고음질)</option>
+                      <option value="supertonic" selected>Supertonic-3 (CPU·초고속)</option>
+                      <option value="qwen3">Qwen3 0.6B (성우·GPU)</option>
+                      <option value="qwen3_clone">Qwen3 0.6B (원음 클론)</option>
+                    </select>
+                  </div>
+                  <details class="pipe-sub-details">
+                    <summary>더빙 · 재생 실험적 최적화 (기본 꺼짐)</summary>
+                    <div class="pipe-sub-grid">
+                      <label class="pipe-check-row" title="버퍼 부족 예측 시 비필수 후처리·백그라운드 보강을 우선 유예합니다">
+                        <span>적응형 재생 안정화</span>
+                        <input id="settingsOptAdaptiveDegradation" type="checkbox">
+                      </label>
+                      <label class="pipe-check-row" title="긴 대사를 의미가 유지되도록 간결하게 조정합니다. Supertonic 한국어 더빙은 합성 전에 길이를 예측합니다.">
+                        <span>자연스러운 더빙 길이 조절</span>
+                        <input id="settingsOptClosedLoopDubbing" type="checkbox">
+                      </label>
+                      <label class="pipe-check-row" title="같은 화자의 이어지는 한국어 대사를 묶고, 피치를 보존하면서 발화 길이를 맞춥니다.">
+                        <span>음성 싱크 정밀 보정</span>
+                        <input id="settingsOptIsochronousDubbing" type="checkbox">
+                      </label>
+                      <div id="settingsOptClosedLoopNotice" class="switch-sub hidden" style="color:var(--warning); padding:4px 2px;"></div>
+                    </div>
+                  </details>
+                </section>
+              </div>
+
+              <div class="settings-storage-col">
                 <section class="settings-storage-card">
                   <div class="settings-section-head">
                     <h3>선행 버퍼 전략 &amp; 작업 이어보기</h3>
@@ -1934,9 +1530,7 @@
                     <input id="playerUseSavedState" type="checkbox" checked>
                   </label>
                 </section>
-              </div>
 
-              <div class="settings-storage-col">
                 <section class="settings-storage-card">
                   <div class="settings-section-head">
                     <h3>디스크 캐시 · AI 모델 저장소</h3>
@@ -2023,12 +1617,17 @@
                     <textarea id="ytCookiesPaste" class="glossary-textarea compact-cookie-textarea" rows="1" placeholder="Netscape 쿠키 텍스트 붙여넣기 또는 '파일 불러오기'"></textarea>
                     <p id="ytCookiesPathHint" class="hint-text pipe-compact-hint"></p>
                   </div>
+
+                  <details id="settingsDevDiagnosticsDetails" class="pipe-sub-details">
+                    <summary>개발자 상세 계측 (Debug)</summary>
+                    <pre id="settingsDevDiagnosticsContent" class="switch-sub" style="white-space:pre-wrap; margin:6px 0 0; font-size:11px; line-height:1.4;">세션 미실행</pre>
+                  </details>
                 </section>
               </div>
             </div>
           </div>
 
-          <!-- 탭 3: 단축키 안내 -->
+          <!-- 탭 4: 단축키 안내 -->
           <div class="settings-tab-panel" data-settings-panel="shortcuts" role="tabpanel">
             <div class="settings-section-block">
               <div class="settings-section-head">
@@ -2155,7 +1754,7 @@
     <div class="modal-dialog reprocess-dialog">
       <div class="modal-head">
         <div>
-          <h2 id="reprocessModalTitle">↻ 개별 영상 설정 바꿔 다시 작업</h2>
+          <h2 id="reprocessModalTitle">↻ 영상 다시 번역 · 자막 재적용</h2>
           <p id="reprocessVideoLabel" class="modal-sub">선택된 영상</p>
         </div>
         <button id="closeReprocessModalBtn" type="button" class="btn btn-secondary btn-xs" aria-label="닫기">✕ 닫기</button>
@@ -2166,60 +1765,20 @@
           <label class="reprocess-scope-card">
             <input type="radio" name="reprocessScope" value="retranslate_only" checked>
             <div class="reprocess-scope-copy">
-              <strong>번역·더빙·BGM만 다시 적용 <span class="badge-fast">빠름 · ASR 생략</span></strong>
-              <span>기존 원문·타임라인·화자 구분은 유지하고 번역 모델·말투·용어집·AI 더빙/보컬 제거만 새로 적용합니다.</span>
+              <strong>번역·더빙·BGM만 다시 적용 <span class="badge-fast">빠름 · 음성인식 생략</span></strong>
+              <span>기존 원문·타임라인·화자 구분은 유지하고 말투·용어집·AI 더빙/BGM 설정만 새로 적용합니다.</span>
             </div>
           </label>
           <label class="reprocess-scope-card">
             <input type="radio" name="reprocessScope" value="full_asr">
             <div class="reprocess-scope-copy">
-              <strong>음성인식(ASR)·OCR·자막 소스부터 재실행</strong>
-              <span>자막 추출 소스(AI 음성인식 / 기존 자막 / 화면 OCR)·언어·ASR 프리셋을 바꿔 처음부터 새로 추출합니다.</span>
+              <strong>음성인식·자막 소스부터 새로 실행</strong>
+              <span>자막 소스(음성인식 / 기존 자막 / 화면 인식)·언어를 바꿔 처음부터 다시 추출합니다.</span>
             </div>
           </label>
         </div>
 
-        <div class="reprocess-preset-row" role="group" aria-label="재작업 번역 최적화 프리셋">
-          <button type="button" class="lang-profile-btn" data-reprocess-profile="e2b_fast">
-            <div class="lang-profile-head">
-              <strong>E2B 초고속 · 더빙</strong>
-              <span class="lang-profile-tag">1줄 병렬</span>
-            </div>
-            <span class="lang-profile-sub">TranslateGemma E2B · Reflection OFF</span>
-          </button>
-          <button type="button" class="lang-profile-btn" data-reprocess-profile="index9b_balanced">
-            <div class="lang-profile-head">
-              <strong>Index-Translate 9B · 고속</strong>
-              <span class="lang-profile-tag">1.5배 고속</span>
-            </div>
-            <span class="lang-profile-sub">9B(Q4_K_M) · 영/일/중 고속·저오류</span>
-          </button>
-          <button type="button" class="lang-profile-btn" data-reprocess-profile="gemma12b_balanced">
-            <div class="lang-profile-head">
-              <strong>Gemma-3 12B 정밀 · 균형</strong>
-              <span class="lang-profile-tag">문맥 의역</span>
-            </div>
-            <span class="lang-profile-sub">12B · 뉘앙스·자연스러운 구어체 최적</span>
-          </button>
-        </div>
-
         <div class="reprocess-grid">
-          <div class="field-group" id="reprocessSourceModeGroup">
-            <label for="reprocessSourceMode">자막 소스 방식</label>
-            <select id="reprocessSourceMode">
-              <option value="asr">AI 음성인식 (자동 · Parakeet/Qwen3/FireRedVAD)</option>
-              <option value="sidecar">기존 · 유튜브 CC 자막 우선</option>
-              <option value="hardsub_ocr">화면 박힌 자막 (30fps RapidOCR)</option>
-            </select>
-          </div>
-          <div class="field-group hidden" id="reprocessHardsubBandGroup">
-            <label for="reprocessHardsubBand">하드섭(OCR) 화면 영역</label>
-            <select id="reprocessHardsubBand">
-              <option value="auto">자동 감지 (하단 우선)</option>
-              <option value="bottom">화면 하단 자막 영역</option>
-              <option value="top">화면 상단 자막 영역</option>
-            </select>
-          </div>
           <div class="field-group">
             <label for="reprocessSourceLang">원본 언어</label>
             <select id="reprocessSourceLang">
@@ -2231,26 +1790,6 @@
             </select>
           </div>
           <div class="field-group">
-            <label for="reprocessAsrPreset">음성 인식(ASR) 프리셋</label>
-            <select id="reprocessAsrPreset"></select>
-          </div>
-          <div class="field-group">
-            <label for="reprocessTranslatorBackend">번역 백엔드</label>
-            <select id="reprocessTranslatorBackend">
-              <option value="llm_local">로컬 AI 번역 (GGUF/CUDA)</option>
-              <option value="openai_compat">OpenAI 호환 API (Ollama/LM Studio)</option>
-              <option value="passthrough">원문만 표시 (번역 안 함)</option>
-            </select>
-          </div>
-          <div class="field-group" id="reprocessLocalModelGroup">
-            <label for="reprocessLocalLlmModel">로컬 번역 모델</label>
-            <select id="reprocessLocalLlmModel"></select>
-          </div>
-          <div class="field-group hidden" id="reprocessRemoteModelGroup">
-            <label for="reprocessLlmModel">외부 API 모델명</label>
-            <input id="reprocessLlmModel" type="text" placeholder="qwen2.5:14b">
-          </div>
-          <div class="field-group">
             <label for="reprocessPreferredRegister">한국어 말투(어조)</label>
             <select id="reprocessPreferredRegister">
               <option value="auto">자동 감지 (맥락·화행 균형)</option>
@@ -2258,35 +1797,18 @@
               <option value="casual">반말 고정 (~어 / ~야 / ~지)</option>
             </select>
           </div>
-          <div class="field-group">
-            <label for="reprocessKoreanForeignLang">한국어 영상 출력 방식</label>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <label class="toggle" style="margin:0;white-space:nowrap;">
-                <input id="reprocessKoreanForeignEnabled" type="checkbox">
-                <span>타국어 듣기</span>
-              </label>
-              <select id="reprocessKoreanForeignLang" style="flex:1;">
-                <option value="en" selected>영어 (en · 기본)</option>
-                <option value="ja">일본어 (ja)</option>
-                <option value="zh">중국어 (zh)</option>
-                <option value="es">스페인어 (es)</option>
-                <option value="fr">프랑스어 (fr)</option>
-                <option value="de">독일어 (de)</option>
-              </select>
-            </div>
-          </div>
         </div>
 
         <div class="reprocess-audio-box">
-          <div class="reprocess-section-title">AI 더빙 · 실시간 보컬 제거(BGM) · 요약</div>
+          <div class="reprocess-section-title">AI 더빙 · 배경음(BGM) · 요약</div>
           <div class="reprocess-audio-checks">
             <label class="toggle">
               <input id="reprocessTtsEnabled" type="checkbox">
               <span>실시간 AI 더빙 재생 켜기</span>
             </label>
-            <label class="toggle" title="켜는 즉시 0ms 실시간 필터로 보컬을 줄이고 백그라운드 BS-RoFormer AI 반주로 승격합니다">
+            <label class="toggle" title="켜는 즉시 원음 보컬을 줄이고 배경음·효과음을 유지합니다">
               <input id="reprocessPreserveBgm" type="checkbox">
-              <span>원음 보컬 제거 · 배경음(BGM/SFX) 유지 (0ms 필터 + BS-RoFormer)</span>
+              <span>원음 목소리 줄이고 배경음(BGM) 유지</span>
             </label>
             <label class="toggle">
               <input id="reprocessRefreshSummary" type="checkbox">
@@ -2296,28 +1818,113 @@
         </div>
 
         <div class="field-group">
-          <label for="reprocessGlossary">용어집 / 인명 사전 (선택 · 한 줄에 하나씩)</label>
+          <label for="reprocessGlossary">용어집 / 인명 메모 (선택 · 한 줄에 하나씩)</label>
           <textarea id="reprocessGlossary" class="glossary-textarea" rows="2" placeholder="예: Urth=Urth&#10;Jeroen=제로엔"></textarea>
         </div>
 
-        <div class="reprocess-checks">
-          <label class="toggle">
-            <input id="reprocessSelectiveReflection" type="checkbox" checked>
-            <span>선별 품질 게이트 자동 구제 (위험 문장만 2차 정제 · 권장)</span>
-          </label>
-          <label class="toggle">
-            <input id="reprocessAutoGlossary" type="checkbox" checked>
-            <span>자동 용어집 백그라운드 시딩 (고유명사·전문용어 일관성)</span>
-          </label>
-          <label class="toggle">
-            <input id="reprocessReflectionPass" type="checkbox">
-            <span>전체 2단계 Reflection 문맥 검수 사용 (12B 모델 권장 · E2B는 OFF 권장)</span>
-          </label>
-          <label class="toggle">
-            <input id="reprocessBypassCache" type="checkbox" checked>
-            <span>기존 번역 캐시 무시하고 새로 번역</span>
-          </label>
-        </div>
+        <details class="pipe-details">
+          <summary>고급 옵션 (번역 모델 · 자막 소스 · 음성인식 · 품질 검수)</summary>
+          <div class="pipe-details-body" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="reprocess-preset-row" role="group" aria-label="재작업 번역 최적화 프리셋">
+              <button type="button" class="lang-profile-btn" data-reprocess-profile="e2b_fast">
+                <div class="lang-profile-head">
+                  <strong>E2B 초고속 · 더빙</strong>
+                  <span class="lang-profile-tag">1줄 병렬</span>
+                </div>
+                <span class="lang-profile-sub">TranslateGemma E2B · Reflection OFF</span>
+              </button>
+              <button type="button" class="lang-profile-btn" data-reprocess-profile="index9b_balanced">
+                <div class="lang-profile-head">
+                  <strong>Index-Translate 9B · 기본</strong>
+                  <span class="lang-profile-tag">1.5배 고속</span>
+                </div>
+                <span class="lang-profile-sub">9B(Q4_K_M) · 영/일/중 고속·저오류</span>
+              </button>
+              <button type="button" class="lang-profile-btn" data-reprocess-profile="gemma12b_balanced">
+                <div class="lang-profile-head">
+                  <strong>Gemma-3 12B 정밀 · 균형</strong>
+                  <span class="lang-profile-tag">문맥 의역</span>
+                </div>
+                <span class="lang-profile-sub">12B · 뉘앙스·자연스러운 구어체 최적</span>
+              </button>
+            </div>
+
+            <div class="reprocess-grid">
+              <div class="field-group" id="reprocessSourceModeGroup">
+                <label for="reprocessSourceMode">자막 소스 방식</label>
+                <select id="reprocessSourceMode">
+                  <option value="asr">AI 음성인식 (자동 · Parakeet/Qwen3/FireRedVAD)</option>
+                  <option value="sidecar">기존 · 유튜브 CC 자막 우선</option>
+                  <option value="hardsub_ocr">화면 박힌 자막 (30fps RapidOCR)</option>
+                </select>
+              </div>
+              <div class="field-group hidden" id="reprocessHardsubBandGroup">
+                <label for="reprocessHardsubBand">하드섭(OCR) 화면 영역</label>
+                <select id="reprocessHardsubBand">
+                  <option value="auto">자동 감지 (하단 우선)</option>
+                  <option value="bottom">화면 하단 자막 영역</option>
+                  <option value="top">화면 상단 자막 영역</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="reprocessAsrPreset">음성 인식(ASR) 프리셋</label>
+                <select id="reprocessAsrPreset"></select>
+              </div>
+              <div class="field-group">
+                <label for="reprocessTranslatorBackend">번역 백엔드</label>
+                <select id="reprocessTranslatorBackend">
+                  <option value="llm_local">로컬 AI 번역 (GGUF/CUDA)</option>
+                  <option value="openai_compat">OpenAI 호환 API (Ollama/LM Studio)</option>
+                  <option value="passthrough">원문만 표시 (번역 안 함)</option>
+                </select>
+              </div>
+              <div class="field-group" id="reprocessLocalModelGroup">
+                <label for="reprocessLocalLlmModel">로컬 번역 모델</label>
+                <select id="reprocessLocalLlmModel"></select>
+              </div>
+              <div class="field-group hidden" id="reprocessRemoteModelGroup">
+                <label for="reprocessLlmModel">외부 API 모델명</label>
+                <input id="reprocessLlmModel" type="text" placeholder="qwen2.5:14b">
+              </div>
+              <div class="field-group">
+                <label for="reprocessKoreanForeignLang">한국어 영상 출력 방식</label>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <label class="toggle" style="margin:0;white-space:nowrap;">
+                    <input id="reprocessKoreanForeignEnabled" type="checkbox">
+                    <span>타국어 듣기</span>
+                  </label>
+                  <select id="reprocessKoreanForeignLang" style="flex:1;">
+                    <option value="en" selected>영어 (en · 기본)</option>
+                    <option value="ja">일본어 (ja)</option>
+                    <option value="zh">중국어 (zh)</option>
+                    <option value="es">스페인어 (es)</option>
+                    <option value="fr">프랑스어 (fr)</option>
+                    <option value="de">독일어 (de)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="reprocess-checks">
+              <label class="toggle">
+                <input id="reprocessSelectiveReflection" type="checkbox" checked>
+                <span>선별 품질 게이트 자동 구제 (위험 문장만 2차 정제 · 권장)</span>
+              </label>
+              <label class="toggle">
+                <input id="reprocessAutoGlossary" type="checkbox" checked>
+                <span>자동 용어집 백그라운드 시딩 (고유명사·전문용어 일관성)</span>
+              </label>
+              <label class="toggle">
+                <input id="reprocessReflectionPass" type="checkbox">
+                <span>전체 2단계 Reflection 문맥 검수 사용 (12B 모델 권장 · E2B는 OFF 권장)</span>
+              </label>
+              <label class="toggle">
+                <input id="reprocessBypassCache" type="checkbox" checked>
+                <span>기존 번역 캐시 무시하고 새로 번역</span>
+              </label>
+            </div>
+          </div>
+        </details>
       </div>
 
       <div class="app-dialog-actions">
@@ -2534,7 +2141,7 @@
   <script src="/static/modules/core-state.js?v=20261124_1"></script>
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261119_1"></script>
-  <script src="/static/modules/batch-studio.js?v=20261129_1"></script>
+  <script src="/static/modules/media-io.js?v=20261129_1"></script>
   <script src="/static/modules/model-manager.js?v=20261122_3"></script>
   <script src="/static/modules/dict-and-vocab.js?v=20261119_1"></script>
   <script src="/static/modules/lexicon-modal.js?v=20261123_3"></script>
