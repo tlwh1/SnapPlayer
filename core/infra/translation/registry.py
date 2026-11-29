@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 import threading
 from typing import Any, Callable, Optional
 
@@ -16,6 +17,25 @@ from core.infra.translation.passthrough_adapter import PassThroughTranslator
 from core.infra.translation.scheduling import ScheduledTranslator, TranslationScheduler
 
 _RETIRED_LOCAL_MODELS = frozenset({"mradermacher/translategemma-4b-it-gguf"})
+_LOCAL_TRANSLATOR_FALLBACK_ORDER = (
+    "IndexTeam/Index-Translate-9B-GGUF",
+    "17slever17/translate-gemma-4-sub-e2b-GGUF",
+    "bullerwins/translategemma-12b-it-GGUF",
+    "unsloth/gemma-3-12b-it-GGUF",
+)
+
+
+def _has_cached_hf_model(cache_dir: Path, repo_id: str) -> bool:
+    snap_root = cache_dir / ("models--" + repo_id.replace("/", "--")) / "snapshots"
+    if not snap_root.is_dir():
+        return False
+    for p in snap_root.rglob("*"):
+        try:
+            if p.is_file() and p.stat().st_size >= 1024 * 1024:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 class TranslatorRegistry:
@@ -133,7 +153,16 @@ class TranslatorRegistry:
 
     def _default_model_for(self, backend: str) -> str:
         if backend == "llm_local":
-            return self._settings.default_local_llm_model
+            preferred = str(self._settings.default_local_llm_model or "IndexTeam/Index-Translate-9B-GGUF").strip()
+            try:
+                cache_dir = self._settings.resolve_path(self._settings.models_cache_dir)
+                if not _has_cached_hf_model(cache_dir, preferred):
+                    for cand in _LOCAL_TRANSLATOR_FALLBACK_ORDER:
+                        if cand.lower() != preferred.lower() and _has_cached_hf_model(cache_dir, cand):
+                            return cand
+            except Exception:
+                pass
+            return preferred
         if backend == "openai_compat":
             return self._settings.llm_model
         return backend

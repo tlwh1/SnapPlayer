@@ -11,8 +11,8 @@ const appStore = window.SubstreamStore.createStore({
     auto: "accurate_v3",
   },
   sampleVideoPath: "",
-  localLlmModel: "unsloth/gemma-3-12b-it-GGUF",
-  defaultLocalLlmModel: "unsloth/gemma-3-12b-it-GGUF",
+  localLlmModel: "IndexTeam/Index-Translate-9B-GGUF",
+  defaultLocalLlmModel: "IndexTeam/Index-Translate-9B-GGUF",
   liveModelDirty: false,
   // Phase 1 일괄 생성 & 큐 상태
   currentJobId: null,

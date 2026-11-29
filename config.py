@@ -67,9 +67,9 @@ class AppSettings(BaseSettings):
     diarizer_max_speakers: int = Field(default=6, ge=2, le=8)
     diarizer_sortformer_model: str = Field(default="nvidia/diar_streaming_sortformer_4spk-v2")
 
-    # 번역 기본 설정 (RTX 4080 실측 승자: llama.cpp CUDA + Gemma-3 12B Q4_K_M GGUF, bnb-4bit 대비 ~10x 고속)
+    # 번역 기본 설정 (RTX 4080 권장: Index-Translate 9B GGUF — 고속·경량 VRAM·정확 일/영/중 자막)
     default_translator: str = Field(default="llm_local")
-    default_local_llm_model: str = Field(default="unsloth/gemma-3-12b-it-GGUF")
+    default_local_llm_model: str = Field(default="IndexTeam/Index-Translate-9B-GGUF")
     default_summary_local_llm_model: str = Field(default="unsloth/Qwen3-4B-Instruct-2507-GGUF")
     default_target_lang: str = Field(default="ko")
 

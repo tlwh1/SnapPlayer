@@ -64,9 +64,9 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
         ModelCatalogSpec(
             model_id="unsloth/gemma-3-12b-it-GGUF",
             category="llm",
-            title="Gemma-3 12B GGUF (고속 CUDA · 기본)",
+            title="Gemma-3 12B GGUF (대용량 범용 · 선택)",
             languages="다국어 → 한국어 문맥 번역",
-            description="llama.cpp CUDA + FlashAttention(q8_0 KV)로 동작하는 기본 초고속 오프라인 번역 모델입니다.",
+            description="llama.cpp CUDA + FlashAttention(q8_0 KV)로 동작하는 대용량 범용 오프라인 번역 모델입니다.",
             approx_gb=7.3,
             preset_id="llm_local",
             is_active_default=("unsloth/gemma-3-12b-it-GGUF" == default_llm_model),
@@ -85,7 +85,7 @@ def build_default_catalog(settings: AppSettings) -> list[ModelCatalogSpec]:
         ModelCatalogSpec(
             model_id="IndexTeam/Index-Translate-9B-GGUF",
             category="llm",
-            title="Index-Translate 9B GGUF (고속 · 일/영/중 균형)",
+            title="Index-Translate 9B GGUF (고속 · 기본 · 일/영/중 균형)",
             languages="일본어 · 영어 · 중국어 등 150개 언어 → 한국어 번역",
             description="Q4_K_M 약 5.8GB의 번역 특화 9B 모델입니다. Gemma-3 12B 대비 ~1.5배 빠르고 VRAM(~7.2GB) 부담이 적으며 일·영·중 자막 정확도가 뛰어납니다.",
             approx_gb=5.8,

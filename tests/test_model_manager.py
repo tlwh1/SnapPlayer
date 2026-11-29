@@ -131,7 +131,7 @@ def test_delete_and_prune_respects_busy_check_and_unloads(tmp_path: Path) -> Non
     """실행 중 삭제 차단(ModelBusyError), 언로드 훅 호출, 기본 외 일괄 정리를 검증합니다."""
     models_dir = tmp_path / "models"
     default_dir = _create_fake_hf_cache(models_dir, "Systran/faster-whisper-large-v3", b"1" * 500)
-    _create_fake_hf_cache(models_dir, "unsloth/gemma-3-12b-it-GGUF", b"2" * 600)
+    _create_fake_hf_cache(models_dir, "IndexTeam/Index-Translate-9B-GGUF", b"2" * 600)
     turbo_dir = _create_fake_hf_cache(models_dir, "deepdml/faster-whisper-large-v3-turbo-ct2", b"3" * 700)
     anime_dir = _create_fake_hf_cache(models_dir, "quantumcookie/anime-whisper-ct2-fp16", b"4" * 800)
 
@@ -163,7 +163,7 @@ def test_delete_and_prune_respects_busy_check_and_unloads(tmp_path: Path) -> Non
     assert not anime_dir.exists()
     # 기본 프리셋 2개는 유지됨
     assert default_dir.exists()
-    assert (models_dir / "models--unsloth--gemma-3-12b-it-GGUF").exists()
+    assert (models_dir / "models--IndexTeam--Index-Translate-9B-GGUF").exists()
 
     with pytest.raises(FileNotFoundError):
         svc.delete_model("deepdml/faster-whisper-large-v3-turbo-ct2")

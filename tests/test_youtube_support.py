@@ -999,6 +999,10 @@ def test_youtube_chapters_translate_endpoint_and_custom_menu_ui(
     cache_repo = SqliteTranslationCache(tmp_path / "chap_cache.db")
     monkeypatch.setattr(server.player_manager, "_cache", cache_repo)
     monkeypatch.setattr(
+        "api.routers.media._resolve_instruct_translator_no_swap",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
         server.player_manager._translator_registry,
         "get_translator",
         lambda _opts: _FakeTranslator(),

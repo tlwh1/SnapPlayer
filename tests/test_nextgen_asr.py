@@ -124,7 +124,7 @@ def test_catalog_and_download_routing_for_nextgen_models(tmp_path: Path, monkeyp
     idx9b = specs["IndexTeam/Index-Translate-9B-GGUF"]
     assert idx9b.category == "llm"
     assert idx9b.preset_id == "llm_local"
-    assert idx9b.is_active_default is False
+    assert idx9b.is_active_default is True
     assert idx9b.approx_gb == 5.8
     assert idx9b.recommended is True
     e2b = specs["17slever17/translate-gemma-4-sub-e2b-GGUF"]

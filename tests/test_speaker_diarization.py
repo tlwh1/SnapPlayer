@@ -446,7 +446,8 @@ def test_player_enable_speaker_analysis_endpoint(tmp_path: Path) -> None:
         enable_speaker_diarization=False,
         chunk_audio_extractor=lambda dst, _f, _s, _d: (dst.write_bytes(dialog_wav.read_bytes()), dst)[1],
     )
-    sess = server.player_manager.create_session(opts)
+    # 백그라운드 ASR/LLM 실모델 자동 다운로드를 일으키지 않고 소급 화자 분석 엔드포인트만 격리 검증
+    sess = server.player_manager.create_session(opts, auto_start=False)
     try:
         sess._segments = [
             SubtitleSegment(index=1, start_sec=0.1, end_sec=1.7, source_text="男1", translated_text="남자1"),

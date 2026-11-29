@@ -972,3 +972,26 @@ def test_multigroup_output_limit_splits_immediately_and_preflight_fastpath(monke
         tr2._proc = None
 
 
+def test_registry_prefers_installed_9b_over_uninstalled_default(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    snap = models_dir / "models--IndexTeam--Index-Translate-9B-GGUF" / "snapshots" / "rev1"
+    snap.mkdir(parents=True, exist_ok=True)
+    gguf_file = snap / "Index-Translate-9B.Q4_K_M.gguf"
+    gguf_file.write_bytes(b"0" * (2 * 1024 * 1024))
+
+    settings = AppSettings(
+        models_cache_dir=models_dir,
+        llama_cpp_dir=tmp_path / "rt",
+        default_local_llm_model="unsloth/gemma-3-12b-it-GGUF",
+    )
+    registry = TranslatorRegistry(settings)
+    tr = registry.get_translator(
+        PipelineOptions(
+            video_path=tmp_path / "v.mp4",
+            translator_backend="llm_local",
+            translator_model=None,
+        )
+    )
+    assert tr.delegate._model_name == "IndexTeam/Index-Translate-9B-GGUF"
+
+

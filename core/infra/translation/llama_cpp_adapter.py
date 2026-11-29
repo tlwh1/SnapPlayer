@@ -51,8 +51,8 @@ from core.runtime_env import release_cuda_memory, select_device
 
 logger = get_logger("substream.translator.llama_cpp")
 
-DEFAULT_GGUF_REPO = "unsloth/gemma-3-12b-it-GGUF"
-DEFAULT_GGUF_FILENAME = "gemma-3-12b-it-Q4_K_M.gguf"
+DEFAULT_GGUF_REPO = "IndexTeam/Index-Translate-9B-GGUF"
+DEFAULT_GGUF_FILENAME = "Index-Translate-9B.Q4_K_M.gguf"
 
 _LLAMA_CPP_RELEASE_TAG = "b12340"
 _LLAMA_CPP_WIN_CUDA_ASSETS = (

@@ -196,7 +196,7 @@ def test_system_status_returns_gpu_and_presets() -> None:
     assert data["recommended_preset_by_lang"]["en"] == "english_fast"
     assert data["defaults"]["asr_preset"] == "accurate_v3"
     assert data["defaults"]["translator"] == "llm_local"
-    assert data["defaults"]["local_llm_model"] == "unsloth/gemma-3-12b-it-GGUF"
+    assert data["defaults"]["local_llm_model"] == "IndexTeam/Index-Translate-9B-GGUF"
 
 
 def test_create_job_rejects_missing_video_file() -> None:
