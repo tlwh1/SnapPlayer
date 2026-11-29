@@ -9722,12 +9722,47 @@ function setupLivePlayerControls() {
       }
 
       if (state.mode !== "player" && !inStageFs) return;
+      const openModal = document.querySelector(".modal-backdrop:not(.hidden)");
+      if (openModal && !inStageFs) return;
       if (isSliderInput) activeEl.blur();
 
       if ((key === "t" || code === "KeyT") && !inStageFs) {
         e.preventDefault();
         e.stopPropagation();
         togglePlayerWideMode();
+        return;
+      }
+
+      if (key === "f" || code === "KeyF") {
+        e.preventDefault();
+        e.stopPropagation();
+        window.__wakeCustomPlayerHud?.();
+        liveOverlayCtrl.toggleFullscreen();
+        return;
+      }
+
+      if (key === "c" || code === "KeyC") {
+        e.preventDefault();
+        e.stopPropagation();
+        window.__wakeCustomPlayerHud?.();
+        const chk = el("liveOverlayEnabled");
+        if (chk) {
+          chk.checked = !chk.checked;
+          liveOverlayCtrl.sync();
+        }
+        return;
+      }
+
+      if (key === "b" || code === "KeyB") {
+        e.preventDefault();
+        e.stopPropagation();
+        const chk = el("liveOverlayEnabled");
+        if (chk && !chk.checked) {
+          chk.checked = true;
+          chk.dispatchEvent(new Event("change"));
+        }
+        liveOverlayCtrl.cycleDisplayMode({ showHudNotice: true });
+        window.__wakeCustomPlayerHud?.();
         return;
       }
 
@@ -9777,27 +9812,6 @@ function setupLivePlayerControls() {
         e.preventDefault();
         e.stopPropagation();
         toggleLivePip();
-      } else if (key === "f" || code === "KeyF") {
-        e.preventDefault();
-        e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
-        liveOverlayCtrl.toggleFullscreen();
-      } else if (key === "c" || code === "KeyC") {
-        e.preventDefault();
-        e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
-        el("liveOverlayEnabled").checked = !el("liveOverlayEnabled").checked;
-        liveOverlayCtrl.sync();
-      } else if (key === "b" || code === "KeyB") {
-        e.preventDefault();
-        e.stopPropagation();
-        const chk = el("liveOverlayEnabled");
-        if (chk && !chk.checked) {
-          chk.checked = true;
-          chk.dispatchEvent(new Event("change"));
-        }
-        liveOverlayCtrl.cycleDisplayMode({ showHudNotice: true });
-        window.__wakeCustomPlayerHud?.();
       } else if (e.key === "[" || e.key === "{" || code === "BracketLeft") {
         e.preventDefault();
         e.stopPropagation();

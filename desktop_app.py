@@ -34,6 +34,86 @@ from core.infra.port_helper import probe_app_health, resolve_server_port
 
 
 BASE_DIR = Path(__file__).resolve().parent
+APP_USER_MODEL_ID = "SnapPlayer.Desktop.App.1"
+APP_ICON_PATH = BASE_DIR / "ui" / "app_icon.ico"
+
+
+def ensure_app_icon(icon_path: Path = APP_ICON_PATH) -> Optional[Path]:
+    """ui/logo.svg 디자인 기반의 다중 해상도 Windows 작업표시줄 아이콘(.ico)을 생성·보장합니다."""
+    if icon_path.is_file() and icon_path.stat().st_size > 1024:
+        return icon_path
+    try:
+        from PIL import Image, ImageDraw
+
+        size = 512
+        scale = size / 40.0
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+
+        # #3b82f6 -> #06b6d4 대각 선형 그라데이션 배경
+        grad = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        px = grad.load()
+        c0 = (59, 130, 246)
+        c1 = (6, 182, 212)
+        denom = float(max(1, (size - 1) * 2))
+        for y in range(size):
+            for x in range(size):
+                t = (x + y) / denom
+                r = int(c0[0] + (c1[0] - c0[0]) * t)
+                g = int(c0[1] + (c1[1] - c0[1]) * t)
+                b = int(c0[2] + (c1[2] - c0[2]) * t)
+                px[x, y] = (r, g, b, 255)
+
+        mask = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [0, 0, size - 1, size - 1],
+            radius=int(round(10 * scale)),
+            fill=255,
+        )
+        img.paste(grad, (0, 0), mask)
+
+        draw = ImageDraw.Draw(img)
+        # 재생 삼각형 (M16 10.5 L26.5 17 L16 23.5 Z)
+        draw.polygon(
+            [
+                (16 * scale, 10.5 * scale),
+                (26.5 * scale, 17 * scale),
+                (16 * scale, 23.5 * scale),
+            ],
+            fill=(255, 255, 255, 255),
+        )
+        # 상단 자막 바 (x=9.5, y=27.5, w=21, h=3, rx=1.5)
+        draw.rounded_rectangle(
+            [9.5 * scale, 27.5 * scale, 30.5 * scale, 30.5 * scale],
+            radius=1.5 * scale,
+            fill=(255, 255, 255, 255),
+        )
+        # 하단 자막 바 (x=13, y=32.5, w=14, h=2.4, opacity=0.65)
+        draw.rounded_rectangle(
+            [13 * scale, 32.5 * scale, 27 * scale, 34.9 * scale],
+            radius=1.2 * scale,
+            fill=(255, 255, 255, int(255 * 0.65)),
+        )
+
+        icon_path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(
+            icon_path,
+            format="ICO",
+            sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (24, 24), (16, 16)],
+        )
+        return icon_path
+    except Exception:
+        return icon_path if icon_path.is_file() else None
+
+
+def _set_windows_app_user_model_id() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.WinDLL("shell32", use_last_error=False).SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        pass
 
 _RESIZE_HIT_TEST = {
     "left": 10,
@@ -175,15 +255,41 @@ class DesktopAppSession:
             return None
 
     def _apply_win32_window_polish(self) -> None:
-        """Windows 프레임리스 창에 둥근 모서리와 작업영역 기준 최대화 보정을 적용합니다."""
+        """Windows 프레임리스 창에 아이콘·둥근 모서리·작업영역 기준 최대화 보정을 적용합니다."""
         if sys.platform != "win32":
             return
+
+        icon_path = ensure_app_icon()
 
         def _apply(native: Any) -> None:
             import ctypes
             import ctypes.wintypes as wt
 
             hwnd = native.Handle.ToInt32()
+            # 작업표시줄 및 Alt+Tab 아이콘 명시적 적용 (WinForms + Win32 WM_SETICON)
+            if icon_path and icon_path.is_file():
+                try:
+                    import System.Drawing as Drawing  # type: ignore
+
+                    native.ShowIcon = True
+                    native.Icon = Drawing.Icon(str(icon_path))
+                except Exception:
+                    pass
+                try:
+                    user32 = ctypes.WinDLL("user32", use_last_error=False)
+                    user32.LoadImageW.argtypes = [
+                        wt.HINSTANCE, wt.LPCWSTR, wt.UINT, ctypes.c_int, ctypes.c_int, wt.UINT,
+                    ]
+                    user32.LoadImageW.restype = wt.HANDLE
+                    hicon_big = user32.LoadImageW(None, str(icon_path), 1, 48, 48, 0x0010)
+                    hicon_sm = user32.LoadImageW(None, str(icon_path), 1, 16, 16, 0x0010)
+                    if hicon_big:
+                        user32.SendMessageW(wt.HWND(hwnd), 0x0080, 1, hicon_big)  # ICON_BIG
+                    if hicon_sm:
+                        user32.SendMessageW(wt.HWND(hwnd), 0x0080, 0, hicon_sm)  # ICON_SMALL
+                except Exception:
+                    pass
+
             # Windows 11 DWM 둥근 모서리(DWMWCP_ROUND=2) 활성화
             try:
                 dwm = ctypes.WinDLL("dwmapi", use_last_error=False)
@@ -192,10 +298,6 @@ class DesktopAppSession:
             except Exception:
                 pass
             # 작업표시줄을 침범하지 않도록 최대화 경계 설정
-            try:
-                import WinForms  # noqa: F401
-            except Exception:
-                pass
             try:
                 screen = native.GetType().Assembly.GetType("System.Windows.Forms.Screen")
                 if screen is not None:
@@ -206,6 +308,21 @@ class DesktopAppSession:
                 pass
 
         self._run_on_ui_thread(_apply)
+
+    def _focus_webview(self) -> None:
+        def _focus(native: Any) -> None:
+            try:
+                native.Activate()
+                native.Focus()
+            except Exception:
+                pass
+
+        self._run_on_ui_thread(_focus)
+        if self.window is not None:
+            try:
+                self.window.evaluate_js("window.focus();")
+            except Exception:
+                pass
 
     def _send_win32_nclbutton(self, hit_code: int) -> None:
         if sys.platform != "win32":
@@ -597,6 +714,8 @@ class WindowBridge:
 
 
 def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = None) -> int:
+    _set_windows_app_user_model_id()
+    icon_path = ensure_app_icon()
     session = DesktopAppSession(restart=restart, preferred_port=preferred_port)
     bridge = WindowBridge(session)
 
@@ -622,6 +741,7 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
         return False
 
     window.events.closing += _on_closing
+    window.events.loaded += lambda: session._focus_webview()
 
     def _bootstrap_worker() -> None:
         session._apply_win32_window_polish()
@@ -639,7 +759,12 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
                 pass
 
     try:
-        webview.start(_bootstrap_worker, gui="edgechromium" if sys.platform == "win32" else None, debug=False)
+        webview.start(
+            _bootstrap_worker,
+            gui="edgechromium" if sys.platform == "win32" else None,
+            debug=False,
+            icon=str(icon_path) if icon_path else None,
+        )
     finally:
         session.cleanup_owner_resources()
     return 0

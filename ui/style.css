@@ -10413,14 +10413,69 @@ body.desktop-app:not(.desktop-fullscreen) .window-resize-edges {
 
 body.desktop-app .app-shell {
   max-width: none;
-  padding: 6px 12px 10px;
+  height: 100vh;
+  padding: 6px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 body.desktop-app .topbar {
+  flex: 0 0 auto;
   user-select: none;
   cursor: default;
   margin-bottom: 6px;
   padding: 5px 10px 5px 12px;
+}
+
+body.desktop-app .player-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+body.desktop-app .player-media-bar {
+  flex: 0 0 auto;
+}
+
+body.desktop-app .player-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+body.desktop-app .player-stage-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+body.desktop-app .live-drop-stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+body.desktop-app .live-video-stage:not(.is-pseudo-fullscreen),
+body.desktop-app .player-grid.is-wide-mode .live-video-stage:not(.is-pseudo-fullscreen) {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  aspect-ratio: auto;
+  max-height: none;
+}
+
+body.desktop-app .player-stage-panel .live-status-strip,
+body.desktop-app .player-stage-panel .live-bottom-controls,
+body.desktop-app .player-stage-panel .buffer-timeline-wrap {
+  flex: 0 0 auto;
+}
+
+body.desktop-app .player-transcript-panel {
+  height: 100%;
+  min-height: 0;
 }
 
 body.desktop-app .app-shell.is-wide-mode .topbar {

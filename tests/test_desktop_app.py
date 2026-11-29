@@ -31,6 +31,8 @@ def test_desktop_shell_dom_and_headless_launcher_present() -> None:
 
     assert "initDesktopShellIntegration" in app_js
     assert "__snapDesktopUpdateShutdown" in app_js
+    assert (ROOT / "ui" / "app_icon.ico").is_file(), "작업표시줄용 ui/app_icon.ico 파일이 존재해야 합니다."
+    assert desktop_app.ensure_app_icon().is_file()
     assert "desktop_app.py" in bat
     assert "pythonw.exe" in bat
     assert "--console" in bat
