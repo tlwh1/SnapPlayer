@@ -166,7 +166,7 @@ function renderSubtitleRow(seg) {
     row.dataset.index = String(seg.index);
     row.innerHTML = `
       <td>${seg.index}</td>
-      <td class="time-cell"><button type="button" class="time-btn">${formatSec(seg.start_sec)}<br>→ ${formatSec(seg.end_sec)}</button> <button type="button" class="card-star-btn batch-star-btn" title="이 문장을 단어장에 스크랩">☆</button></td>
+      <td class="time-cell"><button type="button" class="time-btn">${formatSec(seg.start_sec)}<br>→ ${formatSec(seg.end_sec)}</button> <button type="button" class="card-lexicon-btn batch-lexicon-btn" title="이 대사의 용어·TTS 발음을 통합 사전에 등록">사전+</button> <button type="button" class="card-star-btn batch-star-btn" title="이 문장을 단어장에 스크랩">☆</button></td>
       <td class="src-cell"></td>
       <td><textarea class="ko-editor" rows="2"></textarea></td>
     `;
@@ -176,6 +176,11 @@ function renderSubtitleRow(seg) {
         video.currentTime = seg.start_sec;
         video.play().catch(() => {});
       }
+    });
+    row.querySelector(".batch-lexicon-btn")?.addEventListener("click", (btnEvt) => {
+      btnEvt.stopPropagation();
+      const liveSeg = state.segments.find((s) => s.index === seg.index) || seg;
+      window.SubstreamLexicon?.openQuickAddForSegment?.(liveSeg);
     });
     row.querySelector(".batch-star-btn").addEventListener("click", (btnEvt) => {
       const liveSeg = state.segments.find((s) => s.index === seg.index) || seg;

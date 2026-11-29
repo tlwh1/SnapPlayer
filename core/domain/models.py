@@ -106,6 +106,7 @@ class SubtitleSegment:
     dub_text: str = ""
     # Internal provenance for deferred refinement; never exported in JSON/SRT.
     translation_cache_key: str = field(default="", repr=False, compare=False)
+    corrections: list[dict[str, Any]] = field(default_factory=list, repr=False, compare=False)
 
     @property
     def duration_sec(self) -> float:
@@ -131,6 +132,8 @@ class SubtitleSegment:
             payload["speech_onset_sec"] = round(float(self.speech_onset_sec), 3)
         if self.dub_text:
             payload["dub_text"] = self.dub_text
+        if self.corrections:
+            payload["corrections"] = [dict(c) for c in self.corrections[-6:]]
         return payload
 
 

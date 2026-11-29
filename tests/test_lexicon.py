@@ -603,3 +603,111 @@ def test_lexicon_flexible_spacing_and_builtin_auto_correction(tmp_path: Path) ->
     finally:
         set_default_lexicon_service(prev_svc)
 
+
+def test_lexicon_scan_unhandled_session_impact_and_correction_history(tmp_path: Path) -> None:
+    """세션 영향 자막 수 미리보기, 미등록 용어 스캔, 세그먼트 교정 이력(corrections) 기록을 검증합니다."""
+    import server as srv
+    from core.domain.models import SubtitleSegment
+    from core.service.live_player_service import LivePlayerOptions, LivePlayerSession
+    from config import AppSettings
+
+    repo = SqliteLexiconRepository(tmp_path / "lex_scan.db")
+    svc = LexiconService(repo)
+    repo.upsert_entry(
+        source_lang="en",
+        target_lang="ko",
+        source_term="AlreadyMapped",
+        subtitle_target="이미등록",
+        tts_target="이미등록",
+    )
+
+    sample_segs = [
+        {"index": 1, "source_text": "Use LangGraph with Qdrant and Anthropic.", "translated_text": "LangGraph와 Qdrant 그리고 Anthropic을 사용하세요."},
+        {"index": 2, "source_text": "LangGraph makes workflows easy.", "translated_text": "LangGraph가 워크플로를 쉽게 만듭니다."},
+        {"index": 3, "source_text": "AlreadyMapped is fine.", "translated_text": "이미등록은 괜찮아요."},
+    ]
+
+    # 1) 세션 영향 미리보기(session_impact)
+    prev = svc.preview_transform(
+        source_text="Use LangGraph with Qdrant.",
+        translated_text="LangGraph와 Qdrant를 사용하세요.",
+        source_lang="en",
+        target_lang="ko",
+        draft_entry={
+            "source_term": "LangGraph",
+            "subtitle_target": "랭그래프",
+            "tts_target": "랭그래프",
+        },
+        session_segments=sample_segs,
+    )
+    assert prev["subtitle_after"] == "랭그래프와 Qdrant를 사용하세요."
+    assert prev["session_impact"]["total_segments"] == 3
+    assert prev["session_impact"]["matched_count"] == 2
+    assert prev["session_impact"]["subtitle_change_count"] == 2
+    assert prev["session_impact"]["tts_change_count"] == 2
+
+    # 2) 미등록 용어 스캔: LangGraph(2회), Qdrant(1회)은 잡히고 Anthropic(내장사전)/AlreadyMapped(사용자사전)은 제외되어야 함
+    scanned = svc.scan_unhandled_terms(sample_segs, source_lang="en", target_lang="ko")
+    scanned_terms = {it["term"].lower(): it for it in scanned}
+    assert "langgraph" in scanned_terms
+    assert scanned_terms["langgraph"]["count"] == 2
+    assert scanned_terms["langgraph"]["in_translated"] is True
+    assert "qdrant" in scanned_terms
+    assert "anthropic" not in scanned_terms
+    assert "alreadymapped" not in scanned_terms
+
+    # 3) LivePlayerSession.apply_lexicon_to_segments 교정 이력(corrections) 기록 및 API /scan-unhandled 검증
+    orig_repo, orig_svc = srv.lexicon_repo, srv.lexicon_service
+    srv.lexicon_repo = repo
+    srv.lexicon_service = svc
+    try:
+        client = TestClient(srv.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+        scan_res = client.post(
+            "/api/lexicon/scan-unhandled",
+            json={"segments": sample_segs, "source_lang": "en", "target_lang": "ko"},
+        )
+        assert scan_res.status_code == 200
+        scan_body = scan_res.json()
+        assert scan_body["scanned_segments"] == 3
+        assert any(it["term"] == "LangGraph" for it in scan_body["items"])
+
+        repo.upsert_entry(
+            source_lang="en",
+            target_lang="ko",
+            source_term="LangGraph",
+            subtitle_target="랭그래프",
+            tts_target="랭그래프",
+        )
+        sess = LivePlayerSession(
+            "lex-corr-sess",
+            LivePlayerOptions(video_path=tmp_path / "v.mp4", source_lang="en", target_lang="ko", use_saved_state=False),
+            AppSettings(data_dir=tmp_path / "d2"),
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+        )
+        sess.detected_language = "en"
+        sess._segments = [
+            SubtitleSegment(
+                index=1,
+                start_sec=0.0,
+                end_sec=3.0,
+                source_text="Use LangGraph right now.",
+                translated_text="지금 LangGraph를 쓰세요.",
+                source_lang="en",
+                target_lang="ko",
+            )
+        ]
+        applied = sess.apply_lexicon_to_segments(svc)
+        assert applied["updated_indices"] == [1]
+        corrs = applied["updated_segments"][0]["corrections"]
+        assert len(corrs) == 1
+        assert corrs[0]["kind"] == "lexicon"
+        assert corrs[0]["before"] == "지금 LangGraph를 쓰세요."
+        assert "랭그래프" in corrs[0]["after"]
+        assert any("LangGraph → 랭그래프" in r for r in corrs[0]["rules"])
+    finally:
+        srv.lexicon_repo = orig_repo
+        srv.lexicon_service = orig_svc
+

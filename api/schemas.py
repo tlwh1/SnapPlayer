@@ -135,6 +135,7 @@ class CacheConfigUpdateRequest(BaseModel):
 
 class CreatePlayerSessionRequest(BaseModel):
     video_path: str
+    device: Literal["cpu", "cuda"] = "cuda"
     asr_backend: str = "faster_whisper"
     asr_preset: str = "accurate_v3"
     asr_model: Optional[str] = None
@@ -400,7 +401,9 @@ class TtsCondenseDubRequest(BaseModel):
     source_text: str = Field(..., min_length=1, max_length=1000)
     current_text: str = Field(..., min_length=1, max_length=1000)
     slot_budget_sec: float = Field(..., gt=0.0, le=60.0)
-    raw_duration_sec: float = Field(..., gt=0.0, le=120.0)
+    raw_duration_sec: Optional[float] = Field(default=None, gt=0.0, le=120.0)
+    prediction_voice_id: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    prediction_speed: float = Field(default=_DEFAULT_SETTINGS.default_tts_speed, ge=0.75, le=1.55)
     source_lang: str = Field(default="en", max_length=16)
     target_lang: str = Field(default="ko", max_length=16)
     session_id: Optional[str] = Field(default=None, max_length=128)
@@ -481,7 +484,20 @@ class LexiconPreviewRequest(BaseModel):
     source_lang: str = "en"
     target_lang: str = "ko"
     media_identity: str = ""
+    session_id: Optional[str] = Field(default=None, max_length=128)
+    segments: Optional[list[dict[str, Any]]] = None
     draft_entry: Optional[dict[str, Any]] = None
+
+
+class LexiconScanRequest(BaseModel):
+    """현재 영상 자막에서 사전에 미등록된 외래어·고유명사 후보 스캔 요청."""
+
+    session_id: Optional[str] = Field(default=None, max_length=128)
+    segments: list[dict[str, Any]] = Field(default_factory=list)
+    source_lang: str = "en"
+    target_lang: str = "ko"
+    media_identity: str = ""
+    limit: int = Field(default=24, ge=1, le=60)
 
 
 class LexiconSuggestFromEditRequest(BaseModel):

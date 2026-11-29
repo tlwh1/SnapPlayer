@@ -12,6 +12,7 @@ from fastapi.responses import Response
 from api.schemas import (
     LexiconImportRequest,
     LexiconPreviewRequest,
+    LexiconScanRequest,
     LexiconSuggestFromEditRequest,
     LexiconUpdateRequest,
     LexiconUpsertRequest,
@@ -179,11 +180,30 @@ def delete_lexicon_endpoint(
     }
 
 
+def _resolve_session_segments(
+    srv: Any,
+    session_id: Optional[str],
+    fallback_segments: Optional[list[dict[str, Any]]] = None,
+) -> Optional[list[Any]]:
+    if session_id:
+        sess = srv.player_manager.get_session(session_id)
+        if sess is not None and hasattr(sess, "_segments"):
+            try:
+                with sess._cond:
+                    return list(sess._segments)
+            except Exception:
+                return list(getattr(sess, "_segments", []) or [])
+    if fallback_segments:
+        return list(fallback_segments)
+    return None
+
+
 @router.post("/api/lexicon/preview")
 def preview_lexicon_endpoint(req: LexiconPreviewRequest) -> dict[str, Any]:
-    """현재 사전(및 입력 중인 초안)을 문장에 적용한 자막 표기·TTS 발음 변환 결과를 미리 반환합니다."""
+    """현재 사전(및 입력 중인 초안)을 문장에 적용한 자막 표기·TTS 발음 변환 결과와 세션 영향도를 반환합니다."""
     import server as srv
 
+    session_segments = _resolve_session_segments(srv, req.session_id, req.segments)
     return srv.lexicon_service.preview_transform(
         source_text=req.source_text,
         translated_text=req.translated_text,
@@ -191,7 +211,28 @@ def preview_lexicon_endpoint(req: LexiconPreviewRequest) -> dict[str, Any]:
         target_lang=req.target_lang,
         media_identity=req.media_identity,
         draft_entry=req.draft_entry,
+        session_segments=session_segments,
     )
+
+
+@router.post("/api/lexicon/scan-unhandled")
+def scan_unhandled_lexicon_endpoint(req: LexiconScanRequest) -> dict[str, Any]:
+    """현재 영상 자막에서 사전에 미등록이고 내장 발음 규칙으로도 처리되지 않은 외래어·고유명사를 스캔합니다."""
+    import server as srv
+
+    segs = _resolve_session_segments(srv, req.session_id, req.segments) or []
+    items = srv.lexicon_service.scan_unhandled_terms(
+        segs,
+        source_lang=req.source_lang,
+        target_lang=req.target_lang,
+        media_identity=req.media_identity,
+        max_items=req.limit,
+    )
+    return {
+        "ok": True,
+        "items": items,
+        "scanned_segments": len(segs),
+    }
 
 
 @router.post("/api/lexicon/suggest-from-edit")

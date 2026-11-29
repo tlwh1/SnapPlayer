@@ -429,6 +429,12 @@ function _extractLookupContext(srcHolder) {
     const idx = Number(card.dataset.index);
     const seg = state.liveSegments.find((s) => s.index === idx);
     return {
+      segIndex: idx,
+      seg: seg || {
+        index: idx,
+        source_text: "",
+        translated_text: card.querySelector(".ko-editor")?.value || "",
+      },
       exampleSource: seg?.source_text || "",
       exampleTranslated: seg?.translated_text || card.querySelector(".ko-editor")?.value || "",
       mediaPath: state.liveVideoPath || "",
@@ -442,6 +448,12 @@ function _extractLookupContext(srcHolder) {
     const seg = state.segments.find((s) => s.index === idx);
     const vp = state.activeVideoPath || "";
     return {
+      segIndex: idx,
+      seg: seg || {
+        index: idx,
+        source_text: "",
+        translated_text: row.querySelector(".ko-editor")?.value || "",
+      },
       exampleSource: seg?.source_text || "",
       exampleTranslated: seg?.translated_text || row.querySelector(".ko-editor")?.value || "",
       mediaPath: vp,
@@ -511,6 +523,27 @@ el("dictPopEditKoBtn")?.addEventListener("click", () => {
   }
   if (pop && _dictAnchorRect) _positionDictPopover(pop, _dictAnchorRect);
 });
+if (el("dictPopAddLexiconBtn")) {
+  el("dictPopAddLexiconBtn").addEventListener("click", () => {
+    if (!_dictCurrentEntry) return;
+    const koVal = (el("dictPopGlossaryKo")?.value || _dictCurrentEntry.meaningKo || "").trim();
+    const ctxSeg =
+      _dictLookupContext?.seg ||
+      {
+        index: _dictLookupContext?.segIndex || 0,
+        source_text: _dictCurrentEntry.exampleSource || _dictCurrentEntry.word || "",
+        translated_text: _dictCurrentEntry.exampleTranslated || "",
+        source_lang: _dictCurrentEntry.lang || "",
+      };
+    const word = String(_dictCurrentEntry.word || "").trim();
+    closeDictPopover();
+    window.SubstreamLexicon?.openQuickAddForSegment?.(ctxSeg, {
+      source_term: word,
+      subtitle_target: koVal && koVal.toLowerCase() !== word.toLowerCase() ? koVal : "",
+      tts_target: "",
+    });
+  });
+}
 if (el("dictPopAddGlossaryBtn")) {
   el("dictPopAddGlossaryBtn").addEventListener("click", () => {
     if (_dictCurrentEntry) {

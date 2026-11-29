@@ -2092,6 +2092,25 @@ class LivePlayerSession:
                 )
                 if wrapped and wrapped != orig_ko:
                     seg.translated_text = wrapped
+                    rule_labels: list[str] = []
+                    if seg_changed_ids and hasattr(lexicon_service, "describe_entry_ids"):
+                        rule_labels = lexicon_service.describe_entry_ids(
+                            seg_changed_ids,
+                            source_lang=seg.source_lang or src_lang,
+                            target_lang=seg.target_lang or tgt_lang,
+                            media_identity=media_id,
+                        )
+                    seg.corrections.append(
+                        {
+                            "kind": "lexicon",
+                            "label": "사전 교정",
+                            "before": orig_ko,
+                            "after": wrapped,
+                            "rules": rule_labels,
+                        }
+                    )
+                    if len(seg.corrections) > 8:
+                        seg.corrections = seg.corrections[-8:]
                     updated_subs.append(seg)
                     tts_invalidate.append(int(seg.index))
                     changed_hit_ids.extend(seg_changed_ids)
@@ -2492,8 +2511,20 @@ class LivePlayerSession:
                             and not has_foreign_script_bleed(cleaned, target_lang=tgt_lang)
                         ):
                             cache_writes.append((orig_sub.source_text, cleaned, orig_sub.translation_cache_key))
+                        prev_draft_text = str(target.translated_text or "")
                         target.translated_text = cleaned
                         target.tier = "refined"
+                        if prev_draft_text and prev_draft_text != cleaned:
+                            target.corrections.append(
+                                {
+                                    "kind": "refined",
+                                    "label": "AI 문맥 검수",
+                                    "before": prev_draft_text,
+                                    "after": cleaned,
+                                }
+                            )
+                            if len(target.corrections) > 8:
+                                target.corrections = target.corrections[-8:]
                         updated_events.append(
                             {
                                 "type": "subtitle_update",

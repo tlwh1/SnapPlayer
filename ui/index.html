@@ -1299,6 +1299,7 @@
       <input id="dictPopGlossaryKo" class="dict-glossary-input hidden" type="text" placeholder="한국어 뜻 직접 입력 (Enter 저장)" autocomplete="off">
       <div id="dictPopFootActions" class="dict-foot-actions">
         <div id="dictPopGlossaryRow" class="dict-glossary-row hidden">
+          <button id="dictPopAddLexiconBtn" type="button" class="btn btn-secondary btn-xs" title="자막 표기 · TTS 발음 통합 사전에 바로 등록">🌐 사전+</button>
           <button id="dictPopAddGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="현재 번역 용어집에 추가">+ 용어집</button>
           <button id="dictPopSaveVocabBtn" type="button" class="btn btn-primary btn-xs" title="현재 예문·타임스탬프와 함께 나만의 단어장에 저장">★ 단어장</button>
           <button id="dictPopEditKoBtn" type="button" class="btn btn-secondary btn-xs" title="한국어 뜻 직접 입력/수정">✎ 뜻</button>
@@ -2375,74 +2376,107 @@
           <span class="pill ok">불러오는 중...</span>
         </div>
         <div class="lexicon-pack-actions">
+          <button id="lexScanUnhandledBtn" type="button" class="btn btn-secondary btn-xs" title="현재 영상 자막에서 사전에 없는 영문 고유명사·발음 후보 자동 찾기">🔍 미등록 용어 스캔</button>
           <button id="lexExportJsonBtn" type="button" class="btn btn-secondary btn-xs" title="사전 항목과 교정 피드백 통계를 JSON 팩으로 내보내기">⬇ JSON 내보내기</button>
           <button id="lexImportJsonBtn" type="button" class="btn btn-secondary btn-xs" title="JSON 팩 파일에서 사전 항목 일괄 가져오기">⬆ JSON 가져오기</button>
           <input id="lexImportFileInput" type="file" accept=".json,application/json" class="hidden">
         </div>
       </div>
 
+      <div id="lexScanPanel" class="lex-scan-panel hidden">
+        <div class="lex-scan-head">
+          <span id="lexScanSummary" class="lex-scan-summary">스캔 결과</span>
+          <button id="lexScanCloseBtn" type="button" class="btn btn-secondary btn-xs" aria-label="스캔 패널 닫기">✕</button>
+        </div>
+        <div id="lexScanChips" class="lex-scan-chips"></div>
+      </div>
+
       <div class="lexicon-editor-card">
+        <div id="lexContextBanner" class="lex-context-banner hidden">
+          <div class="lex-context-head">
+            <span id="lexContextLabel" class="lex-context-label">선택한 자막 문맥에서 단어 클릭으로 빠르게 채우기</span>
+            <button id="lexContextClearBtn" type="button" class="lex-sug-close" title="문맥 닫기" aria-label="문맥 닫기">×</button>
+          </div>
+          <div id="lexContextSrcChips" class="lex-token-chips"></div>
+          <div id="lexContextTgtChips" class="lex-token-chips"></div>
+        </div>
+
+        <div class="lex-intent-bar">
+          <div id="lexIntentTabs" class="lex-intent-tabs" role="tablist" aria-label="사전 등록 유형 선택">
+            <button type="button" class="lex-intent-tab is-active" data-lex-intent="both" role="tab" aria-selected="true">💬+🔊 표기 + 발음</button>
+            <button type="button" class="lex-intent-tab" data-lex-intent="tts_only" role="tab" aria-selected="false">🔊 TTS 발음만 교정</button>
+            <button type="button" class="lex-intent-tab" data-lex-intent="subtitle_only" role="tab" aria-selected="false">💬 자막 표기만 교정</button>
+          </div>
+          <span id="lexIntentHint" class="lex-intent-hint">자막에 보일 표기와 더빙 발음을 함께 지정합니다.</span>
+        </div>
+
         <div class="lexicon-form-grid">
-          <div class="lex-field">
-            <label for="lexSrcLangSelect">원본 언어</label>
-            <select id="lexSrcLangSelect" class="overlay-size-select">
-              <option value="en" selected>영어 (en)</option>
-              <option value="ja">일본어 (ja)</option>
-              <option value="zh">중국어 (zh)</option>
-              <option value="ko">한국어 (ko)</option>
-              <option value="auto">모든 언어 (auto)</option>
-            </select>
-          </div>
-          <div class="lex-field">
-            <label for="lexTgtLangSelect">출력 언어</label>
-            <select id="lexTgtLangSelect" class="overlay-size-select">
-              <option value="ko" selected>한국어 (ko)</option>
-              <option value="en">영어 (en)</option>
-              <option value="ja">일본어 (ja)</option>
-              <option value="zh">중국어 (zh)</option>
-            </select>
-          </div>
           <div class="lex-field lex-field-grow">
             <label for="lexSourceTermInput">원문 용어 (Source)</label>
-            <input id="lexSourceTermInput" type="text" placeholder="예: Gemini 4" autocomplete="off">
+            <input id="lexSourceTermInput" type="text" placeholder="예: Gemini 4 (띄어쓰기/하이픈 자동 대응)" autocomplete="off">
           </div>
-          <div class="lex-field lex-field-grow">
+          <div id="lexSubtitleFieldWrap" class="lex-field lex-field-grow">
             <label for="lexSubtitleTargetInput">자막 표기 (Subtitle)</label>
-            <input id="lexSubtitleTargetInput" type="text" placeholder="예: 제미나이 4" autocomplete="off">
+            <input id="lexSubtitleTargetInput" type="text" placeholder="예: 제미나이 4 (비우면 원문 유지)" autocomplete="off">
           </div>
-          <div class="lex-field lex-field-grow">
+          <div id="lexTtsFieldWrap" class="lex-field lex-field-grow">
             <label for="lexTtsTargetInput">TTS 음성 발음 (Spoken)</label>
             <div class="lex-tts-input-row">
               <input id="lexTtsTargetInput" type="text" placeholder="예: 제미나이 포 (비우면 자막 그대로)" autocomplete="off">
               <button id="lexTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="현재 AI 성우로 발음 즉시 미리듣기">🔊 듣기</button>
             </div>
           </div>
-        </div>
-        <div class="lexicon-form-row2">
-          <div class="lex-field lex-field-grow">
-            <label for="lexAvoidInput">오역 금지어 (쉼표 구분, 선택)</label>
-            <input id="lexAvoidInput" type="text" placeholder="예: 제미니4, 제미니 4 (발견 시 자동 교정 + 조사 보정)" autocomplete="off">
-          </div>
-          <div class="lex-field">
-            <label for="lexScopeSelect">적용 범위</label>
-            <select id="lexScopeSelect" class="overlay-size-select">
-              <option value="global" selected>모든 영상 (전역)</option>
-              <option value="media">현재 영상만</option>
-            </select>
-          </div>
-          <div class="lex-field">
-            <label for="lexDomainTagInput">도메인 태그</label>
-            <input id="lexDomainTagInput" type="text" placeholder="예: AI, 카메라" autocomplete="off">
-          </div>
           <div class="lex-form-submit">
             <button id="lexCancelEditBtn" type="button" class="btn btn-secondary btn-sm hidden">취소</button>
-            <button id="lexSaveBtn" type="button" class="btn btn-primary btn-sm">+ 사전에 저장 &amp; 즉시 반영</button>
+            <button id="lexSaveBtn" type="button" class="btn btn-primary btn-sm">+ 저장 &amp; 즉시 반영</button>
           </div>
         </div>
+
+        <details id="lexAdvancedDetails" class="lex-advanced-details">
+          <summary>⚙ 고급 옵션 (언어쌍 · 오역 금지어 · 적용 범위 · 도메인 태그)</summary>
+          <div class="lexicon-form-row2">
+            <div class="lex-field">
+              <label for="lexSrcLangSelect">원본 언어</label>
+              <select id="lexSrcLangSelect" class="overlay-size-select">
+                <option value="en" selected>영어 (en)</option>
+                <option value="ja">일본어 (ja)</option>
+                <option value="zh">중국어 (zh)</option>
+                <option value="ko">한국어 (ko)</option>
+                <option value="auto">모든 언어 (auto)</option>
+              </select>
+            </div>
+            <div class="lex-field">
+              <label for="lexTgtLangSelect">출력 언어</label>
+              <select id="lexTgtLangSelect" class="overlay-size-select">
+                <option value="ko" selected>한국어 (ko)</option>
+                <option value="en">영어 (en)</option>
+                <option value="ja">일본어 (ja)</option>
+                <option value="zh">중국어 (zh)</option>
+              </select>
+            </div>
+            <div class="lex-field lex-field-grow">
+              <label for="lexAvoidInput">오역 금지어 (쉼표 구분, 선택)</label>
+              <input id="lexAvoidInput" type="text" placeholder="예: 제미니4, 제미니 4 (발견 시 자동 교정 + 조사 보정)" autocomplete="off">
+            </div>
+            <div class="lex-field">
+              <label for="lexScopeSelect">적용 범위</label>
+              <select id="lexScopeSelect" class="overlay-size-select">
+                <option value="global" selected>모든 영상 (전역)</option>
+                <option value="media">현재 영상만</option>
+              </select>
+            </div>
+            <div class="lex-field">
+              <label for="lexDomainTagInput">도메인 태그</label>
+              <input id="lexDomainTagInput" type="text" placeholder="예: AI, 카메라" autocomplete="off">
+            </div>
+          </div>
+        </details>
+
         <div class="lexicon-preview-strip">
           <span class="lex-preview-label">실시간 미리보기</span>
           <span class="lex-preview-chip">💬 자막: <strong id="lexPreviewSubtitleOut">예) 제미나이 4</strong></span>
           <span class="lex-preview-chip is-tts">🔊 TTS: <strong id="lexPreviewTtsOut">예) 제미나이 포</strong></span>
+          <span id="lexImpactBadge" class="lex-impact-badge hidden"></span>
         </div>
         <p id="lexiconModalStatus" class="lexicon-status hidden" aria-live="polite"></p>
       </div>
@@ -2463,6 +2497,7 @@
     </div>
   </div>
 
+  <div id="correctionHoverPopover" class="correction-hover-popover hidden" role="tooltip"></div>
   <!-- 공용 인앱 미니 확인/알림 모달 (크롬 네이티브 alert/confirm 대체) -->
   <div id="appDialogModal" class="modal-backdrop app-dialog-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle">
     <div id="appDialogCard" class="modal-dialog modal-dialog-compact">

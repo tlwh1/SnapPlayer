@@ -6217,6 +6217,141 @@ function pushLiveUndoEntry(entry) {
   syncLiveUndoButtonUI();
 }
 
+function recordSegCorrection(seg, item) {
+  if (!seg || !item) return;
+  const before = String(item.before || "").trim();
+  const after = String(item.after || "").trim();
+  if (!before && !after) return;
+  if (before === after) return;
+  if (!Array.isArray(seg.corrections)) seg.corrections = [];
+  const nextEntry = {
+    kind: String(item.kind || "user"),
+    label: String(item.label || "교정"),
+    before,
+    after,
+    rules: Array.isArray(item.rules) ? item.rules.filter(Boolean) : [],
+  };
+  const last = seg.corrections[seg.corrections.length - 1];
+  if (last && last.kind === nextEntry.kind && last.before === nextEntry.before && last.after === nextEntry.after) {
+    return;
+  }
+  seg.corrections.push(nextEntry);
+  if (seg.corrections.length > 8) {
+    seg.corrections = seg.corrections.slice(-8);
+  }
+}
+
+function mergeSegCorrections(prevList, nextList) {
+  const merged = [];
+  const seen = new Set();
+  for (const srcList of [prevList, nextList]) {
+    if (!Array.isArray(srcList)) continue;
+    for (const item of srcList) {
+      if (!item) continue;
+      const key = `${item.kind || ""}|${item.before || ""}|${item.after || ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+  return merged.slice(-8);
+}
+
+function buildCorrectionDiffLinesHtml(beforeText, afterText) {
+  const bTokens = String(beforeText || "").trim().split(/(\s+)/);
+  const aTokens = String(afterText || "").trim().split(/(\s+)/);
+  let prefix = 0;
+  while (prefix < bTokens.length && prefix < aTokens.length && bTokens[prefix] === aTokens[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < bTokens.length - prefix &&
+    suffix < aTokens.length - prefix &&
+    bTokens[bTokens.length - 1 - suffix] === aTokens[aTokens.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const renderHighlighted = (tokens, tagName) => {
+    const midEnd = tokens.length - suffix;
+    const head = escapeHtml(tokens.slice(0, prefix).join(""));
+    const mid = escapeHtml(tokens.slice(prefix, midEnd).join(""));
+    const tail = escapeHtml(tokens.slice(midEnd).join(""));
+    return `${head}${mid ? `<${tagName}>${mid}</${tagName}>` : ""}${tail}`;
+  };
+  return (
+    `<div class="corr-diff-row">` +
+      `<div class="corr-diff-before">전: ${renderHighlighted(bTokens, "del")}</div>` +
+      `<div class="corr-diff-after">후: ${renderHighlighted(aTokens, "ins")}</div>` +
+    `</div>`
+  );
+}
+
+function syncCardCorrectionTag(card, seg) {
+  const idxBadge = card?.querySelector?.(".transcript-card-head .hint-text");
+  if (!idxBadge) return;
+  const items = Array.isArray(seg?.corrections) ? seg.corrections : [];
+  const hasInfo = items.length > 0;
+  idxBadge.classList?.toggle?.("has-correction-info", hasInfo);
+  if (hasInfo) {
+    idxBadge.tabIndex = 0;
+    const latest = items[items.length - 1];
+    const ruleTxt = latest.rules?.length ? ` [${latest.rules.join(", ")}]` : "";
+    idxBadge.title = `${latest.label}${ruleTxt}\n전: ${latest.before}\n후: ${latest.after}`;
+  } else {
+    idxBadge.removeAttribute?.("tabindex");
+    idxBadge.title = "";
+  }
+}
+
+function hideCorrectionHoverPopover() {
+  el("correctionHoverPopover")?.classList?.add?.("hidden");
+}
+
+function showCorrectionHoverPopover(badgeEl, segIndex) {
+  const pop = el("correctionHoverPopover");
+  if (!pop || !badgeEl) return;
+  const seg = state.liveSegments.find((s) => s.index === Number(segIndex));
+  const items = Array.isArray(seg?.corrections) ? seg.corrections : [];
+  if (!items.length) {
+    hideCorrectionHoverPopover();
+    return;
+  }
+  const rowsHtml = [...items]
+    .reverse()
+    .map((it) => {
+      const kindCls = it.kind === "lexicon" ? "is-lexicon" : it.kind === "user" ? "is-user" : "";
+      const kindIcon = it.kind === "lexicon" ? "🌐" : it.kind === "user" ? "✎" : "✨";
+      const rulesHtml = (it.rules || [])
+        .map((r) => `<span class="corr-rule-chip">${escapeHtml(r)}</span>`)
+        .join("");
+      return (
+        `<div class="corr-item">` +
+          `<div class="corr-item-head">` +
+            `<span class="corr-kind-badge ${kindCls}">${kindIcon} ${escapeHtml(it.label || "교정")}</span>` +
+            `${rulesHtml}` +
+          `</div>` +
+          `${buildCorrectionDiffLinesHtml(it.before, it.after)}` +
+        `</div>`
+      );
+    })
+    .join("");
+  pop.innerHTML = `<div class="corr-hover-title">#${Number(segIndex)} 교정 내역 (${items.length}건)</div>${rowsHtml}`;
+  pop.classList.remove("hidden");
+
+  const rect = badgeEl.getBoundingClientRect?.();
+  if (!rect) return;
+  const popWidth = Math.min(390, (window.innerWidth || 800) - 24);
+  const popHeight = Math.min(pop.offsetHeight || 180, 320);
+  let left = Math.min(Math.max(12, rect.right - popWidth), Math.max(12, (window.innerWidth || 800) - popWidth - 12));
+  let top = rect.bottom + 6;
+  if (top + popHeight > (window.innerHeight || 720) - 12 && rect.top - popHeight - 6 > 12) {
+    top = rect.top - popHeight - 6;
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
 function setLiveCardEditedMark(card, segIndex, edited, tier = "final") {
   if (!card) return;
   if (edited) {
@@ -6236,6 +6371,8 @@ function setLiveCardEditedMark(card, segIndex, edited, tier = "final") {
       ? `#${segIndex} · 검수됨`
       : `#${segIndex}`;
   }
+  const seg = state.liveSegments.find((s) => s.index === Number(segIndex));
+  if (seg) syncCardCorrectionTag(card, seg);
 }
 
 async function undoLastLiveEdit() {
@@ -6376,6 +6513,14 @@ const inlineSpeakerToggleCtrl = (() => {
     seg.speaker_gender = resolvedGender;
     seg.voice_id = resolvedVoice;
     seg.tier = "final";
+    if (prevSnapshot.speaker_gender !== resolvedGender || prevSnapshot.speaker !== nextSpeaker) {
+      recordSegCorrection(seg, {
+        kind: "user",
+        label: "화자·성별 변경",
+        before: `${prevSnapshot.speaker || "화자"} (${prevSnapshot.speaker_gender || "auto"})`,
+        after: `${nextSpeaker || "화자"} (${resolvedGender})`,
+      });
+    }
 
     setLiveCardEditedMark(card, seg.index, true, "final");
     syncLiveSpeakerBadges();
@@ -6414,23 +6559,47 @@ function upsertLiveTranscriptCard(seg) {
   const hadMultiSpeaker = hasMultipleSpeakers(state.liveSegments);
   const existingIdx = state.liveSegments.findIndex((s) => s.index === seg.index);
   if (existingIdx >= 0) {
+    const prevSeg = state.liveSegments[existingIdx];
     const existingCard = wrap.querySelector(`.transcript-card[data-index="${seg.index}"]`);
+    const prevText = String(prevSeg.translated_text || "").trim();
+    const nextText = String(seg.translated_text || "").trim();
+    const mergedCorrections = mergeSegCorrections(prevSeg.corrections, seg.corrections);
     if (existingCard?.dataset.userEdited === "1") {
       // 사용자가 실시간 교정한 카드는 서버 비동기 업데이트가 번역·원문·화자를 덮어쓰지 않도록 유지
       state.liveSegments[existingIdx] = {
         ...seg,
-        speaker: state.liveSegments[existingIdx].speaker,
-        speaker_gender: state.liveSegments[existingIdx].speaker_gender,
-        voice_id: state.liveSegments[existingIdx].voice_id,
-        source_text: state.liveSegments[existingIdx].source_text,
-        translated_text: state.liveSegments[existingIdx].translated_text,
+        speaker: prevSeg.speaker,
+        speaker_gender: prevSeg.speaker_gender,
+        voice_id: prevSeg.voice_id,
+        source_text: prevSeg.source_text,
+        translated_text: prevSeg.translated_text,
         tier: "final",
+        corrections: mergedCorrections,
       };
     } else {
-      state.liveSegments[existingIdx] = { ...seg };
+      state.liveSegments[existingIdx] = {
+        ...seg,
+        corrections: mergedCorrections,
+      };
+      if (
+        prevText &&
+        nextText &&
+        prevText !== nextText &&
+        (!Array.isArray(seg.corrections) || !seg.corrections.length)
+      ) {
+        recordSegCorrection(state.liveSegments[existingIdx], {
+          kind: seg.tier === "refined" ? "refined" : "auto",
+          label: seg.tier === "refined" ? "AI 문맥 검수" : "번역 교정",
+          before: prevText,
+          after: nextText,
+        });
+      }
     }
   } else {
-    state.liveSegments.push({ ...seg });
+    state.liveSegments.push({
+      ...seg,
+      corrections: Array.isArray(seg.corrections) ? [...seg.corrections] : [],
+    });
     state.liveSegments.sort((a, b) => a.start_sec - b.start_sec);
   }
   const hasMultiSpeakerNow = hasMultipleSpeakers(state.liveSegments);
@@ -6490,6 +6659,11 @@ function upsertLiveTranscriptCard(seg) {
         buttonEl: btnEvt.currentTarget,
       });
     });
+    const statusBadge = card.querySelector(".transcript-card-head .hint-text");
+    statusBadge?.addEventListener("mouseenter", () => showCorrectionHoverPopover(statusBadge, card.dataset.index));
+    statusBadge?.addEventListener("mouseleave", hideCorrectionHoverPopover);
+    statusBadge?.addEventListener("focus", () => showCorrectionHoverPopover(statusBadge, card.dataset.index));
+    statusBadge?.addEventListener("blur", hideCorrectionHoverPopover);
 
     const srcBox = card.querySelector(".transcript-src");
     const srcEditor = card.querySelector(".src-editor");
@@ -6515,6 +6689,12 @@ function upsertLiveTranscriptCard(seg) {
         });
         target.source_text = nextSrc;
         target.tier = "final";
+        recordSegCorrection(target, {
+          kind: "user",
+          label: "직접 교정 (원문)",
+          before: prevSrc,
+          after: nextSrc,
+        });
         setLiveCardEditedMark(card, seg.index, true, "final");
         renderSourceTextTokens(
           srcBox,
@@ -6590,6 +6770,12 @@ function upsertLiveTranscriptCard(seg) {
       });
       target.translated_text = nextVal;
       target.tier = "final";
+      recordSegCorrection(target, {
+        kind: "user",
+        label: "직접 교정 (번역)",
+        before: prevVal,
+        after: nextVal,
+      });
       setLiveCardEditedMark(card, seg.index, true, "final");
       liveOverlayCtrl.sync();
       queueLiveSegmentPatch(seg.index, { translated_text: nextVal }, { immediate: true, syncSidecars: false, invalidateTts: true });
@@ -6716,8 +6902,11 @@ function upsertLiveTranscriptCard(seg) {
   card.classList.toggle("is-refined-tier", tier === "refined");
   const idxBadge = card.querySelector(".transcript-card-head .hint-text");
   if (idxBadge) {
+    const hasLexCorrection = Array.isArray(effectiveSeg.corrections) && effectiveSeg.corrections.some((c) => c.kind === "lexicon");
     if (card.dataset.userEdited === "1") {
       idxBadge.textContent = `#${effectiveSeg.index} · 교정됨`;
+    } else if (hasLexCorrection) {
+      idxBadge.textContent = `#${effectiveSeg.index} · 사전교정`;
     } else if (tier === "draft") {
       idxBadge.textContent = `#${effectiveSeg.index} · 다듬는 중`;
     } else if (tier === "refined") {
@@ -6727,6 +6916,7 @@ function upsertLiveTranscriptCard(seg) {
     } else {
       idxBadge.textContent = `#${effectiveSeg.index}`;
     }
+    syncCardCorrectionTag(card, effectiveSeg);
   }
 
   const q = (state.liveSearchQuery || "").trim().toLowerCase();
@@ -12433,6 +12623,7 @@ el("videoPreview")?.addEventListener("timeupdate", () => {
 window.SubstreamLexicon?.initLexiconManager?.({
   getActiveSessionId: () => state.liveSessionId || state.liveExportSessionId || null,
   getCurrentMediaIdentity: () => state.liveVideoPath || "",
+  getCurrentSegments: () => (state.liveSegments?.length ? state.liveSegments : state.segments),
   getDefaultSourceLang: () => {
     const raw = String(state.liveDetectedLanguage || el("playerSourceLang")?.value || "en").trim().toLowerCase();
     return raw && raw !== "auto" ? raw : "en";
@@ -12448,8 +12639,15 @@ window.SubstreamLexicon?.initLexiconManager?.({
   onAppliedToSession: (applied) => {
     if (!applied) return;
     const updSegs = Array.isArray(applied.updated_segments) ? applied.updated_segments : [];
+    const wrap = el("liveTranscriptWrap");
     for (const seg of updSegs) {
       upsertLiveTranscriptCard(seg);
+      const card = wrap?.querySelector?.(`.transcript-card[data-index="${seg.index}"]`);
+      if (card?.classList) {
+        card.classList.remove("is-lexicon-flash");
+        void card.offsetWidth;
+        card.classList.add("is-lexicon-flash");
+      }
     }
     const ttsIndices = Array.isArray(applied.tts_invalidate_indices) ? applied.tts_invalidate_indices : [];
     if (ttsIndices.length && typeof liveTtsDubber?.invalidateSegments === "function") {

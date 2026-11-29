@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 import threading
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from core.domain.lexicon import (
     LexiconEntry,
@@ -441,6 +441,31 @@ class LexiconService:
             self.record_entry_hits(hit_ids)
         return fixed, hit_ids
 
+    def describe_entry_ids(
+        self,
+        entry_ids: Sequence[int],
+        *,
+        source_lang: Optional[str] = "auto",
+        target_lang: Optional[str] = "ko",
+        media_identity: str = "",
+    ) -> list[str]:
+        """주어진 사전 ID 목록에 대한 사람 친화적 변경 규칙 라벨(`원문 → 자막`)을 반환합니다."""
+        wanted = {int(eid) for eid in entry_ids if int(eid) > 0}
+        if not wanted:
+            return []
+        rules = self._get_compiled_rules(source_lang, target_lang, media_identity=media_identity)
+        labels: list[str] = []
+        for rule in rules:
+            if int(rule.entry.id) in wanted:
+                src = rule.entry.source_term.strip()
+                sub = rule.entry.subtitle_target.strip()
+                tts = rule.entry.effective_tts_target.strip()
+                if tts and tts != sub:
+                    labels.append(f"{src} → {sub} (🔊 {tts})")
+                else:
+                    labels.append(f"{src} → {sub}")
+        return labels
+
     def build_tts_pronunciation_map(
         self,
         *,
@@ -470,6 +495,88 @@ class LexiconService:
                     out.setdefault(av.strip(), spoken)
         return out
 
+    def _compile_draft_entry(
+        self,
+        draft_entry: Optional[Mapping[str, Any]],
+        target_lang: Optional[str],
+    ) -> Optional[dict[str, Any]]:
+        if not isinstance(draft_entry, Mapping):
+            return None
+        d_src = str(draft_entry.get("source_term") or "").strip()
+        d_sub = str(draft_entry.get("subtitle_target") or "").strip() or d_src
+        d_tts = str(draft_entry.get("tts_target") or "").strip() or d_sub
+        d_av = parse_avoid_variants(draft_entry.get("avoid_variants"))
+        is_ko_tgt = normalize_lexicon_lang(target_lang, default="ko") == "ko"
+        if not d_src and not d_sub and not d_tts:
+            return None
+        av_pats = [
+            _build_term_pattern(av, allow_korean_josa_tail=is_ko_tgt)
+            for av in sorted(d_av, key=len, reverse=True)
+            if av.strip()
+        ]
+        src_pat = _build_term_pattern(d_src) if d_src else None
+        src_in_tgt_pat = _build_term_pattern(d_src, allow_korean_josa_tail=is_ko_tgt) if d_src else None
+        sub_in_tgt_pat = _build_term_pattern(d_sub, allow_korean_josa_tail=is_ko_tgt) if d_sub else None
+        tts_extra: dict[str, str] = {}
+        if d_sub and d_tts and d_sub.lower() != d_tts.lower():
+            tts_extra[d_sub] = d_tts
+        if d_src and d_tts and d_src.lower() != d_tts.lower():
+            tts_extra[d_src] = d_tts
+        for av in d_av:
+            if av.lower() != d_tts.lower():
+                tts_extra[av] = d_tts
+        return {
+            "d_src": d_src,
+            "d_sub": d_sub,
+            "d_tts": d_tts,
+            "d_av": d_av,
+            "is_ko_tgt": is_ko_tgt,
+            "src_pat": src_pat,
+            "src_in_tgt_pat": src_in_tgt_pat,
+            "sub_in_tgt_pat": sub_in_tgt_pat,
+            "av_pats": av_pats,
+            "tts_extra": tts_extra,
+        }
+
+    def _apply_draft_to_text(
+        self,
+        src: str,
+        sub_out: str,
+        compiled_draft: Optional[dict[str, Any]],
+    ) -> tuple[str, bool]:
+        if not compiled_draft:
+            return sub_out, False
+        d_src = compiled_draft["d_src"]
+        d_sub = compiled_draft["d_sub"]
+        is_ko_tgt = compiled_draft["is_ko_tgt"]
+        src_pat = compiled_draft["src_pat"]
+        src_in_tgt_pat = compiled_draft["src_in_tgt_pat"]
+        sub_in_tgt_pat = compiled_draft["sub_in_tgt_pat"]
+        matched = False
+        if src_pat is not None and src and src_pat.search(src):
+            matched = True
+            for av_pat in compiled_draft["av_pats"]:
+                if av_pat.search(sub_out):
+                    sub_out = (
+                        sub_with_korean_josa(av_pat, lambda _m, rep=d_sub: rep, sub_out)
+                        if is_ko_tgt
+                        else av_pat.sub(d_sub, sub_out)
+                    )
+            if d_src.lower() != d_sub.lower() and src_in_tgt_pat is not None and src_in_tgt_pat.search(sub_out):
+                sub_out = (
+                    sub_with_korean_josa(src_in_tgt_pat, lambda _m, rep=d_sub: rep, sub_out)
+                    if is_ko_tgt
+                    else src_in_tgt_pat.sub(d_sub, sub_out)
+                )
+        if not matched:
+            if any(av_pat.search(sub_out) for av_pat in compiled_draft["av_pats"]):
+                matched = True
+            elif src_in_tgt_pat is not None and src_in_tgt_pat.search(sub_out):
+                matched = True
+            elif sub_in_tgt_pat is not None and sub_in_tgt_pat.search(sub_out):
+                matched = True
+        return sub_out, matched
+
     def preview_transform(
         self,
         *,
@@ -479,70 +586,193 @@ class LexiconService:
         target_lang: Optional[str] = "ko",
         media_identity: str = "",
         draft_entry: Optional[dict[str, Any]] = None,
+        session_segments: Optional[Sequence[Any]] = None,
     ) -> dict[str, Any]:
-        """현재 사전(+ 선택적 미저장 초안)을 적용한 최종 자막 표기와 TTS 발음 텍스트를 시뮬레이션합니다."""
+        """현재 사전(+ 선택적 미저장 초안)을 적용한 최종 자막 표기, TTS 발음 텍스트, 세션 영향도를 시뮬레이션합니다."""
         from core.service.tts_dubbing_service import normalize_tts_text
 
+        norm_tgt = normalize_lexicon_lang(target_lang, default="ko")
         src = str(source_text or "").strip()
         sub_in = str(translated_text or src).strip()
         sub_out, hit_ids = self.apply_subtitle_corrections(
             src,
             sub_in,
             source_lang=source_lang,
-            target_lang=target_lang,
+            target_lang=norm_tgt,
             media_identity=media_identity,
             record_hits=False,
         )
         tts_map = self.build_tts_pronunciation_map(
-            target_lang=target_lang,
+            target_lang=norm_tgt,
             source_lang=source_lang,
             media_identity=media_identity,
         )
 
-        # 모달에서 아직 저장 전 입력 중인 초안(draft_entry)도 즉시 시뮬레이션 반영
-        if isinstance(draft_entry, dict):
-            d_src = str(draft_entry.get("source_term") or "").strip()
-            d_sub = str(draft_entry.get("subtitle_target") or "").strip() or d_src
-            d_tts = str(draft_entry.get("tts_target") or "").strip() or d_sub
-            d_av = parse_avoid_variants(draft_entry.get("avoid_variants"))
-            is_ko_tgt = normalize_lexicon_lang(target_lang, default="ko") == "ko"
-            if d_src and _build_term_pattern(d_src).search(src):
-                for av in sorted(d_av, key=len, reverse=True):
-                    av_pat = _build_term_pattern(av, allow_korean_josa_tail=is_ko_tgt)
-                    if av_pat.search(sub_out):
-                        sub_out = (
-                            sub_with_korean_josa(av_pat, lambda _m, rep=d_sub: rep, sub_out)
-                            if is_ko_tgt
-                            else av_pat.sub(d_sub, sub_out)
-                        )
-                if d_src.lower() != d_sub.lower():
-                    s_pat = _build_term_pattern(d_src, allow_korean_josa_tail=is_ko_tgt)
-                    if s_pat.search(sub_out):
-                        sub_out = (
-                            sub_with_korean_josa(s_pat, lambda _m, rep=d_sub: rep, sub_out)
-                            if is_ko_tgt
-                            else s_pat.sub(d_sub, sub_out)
-                        )
-            if d_sub and d_tts and d_sub.lower() != d_tts.lower():
-                tts_map[d_sub] = d_tts
-            if d_src and d_tts and d_src.lower() != d_tts.lower():
-                tts_map[d_src] = d_tts
-            for av in d_av:
-                if av.lower() != d_tts.lower():
-                    tts_map[av] = d_tts
+        # 모달/퀵 등록 바에서 입력 중인 초안(draft_entry)을 즉시 시뮬레이션 반영
+        compiled_draft = self._compile_draft_entry(draft_entry, norm_tgt)
+        if compiled_draft:
+            sub_out, _ = self._apply_draft_to_text(src, sub_out, compiled_draft)
+            tts_map.update(compiled_draft["tts_extra"])
 
         tts_out = normalize_tts_text(
             sub_out,
-            lang=normalize_lexicon_lang(target_lang, default="ko"),
+            lang=norm_tgt,
             custom_pronunciations=tts_map,
         )
-        return {
+        result: dict[str, Any] = {
             "source_text": src,
             "subtitle_before": sub_in,
             "subtitle_after": sub_out,
             "tts_text": tts_out,
             "matched_entry_ids": hit_ids,
         }
+
+        if session_segments is not None and compiled_draft:
+            base_tts_map = self.build_tts_pronunciation_map(
+                target_lang=norm_tgt,
+                source_lang=source_lang,
+                media_identity=media_identity,
+            )
+            matched_cnt = 0
+            sub_chg_cnt = 0
+            tts_chg_cnt = 0
+            total_segs = 0
+            for seg in session_segments:
+                total_segs += 1
+                s_src = str(seg.get("source_text", "") if isinstance(seg, Mapping) else getattr(seg, "source_text", "") or "").strip()
+                s_tgt = str(seg.get("translated_text", "") if isinstance(seg, Mapping) else getattr(seg, "translated_text", "") or "").strip()
+                if not s_src and not s_tgt:
+                    continue
+                after_sub, matched = self._apply_draft_to_text(s_src, s_tgt or s_src, compiled_draft)
+                if not matched:
+                    continue
+                matched_cnt += 1
+                if s_tgt and after_sub != s_tgt:
+                    sub_chg_cnt += 1
+                if compiled_draft["tts_extra"]:
+                    before_tts = normalize_tts_text(s_tgt or s_src, lang=norm_tgt, custom_pronunciations=base_tts_map)
+                    after_tts = normalize_tts_text(after_sub, lang=norm_tgt, custom_pronunciations=tts_map)
+                    if after_tts != before_tts:
+                        tts_chg_cnt += 1
+            result["session_impact"] = {
+                "total_segments": total_segs,
+                "matched_count": matched_cnt,
+                "subtitle_change_count": sub_chg_cnt,
+                "tts_change_count": tts_chg_cnt,
+            }
+        return result
+
+    def scan_unhandled_terms(
+        self,
+        segments: Sequence[Any],
+        *,
+        source_lang: Optional[str] = "en",
+        target_lang: Optional[str] = "ko",
+        media_identity: str = "",
+        max_items: int = 24,
+    ) -> list[dict[str, Any]]:
+        """현재 영상 자막에서 사전에 미등록이고 내장 발음 정규화 후에도 남는 외래어·고유명사 후보를 스캔합니다."""
+        from core.infra.tts.pronunciation_ko import (
+            extract_unhandled_latin_tokens,
+            normalize_ko_tts_pronunciation,
+        )
+
+        norm_src = normalize_lexicon_lang(source_lang, default="en")
+        norm_tgt = normalize_lexicon_lang(target_lang, default="ko")
+        tts_map = self.build_tts_pronunciation_map(
+            target_lang=norm_tgt,
+            source_lang=norm_src,
+            media_identity=media_identity,
+        )
+        rules = self._get_compiled_rules(norm_src, norm_tgt, media_identity=media_identity)
+        registered_lows = {r.entry.source_term.strip().lower() for r in rules if r.entry.source_term.strip()}
+        stop_lows = {
+            "the", "and", "but", "for", "with", "from", "that", "this", "these", "those",
+            "you", "your", "are", "was", "were", "have", "has", "had", "not", "can",
+            "will", "just", "now", "here", "there", "when", "what", "why", "how",
+        }
+
+        buckets: dict[str, dict[str, Any]] = {}
+        for seg in segments:
+            idx = int(seg.get("index", 0) if isinstance(seg, Mapping) else getattr(seg, "index", 0) or 0)
+            s_src = str(seg.get("source_text", "") if isinstance(seg, Mapping) else getattr(seg, "source_text", "") or "").strip()
+            s_tgt = str(seg.get("translated_text", "") if isinstance(seg, Mapping) else getattr(seg, "translated_text", "") or "").strip()
+            if not s_src and not s_tgt:
+                continue
+
+            found_in_seg: dict[str, bool] = {}
+            if norm_tgt == "ko" and s_tgt:
+                normed = normalize_ko_tts_pronunciation(
+                    s_tgt,
+                    custom_pronunciations=tts_map,
+                    convert_numbers=False,
+                )
+                for tok in extract_unhandled_latin_tokens(normed):
+                    low = tok.lower()
+                    if low in registered_lows or low in stop_lows:
+                        continue
+                    found_in_seg[low] = True
+                    bucket = buckets.get(low)
+                    if bucket is None:
+                        buckets[low] = {
+                            "term": tok,
+                            "count": 0,
+                            "in_translated": True,
+                            "sample_index": idx,
+                            "sample_source": s_src,
+                            "sample_translated": s_tgt,
+                        }
+                    else:
+                        bucket["in_translated"] = True
+                        if tok[:1].isupper() and not bucket["term"][:1].isupper():
+                            bucket["term"] = tok
+
+            # 원문에 등장한 고유명사 구절 중 번역문에 한글/영문 규칙 없이 미등록된 후보 보강
+            if s_src:
+                for m in _PROPER_PHRASE_RE.finditer(s_src):
+                    phrase = m.group(0).strip(".,?!'\" ")
+                    parts = phrase.split()
+                    while len(parts) >= 2 and parts[0].lower() in _EN_SENTENCE_STARTERS:
+                        parts.pop(0)
+                    phrase = " ".join(parts).strip(".,?!'\" ")
+                    low = phrase.lower()
+                    if len(phrase) < 3 or low in registered_lows or low in stop_lows or low in _EN_SENTENCE_STARTERS:
+                        continue
+                    if " " not in phrase and norm_tgt == "ko":
+                        norm_phrase = normalize_ko_tts_pronunciation(
+                            f"{phrase} 테스트",
+                            custom_pronunciations=tts_map,
+                            convert_numbers=False,
+                        )
+                        if not extract_unhandled_latin_tokens(norm_phrase):
+                            continue
+                    if low not in found_in_seg:
+                        found_in_seg[low] = low in (s_tgt or "").lower()
+                        bucket = buckets.get(low)
+                        if bucket is None:
+                            buckets[low] = {
+                                "term": phrase,
+                                "count": 0,
+                                "in_translated": found_in_seg[low],
+                                "sample_index": idx,
+                                "sample_source": s_src,
+                                "sample_translated": s_tgt,
+                            }
+
+            for low in found_in_seg:
+                if low in buckets:
+                    buckets[low]["count"] += 1
+
+        items = sorted(
+            buckets.values(),
+            key=lambda b: (
+                0 if b["in_translated"] else 1,
+                -int(b["count"]),
+                -len(b["term"]),
+                b["term"].lower(),
+            ),
+        )
+        return items[: max(1, min(int(max_items), 60))]
 
     def get_asr_hotwords(
         self,

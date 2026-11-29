@@ -1947,3 +1947,86 @@ test("createSummaryController defaults to compact 1-2 line TOC view and toggles 
   assert.ok(wrapEl.innerHTML.includes("summary-takeaways-card"));
   assert.ok(wrapEl.innerHTML.includes("summary-keyword-row"));
 });
+
+test("SubstreamLexicon supports 3-intent payload resolution, token chips, scan/quick-add markup, and correction hover popover", () => {
+  const repoRoot = path.resolve(__dirname, "..");
+  const indexHtml = fs.readFileSync(path.join(repoRoot, "ui/index.html"), "utf8");
+  const lexJs = fs.readFileSync(path.join(repoRoot, "ui/modules/lexicon-modal.js"), "utf8");
+
+  for (const id of [
+    "dictPopAddLexiconBtn",
+    "lexScanUnhandledBtn",
+    "lexScanPanel",
+    "lexContextBanner",
+    "lexIntentTabs",
+    "lexAdvancedDetails",
+    "lexImpactBadge",
+    "correctionHoverPopover",
+  ]) {
+    assert.ok(indexHtml.includes(id), `Expected markup id ${id} in ui/index.html`);
+  }
+
+  const lexCtx = vm.createContext({
+    console,
+    setTimeout,
+    clearTimeout,
+    document: { getElementById: () => null },
+  });
+  lexCtx.globalThis = lexCtx;
+  vm.runInContext(lexJs, lexCtx);
+
+  const tokens = lexCtx.SubstreamLexicon.buildTokenChips("Try Gemini 4 with LangGraph today.", { isSource: true });
+  assert.ok(tokens.includes("Gemini 4"));
+  assert.ok(tokens.includes("LangGraph"));
+
+  assert.equal(
+    lexCtx.SubstreamLexicon.inferLexiconIntent({ source_term: "Mythos", subtitle_target: "Mythos", tts_target: "미도스" }),
+    "tts_only"
+  );
+  assert.equal(
+    lexCtx.SubstreamLexicon.inferLexiconIntent({ source_term: "wide angle", subtitle_target: "광각", tts_target: "" }),
+    "subtitle_only"
+  );
+
+  const ttsOnlyResolved = lexCtx.SubstreamLexicon.resolveFormPayloadByIntent(
+    { source_term: "Mythos", subtitle_target: "", tts_target: "미도스" },
+    "tts_only"
+  );
+  assert.equal(ttsOnlyResolved.subtitle_target, "Mythos");
+  assert.equal(ttsOnlyResolved.tts_target, "미도스");
+
+  const subOnlyResolved = lexCtx.SubstreamLexicon.resolveFormPayloadByIntent(
+    { source_term: "wide angle", subtitle_target: "광각", tts_target: "딴소리" },
+    "subtitle_only"
+  );
+  assert.equal(subOnlyResolved.subtitle_target, "광각");
+  assert.equal(subOnlyResolved.tts_target, "");
+
+  // app.js 교정 이력 + 호버 상세 팝오버 검증
+  const { ctx, state } = bootUiRuntime();
+  const hoverPop = ctx.document.getElementById("correctionHoverPopover");
+  const badgeEl = makeMockElement("badge");
+  badgeEl.getBoundingClientRect = () => ({ left: 100, right: 240, top: 100, bottom: 120 });
+  state.liveSegments = [
+    {
+      index: 7,
+      source_text: "Try Gemini 4.",
+      translated_text: "제미나이 4를 써보세요.",
+      corrections: [],
+    },
+  ];
+  ctx.recordSegCorrection(state.liveSegments[0], {
+    kind: "lexicon",
+    label: "사전 교정",
+    before: "제미니 4를 써보세요.",
+    after: "제미나이 4를 써보세요.",
+    rules: ["Gemini 4 → 제미나이 4"],
+  });
+  ctx.showCorrectionHoverPopover(badgeEl, 7);
+  assert.equal(hoverPop.classList.contains("hidden"), false);
+  assert.ok(hoverPop.innerHTML.includes("Gemini 4 → 제미나이 4"));
+  assert.ok(hoverPop.innerHTML.includes("<del>제미니</del>"));
+  assert.ok(hoverPop.innerHTML.includes("<ins>제미나이</ins>"));
+  ctx.hideCorrectionHoverPopover();
+  assert.equal(hoverPop.classList.contains("hidden"), true);
+});
