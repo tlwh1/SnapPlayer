@@ -2018,3 +2018,24 @@ test("formatTranscriptCardDisplayText merges 2-line subtitle breaks cleanly and 
   assert.equal(badge.getAttribute("data-tooltip-disabled"), "true");
   assert.ok(!badge.getAttribute("title"));
 });
+
+test("readClipboardRawTextSafe uses desktop bridge and /api/system/clipboard first without triggering navigator.clipboard permission popup", async () => {
+  let promptCalls = 0;
+  const { ctx } = bootUiRuntime({
+    fetchImpl: async (url) => {
+      if (url === "/api/system/clipboard") {
+        return { ok: true, json: async () => ({ ok: true, text: "https://youtube.com/shorts/abc123XYZ_-" }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+  ctx.navigator.clipboard = {
+    readText: async () => {
+      promptCalls += 1;
+      return "should-not-call";
+    },
+  };
+  const clip = await ctx.readClipboardRawTextSafe();
+  assert.equal(clip, "https://youtube.com/shorts/abc123XYZ_-");
+  assert.equal(promptCalls, 0);
+});

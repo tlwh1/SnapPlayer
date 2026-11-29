@@ -10786,26 +10786,43 @@ function syncSmartOpenButtonUi(mode = loadSmartOpenMode()) {
 }
 
 async function readClipboardRawTextSafe() {
-  let rawClip = "";
-  if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+  // 1) 독립 데스크톱 창 브릿지(권한 팝업 없음)
+  if (typeof window.pywebview?.api?.read_clipboard === "function") {
     try {
-      rawClip = await navigator.clipboard.readText();
-    } catch {
-      // 브라우저 권한 거부 시 로컬 서버 클립보드 폴백 사용
-    }
-  }
-  if (!String(rawClip || "").trim()) {
-    try {
-      const res = await fetch("/api/system/clipboard");
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.ok && data.text) rawClip = String(data.text);
+      const nativeRes = await window.pywebview.api.read_clipboard();
+      if (nativeRes?.ok) {
+        return String(nativeRes.text || "");
       }
     } catch {
-      // 무시
+      // 로컬 서버 클립보드 API 폴백
     }
   }
-  return String(rawClip || "");
+
+  // 2) 로컬 서버 OS 클립보드 읽기(브라우저 권한 팝업 없음)
+  try {
+    const res = await fetch("/api/system/clipboard");
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.ok) {
+        return String(data.text || "");
+      }
+    }
+  } catch {
+    // 무시
+  }
+
+  // 3) 로컬 API 불가 시에도 이미 'granted' 권한일 때만 navigator.clipboard.readText 사용 (팝업 차단)
+  if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+    try {
+      const perm = await navigator.permissions?.query?.({ name: "clipboard-read" });
+      if (perm?.state === "granted") {
+        return String((await navigator.clipboard.readText()) || "");
+      }
+    } catch {
+      // 권한 팝업을 띄우지 않기 위해 폴백 종료
+    }
+  }
+  return "";
 }
 
 function triggerLocalVideoBrowse(triggerBtn = null) {

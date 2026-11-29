@@ -704,6 +704,29 @@ class WindowBridge:
         time.sleep(0.03)
         return {"fullscreen": self._session._is_native_fullscreen()}
 
+    def read_clipboard(self) -> dict[str, Any]:
+        """브라우저 권한 팝업 없이 네이티브 OS 클립보드 텍스트를 직접 읽습니다."""
+        if sys.platform == "win32":
+            def _win_read(_native: Any) -> Optional[str]:
+                try:
+                    import System.Windows.Forms as WinForms  # type: ignore
+
+                    if WinForms.Clipboard.ContainsText():
+                        return str(WinForms.Clipboard.GetText() or "")
+                    return ""
+                except Exception:
+                    return None
+
+            res = self._session._run_on_ui_thread(_win_read)
+            if res is not None:
+                return {"ok": True, "text": str(res).strip()}
+        try:
+            from api.routers.system import _read_clipboard_text
+
+            return {"ok": True, "text": str(_read_clipboard_text() or "").strip()}
+        except Exception:
+            return {"ok": False, "text": ""}
+
     def request_app_close(self) -> dict[str, Any]:
         threading.Thread(
             target=self._session.execute_graceful_shutdown,
