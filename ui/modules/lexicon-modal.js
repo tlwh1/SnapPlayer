@@ -98,7 +98,7 @@
       lang: targetLang || "ko",
       speed: Number(ttsOpts.speed || 1.08),
     };
-    onStatus?.(`🔊 "${clean}" 발음 합성 중...`);
+    onStatus?.(`"${clean}" 발음 합성 중...`);
     try {
       const res = await fetch("/api/tts/synthesize", {
         method: "POST",
@@ -117,7 +117,7 @@
       _previewAudio = new Audio(_previewAudioUrl);
       _previewAudio.onended = () => stopPreviewAudio();
       await _previewAudio.play();
-      onStatus?.(`🔊 발음 재생 중: "${clean}"`);
+      onStatus?.(`발음 재생 중: "${clean}"`);
     } catch (err) {
       onStatus?.(err?.message || "TTS 미리듣기에 실패했습니다.", true);
     }
@@ -406,7 +406,7 @@
       listEl.innerHTML =
         `<div class="lexicon-empty">` +
         `등록된 용어·발음 규칙이 없습니다.<br>` +
-        `<small>상단 <strong>🔍 미등록 용어 스캔</strong>을 누르거나 자막 목록에서 <strong>사전+</strong>을 눌러 바로 추가해 보세요.</small>` +
+        `<small>상단 <strong>미등록 용어 스캔</strong>을 누르거나 자막 목록에서 <strong>사전+</strong>을 눌러 바로 추가해 보세요.</small>` +
         `</div>`;
       return;
     }
@@ -429,14 +429,14 @@
                 `<span class="lex-lang-badge">${escHtml(item.source_lang)} → ${escHtml(item.target_lang)}</span>` +
                 `<strong class="lex-src-term">${escHtml(item.source_term)}</strong>` +
                 `<span class="lex-arrow">→</span>` +
-                `<span class="lex-sub-badge" title="화면 자막 표기">💬 ${escHtml(item.subtitle_target)}</span>` +
-                `<span class="lex-tts-badge" title="TTS 음성 발음">🔊 ${escHtml(ttsDisplay)}</span>` +
+                `<span class="lex-sub-badge" title="화면 자막 표기">자막 ${escHtml(item.subtitle_target)}</span>` +
+                `<span class="lex-tts-badge" title="TTS 음성 발음">음성 ${escHtml(ttsDisplay)}</span>` +
                 `${scopeBadge}${domainBadge}${hitBadge}` +
               `</div>` +
               (avBadges ? `<div class="lexicon-row-avoid">${avBadges}</div>` : "") +
             `</div>` +
             `<div class="lexicon-row-actions">` +
-              `<button type="button" class="btn btn-secondary btn-xs lex-speak-btn" data-lex-id="${item.id}" title="TTS 발음 미리듣기">🔊</button>` +
+              `<button type="button" class="btn btn-secondary btn-xs lex-speak-btn" data-lex-id="${item.id}" title="TTS 발음 미리듣기">듣기</button>` +
               `<button type="button" class="btn btn-secondary btn-xs lex-toggle-btn" data-lex-id="${item.id}" title="규칙 켜기/끄기">${item.enabled ? "ON" : "OFF"}</button>` +
               `<button type="button" class="btn btn-secondary btn-xs lex-edit-btn" data-lex-id="${item.id}">수정</button>` +
               `<button type="button" class="btn btn-danger btn-xs lex-del-btn" data-lex-id="${item.id}">삭제</button>` +
@@ -683,11 +683,11 @@
     box.className = "lexicon-inline-quickadd";
     box.innerHTML =
       `<div class="lex-quick-head">` +
-        `<span class="lex-quick-title">🌐 통합 사전 빠른 등록 (#${Number(seg.index || 0)})</span>` +
+        `<span class="lex-quick-title">통합 사전 빠른 등록 (#${Number(seg.index || 0)})</span>` +
         `<div class="lex-quick-modes">` +
           `<button type="button" class="lex-quick-mode-btn ${quickIntent === "both" ? "is-active" : ""}" data-qmode="both">표기+발음</button>` +
-          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "tts_only" ? "is-active" : ""}" data-qmode="tts_only">🔊 발음만</button>` +
-          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "subtitle_only" ? "is-active" : ""}" data-qmode="subtitle_only">💬 표기만</button>` +
+          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "tts_only" ? "is-active" : ""}" data-qmode="tts_only">발음만</button>` +
+          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "subtitle_only" ? "is-active" : ""}" data-qmode="subtitle_only">표기만</button>` +
         `</div>` +
         `<button type="button" class="lex-sug-close lex-quick-close" title="닫기" aria-label="빠른 등록 닫기">×</button>` +
       `</div>` +
@@ -713,7 +713,7 @@
         `</div>` +
         `<div class="lex-quick-actions">` +
           `<button type="button" class="btn btn-secondary btn-xs lex-q-expand" title="오역 금지어·전체 목록 관리 모달로 열기">상세 모달 ↗</button>` +
-          `<button type="button" class="btn btn-secondary btn-xs lex-q-play" title="TTS 발음 미리듣기">🔊 듣기</button>` +
+          `<button type="button" class="btn btn-secondary btn-xs lex-q-play" title="TTS 발음 미리듣기">듣기</button>` +
           `<button type="button" class="btn btn-primary btn-xs lex-q-save">저장 (Enter)</button>` +
         `</div>` +
       `</div>`;
@@ -752,7 +752,7 @@
           const data = await fetchPreviewForDraft(form, seg);
           if (!data) return;
           if (previewTxtEl) {
-            previewTxtEl.textContent = `💬 ${data.subtitle_after || form.subtitle_target} · 🔊 ${data.tts_text || form.tts_target || form.subtitle_target}`;
+            previewTxtEl.textContent = `자막: ${data.subtitle_after || form.subtitle_target} · 음성: ${data.tts_text || form.tts_target || form.subtitle_target}`;
           }
           if (impactBadge) {
             const label = formatImpactLabel(data.session_impact);
@@ -947,7 +947,7 @@
       const avText = Array.isArray(sug.avoid_variants) ? sug.avoid_variants.join(", ") : "";
       bar.innerHTML =
         `<div class="lex-sug-head">` +
-          `<span class="lex-sug-label">💡 수정한 용어를 통합 사전에 저장할까요?${avText ? ` (오역어: ${escHtml(avText)})` : ""}</span>` +
+          `<span class="lex-sug-label">수정한 용어를 통합 사전에 저장할까요?${avText ? ` (오역어: ${escHtml(avText)})` : ""}</span>` +
           `<button type="button" class="lex-sug-close" title="닫기" aria-label="제안 닫기">×</button>` +
         `</div>` +
         `<div class="lex-sug-fields">` +
@@ -955,7 +955,7 @@
           `<span class="lex-sug-arrow">→</span>` +
           `<input type="text" class="lex-sug-sub" value="${escHtml(sug.subtitle_target)}" placeholder="자막 표기" title="자막 표기">` +
           `<input type="text" class="lex-sug-tts" value="${escHtml(sug.tts_target || sug.subtitle_target)}" placeholder="TTS 발음" title="TTS 음성 발음">` +
-          `<button type="button" class="btn btn-secondary btn-xs lex-sug-play" title="TTS 발음 미리듣기">🔊</button>` +
+          `<button type="button" class="btn btn-secondary btn-xs lex-sug-play" title="TTS 발음 미리듣기">듣기</button>` +
           `<button type="button" class="btn btn-primary btn-xs lex-sug-save">전역 저장</button>` +
         `</div>`;
 

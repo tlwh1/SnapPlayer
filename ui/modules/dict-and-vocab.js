@@ -708,9 +708,9 @@ function renderVocabularyList(items) {
     const posHtml = it.part_of_speech ? `<span class="vocab-kind-pill">${escapeHtml(it.part_of_speech)}</span>` : "";
     const readingHtml = it.reading ? `<span class="vocab-reading">[${escapeHtml(it.reading)}]</span>` : "";
     const jumpLabel = it.media_title
-      ? `🎬 ${it.media_title} · ${it.timestamp_label}`
+      ? `${it.media_title} · ${it.timestamp_label}`
       : it.media_path
-      ? `🎬 ${it.timestamp_label}`
+      ? `${it.timestamp_label}`
       : "";
 
     card.innerHTML = `

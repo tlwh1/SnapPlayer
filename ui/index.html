@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
+  <title>SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261124_5">
+  <link rel="stylesheet" href="/static/tokens.css?v=20261129_1">
+  <link rel="stylesheet" href="/static/style.css?v=20261129_1">
 </head>
 <body>
   <div id="appShell" class="app-shell">
@@ -13,14 +14,8 @@
       <div class="topbar-left">
         <button type="button" id="brandResetBtn" class="brand brand-reset-btn" title="클릭 시 로드된 영상 비우기 · 초기 화면으로" aria-label="SnapPlayer 초기 화면으로 돌아가기">
           <div class="logo-badge" aria-hidden="true">
-            <svg width="28" height="28" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <linearGradient id="substreamBrandGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="#3b82f6"/>
-                  <stop offset="100%" stop-color="#06b6d4"/>
-                </linearGradient>
-              </defs>
-              <rect width="40" height="40" rx="10" fill="url(#substreamBrandGrad)"/>
+            <svg width="26" height="26" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+              <rect width="40" height="40" rx="10" fill="#3b7cf0"/>
               <path d="M16 10.5L26.5 17L16 23.5V10.5Z" fill="#ffffff"/>
               <rect x="9.5" y="27.5" width="21" height="3" rx="1.5" fill="#ffffff"/>
               <rect x="13" y="32.5" width="14" height="2.4" rx="1.2" fill="#ffffff" fill-opacity="0.65"/>
@@ -56,19 +51,19 @@
         </div>
         <span class="topbar-divider" aria-hidden="true"></span>
         <div class="topbar-action-pills">
-          <button type="button" class="pill pill-btn pill-sky" id="vocabModalBtn" title="저장한 단어 · 문장 단어장 열기 및 Anki/CSV 내보내기">
+          <button type="button" class="pill pill-btn topbar-action-btn" id="vocabModalBtn" title="저장한 단어 · 문장 단어장 열기 및 Anki/CSV 내보내기">
             <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>단어장 <strong id="vocabCountPill">0</strong></span>
           </button>
-          <button type="button" class="pill pill-btn pill-teal" id="lexiconModalBtn" title="언어쌍별 자막 표기 · TTS 음성 발음 통합 사전 관리">
+          <button type="button" class="pill pill-btn topbar-action-btn" id="lexiconModalBtn" title="언어쌍별 자막 표기 · TTS 음성 발음 통합 사전 관리">
             <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
             <span>사전 <strong id="lexiconCountPill">0</strong></span>
           </button>
-          <button type="button" class="pill pill-btn pill-amber" id="modelManagerBtn" title="로컬 AI 모델 다운로드 · 삭제 · 디스크 용량 관리">
+          <button type="button" class="pill pill-btn topbar-action-btn" id="modelManagerBtn" title="로컬 AI 모델 다운로드 · 삭제 · 디스크 용량 관리">
             <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
             <span id="modelManagerBtnText">모델 관리</span>
           </button>
-          <button type="button" class="pill pill-btn pill-slate" id="tabSettingsBtn" title="플레이어 · AI 환경 설정 팝업 열기 (단축키 Ctrl+,)">
+          <button type="button" class="pill pill-btn topbar-action-btn" id="tabSettingsBtn" title="플레이어 · AI 환경 설정 팝업 열기 (단축키 Ctrl+,)">
             <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span>설정</span>
           </button>
@@ -82,13 +77,7 @@
         <div class="player-path-group">
           <button id="wideBrandBtn" type="button" class="wide-only-ctrl wide-brand-btn" title="클릭 시 로드된 영상 비우기 · 초기 화면으로" aria-label="SnapPlayer 초기 화면으로 돌아가기">
             <svg width="24" height="24" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <defs>
-                <linearGradient id="wideBrandGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="#3b82f6"/>
-                  <stop offset="100%" stop-color="#06b6d4"/>
-                </linearGradient>
-              </defs>
-              <rect width="40" height="40" rx="10" fill="url(#wideBrandGrad)"/>
+              <rect width="40" height="40" rx="10" fill="#3b7cf0"/>
               <path d="M16 10.5L26.5 17L16 23.5V10.5Z" fill="#ffffff"/>
               <rect x="9.5" y="27.5" width="21" height="3" rx="1.5" fill="#ffffff"/>
               <rect x="13" y="32.5" width="14" height="2.4" rx="1.2" fill="#ffffff" fill-opacity="0.65"/>
@@ -136,26 +125,26 @@
             <div id="playerOpenMenu" class="toolbar-dropdown-menu smart-open-menu hidden" role="menu" aria-label="열기 · 붙여넣기 옵션">
               <button id="playerPastePlayBtn" type="button" class="dropdown-action-item" role="menuitem" title="클립보드의 유튜브 링크·영상 경로를 붙여넣어 즉시 재생·자막 시작 (Ctrl+V)">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
-                <span>📋 클립보드 링크·경로 붙여넣기</span>
+                <span>클립보드 링크·경로 붙여넣기</span>
               </button>
               <button id="playerBrowseBtn" type="button" class="dropdown-action-item" role="menuitem" title="로컬 영상 파일 열기">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                <span>📁 로컬 영상 파일 열기…</span>
+                <span>로컬 영상 파일 열기…</span>
               </button>
               <button id="playerBrowseFolderBtn" type="button" class="dropdown-action-item" role="menuitem" title="폴더를 선택해 에피소드 연속 재생 목록 구성">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h5l2 2h11v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
-                <span>🗂 폴더 연속 재생 목록 열기…</span>
+                <span>폴더 연속 재생 목록 열기…</span>
               </button>
               <div class="dropdown-menu-divider"></div>
-              <div class="dropdown-section-label">파란 버튼 클릭 기본 동작</div>
+              <div class="dropdown-section-label">열기 버튼 기본 동작</div>
               <button type="button" class="dropdown-action-item smart-mode-opt is-active" data-smart-open-mode="smart" role="menuitemradio" aria-checked="true">
-                <span>✨ 자동 (링크 감지 시 붙여넣기 · 없으면 파일 열기)</span>
+                <span>자동 (링크 감지 시 붙여넣기 · 없으면 파일 열기)</span>
               </button>
               <button type="button" class="dropdown-action-item smart-mode-opt" data-smart-open-mode="browse" role="menuitemradio" aria-checked="false">
-                <span>📁 항상 파일 열기 우선</span>
+                <span>항상 파일 열기 우선</span>
               </button>
               <button type="button" class="dropdown-action-item smart-mode-opt" data-smart-open-mode="paste" role="menuitemradio" aria-checked="false">
-                <span>📋 항상 붙여넣기 우선</span>
+                <span>항상 붙여넣기 우선</span>
               </button>
             </div>
           </div>
@@ -180,7 +169,8 @@
           <div class="toolbar-util-group">
             <div class="toolbar-popover-wrap" id="playerQuickProfileWrap">
               <button id="playerQuickProfileBtn" type="button" class="btn btn-secondary btn-sm toolbar-menu-btn quick-profile-btn" aria-haspopup="true" aria-expanded="false" title="인식 · 번역 · 스피커 빠른 파이프라인 설정">
-                <span id="playerQuickProfileChipText">🎤 자동 · ⚡ E2B · 🔇</span>
+                <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                <span id="playerQuickProfileChipText">자동 · E2B · 더빙 끔</span>
                 <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </button>
             <div id="playerQuickProfilePopover" class="toolbar-dropdown-menu quick-profile-popover hidden" role="dialog" aria-label="인식 · 번역 · 스피커 빠른 설정">
@@ -190,9 +180,9 @@
                   <span class="quick-pop-label">인식 · 자막 소스</span>
                 </div>
                 <div class="quick-pop-seg" role="group" aria-label="빠른 자막 소스 선택">
-                  <button type="button" class="quick-seg-btn is-active" data-quick-source="asr">🎤 AI인식</button>
-                  <button type="button" class="quick-seg-btn" data-quick-source="sidecar">📄 기존자막</button>
-                  <button type="button" class="quick-seg-btn" data-quick-source="hardsub_ocr">🎞 화면OCR</button>
+                  <button type="button" class="quick-seg-btn is-active" data-quick-source="asr">AI인식</button>
+                  <button type="button" class="quick-seg-btn" data-quick-source="sidecar">기존자막</button>
+                  <button type="button" class="quick-seg-btn" data-quick-source="hardsub_ocr">화면OCR</button>
                 </div>
               </div>
 
@@ -203,13 +193,13 @@
                 </div>
                 <div class="quick-pop-grid-3" role="group" aria-label="번역 모델 프로필">
                   <button type="button" class="quick-pop-pill" data-translation-profile="e2b_fast">
-                    <span class="quick-btn-main">⚡ E2B</span>
+                    <span class="quick-btn-main">E2B</span>
                   </button>
                   <button type="button" class="quick-pop-pill" data-translation-profile="index9b_balanced">
-                    <span class="quick-btn-main">🚀 9B</span>
+                    <span class="quick-btn-main">9B</span>
                   </button>
                   <button type="button" class="quick-pop-pill" data-translation-profile="gemma12b_balanced">
-                    <span class="quick-btn-main">💎 12B</span>
+                    <span class="quick-btn-main">12B</span>
                   </button>
                 </div>
                 <div class="quick-pop-seg" role="group" aria-label="빠른 말투 선택">
@@ -226,7 +216,7 @@
                     <span class="quick-pop-label">스피커 · AI 더빙</span>
                   </div>
                   <div class="quick-pop-tts-actions">
-                    <button id="quickTtsTestBtn" type="button" class="btn btn-secondary btn-xs quick-tts-mini-btn" title="현재 성우 목소리 미리듣기">🔊 테스트</button>
+                    <button id="quickTtsTestBtn" type="button" class="btn btn-secondary btn-xs quick-tts-mini-btn" title="현재 성우 목소리 미리듣기">테스트</button>
                     <label class="quick-tts-master-toggle" title="실시간 AI 더빙 켜기/끄기">
                       <input id="quickTtsEnabledChk" type="checkbox">
                       <span>더빙</span>
@@ -259,7 +249,7 @@
                   </div>
                   <label class="quick-tts-bgm-row" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 AI 더빙합니다">
                     <input id="quickTtsPreserveBgmChk" type="checkbox">
-                    <span>🎵 원음 보컬 제거 · 배경음(BGM/SFX) 유지</span>
+                    <span>원음 보컬 제거 · 배경음(BGM/SFX) 유지</span>
                   </label>
                 </div>
               </div>
@@ -268,10 +258,12 @@
               <div class="quick-pop-footer">
                 <div class="quick-pop-footer-row">
                   <button id="quickOpenFullSettingsBtn" type="button" class="dropdown-action-item">
-                    <span>⚙ 상세 설정…</span>
+                    <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    <span>상세 설정…</span>
                   </button>
                   <button id="quickOpenModelsBtn" type="button" class="dropdown-action-item">
-                    <span>📦 모델 설치·관리…</span>
+                    <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+                    <span>모델 설치·관리…</span>
                   </button>
                 </div>
                 <button id="quickReapplyVideoBtn" type="button" class="dropdown-action-item quick-reapply-item hidden">
@@ -386,14 +378,29 @@
               >
                 <div class="video-empty-frame">
                   <div class="video-empty-icon" aria-hidden="true">
-                    <svg viewBox="0 0 64 40" width="64" height="40" fill="none">
-                      <rect x="2" y="2" width="60" height="36" rx="7" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3" opacity="0.68"/>
-                      <polygon points="27,13 27,27 40,20" fill="currentColor" opacity="0.82"/>
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
+                      <polygon points="8,5 19,12 8,19" />
                     </svg>
                   </div>
-                  <div class="video-empty-title">재생할 영상이 없습니다</div>
+                  <div class="video-empty-title">재생할 영상을 열어보세요</div>
                   <div class="video-empty-desc">
-                    클릭해서 최근 목록 열기 · Ctrl+V 유튜브 링크 바로 붙여넣기 · 파일 드래그 · 3분 샘플
+                    파일을 끌어다 놓거나 유튜브 링크를 붙여넣으면 실시간 AI 자막이 바로 생성됩니다.
+                  </div>
+                  <div class="video-empty-actions">
+                    <button id="emptyBrowseBtn" type="button" class="btn btn-primary btn-sm">
+                      <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                      <span>파일 열기</span>
+                    </button>
+                    <button id="emptyPasteBtn" type="button" class="btn btn-secondary btn-sm">
+                      <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+                      <span>링크 붙여넣기</span>
+                    </button>
+                    <button id="emptySampleBtn" type="button" class="btn btn-secondary btn-sm hidden">
+                      <span>3분 샘플</span>
+                    </button>
+                  </div>
+                  <div class="video-empty-hint">
+                    빈 화면을 클릭하면 최근 본 영상 목록이 열립니다 · 단축키 <kbd>Ctrl+V</kbd>
                   </div>
                 </div>
               </div>
@@ -424,7 +431,7 @@
                 <svg class="ui-ico ico-burst-pause hidden" width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
               </div>
               <div id="liveStageVolumeOsd" class="cp-volume-osd hidden" aria-live="polite" aria-hidden="true">
-                <span id="liveStageVolumeOsdText">🔊 100%</span>
+                <span id="liveStageVolumeOsdText">음량 100%</span>
               </div>
               <div id="livePlayerHud" class="cp-hud">
                 <div id="liveHudSeekBar" class="cp-seek-bar" role="slider" tabindex="0" aria-label="영상 재생 위치 탐색" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -651,7 +658,7 @@
                     </div>
                     <label class="cp-tts-bgm-toggle" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 AI 더빙합니다">
                       <input id="liveHudTtsPreserveBgmChk" type="checkbox">
-                      <span>🎵 원음 보컬 제거 · BGM 유지</span>
+                      <span>원음 보컬 제거 · BGM 유지</span>
                     </label>
                   </div>
                 </div>
@@ -846,7 +853,7 @@
                   aria-expanded="false"
                   title="현재 자막의 추출 출처입니다. 클릭하면 음성인식 · 기존 자막 파일 · 화면 하드섭 OCR로 즉시 교체할 수 있습니다."
                 >
-                  <span id="liveSourceBadgeIcon" class="source-badge-icon">💬</span>
+                  <span id="liveSourceBadgeIcon" class="source-badge-icon" aria-hidden="true">CC</span>
                   <span class="source-badge-prefix">출처</span>
                   <span id="liveSourceBadgeText" class="source-badge-text">대기 중</span>
                   <span id="liveSourceRestoredTag" class="source-restored-tag hidden">복원</span>
@@ -861,7 +868,7 @@
                   <div id="liveSourceCandidates" class="source-candidates-list"></div>
                   <div class="source-ocr-inline">
                     <button id="liveSourceRunOcrBtn" type="button" class="btn btn-secondary btn-xs source-cand-btn">
-                      <span>🎞 화면 하드섭 OCR로 다시 따기</span>
+                      <span>화면 하드섭 OCR로 다시 따기</span>
                     </button>
                     <select id="liveSourceOcrBand" class="overlay-size-select source-ocr-band-select" title="하드섭 OCR 영역">
                       <option value="auto" selected>영역: 자동</option>
@@ -872,10 +879,10 @@
                   </div>
                   <div class="source-popover-footer">
                     <button id="liveSourcePickFileBtn" type="button" class="btn btn-primary btn-xs" style="width:100%;">
-                      📂 다른 자막 파일(.smi · .srt · .vtt · .ass)로 대체
+                      다른 자막 파일(.smi · .srt · .vtt · .ass)로 대체
                     </button>
                     <input id="liveCustomSubFileInput" type="file" accept=".smi,.sami,.srt,.vtt,.ass,.ssa" class="hidden">
-                    <div class="source-drop-hint">💡 자막 파일을 이 패널 위로 끌어다 놓아도 바로 교체됩니다.</div>
+                    <div class="source-drop-hint">자막 파일을 이 패널 위로 끌어다 놓아도 바로 교체됩니다.</div>
                   </div>
                 </div>
               </div>
@@ -891,7 +898,9 @@
           </div>
           <div id="liveSubDropOverlay" class="sub-drop-overlay hidden" aria-hidden="true">
             <div class="sub-drop-card">
-              <div class="sub-drop-icon">📄</div>
+              <div class="sub-drop-icon" aria-hidden="true">
+                <svg class="ui-ico" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+              </div>
               <strong>자막 파일을 놓아 현재 영상 자막 대체하기</strong>
               <span>.smi · .srt · .vtt · .ass 파일 지원 (기존 설정 변경 없음)</span>
             </div>
@@ -907,7 +916,7 @@
           </div>
           <div id="liveSummaryWrap" class="live-summary-wrap hidden" role="tabpanel" aria-labelledby="liveTabSummaryBtn">
             <div class="summary-empty-card">
-              <div class="summary-empty-title">✨ 체계적 요약 타임라인</div>
+              <div class="summary-empty-title">요약 타임라인</div>
               <p class="summary-empty-desc">자막화 또는 번역이 완료되면 영상 전체 개요, 핵심 키워드, 클릭 가능한 타임라인 목차와 핵심 결론이 자동으로 정리됩니다.</p>
             </div>
           </div>
@@ -1009,15 +1018,15 @@
             <label>자막 추출 방식</label>
             <div class="batch-source-mode-group" role="radiogroup" aria-label="일괄 자막 추출 방식">
               <button type="button" class="batch-source-mode-btn is-active" data-batch-source-mode="asr">
-                <strong>🎤 음성인식(ASR)</strong>
+                <strong>음성인식(ASR)</strong>
                 <span>GPU 음성 직접 인식</span>
               </button>
               <button type="button" class="batch-source-mode-btn" data-batch-source-mode="sidecar">
-                <strong>📄 기존 자막 우선</strong>
+                <strong>기존 자막 우선</strong>
                 <span>SMI/SRT · CC · 내장</span>
               </button>
               <button type="button" class="batch-source-mode-btn" data-batch-source-mode="hardsub_ocr">
-                <strong>🎞 하드섭(OCR)</strong>
+                <strong>하드섭(OCR)</strong>
                 <span>소리인식 X · 병렬</span>
               </button>
             </div>
@@ -1096,7 +1105,7 @@
             <div id="batchLocalModelBox" class="field-group compact-field-group">
               <div class="glossary-label-row" style="margin-bottom: 6px;">
                 <label for="batchLocalLlmModel" style="margin:0;">로컬 번역 모델</label>
-                <button id="batchLocalModelsBtn" type="button" class="btn btn-secondary btn-xs">📦 관리</button>
+                <button id="batchLocalModelsBtn" type="button" class="btn btn-secondary btn-xs">관리</button>
               </div>
               <select id="batchLocalLlmModel" aria-describedby="batchLocalModelHint"></select>
             </div>
@@ -1123,7 +1132,7 @@
           <div class="field-group compact-field-group">
             <div class="glossary-label-row">
               <label for="batchGlossary">용어집 / 인명 사전 (선택)</label>
-              <button id="batchExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="영상 제목/내장 자막·유튜브 CC에서 AI가 고유명사를 자동 추출합니다">✨ 자동 추출</button>
+              <button id="batchExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="영상 제목/내장 자막·유튜브 CC에서 AI가 고유명사를 자동 추출합니다">자동 추출</button>
             </div>
             <textarea id="batchGlossary" class="glossary-textarea" rows="2" placeholder="예: ケンジ=켄지 (반말)&#10;新宿区=신주쿠구"></textarea>
             <p id="batchGlossaryHint" class="hint-text pipe-compact-hint"></p>
@@ -1200,7 +1209,7 @@
         <div id="outputBar" class="output-bar hidden">
           <div class="output-links" id="outputLinks"></div>
           <div class="output-actions">
-            <button id="batchMuxNowBtn" type="button" class="btn btn-secondary btn-sm" title="현재(수정된) 자막을 원본 영상과 재인코딩 없이 무손실 병합 저장">🎬 영상+자막 병합</button>
+            <button id="batchMuxNowBtn" type="button" class="btn btn-secondary btn-sm" title="현재(수정된) 자막을 원본 영상과 재인코딩 없이 무손실 병합 저장">영상+자막 병합</button>
             <button id="saveEditedBtn" type="button" class="btn btn-secondary btn-sm">수정된 자막 다시 저장</button>
           </div>
         </div>
@@ -1269,7 +1278,7 @@
 
         <div id="batchSummaryWrap" class="batch-summary-wrap hidden" role="tabpanel" aria-labelledby="batchTabSummaryBtn">
           <div class="summary-empty-card">
-            <div class="summary-empty-title">✨ 체계적 요약 타임라인</div>
+            <div class="summary-empty-title">요약 타임라인</div>
             <p class="summary-empty-desc">자막 생성이 완료되면 전체 개요, 핵심 키워드, 클릭 시 해당 구간으로 이동하는 타임라인 요약이 자동으로 생성됩니다.</p>
           </div>
         </div>
@@ -1303,10 +1312,10 @@
       <input id="dictPopGlossaryKo" class="dict-glossary-input hidden" type="text" placeholder="한국어 뜻 직접 입력 (Enter 저장)" autocomplete="off">
       <div id="dictPopFootActions" class="dict-foot-actions">
         <div id="dictPopGlossaryRow" class="dict-glossary-row hidden">
-          <button id="dictPopAddLexiconBtn" type="button" class="btn btn-secondary btn-xs" title="자막 표기 · TTS 발음 통합 사전에 바로 등록">🌐 사전+</button>
+          <button id="dictPopAddLexiconBtn" type="button" class="btn btn-secondary btn-xs" title="자막 표기 · TTS 발음 통합 사전에 바로 등록">사전+</button>
           <button id="dictPopAddGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="현재 번역 용어집에 추가">+ 용어집</button>
-          <button id="dictPopSaveVocabBtn" type="button" class="btn btn-primary btn-xs" title="현재 예문·타임스탬프와 함께 나만의 단어장에 저장">★ 단어장</button>
-          <button id="dictPopEditKoBtn" type="button" class="btn btn-secondary btn-xs" title="한국어 뜻 직접 입력/수정">✎ 뜻</button>
+          <button id="dictPopSaveVocabBtn" type="button" class="btn btn-primary btn-xs" title="현재 예문·타임스탬프와 함께 나만의 단어장에 저장">단어장+</button>
+          <button id="dictPopEditKoBtn" type="button" class="btn btn-secondary btn-xs" title="한국어 뜻 직접 입력/수정">뜻 수정</button>
         </div>
         <div id="dictPopLinks" class="dict-pop-links"></div>
       </div>
@@ -1321,7 +1330,7 @@
     <div id="liveChapterControls" class="chapter-popover-controls">
       <div id="liveChapterSrcTabs" class="chapter-src-tabs" role="group" aria-label="챕터 방식 선택">
         <button type="button" id="liveChapterSrcOfficialBtn" class="chapter-src-tab hidden" data-chapter-src="official" title="유튜브 공식 챕터 보기">공식</button>
-        <button type="button" id="liveChapterSrcAiBtn" class="chapter-src-tab" data-chapter-src="ai_summary" title="AI 생성 챕터 보기 또는 새로 생성">✨ AI</button>
+        <button type="button" id="liveChapterSrcAiBtn" class="chapter-src-tab" data-chapter-src="ai_summary" title="AI 생성 챕터 보기 또는 새로 생성">AI 챕터</button>
       </div>
       <div class="chapter-popover-actions">
         <select id="liveChapterLangSelect" class="chapter-lang-select" aria-label="챕터 언어 선택" title="언어별 저장된 챕터 즉시 전환 또는 새 언어 생성">
@@ -1401,7 +1410,7 @@
         </div>
         <div class="tts-bgm-mode-switch" role="group" aria-label="원음 처리 방식 선택">
           <button type="button" class="tts-bgm-mode-btn is-active" data-bgm-mode="original" aria-pressed="true" title="원음 목소리와 배경음을 함께 줄여 들려줍니다">원음 포함</button>
-          <button type="button" class="tts-bgm-mode-btn" data-bgm-mode="bgm_only" aria-pressed="false" title="원음 보컬을 제거하고 배경음·효과음(BGM/SFX)만 유지합니다">🎵 보컬 제거 · BGM만</button>
+          <button type="button" class="tts-bgm-mode-btn" data-bgm-mode="bgm_only" aria-pressed="false" title="원음 보컬을 제거하고 배경음·효과음(BGM/SFX)만 유지합니다">보컬 제거 · BGM만</button>
         </div>
         <div id="liveTtsBgmProgressWrap" class="tts-bgm-progress-wrap hidden">
           <div class="tts-bgm-progress-head">
@@ -1447,15 +1456,12 @@
 
       <div class="settings-topbar-tabs" role="tablist" aria-label="설정 분류 탭">
         <button type="button" class="settings-top-tab is-active" data-settings-tab="quick" role="tab" aria-selected="true">
-          <span class="settings-tab-ico" aria-hidden="true">⚡</span>
           <span>1. AI 파이프라인 (음성인식 · 번역 · 스피커)</span>
         </button>
         <button type="button" class="settings-top-tab" data-settings-tab="storage" role="tab" aria-selected="false">
-          <span class="settings-tab-ico" aria-hidden="true">🎨</span>
           <span>2. 자막 스타일 · 버퍼 · 저장소</span>
         </button>
         <button type="button" class="settings-top-tab" data-settings-tab="shortcuts" role="tab" aria-selected="false">
-          <span class="settings-tab-ico" aria-hidden="true">⌨</span>
           <span>3. 단축키 안내</span>
         </button>
       </div>
@@ -1474,7 +1480,7 @@
               <button type="button" class="pipe-chip" data-pipe-focus="settingsPipeTransCard">
                 <span class="pipe-step-num">2</span>
                 <span class="pipe-step-label">번역</span>
-                <strong id="pipeSummaryTrans">💎 12B · 자동말투</strong>
+                <strong id="pipeSummaryTrans">12B · 자동말투</strong>
               </button>
               <span class="pipe-arrow" aria-hidden="true">→</span>
               <button type="button" class="pipe-chip" data-pipe-focus="settingsPipeTtsCard">
@@ -1500,15 +1506,15 @@
                   <div class="pipe-seg-3" role="radiogroup" aria-label="자막 소스 우선순위 선택">
                     <label class="pipe-radio-pill" title="영상 음성을 GPU(Whisper)로 직접 인식해 가장 정확한 타임라인 생성">
                       <input type="radio" name="playerSourcePriority" value="asr" checked>
-                      <span>🎤 AI 음성인식</span>
+                      <span>AI 음성인식</span>
                     </label>
                     <label class="pipe-radio-pill" title="유튜브 CC, SMI/SRT, 내장 자막이 있으면 우선 사용">
                       <input type="radio" name="playerSourcePriority" value="sidecar">
-                      <span>📄 기존 자막</span>
+                      <span>기존 자막</span>
                     </label>
                     <label class="pipe-radio-pill" title="화면 하단 하드섭 자막을 RapidOCR로 고속 추출">
                       <input type="radio" name="playerSourcePriority" value="hardsub_ocr">
-                      <span>🎞 화면 OCR</span>
+                      <span>화면 OCR</span>
                     </label>
                   </div>
                   <input id="playerPreferSubtitles" type="checkbox" class="sr-only" aria-hidden="true" tabindex="-1">
@@ -1591,15 +1597,15 @@
                   <label>번역 모델 프리셋</label>
                   <div class="pipe-seg-3 translation-profile-grid" role="group" aria-label="번역 모델별 원클릭 최적화 프리셋">
                     <button type="button" class="pipe-choice-btn" data-translation-profile="e2b_fast">
-                      <strong>⚡ E2B 초고속</strong>
+                      <strong>E2B 초고속</strong>
                       <span>1줄 · 더빙 최적</span>
                     </button>
                     <button type="button" class="pipe-choice-btn" data-translation-profile="index9b_balanced">
-                      <strong>🚀 9B 고속</strong>
+                      <strong>9B 고속</strong>
                       <span>1.5배 · 일영중</span>
                     </button>
                     <button type="button" class="pipe-choice-btn" data-translation-profile="gemma12b_balanced">
-                      <strong>💎 12B 정밀</strong>
+                      <strong>12B 정밀</strong>
                       <span>문맥 · 어휘</span>
                     </button>
                   </div>
@@ -1633,7 +1639,7 @@
                     <label for="playerGlossary">용어집 / 인명 사전 (선택)</label>
                     <div class="glossary-label-actions">
                       <button id="playerApplyAutoGlossaryBtn" type="button" class="btn btn-secondary btn-xs hidden" title="백그라운드에서 자동 추출된 용어를 내 용어집에 중복 없이 병합합니다">+ 자동 용어 병합</button>
-                      <button id="playerExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="현재 재생 대사/유튜브 제목·CC에서 AI가 고유명사를 자동 추출합니다">✨ 자동 추출</button>
+                      <button id="playerExtractGlossaryBtn" type="button" class="btn btn-secondary btn-xs" title="현재 재생 대사/유튜브 제목·CC에서 AI가 고유명사를 자동 추출합니다">자동 추출</button>
                     </div>
                   </div>
                   <textarea id="playerGlossary" class="glossary-textarea" rows="2" placeholder="예: ケンジ=켄지 (반말)&#10;美咲=미사키"></textarea>
@@ -1645,7 +1651,7 @@
                   <div class="pipe-details-body">
                     <div class="settings-head-btn-row" style="justify-content: space-between;">
                       <span class="hint-text" style="margin:0;">직접 백엔드/모델 지정</span>
-                      <button id="playerLocalModelsBtn" type="button" class="btn btn-secondary btn-xs">📦 모델 관리</button>
+                      <button id="playerLocalModelsBtn" type="button" class="btn btn-secondary btn-xs">모델 관리</button>
                     </div>
                     <div class="two-col">
                       <div class="field-group">
@@ -1716,7 +1722,7 @@
                     <h3>말하기 · 스피커 (AI 더빙)</h3>
                   </div>
                   <div class="pipe-tts-head-actions">
-                    <button id="settingsTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="현재 설정한 목소리 샘플 미리듣기">🔊 테스트</button>
+                    <button id="settingsTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="현재 설정한 목소리 샘플 미리듣기">테스트</button>
                     <label class="pipe-master-toggle" title="실시간 한국어 AI 더빙 켜기/끄기">
                       <input id="settingsTtsEnabled" type="checkbox">
                       <span>더빙</span>
@@ -1751,7 +1757,7 @@
                 </div>
 
                 <label class="pipe-check-row settings-tts-bgm-row" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 AI 더빙합니다">
-                  <span>🎵 원음 보컬 제거 · 배경음(BGM/SFX) 유지</span>
+                  <span>원음 보컬 제거 · 배경음(BGM/SFX) 유지</span>
                   <input id="settingsTtsPreserveBgmChk" type="checkbox">
                 </label>
 
@@ -1904,14 +1910,14 @@
                     <label class="source-priority-card">
                       <input type="radio" name="playerBufferStrategy" value="180" checked>
                       <div class="source-priority-copy">
-                        <strong>⚡ 3분 선행 버퍼</strong>
+                        <strong>3분 선행 버퍼</strong>
                         <span>현재 앞 3분만 빠르게 유지해 스킵·탐색 반응 최우선</span>
                       </div>
                     </label>
                     <label class="source-priority-card">
                       <input type="radio" name="playerBufferStrategy" value="full">
                       <div class="source-priority-copy">
-                        <strong>📦 Full 스마트 전체화</strong>
+                        <strong>Full 스마트 전체화</strong>
                         <span>시청 구간 우선 띄운 뒤 영상 끝까지 자막·더빙 완성</span>
                       </div>
                     </label>
@@ -1935,8 +1941,8 @@
                   <div class="settings-section-head">
                     <h3>디스크 캐시 · AI 모델 저장소</h3>
                     <div class="settings-head-btn-row">
-                      <button id="openSavedVideosBtn" type="button" class="btn btn-primary btn-xs" title="저장된 모든 영상 목록을 보고 개별 열기·재작업·삭제합니다">🎬 영상 관리 <span id="savedVideosBtnCount"></span></button>
-                      <button id="settingsOpenModelsBtn" type="button" class="btn btn-secondary btn-xs">📦 모델 관리</button>
+                      <button id="openSavedVideosBtn" type="button" class="btn btn-primary btn-xs" title="저장된 모든 영상 목록을 보고 개별 열기·재작업·삭제합니다">영상 관리 <span id="savedVideosBtnCount"></span></button>
+                      <button id="settingsOpenModelsBtn" type="button" class="btn btn-secondary btn-xs">모델 관리</button>
                     </div>
                   </div>
                   <div class="settings-cache-box compact-cache-box">
@@ -2009,7 +2015,7 @@
                       <label for="ytCookiesPaste" style="margin:0;">cookies.txt 등록</label>
                       <div class="settings-head-btn-row">
                         <input id="ytCookiesFileInput" type="file" accept=".txt,text/plain" class="sr-only" tabindex="-1">
-                        <button id="ytCookiesPickBtn" type="button" class="btn btn-secondary btn-xs">📂 파일 불러오기</button>
+                        <button id="ytCookiesPickBtn" type="button" class="btn btn-secondary btn-xs">파일 불러오기</button>
                         <button id="ytCookiesSaveBtn" type="button" class="btn btn-primary btn-xs">저장</button>
                         <button id="ytCookiesClearBtn" type="button" class="btn btn-secondary btn-xs">삭제</button>
                       </div>
@@ -2075,7 +2081,7 @@
     <div class="modal-dialog">
       <div class="modal-head">
         <div>
-          <h2 id="modelModalTitle">📦 로컬 AI 모델 · 용량 관리</h2>
+          <h2 id="modelModalTitle">로컬 AI 모델 · 용량 관리</h2>
           <p id="modelCachePathText" class="modal-sub">저장 경로: data/models</p>
         </div>
         <button id="closeModelModalBtn" type="button" class="btn btn-secondary btn-xs">✕ 닫기</button>
@@ -2086,7 +2092,7 @@
           <span class="pill ok" id="modelTotalUsedPill">사용 용량: 계산 중...</span>
           <span class="pill" id="modelDiskFreePill">남은 디스크: 계산 중...</span>
         </div>
-        <button id="pruneModelsBtn" type="button" class="btn btn-danger btn-xs" title="현재 기본 프리셋 외에 남아있는 미사용 모델을 모두 삭제합니다">🧹 기본 외 모델 정리</button>
+        <button id="pruneModelsBtn" type="button" class="btn btn-danger btn-xs" title="현재 기본 프리셋 외에 남아있는 미사용 모델을 모두 삭제합니다">기본 외 모델 정리</button>
       </div>
 
       <div class="model-filter-bar">
@@ -2113,7 +2119,7 @@
     <div class="modal-dialog modal-dialog-wide">
       <div class="modal-head">
         <div>
-          <h2 id="vocabModalTitle">📚 나만의 어학 단어장 · 문장 스크랩</h2>
+          <h2 id="vocabModalTitle">어학 단어장 · 문장 스크랩</h2>
           <p class="modal-sub">사전 조회 단어와 자막 문장을 예문·타임스탬프와 함께 저장하고 Anki / CSV로 내보냅니다.</p>
         </div>
         <button id="closeVocabModalBtn" type="button" class="btn btn-secondary btn-xs">✕ 닫기</button>
@@ -2176,21 +2182,21 @@
         <div class="reprocess-preset-row" role="group" aria-label="재작업 번역 최적화 프리셋">
           <button type="button" class="lang-profile-btn" data-reprocess-profile="e2b_fast">
             <div class="lang-profile-head">
-              <strong>⚡ E2B 초고속 · 더빙</strong>
+              <strong>E2B 초고속 · 더빙</strong>
               <span class="lang-profile-tag">1줄 병렬</span>
             </div>
             <span class="lang-profile-sub">TranslateGemma E2B · Reflection OFF</span>
           </button>
           <button type="button" class="lang-profile-btn" data-reprocess-profile="index9b_balanced">
             <div class="lang-profile-head">
-              <strong>🚀 Index-Translate 9B · 고속</strong>
+              <strong>Index-Translate 9B · 고속</strong>
               <span class="lang-profile-tag">1.5배 고속</span>
             </div>
             <span class="lang-profile-sub">9B(Q4_K_M) · 영/일/중 고속·저오류</span>
           </button>
           <button type="button" class="lang-profile-btn" data-reprocess-profile="gemma12b_balanced">
             <div class="lang-profile-head">
-              <strong>💎 Gemma-3 12B 정밀 · 균형</strong>
+              <strong>Gemma-3 12B 정밀 · 균형</strong>
               <span class="lang-profile-tag">문맥 의역</span>
             </div>
             <span class="lang-profile-sub">12B · 뉘앙스·자연스러운 구어체 최적</span>
@@ -2201,9 +2207,9 @@
           <div class="field-group" id="reprocessSourceModeGroup">
             <label for="reprocessSourceMode">자막 소스 방식</label>
             <select id="reprocessSourceMode">
-              <option value="asr">🎤 AI 음성인식 (자동 · Parakeet/Qwen3/FireRedVAD)</option>
-              <option value="sidecar">📄 기존 · 유튜브 CC 자막 우선</option>
-              <option value="hardsub_ocr">🎞 화면 박힌 자막 (30fps RapidOCR)</option>
+              <option value="asr">AI 음성인식 (자동 · Parakeet/Qwen3/FireRedVAD)</option>
+              <option value="sidecar">기존 · 유튜브 CC 자막 우선</option>
+              <option value="hardsub_ocr">화면 박힌 자막 (30fps RapidOCR)</option>
             </select>
           </div>
           <div class="field-group hidden" id="reprocessHardsubBandGroup">
@@ -2272,7 +2278,7 @@
         </div>
 
         <div class="reprocess-audio-box">
-          <div class="reprocess-section-title">🎙 AI 더빙 · 실시간 보컬 제거(BGM) · 요약</div>
+          <div class="reprocess-section-title">AI 더빙 · 실시간 보컬 제거(BGM) · 요약</div>
           <div class="reprocess-audio-checks">
             <label class="toggle">
               <input id="reprocessTtsEnabled" type="checkbox">
@@ -2280,11 +2286,11 @@
             </label>
             <label class="toggle" title="켜는 즉시 0ms 실시간 필터로 보컬을 줄이고 백그라운드 BS-RoFormer AI 반주로 승격합니다">
               <input id="reprocessPreserveBgm" type="checkbox">
-              <span>🎵 원음 보컬 제거 · 배경음(BGM/SFX) 유지 (0ms 필터 + BS-RoFormer)</span>
+              <span>원음 보컬 제거 · 배경음(BGM/SFX) 유지 (0ms 필터 + BS-RoFormer)</span>
             </label>
             <label class="toggle">
               <input id="reprocessRefreshSummary" type="checkbox">
-              <span>✨ 재작업 완료 시 AI 요약·타임라인 함께 갱신</span>
+              <span>재작업 완료 시 AI 요약·타임라인 함께 갱신</span>
             </label>
           </div>
         </div>
@@ -2326,7 +2332,7 @@
     <div class="modal-dialog modal-dialog-wide saved-videos-dialog">
       <div class="modal-head">
         <div>
-          <h2 id="savedVideosModalTitle">🎬 저장된 영상 · 자막 작업 개별 관리</h2>
+          <h2 id="savedVideosModalTitle">저장된 영상 · 자막 작업 관리</h2>
           <p id="savedVideosModalSub" class="modal-sub">영상별로 저장된 자막·시청 위치 기록을 확인하고 열기 · 재작업 · 선택 삭제할 수 있습니다.</p>
         </div>
         <button id="closeSavedVideosModalBtn" type="button" class="btn btn-secondary btn-xs">✕ 닫기</button>
@@ -2339,7 +2345,7 @@
         </div>
         <div class="saved-storage-quick-actions">
           <button id="savedModalRefreshBtn" type="button" class="btn btn-secondary btn-xs">↻ 새로고침</button>
-          <button id="savedModalClearBuffersBtn" type="button" class="btn btn-secondary btn-xs" title="저장된 자막·목록은 유지한 채 프리뷰·유튜브·번역 임시 캐시만 비웁니다">🧹 프리뷰·버퍼 비우기</button>
+          <button id="savedModalClearBuffersBtn" type="button" class="btn btn-secondary btn-xs" title="저장된 자막·목록은 유지한 채 프리뷰·유튜브·번역 임시 캐시만 비웁니다">프리뷰·버퍼 비우기</button>
         </div>
       </div>
 
@@ -2356,7 +2362,7 @@
             <input id="savedVideosSelectAllChk" type="checkbox">
             <span>전체 선택</span>
           </label>
-          <button id="savedVideosDeleteSelectedBtn" type="button" class="btn btn-danger btn-xs" disabled>🗑 선택 삭제 (0)</button>
+          <button id="savedVideosDeleteSelectedBtn" type="button" class="btn btn-danger btn-xs" disabled>선택 삭제 (0)</button>
         </div>
       </div>
 
@@ -2369,7 +2375,7 @@
     <div class="modal-dialog modal-dialog-wide lexicon-dialog">
       <div class="modal-head">
         <div>
-          <h2 id="lexiconModalTitle">🌐 자막 · TTS 발음 통합 사전</h2>
+          <h2 id="lexiconModalTitle">자막 · TTS 발음 통합 사전</h2>
           <p class="modal-sub">언어쌍별로 화면 자막 표기(Visual)와 음성 발음(TTS)을 함께 등록하면 모든 영상에 즉시 적용되고 오역 교정 데이터로 축적됩니다.</p>
         </div>
         <button id="closeLexiconModalBtn" type="button" class="btn btn-secondary btn-xs">✕ 닫기</button>
@@ -2380,9 +2386,9 @@
           <span class="pill ok">불러오는 중...</span>
         </div>
         <div class="lexicon-pack-actions">
-          <button id="lexScanUnhandledBtn" type="button" class="btn btn-secondary btn-xs" title="현재 영상 자막에서 사전에 없는 영문 고유명사·발음 후보 자동 찾기">🔍 미등록 용어 스캔</button>
-          <button id="lexExportJsonBtn" type="button" class="btn btn-secondary btn-xs" title="사전 항목과 교정 피드백 통계를 JSON 팩으로 내보내기">⬇ JSON 내보내기</button>
-          <button id="lexImportJsonBtn" type="button" class="btn btn-secondary btn-xs" title="JSON 팩 파일에서 사전 항목 일괄 가져오기">⬆ JSON 가져오기</button>
+          <button id="lexScanUnhandledBtn" type="button" class="btn btn-secondary btn-xs" title="현재 영상 자막에서 사전에 없는 영문 고유명사·발음 후보 자동 찾기">미등록 용어 스캔</button>
+          <button id="lexExportJsonBtn" type="button" class="btn btn-secondary btn-xs" title="사전 항목과 교정 피드백 통계를 JSON 팩으로 내보내기">JSON 내보내기</button>
+          <button id="lexImportJsonBtn" type="button" class="btn btn-secondary btn-xs" title="JSON 팩 파일에서 사전 항목 일괄 가져오기">JSON 가져오기</button>
           <input id="lexImportFileInput" type="file" accept=".json,application/json" class="hidden">
         </div>
       </div>
@@ -2407,9 +2413,9 @@
 
         <div class="lex-intent-bar">
           <div id="lexIntentTabs" class="lex-intent-tabs" role="tablist" aria-label="사전 등록 유형 선택">
-            <button type="button" class="lex-intent-tab is-active" data-lex-intent="both" role="tab" aria-selected="true">💬+🔊 표기 + 발음</button>
-            <button type="button" class="lex-intent-tab" data-lex-intent="tts_only" role="tab" aria-selected="false">🔊 TTS 발음만 교정</button>
-            <button type="button" class="lex-intent-tab" data-lex-intent="subtitle_only" role="tab" aria-selected="false">💬 자막 표기만 교정</button>
+            <button type="button" class="lex-intent-tab is-active" data-lex-intent="both" role="tab" aria-selected="true">표기 + 발음</button>
+            <button type="button" class="lex-intent-tab" data-lex-intent="tts_only" role="tab" aria-selected="false">TTS 발음만 교정</button>
+            <button type="button" class="lex-intent-tab" data-lex-intent="subtitle_only" role="tab" aria-selected="false">자막 표기만 교정</button>
           </div>
           <span id="lexIntentHint" class="lex-intent-hint">자막에 보일 표기와 더빙 발음을 함께 지정합니다.</span>
         </div>
@@ -2427,7 +2433,7 @@
             <label for="lexTtsTargetInput">TTS 음성 발음 (Spoken)</label>
             <div class="lex-tts-input-row">
               <input id="lexTtsTargetInput" type="text" placeholder="예: 제미나이 포 (비우면 자막 그대로)" autocomplete="off">
-              <button id="lexTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="현재 AI 성우로 발음 즉시 미리듣기">🔊 듣기</button>
+              <button id="lexTtsTestBtn" type="button" class="btn btn-secondary btn-xs" title="현재 AI 성우로 발음 즉시 미리듣기">듣기</button>
             </div>
           </div>
           <div class="lex-form-submit">
@@ -2437,7 +2443,7 @@
         </div>
 
         <details id="lexAdvancedDetails" class="lex-advanced-details">
-          <summary>⚙ 고급 옵션 (언어쌍 · 오역 금지어 · 적용 범위 · 도메인 태그)</summary>
+          <summary>고급 옵션 (언어쌍 · 오역 금지어 · 적용 범위 · 도메인 태그)</summary>
           <div class="lexicon-form-row2">
             <div class="lex-field">
               <label for="lexSrcLangSelect">원본 언어</label>
@@ -2478,8 +2484,8 @@
 
         <div class="lexicon-preview-strip">
           <span class="lex-preview-label">실시간 미리보기</span>
-          <span class="lex-preview-chip">💬 자막: <strong id="lexPreviewSubtitleOut">예) 제미나이 4</strong></span>
-          <span class="lex-preview-chip is-tts">🔊 TTS: <strong id="lexPreviewTtsOut">예) 제미나이 포</strong></span>
+          <span class="lex-preview-chip">자막: <strong id="lexPreviewSubtitleOut">예) 제미나이 4</strong></span>
+          <span class="lex-preview-chip is-tts">음성: <strong id="lexPreviewTtsOut">예) 제미나이 포</strong></span>
           <span id="lexImpactBadge" class="lex-impact-badge hidden"></span>
         </div>
         <p id="lexiconModalStatus" class="lexicon-status hidden" aria-live="polite"></p>

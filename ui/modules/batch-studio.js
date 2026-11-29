@@ -281,7 +281,7 @@ function renderOutputLinks(jobId, filesMap, linksEl = el("outputLinks")) {
     a.title = path;
     a.textContent =
       fmt === "muxed"
-        ? "🎬 병합 영상 다운로드"
+        ? "병합 영상 다운로드"
         : `⬇ .${fmt.toUpperCase()} 다운로드`;
     linksEl.appendChild(a);
   });
@@ -778,7 +778,7 @@ async function muxBatchCurrentJob() {
       a.className = "dl-link dl-link-muxed";
       a.href = data.download_url || `/api/jobs/${state.currentJobId}/download/muxed`;
       a.title = data.output_path;
-      a.textContent = "🎬 병합 영상 다운로드";
+      a.textContent = "병합 영상 다운로드";
       linksEl.appendChild(a);
     }
     showToast("무손실 영상+자막 병합 완료", data.output_path || data.filename);
@@ -787,7 +787,7 @@ async function muxBatchCurrentJob() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "🎬 영상+자막 병합";
+      btn.textContent = "영상+자막 병합";
     }
   }
 }

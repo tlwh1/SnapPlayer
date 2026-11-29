@@ -2965,10 +2965,10 @@ function updateQuickProfileChipText() {
   const quickChipText = el("playerQuickProfileChipText");
   if (!quickChipText) return;
 
-  // 1) 인식 (소스 아이콘 + 언어 + 자동 라우팅된 ASR 엔진 약칭)
+  // 1) 인식 (소스 라벨 + 언어 + 자동 라우팅된 ASR 엔진 약칭)
   const hardsub = Boolean(el("playerPreferHardsubOcr")?.checked);
   const sidecar = Boolean(el("playerPreferSubtitles")?.checked);
-  const srcIcon = hardsub ? "🎞" : sidecar ? "📄" : "🎤";
+  const srcPrefix = hardsub ? "OCR·" : sidecar ? "자막·" : "";
   const langCode = el("playerSourceLang")?.value || "auto";
   const detectedCode = String(state.liveDetectedLanguage || "").trim().toLowerCase();
   const langShortMap = { auto: "자동", ja: "일어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
@@ -2991,7 +2991,7 @@ function updateQuickProfileChipText() {
     effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
       ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
       : "";
-  const asrPart = `${srcIcon} ${srcShort}${routeSuffix}${koOutBadge}`;
+  const asrPart = `${srcPrefix}${srcShort}${routeSuffix}${koOutBadge}`;
   const quickBtn = el("playerQuickProfileBtn");
   if (quickBtn) {
     quickBtn.title = state.liveLangDetectDetail
@@ -3007,12 +3007,12 @@ function updateQuickProfileChipText() {
   if (backend === "llm_local") {
     const modelId = state.localLlmModel || el("playerLocalLlmModel")?.value || "";
     const meta = findCatalogModelById(modelId);
-    const missingMark = meta && meta.installed === false ? "⚠" : "";
+    const missingMark = meta && meta.installed === false ? "!" : "";
     let modelShort = getShortLocalModelLabel(modelId);
-    if (modelId === "17slever17/translate-gemma-4-sub-e2b-GGUF") modelShort = "⚡E2B";
-    else if (modelId === "IndexTeam/Index-Translate-9B-GGUF") modelShort = "🚀9B";
-    else if (modelId === "unsloth/gemma-3-12b-it-GGUF") modelShort = "💎12B";
-    else if (modelId === "bullerwins/translategemma-12b-it-GGUF") modelShort = "💎TG12B";
+    if (modelId === "17slever17/translate-gemma-4-sub-e2b-GGUF") modelShort = "E2B";
+    else if (modelId === "IndexTeam/Index-Translate-9B-GGUF") modelShort = "9B";
+    else if (modelId === "unsloth/gemma-3-12b-it-GGUF") modelShort = "12B";
+    else if (modelId === "bullerwins/translategemma-12b-it-GGUF") modelShort = "TG12B";
     transPart = `${missingMark}${modelShort}${regSuffix}`;
   } else if (backend === "openai_compat") {
     transPart = `외부LLM${regSuffix}`;
@@ -3020,7 +3020,7 @@ function updateQuickProfileChipText() {
 
   // 3) 스피커 (더빙 ON/OFF + 성우/엔진 약칭)
   const ttsOn = Boolean((el("liveTtsEnabled") || el("settingsTtsEnabled"))?.checked);
-  let ttsPart = "🔇";
+  let ttsPart = "더빙 끔";
   if (ttsOn) {
     const engVal = normalizeTtsEngineChoice(el("liveTtsEngine")?.value || el("settingsTtsEngine")?.value || "supertonic");
     const voiceSel = el("liveTtsVoice") || el("settingsTtsVoice");
@@ -3033,8 +3033,8 @@ function updateQuickProfileChipText() {
       voiceShort = rawText.replace(/^(남성|여성)\s*/, "") || voiceVal;
     }
     const ttsMeta = engVal === "qwen3" || engVal === "qwen3_clone" ? findCatalogModelByPreset(engVal) : null;
-    const ttsWarn = ttsMeta && ttsMeta.installed === false ? "⚠" : "";
-    ttsPart = `🔊${ttsWarn}${voiceShort}`;
+    const ttsWarn = ttsMeta && ttsMeta.installed === false ? "!" : "";
+    ttsPart = `더빙·${ttsWarn}${voiceShort}`;
   }
 
   quickChipText.textContent = `${asrPart} · ${transPart} · ${ttsPart}`;
@@ -3428,7 +3428,8 @@ async function loadSystemStatus() {
 
     if (data.sample_video_path) {
       state.sampleVideoPath = data.sample_video_path;
-      el("loadSampleBtn").classList.remove("hidden");
+      el("loadSampleBtn")?.classList.remove("hidden");
+      el("emptySampleBtn")?.classList.remove("hidden");
     }
     refreshModelsState(false);
   } catch {
@@ -3832,9 +3833,9 @@ function renderChapterMenuList(activeIdx = 0) {
   const isGen = isAiGen || isExtGen;
   if (titleEl) {
     titleEl.textContent = isAiGen
-      ? `✨ AI 생성 챕터 (${chapters.length}개)`
+      ? `AI 생성 챕터 (${chapters.length}개)`
       : isExtGen
-      ? `📋 요약 생성 챕터 (${chapters.length}개)`
+      ? `요약 생성 챕터 (${chapters.length}개)`
       : `유튜브 챕터 (${chapters.length}개)`;
   }
   if (badgeEl && isGen) {
@@ -3856,10 +3857,10 @@ function renderChapterMenuList(activeIdx = 0) {
   if (!chapters.length) {
     const empty = document.createElement("div");
     empty.className = "chapter-menu-empty";
-    empty.style.cssText = "padding:14px 12px;font-size:12px;color:#94a3b8;text-align:center;";
+    empty.style.cssText = "padding:14px 12px;font-size:12px;color:var(--muted);text-align:center;";
     empty.textContent = state.liveChapterBusy
       ? "선택한 언어로 챕터를 생성하고 있습니다..."
-      : "표시할 챕터가 없습니다. 상단의 ✨ AI 또는 ↻ 버튼으로 바로 생성할 수 있습니다.";
+      : "표시할 챕터가 없습니다. 상단의 AI 챕터 또는 ↻ 버튼으로 바로 생성할 수 있습니다.";
     listEl.appendChild(empty);
     return;
   }
@@ -4376,7 +4377,7 @@ function syncCurrentChapterUI(curSec) {
     const disp = getChapterDisplayTitle(active, activeIdx);
     const orig = String(active.title || "").trim();
     const isGen = isGeneratedChapterSource(state.liveChapterSource);
-    const prefix = state.liveChapterSource === "ai_summary" ? "✨ " : isGen ? "📋 " : "";
+    const prefix = state.liveChapterSource === "ai_summary" ? "AI · " : isGen ? "요약 · " : "";
     const label = `${prefix}${formatClock(active.start_sec)} · ${disp}`;
     if (btnText.textContent !== label) btnText.textContent = label;
     if (isGen) {
@@ -5279,12 +5280,12 @@ function syncPreserveBgmControls() {
       chip.style.setProperty("--bgm-pct", `${pct}%`);
       if (phase === "ready") {
         chip.classList.add("is-ready");
-        chipText.textContent = "🎵 AI 보컬 제거";
+        chipText.textContent = "AI 보컬 제거";
         chip.title = `전체 구간 AI 반주(${info.backendId || "HTDemucs"}) 재생 중 · 클릭해 믹서 열기`;
       } else if (phase === "partial") {
         chip.classList.add("is-partial");
         const spanText = endSec > startSec ? ` ${formatBgmTimeShort(endSec)}` : "";
-        chipText.textContent = `🎵 AI 선행${spanText} · ${pct}%`;
+        chipText.textContent = `AI 선행${spanText} · ${pct}%`;
         chip.title = [
           info.stageLabel || "AI 반주 선행 재생",
           `${formatBgmTimeShort(startSec)}~${formatBgmTimeShort(endSec)} 준비됨`,
@@ -5293,11 +5294,11 @@ function syncPreserveBgmControls() {
         ].filter(Boolean).join(" · ");
       } else if (phase === "error") {
         chip.classList.add("is-error");
-        chipText.textContent = "🎵 실시간 필터 · AI 오류";
+        chipText.textContent = "실시간 필터 · AI 오류";
         chip.title = `${info.error || "AI 분리 실패"} (내장 실시간 필터로 보컬 억제 유지 중)`;
       } else {
         chip.classList.add("is-realtime");
-        chipText.textContent = pct > 0 ? `🎵 실시간 · AI ${pct}%` : "🎵 실시간 보컬 제거";
+        chipText.textContent = pct > 0 ? `실시간 · AI ${pct}%` : "실시간 보컬 제거";
         chip.title = [
           "실시간 Web Audio 필터로 보컬 억제 중",
           info.stageLabel || "AI 반주 준비 중",
@@ -6321,14 +6322,14 @@ function showCorrectionHoverPopover(badgeEl, segIndex) {
     .reverse()
     .map((it) => {
       const kindCls = it.kind === "lexicon" ? "is-lexicon" : it.kind === "user" ? "is-user" : "";
-      const kindIcon = it.kind === "lexicon" ? "🌐" : it.kind === "user" ? "✎" : "✨";
+      const kindTag = it.kind === "lexicon" ? "사전" : it.kind === "user" ? "편집" : "자동";
       const rulesHtml = (it.rules || [])
         .map((r) => `<span class="corr-rule-chip">${escapeHtml(r)}</span>`)
         .join("");
       return (
         `<div class="corr-item">` +
           `<div class="corr-item-head">` +
-            `<span class="corr-kind-badge ${kindCls}">${kindIcon} ${escapeHtml(it.label || "교정")}</span>` +
+            `<span class="corr-kind-badge ${kindCls}">${kindTag} · ${escapeHtml(it.label || "교정")}</span>` +
             `${rulesHtml}` +
           `</div>` +
           `${buildCorrectionDiffLinesHtml(it.before, it.after)}` +
@@ -8122,7 +8123,7 @@ function showLiveVolumeOsd(percent, muted) {
   const txt = el("liveStageVolumeOsdText");
   if (!osd || !txt) return;
   const pct = Math.max(0, Math.min(100, Math.round(Number(percent || 0))));
-  txt.textContent = muted || pct === 0 ? "🔇 음소거 (0%)" : `🔊 ${pct}%`;
+  txt.textContent = muted || pct === 0 ? "음소거 (0%)" : `음량 ${pct}%`;
   osd.classList.remove("hidden");
   clearTimeout(_liveVolumeOsdTimer);
   _liveVolumeOsdTimer = setTimeout(() => {
@@ -10663,7 +10664,7 @@ async function runAutoGlossaryExtract(targetMode) {
     if (hint) {
       hint.textContent =
         data.added_count > 0
-          ? `✨ ${data.source_hint || "컨텍스트"} 기준 ${data.added_count}개 용어 추가 완료`
+          ? `${data.source_hint || "컨텍스트"} 기준 ${data.added_count}개 용어 추가 완료`
           : `검토 완료 (${data.source_hint || "컨텍스트"}) · 새로 추가할 고유명사가 없습니다.`;
     }
   } catch (err) {
@@ -10906,7 +10907,7 @@ function applyLiveAutoGlossaryToInput() {
   if (hint) {
     hint.textContent =
       addedCount > 0
-        ? `✨ 자동 추출 용어 ${addedCount}개를 내 용어집에 병합했습니다.`
+        ? `자동 추출 용어 ${addedCount}개를 내 용어집에 병합했습니다.`
         : "자동 추출 용어가 이미 용어집에 포함되어 있습니다.";
   }
   showToast(
@@ -11563,24 +11564,24 @@ function closeAllToolbarDropdowns(exceptMenuId = "") {
 function getSourceIconForKind(kind) {
   switch (String(kind || "").trim().toLowerCase()) {
     case "asr":
-      return "🎤";
+      return "ASR";
     case "sidecar":
     case "existing":
-      return "📄";
+      return "SUB";
     case "uploaded_subtitle":
     case "custom_file":
-      return "📂";
+      return "FILE";
     case "embedded":
-      return "📦";
+      return "TRK";
     case "hardsub_ocr":
-      return "🎞";
+      return "OCR";
     case "youtube":
-      return "🌐";
+      return "YT";
     case "saved":
     case "restore_prev":
-      return "💾";
+      return "SAVED";
     default:
-      return "💬";
+      return "CC";
   }
 }
 
@@ -11694,7 +11695,7 @@ function renderLiveSourcePopoverCandidates(data) {
   }
 
   const asrName = el("playerAsrPreset")?.selectedOptions?.[0]?.textContent || el("playerAsrPreset")?.value || "ASR";
-  addCandBtn(`🎤 AI 음성인식으로 새로 따기 (${asrName})`, "음성 ASR", () => {
+  addCandBtn(`AI 음성인식으로 새로 따기 (${asrName})`, "음성 ASR", () => {
     void startLiveSession({
       sourceOverride: "asr",
       ignoreSavedState: true,
@@ -11706,7 +11707,7 @@ function renderLiveSourcePopoverCandidates(data) {
   sidecars.forEach((sc) => {
     const sizeKb = sc.size_bytes > 0 ? `${Math.max(1, Math.round(sc.size_bytes / 1024))}KB` : sc.ext || "SUB";
     addCandBtn(
-      `📄 ${sc.filename}`,
+      `${sc.filename}`,
       sc.stem_match ? `폴더 자막 · ${sizeKb}` : sizeKb,
       () => {
         void startLiveSession({
@@ -11723,7 +11724,7 @@ function renderLiveSourcePopoverCandidates(data) {
   embedded.forEach((tr) => {
     const trDesc = tr.title ? ` · ${tr.title}` : "";
     addCandBtn(
-      `📦 영상 내장 자막 #${tr.stream_index} [${tr.language}]${trDesc}`,
+      `영상 내장 자막 #${tr.stream_index} [${tr.language}]${trDesc}`,
       tr.codec || "트랙",
       () => {
         void startLiveSession({
@@ -12161,10 +12162,23 @@ if (el("liveEmptyState")) {
   };
   el("liveEmptyState").addEventListener("click", triggerEmptyStageAction);
   el("liveEmptyState").addEventListener("keydown", (e) => {
+    if (e.target !== el("liveEmptyState")) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       triggerEmptyStageAction(e);
     }
+  });
+  el("emptyBrowseBtn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    triggerLocalVideoBrowse(el("emptyBrowseBtn"));
+  });
+  el("emptyPasteBtn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void pasteAndStartLiveVideo();
+  });
+  el("emptySampleBtn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    el("loadSampleBtn")?.click();
   });
 }
 

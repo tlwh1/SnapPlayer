@@ -430,16 +430,16 @@ function createSummaryController({
         const metaInfo = getMeta ? getMeta() : {};
         const langSelectHtml = buildSummaryLangSelectHtml(metaInfo.outputTargetLang || "ko");
         const errHtml = ctrl.error
-          ? `<p class="summary-empty-desc" style="color:#fca5a5;">${escapeHtml(ctrl.error)}</p>`
+          ? `<p class="summary-empty-desc" style="color:var(--red-300);">${escapeHtml(ctrl.error)}</p>`
           : "";
         summaryWrapEl.innerHTML = `
           <div class="summary-empty-card">
-            <div class="summary-empty-title">✨ 체계적 요약 타임라인</div>
+            <div class="summary-empty-title">요약 타임라인</div>
             <p class="summary-empty-desc">${
               fastCc && !hasSegs
-                ? "⚡ 유튜브 원문/자동 자막이 감지되었습니다. Whisper 번역 완료를 기다리지 않고 지금 바로 전체 타임라인을 요약할 수 있습니다."
+                ? "유튜브 원문/자동 자막이 감지되었습니다. Whisper 번역 완료를 기다리지 않고 지금 바로 전체 타임라인을 요약할 수 있습니다."
                 : fastCc && hasSegs
-                ? `⚡ 유튜브 원문/자동 자막으로 전체 타임라인을 즉시 요약할 수 있습니다 (현재 자막 ${segs.length}개 확보됨).`
+                ? `유튜브 원문/자동 자막으로 전체 타임라인을 즉시 요약할 수 있습니다 (현재 자막 ${segs.length}개 확보됨).`
                 : hasSegs
                 ? `현재 ${segs.length}개 자막이 확보되었습니다. 완료 시 자동 생성되며, 지금 바로 요약을 만들 수도 있습니다.`
                 : "자막화 또는 번역이 완료되면 영상 전체 개요, 핵심 키워드, 클릭 시 영상이 이동되는 타임라인 목차가 생성됩니다."
@@ -450,7 +450,7 @@ function createSummaryController({
               ${
                 hasSegs || fastCc
                   ? `<button type="button" class="btn btn-primary btn-sm summary-generate-now-btn">${
-                      fastCc ? "⚡ 원문/자동 자막으로 즉시 타임라인 요약" : "✨ 지금 요약 타임라인 생성"
+                      fastCc ? "원문/자동 자막으로 즉시 요약" : "지금 요약 타임라인 생성"
                     }</button>`
                   : ""
               }
@@ -475,9 +475,7 @@ function createSummaryController({
       const isCompact = ctrl.viewMode !== "detailed";
       const isAi = s.generator_mode === "ai";
       const isFastCc = ["youtube_official_cc", "youtube_auto_cc", "local_subtitles"].includes(s.summary_source || "");
-      const sourceBadgeText = s.summary_source_label
-        ? `${isFastCc ? "⚡ " : ""}${s.summary_source_label}`
-        : "";
+      const sourceBadgeText = s.summary_source_label ? `${s.summary_source_label}` : "";
       const timeline = Array.isArray(s.timeline) ? s.timeline : [];
       const keywords = Array.isArray(s.keywords) ? s.keywords : [];
       const takeaways = Array.isArray(s.takeaways) ? s.takeaways : [];
@@ -551,7 +549,7 @@ function createSummaryController({
       const takeawaysHtml = !isCompact && takeaways.length
         ? `
           <div class="summary-takeaways-card">
-            <div class="summary-takeaways-title">💡 핵심 결론 · 인사이트</div>
+            <div class="summary-takeaways-title">핵심 결론 · 인사이트</div>
             <ul class="summary-takeaways-list">
               ${takeaways.map((tk) => `<li>${formatSummaryRichText(tk)}</li>`).join("")}
             </ul>
@@ -574,7 +572,7 @@ function createSummaryController({
           <div class="summary-toolbar-meta">
             <span class="summary-mode-pill${isAi ? "" : " is-extractive"}"${
               modeTitleTip ? ` title="${escapeHtml(modeTitleTip)}"` : ""
-            }>${isAi ? "✨ AI 요약" : "📋 구조 요약"}</span>
+            }>${isAi ? "AI 요약" : "구조 요약"}</span>
             <span>${timeline.length}구간${isCompact ? "" : ` · ${Number(s.segment_count || 0)}문장`}${escapeHtml(elapsedBadge)}</span>
           </div>
           <div class="summary-toolbar-actions">
@@ -584,7 +582,7 @@ function createSummaryController({
             </div>
             ${langSelectHtml}
             <button type="button" class="btn btn-secondary btn-xs summary-refresh-btn" ${ctrl.loading ? "disabled" : ""} title="현재 자막 기준으로 요약 타임라인 다시 생성">${ctrl.loading ? "생성 중..." : "↻ 재생성"}</button>
-            <button type="button" class="btn btn-secondary btn-xs summary-copy-btn" title="마크다운 형식으로 클립보드 복사">📋 복사</button>
+            <button type="button" class="btn btn-secondary btn-xs summary-copy-btn" title="마크다운 형식으로 클립보드 복사">복사</button>
             <button type="button" class="btn btn-secondary btn-xs summary-download-btn" title=".md 파일로 저장">⬇ .md</button>
           </div>
         </div>

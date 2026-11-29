@@ -415,8 +415,8 @@ function renderSavedVideosList() {
     const statusBadge = document.createElement("span");
     if (item.is_active_processing) {
       statusBadge.className = "saved-mini-pill";
-      statusBadge.style.borderColor = "rgba(56, 189, 248, 0.5)";
-      statusBadge.style.color = "#7dd3fc";
+      statusBadge.style.borderColor = "rgb(var(--accent-400-rgb) / 0.5)";
+      statusBadge.style.color = "var(--accent-300)";
       statusBadge.textContent = `처리 중 · 자막 ${covPct}%`;
       statusBadge.title = "현재 실시간 자막화·번역을 진행 중입니다.";
     } else if (item.is_completed) {

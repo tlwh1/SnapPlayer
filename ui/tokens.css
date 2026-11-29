@@ -1,0 +1,228 @@
+/*
+ * SnapPlayer 디자인 토큰 (단일 진실 공급원)
+ * ------------------------------------------------------------------
+ * 계층 구조
+ *   1) Primitive  : 원시 색 램프(RGB 트리플릿) · 치수 스케일
+ *   2) Semantic   : 화면 의미 단위(표면/텍스트/선/강조/상태)
+ *   3) Legacy     : 기존 style.css·JS가 참조하던 변수명 호환 별칭
+ *
+ * 규칙
+ *   - style.css 등 컴포넌트 CSS에는 hex/rgb 리터럴을 직접 쓰지 않고
+ *     반드시 이 파일의 토큰(var(--...))만 사용한다.
+ *     (tests/test_ui_design_tokens.py 가 회귀를 검사)
+ *   - 반투명이 필요하면 rgb(var(--<램프>-rgb) / <알파>) 형식을 쓴다.
+ *   - 강조색(accent)은 "주요 동작 · 선택 상태 · 진행/재생 위치 · 포커스"에만 쓴다.
+ */
+
+/* 본문 서체: Pretendard Variable (SIL OFL 1.1, vendor/fonts/OFL.txt) */
+@font-face {
+  font-family: "Pretendard Variable";
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+  src: url("./vendor/fonts/PretendardVariable.woff2") format("woff2-variations");
+}
+
+:root {
+  color-scheme: dark;
+
+  /* ── 1. Primitive: 그래파이트 무채색 램프 (남색 기운 제거) ── */
+  --gray-0-rgb: 255 255 255;
+  --gray-50-rgb: 245 245 246;
+  --gray-100-rgb: 232 232 234;
+  --gray-200-rgb: 209 209 213;
+  --gray-300-rgb: 177 177 184;
+  --gray-400-rgb: 141 141 150;
+  --gray-500-rgb: 108 108 117;
+  --gray-600-rgb: 80 80 90;
+  --gray-700-rgb: 59 59 67;
+  --gray-750-rgb: 46 46 53;
+  --gray-800-rgb: 36 36 42;
+  --gray-850-rgb: 28 28 33;
+  --gray-900-rgb: 22 22 25;
+  --gray-925-rgb: 17 17 20;
+  --gray-950-rgb: 12 12 14;
+  --gray-1000-rgb: 0 0 0;
+
+  /* 강조색: 단일 블루 (일반 사용자에게 '누를 수 있음'이 가장 직관적인 색) */
+  --accent-50-rgb: 237 244 255;
+  --accent-100-rgb: 217 231 255;
+  --accent-200-rgb: 181 208 255;
+  --accent-300-rgb: 136 179 253;
+  --accent-400-rgb: 91 148 248;
+  --accent-500-rgb: 59 124 240;
+  --accent-600-rgb: 45 102 214;
+  --accent-700-rgb: 37 82 174;
+  --accent-800-rgb: 31 65 131;
+  --accent-900-rgb: 25 48 91;
+  --accent-950-rgb: 17 31 59;
+
+  /* 상태색: 의미가 있을 때만 사용 */
+  --green-200-rgb: 167 240 207;
+  --green-300-rgb: 111 220 174;
+  --green-400-rgb: 62 196 141;
+  --green-500-rgb: 31 168 116;
+  --green-600-rgb: 23 138 95;
+  --green-700-rgb: 18 108 75;
+  --green-900-rgb: 11 58 41;
+
+  --amber-200-rgb: 253 227 163;
+  --amber-300-rgb: 251 204 104;
+  --amber-400-rgb: 245 177 61;
+  --amber-500-rgb: 227 149 27;
+  --amber-600-rgb: 185 117 17;
+  --amber-800-rgb: 95 61 10;
+
+  --yellow-100-rgb: 254 246 199;
+  --yellow-200-rgb: 253 233 138;
+  --yellow-300-rgb: 251 217 77;
+  --yellow-400-rgb: 242 197 36;
+  --yellow-600-rgb: 168 134 12;
+
+  --red-200-rgb: 254 202 202;
+  --red-300-rgb: 252 165 165;
+  --red-400-rgb: 244 122 122;
+  --red-500-rgb: 229 83 75;
+  --red-600-rgb: 198 60 53;
+  --red-700-rgb: 156 47 42;
+  --red-900-rgb: 74 23 21;
+
+  /* 보조 의미색: AI 생성물 · 배경음 분리 · 화자 구분 전용 */
+  --violet-200-rgb: 221 214 254;
+  --violet-300-rgb: 196 181 253;
+  --violet-400-rgb: 167 139 250;
+  --violet-500-rgb: 139 108 240;
+  --violet-600-rgb: 111 79 214;
+  --violet-800-rgb: 63 44 128;
+
+  --pink-200-rgb: 251 207 232;
+  --pink-300-rgb: 249 168 212;
+  --pink-400-rgb: 244 114 182;
+  --pink-500-rgb: 224 85 156;
+  --pink-700-rgb: 143 44 96;
+
+  /* 불투명 단색 별칭 (트리플릿에서 파생 → 값은 한 곳에서만 관리) */
+  --gray-0: rgb(var(--gray-0-rgb));
+  --gray-50: rgb(var(--gray-50-rgb));
+  --gray-100: rgb(var(--gray-100-rgb));
+  --gray-200: rgb(var(--gray-200-rgb));
+  --gray-300: rgb(var(--gray-300-rgb));
+  --gray-400: rgb(var(--gray-400-rgb));
+  --gray-500: rgb(var(--gray-500-rgb));
+  --gray-600: rgb(var(--gray-600-rgb));
+  --gray-700: rgb(var(--gray-700-rgb));
+  --gray-750: rgb(var(--gray-750-rgb));
+  --gray-800: rgb(var(--gray-800-rgb));
+  --gray-850: rgb(var(--gray-850-rgb));
+  --gray-900: rgb(var(--gray-900-rgb));
+  --gray-925: rgb(var(--gray-925-rgb));
+  --gray-950: rgb(var(--gray-950-rgb));
+  --gray-1000: rgb(var(--gray-1000-rgb));
+
+  --accent-50: rgb(var(--accent-50-rgb));
+  --accent-100: rgb(var(--accent-100-rgb));
+  --accent-200: rgb(var(--accent-200-rgb));
+  --accent-300: rgb(var(--accent-300-rgb));
+  --accent-400: rgb(var(--accent-400-rgb));
+  --accent-500: rgb(var(--accent-500-rgb));
+  --accent-600: rgb(var(--accent-600-rgb));
+  --accent-700: rgb(var(--accent-700-rgb));
+  --accent-800: rgb(var(--accent-800-rgb));
+  --accent-900: rgb(var(--accent-900-rgb));
+  --accent-950: rgb(var(--accent-950-rgb));
+
+  --green-200: rgb(var(--green-200-rgb));
+  --green-300: rgb(var(--green-300-rgb));
+  --green-400: rgb(var(--green-400-rgb));
+  --green-500: rgb(var(--green-500-rgb));
+  --green-600: rgb(var(--green-600-rgb));
+  --green-700: rgb(var(--green-700-rgb));
+  --green-900: rgb(var(--green-900-rgb));
+
+  --amber-200: rgb(var(--amber-200-rgb));
+  --amber-300: rgb(var(--amber-300-rgb));
+  --amber-400: rgb(var(--amber-400-rgb));
+  --amber-500: rgb(var(--amber-500-rgb));
+  --amber-600: rgb(var(--amber-600-rgb));
+  --amber-800: rgb(var(--amber-800-rgb));
+
+  --yellow-100: rgb(var(--yellow-100-rgb));
+  --yellow-200: rgb(var(--yellow-200-rgb));
+  --yellow-300: rgb(var(--yellow-300-rgb));
+  --yellow-400: rgb(var(--yellow-400-rgb));
+  --yellow-600: rgb(var(--yellow-600-rgb));
+
+  --red-200: rgb(var(--red-200-rgb));
+  --red-300: rgb(var(--red-300-rgb));
+  --red-400: rgb(var(--red-400-rgb));
+  --red-500: rgb(var(--red-500-rgb));
+  --red-600: rgb(var(--red-600-rgb));
+  --red-700: rgb(var(--red-700-rgb));
+  --red-900: rgb(var(--red-900-rgb));
+
+  --violet-200: rgb(var(--violet-200-rgb));
+  --violet-300: rgb(var(--violet-300-rgb));
+  --violet-400: rgb(var(--violet-400-rgb));
+  --violet-500: rgb(var(--violet-500-rgb));
+  --violet-600: rgb(var(--violet-600-rgb));
+  --violet-800: rgb(var(--violet-800-rgb));
+
+  --pink-200: rgb(var(--pink-200-rgb));
+  --pink-300: rgb(var(--pink-300-rgb));
+  --pink-400: rgb(var(--pink-400-rgb));
+  --pink-500: rgb(var(--pink-500-rgb));
+  --pink-700: rgb(var(--pink-700-rgb));
+
+  /* 치수 스케일 */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+
+  --font-sans: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+
+  /* ── 2. Semantic: 화면 의미 단위 ── */
+  --surface-0: var(--gray-950);   /* 앱 배경 */
+  --surface-1: var(--gray-900);   /* 패널 */
+  --surface-2: var(--gray-850);   /* 입력·카드 */
+  --surface-3: var(--gray-800);   /* 호버·눌림 */
+  --surface-stage: var(--gray-1000); /* 영상 무대 */
+  --line-1: rgb(var(--gray-0-rgb) / 0.07);  /* 기본 구분선 */
+  --line-2: rgb(var(--gray-0-rgb) / 0.12);  /* 입력 테두리 */
+  --text-1: var(--gray-100);
+  --text-2: var(--gray-300);
+  --text-3: var(--gray-400);
+  --focus-ring: 0 0 0 2px rgb(var(--accent-400-rgb) / 0.55);
+  --shadow-pop: 0 12px 32px rgb(var(--gray-1000-rgb) / 0.5), 0 0 0 1px var(--line-1);
+  --shadow-modal: 0 24px 64px rgb(var(--gray-1000-rgb) / 0.6), 0 0 0 1px var(--line-1);
+
+  /* ── 3. Legacy 별칭 (기존 참조 호환) ── */
+  --bg: var(--surface-0);
+  --panel: var(--surface-1);
+  --panel-alt: var(--surface-2);
+  --border: var(--gray-750);
+  --text: var(--text-1);
+  --muted: var(--text-3);
+  --accent: var(--accent-500);
+  --accent-hover: var(--accent-600);
+  --success: var(--green-500);
+  --danger: var(--red-500);
+  --warning: var(--amber-500);
+  --radius: var(--r-lg);
+  --overlay-tr-accent: var(--yellow-200);
+  --tooltip-bg: rgb(var(--gray-850-rgb) / 0.97);
+  --tooltip-border: var(--line-2);
+  --tooltip-text: var(--text-1);
+  --tooltip-shadow: var(--shadow-pop);
+  --tooltip-radius: var(--r-md);
+  --tooltip-font-size: 12px;
+  --tooltip-max-width: 320px;
+  --tooltip-z: 9999;
+}
