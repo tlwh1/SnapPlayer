@@ -15,12 +15,13 @@ from typing import Any, Iterator, Mapping, Optional
 
 import numpy as np
 
+from core.domain.interfaces import TtsEngineInterface
 from core.infra.tts.pronunciation_ko import (
     normalize_ko_tts_pronunciation,
     sub_with_korean_josa,
 )
 from core.infra.tts.registry import TtsEngineRegistry
-from core.infra.tts.time_stretch import wsola_time_stretch
+from core.infra.tts.time_stretch import compact_internal_pauses, wsola_time_stretch
 from core.logger import get_logger
 
 
@@ -339,6 +340,23 @@ class TtsDubbingService:
             return "sohee"
         return raw
 
+    def predict_supertonic_duration(
+        self, text: str, *, voice_id: str, speed: float,
+        custom_pronunciations: Optional[Mapping[str, str]] = None,
+    ) -> float | None:
+        clean = normalize_tts_text(text, lang="ko", custom_pronunciations=custom_pronunciations)
+        if not clean:
+            return None
+        engine = self._registry.get("supertonic")
+        predict = getattr(engine, "predict_korean_duration", None)
+        if not callable(predict):
+            return None
+        try:
+            return predict(clean, voice_id=self._normalize_voice_id("supertonic", voice_id), speed=speed)
+        except (AttributeError, ImportError, OSError, RuntimeError, ValueError, IndexError) as exc:
+            logger.debug("Supertonic 발화 길이 예측 실패: %s", exc)
+            return None
+
     @staticmethod
     def _invoke_synth(
         engine: Any,
@@ -356,6 +374,7 @@ class TtsDubbingService:
         target_duration_sec: Optional[float] = None,
         emotion_prompt: Optional[str] = None,
         emotion_alpha: float = 0.6,
+        defer_time_stretch: bool = False,
     ) -> tuple[Any, int]:
         kwargs: dict[str, Any] = {
             "voice_id": voice_id,
@@ -380,6 +399,7 @@ class TtsDubbingService:
             "target_duration_sec": target_duration_sec,
             "emotion_prompt": emotion_prompt,
             "emotion_alpha": emotion_alpha,
+            "defer_time_stretch": defer_time_stretch,
         }
         for k, v in opt_values.items():
             if has_var_kw or k in params:
@@ -460,13 +480,20 @@ class TtsDubbingService:
 
             engine = self._registry.get(clean_engine)
             supports_dur_ctrl = bool(getattr(engine, "supports_duration_control", False))
+            has_native_speed = getattr(engine, "supports_native_speed", True)
+            try:
+                _synth_sig = inspect.signature(engine.synthesize_waveform)
+                supports_defer_stretch = "defer_time_stretch" in _synth_sig.parameters
+            except (TypeError, ValueError):
+                supports_defer_stretch = False
+            defer_stretch = bool(not has_native_speed and not supports_dur_ctrl and supports_defer_stretch)
             t_synth_start = time.perf_counter()
             raw_wave, sr = self._invoke_synth(
                 engine,
                 clean_text,
                 voice_id=clean_voice,
                 lang=clean_lang,
-                speed=base_speed,
+                speed=(1.0 if defer_stretch else base_speed),
                 steps=safe_steps,
                 ref_audio_path=ref_audio_path,
                 ref_text=ref_text,
@@ -476,20 +503,97 @@ class TtsDubbingService:
                 target_duration_sec=(target_dur if target_dur >= 0.45 else None),
                 emotion_prompt=(clean_emo or None),
                 emotion_alpha=safe_emo_alpha,
+                defer_time_stretch=defer_stretch,
             )
             trimmed = trim_silence(raw_wave, sr)
             if trimmed.size == 0:
                 return None
 
-            applied_speed = base_speed
+            applied_speed = 1.0 if defer_stretch else base_speed
             active_dur = trimmed.size / float(sr)
-            raw_active_dur = active_dur
+            raw_active_dur = (active_dur / max(0.5, base_speed)) if defer_stretch else active_dur
             isochronous_applied = supports_dur_ctrl and target_dur >= 0.45
+            speed_prof = get_engine_speed_profile(
+                clean_engine,
+                base_speed=base_speed,
+                isochronous_mode=iso_enabled,
+                supports_native_speed=has_native_speed,
+            )
+
+            single_pass = clean_engine == "supertonic" and not has_native_speed and not supports_dur_ctrl
+            max_eff_speed = 1.58 if has_native_speed else min(1.58, max(1.48, base_speed * 1.45))
+            if defer_stretch:
+                # 어댑터 내부 WSOLA를 생략한 1.0x 원음에 대해 내부 휴지 선제 압축 + 단일 WSOLA를 1회만 적용
+                max_cut = 0.0
+                if iso_enabled and raw_active_dur > target_dur * 1.03:
+                    max_cut = max(max_cut, (active_dur / base_speed) - target_dur)
+                if slot_cap >= 0.45 and (active_dur / base_speed) > slot_cap * 1.02:
+                    max_cut = max(max_cut, (active_dur / base_speed) - slot_cap)
+                if max_cut > 0.02:
+                    compacted = compact_internal_pauses(trimmed, sr, max_reduction_sec=max_cut * base_speed)
+                    if compacted.size > 0 and compacted.size < trimmed.size:
+                        trimmed = compacted
+                        active_dur = trimmed.size / float(sr)
+
+                desired_speed = base_speed
+                if iso_enabled:
+                    ratio_base = (active_dur / base_speed) / target_dur
+                    if ratio_base > 1.03:
+                        desired_speed = min(base_speed * speed_prof["wsola_stretch_cap"], active_dur / target_dur)
+                        isochronous_applied = True
+                    elif ratio_base < 0.72 and (active_dur / base_speed) >= 0.80:
+                        desired_speed = max(0.86 * base_speed, active_dur / target_dur)
+                        isochronous_applied = True
+                desired_speed = min(desired_speed, speed_prof["effective_speed_cap"])
+                if slot_cap >= 0.45 and (active_dur / max(0.5, desired_speed)) > slot_cap * 1.02:
+                    desired_speed = min(max_eff_speed, (active_dur / slot_cap) * 1.03)
+                if abs(desired_speed - 1.0) >= 0.015:
+                    adjusted = wsola_time_stretch(trimmed, sr, desired_speed)
+                    if adjusted.size:
+                        trimmed = adjusted
+                        active_dur = trimmed.size / float(sr)
+                        applied_speed = desired_speed
+            elif single_pass:
+                # 목표 길이와 최종 슬롯 제한을 한 번에 적용하여 같은 파형의 재보정을 피한다.
+                need_cut = 0.0
+                if iso_enabled and active_dur > target_dur * 1.03:
+                    need_cut = max(need_cut, active_dur - target_dur)
+                if slot_cap >= 0.45 and active_dur > slot_cap * 1.02:
+                    need_cut = max(need_cut, active_dur - slot_cap)
+                if need_cut > 0.02:
+                    compacted = compact_internal_pauses(trimmed, sr, max_reduction_sec=need_cut)
+                    if compacted.size > 0 and compacted.size < trimmed.size:
+                        trimmed = compacted
+                        active_dur = trimmed.size / float(sr)
+                stretch = 1.0
+                if iso_enabled:
+                    ratio = active_dur / target_dur
+                    if ratio > 1.03:
+                        stretch = min(speed_prof["wsola_stretch_cap"], ratio)
+                    elif ratio < 0.72 and active_dur >= 0.80:
+                        stretch = max(0.86, ratio)
+                align_to_target = stretch != 1.0
+                stretch = min(stretch, speed_prof["effective_speed_cap"] / base_speed)
+                if slot_cap >= 0.45 and active_dur / stretch > slot_cap * 1.02:
+                    # 다음 발화 앞에서 잘리지 않도록 기존의 짧은 슬롯 보정 여유를 유지한다.
+                    stretch = min(max_eff_speed / base_speed, (active_dur / slot_cap) * 1.03)
+                if abs(stretch - 1.0) >= 0.015:
+                    adjusted = wsola_time_stretch(trimmed, sr, stretch)
+                    if adjusted.size:
+                        trimmed = adjusted
+                        active_dur = trimmed.size / float(sr)
+                        applied_speed = base_speed * stretch
+                        isochronous_applied = align_to_target
 
             # 범용 등시성(Isochronous) 발화 길이 예산 맞춤:
             # IndexTTS 2 네이티브 길이 제어를 미지원하는 엔진에서도 target_duration_sec 기준으로
             # 자연 범위(0.86x ~ 1.42x) 내 피치 보존 WSOLA 정렬 수행
-            if iso_enabled and not isochronous_applied:
+            if not defer_stretch and not single_pass and iso_enabled and not isochronous_applied:
+                if active_dur > target_dur * 1.03:
+                    compacted = compact_internal_pauses(trimmed, sr, max_reduction_sec=active_dur - target_dur)
+                    if compacted.size > 0 and compacted.size < trimmed.size:
+                        trimmed = compacted
+                        active_dur = trimmed.size / float(sr)
                 ratio = active_dur / target_dur
                 if ratio > 1.03:
                     stretch = min(1.42, ratio)
@@ -508,46 +612,45 @@ class TtsDubbingService:
                         applied_speed = max(0.70, base_speed * stretch)
                         isochronous_applied = True
 
-            # 자막 허용 시간(slot_cap)보다 음성이 길면 음높이를 유지한 채 WSOLA로 맞추어 브라우저 고피치 가속 최소화
-            has_native_speed = getattr(engine, "supports_native_speed", True)
-            max_eff_speed = 1.58 if has_native_speed else min(1.78, max(1.58, base_speed * 1.65))
-            if slot_cap >= 0.45 and active_dur > slot_cap * 1.02 and applied_speed < max_eff_speed - 0.04:
-                target_speed = min(max_eff_speed, applied_speed * (active_dur / slot_cap) * 1.03)
-                if target_speed - applied_speed >= 0.05:
-                    if has_native_speed and not isochronous_applied:
-                        raw2, sr2 = self._invoke_synth(
-                            engine,
-                            clean_text,
-                            voice_id=clean_voice,
-                            lang=clean_lang,
-                            speed=target_speed,
-                            steps=safe_steps,
-                            ref_audio_path=ref_audio_path,
-                            ref_text=ref_text,
-                            ref_cache_key=ref_key,
-                            speaker_gender=speaker_gender,
-                            instruct=instruct,
-                        )
-                        trimmed2 = trim_silence(raw2, sr2)
-                        if trimmed2.size > 0:
-                            trimmed = trimmed2
-                            sr = sr2
-                            active_dur = trimmed.size / float(sr)
-                            applied_speed = target_speed
-                    else:
-                        rel_factor = target_speed / max(0.5, applied_speed)
-                        stretched = wsola_time_stretch(trimmed, sr, rel_factor)
-                        if stretched.size > 0:
-                            trimmed = stretched
-                            active_dur = trimmed.size / float(sr)
-                            applied_speed = target_speed
+            # 자막 허용 시간(slot_cap)보다 음성이 길면 음높이를 유지한 채 휴지 압축·WSOLA로 맞추어 브라우저 고피치 가속 최소화
+            if (not defer_stretch and not single_pass and slot_cap >= 0.45
+                    and active_dur > slot_cap * 1.02 and applied_speed < max_eff_speed - 0.04):
+                if not has_native_speed:
+                    compacted = compact_internal_pauses(trimmed, sr, max_reduction_sec=active_dur - slot_cap)
+                    if compacted.size > 0 and compacted.size < trimmed.size:
+                        trimmed = compacted
+                        active_dur = trimmed.size / float(sr)
+                if active_dur > slot_cap * 1.02:
+                    target_speed = min(max_eff_speed, applied_speed * (active_dur / slot_cap) * 1.03)
+                    if target_speed - applied_speed >= 0.05:
+                        if has_native_speed and not isochronous_applied:
+                            raw2, sr2 = self._invoke_synth(
+                                engine,
+                                clean_text,
+                                voice_id=clean_voice,
+                                lang=clean_lang,
+                                speed=target_speed,
+                                steps=safe_steps,
+                                ref_audio_path=ref_audio_path,
+                                ref_text=ref_text,
+                                ref_cache_key=ref_key,
+                                speaker_gender=speaker_gender,
+                                instruct=instruct,
+                            )
+                            trimmed2 = trim_silence(raw2, sr2)
+                            if trimmed2.size > 0:
+                                trimmed = trimmed2
+                                sr = sr2
+                                active_dur = trimmed.size / float(sr)
+                                applied_speed = target_speed
+                        else:
+                            rel_factor = target_speed / max(0.5, applied_speed)
+                            stretched = wsola_time_stretch(trimmed, sr, rel_factor)
+                            if stretched.size > 0:
+                                trimmed = stretched
+                                active_dur = trimmed.size / float(sr)
+                                applied_speed = target_speed
 
-            speed_prof = get_engine_speed_profile(
-                clean_engine,
-                base_speed=base_speed,
-                isochronous_mode=iso_enabled,
-                supports_native_speed=has_native_speed,
-            )
             wav_bytes = encode_wav_pcm16(trimmed, sr)
             synth_elapsed_ms = max(0.0, (time.perf_counter() - t_synth_start) * 1000.0)
             result = TtsClipResult(

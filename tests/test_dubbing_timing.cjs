@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   planDubbingTimeline,
+  joinKoreanDubbingCues,
   computeSlotMaxDuration,
   computeTtsContiguousReadyUntil,
   assessInitialDubReadiness,
@@ -17,6 +18,138 @@ const {
 function cue(index, start, end, speaker, text) {
   return {index, start_sec: start, end_sec: end, speaker, translated_text: text};
 }
+
+test("joined dubbing uses two source cues only across an unbroken same-speaker clause", () => {
+  const first = {...cue(1, 5, 6.22, "S1", "이 분야에서 정식"), source_lang: "en", target_lang: "ko",
+    source_text: "He had no formal"};
+  const next = {...cue(2, 6.27, 7.8, "S1", "교육을 받은 적이 없었어요."), source_lang: "en", target_lang: "ko",
+    source_text: "training in the field."};
+  const clean = joinKoreanDubbingCues([first, next], () => true);
+  assert.equal(clean.length, 1);
+  assert.equal(clean[0].translated_text, "이 분야에서 정식 교육을 받은 적이 없었어요.");
+  assert.equal(clean[0].source_text, "He had no formal training in the field.");
+  assert.equal(clean[0].start_sec, 5);
+  assert.equal(clean[0].end_sec, 7.8);
+  assert.equal(clean[0].dubbingContinuationIndex, 2);
+  assert.equal(first.end_sec, 6.22);
+  assert.equal(next.translated_text, "교육을 받은 적이 없었어요.");
+  for (const unsafe of [
+    {...next, speaker: "S2"},
+    {...next, start_sec: 6.5},
+    {...next, dub_text: "사용자가 고친 문장"},
+    {...next, target_lang: "ja"},
+  ]) assert.deepEqual(joinKoreanDubbingCues([first, unsafe], () => true), [first, unsafe]);
+  assert.deepEqual(joinKoreanDubbingCues([first, next], () => false), [first, next]);
+});
+
+test("pre-synthesis planning uses one clip and falls back to original text on timeout", async () => {
+  const original = "물과 함께 여섯 시간마다 약을 두 알씩 꼭 복용해 주세요.";
+  const shorter = "물과 함께 6시간마다 2알씩 드세요.";
+  const row = {...cue(1, 7, 8.15, "S1", original), source_lang: "en", target_lang: "ko",
+    source_text: "Take two tablets with water every six hours."};
+  const oldFetch = globalThis.fetch;
+  const oldAudio = globalThis.AudioContext;
+  globalThis.AudioContext = createFakeAudioCtxClass();
+  try {
+    for (const timeout of [false, true]) {
+      const calls = [];
+      let resolveClip;
+      const clipRequested = new Promise(resolve => { resolveClip = resolve; });
+      globalThis.fetch = async (url, init) => {
+        if (String(url).includes("condense-dub")) {
+          const body = JSON.parse(init.body);
+          calls.push({kind: "predict", body});
+          if (timeout) {
+            await new Promise((_, reject) => {
+              init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {once: true});
+            });
+          }
+          return {ok: true, json: async () => ({accepted: true, dub_text: shorter, reason: "condensed"})};
+        }
+        if (String(url).includes("synthesize")) {
+          calls.push({kind: "synthesize", body: JSON.parse(init.body)});
+          resolveClip();
+          return {ok: true, status: 200, headers: new Headers({"X-Substream-TTS-Raw-Duration": "1.05"}),
+            arrayBuffer: async () => makeAudioArrayBuf(1.05)};
+        }
+        return {ok: true, json: async () => ({ok: true})};
+      };
+      const video = {currentTime: 0, paused: false, ended: false, readyState: 4, playbackRate: 1};
+      const dubber = createTtsDubber({
+        getSegments: () => [row], getVideo: () => video, getSessionId: () => "silent-test",
+        getGenerationId: () => 3, getSegmentsRevision: () => 0, closedLoopRecompress: true,
+      });
+      let deadline;
+      try {
+        dubber.setEnabled(true);
+        await Promise.race([clipRequested, new Promise((_, reject) => {
+          deadline = setTimeout(() => reject(new Error("No synthesis request after preflight")), 2400);
+        })]);
+        assert.deepEqual(calls.map(c => c.kind), ["predict", "synthesize"]);
+        assert.ok(calls[0].body.prediction_voice_id);
+        assert.equal(calls[1].body.text, timeout ? original : shorter);
+        assert.equal(row.translated_text, original);
+      } finally {
+        clearTimeout(deadline);
+        dubber.setEnabled(false);
+      }
+    }
+  } finally {
+    globalThis.fetch = oldFetch;
+    globalThis.AudioContext = oldAudio;
+  }
+});
+
+test("a joined clip keeps the original subtitle positions while it speaks", async () => {
+  const rows = [
+    {...cue(11, 5, 6.2, "S1", "이 분야에서 정식"), source_lang: "en", target_lang: "ko",
+      source_text: "He had no formal"},
+    {...cue(12, 6.24, 7.8, "S1", "교육을 받은 적이 없었어요."), source_lang: "en", target_lang: "ko",
+      source_text: "training in the field."},
+    {...cue(13, 7.9, 9.1, "S2", "그렇군요."), source_lang: "en", target_lang: "ko",
+      source_text: "I see."},
+  ];
+  const oldFetch = globalThis.fetch;
+  const oldAudio = globalThis.AudioContext;
+  globalThis.AudioContext = createFakeAudioCtxClass();
+  const payloads = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("synthesize")) {
+      const body = JSON.parse(init.body);
+      payloads.push(body);
+      const duration = body.speaker === "S1" ? 2.7 : 0.8;
+      return {ok: true, status: 200, headers: new Headers({"X-Substream-TTS-Duration": String(duration)}),
+        arrayBuffer: async () => makeAudioArrayBuf(duration)};
+    }
+    return {ok: true, json: async () => ({ok: true})};
+  };
+  const video = {currentTime: 0, paused: false, ended: false, readyState: 4, playbackRate: 1};
+  const dubber = createTtsDubber({
+    getSegments: () => rows, getVideo: () => video, getSegmentsRevision: () => 0,
+    isochronousMode: true,
+  });
+  try {
+    dubber.setEnabled(true);
+    await new Promise(resolve => setTimeout(resolve, 35));
+    const speaking = payloads.filter(row => row.speaker === "S1");
+    assert.equal(speaking.length, 1);
+    assert.equal(speaking[0].segment_start_sec, 5);
+    assert.equal(speaking[0].segment_end_sec, 7.8);
+    assert.ok(speaking[0].max_duration_sec <= 2.84);
+    video.currentTime = 5.02;
+    dubber.tick();
+    assert.equal(dubber.getSpeakingSegment()?.segIndex, 11);
+    video.currentTime = 6.26;
+    dubber.tick();
+    assert.equal(dubber.getSpeakingSegment()?.segIndex, 12);
+    assert.equal(dubber.getSpeakingSegmentIndex(), 1);
+    assert.equal(rows[0].end_sec, 6.2);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.fetch = oldFetch;
+    globalThis.AudioContext = oldAudio;
+  }
+});
 
 test("dubbing skips recurring Japanese turn labels and preserves unconfirmed text", () => {
   const make = (source_text, translated_text) => ({source_lang: "ja", source_text, translated_text});
@@ -620,4 +753,43 @@ test("resolveMinimalDubHudState emits only concise 5-state user labels", () => {
     }).text,
     "더빙 준비 지연"
   );
+});
+
+test("short overbudget unlabeled cue borrows headroom without shifting subtitle timing or pitch", async () => {
+  const { computePlaybackSlotEnd, estimateSegmentSpeechSec, applyOverflowSlackBorrowing } = require("../ui/tts-dubber.js");
+  // 스크린샷 사례(#2 1.0s 과밀 + #3 4.0s 여유) 재현: 화자 미지정(speaker="")에서도 안전 대여 및 슬롯 완화 동작
+  const rows = [
+    { index: 2, start_sec: 3.0, end_sec: 4.0, speaker: "", source_lang: "en", target_lang: "ko",
+      source_text: "Around us, everything is made of normal",
+      translated_text: "우리 주변에 있는 모든 건 평범한 물질로 만들어져 있어." },
+    { index: 3, start_sec: 4.0, end_sec: 8.0, speaker: "", source_lang: "en", target_lang: "ko",
+      source_text: "matter consisting of protons.",
+      translated_text: "양성자로 이루어진 물질이야." },
+    { index: 4, start_sec: 8.1, end_sec: 10.0, speaker: "", source_lang: "en", target_lang: "ko",
+      source_text: "Wait.",
+      translated_text: "잠깐." },
+  ];
+
+  // normal mode computeSlotMaxDuration: 0.94s로 극단 압축하지 않고 #3 여유분까지 부드럽게 확장
+  const relaxedCap = computeSlotMaxDuration(rows, 0, 0);
+  assert.ok(relaxedCap > 1.35, `expected expanded slot > 1.35s, got ${relaxedCap}`);
+
+  // isochronous overflow borrowing: #3 여유 범위 내에서만 차용하고 #4 시작(8.1s)은 절대 밀지 않음
+  const borrowed = applyOverflowSlackBorrowing(rows, 1.08);
+  assert.ok(borrowed[0].dubbingTargetSec > 1.35);
+  assert.ok(borrowed[1].dubbingStartSec > 4.0 && borrowed[1].dubbingStartSec < 5.0);
+  assert.equal(borrowed[2].start_sec, 8.1);
+  assert.equal(borrowed[2].dubbingStartSec, undefined);
+  assert.equal(rows[1].start_sec, 4.0);
+
+  // joinKoreanDubbingCues도 화자 미지정 연속 구절을 정상 병합(단, 상이 화자는 여전히 분리)
+  const unlabeledPair = [
+    { index: 1, start_sec: 1.0, end_sec: 2.0, speaker: "", source_lang: "en", target_lang: "ko",
+      source_text: "This device works", translated_text: "이 장치는 아주" },
+    { index: 2, start_sec: 2.05, end_sec: 4.0, speaker: "", source_lang: "en", target_lang: "ko",
+      source_text: "without any power.", translated_text: "전원 없이 작동해." },
+  ];
+  assert.equal(joinKoreanDubbingCues(unlabeledPair, () => true).length, 1);
+  assert.ok(estimateSegmentSpeechSec(rows[0], 1.08) > 3.0);
+  assert.equal(computePlaybackSlotEnd(rows, 1, 0), 8.04);
 });

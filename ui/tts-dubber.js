@@ -13,6 +13,8 @@
   };
   const PRE_SCHEDULE_SEC = 0.095;
   const NO_CLIP_LATE_TOLERANCE_SEC = 0.12;
+  // WebAudio playbackRate는 음정(피치)이 함께 변하므로 1.035x(+0.59반음 미만) 이내로 제한해 음정 왜곡을 차단
+  const MAX_PITCH_SAFE_MULTIPLIER = 1.035;
 
   function getSegmentSyncStart(seg, subtitleOffsetSec = 0, useDubbingPlan = true) {
     const off = Number(subtitleOffsetSec || 0);
@@ -82,6 +84,58 @@
     return baseText;
   }
 
+  function joinKoreanDubbingCues(rows, mayJoin) {
+    const joined = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const first = rows[i];
+      const next = rows[i + 1];
+      const spkMismatch = (first?.speaker || next?.speaker) && first?.speaker !== next?.speaker;
+      if (!next || !first || spkMismatch ||
+          first.speaker_gender !== next.speaker_gender || first.voice_id !== next.voice_id ||
+          !first.source_text || !next.source_text || !first.translated_text || !next.translated_text ||
+          first.dub_text || next.dub_text || first.source_lang !== next.source_lang ||
+          normalizeTtsLang(first.target_lang) !== "ko" || normalizeTtsLang(next.target_lang) !== "ko") {
+        joined.push(first);
+        continue;
+      }
+      const firstText = resolveSegmentTtsText(rows, i);
+      const nextText = resolveSegmentTtsText(rows, i + 1);
+      const firstStart = getSegmentSyncStart(first, 0, false);
+      const nextStart = getSegmentSyncStart(next, 0, false);
+      const gap = nextStart - Number(first.end_sec);
+      const span = Number(next.end_sec) - firstStart;
+      const nextBoundary = rows[i + 2] ? getSegmentSyncStart(rows[i + 2], 0, false) : Infinity;
+      const firstSource = normalizeSegmentText(first.source_text);
+      const continuesClause = !/[.!?。！？…]["'”’」』)]*$/u.test(firstSource)
+        && !/[.!?。！？…]["'”’」』)]*$/u.test(firstText)
+        && (/[가-힣](?:고|서|면|지만|는데|으며|니까|기에|에|의|을|를|은|는|로)[, ]*$/u.test(firstText)
+          || /^[a-z]/u.test(normalizeSegmentText(next.source_text)));
+      if (!continuesClause || !/[가-힣]/u.test(firstText) || !/[가-힣]/u.test(nextText) ||
+          /^[[(（【]/u.test(firstText) || /^[[(（【]/u.test(nextText) ||
+          nextStart <= firstStart || !(gap >= -0.03 && gap <= 0.16) ||
+          !(Number(next.end_sec) > Number(first.end_sec) && span >= 0.9 && span <= 5.5) ||
+          nextBoundary < Number(next.end_sec) - 0.03 || firstText.length + nextText.length > 120 ||
+          !mayJoin(first, next)) {
+        joined.push(first);
+        continue;
+      }
+      const bridge = /(?:요|니다|죠)$/u.test(firstText)
+        ? `${firstText},`
+        : /[,，]$/u.test(firstText) && gap <= 0.08 && !/(?:요|니다|죠)[,，]$/u.test(firstText)
+          ? firstText.slice(0, -1)
+          : firstText;
+      joined.push({
+        ...first,
+        source_text: `${firstSource} ${normalizeSegmentText(next.source_text)}`,
+        translated_text: `${bridge} ${nextText}`,
+        end_sec: next.end_sec,
+        dubbingContinuationIndex: next.index,
+      });
+      i += 1;
+    }
+    return joined;
+  }
+
   // Backward pass reserves speaking time for later cues. The forward pass uses only
   // that slack, so the first cue of each speaker turn stays on its original onset.
   function planDubbingTimeline(segments, speed = 1.08) {
@@ -103,7 +157,8 @@
         const next = segments[end];
         const gap = getSegmentSyncStart(next) - Number(prev.end_sec);
         const need = speechDemand(next);
-        if (!need || next.speaker !== prev.speaker || next.voice_id !== prev.voice_id ||
+        if (!need || prev.dubbingContinuationIndex != null || next.dubbingContinuationIndex != null ||
+            next.speaker !== prev.speaker || next.voice_id !== prev.voice_id ||
             next.speaker_gender !== prev.speaker_gender || !Number.isFinite(gap) ||
             gap < -0.10 || gap > 0.35 || getSegmentSyncStart(next) <= getSegmentSyncStart(prev)) break;
         needs.push(need);
@@ -147,6 +202,77 @@
     return result;
   }
 
+  function estimateSegmentSpeechSec(seg, speed = 1.08) {
+    if (!seg) return 0;
+    const raw = normalizeSegmentText(seg.dub_text || seg.translated_text || seg.source_text || "");
+    if (!raw || /^[\[(（【][^\]）)】]*[\])）】]$/.test(raw)) return 0;
+    const spd = Math.max(0.5, Number(speed) || 1.08);
+    const koCount = (raw.match(/[가-힣]/g) || []).length;
+    const cjkCount = (raw.match(/[\u3040-\u30ff\u4e00-\u9fff]/g) || []).length;
+    const alnumCount = (raw.match(/[A-Za-z0-9]/g) || []).length;
+    if (koCount > 0) {
+      return Math.max(0.45, (koCount + alnumCount * 0.72) / (5.4 * spd) + 0.14);
+    }
+    if (cjkCount > 0) {
+      return Math.max(0.45, (cjkCount + alnumCount * 0.72) / (4.8 * spd) + 0.14);
+    }
+    if (alnumCount > 0) {
+      return Math.max(0.45, alnumCount / (12.0 * spd) + 0.14);
+    }
+    return 0;
+  }
+
+  function applyOverflowSlackBorrowing(segments, speed = 1.08) {
+    if (!Array.isArray(segments) || segments.length < 2) return Array.isArray(segments) ? segments.slice() : [];
+    const result = segments.slice();
+    for (let i = 0; i < result.length - 1; i += 1) {
+      const seg = result[i];
+      const next = result[i + 1];
+      if (!seg || !next) continue;
+      if (seg.dubbingTargetSec != null || next.dubbingStartSec != null || next.dubbingTargetSec != null) continue;
+      if (seg.dubbingContinuationIndex != null || next.dubbingContinuationIndex != null) continue;
+      const sameSpkOrUnlabeled = (!seg.speaker && !next.speaker) || (seg.speaker && seg.speaker === next.speaker);
+      if (!sameSpkOrUnlabeled || seg.voice_id !== next.voice_id || seg.speaker_gender !== next.speaker_gender) continue;
+
+      const onset = getSegmentSyncStart(seg, 0);
+      const cueEnd = Number(seg.end_sec || 0);
+      const nextStart = getSegmentSyncStart(next, 0);
+      const nextCueEnd = Number(next.end_sec || 0);
+      const gap = nextStart - cueEnd;
+      if (!Number.isFinite(gap) || nextStart <= onset || gap < -0.05 || gap > 0.35) continue;
+      if (cueEnd - onset < 0.45) continue;
+
+      const curSpan = Math.max(0.45, nextStart - onset - 0.06);
+      const segNeed = estimateSegmentSpeechSec(seg, speed);
+      if (!(segNeed > Math.max(1.10, curSpan) * 1.25)) continue;
+
+      const next2 = i + 2 < result.length ? result[i + 2] : null;
+      const nextRoomEnd = next2
+        ? Math.max(nextCueEnd, getSegmentSyncStart(next2, 0) - 0.06)
+        : nextCueEnd + 0.35;
+      const nextNeed = estimateSegmentSpeechSec(next, speed) || Math.max(0.45, (nextCueEnd - nextStart) * 0.85);
+      const spare = nextRoomEnd - nextStart - 0.08 - nextNeed;
+      if (spare < 0.20) continue;
+
+      const borrow = Math.min(0.95, spare * 0.78, Math.max(0, segNeed - curSpan + 0.08));
+      if (borrow < 0.15) continue;
+      const remainingNextRoom = nextRoomEnd - (nextStart + borrow);
+      if (remainingNextRoom < Math.max(0.55, nextNeed + 0.06)) continue;
+
+      const roundedBorrow = Math.round(borrow * 1000) / 1000;
+      result[i] = {
+        ...seg,
+        dubbingTargetSec: Math.round((curSpan + roundedBorrow) * 1000) / 1000,
+      };
+      result[i + 1] = {
+        ...next,
+        dubbingStartSec: Math.round((nextStart + roundedBorrow) * 1000) / 1000,
+        dubbingTargetSec: Math.round(Math.max(0.55, remainingNextRoom) * 1000) / 1000,
+      };
+    }
+    return result;
+  }
+
   function computeSlotMaxDuration(segments, index, subtitleOffsetSec = 0) {
     if (!Array.isArray(segments) || index < 0 || index >= segments.length) return 0;
     const seg = segments[index];
@@ -160,13 +286,32 @@
       const nextStart = getSegmentSyncStart(nextSeg, off);
       const nextEnd = Math.max(nextStart + 0.4, Number(nextSeg?.end_sec || 0) + off);
       const gapUntilNext = nextStart - startSec - 0.06;
+      const sameSpk = !seg?.speaker || !nextSeg?.speaker || seg.speaker === nextSeg.speaker;
+      const nextGap = nextStart - endSec;
       if (gapUntilNext > 0.45) {
+        if (gapUntilNext < 1.45 && sameSpk && nextGap >= -0.05 && nextGap <= 0.35) {
+          const curNeed = estimateSegmentSpeechSec(seg, 1.08);
+          if (curNeed > gapUntilNext * 1.30) {
+            const next2 = index + 2 < segments.length ? segments[index + 2] : null;
+            const nextRoomEnd = next2
+              ? Math.max(nextEnd, getSegmentSyncStart(next2, off) - 0.06)
+              : nextEnd + 0.35;
+            const nextNeed = estimateSegmentSpeechSec(nextSeg, 1.08) || Math.max(0.45, (nextEnd - nextStart) * 0.85);
+            const spareNext = Math.max(0, nextRoomEnd - nextStart - 0.08 - nextNeed);
+            if (spareNext >= 0.20) {
+              const expanded = gapUntilNext + Math.min(0.85, spareNext * 0.70);
+              return Math.round(Math.min(20.0, Math.max(gapUntilNext, expanded)) * 100) / 100;
+            }
+            if (rawSegDur < 1.0 && nextEnd - startSec >= 1.8) {
+              const continuousFloor = Math.min(1.15, (nextEnd - startSec - 0.06) * 0.42);
+              return Math.round(Math.min(20.0, Math.max(gapUntilNext, continuousFloor)) * 100) / 100;
+            }
+          }
+        }
         // 다음 자막까지 공백 여유가 있으면 실제 음성 끝시간(end_sec)에 맞춰 억지로 압축하지 않음
         return Math.round(Math.min(20.0, Math.max(0.6, gapUntilNext)) * 100) / 100;
       }
       let tightCap = Math.min(Math.max(1.2, segDur * 1.25), Math.max(0.6, nextStart - startSec - 0.02));
-      const sameSpk = !seg?.speaker || !nextSeg?.speaker || seg.speaker === nextSeg.speaker;
-      const nextGap = nextStart - endSec;
       if (rawSegDur < 1.0 && sameSpk && nextGap >= -0.05 && nextGap <= 0.25 && nextEnd - startSec >= 1.8) {
         // 초단편 미완결 조각이 다음 대사와 밀착해 있을 때 0.6초 초고속 압축 대신 자연 발화 여유(~1.10초)를 확보
         const continuousFloor = Math.min(1.10, (nextEnd - startSec - 0.06) * 0.45);
@@ -645,11 +790,24 @@
     function getSegments() {
       const rows = readSegments();
       const revision = options.getSegmentsRevision?.();
-      if (revision !== undefined && planned && planned.rows === rows && planned.revision === revision && planned.speed === speed && planned.length === rows.length) {
+      const joinTurns = isochronousMode === true && lang === "ko";
+      if (revision !== undefined && planned && planned.rows === rows && planned.revision === revision &&
+          planned.speed === speed && planned.length === rows.length && planned.joinTurns === joinTurns) {
         return planned.timeline;
       }
-      const timeline = planDubbingTimeline(rows, speed);
-      planned = { rows, length: rows.length, revision, speed, timeline };
+      let source = rows;
+      if (joinTurns) {
+        const previousPairs = new Map(planned?.timeline.filter(s => s?.dubbingContinuationIndex != null)
+          .map(s => [s.index, s.dubbingContinuationIndex]));
+        const video = getVideo();
+        const earliest = Number(video?.currentTime || 0) + (video && !video.paused ? 0.7 : -0.03);
+        const offset = Number(getSubtitleOffsetSec() || 0);
+        source = joinKoreanDubbingCues(rows, (first, next) => first.index != null && next.index != null &&
+          (previousPairs.get(first.index) === next.index || getSegmentSyncStart(first, offset, false) >= earliest));
+      }
+      const baseTimeline = planDubbingTimeline(source, speed);
+      const timeline = isochronousMode === true ? applyOverflowSlackBorrowing(baseTimeline, speed) : baseTimeline;
+      planned = { rows, length: rows.length, revision, speed, joinTurns, timeline };
       return timeline;
     }
     const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
@@ -683,6 +841,8 @@
       skippedDeadline: 0,
       skippedEngine: 0,
       skippedPrePlayback: 0,
+      preflightAttempts: 0,
+      preflightAccepted: 0,
       acceptedCapCross: 0,
       acceptedTargetCross: 0,
       acceptedGain: 0,
@@ -1054,9 +1214,16 @@
 
     function getSpeakingSegmentIndex() {
       if (!enabled || !activeSource || !activeMeta) return -1;
-      const segs = getSegments();
+      const segs = readSegments();
       if (activeMeta.segIndex !== null && activeMeta.segIndex !== undefined && Array.isArray(segs)) {
+        const anchor = isochronousMode === true ? getSegments().find((s) => s.index === activeMeta.segIndex) : null;
+        const continuation = anchor?.dubbingContinuationIndex;
         const curPos = segs.findIndex((s) => s && s.index === activeMeta.segIndex);
+        const next = segs[curPos + 1];
+        if (curPos >= 0 && continuation != null && next?.index === continuation &&
+            Number(getVideo()?.currentTime || 0) >= getSegmentSyncStart(next, getSubtitleOffsetSec(), false)) {
+          return curPos + 1;
+        }
         if (curPos >= 0) return curPos;
       }
       return activeMeta.idx >= 0 ? activeMeta.idx : -1;
@@ -1064,9 +1231,10 @@
 
     function getSpeakingSegment() {
       if (!enabled || !activeSource || !activeMeta || activeMeta.idx < 0) return null;
+      const idx = getSpeakingSegmentIndex();
       return {
-        idx: getSpeakingSegmentIndex(),
-        segIndex: activeMeta.segIndex ?? null,
+        idx,
+        segIndex: readSegments()[idx]?.index ?? activeMeta.segIndex ?? null,
         startSec: Number(activeMeta.sStart || 0),
         endSec: Number(activeMeta.sEnd || 0),
       };
@@ -1086,11 +1254,11 @@
 
     function computeCatchupRate(baseRate, lagSec, remainingSlotSec = 0, clipDurationSec = 0) {
       const base = Math.max(0.5, Math.min(2.0, Number(baseRate || 1)));
-      // WebAudio AudioBufferSourceNode.playbackRate는 음정(피치)이 함께 변하므로 1.12x(약 +1.9반음) 이내로 제한하고 시간 압축은 백엔드 WSOLA에 위임
-      const maxPitchSafeRate = Math.min(2.0, base * 1.12);
+      // WebAudio AudioBufferSourceNode.playbackRate는 음정(피치)이 함께 변하므로 1.035x(+0.59반음) 이내로 제한하고 시간 압축은 백엔드 WSOLA/휴지압축에 위임
+      const maxPitchSafeRate = Math.min(2.0, base * MAX_PITCH_SAFE_MULTIPLIER);
       let desired = base;
-      if (lagSec > 0.05) {
-        const boost = Math.min(0.12, lagSec * 0.15);
+      if (lagSec > 0.08) {
+        const boost = Math.min(MAX_PITCH_SAFE_MULTIPLIER - 1.0, lagSec * 0.08);
         desired = Math.max(desired, Math.min(maxPitchSafeRate, base + boost));
       }
       if (remainingSlotSec > 0.28 && clipDurationSec > 0.25) {
@@ -1409,6 +1577,70 @@
       });
     }
 
+    async function prepareDubText({ text, voice, slot, seg, index, sid, signal }) {
+      if (!closedLoopRecompress || engine !== "supertonic" || !sid || !seg?.source_text ||
+          seg.dub_text || !(slot >= 0.45) || condenseInflightCount > 0) return "";
+      const spokenUnits = (text.match(/[가-힣A-Za-z0-9]/gu) || []).length;
+      if (spokenUnits <= 10 || spokenUnits / (5.5 * speed) < slot * 1.23) return "";
+      const video = getVideo();
+      if (!video) return "";
+      const leadSeconds = () => {
+        const start = getSegmentSyncStart(seg, getSubtitleOffsetSec());
+        return (start - Number(video.currentTime || 0)) / Math.max(0.5, Number(video.playbackRate || 1));
+      };
+      if (leadSeconds() < getCurrentRequiredDeadlineSlackSec() + 2.0) return "";
+
+      const key = buildCondenseKey(seg, index, text);
+      if (condensedAttempted.has(key)) return "";
+      const generationId = getGenerationId();
+      const ctrl = new AbortController();
+      const abort = () => ctrl.abort();
+      if (signal.aborted) return "";
+      signal.addEventListener("abort", abort, { once: true });
+      const timer = setTimeout(abort, 1800);
+      condenseInflightCount += 1;
+      condenseStats.preflightAttempts += 1;
+      try {
+        const response = await root.fetch("/api/tts/condense-dub", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            source_text: normalizeSegmentText(seg.source_text),
+            current_text: text,
+            slot_budget_sec: slot,
+            prediction_voice_id: voice,
+            prediction_speed: speed,
+            source_lang: String(seg.source_lang || "en"),
+            target_lang: "ko",
+            session_id: sid,
+            generation_id: generationId,
+          }),
+        });
+        if (!response.ok) return "";
+        const outcome = await response.json();
+        if (ctrl.signal.aborted || !enabled || !closedLoopRecompress ||
+            getGenerationId() !== generationId || leadSeconds() < 0.75) return "";
+        const current = getSegments().find((item) => item.index === seg.index);
+        if (!current || current.source_text !== seg.source_text ||
+            current.translated_text !== seg.translated_text || current.end_sec !== seg.end_sec) return "";
+
+        if (outcome?.reason && !["within_budget", "prediction_unavailable", "translator_unavailable", "stale_generation", "deadline"].includes(outcome.reason)) {
+          condensedAttempted.add(key);
+        }
+        const candidate = normalizeSegmentText(outcome?.dub_text);
+        if (!outcome?.accepted || !candidate || candidate === text) return "";
+        condenseStats.preflightAccepted += 1;
+        return candidate;
+      } catch {
+        return "";
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        condenseInflightCount -= 1;
+      }
+    }
+
     async function maybeCondenseAndResynth({
       text,
       resolvedVoiceId,
@@ -1646,8 +1878,18 @@
           Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawEnd - rawStart >= 0.45
             ? Number(Math.min(60, seg.dubbingTargetSec ?? (rawEnd - rawStart)).toFixed(3))
             : null;
+        const slot = targetDurationSec > 0 && maxDurationSec > 0
+          ? Math.min(targetDurationSec, maxDurationSec)
+          : (targetDurationSec || maxDurationSec);
+        const preparedText = reqLang === "ko" && seg
+          ? await prepareDubText({ text, voice: resolvedVoiceId, slot, seg, index: segIdxHint, sid, signal: ctrl.signal })
+          : "";
+        if (ctrl.signal.aborted) {
+          wasAborted = true;
+          return;
+        }
         const synthRes = await synthesizeAndDecodeSingle({
-          text,
+          text: preparedText || text,
           resolvedVoiceId,
           maxDurationSec,
           targetDurationSec,
@@ -1685,7 +1927,7 @@
         failedClips.delete(clipKey);
         warmedUp = true;
 
-        await maybeCondenseAndResynth({
+        if (!preparedText) await maybeCondenseAndResynth({
           text,
           resolvedVoiceId,
           maxDurationSec,
@@ -2016,6 +2258,7 @@
             setActivePlaybackRate(activeSource, videoRate);
           }
         }
+        notifySpeakingSegment();
         return;
       }
 
@@ -2035,11 +2278,17 @@
         const maxPastEnd = gpuMode ? (bufferCache.has(clipKey) ? 2.8 : 4.5) : 0.85;
         const maxQueueLag = gpuMode ? 2.8 : 0.65;
         if (remaining > 0.03 && remaining <= maxRem && pastPrevEnd <= maxPastEnd) {
-          if (remaining > 0.18) {
+          const next2Seg = idx + 1 < segments.length ? segments[idx + 1] : null;
+          const nextAvailSpan = (next2Seg
+            ? Math.max(segEnd, getSegmentSyncStart(next2Seg, offsetSec) - 0.06)
+            : segEnd + 0.35) - segStart;
+          const nextSpeechNeed = estimateSegmentSpeechSec(seg, speed) || Math.max(0.45, (segEnd - segStart) * 0.82);
+          const nextHeadroom = nextAvailSpan - nextSpeechNeed;
+          if (remaining > 0.20 && nextHeadroom < Math.max(0.22, remaining * 0.65)) {
             const gentleCatch = Math.min(
               2.0,
-              videoRate * 1.12,
-              Math.max(activeMeta.playbackRate, videoRate * 1.09)
+              videoRate * MAX_PITCH_SAFE_MULTIPLIER,
+              Math.max(activeMeta.playbackRate, videoRate * MAX_PITCH_SAFE_MULTIPLIER)
             );
             setActivePlaybackRate(activeSource, gentleCatch);
           }
@@ -2133,7 +2382,8 @@
         triggeredKeys.add(segKey);
       }
       const genderMark = genderMarkForVoice(segVoice, seg?.speaker_gender);
-      const remainingSlot = Math.max(0.3, slotEnd - Math.max(t, segStart));
+      const effectiveSlotEnd = cap > 0 ? Math.max(slotEnd, segStart + cap) : slotEnd;
+      const remainingSlot = Math.max(0.3, effectiveSlotEnd - Math.max(t, segStart));
       const lagForRate = rawElapsed > NO_CLIP_LATE_TOLERANCE_SEC ? rawElapsed * 0.45 : rawElapsed;
       const playRate = computeCatchupRate(
         videoRate,
@@ -2297,6 +2547,7 @@
     }
 
     function resetMedia() {
+      planned = null;
       pausedResume = null;
       stopActivePlayback(true);
       abortAllInflight();
@@ -2434,9 +2685,10 @@
      * 사용자가 자막이나 화자/성별을 실시간 교정했을 때 해당 구간의 프리페치/재생 잠금 캐시를 무효화하고 즉시 재합성합니다.
      */
     function invalidateSegments(indices = null, { clearAudioCache = true } = {}) {
+      const grouped = planned?.joinTurns;
       planned = null;
       resetTelemetryRate();
-      const targetSet = indices instanceof Set
+      const targetSet = grouped ? null : indices instanceof Set
         ? indices
         : Array.isArray(indices)
           ? new Set(indices.map((n) => String(n)))
@@ -2596,7 +2848,11 @@
 
   const api = {
     getSegmentSyncStart,
+    joinKoreanDubbingCues,
     planDubbingTimeline,
+    estimateSegmentSpeechSec,
+    applyOverflowSlackBorrowing,
+    MAX_PITCH_SAFE_MULTIPLIER,
     normalizeSegmentText,
     resolveSegmentTtsText,
     computeSlotMaxDuration,

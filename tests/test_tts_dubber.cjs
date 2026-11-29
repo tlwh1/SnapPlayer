@@ -301,17 +301,17 @@ test("tick queues overlapping next segment without mid-word cutoff and applies c
     fakeVideo.currentTime = 1.1;
     dubber.tick();
 
-    // 중간 절단 없이 큐 대기 상태여야 하며, 첫 번째 음성은 stopped 되지 않고 살짝 가속됨
+    // 중간 절단 없이 큐 대기 상태여야 하며, 첫 번째 음성은 stopped 되지 않고 음정 변조 없는 미세 캐치업(<=1.035x)만 적용됨
     assert.equal(sourcesCreated[0].stopped, false);
     assert.equal(sourcesCreated.length, 1);
     assert.equal(dubber.getState().queuedCount, 1);
-    assert.ok(sourcesCreated[0].playbackRate.value > 1.05);
+    assert.ok(sourcesCreated[0].playbackRate.value > 1.005 && sourcesCreated[0].playbackRate.value <= 1.036);
 
-    // 앞 대사 자연 종료 시 대기 중이던 두 번째 대사가 자동 연속 재생 + 캐치업 배속 적용
+    // 앞 대사 자연 종료 시 대기 중이던 두 번째 대사가 자동 연속 재생 + 미세 캐치업 배속 적용
     sourcesCreated[0].onended();
     assert.equal(sourcesCreated.length, 2);
     assert.equal(dubber.getState().queuedCount, 0);
-    assert.ok(sourcesCreated[1].playbackRate.value >= 1.0);
+    assert.ok(sourcesCreated[1].playbackRate.value >= 1.0 && sourcesCreated[1].playbackRate.value <= 1.036);
 
     // 시크 시 재생 중인 소스가 정리됨
     dubber.handleSeek();
@@ -2398,7 +2398,7 @@ test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 �
   }
 });
 
-test("tts-dubber: 슬롯 초과 클립 재생 시 WebAudio playbackRate는 피치 변조 방지를 위해 1.12x 이하로 유지된다", async () => {
+test("tts-dubber: 슬롯 초과 클립 재생 시 WebAudio playbackRate는 피치 변조 방지를 위해 1.035x(+0.6반음 미만) 이하로 유지된다", async () => {
   const sourcesCreated = [];
   class FakeGain {
     constructor() {
@@ -2458,7 +2458,7 @@ test("tts-dubber: 슬롯 초과 클립 재생 시 WebAudio playbackRate는 피�
 
     assert.equal(sourcesCreated.length, 1);
     assert.ok(
-      sourcesCreated[0].playbackRate.value > 1.0 && sourcesCreated[0].playbackRate.value <= 1.1201,
+      sourcesCreated[0].playbackRate.value > 1.0 && sourcesCreated[0].playbackRate.value <= 1.036,
       `WebAudio 고피치 방지 상한 초과: ${sourcesCreated[0].playbackRate.value}`
     );
   } finally {
@@ -2761,5 +2761,70 @@ test("tts-dubber: 실시간 WebAudio 3밴드 보컬 제거 버스가 0ms로 ON/O
   } finally {
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;
+  }
+});
+
+test("tts-dubber: 짧은 슬롯 초과 시에도 후속 자막에 여유가 있으면 중간 피치 가속(playbackRate) 없이 원음 톤을 유지한다", async () => {
+  const sourcesCreated = [];
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 1.65 }); }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start() {},
+        stop() {},
+      };
+      sourcesCreated.push(node);
+      return node;
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    return { ok: true, status: 200, headers: { get: () => "1.65" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 3.05, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { start_sec: 3.0, end_sec: 4.0, translated_text: "우리 주변에 있는 모든 건 평범한 물질로 만들어져 있어." },
+      { start_sec: 4.0, end_sec: 8.0, translated_text: "짧은 다음 문장입니다." },
+    ];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      voiceId: "F1",
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 30));
+    dubber.tick();
+    assert.equal(sourcesCreated.length, 1);
+    assert.equal(sourcesCreated[0].playbackRate.value, 1);
+
+    // 4.0초 자막 전환 지점(+0.97s 전진, seek 아님, 남은 ~0.68s)에서도 다음 4초 자막 여유가 충분하므로 피치 상승 없이 1.0x 유지
+    fakeVideo.currentTime = 4.02;
+    dubber.tick();
+    assert.equal(dubber.getState().queuedCount, 1);
+    assert.equal(sourcesCreated[0].playbackRate.value, 1);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
   }
 });

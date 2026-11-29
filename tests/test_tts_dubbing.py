@@ -986,3 +986,76 @@ def test_supertonic_short_comma_utterance_uses_slow_onnx_pass_to_keep_trailing_w
     assert wav.size > 0
 
 
+def test_compact_internal_pauses_and_single_pass_wsola_avoid_double_stretch(monkeypatch: Any) -> None:
+    """내부 묵음 우선 압축 + defer_time_stretch로 이중 WSOLA 없이 피치·음질을 보존합니다."""
+    from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter
+    from core.infra.tts.time_stretch import compact_internal_pauses
+    from core.service import tts_dubbing_service
+
+    sr = 24000
+    t_seg = np.linspace(0, 0.7, int(0.7 * sr), endpoint=False, dtype=np.float32)
+    voiced = 0.35 * np.sin(2.0 * np.pi * 220.0 * t_seg)
+    pause = np.zeros(int(0.35 * sr), dtype=np.float32)
+    with_pauses = np.concatenate([voiced, pause, voiced, pause, voiced]).astype(np.float32)  # 2.8s
+
+    compacted = compact_internal_pauses(with_pauses, sr, max_reduction_sec=0.55)
+    assert 2.20 <= compacted.size / sr <= 2.35
+
+    # 순수 사인파(연속 발화)에는 손대지 않아야 함
+    continuous = np.concatenate([voiced, voiced]).astype(np.float32)
+    assert compact_internal_pauses(continuous, sr, max_reduction_sec=0.5).size == continuous.size
+
+    # SupertonicTtsAdapter + TtsDubbingService 연동 시 WSOLA가 1회만 호출되는지 검증
+    sup_sr = 44100
+    sup_voiced = 0.35 * np.sin(2.0 * np.pi * 220.0 * np.linspace(0, 0.9, int(0.9 * sup_sr), endpoint=False, dtype=np.float32))
+    sup_pause = np.zeros(int(0.30 * sup_sr), dtype=np.float32)
+    sup_wave = np.concatenate([sup_voiced, sup_pause, sup_voiced, sup_pause, sup_voiced]).astype(np.float32)
+
+    class _StubSupertonic:
+        sample_rate = sup_sr
+        voice_style_names = ["F1"]
+
+        def get_voice_style(self, voice_id: str) -> str:
+            return voice_id
+
+        def synthesize(self, text: str, *, voice_style: Any, total_steps: int, speed: float, silence_duration: float, lang: str):
+            return sup_wave.copy(), np.array([1.0], dtype=np.float32)
+
+    adapter = SupertonicTtsAdapter(auto_download=False)
+    adapter._tts = _StubSupertonic()
+
+    wsola_calls: list[float] = []
+    real_svc_wsola = tts_dubbing_service.wsola_time_stretch
+    from core.infra.tts import supertonic_adapter as sup_mod
+
+    real_adp_wsola = sup_mod.wsola_time_stretch
+
+    def spy_svc_wsola(samples, sample_rate, speed, **kw):
+        wsola_calls.append(("service", float(speed)))
+        return real_svc_wsola(samples, sample_rate, speed, **kw)
+
+    def spy_adp_wsola(samples, sample_rate, speed, **kw):
+        wsola_calls.append(("adapter", float(speed)))
+        return real_adp_wsola(samples, sample_rate, speed, **kw)
+
+    monkeypatch.setattr(tts_dubbing_service, "wsola_time_stretch", spy_svc_wsola)
+    monkeypatch.setattr(sup_mod, "wsola_time_stretch", spy_adp_wsola)
+
+    reg = TtsEngineRegistry(AppSettings())
+    monkeypatch.setattr(reg, "get", lambda _e="supertonic": adapter)
+    svc = TtsDubbingService(reg)
+
+    clip = svc.synthesize_clip(
+        "우리 주변에 있는 모든 건 평범한 물질로 만들어져 있어.",
+        engine_id="supertonic",
+        voice_id="F1",
+        speed=1.08,
+        max_duration_sec=2.1,
+    )
+    assert clip is not None
+    assert clip.duration_sec <= 2.15
+    assert len(wsola_calls) == 1
+    assert wsola_calls[0][0] == "service"
+
+
+

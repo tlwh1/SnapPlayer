@@ -128,6 +128,35 @@ class SupertonicTtsAdapter(TtsEngineInterface):
             "voices": self.list_voices(),
         }
 
+    def predict_korean_duration(self, text: str, *, voice_id: str, speed: float) -> float | None:
+        """Predict audible length at the requested speed without generating a waveform."""
+        from supertonic.config import DEFAULT_MAX_CHUNK_LENGTH_KO
+        from supertonic.utils import chunk_text
+
+        clean_len = len("".join(text.split()))
+        if clean_len <= 7 or (clean_len <= 10 and ("," in text or "!" in text)):
+            return None
+        tts = self._ensure_loaded()
+        with self._lock:
+            style = self._get_voice_style(voice_id)
+        chunks = chunk_text(text, DEFAULT_MAX_CHUNK_LENGTH_KO)
+        if not chunks:
+            return None
+        duration = 0.0
+        with self._synth_sem:
+            for chunk in chunks:
+                ids, mask = tts.model.text_processor([chunk], "ko")
+                values, *_ = tts.model.dp_ort.run(
+                    None, {"text_ids": ids, "text_mask": mask, "style_dp": style.dp},
+                )
+                duration += float(np.asarray(values).reshape(-1)[0])
+        # Raw predictor output includes padding that SnapPlayer trims from the clip.
+        # Approximately 0.9 s at 1.08x in the saved Korean subtitle replay.
+        safe_speed = max(0.75, min(1.55, float(speed)))
+        gap = max(0, len(chunks) - 1) * 0.12 * min(1.0, safe_speed)
+        corrected = (duration + gap - 0.9 * 1.08) / safe_speed
+        return max(0.45, corrected) if np.isfinite(corrected) else None
+
     def synthesize_waveform(
         self,
         text: str,
@@ -136,6 +165,7 @@ class SupertonicTtsAdapter(TtsEngineInterface):
         lang: str = "ko",
         speed: float = 1.05,
         steps: int = 5,
+        defer_time_stretch: bool = False,
     ) -> tuple[np.ndarray, int]:
         tts = self._ensure_loaded()
         norm_lang = (lang or "ko").strip().lower()[:2] or "na"
@@ -147,7 +177,7 @@ class SupertonicTtsAdapter(TtsEngineInterface):
         clean_len = len("".join(raw_str.split()))
         # 초단문(<=7자 또는 쉼표/느낌표 포함 <=10자, 예: "닥쳐, 포터.")은 ONNX Duration Predictor가 끝단어를 뭉개지 않도록 0.86x·6스텝+로 충분히 생성 후 WSOLA 복원
         is_ultra_short = clean_len <= 7 or (clean_len <= 10 and ("," in raw_str or "!" in raw_str))
-        onnx_speed = min(safe_speed, 0.86) if is_ultra_short else (1.0 if safe_speed > 1.0 else safe_speed)
+        onnx_speed = min(safe_speed, 0.86) if is_ultra_short else (1.0 if (safe_speed > 1.0 or defer_time_stretch) else safe_speed)
         eff_steps = max(safe_steps, 6) if is_ultra_short else safe_steps
 
         with self._lock:
@@ -162,7 +192,8 @@ class SupertonicTtsAdapter(TtsEngineInterface):
                 lang=norm_lang,
             )
         mono = np.asarray(wav, dtype=np.float32).reshape(-1)
-        stretch_ratio = safe_speed / max(0.5, onnx_speed)
+        target_rate = 1.0 if defer_time_stretch else safe_speed
+        stretch_ratio = target_rate / max(0.5, onnx_speed)
         if abs(stretch_ratio - 1.0) > 0.015:
             mono = wsola_time_stretch(mono, self._sample_rate, stretch_ratio)
         return mono, self._sample_rate

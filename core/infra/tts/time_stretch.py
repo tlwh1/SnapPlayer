@@ -1,8 +1,91 @@
-"""순수 NumPy 기반 WSOLA 음성 속도 조절(피치 보존 타임 스트레칭) 유틸리티."""
+"""순수 NumPy 기반 WSOLA 음성 속도 조절(피치 보존 타임 스트레칭) 및 내부 휴지(Pause) 압축 유틸리티."""
 
 from __future__ import annotations
 
 import numpy as np
+
+
+def compact_internal_pauses(
+    samples: np.ndarray,
+    sample_rate: int,
+    *,
+    max_reduction_sec: float = 0.0,
+    min_silence_sec: float = 0.085,
+    keep_silence_sec: float = 0.038,
+    frame_ms: float = 10.0,
+    rms_thresh: float = 0.005,
+    peak_thresh: float = 0.016,
+) -> np.ndarray:
+    """음절 발화 속도와 음정을 건드리지 않고 문장 내부의 긴 휴지(무음)만 자연 최소치로 축소합니다."""
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0 or sample_rate <= 0 or float(max_reduction_sec) <= 0.015:
+        return arr
+
+    frame_len = max(32, int(round((float(frame_ms) / 1000.0) * sample_rate)))
+    n_frames = arr.size // frame_len
+    if n_frames < 8:
+        return arr
+
+    min_sil_samples = max(frame_len * 3, int(round(float(min_silence_sec) * sample_rate)))
+    keep_sil_samples = max(frame_len, min(min_sil_samples - frame_len, int(round(float(keep_silence_sec) * sample_rate))))
+    fade = max(0, min(int(round(0.006 * sample_rate)), keep_sil_samples // 3))
+    max_cut = int(round(float(max_reduction_sec) * sample_rate))
+    if max_cut < frame_len:
+        return arr
+
+    blocks = arr[: n_frames * frame_len].reshape(n_frames, frame_len)
+    frame_rms = np.sqrt(np.mean(blocks * blocks, axis=1))
+    frame_peak = np.max(np.abs(blocks), axis=1)
+    silent = (frame_rms < float(rms_thresh)) & (frame_peak < float(peak_thresh))
+
+    cuts: list[tuple[int, int]] = []
+    cut_so_far = 0
+    idx = 0
+    while idx < n_frames and cut_so_far < max_cut:
+        if not silent[idx]:
+            idx += 1
+            continue
+        start_f = idx
+        while idx < n_frames and silent[idx]:
+            idx += 1
+        end_f = idx
+        # 앞·뒤 외곽이 아닌 문장 내부 휴지 구간만 압축
+        if start_f == 0 or end_f >= n_frames:
+            continue
+        s_samp = start_f * frame_len
+        e_samp = end_f * frame_len
+        run_len = e_samp - s_samp
+        if run_len < min_sil_samples:
+            continue
+        can_cut = min(run_len - keep_sil_samples, max_cut - cut_so_far)
+        if can_cut < frame_len:
+            continue
+        keep_left = (run_len - can_cut) // 2
+        keep_right = (run_len - can_cut) - keep_left
+        c_start = s_samp + keep_left
+        c_end = e_samp - keep_right
+        if c_end - c_start >= frame_len:
+            cuts.append((c_start, c_end))
+            cut_so_far += c_end - c_start
+
+    if not cuts:
+        return arr
+
+    parts: list[np.ndarray] = []
+    cursor = 0
+    for c_start, c_end in cuts:
+        if fade > 1 and c_start - cursor >= fade and arr.size - c_end >= fade:
+            parts.append(arr[cursor:c_start])
+            ramp_out = np.linspace(1.0, 0.0, fade, dtype=np.float32)
+            ramp_in = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            xfade = arr[c_start : c_start + fade] * ramp_out + arr[c_end - fade : c_end] * ramp_in
+            parts.append(xfade)
+            cursor = c_end
+        else:
+            parts.append(arr[cursor:c_start])
+            cursor = c_end
+    parts.append(arr[cursor:])
+    return np.concatenate(parts).astype(np.float32, copy=False)
 
 
 def wsola_time_stretch(
@@ -12,7 +95,7 @@ def wsola_time_stretch(
     *,
     win_ms: float = 28.0,
     overlap_ratio: float = 0.75,
-    search_ms: float = 6.0,
+    search_ms: float = 9.0,
 ) -> np.ndarray:
     """음성의 음높이(피치)를 유지하면서 재생 속도(speed > 1.0 이면 빠르게)를 조절합니다.
 

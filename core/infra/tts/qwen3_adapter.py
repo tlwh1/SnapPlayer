@@ -357,6 +357,7 @@ class Qwen3TtsAdapter(TtsEngineInterface):
         ref_cache_key: str = "",
         speaker_gender: str = "",
         instruct: Optional[str] = None,
+        defer_time_stretch: bool = False,
     ) -> tuple[np.ndarray, int]:
         q_lang = _map_qwen_language(lang)
         del steps  # Faster-Qwen3-TTS는 diffusion steps 미사용
@@ -412,7 +413,7 @@ class Qwen3TtsAdapter(TtsEngineInterface):
         wav, sr = _decode_wav_b64(str(wav_b64))
         self._sample_rate = sr
 
-        spd = float(speed or 1.0)
+        spd = 1.0 if defer_time_stretch else float(speed or 1.0)
         if abs(spd - 1.0) > 0.02 and wav.size > 0:
             wav = wsola_time_stretch(wav, sr, spd)
         return wav, sr
