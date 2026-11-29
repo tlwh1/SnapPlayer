@@ -135,3 +135,6 @@ def test_desktop_persistent_profile_and_takeover_flag(tmp_path: Path) -> None:
     desktop_app._write_takeover_flag(tmp_path, 999999)
     assert desktop_app._consume_takeover_flag(tmp_path, 999999) is True
     assert desktop_app._consume_takeover_flag(tmp_path, 999999) is False
+
+    x, y = desktop_app._compute_initial_centered_origin(1360, 860)
+    assert (x is None and y is None) or (x >= 0 and y >= 0)

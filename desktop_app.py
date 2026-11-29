@@ -300,6 +300,7 @@ class DesktopAppSession:
         self._closing_started = False
         self._normal_bounds: Optional[tuple[int, int, int, int]] = None
         self._manual_maximized = False
+        self._centered_once = False
 
     def _run_on_ui_thread(self, fn: Any) -> Any:
         native = getattr(self.window, "native", None) if self.window else None
@@ -368,13 +369,24 @@ class DesktopAppSession:
                 dwm.DwmSetWindowAttribute(wt.HWND(hwnd), 33, ctypes.byref(val), ctypes.sizeof(val))
             except Exception:
                 pass
-            # 작업표시줄을 침범하지 않도록 최대화 경계 설정
+            # 작업표시줄을 침범하지 않도록 최대화 경계 설정 및 바탕화면 정중앙 최초 1회 배치
             try:
-                screen = native.GetType().Assembly.GetType("System.Windows.Forms.Screen")
-                if screen is not None:
-                    wa = native.WorkingArea if hasattr(native, "WorkingArea") else None
-                    if wa is not None:
-                        native.MaximizedBounds = wa
+                import System.Drawing as Drawing  # type: ignore
+                import System.Windows.Forms as WinForms  # type: ignore
+
+                wa = WinForms.Screen.FromControl(native).WorkingArea
+                native.MaximizedBounds = wa
+                if (
+                    not self._centered_once
+                    and not self._manual_maximized
+                    and not getattr(native, "is_fullscreen", False)
+                    and str(native.WindowState) == "Normal"
+                ):
+                    sz = native.Size
+                    cx = int(wa.X + max(0, (int(wa.Width) - int(sz.Width)) // 2))
+                    cy = int(wa.Y + max(0, (int(wa.Height) - int(sz.Height)) // 2))
+                    native.Location = Drawing.Point(cx, cy)
+                    self._centered_once = True
             except Exception:
                 pass
 
@@ -876,6 +888,41 @@ class WindowBridge:
         return {"closing": True}
 
 
+def _compute_initial_centered_origin(win_width: int, win_height: int) -> tuple[Optional[int], Optional[int]]:
+    """창 생성 첫 프레임부터 작업표시줄을 제외한 주 모니터 정중앙에 배치되도록 초기 논리 좌표를 계산합니다."""
+    try:
+        screens = webview.screens
+        if not screens:
+            return (None, None)
+        scr = screens[0]
+        if sys.platform == "win32":
+            import ctypes
+            import ctypes.wintypes as wt
+
+            class RECT(ctypes.Structure):
+                _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+            wa = RECT()
+            mon_w = int(ctypes.WinDLL("user32", use_last_error=False).GetSystemMetrics(0) or 0)
+            mon_h = int(ctypes.WinDLL("user32", use_last_error=False).GetSystemMetrics(1) or 0)
+            ok = bool(ctypes.WinDLL("user32", use_last_error=False).SystemParametersInfoW(0x0030, 0, ctypes.byref(wa), 0))  # SPI_GETWORKAREA
+            if ok and mon_w > 0 and mon_h > 0:
+                wa_x = int(scr.x + (wa.left / mon_w) * scr.width)
+                wa_y = int(scr.y + (wa.top / mon_h) * scr.height)
+                wa_w = int(((wa.right - wa.left) / mon_w) * scr.width)
+                wa_h = int(((wa.bottom - wa.top) / mon_h) * scr.height)
+                return (
+                    wa_x + max(0, (wa_w - win_width) // 2),
+                    wa_y + max(0, (wa_h - win_height) // 2),
+                )
+        return (
+            int(scr.x + max(0, (scr.width - win_width) // 2)),
+            int(scr.y + max(0, (scr.height - win_height) // 2)),
+        )
+    except Exception:
+        return (None, None)
+
+
 def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = None) -> int:
     _set_windows_app_user_model_id()
     icon_path = ensure_app_icon()
@@ -887,12 +934,17 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
     # WebView2 UserDataFolder 경합 및 _LOADING_HTML->load_url 전환 검은 화면을 원천 방지
     target_url = session._start_or_takeover_server()
 
+    win_width, win_height = 1360, 860
+    init_x, init_y = _compute_initial_centered_origin(win_width, win_height)
+
     window = webview.create_window(
         "SnapPlayer — 실시간 AI 자막 플레이어",
         url=target_url,
         js_api=bridge,
-        width=1360,
-        height=860,
+        width=win_width,
+        height=win_height,
+        x=init_x,
+        y=init_y,
         min_size=(1000, 660),
         resizable=True,
         frameless=True,
