@@ -123,3 +123,26 @@ def test_mixed_case_camera_and_ai_model_numbers() -> None:
         "지피티파이브와 알파 세븐이랑 아이폰 식스도 지원하고 아이폰 세 대를 샀어."
     )
     assert normalize_tts_text("I love photography") == "I love photography"
+
+
+def test_ai_dev_camera_terms_and_decimal_versions_without_lexicon() -> None:
+    assert normalize_tts_text("Context7 테스트") == "컨텍스트 세븐 테스트"
+    assert normalize_tts_text("Context 7 테스트") == "컨텍스트 세븐 테스트"
+    assert (
+        normalize_tts_text("Gemini와 Gemini4와 Gemini 4 비교")
+        == "제미나이와 제미나이 포와 제미나이 포 비교"
+    )
+    assert normalize_tts_text("제미나이4랑 제미나이 4") == "제미나이 포랑 제미나이 포"
+    assert normalize_tts_text("NEON과 Mythos와 Anthropic") == "네온과 미도스와 앤트로픽"
+    assert normalize_tts_text("Mac과 NAS 연결") == "맥과 나스 연결"
+    assert normalize_tts_text("GPT-6.2") == "지피티 육점이"
+    assert normalize_tts_text("GPT 6.2는 Claude 3.5 Sonnet과 비슷해") == (
+        "지피티 육점이는 클로드 삼점오 소넷과 비슷해"
+    )
+    assert normalize_tts_text("DeepSeek R1과 Opus 4와 Cursor와 Docker와 MCP") == (
+        "딥시크 알원과 오푸스 포와 커서와 도커와 엠씨피"
+    )
+    assert normalize_tts_text("Synology NAS와 NVMe와 CUDA와 GGUF") == (
+        "시놀로지 나스와 엔브이엠이와 쿠다와 지지유에프"
+    )
+

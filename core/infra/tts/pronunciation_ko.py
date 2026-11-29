@@ -22,7 +22,8 @@ import threading
 from typing import Any, Callable, Mapping, Optional
 
 from core.infra.korean_josa import sub_with_korean_josa
-from core.infra.tts.korean_number_reader import convert_korean_numbers_for_tts
+from core.infra.term_pattern import build_flexible_term_regex_str
+from core.infra.tts.korean_number_reader import convert_korean_numbers_for_tts, int_to_sino_ko
 from core.logger import get_logger
 
 logger = get_logger("substream.tts.pronunciation_ko")
@@ -259,10 +260,22 @@ _MODEL_ALNUM_WITH_GEN_RE = re.compile(
 _MODEL_ALNUM_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}([A-Z]{{1,3}})[\- ]?(\d{{1,4}})([A-Z])?(?=$|[\s.,?!~·/()가-힣])"
 )
-_HANGUL_PRODUCT_GEN_RE = re.compile(
-    r"(알파|마크|프로|맥스|울트라|미니|에어|아이폰|아이패드|맥북|갤럭시|픽셀|고프로|라이카|젬마|큐원|클로드|스위치|플레이스테이션)\s+([1-9])(?!(?:\s*(?:개|대|명|번|번째|층|시|분|초|년|월|일|주|달|살|권|장|잔|병|마리|쪽|배|회|차|가지|종류)))(?=$|[\s.,?!~·/()가-힣])"
+_HANGUL_PRODUCT_NAMES_GROUP = (
+    r"제미나이|지피티|클로드|라마|소넷|오푸스|하이쿠|미스트랄|딥시크|그록|퍼플렉시티|컨텍스트|코파일럿|커서|노션|"
+    r"알파|마크|프로|맥스|울트라|미니|에어|아이폰|아이패드|맥북|갤럭시|픽셀|고프로|라이카|젬마|큐원|스위치|플레이스테이션"
 )
-# 대소문자 혼합 브랜드·모델 + 숫자 (예: Pro2, Pro3, Gemma3, Qwen3, iPhone 16)
+_HANGUL_PRODUCT_GEN_RE = re.compile(
+    rf"({_HANGUL_PRODUCT_NAMES_GROUP})"
+    r"[\s\-]*([1-9])(?!(?:\s*(?:개|대|명|번|번째|층|시|분|초|년|월|일|주|달|살|권|장|잔|병|마리|쪽|배|회|차|가지|종류)))(?=$|[\s.,?!~·/()가-힣])"
+)
+# 브랜드·약어·모델명 + 소수점 버전 (예: GPT-6.2, Claude 3.5, Qwen2.5, 제미나이 2.5)
+_BRAND_VERSION_DECIMAL_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}([A-Za-z][A-Za-z0-9]{{1,15}}|{_HANGUL_PRODUCT_NAMES_GROUP})[\s\-_]*[vV]?(\d+(?:\.\d+)+)"
+    r"(?!(?:배|배속|케이|K|k|미리|mm|cm|m|fps|Hz|kHz|MHz|GHz|GB|MB|TB|KB|W|V|A|%|퍼센트|달러|유로|엔))"
+    r"(?=$|[\s.,?!~·:;/()\[\]가-힣])"
+)
+_ROMAN_DECIMAL_EXCL_SET = {"II", "III", "IV", "VI", "VII", "VIII", "IX"}
+# 대소문자 혼합 브랜드·모델 + 숫자 (예: Pro2, Pro3, Gemma3, Qwen3, Context7, Gemini4, iPhone 16)
 _NAMED_MODEL_ALNUM_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}([A-Za-z]{{2,14}})([\- ]?)(\d{{1,4}})([A-Z])?(?=$|[\s.,?!~·/()가-힣])"
 )
@@ -305,6 +318,23 @@ def _format_model_code_ko(prefix: str, digits: str, suffix: str = "") -> str:
     return core
 
 
+def _format_version_digits_ko(version_str: str) -> str:
+    """소수점 버전 번호('6.2', '3.5', '10.2')를 자연스러운 한국어 연음('육점이', '삼점오')으로 변환합니다."""
+    parts = [p for p in str(version_str or "").split(".") if p]
+    if not parts:
+        return str(version_str or "")
+    read_parts: list[str] = []
+    for idx, seg in enumerate(parts):
+        if idx > 0 and len(seg) >= 2 and seg.startswith("0"):
+            # '3.05' -> '삼점영오'
+            read_parts.append("".join("영" if ch == "0" else int_to_sino_ko(int(ch)) for ch in seg))
+        elif len(seg) == 1:
+            read_parts.append("영" if seg == "0" else int_to_sino_ko(int(seg)))
+        else:
+            read_parts.append(int_to_sino_ko(int(seg)))
+    return "점".join(read_parts)
+
+
 def _format_named_model_ko(
     name: str,
     sep: str,
@@ -313,7 +343,7 @@ def _format_named_model_ko(
     rules: PronunciationRuleSet,
     raw_full: str,
 ) -> str:
-    """대소문자 혼합 브랜드·모델명 + 숫자(예: Pro2, X-Pro3, Gemma3, iPhone 16)를 구어체로 변환합니다."""
+    """대소문자 혼합 브랜드·모델명 + 숫자(예: Pro2, Context7, Gemini4, iPhone 16)를 구어체로 변환합니다."""
     low = name.lower()
     full_compact = f"{low}{digits}".lower()
     if full_compact in rules.brand_terms:
@@ -322,16 +352,17 @@ def _format_named_model_ko(
             return f"{base} {_ALPHA_KO_MAP.get(suffix.upper(), suffix)}"
         return base
 
-    known_brand = rules.brand_terms.get(low) or rules.acronyms.get(name.upper())
+    known_brand = rules.brand_terms.get(low) or rules.acronyms.get(name.upper()) or rules.acronyms.get(name)
     attached_titlecase = (not sep or sep == "-") and name[:1].isupper()
     if not known_brand and not attached_titlecase:
         return raw_full
 
     if known_brand:
         if len(digits) == 1 and digits in _SINGLE_DIGIT_EN_MAP:
+            need_space = sep == " " or len(known_brand) >= 3
             core = (
                 f"{known_brand} {_SINGLE_DIGIT_EN_MAP[digits]}"
-                if sep == " "
+                if need_space
                 else f"{known_brand}{_SINGLE_DIGIT_EN_MAP[digits]}"
             )
         else:
@@ -363,8 +394,9 @@ def _apply_custom_pronunciations(text: str, custom_map: Optional[Mapping[str, st
         starts_alnum = bool(re.match(r"[A-Za-z0-9]", src[0]))
         starts_hangul = bool(re.match(r"[가-힣]", src[0]))
         prefix = r"(?<![A-Za-z0-9])" if starts_alnum else (r"(?<![가-힣])" if starts_hangul else "")
+        flex_body = build_flexible_term_regex_str(src)
         pattern = re.compile(
-            rf"{prefix}{re.escape(src)}(?=$|[\s.,?!~·:;/()\[\]가-힣])",
+            rf"{prefix}{flex_body}(?=$|[\s.,?!~·:;/()\[\]가-힣])",
             re.IGNORECASE,
         )
         out = sub_with_korean_josa(pattern, lambda _m, d=dst: d, out)
@@ -463,7 +495,33 @@ def _stage_models_and_romans(text: str, rules: Optional[PronunciationRuleSet] = 
             rest_ko = active_rules.brand_terms.get(body.lower(), body)
         return f"{pref_ko} {rest_ko}"
 
-    out = sub_with_korean_josa(_SERIES_HYPHEN_NAMED_MODEL_RE, _replace_series_hyphen, text)
+    def _replace_brand_version(m: re.Match[str]) -> str:
+        name = m.group(1)
+        ver = m.group(2)
+        low = name.lower()
+        brand_ko = (
+            active_rules.acronyms.get(name)
+            or (active_rules.acronyms.get(name.upper()) if name.isascii() and name.isupper() else None)
+            or active_rules.brand_terms.get(low)
+        )
+        is_known_hangul = bool(re.fullmatch(rf"(?:{_HANGUL_PRODUCT_NAMES_GROUP})", name))
+        if not brand_ko:
+            if (
+                name.isascii()
+                and name.isupper()
+                and 2 <= len(name) <= 4
+                and name.isalpha()
+                and name not in _FALLBACK_SHORT_UPPER_EXCLUSIONS
+                and name not in _ROMAN_DECIMAL_EXCL_SET
+            ):
+                brand_ko = _spell_letters_ko(name)
+            elif not is_known_hangul:
+                return m.group(0)
+        head = brand_ko or name
+        return f"{head} {_format_version_digits_ko(ver)}"
+
+    out = sub_with_korean_josa(_BRAND_VERSION_DECIMAL_RE, _replace_brand_version, text)
+    out = sub_with_korean_josa(_SERIES_HYPHEN_NAMED_MODEL_RE, _replace_series_hyphen, out)
     out = sub_with_korean_josa(
         _MODEL_ROMAN_ATTACHED_RE,
         lambda m: f"{_format_model_code_ko(m.group(1), m.group(2))} {_ROMAN_NUMERAL_MAP.get(m.group(3), m.group(3))}",
@@ -526,13 +584,20 @@ def _stage_acronyms_and_brands(text: str, rules: PronunciationRuleSet) -> str:
         low = word.lower()
         if low in rules.brand_terms:
             return rules.brand_terms[low]
+        up = word.upper()
+        if word.isascii() and word.isupper() and up in rules.acronyms:
+            return rules.acronyms[up]
         if (
-            word.isupper()
+            word.isascii()
+            and word.isupper()
             and 2 <= len(word) <= 4
             and word.isalpha()
             and word not in _FALLBACK_SHORT_UPPER_EXCLUSIONS
         ):
-            return "".join(_ALPHA_KO_MAP.get(ch, ch) for ch in word)
+            # 모음 없이 자음으로만 구성된 두문자어(SQL/MCP/CLI 등)나 2자 약어만 알파벳 스펠링으로 낭독하고,
+            # 발음 가능한 대문자 영단어(예: RUST/MINT 등)는 임의 철자 분해하지 않음
+            if len(word) <= 2 or not re.search(r"[AEIOUY]", word):
+                return "".join(_ALPHA_KO_MAP.get(ch, ch) for ch in word)
         return word
 
     return sub_with_korean_josa(_ASCII_WORD_RE, _replace_word, text)

@@ -43,13 +43,17 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
         label_en="Photography & Filmmaking",
         label_ko="사진·영상 촬영",
         keywords_re=re.compile(
-            r"\b(?:camera|cameras|lens|lenses|prime\s+lens|aperture|shutter|iso|exposure|"
+            r"\b(?:camera|cameras|lens|lenses|prime\s+lens|wide[\s\-]+angle|telephoto|aperture|shutter|iso|exposure|"
             r"bokeh|fujifilm|fuji|leica|sony|canon|nikon|lightroom|photoshop|raw|cinematic|"
             r"wide\s+open|depth\s+of\s+field|full[-\s]?frame|focal\s+length|metering)\b",
             re.IGNORECASE,
         ),
         anchors=(
             _anchor("fast lens", r"\bfast\s+(?:prime\s+)?lens(?:es)?\b|\bfast\s+prime\b", "밝은 렌즈(조리개 개방치가 큰 렌즈, NEVER '빠른 렌즈')"),
+            _anchor("wide angle lens", r"\bwide[\s\-]+angle(?:\s+lens(?:es)?)?\b", "광각 렌즈(NEVER '넓은 각도 렌즈')"),
+            _anchor("telephoto lens", r"\btelephoto(?:\s+lens(?:es)?)?\b", "망원 렌즈"),
+            _anchor("prime lens", r"\bprime\s+lens(?:es)?\b", "단렌즈(NEVER '주요 렌즈')"),
+            _anchor("depth of field", r"\bdepth\s+of\s+field\b", "피사계 심도"),
             _anchor("glass", r"\bglass\b", "렌즈/렌즈군(NEVER '유리')"),
             _anchor("body", r"\b(?:full[-\s]?frame\s+)?bod(?:y|ies)\b", "카메라 바디(NEVER '몸체')"),
             _anchor("wide open", r"\bwide\s+open\b", "최대 개방으로"),
@@ -88,6 +92,7 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
         keywords_re=re.compile(
             r"\b(?:software|coding|programming|developer|agent|agents|llm|ai|token|tokens|"
             r"prompt|kv\s*cache|latency|branch|worktree|git|repository|vram|gpu|weights|"
+            r"gemini|claude|anthropic|gpt|openai|cursor|mcp|nas|docker|context\d*|"
             r"diff|stack|api|backend|frontend|compiler|algorithm|neural|benchmark)\b",
             re.IGNORECASE,
         ),
@@ -95,12 +100,13 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
             _anchor("branch", r"\b(?:worktree\s+)?branch(?:es)?\b", "브랜치(NEVER '나뭇가지/지점')"),
             _anchor("weights", r"\b(?:model\s+)?weights?\b", "가중치/모델 웨이트(NEVER '무게')"),
             _anchor("agent", r"\bagents?\b", "에이전트(NEVER '요원')"),
+            _anchor("Gemini", r"\bgemini(?:\s*[-_]?\s*\d+(?:\.\d+)?)?\b", "제미나이(NEVER '제미니')"),
             _anchor("latency", r"\blatency\b", "지연 시간/레이턴시"),
             _anchor("stack", r"\bstack\b", "스택/코드베이스"),
             _anchor("diff", r"\bdiffs?\b", "디프/변경 내역"),
             _anchor("commit", r"\bcommits?\b", "커밋"),
         ),
-        style_hint_ko="Use natural Korean developer terminology (브랜치, 가중치, 지연 시간, 에이전트, 캐시).",
+        style_hint_ko="Use natural Korean developer/AI terminology (제미나이, 브랜치, 가중치, 지연 시간, 에이전트, 캐시).",
     ),
     DomainProfile(
         domain_id="cooking_food",

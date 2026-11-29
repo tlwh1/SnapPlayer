@@ -17,6 +17,7 @@ from core.domain.lexicon import (
     parse_avoid_variants,
 )
 from core.infra.korean_josa import sub_with_korean_josa
+from core.infra.term_pattern import build_flexible_term_regex_str
 
 _LATIN_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
@@ -191,9 +192,9 @@ def _josa_compatible(j1: str, j2: str) -> bool:
 
 
 def _build_term_pattern(term: str, *, allow_korean_josa_tail: bool = False) -> re.Pattern[str]:
-    """영문/숫자 및 CJK 용어 특성에 맞는 경계 안전 정규식을 컴파일합니다."""
+    """영문/숫자 및 CJK 용어의 띄어쓰기·하이픈 변형을 포용하는 경계 안전 정규식을 컴파일합니다."""
     clean = str(term or "").strip()
-    escaped = re.escape(clean)
+    escaped = build_flexible_term_regex_str(clean)
     starts_alnum = bool(clean and _LATIN_ALNUM_RE.match(clean[0]))
     ends_alnum = bool(clean and _LATIN_ALNUM_RE.match(clean[-1]))
     starts_hangul = bool(clean and re.match(r"[가-힣]", clean[0]))

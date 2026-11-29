@@ -541,3 +541,65 @@ def test_lexicon_auto_hangul_translit_and_session_apply_hits(tmp_path: Path) -> 
     assert items_by_id[gemini_entry.id].hit_count >= 1
     assert items_by_id[claude_entry.id].hit_count >= 1
     assert g4_entry.id in items_by_id
+
+
+def test_lexicon_flexible_spacing_and_builtin_auto_correction(tmp_path: Path) -> None:
+    """사용자 사전 없이도 핵심 AI/카메라 패턴을 자동 교정하고, 사용자 사전은 띄어쓰기/하이픈 변형을 자동 포괄해야 합니다."""
+    repo = SqliteLexiconRepository(tmp_path / "lex_flex.db")
+    svc = LexiconService(repo)
+    repo.upsert_entry(
+        source_term="Super Widget 2",
+        subtitle_target="슈퍼 위젯 2",
+        tts_target="슈퍼 위젯 투",
+        avoid_variants=["슈퍼위젯2"],
+        source_lang="en",
+        target_lang="ko",
+    )
+
+    fixed_no_space, matched1 = svc.apply_subtitle_corrections(
+        "Testing Super Widget2 performance.",
+        "Super Widget2를 테스트합니다.",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert len(matched1) == 1
+    assert fixed_no_space == "슈퍼 위젯 2를 테스트합니다."
+
+    fixed_ko_calque, matched2 = svc.apply_subtitle_corrections(
+        "Testing Super-Widget-2 performance.",
+        "슈퍼위젯2를 테스트합니다.",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert len(matched2) == 1
+    assert fixed_ko_calque == "슈퍼 위젯 2를 테스트합니다."
+
+    # 빈 사용자 사전(Lexicon=0건) 환경에서도 내장 번역/표기 자동 교정 (Gemini, Gemini 4, wide angle lens)
+    empty_svc = LexiconService(SqliteLexiconRepository(tmp_path / "empty_lex.db"))
+    prev_svc = get_default_lexicon_service()
+    set_default_lexicon_service(empty_svc)
+    try:
+        assert (
+            correct_korean_translation_calques("Gemini 4 is fast", "제미니 4를 써봤어")
+            == "제미나이 4를 써봤어"
+        )
+        assert (
+            correct_korean_translation_calques("Google Gemini model", "구글 Gemini 모델 출시")
+            == "구글 제미나이 모델 출시"
+        )
+        assert (
+            correct_korean_translation_calques("Shot on wide angle lens", "wide angle lens로 찍었다")
+            == "광각 렌즈로 찍었다"
+        )
+        assert (
+            correct_korean_translation_calques("Try a wide-angle lens", "와이드 앵글 렌즈로 찍었다")
+            == "광각 렌즈로 찍었다"
+        )
+        # 점성술 문맥에서는 Gemini를 AI 고유명사 규칙으로 덮어쓰지 않아야 함
+        assert (
+            correct_korean_translation_calques("Gemini horoscope prediction", "쌍둥이자리 제미니 별자리 운세")
+            == "쌍둥이자리 제미니 별자리 운세"
+        )
+    finally:
+        set_default_lexicon_service(prev_svc)
+

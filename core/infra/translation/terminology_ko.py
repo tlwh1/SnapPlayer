@@ -73,6 +73,10 @@ _PHYSICS_MASS_NEG_CTX_RE = re.compile(
     r"\b(?:physics|gravity|weight|kilogram|kg|body\s+mass|muscle|black\s+hole|star|planet)\b",
     re.IGNORECASE,
 )
+_ASTROLOGY_NEG_CTX_RE = re.compile(
+    r"\b(?:zodiac|horoscope|astrology|constellation|birth\s+chart|twins|observatory)\b",
+    re.IGNORECASE,
+)
 
 
 def _rule(
@@ -194,6 +198,63 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         r"(?:빠른|고속)\s*(?:단)?렌즈",
         src_context_pattern=_CAMERA_CTX_RE,
         prompt_note="wide-aperture lens -> 밝은 렌즈 (NEVER 빠른 렌즈)",
+    ),
+    _rule(
+        "wide angle lens",
+        "광각 렌즈",
+        r"(?<![A-Za-z0-9])wide[\s\-]+angle\s+lens(?:es)?(?![A-Za-z0-9])",
+        r"(?:(?:넓은|폭넓은|와이드)\s*(?:각도|화각|앵글)?\s*렌즈|(?<![A-Za-z0-9])wide[\s\-]+angle\s+lens(?:es)?(?![A-Za-z0-9]))",
+        prompt_note="wide angle lens -> 광각 렌즈 (NEVER 넓은 각도 렌즈)",
+    ),
+    _rule(
+        "telephoto lens",
+        "망원 렌즈",
+        r"\btelephoto\s+lens(?:es)?\b",
+        r"(?:텔레포토|전화\s*사진)\s*렌즈",
+        prompt_note="telephoto lens -> 망원 렌즈",
+    ),
+    _rule(
+        "prime lens",
+        "단렌즈",
+        r"\bprime\s+lens(?:es)?\b",
+        r"(?:주요|프라임|기본)\s*렌즈",
+        src_context_pattern=_CAMERA_CTX_RE,
+        prompt_note="prime lens -> 단렌즈",
+    ),
+    _rule(
+        "macro lens",
+        "접사 렌즈",
+        r"\bmacro\s+lens(?:es)?\b",
+        r"(?:거시|큰)\s*렌즈",
+        src_context_pattern=_CAMERA_CTX_RE,
+    ),
+    _rule(
+        "fisheye lens",
+        "어안 렌즈",
+        r"\bfisheye\s+lens(?:es)?\b",
+        r"(?:물고기\s*눈|피쉬아이)\s*렌즈",
+    ),
+    _rule(
+        "focal length",
+        "초점 거리",
+        r"\bfocal\s+lengths?\b",
+        r"초점\s*길이",
+        src_context_pattern=_CAMERA_CTX_RE,
+    ),
+    _rule(
+        "depth of field",
+        "피사계 심도",
+        r"\bdepth\s+of\s+field\b",
+        r"(?:필드|들판|분야)의\s*깊이",
+        src_context_pattern=_CAMERA_CTX_RE,
+    ),
+    _rule(
+        "Gemini",
+        "제미나이",
+        r"(?<![A-Za-z0-9])gemini(?=(?:\s*[-_]?\s*\d)|(?![A-Za-z0-9]))",
+        r"(?<![가-힣])(?:제미니|게미니)(?=\s*[-_]?\s*\d|(?=$|[\s.,?!~·:;/()\[\]가-힣]))|(?<![A-Za-z0-9])Gemini(?=(?:\s*[-_]?\s*\d)|(?![A-Za-z0-9]))",
+        negative_src_context_pattern=_ASTROLOGY_NEG_CTX_RE,
+        prompt_note="Google Gemini AI -> 제미나이 (NEVER 제미니/게미니)",
     ),
     _rule(
         "cold shoe",
