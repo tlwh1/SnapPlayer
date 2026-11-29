@@ -13,6 +13,7 @@ from config import AppSettings
 from core.logger import get_logger
 from core.domain.interfaces import TranslationCacheRepositoryInterface, TranslatorInterface
 from core.domain.models import AsrSegment, LivePlayerOptions, PipelineOptions, SubtitleSegment
+from core.infra.asr.segment_coalescer import splits_english_quantity
 from core.infra.asr.vad_segmenter import join_asr_words_text
 from core.infra.subtitle.postprocessor import wrap_korean_subtitle
 from core.infra.translation.clause_projection import (
@@ -34,6 +35,9 @@ from core.infra.translation.terminology_ko import (
     correct_korean_translation_calques,
     extract_custom_glossary_keys,
 )
+from core.infra.translation.domain_context import format_topic_context_block
+from core.infra.translation.glossary_extractor import merge_glossary_text
+from core.infra.translation.term_ledger import SessionTermLedger
 from core.infra.translation.prompt_utils import (
     build_asr_line_hints,
     build_json_dubbing_condense_messages,
@@ -51,8 +55,8 @@ from core.infra.translation.prompt_utils import (
     clean_translation_response,
     TranslationResponseError,
 )
-from core.infra.translation.register_consistency import SpeakerRegisterTracker
-from core.infra.translation.scheduling import LIVE, WorkCancelled
+from core.infra.translation.register_consistency import SpeakerRegisterTracker, normalize_casual_address
+from core.infra.translation.scheduling import BACKGROUND, LIVE, WorkCancelled
 from core.infra.translation.terminology_ko import correct_korean_translation_calques
 
 
@@ -101,8 +105,9 @@ def translation_batch_cache_keys(
     model_cache_key: str, segments: list[AsrSegment], *, context_before: list[str],
     line_hints: list[dict[str, Any]], glossary: str = "", max_line_chars: int = 22,
     reflection: bool = False, source_lang: str = "auto", target_lang: str = "ko",
+    topic_context: str = "", context_after: Optional[list[str]] = None,
 ) -> list[str]:
-    """Cache exact translation inputs, including neighbouring cues, pacing hints, and matched lexicon entries."""
+    """Cache exact translation inputs, including neighbouring cues, pacing hints, topic, and matched lexicon entries."""
     payload: dict[str, Any] = {
         "context": context_before,
         "sources": [s.text for s in segments],
@@ -111,6 +116,10 @@ def translation_batch_cache_keys(
         "line_chars": max_line_chars,
         "reflection": reflection,
     }
+    if topic_context:
+        payload["topic"] = topic_context
+    if context_after:
+        payload["context_after"] = list(context_after)[:2]
     try:
         from core.service.lexicon_service import get_default_lexicon_service
 
@@ -235,6 +244,8 @@ def _call_translate_batch(
     target_lang: str,
     context_before: list[str],
     glossary: str,
+    context_after: Optional[list[str]] = None,
+    topic_context: Optional[str] = None,
     line_hints: Optional[list[dict[str, Any]]] = None,
     on_group_translated: Optional[Callable[[list[int], list[str]], None]] = None,
     temperature: Optional[float] = None,
@@ -246,8 +257,12 @@ def _call_translate_batch(
         "target_lang": target_lang,
         "context_before": context_before,
     }
+    if context_after and _supports_kwarg(translator.translate_batch, "context_after"):
+        kwargs["context_after"] = list(context_after)[:2]
     if glossary and _supports_kwarg(translator.translate_batch, "glossary"):
         kwargs["glossary"] = glossary
+    if topic_context and _supports_kwarg(translator.translate_batch, "topic_context"):
+        kwargs["topic_context"] = topic_context
     if line_hints and _supports_kwarg(translator.translate_batch, "line_hints"):
         kwargs["line_hints"] = line_hints
     if on_group_translated is not None and _supports_kwarg(translator.translate_batch, "on_group_translated"):
@@ -441,6 +456,36 @@ _CLOSED_LOOP_REGISTER_ALIASES = {
     "존댓말": "polite",
 }
 
+_KO_DUBBING_SHORT_PHRASES = (
+    ("수학적인 부분으로 들어가기", "수학에 들어가기"),
+    ("이런 방식으로 하면", "이렇게 하면"),
+    ("그런 방식으로 하면", "그렇게 하면"),
+    ("같은 방법을 사용해서", "같은 방법으로"),
+    ("시험해 보려고", "시험하려고"),
+    ("테스트를 해 보려고", "테스트하려고"),
+    ("결정을 내리", "결정하"),
+    ("작업을 진행하는", "작업하는"),
+)
+_KO_DUBBING_LIGHT_VERB = re.compile(
+    r"(?<![가-힣A-Za-z0-9])(검사|검증|결정|공부|기억|비교|생각|설명|선택|시작|시험|연구|이야기|확인)"
+    r"[을를]\s+하(?=는|다|기|고|면|며|려|지|게|니|듯|자|시|세요)"
+)
+
+
+def _shorten_korean_spoken_phrases(text: str, glossary: str) -> str:
+    candidate = _KO_DUBBING_LIGHT_VERB.sub(r"\1하", text)
+    # Keep user-specified wording, including terminology that overlaps with a phrase.
+    for original, shorter in _KO_DUBBING_SHORT_PHRASES:
+        pattern = rf"(?<![가-힣A-Za-z0-9]){re.escape(original)}"
+        candidate = re.sub(pattern, shorter, candidate)
+    original_folded, candidate_folded = text.casefold(), candidate.casefold()
+    for entry in glossary.splitlines():
+        _, _, term = entry.partition("=")
+        term = term.strip().casefold()
+        if term and term in original_folded and term not in candidate_folded:
+            return text
+    return candidate
+
 
 def condense_dubbing_candidate(
     *,
@@ -448,18 +493,22 @@ def condense_dubbing_candidate(
     current_text: str,
     slot_budget_sec: float,
     raw_duration_sec: float,
-    translator: TranslatorInterface,
+    translator: Optional[TranslatorInterface],
     source_lang: str = "en",
     target_lang: str = "ko",
     glossary: str = "",
     expected_register: Optional[str] = None,
     min_required_speed: float = 1.35,
+    cancel_check: Optional[Callable[[], bool]] = None,
+    duration_predictor: Optional[Callable[[str], float | None]] = None,
 ) -> dict[str, Any]:
     """실제 TTS 원시 길이가 배정 슬롯 대비 과도할 때 1회 간결화 대안을 생성하고 수치·의미·어조를 검증합니다."""
     src = str(source_text or "").strip()
     cur = str(current_text or "").strip()
     if not src or not cur or slot_budget_sec <= 0.0 or raw_duration_sec <= 0.0:
         return {"accepted": False, "dub_text": cur, "reason": "invalid_input", "risks": []}
+    if cancel_check is not None and cancel_check():
+        return {"accepted": False, "dub_text": cur, "reason": "deadline", "risks": []}
 
     req_speed = float(raw_duration_sec) / float(slot_budget_sec)
     if req_speed < float(min_required_speed):
@@ -471,14 +520,56 @@ def condense_dubbing_candidate(
 
     target_ratio = min(0.82, max(0.45, (float(slot_budget_sec) * 1.15) / float(raw_duration_sec)))
     target_chars = max(4, min(cur_spoken - 1, int(round(cur_spoken * target_ratio))))
+    norm_expected_reg = _CLOSED_LOOP_REGISTER_ALIASES.get(
+        str(expected_register or "").strip().lower(),
+        expected_register,
+    )
+    norm_glossary = normalize_glossary(glossary)
+
+    def assess(raw: str, reason: str) -> dict[str, Any]:
+        return _assess_dubbing_candidate(
+            src, cur, raw,
+            source_lang=source_lang, target_lang=target_lang, expected_register=norm_expected_reg,
+            glossary=norm_glossary, reason=reason,
+        )
+
+    def improves_duration(outcome: dict[str, Any]) -> bool:
+        if duration_predictor is None:
+            return True
+        if cancel_check is not None and cancel_check():
+            return False
+        estimated = duration_predictor(outcome["dub_text"])
+        if estimated is None:
+            return False
+        gain = raw_duration_sec - estimated
+        return gain >= 0.18 and (
+            estimated <= slot_budget_sec * min_required_speed or gain >= raw_duration_sec * 0.15
+        )
+
+    if duration_predictor is not None and target_lang.lower().split("-")[0] == "ko":
+        rewrite = _shorten_korean_spoken_phrases(cur, norm_glossary)
+        if rewrite != cur:
+            outcome = assess(rewrite, "condensed_spoken_phrases")
+            if outcome["accepted"] and improves_duration(outcome):
+                return outcome
+
+    # Reserve the uncertainty margin for the more expensive model call.
+    if duration_predictor is not None and raw_duration_sec < slot_budget_sec * min_required_speed + 0.15:
+        return {"accepted": False, "dub_text": cur, "reason": "within_budget", "risks": []}
+    if translator is None:
+        return {"accepted": False, "dub_text": cur, "reason": "translator_unavailable", "risks": []}
+    if cancel_check is not None and cancel_check():
+        return {"accepted": False, "dub_text": cur, "reason": "deadline", "risks": []}
+
     item: dict[str, Any] = {
         "index": 0,
         "src": src,
         "draft": cur,
-        "target_chars": target_chars,
-        "max_sec": round(float(slot_budget_sec), 2),
+        "budget": target_chars,
+        "sec": round(float(slot_budget_sec), 2),
+        "spoken_len": cur_spoken,
+        "register": norm_expected_reg,
     }
-    norm_glossary = normalize_glossary(glossary)
     raw_candidate: Optional[str] = None
     condense_fn = getattr(translator, "condense_for_dubbing_batch", None)
     if callable(condense_fn):
@@ -489,9 +580,16 @@ def condense_dubbing_candidate(
             }
             if norm_glossary and _supports_kwarg(condense_fn, "glossary"):
                 kwargs["glossary"] = norm_glossary
+            if cancel_check is not None:
+                if _supports_kwarg(condense_fn, "cancel_check"):
+                    kwargs["cancel_check"] = cancel_check
+                if _supports_kwarg(condense_fn, "work_priority"):
+                    kwargs["work_priority"] = BACKGROUND
             out = condense_fn([item], **kwargs)
             if isinstance(out, list) and len(out) == 1:
                 raw_candidate = str(out[0] or "")
+        except WorkCancelled:
+            return {"accepted": False, "dub_text": cur, "reason": "deadline", "risks": []}
         except Exception as exc:
             logger.debug("폐루프 더빙 축약 호출 실패: %s", exc)
             raw_candidate = None
@@ -517,7 +615,18 @@ def condense_dubbing_candidate(
 
     if not raw_candidate:
         return {"accepted": False, "dub_text": cur, "reason": "empty_candidate", "risks": []}
+    outcome = assess(raw_candidate, "condensed")
+    if outcome["accepted"] and not improves_duration(outcome):
+        return {"accepted": False, "dub_text": cur, "reason": "insufficient_predicted_gain", "risks": []}
+    return outcome
 
+
+def _assess_dubbing_candidate(
+    src: str, cur: str, raw_candidate: str, *, source_lang: str, target_lang: str,
+    expected_register: Optional[str], glossary: str, reason: str,
+) -> dict[str, Any]:
+    if expected_register == "casual" and (target_lang or "ko").lower().startswith("ko"):
+        raw_candidate = normalize_casual_address(raw_candidate, source_text=src, source_lang=source_lang)
     accepted = _accept_condensed_translation(cur, raw_candidate, target_lang=target_lang)
     if accepted is None:
         return {"accepted": False, "dub_text": cur, "reason": "not_shorter_or_overcut", "risks": []}
@@ -530,18 +639,14 @@ def condense_dubbing_candidate(
             "risks": ["quantity_mismatch"],
         }
 
-    glossary_keys = extract_custom_glossary_keys(norm_glossary)
-    norm_expected_reg = _CLOSED_LOOP_REGISTER_ALIASES.get(
-        str(expected_register or "").strip().lower(),
-        expected_register,
-    )
+    glossary_keys = extract_custom_glossary_keys(glossary)
     base_risks = set(
         detect_translation_quality_risks(
             src,
             cur,
             source_lang=source_lang,
             target_lang=target_lang,
-            expected_register=norm_expected_reg,
+            expected_register=expected_register,
             glossary_terms=glossary_keys,
         )
     )
@@ -550,7 +655,7 @@ def condense_dubbing_candidate(
         accepted,
         source_lang=source_lang,
         target_lang=target_lang,
-        expected_register=norm_expected_reg,
+        expected_register=expected_register,
         glossary_terms=glossary_keys,
     )
     semantic_risks = detect_condense_semantic_risks(
@@ -570,7 +675,7 @@ def condense_dubbing_candidate(
             "reason": f"quality_rejected:{','.join(all_blocking)}",
             "risks": all_blocking,
         }
-    return {"accepted": True, "dub_text": accepted, "reason": "condensed", "risks": []}
+    return {"accepted": True, "dub_text": accepted, "reason": reason, "risks": []}
 
 
 _MANDATORY_SELECTIVE_RISKS = frozenset(
@@ -599,6 +704,7 @@ def translate_chunk_with_cache(
     context_before: list[str],
     max_line_chars: int = 22,
     glossary: Optional[str] = None,
+    context_after: Optional[list[str]] = None,
     reflection_pass: bool = False,
     selective_reflection: bool = False,
     defer_low_risk_reflection: bool = False,
@@ -609,6 +715,8 @@ def translate_chunk_with_cache(
     concise_dubbing: bool = False,
     timing_fit: bool = False,
     video_title: str = "",
+    media_context: str = "",
+    term_ledger: Optional[SessionTermLedger] = None,
     merge_clause_pairs: bool = False,
     work_priority: int = LIVE,
     cancel_check: Optional[Callable[[], bool]] = None,
@@ -642,6 +750,27 @@ def translate_chunk_with_cache(
             on_partial_translated(passthrough_out)
         return passthrough_out
     norm_glossary = normalize_glossary(glossary)
+    chunk_src_texts = [s.text for s in asr_chunk if getattr(s, "text", None)]
+    if term_ledger is not None and chunk_src_texts:
+        ledger_block = term_ledger.format_glossary_for_source(
+            chunk_src_texts,
+            existing_glossary=norm_glossary,
+            max_entries=10,
+        )
+        if ledger_block:
+            norm_glossary, _ = merge_glossary_text(
+                norm_glossary,
+                [ln for ln in ledger_block.splitlines() if ln.strip()],
+                max_entries=40,
+            )
+    tgt_lang_label = resolve_llm_language_name(target_lang, default="Korean")
+    topic_context = format_topic_context_block(
+        video_title=video_title,
+        media_context=media_context,
+        source_lines=chunk_src_texts,
+        target_lang=tgt_lang_label,
+    )
+    clean_ctx_after = [str(c or "").strip() for c in (context_after or []) if str(c or "").strip()][:2]
     spk_regs = register_tracker.snapshot_hints() if register_tracker is not None else None
     all_hints = build_asr_line_hints(
         asr_chunk,
@@ -654,6 +783,7 @@ def translate_chunk_with_cache(
         glossary=norm_glossary, max_line_chars=max_line_chars,
         reflection=bool(reflection_pass or defer_cache_write),
         source_lang=source_lang, target_lang=target_lang,
+        topic_context=topic_context, context_after=clean_ctx_after,
     )
     translated_map: dict[int, str] = {}
     hit_indices: set[int] = set()
@@ -900,7 +1030,8 @@ def translate_chunk_with_cache(
         try:
             translated_list = _call_translate_batch(
                 translator, call_texts, source_lang=source_lang, target_lang=target_lang,
-                context_before=context_before, glossary=norm_glossary, line_hints=call_hints,
+                context_before=context_before, context_after=clean_ctx_after,
+                glossary=norm_glossary, topic_context=topic_context, line_hints=call_hints,
                 on_group_translated=_on_group if (on_partial_translated is not None and not reflection_pass) else None,
                 work_priority=work_priority, cancel_check=cancel_check,
             )
@@ -972,8 +1103,12 @@ def translate_chunk_with_cache(
                 "target_lang": target_lang,
                 "context_before": context_before,
             }
+            if clean_ctx_after and _supports_kwarg(translator.refine_batch, "context_after"):
+                refine_kwargs["context_after"] = clean_ctx_after
             if norm_glossary and _supports_kwarg(translator.refine_batch, "glossary"):
                 refine_kwargs["glossary"] = norm_glossary
+            if topic_context and _supports_kwarg(translator.refine_batch, "topic_context"):
+                refine_kwargs["topic_context"] = topic_context
             if call_hints and _supports_kwarg(translator.refine_batch, "line_hints"):
                 refine_kwargs["line_hints"] = call_hints
             if _supports_kwarg(translator.refine_batch, "work_priority"):
@@ -1103,8 +1238,12 @@ def translate_chunk_with_cache(
                     "context_before": context_before,
                 }
                 if has_custom_refine:
+                    if clean_ctx_after and _supports_kwarg(translator.refine_batch, "context_after"):
+                        sel_kwargs["context_after"] = clean_ctx_after
                     if norm_glossary and _supports_kwarg(translator.refine_batch, "glossary"):
                         sel_kwargs["glossary"] = norm_glossary
+                    if topic_context and _supports_kwarg(translator.refine_batch, "topic_context"):
+                        sel_kwargs["topic_context"] = topic_context
                     if risky_hints and _supports_kwarg(translator.refine_batch, "line_hints"):
                         sel_kwargs["line_hints"] = risky_hints
                     if _supports_kwarg(translator.refine_batch, "temperature"):
@@ -1329,7 +1468,14 @@ def translate_chunk_with_cache(
             # 한국어/영어 글자 수 비율로 임의 분할하지 않고 실제 단어 경계에서 더 짧은 원문 구절로 재번역합니다.
             words = seg.words
             middle = len(words) // 2
-            candidates = range(max(1, len(words) // 3), min(len(words), len(words) * 2 // 3 + 1))
+            is_english = (seg.language or source_lang or "").lower().split("-", 1)[0] == "en"
+            candidates = [
+                pos for pos in range(max(1, len(words) // 3), min(len(words), len(words) * 2 // 3 + 1))
+                if not is_english or not splits_english_quantity(words[pos - 1].text, words[pos].text)
+            ]
+        else:
+            candidates = []
+        if candidates:
             split_at = max(candidates, key=lambda pos: (
                 words[pos].start_sec - words[pos - 1].end_sec, -abs(pos - middle),
             ))
@@ -1386,4 +1532,12 @@ def translate_chunk_with_cache(
                     emitted_indices.add(idx)
             if not_sent:
                 on_partial_translated([sub])
+    if term_ledger is not None and out:
+        term_ledger.observe_translated_pair_batch(
+            [s.source_text for s in out],
+            [s.translated_text for s in out],
+            source_lang=source_lang,
+            target_lang=target_lang,
+            existing_glossary=norm_glossary,
+        )
     return out

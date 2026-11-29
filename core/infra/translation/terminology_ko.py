@@ -97,6 +97,54 @@ def _rule(
 
 
 _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
+    _rule(
+        "Sleeping Beauty",
+        "잠자는 미녀",
+        r"\bsleeping\s+beaut(?:y)?\b",
+        r"슬리핑\s*뷰티",
+        src_context_pattern=re.compile(r"\b(?:experiment|probabilit\w*|coin|heads|tails)\b", re.IGNORECASE),
+        prompt_note="character in the probability thought experiment",
+    ),
+    _rule(
+        "leetcode",
+        "리트코드",
+        r"\b(?:leetcode|leet\s+code|lee\s+code|leak\s+code)(?=\s+(?:problem|challenge|number\s*\d|#\s*\d|\d))",
+        r"(?<![가-힣])(?:이\s*코드|리크\s*코드|리\s*코드)(?=\s*(?:문제|number\s*\d|\d+\s*번|#))",
+        src_context_pattern=re.compile(r"\b(?:primes?|coding|programming|algorithms?|leetcode)\b", re.IGNORECASE),
+        prompt_note="LeetCode programming challenge",
+    ),
+    _rule(
+        "monolingual",
+        "한 언어만 쓰는",
+        r"\bmonolingual(?=\s+(?:friends?|speakers?|people|children|learners?))",
+        r"(?:한\s+)?단어만\s*쓰는",
+        prompt_note="describes a person who uses one language (not one word)",
+    ),
+    _rule(
+        "the twenty twenties",
+        "2020년대",
+        r"\bthe\s+(?:twenty[-\s]+twenties|2020s)\b",
+        r"(?:20|이십)\s*대\s*(?:20|이십)\s*분대",
+        prompt_note="calendar decade",
+    ),
+    _rule(
+        "instant gratification monkey",
+        "즉각 만족 원숭이",
+        r"\binsta(?:nt)?\s*gratification\s+monkey\b",
+        r"인스타\s*만족\s*원숭이",
+        prompt_note="speaker's named metaphor for instant gratification",
+    ),
+    _rule(
+        "print gallery",
+        "판화 갤러리",
+        r"\bprint\s+galler(?:y|ies)\b",
+        r"(?:프린트|인쇄(?:물)?)\s*갤러리",
+        src_context_pattern=re.compile(
+            r"\b(?:escher|esher|printmaking|etchings?|lithographs?|woodcuts?|engravings?)\b",
+            re.IGNORECASE,
+        ),
+        prompt_note="printmaking or fine-art context",
+    ),
     # ── 카메라 · 사진 · 영상 제작 ──
     _rule(
         "leaf shutter",
@@ -136,8 +184,16 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         "hot shoe",
         "핫슈",
         r"\bhot[\s-]?shoes?\b",
-        r"(?:뜨거운|더운)\s*신발",
+        r"(?:뜨거운|더운|열)\s*신발",
         prompt_note="NOT 뜨거운 신발",
+    ),
+    _rule(
+        "fast lens",
+        "밝은 렌즈",
+        r"\bfast\s+(?:prime\s+)?lens(?:es)?\b|\bfast\s+prime\b",
+        r"(?:빠른|고속)\s*(?:단)?렌즈",
+        src_context_pattern=_CAMERA_CTX_RE,
+        prompt_note="wide-aperture lens -> 밝은 렌즈 (NEVER 빠른 렌즈)",
     ),
     _rule(
         "cold shoe",
@@ -544,6 +600,18 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
 )
 
 
+_BUILTIN_JA_KO_RULES: tuple[TerminologyRule, ...] = (
+    _rule(
+        "腕を上げたので",
+        "실력이 늘었으니",
+        r"腕を上げ(?:た|ました)ので",
+        r"팔을\s*(?:들었|올렸)으니",
+        src_context_pattern=re.compile(r"上手|うまく|練習|成長|スキル|実力"),
+        prompt_note="skill improvement",
+    ),
+)
+
+
 def is_korean_target_lang(target_lang: Optional[str]) -> bool:
     clean = str(target_lang or "ko").strip().lower()
     return clean in ("ko", "kor", "korean", "한국어") or clean.startswith("ko-")
@@ -558,6 +626,15 @@ def is_english_or_auto_source(source_lang: Optional[str]) -> bool:
         or clean in ("en", "eng", "english", "영어")
         or clean.startswith("en-")
     )
+
+
+def _builtin_rules_for_source(source_lang: Optional[str]) -> tuple[TerminologyRule, ...]:
+    if is_english_or_auto_source(source_lang):
+        return _BUILTIN_EN_KO_RULES
+    clean = str(source_lang or "").strip().lower()
+    if clean in ("ja", "jpn", "japanese", "일본어") or clean.startswith("ja-"):
+        return _BUILTIN_JA_KO_RULES
+    return ()
 
 
 def extract_custom_glossary_keys(glossary: Optional[str]) -> set[str]:
@@ -638,11 +715,11 @@ def extract_matching_terminology_hints(
             if len(hints) >= max_entries:
                 return hints
 
-    # 2) 내장 영→한 도메인 전문용어 규칙 (사용자 용어집·Lexicon에 없는 용어만 보충)
-    if not is_korean_target_lang(target_lang) or not is_english_or_auto_source(source_lang):
+    # 2) 사용자 용어집·Lexicon에 없는 내장 규칙만 보충
+    if not is_korean_target_lang(target_lang):
         return hints
 
-    for rule in _BUILTIN_EN_KO_RULES:
+    for rule in _builtin_rules_for_source(source_lang):
         if rule.term.lower() in seen_terms:
             continue
         if _is_overridden_by_glossary(rule, custom_keys):
@@ -698,7 +775,7 @@ def correct_korean_translation_calques(
     batch_source_context: str = "",
     custom_glossary: Optional[str] = None,
 ) -> str:
-    """원문과 번역문 양쪽을 대조해 사용자 통합 사전(Lexicon) 교정 및 내장 영→한 직역 오역을 교정합니다."""
+    """원문과 번역문을 대조해 사용자 사전과 내장 한국어 직역 교정 규칙을 적용합니다."""
     src = str(source_text or "").strip()
     tgt = str(translated_text or "").strip()
     if not src or not tgt:
@@ -737,11 +814,11 @@ def correct_korean_translation_calques(
             if key:
                 custom_keys.add(key)
 
-    if not is_korean_target_lang(target_lang) or not is_english_or_auto_source(source_lang):
+    if not is_korean_target_lang(target_lang):
         return fixed
 
     combined_ctx = f"{batch_source_context} {src}".strip() if batch_source_context else src
-    for rule in _BUILTIN_EN_KO_RULES:
+    for rule in _builtin_rules_for_source(source_lang):
         if rule.calque_pattern is None:
             continue
         if _is_overridden_by_glossary(rule, custom_keys):

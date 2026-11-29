@@ -623,7 +623,9 @@ class LlamaCppTranslator(TranslatorInterface):
         src_name: str,
         tgt_name: str,
         context_before: Optional[list[str]],
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
+        topic_context: Optional[str] = None,
         src_code: str = "ja",
         tgt_code: str = "ko",
         force_plain: bool = False,
@@ -654,7 +656,9 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=context_before,
+                context_after=context_after,
                 glossary=glossary,
+                topic_context=topic_context,
                 line_hints=line_hints,
             )
         else:
@@ -663,7 +667,9 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=context_before,
+                context_after=context_after,
                 glossary=glossary,
+                topic_context=topic_context,
                 line_hints=line_hints,
             )
 
@@ -855,7 +861,9 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=context_before,
+                context_after=lines[mid : mid + 2],
                 glossary=glossary,
+                topic_context=topic_context,
                 src_code=src_code,
                 tgt_code=tgt_code,
                 force_plain=force_plain,
@@ -871,7 +879,9 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=right_ctx,
+                context_after=context_after,
                 glossary=glossary,
+                topic_context=topic_context,
                 src_code=src_code,
                 tgt_code=tgt_code,
                 force_plain=force_plain,
@@ -896,7 +906,9 @@ class LlamaCppTranslator(TranslatorInterface):
         src_name: str,
         tgt_name: str,
         context_before: Optional[list[str]],
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
+        topic_context: Optional[str] = None,
         force_plain: bool = False,
         line_hints: Optional[list[dict[str, Any]]] = None,
         temperature: Optional[float] = None,
@@ -918,7 +930,9 @@ class LlamaCppTranslator(TranslatorInterface):
                     src_name=src_name,
                     tgt_name=tgt_name,
                     context_before=context_before,
+                    context_after=context_after,
                     glossary=glossary,
+                    topic_context=topic_context,
                     line_hints=line_hints,
                 )
                 schema = self._build_subtitle_schema(len(source_lines), tgt_name)
@@ -930,7 +944,9 @@ class LlamaCppTranslator(TranslatorInterface):
                     src_name=src_name,
                     tgt_name=tgt_name,
                     context_before=context_before,
+                    context_after=context_after,
                     glossary=glossary,
+                    topic_context=topic_context,
                     line_hints=line_hints,
                 )
                 schema = None
@@ -1055,7 +1071,9 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=context_before,
+                context_after=source_lines[mid : mid + 2],
                 glossary=glossary,
+                topic_context=topic_context,
                 force_plain=force_plain,
                 line_hints=left_hints,
                 temperature=temperature,
@@ -1070,7 +1088,9 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=right_ctx,
+                context_after=context_after,
                 glossary=glossary,
+                topic_context=topic_context,
                 force_plain=force_plain,
                 line_hints=right_hints,
                 temperature=temperature,
@@ -1109,11 +1129,12 @@ class LlamaCppTranslator(TranslatorInterface):
 
     def _translate_wave_parallel(
         self,
-        wave: list[tuple[list[str], list[str], Optional[list[dict[str, Any]]]]],
+        wave: list[tuple[list[str], list[str], Optional[list[str]], Optional[list[dict[str, Any]]]]],
         *,
         src_name: str,
         tgt_name: str,
         glossary: Optional[str] = None,
+        topic_context: Optional[str] = None,
         src_code: str = "ja",
         tgt_code: str = "ko",
         temperature: Optional[float] = None,
@@ -1126,10 +1147,12 @@ class LlamaCppTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=item[1],
+                context_after=item[2],
                 glossary=glossary,
+                topic_context=topic_context,
                 src_code=src_code,
                 tgt_code=tgt_code,
-                line_hints=item[2],
+                line_hints=item[3],
                 temperature=temperature,
             ),
             on_item_done=on_item_done,
@@ -1208,7 +1231,9 @@ class LlamaCppTranslator(TranslatorInterface):
         source_lang: str,
         target_lang: str,
         context_before: Optional[list[str]] = None,
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
+        topic_context: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
         on_group_translated: Optional[Callable[[list[int], list[str]], None]] = None,
         temperature: Optional[float] = None,
@@ -1229,24 +1254,29 @@ class LlamaCppTranslator(TranslatorInterface):
         has_hints = bool(line_hints and len(line_hints) == len(texts))
         batch_hints = [line_hints[i] for i in non_empty_indices] if has_hints and line_hints else []
         base_ctx = list(context_before or [])
+        base_after = [str(x).strip() for x in (context_after or []) if str(x).strip()][:2]
 
         with self._translate_lock:
-            subgroups: list[tuple[list[str], list[str], list[int], Optional[list[dict[str, Any]]]]] = []
+            subgroups: list[tuple[list[str], list[str], list[str], list[int], Optional[list[dict[str, Any]]]]] = []
             for start in range(0, len(batch_inputs), self._group_size):
-                grp = batch_inputs[start : start + self._group_size]
-                orig_slice = non_empty_indices[start : start + self._group_size]
-                h_slice = batch_hints[start : start + self._group_size] if has_hints else None
+                end = start + self._group_size
+                grp = batch_inputs[start:end]
+                orig_slice = non_empty_indices[start:end]
+                h_slice = batch_hints[start:end] if has_hints else None
                 ctx = (base_ctx + batch_inputs[:start])[-3:]
-                subgroups.append((grp, ctx, orig_slice, h_slice))
+                after = batch_inputs[end : end + 2] if end < len(batch_inputs) else base_after
+                subgroups.append((grp, ctx, after, orig_slice, h_slice))
 
             if len(subgroups) == 1:
-                grp, ctx, orig_slice, h_slice = subgroups[0]
+                grp, ctx, after, orig_slice, h_slice = subgroups[0]
                 translated_inputs = self._translate_group(
                     grp,
                     src_name=src_name,
                     tgt_name=tgt_name,
                     context_before=ctx,
+                    context_after=after,
                     glossary=glossary,
+                    topic_context=topic_context,
                     src_code=src_code,
                     tgt_code=tgt_code,
                     line_hints=h_slice,
@@ -1259,11 +1289,11 @@ class LlamaCppTranslator(TranslatorInterface):
                 par_groups = max(1, int(self._active_parallel_groups or self._parallel_groups))
                 for w_start in range(0, len(subgroups), par_groups):
                     wave_full = subgroups[w_start : w_start + par_groups]
-                    wave_pairs = [(g, c, h) for g, c, _, h in wave_full]
+                    wave_pairs = [(g, c, a, h) for g, c, a, _, h in wave_full]
 
                     def _emit_subgroup(local_idx: int, grp_res: list[str], *, wf=wave_full) -> None:
                         if on_group_translated is not None:
-                            on_group_translated(list(wf[local_idx][2]), list(grp_res))
+                            on_group_translated(list(wf[local_idx][3]), list(grp_res))
 
                     translated_inputs.extend(
                         self._translate_wave_parallel(
@@ -1271,6 +1301,7 @@ class LlamaCppTranslator(TranslatorInterface):
                             src_name=src_name,
                             tgt_name=tgt_name,
                             glossary=glossary,
+                            topic_context=topic_context,
                             src_code=src_code,
                             tgt_code=tgt_code,
                             temperature=temperature,
@@ -1291,7 +1322,9 @@ class LlamaCppTranslator(TranslatorInterface):
         source_lang: str,
         target_lang: str,
         context_before: Optional[list[str]] = None,
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
+        topic_context: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
         temperature: Optional[float] = None,
     ) -> list[str]:
@@ -1310,25 +1343,30 @@ class LlamaCppTranslator(TranslatorInterface):
         has_hints = bool(line_hints and len(line_hints) == len(texts))
         ref_hints = [line_hints[i] for i in non_empty_indices] if has_hints and line_hints else []
         base_ctx = list(context_before or [])
+        base_after = [str(x).strip() for x in (context_after or []) if str(x).strip()][:2]
 
         with self._translate_lock:
-            subgroups: list[tuple[list[str], list[str], list[str], Optional[list[dict[str, Any]]]]] = []
+            subgroups: list[tuple[list[str], list[str], list[str], list[str], Optional[list[dict[str, Any]]]]] = []
             for start in range(0, len(src_inputs), self._group_size):
-                s_grp = src_inputs[start : start + self._group_size]
-                d_grp = dft_inputs[start : start + self._group_size]
-                h_grp = ref_hints[start : start + self._group_size] if has_hints else None
+                end = start + self._group_size
+                s_grp = src_inputs[start:end]
+                d_grp = dft_inputs[start:end]
+                h_grp = ref_hints[start:end] if has_hints else None
                 ctx = (base_ctx + src_inputs[:start])[-3:]
-                subgroups.append((s_grp, d_grp, ctx, h_grp))
+                after = src_inputs[end : end + 2] if end < len(src_inputs) else base_after
+                subgroups.append((s_grp, d_grp, ctx, after, h_grp))
 
             if len(subgroups) == 1:
-                s_grp, d_grp, ctx, h_grp = subgroups[0]
+                s_grp, d_grp, ctx, after, h_grp = subgroups[0]
                 refined_inputs = self._refine_group(
                     s_grp,
                     d_grp,
                     src_name=src_name,
                     tgt_name=tgt_name,
                     context_before=ctx,
+                    context_after=after,
                     glossary=glossary,
+                    topic_context=topic_context,
                     line_hints=h_grp,
                     temperature=temperature,
                 )
@@ -1346,8 +1384,10 @@ class LlamaCppTranslator(TranslatorInterface):
                                 src_name=src_name,
                                 tgt_name=tgt_name,
                                 context_before=item[2],
+                                context_after=item[3],
                                 glossary=glossary,
-                                line_hints=item[3],
+                                topic_context=topic_context,
+                                line_hints=item[4],
                                 temperature=temperature,
                             ),
                         )

@@ -652,3 +652,137 @@ def test_cross_line_overlap_catches_borrowed_time_currency_and_paraphrased_dupli
         "micronutrient levels cheaper and easier.",
         "미량 영양소 수치 확인이 더 싸고 쉬워지도록 말이야.",
     ) is False
+
+
+def test_domain_context_and_term_ledger_preserve_topic_word_sense_and_consistency() -> None:
+    from core.domain.interfaces import TranslationCacheRepositoryInterface, TranslatorInterface
+    from core.domain.models import AsrSegment
+    from core.infra.translation.domain_context import classify_media_domain, format_topic_context_block
+    from core.infra.translation.prompt_utils import build_json_translation_messages, build_numbered_translation_messages
+    from core.infra.translation.term_ledger import SessionTermLedger
+    from core.service.translation_helper import translate_chunk_with_cache
+
+    # 1) 도메인 분류 및 다의어 힌트(사진·요리·물리)
+    photo_prof = classify_media_domain(
+        title="Mastering Fast Prime Lenses and Natural Light Photography",
+        sample_lines=["When you shoot wide open on a fast lens with full-frame body and cheap glass"],
+    )
+    assert photo_prof is not None and photo_prof.domain_id == "photography_video"
+    topic_blk = format_topic_context_block(
+        video_title="Mastering Fast Prime Lenses and Natural Light Photography",
+        source_lines=["When you shoot wide open on a fast lens and glass"],
+        target_lang="Korean",
+    )
+    assert "[Video Topic & Domain Guide" in topic_blk
+    assert "밝은 렌즈" in topic_blk
+
+    cook_prof = classify_media_domain(
+        title="Restaurant-Grade Steak Pan Sauce: Reduce Stock and Rest Properly",
+        sample_lines=["Season the steak generously and reduce the beef stock by half"],
+    )
+    assert cook_prof is not None and cook_prof.domain_id == "cooking_food"
+
+    # 일반 잡담/비특화 짧은 문장은 오탐으로 도메인 강제하지 않음
+    assert classify_media_domain(title="My Weekend", sample_lines=["Hello everyone how are you doing"]) is None
+
+    # 2) SessionTermLedger 교차 청크 용어 일관성 + 사용자 용어집 우선순위
+    ledger = SessionTermLedger()
+    locked1 = ledger.observe_translated_pair_batch(
+        [
+            "Every galaxy sits inside a huge Dark Halo.",
+            "Even dwarf galaxies carry a massive Dark Halo.",
+        ],
+        [
+            "모든 은하는 거대한 암흑 헤일로 안에 있어요.",
+            "왜소은하조차 거대한 암흑 헤일로를 가지고 있죠.",
+        ],
+        existing_glossary="Milky Way=우리 은하",
+    )
+    assert any(src.lower() == "dark halo" and ko == "암흑 헤일로" for src, ko in locked1)
+    assert "Dark Halo=암흑 헤일로" in ledger.format_glossary_for_source(["What forms the Dark Halo here?"])
+    # 사용자 수동/자동 용어집에 이미 존재하면 원장이 덮어쓰지 않음
+    assert "Dark Halo" not in ledger.format_glossary_for_source(
+        ["What forms the Dark Halo here?"], existing_glossary="Dark Halo=다크 헤일로"
+    )
+
+    # 3) context_after(후속 문맥 lookahead) + topic_context 프롬프트 생성 검증
+    json_msgs = build_json_translation_messages(
+        ["Around us, everything is made of normal"],
+        src_name="English",
+        tgt_name="Korean",
+        context_after=["matter consisting of normal protons, electrons and neutrons."],
+        topic_context=topic_blk,
+    )
+    assert "Video Topic & Domain Guide" in json_msgs[0]["content"]
+    assert "Next Context (Read-Only Lookahead)" in json_msgs[1]["content"]
+    assert "matter consisting of normal protons" in json_msgs[1]["content"]
+
+    num_msgs = build_numbered_translation_messages(
+        ["Around us, everything is made of normal"],
+        src_name="English",
+        tgt_name="Korean",
+        context_after=["matter consisting of normal protons."],
+        topic_context=topic_blk,
+    )
+    assert "Video Topic & Domain Guide" in num_msgs[0]["content"]
+    assert "Next Context (Read-Only Lookahead)" in num_msgs[0]["content"]
+
+    # 4) quality_gate glossary_drift 탐지
+    risks = detect_translation_quality_risks(
+        "The Dark Halo surrounds every galaxy.",
+        "어두운 후광이 모든 은하를 감싸요.",
+        glossary_pairs=[("Dark Halo", "암흑 헤일로")],
+    )
+    assert "glossary_drift" in risks
+
+    # 5) translate_chunk_with_cache에서 topic_context·context_after·term_ledger 연동 검증
+    captured_calls: list[dict[str, object]] = []
+
+    class _StubTranslator(TranslatorInterface):
+        translator_id = "stub"
+
+        def translate_batch(
+            self,
+            texts: list[str],
+            *,
+            source_lang: str,
+            target_lang: str,
+            context_before: list[str] | None = None,
+            context_after: list[str] | None = None,
+            glossary: str | None = None,
+            topic_context: str | None = None,
+        ) -> list[str]:
+            captured_calls.append(
+                {
+                    "texts": list(texts),
+                    "context_after": list(context_after or []),
+                    "glossary": glossary or "",
+                    "topic_context": topic_context or "",
+                }
+            )
+            return ["그 암흑 헤일로는 아주 거대해요." for _ in texts]
+
+    class _MemCache(TranslationCacheRepositoryInterface):
+        def get(self, source_text: str, source_lang: str, target_lang: str, context_hash: str) -> str | None:
+            return None
+
+        def put(self, source_text: str, translated_text: str, source_lang: str, target_lang: str, context_hash: str) -> None:
+            return None
+
+    subs = translate_chunk_with_cache(
+        [AsrSegment(index=1, start_sec=0.0, end_sec=2.0, text="The Dark Halo is huge.", language="en")],
+        _StubTranslator(),
+        _MemCache(),
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="stub-k",
+        use_cache=False,
+        context_before=[],
+        context_after=["Extending beyond the core."],
+        video_title="Why Dark Matter Halos Shape Galaxies",
+        term_ledger=ledger,
+    )
+    assert len(subs) == 1
+    assert captured_calls[0]["context_after"] == ["Extending beyond the core."]
+    assert "Dark Halo=암흑 헤일로" in str(captured_calls[0]["glossary"])
+    assert "Physics, Astronomy & Science" in str(captured_calls[0]["topic_context"])

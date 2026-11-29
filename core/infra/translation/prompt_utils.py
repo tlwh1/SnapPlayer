@@ -355,10 +355,12 @@ def build_numbered_translation_messages(
     src_name: str,
     tgt_name: str,
     context_before: Optional[list[str]] = None,
+    context_after: Optional[list[str]] = None,
     glossary: Optional[str] = None,
+    topic_context: Optional[str] = None,
     line_hints: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, str]]:
-    """1단계(초벌) 번호 매긴 문맥·구어체 번역 메시지를 생성합니다."""
+    """1단계(초벌) 번호 매긴 문맥·주제·구어체 번역 메시지를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
     glossary_rule = (
         "\n7. Strictly follow [Glossary / Proper Nouns] for names, terms, and honorifics."
@@ -401,22 +403,26 @@ def build_numbered_translation_messages(
         f"{script_example}"
         f"{unit_rule}"
         f"5. Output ONLY numbered lines matching the input count (`1. ...`, `2. ...`, ...) with plain subtitle text."
-        "\n6. Preserve strict 1:1 cue boundaries: translate ONLY the words inside line `k` without pulling, borrowing, or duplicating phrases, nouns, numbers, or clauses from `k+1` or `k-1` (if line `k` ends mid-clause, leave its Korean ending naturally open like `~하는 / ~인데`); "
-        "use [Previous Context] only as read-only reference, never translate it."
+        "\n6. Preserve strict 1:1 cue boundaries: translate ONLY the words inside line `k` without pulling, borrowing, or duplicating phrases, nouns, numbers, or clauses from `k+1`, `k-1`, or `[Next Context (Read-Only Lookahead)]` (if line `k` ends mid-clause or before a noun in `k+1`, keep its Korean ending naturally open like `~하는 / ~적인 / ~인데`); "
+        "use [Previous Context] and [Next Context (Read-Only Lookahead)] only as read-only reference, never translate them."
         f"{glossary_rule}"
     )
     ctx_txt = format_readonly_context_block(context_before)
+    next_txt = format_lookahead_context_block(context_after)
+    topic_block = str(topic_context or "")
     glossary_block = f"[Glossary / Proper Nouns]\n{norm_glossary}\n\n" if norm_glossary else ""
     term_block = format_terminology_hints_block(lines, source_lang=src_name, target_lang=tgt_name, existing_glossary=norm_glossary)
     hints_block = format_cue_hints_block(line_hints, len(lines), target_lang=tgt_name)
     numbered = "\n".join(f"{i + 1}. {line.strip()}" for i, line in enumerate(lines))
     user_content = (
         f"{system_rules}\n\n"
+        f"{topic_block}"
         f"{glossary_block}"
         f"[Previous Context]\n{ctx_txt}\n\n"
         f"{term_block}"
         f"{hints_block}"
         f"[Lines to translate ({len(lines)})]\n{numbered}\n\n"
+        f"{next_txt}"
         f"Output ONLY lines 1..{len(lines)} in natural spoken {tgt_name}:"
     )
     return [{"role": "user", "content": user_content}]
@@ -429,13 +435,17 @@ def build_numbered_reflection_messages(
     src_name: str,
     tgt_name: str,
     context_before: Optional[list[str]] = None,
+    context_after: Optional[list[str]] = None,
     glossary: Optional[str] = None,
+    topic_context: Optional[str] = None,
     line_hints: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, str]]:
-    """VideoLingo 방식 2단계 Reflection 구어체·길이 검수 메시지를 생성합니다."""
+    """VideoLingo 방식 2단계 Reflection 구어체·주제·용어·길이 검수 메시지를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
+    topic_block = str(topic_context or "")
     glossary_block = f"[Glossary / Proper Nouns]\n{norm_glossary}\n\n" if norm_glossary else ""
     ctx_txt = format_readonly_context_block(context_before)
+    next_txt = format_lookahead_context_block(context_after)
     term_block = format_terminology_hints_block(source_lines, source_lang=src_name, target_lang=tgt_name, existing_glossary=norm_glossary)
     hints_block = format_cue_hints_block(line_hints, len(source_lines), target_lang=tgt_name)
     pairs = "\n".join(
@@ -452,21 +462,23 @@ def build_numbered_reflection_messages(
         f"You are a senior {src_name}-to-{tgt_name} subtitle editor performing a Reflection review pass for fidelity and naturalness.\n"
         "Compare each SRC and DRAFT pair and output a faithful, vivid, conversational subtitle translation.\n"
         "Rules:\n"
-        f"1. Audit DRAFT against SRC for dropped nuances, missing modifiers/clauses, weakened imagery, or mistranslations, and RESTORE full original nuance into natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}. "
+        f"1. Audit DRAFT against SRC for dropped nuances, missing modifiers/clauses, weakened imagery, or domain-inappropriate word choices (align with [Video Topic & Domain Guide] if provided), and RESTORE full original meaning into natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}. "
         "NEVER cut source details or over-summarize to chase a smaller char count.\n"
         f"{tone_rule}"
         f"3. Enforce [Glossary / Proper Nouns] strictly if provided; eliminate ALL stray untranslated source characters so only natural {tgt_name} remains.\n"
         f"4. Output ONLY numbered lines `1. ...`..`{len(source_lines)}. ...` matching the exact input count with plain text (no angle brackets)."
-        "\n5. CRITICAL: Judge each line strictly from its own SRC — NEVER borrow numbers, facts, phrases, or clauses from neighboring lines (`id=k+1` or `id=k-1`), "
+        "\n5. CRITICAL: Judge each line strictly from its own SRC — NEVER borrow numbers, facts, phrases, or clauses from neighboring lines (`id=k+1`, `id=k-1`, or `[Next Context (Read-Only Lookahead)]`), "
         "and if DRAFT pulled meaning from a neighbor or duplicated an adjacent line, rewrite it cleanly from its own SRC only without merging or splitting."
     )
     user_content = (
         f"{rules}\n\n"
+        f"{topic_block}"
         f"{glossary_block}"
         f"[Previous Context]\n{ctx_txt}\n\n"
         f"{term_block}"
         f"{hints_block}"
         f"[Pairs to review ({len(source_lines)})]\n{pairs}\n\n"
+        f"{next_txt}"
         f"Output ONLY refined lines 1..{len(source_lines)} in natural spoken {tgt_name}:"
     )
     return [{"role": "user", "content": user_content}]
@@ -884,6 +896,18 @@ def format_readonly_context_block(context_before: Optional[list[str]], max_items
     return "\n".join(formatted)
 
 
+def format_lookahead_context_block(context_after: Optional[list[str]], max_items: int = 2) -> str:
+    """다음 자막(후속 문맥)이 현재 줄의 어휘·연결어미 파악에만 쓰이고 출력에 섞이지 않도록 읽기 전용 블록을 만듭니다."""
+    next_lines = [re.sub(r"\s+", " ", str(c or "").strip()) for c in (context_after or [])[:max_items] if str(c or "").strip()]
+    if not next_lines:
+        return ""
+    rows = "\n".join(f"- [NEXT LINE - DO NOT TRANSLATE OR BORROW] {ln}" for ln in next_lines)
+    return (
+        "[Next Context (Read-Only Lookahead) - use ONLY to understand dangling clauses/part-of-speech; NEVER translate or pull nouns from here]\n"
+        f"{rows}\n\n"
+    )
+
+
 def _norm_compare_text(text: str) -> str:
     return _COMPARE_NORM_RE.sub("", str(text or "").lower())
 
@@ -1247,11 +1271,13 @@ def _build_static_translation_system_prefix(
     src_name: str,
     tgt_name: str,
     glossary: Optional[str] = None,
+    topic_context: Optional[str] = None,
     register_mode: str = "auto",
     concise_dubbing: bool = False,
 ) -> str:
-    """llama-server KV Prefix Cache 적중률 극대화를 위한 고정 시스템 규칙 + 용어집 접두부."""
+    """llama-server KV Prefix Cache 적중률 극대화를 위한 고정 시스템 규칙 + 주제·용어집 접두부."""
     norm_glossary = normalize_glossary(glossary)
+    topic_block = f"\n\n{topic_context.strip()}" if topic_context and topic_context.strip() else ""
     glossary_block = f"\n\n[Glossary / Proper Nouns - MUST FOLLOW]\n{norm_glossary}" if norm_glossary else ""
     pair_rule = _language_pair_style_rule(
         src_name,
@@ -1276,8 +1302,9 @@ def _build_static_translation_system_prefix(
         f"1. Translate ONLY the target lines smoothly into natural conversational {tgt_name} subtitles.{pair_rule}\n"
         f"{rule2}"
         f"{rule3}"
-        "4. Preserve exact 1:1 cue boundaries: NEVER translate, repeat, or shift any line from [Previous Context - do NOT translate]; output `id=1` MUST translate line `1.` under [Lines to translate], `id=2` MUST translate line `2.`, and if source line `id=k` is an incomplete clause or half-sentence, translate ONLY the words/negations inside line `id=k` and NEVER pull, duplicate, or borrow phrases/meanings from `id=k+1` or `id=k-1`.\n"
+        "4. Preserve exact 1:1 cue boundaries: NEVER translate, repeat, or shift any line from [Previous Context - do NOT translate] or [Next Context (Read-Only Lookahead)]; output `id=1` MUST translate line `1.` under [Lines to translate], `id=2` MUST translate line `2.`, and if source line `id=k` is an incomplete clause or ends before a noun in `id=k+1`, translate ONLY the words/negations inside line `id=k` cleanly without pulling, duplicating, or borrowing nouns/phrases from `id=k+1`, `id=k-1`, or `[Next Context]`.\n"
         '5. Return a JSON object matching `{"translations": [{"id": 1, "text": "..."}, ...]}` with one object per input `id` and no notes or angle brackets.'
+        f"{topic_block}"
         f"{glossary_block}"
     )
 
@@ -1288,7 +1315,9 @@ def build_json_translation_messages(
     src_name: str,
     tgt_name: str,
     context_before: Optional[list[str]] = None,
+    context_after: Optional[list[str]] = None,
     glossary: Optional[str] = None,
+    topic_context: Optional[str] = None,
     line_hints: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, str]]:
     """Prefix Caching + JSON Schema 강제 구어체 번역용 채팅 메시지를 생성합니다."""
@@ -1296,10 +1325,12 @@ def build_json_translation_messages(
         src_name=src_name,
         tgt_name=tgt_name,
         glossary=glossary,
+        topic_context=topic_context,
         register_mode=_hinted_register_mode(line_hints),
         concise_dubbing=_hinted_concise_mode(line_hints),
     )
     ctx_txt = format_readonly_context_block(context_before)
+    next_txt = format_lookahead_context_block(context_after)
     term_block = format_terminology_hints_block(lines, source_lang=src_name, target_lang=tgt_name, existing_glossary=glossary)
     hints_block = format_cue_hints_block(line_hints, len(lines), target_lang=tgt_name)
     numbered_in = "\n".join(f"{i}. {line}" for i, line in enumerate(lines, start=1))
@@ -1308,6 +1339,7 @@ def build_json_translation_messages(
         f"{term_block}"
         f"{hints_block}"
         f"[Lines to translate ({len(lines)})]\n{numbered_in}\n\n"
+        f"{next_txt}"
         f'Return valid JSON `{{"translations": [{{"id": 1, "text": "..."}}, ...]}}` mapping ids 1..{len(lines)} strictly 1:1 in brisk spoken {tgt_name} without merging lines.'
     )
     return [
@@ -1354,32 +1386,37 @@ def build_json_reflection_messages(
     src_name: str,
     tgt_name: str,
     context_before: Optional[list[str]] = None,
+    context_after: Optional[list[str]] = None,
     glossary: Optional[str] = None,
+    topic_context: Optional[str] = None,
     line_hints: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, str]]:
-    """Prefix Caching + JSON Schema 강제 2단계 Reflection 구어체·길이 검수 메시지를 생성합니다."""
+    """Prefix Caching + JSON Schema 강제 2단계 Reflection 구어체·주제·용어·길이 검수 메시지를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
+    topic_block = f"\n\n{topic_context.strip()}" if topic_context and topic_context.strip() else ""
     glossary_block = f"\n\n[Glossary / Proper Nouns]\n{norm_glossary}" if norm_glossary else ""
     is_ko_tgt = _is_korean_target(tgt_name)
     reg_rule = _reflection_register_rule(line_hints, tgt_name=tgt_name)
     is_concise = _hinted_concise_mode(line_hints)
     stiff_note = " Replace stiff translationese ('~것입니다', '~되어지다')." if is_ko_tgt else ""
     fidelity_rule = (
-        f"1. Audit DRAFT against SRC carefully: preserve core meaning, facts, and speaker intent into brisk, natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}, while trimming redundant fillers and keeping lines within the [Cue Timing & Speaker Hints] dubbing char/spoken budget so voice dubbing never rushes.{stiff_note}\n"
+        f"1. Audit DRAFT against SRC carefully: preserve core meaning, facts, and domain-accurate phrasing (matching [Video Topic & Domain Guide] if provided) into brisk, natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}, while trimming redundant fillers and keeping lines within the [Cue Timing & Speaker Hints] dubbing char/spoken budget so voice dubbing never rushes.{stiff_note}\n"
         if is_concise
-        else f"1. Audit DRAFT against SRC carefully: if DRAFT omitted any nuance, modifier, imagery, contrast, or key detail from SRC, flattened vivid expression into a generic summary, or mistranslated a term, RESTORE the full original meaning and nuance cleanly into vivid natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}.{stiff_note} NEVER sacrifice source meaning or nuance to force a shorter line.\n"
+        else f"1. Audit DRAFT against SRC carefully: if DRAFT omitted any nuance, modifier, imagery, contrast, or key detail from SRC, flattened vivid expression into a generic summary, or chose a literal/out-of-domain word (verify against [Video Topic & Domain Guide] if provided), RESTORE the full original meaning cleanly into vivid natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''}.{stiff_note} NEVER sacrifice source meaning or nuance to force a shorter line.\n"
     )
     sys_msg = (
         f"You are a senior {src_name}-to-{tgt_name} subtitle editor performing a second-pass spoken-dialogue fidelity review.\n"
         f"{fidelity_rule}"
         f"{reg_rule}"
         f"3. Enforce [Glossary] if provided; eliminate ALL stray untranslated source characters (keep only standard acronyms like GPU/AI or proper names); remove any parenthetical original-language glosses.\n"
-        "4. Judge each line strictly from its own SRC — NEVER repeat [Previous Context] and NEVER pull, duplicate, or borrow phrases from neighboring lines (`id=k+1` or `id=k-1`); if DRAFT dropped its own SRC clause/negation or duplicated/pulled meaning from the next/previous line, rewrite it cleanly so every id matches its own SRC 1:1 without cross-line duplication.\n"
+        "4. Judge each line strictly from its own SRC — NEVER repeat [Previous Context] and NEVER pull, duplicate, or borrow phrases from neighboring lines (`id=k+1`, `id=k-1`, or `[Next Context (Read-Only Lookahead)]`); if DRAFT dropped its own SRC clause/negation or duplicated/pulled meaning from the next/previous line, rewrite it cleanly so every id matches its own SRC 1:1 without cross-line duplication.\n"
         "5. Output ONLY ONE final choice per id (NEVER write alternatives like '(or ...)' and NEVER emit double punctuation like '?.').\n"
         '6. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering every input id strictly 1:1.'
+        f"{topic_block}"
         f"{glossary_block}"
     )
     ctx_txt = format_readonly_context_block(context_before)
+    next_txt = format_lookahead_context_block(context_after)
     term_block = format_terminology_hints_block(source_lines, source_lang=src_name, target_lang=tgt_name, existing_glossary=norm_glossary)
     hints_block = format_cue_hints_block(line_hints, len(source_lines), target_lang=tgt_name)
     pairs = "\n".join(
@@ -1391,6 +1428,7 @@ def build_json_reflection_messages(
         f"{term_block}"
         f"{hints_block}"
         f"[Pairs to review ({len(source_lines)})]\n{pairs}\n\n"
+        f"{next_txt}"
         f'Return valid JSON `{{"translations": [{{"id": 1, "text": "..."}}, ...]}}` mapping ids 1..{len(source_lines)} strictly 1:1 in refined spoken {tgt_name}.'
     )
     return [

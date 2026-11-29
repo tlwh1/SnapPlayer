@@ -116,6 +116,8 @@ from core.infra.translation.glossary_extractor import (
     merge_glossary_text,
     select_glossary_for_source,
 )
+from core.infra.translation.domain_context import format_topic_context_block
+from core.infra.translation.term_ledger import SessionTermLedger
 from core.infra.translation.prompt_utils import (
     TranslationResponseError,
     build_asr_line_hints,
@@ -333,6 +335,8 @@ class LivePlayerSession:
         self._auto_glossary_text: str = ""
         self._auto_glossary_hotwords: str = ""
         self._auto_glossary_epoch: int = -1
+        self._auto_glossary_mid_epoch: int = -1
+        self._term_ledger = SessionTermLedger()
         self._auto_glossary_lock = threading.Lock()
         self._visual_context_thread: Optional[threading.Thread] = None
         self._visual_context_terms: list[str] = []
@@ -1961,7 +1965,7 @@ class LivePlayerSession:
     def _effective_glossary(
         self, *, include_auto: bool = True, source_texts: Sequence[str] | None = None
     ) -> str:
-        """사용자 용어집과 영상 시작 시 자동·시각 맥락 추출 용어집을 병합해 반환합니다(사용자 우선)."""
+        """사용자 용어집, 자동·시각 추출 용어집, 세션 동적 용어 원장을 우선순위에 따라 병합합니다."""
         base = normalize_glossary(self.options.glossary)
         with self._auto_glossary_lock:
             auto_txt = self._auto_glossary_text if include_auto else ""
@@ -1969,9 +1973,24 @@ class LivePlayerSession:
         extra_lines = [*([l for l in auto_txt.splitlines() if l.strip()] if auto_txt else []), *vis_hints]
         if source_texts is not None:
             extra_lines = select_glossary_for_source(extra_lines, source_texts)
+            ledger_txt = self._term_ledger.format_glossary_for_source(
+                source_texts,
+                existing_glossary="\n".join([base, *extra_lines]),
+                max_entries=10,
+            )
+            if ledger_txt:
+                extra_lines.extend([ln for ln in ledger_txt.splitlines() if ln.strip()])
+        elif include_auto:
+            ledger_txt = self._term_ledger.format_glossary_for_source(
+                (),
+                existing_glossary="\n".join([base, *extra_lines]),
+                max_entries=10,
+            )
+            if ledger_txt:
+                extra_lines.extend([ln for ln in ledger_txt.splitlines() if ln.strip()])
         if not extra_lines:
             return base
-        merged, _ = merge_glossary_text(base, extra_lines, max_entries=36)
+        merged, _ = merge_glossary_text(base, extra_lines, max_entries=42)
         return merged
 
     def _effective_asr_hotwords(self, *, include_auto: bool = True) -> str:
@@ -2077,27 +2096,41 @@ class LivePlayerSession:
         }
 
     def _maybe_start_auto_glossary(self, translator: Any, epoch_gen: int) -> None:
-        """첫 대사 구간 확보 후 백그라운드에서 1회 고유명사·전문용어 용어집을 자동 추출합니다."""
+        """초반 대사 및 중반 챕터 구간에서 백그라운드 고유명사·전문용어 용어집을 자동 추출합니다."""
         if not bool(getattr(self.options, "auto_glossary", True)):
             return
         if getattr(translator, "translator_id", "") == "passthrough":
             return
         if not callable(getattr(translator, "complete_chat", None)):
             return
-        with self._auto_glossary_lock:
-            if self._auto_glossary_epoch == epoch_gen:
-                return
+        is_mid_refresh = False
         with self._cond:
             if self._is_stale(epoch_gen) or len(self._segments) < 3:
                 return
             if self._adaptive_enabled and self._evaluate_adaptive_policy_locked().defer_background_enrichment:
                 return
+            seg_count = len(self._segments)
+            with self._auto_glossary_lock:
+                if self._auto_glossary_epoch != epoch_gen:
+                    is_mid_refresh = False
+                elif seg_count >= 55 and self._auto_glossary_mid_epoch != epoch_gen:
+                    is_mid_refresh = True
+                else:
+                    return
             src_lang = self.detected_language
             tgt_lang = self._effective_target_lang(src_lang)
             if (src_lang or "").split("-")[0].strip().lower() == (tgt_lang or "").split("-")[0].strip().lower():
                 return
-            sample_lines = [s.source_text.strip() for s in self._segments[:18] if s.source_text.strip()]
+            seg_slice = self._segments[36:72] if is_mid_refresh else self._segments[:18]
+            sample_lines = [s.source_text.strip() for s in seg_slice if s.source_text.strip()]
             base_glossary = normalize_glossary(self.options.glossary)
+            with self._auto_glossary_lock:
+                if is_mid_refresh and self._auto_glossary_text:
+                    base_glossary, _ = merge_glossary_text(
+                        base_glossary,
+                        [ln for ln in self._auto_glossary_text.splitlines() if ln.strip()],
+                        max_entries=30,
+                    )
         sample_text = "\n".join(sample_lines)
         title_ctx = str(
             getattr(self.options, "media_context", None)
@@ -2107,15 +2140,20 @@ class LivePlayerSession:
         if len(sample_text) < 120:
             return
         with self._auto_glossary_lock:
-            if self._auto_glossary_epoch == epoch_gen:
-                return
-            self._auto_glossary_epoch = epoch_gen
+            if is_mid_refresh:
+                if self._auto_glossary_mid_epoch == epoch_gen:
+                    return
+                self._auto_glossary_mid_epoch = epoch_gen
+            else:
+                if self._auto_glossary_epoch == epoch_gen:
+                    return
+                self._auto_glossary_epoch = epoch_gen
 
         def _worker() -> None:
             if self._is_stale(epoch_gen):
                 return
             try:
-                candidates, _, _ = extract_glossary_with_translator(
+                candidates, merged_text, _ = extract_glossary_with_translator(
                     translator,
                     sample_text=sample_text,
                     title=title_ctx,
@@ -2135,13 +2173,21 @@ class LivePlayerSession:
                 if "=" in entry
             ]
             hw_terms = [t for t in hw_terms if len(t) >= 2]
-            auto_text = "\n".join(candidates)
-            auto_hotwords = ", ".join(hw_terms[:8])
             with self._auto_glossary_lock:
-                if self._auto_glossary_epoch != epoch_gen:
-                    return
-                self._auto_glossary_text = auto_text
-                self._auto_glossary_hotwords = auto_hotwords
+                if is_mid_refresh:
+                    if self._auto_glossary_mid_epoch != epoch_gen:
+                        return
+                    merged_auto, _ = merge_glossary_text(self._auto_glossary_text, candidates, max_entries=24)
+                    self._auto_glossary_text = merged_auto
+                else:
+                    if self._auto_glossary_epoch != epoch_gen:
+                        return
+                    self._auto_glossary_text = "\n".join(candidates)
+                auto_text = self._auto_glossary_text
+                existing_hw = [h.strip() for h in self._auto_glossary_hotwords.split(",") if h.strip()]
+                merged_hw = list(dict.fromkeys([*existing_hw, *hw_terms]))[:10]
+                self._auto_glossary_hotwords = ", ".join(merged_hw)
+                auto_hotwords = self._auto_glossary_hotwords
             with self._cond:
                 if not self._is_stale(epoch_gen):
                     self._publish_locked(
@@ -2199,8 +2245,16 @@ class LivePlayerSession:
                     "target_lang": tgt_lang,
                     "context_before": context_copy,
                 }
+                tier2_topic = format_topic_context_block(
+                    video_title=str(getattr(self.options, "media_title", "") or ""),
+                    media_context=str(getattr(self.options, "media_context", "") or ""),
+                    source_lines=src_texts,
+                    target_lang=tgt_lang,
+                )
                 if storage_prefix and _supports_kwarg(refine_fn, "glossary"):
                     refine_kwargs["glossary"] = storage_prefix
+                if tier2_topic and _supports_kwarg(refine_fn, "topic_context"):
+                    refine_kwargs["topic_context"] = tier2_topic
                 if tier2_hints and _supports_kwarg(refine_fn, "line_hints"):
                     refine_kwargs["line_hints"] = tier2_hints
                 if _supports_kwarg(refine_fn, "work_priority"):
@@ -2428,6 +2482,13 @@ class LivePlayerSession:
                         )
                     for evt in updated_events:
                         self._publish_locked(evt)
+                self._term_ledger.observe_translated_pair_batch(
+                    src_texts,
+                    refined_list,
+                    source_lang=src_lang,
+                    target_lang=tgt_lang,
+                    existing_glossary=storage_prefix,
+                )
                 for source, cleaned, cache_key in cache_writes:
                     try:
                         self._cache.put(source, cleaned, src_lang, tgt_lang, cache_key)
@@ -3114,11 +3175,9 @@ class LivePlayerSession:
                     register_tracker=self._register_tracker,
                     concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                     timing_fit=bool(getattr(self.options, "timing_fit", True)),
-                    video_title=str(
-                        getattr(self.options, "media_context", None)
-                        or getattr(self.options, "media_title", "")
-                        or ""
-                    ),
+                    video_title=str(getattr(self.options, "media_title", "") or ""),
+                    media_context=str(getattr(self.options, "media_context", "") or ""),
+                    term_ledger=self._term_ledger,
                     merge_clause_pairs=True,
                     cancel_check=lambda: self._is_stale(epoch_gen),
                     allow_unresolved_fallback=True,
@@ -4154,11 +4213,9 @@ class LivePlayerSession:
                         register_tracker=self._register_tracker,
                         concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                         timing_fit=bool(getattr(self.options, "timing_fit", True)),
-                        video_title=str(
-                            getattr(self.options, "media_context", None)
-                            or getattr(self.options, "media_title", "")
-                            or ""
-                        ),
+                        video_title=str(getattr(self.options, "media_title", "") or ""),
+                        media_context=str(getattr(self.options, "media_context", "") or ""),
+                        term_ledger=self._term_ledger,
                         merge_clause_pairs=True,
                         cancel_check=lambda: self._is_stale(plan.epoch_gen),
                         allow_unresolved_fallback=True,

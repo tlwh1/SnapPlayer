@@ -98,7 +98,9 @@ class LocalLlmTranslator(TranslatorInterface):
         src_name: str,
         tgt_name: str,
         context_before: Optional[list[str]],
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
+        topic_context: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
     ) -> list[dict[str, str]]:
         return build_numbered_translation_messages(
@@ -106,7 +108,9 @@ class LocalLlmTranslator(TranslatorInterface):
             src_name=src_name,
             tgt_name=tgt_name,
             context_before=context_before,
+            context_after=context_after,
             glossary=glossary,
+            topic_context=topic_context,
             line_hints=line_hints,
         )
 

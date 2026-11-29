@@ -50,6 +50,7 @@ def detect_translation_quality_risks(
     target_lang: str = "ko",
     expected_register: Optional[str] = None,
     glossary_terms: Iterable[str] = (),
+    glossary_pairs: Sequence[tuple[str, str]] = (),
 ) -> list[str]:
     """번역문에서 2차 선별 검수가 필요한 품질 위험 신호 목록을 반환합니다(정상일 시 빈 리스트)."""
     src = str(source_text or "").strip()
@@ -117,6 +118,22 @@ def detect_translation_quality_risks(
     if has_quantity_mismatch(src, tgt, src_base):
         risks.append("quantity_mismatch")
 
+    # 7) 활성 용어 원장·용어집 쌍이 원문에 존재하는데 약정된 한국어 핵심어가 누락/이탈한 경우 탐지
+    if glossary_pairs:
+        src_low = src.lower()
+        tgt_compact = re.sub(r"\s+", "", tgt)
+        for g_src, g_ko in glossary_pairs:
+            src_k = str(g_src or "").strip().lower()
+            ko_v = str(g_ko or "").strip()
+            if not src_k or not ko_v:
+                continue
+            if not re.search(rf"(?<!\w){re.escape(src_k)}(?:s|es)?(?!\w)", src_low):
+                continue
+            ko_parts = [re.sub(r"\s+", "", p) for p in re.split(r"[\s·/]+", ko_v) if len(p.strip()) >= 2]
+            if ko_parts and not all(part in tgt_compact for part in ko_parts) and re.sub(r"\s+", "", ko_v) not in tgt_compact:
+                risks.append("glossary_drift")
+                break
+
     return risks
 
 
@@ -129,6 +146,7 @@ def score_translation_candidate(
     target_lang: str = "ko",
     expected_register: Optional[str] = None,
     glossary_terms: Iterable[str] = (),
+    glossary_pairs: Sequence[tuple[str, str]] = (),
     neighbor_pairs: Sequence[tuple[str, str]] = (),
 ) -> tuple[float, list[str]]:
     """단일 번역 후보의 Reference-Free 종합 품질 점수와 잔여 위험 목록을 계산합니다."""
@@ -139,6 +157,7 @@ def score_translation_candidate(
         target_lang=target_lang,
         expected_register=expected_register,
         glossary_terms=glossary_terms,
+        glossary_pairs=glossary_pairs,
     )
     score = -3.0 * len(risks)
     if "quantity_mismatch" in risks:
@@ -201,6 +220,7 @@ def select_best_translation_candidate(
     target_lang: str = "ko",
     expected_register: Optional[str] = None,
     glossary_terms: Iterable[str] = (),
+    glossary_pairs: Sequence[tuple[str, str]] = (),
     neighbor_pairs: Sequence[tuple[str, str]] = (),
 ) -> str:
     """여러 번역 후보 중 MBR+QualityGate 종합 점수가 가장 높은 최적 번역문을 선택합니다."""
@@ -225,6 +245,7 @@ def select_best_translation_candidate(
             target_lang=target_lang,
             expected_register=expected_register,
             glossary_terms=glossary_terms,
+            glossary_pairs=glossary_pairs,
             neighbor_pairs=neighbor_pairs,
         )
         if sc > best_score:

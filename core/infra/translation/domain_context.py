@@ -1,0 +1,289 @@
+"""영상 제목·설명·대사 맥락 기반 주제/도메인 추론 및 다의어 어휘 가이드 생성기.
+
+ACL 2025 *Movie-meta Subtitle Translation* 및 *SubDocTrans* 연구에서 검증된
+'전역 주제·장르 메타데이터 프롬프트 접지(Grounding)'를 0ms 휴리스틱으로 경량 구현해,
+문장 단위 번역 시 문맥을 잃고 직역(fast lens->빠른 렌즈, glass->유리, stock->재고 등)하는 현상을 방지합니다.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+from typing import Iterable, Optional, Sequence
+
+
+@dataclass(frozen=True)
+class WordSenseAnchor:
+    """도메인 특화 다의어 원어-한국어 선택 힌트."""
+
+    term: str
+    ko_hint: str
+    src_pattern: re.Pattern[str]
+
+
+@dataclass(frozen=True)
+class DomainProfile:
+    """특정 영상 주제 도메인의 언어·어휘 가이드."""
+
+    domain_id: str
+    label_en: str
+    label_ko: str
+    keywords_re: re.Pattern[str]
+    anchors: tuple[WordSenseAnchor, ...]
+    style_hint_ko: str = ""
+
+
+def _anchor(term: str, regex: str, ko_hint: str) -> WordSenseAnchor:
+    return WordSenseAnchor(term=term, ko_hint=ko_hint, src_pattern=re.compile(regex, re.IGNORECASE))
+
+
+DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
+    DomainProfile(
+        domain_id="photography_video",
+        label_en="Photography & Filmmaking",
+        label_ko="사진·영상 촬영",
+        keywords_re=re.compile(
+            r"\b(?:camera|cameras|lens|lenses|prime\s+lens|aperture|shutter|iso|exposure|"
+            r"bokeh|fujifilm|fuji|leica|sony|canon|nikon|lightroom|photoshop|raw|cinematic|"
+            r"wide\s+open|depth\s+of\s+field|full[-\s]?frame|focal\s+length|metering)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("fast lens", r"\bfast\s+(?:prime\s+)?lens(?:es)?\b|\bfast\s+prime\b", "밝은 렌즈(조리개 개방치가 큰 렌즈, NEVER '빠른 렌즈')"),
+            _anchor("glass", r"\bglass\b", "렌즈/렌즈군(NEVER '유리')"),
+            _anchor("body", r"\b(?:full[-\s]?frame\s+)?bod(?:y|ies)\b", "카메라 바디(NEVER '몸체')"),
+            _anchor("wide open", r"\bwide\s+open\b", "최대 개방으로"),
+            _anchor("shot", r"\bshots?\b", "촬영/사진/컷(NEVER '총격/주사')"),
+            _anchor("crush blacks", r"\bcrush(?:ing|ed)?\s+(?:the\s+)?blacks\b", "블랙(암부) 뭉개짐"),
+            _anchor("stop", r"\bstops?\b", "스탑(노출 단위)"),
+            _anchor("noise", r"\bnoise\b", "노이즈/입자감"),
+        ),
+        style_hint_ko="Prefer authentic photography/videography terminology (밝은 렌즈, 바디, 조리개, 노출).",
+    ),
+    DomainProfile(
+        domain_id="science_physics",
+        label_en="Physics, Astronomy & Science",
+        label_ko="물리·천문·과학",
+        keywords_re=re.compile(
+            r"\b(?:physics|universe|galaxy|galaxies|cosmos|astronomy|quantum|relativity|"
+            r"gravity|gravitational|dark\s+(?:matter|energy|halo)|proton|electron|neutron|"
+            r"atom|particle|photon|wavelength|spacetime|black\s+hole|milky\s+way|electromagnetic)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("normal matter", r"\bnormal\s+matter\b|\bordinary\s+matter\b", "일반 물질(한 영상 내 동일 명칭 일관 유지)"),
+            _anchor("field", r"\bfields?\b", "장(중력장·전자기장·필드, 문맥 명확할 때 '힘' 대신 '장')"),
+            _anchor("charge", r"\bcharg(?:e|es|ed)\b", "전하(NEVER '요금/충전/돌격')"),
+            _anchor("mass", r"\bmass\b", "질량"),
+            _anchor("state", r"\bstates?\b", "상태(양자/물리 상태)"),
+            _anchor("core", r"\bcore\b", "중심부/핵"),
+            _anchor("disk", r"\bdisks?\b", "은하 원반"),
+        ),
+        style_hint_ko="Keep scientific terms strictly consistent across all cues (e.g., 전하, 질량, 일반 물질, 암흑 헤일로).",
+    ),
+    DomainProfile(
+        domain_id="software_ai",
+        label_en="Software Engineering & AI",
+        label_ko="소프트웨어·AI 개발",
+        keywords_re=re.compile(
+            r"\b(?:software|coding|programming|developer|agent|agents|llm|ai|token|tokens|"
+            r"prompt|kv\s*cache|latency|branch|worktree|git|repository|vram|gpu|weights|"
+            r"diff|stack|api|backend|frontend|compiler|algorithm|neural|benchmark)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("branch", r"\b(?:worktree\s+)?branch(?:es)?\b", "브랜치(NEVER '나뭇가지/지점')"),
+            _anchor("weights", r"\b(?:model\s+)?weights?\b", "가중치/모델 웨이트(NEVER '무게')"),
+            _anchor("agent", r"\bagents?\b", "에이전트(NEVER '요원')"),
+            _anchor("latency", r"\blatency\b", "지연 시간/레이턴시"),
+            _anchor("stack", r"\bstack\b", "스택/코드베이스"),
+            _anchor("diff", r"\bdiffs?\b", "디프/변경 내역"),
+            _anchor("commit", r"\bcommits?\b", "커밋"),
+        ),
+        style_hint_ko="Use natural Korean developer terminology (브랜치, 가중치, 지연 시간, 에이전트, 캐시).",
+    ),
+    DomainProfile(
+        domain_id="cooking_food",
+        label_en="Cooking & Culinary Arts",
+        label_ko="요리·레시피",
+        keywords_re=re.compile(
+            r"\b(?:cook|cooking|recipe|chef|steak|pan\s+sauce|simmer|saut[eé]|sear|boil|"
+            r"reduce|stock|broth|season|butter|garlic|skillet|oven|bake|roast|marinate|dough)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("reduce", r"\breduc(?:e|es|ed|ing)\b", "졸이다(액체를 끓여 농축, NEVER '줄이다/감소시키다')"),
+            _anchor("stock", r"\b(?:beef|chicken|fish|vegetable\s+)?stock\b", "육수(NEVER '재고/주식')"),
+            _anchor("season", r"\bseason(?:ed|ing|s)?\b", "간하다/간을 맞추다/밑간하다"),
+            _anchor("rest", r"\brest(?:ing|ed|s)?\b", "레스팅하다/그대로 두어 육즙 가두기(NEVER '휴식')"),
+            _anchor("fold in", r"\bfold(?:\s+\w+){0,2}\s+in\b|\bfold\s+in\b", "거품·소스가 꺼지지 않게 살살 섞다"),
+            _anchor("render", r"\brender(?:ing|ed|s)?\b", "기름을 녹여 빼다"),
+        ),
+        style_hint_ko="Use authentic Korean culinary phrasing (졸이다, 육수, 밑간/간하다, 레스팅).",
+    ),
+    DomainProfile(
+        domain_id="finance_business",
+        label_en="Finance, Markets & Business",
+        label_ko="경제·금융·비즈니스",
+        keywords_re=re.compile(
+            r"\b(?:finance|investing|investment|stock\s+market|bond|yield|inflation|"
+            r"federal\s+reserve|fed|interest\s+rate|margin|equity|portfolio|valuation|short\s+selling|dividend)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("bond", r"\bbonds?\b", "채권(NEVER '유대/접착')"),
+            _anchor("yield", r"\byields?\b", "수익률(NEVER '양보')"),
+            _anchor("short", r"\bshort(?:ing|ed|s)?\b", "공매도/숏 포지션"),
+            _anchor("equity", r"\bequity\b", "자기자본/지분"),
+            _anchor("margin", r"\bmargin\b", "증거금/마진/이익률"),
+            _anchor("security", r"\bsecurities\b", "증권"),
+        ),
+        style_hint_ko="Use standard Korean financial terminology (채권, 수익률, 공매도, 지분).",
+    ),
+    DomainProfile(
+        domain_id="music_audio",
+        label_en="Music & Audio Production",
+        label_ko="음악·오디오 제작",
+        keywords_re=re.compile(
+            r"\b(?:music|song|melody|chord|tempo|bpm|pitch|track|mix|mastering|eq|"
+            r"compressor|reverb|synth|guitar|piano|vocals?|chorus|bridge|gain)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("pitch", r"\bpitch\b", "음정/피치"),
+            _anchor("bridge", r"\bbridge\b", "브리지(곡 구간, NEVER '다리')"),
+            _anchor("flat", r"\bflat\b", "플랫(반음 내려감/음이 처짐)"),
+            _anchor("sharp", r"\bsharp\b", "샵(반음 올라감)"),
+            _anchor("key", r"\bkey\b", "조/키(음계)"),
+            _anchor("gain", r"\bgain\b", "게인/입력 음량"),
+        ),
+        style_hint_ko="Use Korean music/audio production terms (음정, 브리지, 트랙, 게인).",
+    ),
+    DomainProfile(
+        domain_id="medical_bio",
+        label_en="Medicine, Biology & Health",
+        label_ko="의학·생물·건강",
+        keywords_re=re.compile(
+            r"\b(?:medical|doctor|patient|hospital|biology|bacteria|virus|vaccine|"
+            r"cell|cells|tissue|diagnosis|symptom|protein|dna|rna|gene|clinical|pathology)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("culture", r"\b(?:bacterial|cell|blood)?\s*culture\b", "배양/배양균(NEVER '문화')"),
+            _anchor("strain", r"\bstrains?\b", "변종/균주 또는 근육 염좌(NEVER '긴장')"),
+            _anchor("positive/negative", r"\b(?:tested?\s+)?(?:positive|negative)\b", "양성/음성 판정"),
+            _anchor("cell", r"\bcells?\b", "세포"),
+            _anchor("carrier", r"\bcarriers?\b", "보균자/운반체"),
+        ),
+        style_hint_ko="Use accurate Korean medical/biological terms (배양, 변종, 세포, 양성/음성).",
+    ),
+    DomainProfile(
+        domain_id="gaming",
+        label_en="Gaming & Esports",
+        label_ko="게임·e스포츠",
+        keywords_re=re.compile(
+            r"\b(?:game|gaming|gameplay|boss|dps|nerf|buff|cooldown|meta|aggro|"
+            r"mob|loot|spawn|esports|multiplayer|speedrun|quest|rpg|fps)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("build", r"\bbuilds?\b", "빌드(스킬·장비 세팅)"),
+            _anchor("nerf", r"\bnerf(?:ed|s|ing)?\b", "너프/하향"),
+            _anchor("buff", r"\bbuff(?:ed|s|ing)?\b", "버프/상향"),
+            _anchor("aggro", r"\baggro\b", "어그로"),
+            _anchor("mob", r"\bmobs?\b", "몹/몬스터"),
+        ),
+        style_hint_ko="Use natural Korean gamer phrasing (빌드, 너프/버프, 쿨타임, 몹).",
+    ),
+)
+
+_CLEAN_TITLE_SPACE_RE = re.compile(r"\s+")
+
+
+def _count_domain_hits(pattern: re.Pattern[str], text: str, *, weight: int) -> int:
+    if not text:
+        return 0
+    # 동일 키워드 반복보다 다양한 개념 일치 수를 우선 평가해 단일 오탐을 줄인다
+    distinct = {m.group(0).lower() for m in pattern.finditer(text)}
+    return len(distinct) * weight
+
+
+def classify_media_domain(
+    *,
+    title: str = "",
+    media_context: str = "",
+    sample_lines: Sequence[str] = (),
+) -> Optional[DomainProfile]:
+    """제목·설명·대사 표본에서 가장 적합한 주제 도메인을 O(1) 비용으로 추론합니다."""
+    clean_title = _CLEAN_TITLE_SPACE_RE.sub(" ", str(title or "").strip())
+    clean_ctx = _CLEAN_TITLE_SPACE_RE.sub(" ", str(media_context or "").strip())
+    sample_blob = _CLEAN_TITLE_SPACE_RE.sub(
+        " ", " ".join(str(line or "").strip() for line in sample_lines[:16] if line)
+    )
+    if not (clean_title or clean_ctx or sample_blob):
+        return None
+
+    best_profile: Optional[DomainProfile] = None
+    best_score = 0
+    for profile in DOMAIN_PROFILES:
+        score = (
+            _count_domain_hits(profile.keywords_re, clean_title, weight=3)
+            + _count_domain_hits(profile.keywords_re, clean_ctx, weight=2)
+            + _count_domain_hits(profile.keywords_re, sample_blob, weight=1)
+        )
+        if score > best_score:
+            best_score = score
+            best_profile = profile
+
+    if best_profile is None or best_score < 3:
+        return None
+    return best_profile
+
+
+def format_topic_context_block(
+    *,
+    video_title: str = "",
+    media_context: str = "",
+    sample_lines: Sequence[str] = (),
+    source_lines: Iterable[str] = (),
+    target_lang: str = "Korean",
+    topic_premise: str = "",
+    max_anchors: int = 5,
+) -> str:
+    """번역 프롬프트에 삽입할 간결한 주제·도메인 다의어 가이드를 생성합니다."""
+    clean_title = _CLEAN_TITLE_SPACE_RE.sub(" ", str(video_title or "").strip())[:140]
+    clean_premise = _CLEAN_TITLE_SPACE_RE.sub(" ", str(topic_premise or "").strip())[:180]
+    src_list = [str(line or "").strip() for line in source_lines if str(line or "").strip()]
+    profile = classify_media_domain(
+        title=clean_title,
+        media_context=media_context,
+        sample_lines=tuple(sample_lines) or tuple(src_list[:12]),
+    )
+    if not clean_title and not clean_premise and profile is None:
+        return ""
+
+    tgt_low = str(target_lang or "ko").strip().lower()
+    is_ko = tgt_low in {"ko", "kor", "korean", "한국어"} or tgt_low.startswith("ko-")
+
+    parts: list[str] = ["[Video Topic & Domain Guide - READ-ONLY reference for word choice & tone]"]
+    if clean_title:
+        parts.append(f"- Title: {clean_title}")
+    if clean_premise:
+        parts.append(f"- Topic Brief: {clean_premise}")
+    if profile is not None:
+        parts.append(f"- Domain: {profile.label_en}")
+        if is_ko:
+            if profile.style_hint_ko:
+                parts.append(f"- Style: {profile.style_hint_ko}")
+            src_blob = " ".join(src_list)
+            matched_anchors = [
+                f"{anc.term}={anc.ko_hint}"
+                for anc in profile.anchors
+                if src_blob and anc.src_pattern.search(src_blob)
+            ]
+            # 현재 배치에 직접 등장한 다의어가 없더라도 핵심 상위 2개만 가볍게 힌트
+            selected = (matched_anchors or [f"{anc.term}={anc.ko_hint}" for anc in profile.anchors[:2]])[:max_anchors]
+            if selected:
+                parts.append("- Domain Word Sense: " + "; ".join(selected))
+
+    return "\n".join(parts) + "\n\n"
