@@ -235,9 +235,10 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
                 segment_end_sec=float(req.segment_end_sec),
             )
             if isinstance(prosody_info, dict):
-                pitch_shift_st = float(prosody_info.get("pitch_shift_st") or 0.0)
+                # 문장별 포먼트/음색 왜곡(목소리가 굵어지거나 얇아지는 현상) 방지를 위해 피치는 고정하고 음량 다이내믹만 반영
+                pitch_shift_st = 0.0
                 gain_db = float(prosody_info.get("gain_db") or 0.0)
-                if not eff_instruct and prosody_info.get("qwen_instruct"):
+                if clean_engine == "qwen3" and not eff_instruct and prosody_info.get("qwen_instruct"):
                     eff_instruct = str(prosody_info["qwen_instruct"])
         except Exception:
             pitch_shift_st = 0.0

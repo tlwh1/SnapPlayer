@@ -12,9 +12,9 @@ import numpy as np
 from core.infra.asr.speaker_gender_classifier import estimate_f0_hz_and_tilt
 
 MIN_SPEECH_RMS_DB = -34.0
-MAX_SAFE_PITCH_SHIFT_ST = 1.8
-MIN_GAIN_DB = -2.8
-MAX_GAIN_DB = 2.2
+MAX_SAFE_PITCH_SHIFT_ST = 0.0  # 동일 화자 포먼트/음색 굵기 변화 방지를 위해 자동 피치 시프트 비활성화
+MIN_GAIN_DB = -2.0
+MAX_GAIN_DB = 1.8
 
 
 @dataclass(frozen=True)
@@ -192,22 +192,20 @@ class SpeakerProsodyBaseline:
             f0_ref = float(np.median(f0_list)) if len(f0_list) >= 2 else 0.0
             rms_ref = float(np.median(rms_list)) if len(rms_list) >= 2 else -15.5
 
-        pitch_shift_st = 0.0
+        rel_st_hint = 0.0
         if f0_ref >= 65.0 and raw.f0_med_hz >= 65.0:
-            diff_st = 12.0 * math.log2(raw.f0_med_hz / f0_ref)
-            # 성우 고유 음색을 해치지 않고 원화자 억양 방향만 따라가도록 0.60x 감쇠 + ±1.8st 클램핑
-            pitch_shift_st = max(-MAX_SAFE_PITCH_SHIFT_ST, min(MAX_SAFE_PITCH_SHIFT_ST, diff_st * 0.60))
-            if abs(pitch_shift_st) < 0.22:
-                pitch_shift_st = 0.0
+            rel_st_hint = 12.0 * math.log2(raw.f0_med_hz / f0_ref)
 
-        gain_db = 0.0
+        # WSOLA+리샘플링 피치 시프트는 포먼트를 함께 이동시켜 같은 화자 음색이 굵어졌다/얇아졌다 하므로 0.0으로 고정
+        pitch_shift_st = 0.0
+
         diff_db = raw.rms_db - rms_ref
-        gain_db = max(MIN_GAIN_DB, min(MAX_GAIN_DB, diff_db * 0.55))
+        gain_db = max(MIN_GAIN_DB, min(MAX_GAIN_DB, diff_db * 0.45))
         if abs(gain_db) < 0.30:
             gain_db = 0.0
 
         tone_tag, instruct = _derive_tone_and_instruct(
-            rel_st=pitch_shift_st,
+            rel_st=rel_st_hint * 0.60,
             rel_db=gain_db,
             f0_span_st=raw.f0_span_st,
         )

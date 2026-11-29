@@ -99,8 +99,9 @@ def test_segment_prosody_and_speaker_baseline_detect_relative_tone() -> None:
     high_res = base.observe_and_resolve("S1", extract_raw_segment_prosody(high_pcm, sr))
 
     assert high_res.f0_med_hz > 140.0
-    assert high_res.pitch_shift_st > 0.5
-    assert high_res.gain_db > 0.5
+    # 포먼트 이동으로 같은 화자 음색이 굵어지거나 얇아지지 않도록 피치 시프트는 항상 0.0 고정
+    assert high_res.pitch_shift_st == 0.0
+    assert high_res.gain_db > 0.4
     assert high_res.tone_tag == "energetic_high"
     assert high_res.qwen_instruct
 
