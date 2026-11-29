@@ -5550,12 +5550,22 @@ function extractYouTubePlaylistParam(rawUrl) {
 }
 
 function extractYouTubeVideoIdClient(rawUrl) {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return "";
   try {
-    const u = new URL(String(rawUrl || "").trim());
-    if (u.hostname.includes("youtu.be")) {
-      return u.pathname.replace(/^\/+/, "").split("/")[0] || "";
+    const normalized = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+    const u = new URL(normalized);
+    const host = u.hostname.toLowerCase();
+    const parts = u.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+    if (host === "youtu.be" || host.endsWith(".youtu.be")) {
+      return parts[0] || "";
     }
-    return u.searchParams.get("v") || "";
+    const vParam = u.searchParams.get("v");
+    if (vParam) return vParam;
+    if (parts.length >= 2 && ["shorts", "live", "embed", "v"].includes(parts[0].toLowerCase())) {
+      return parts[1] || "";
+    }
+    return "";
   } catch {
     return "";
   }
@@ -5819,25 +5829,53 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   return changed;
 }
 
+function _applyYouTubeBootThumbnail(primaryUrl, vidId = "") {
+  const bg = el("liveYoutubeBootBg");
+  if (!bg) return;
+  const candidates = [];
+  const cleanPrimary = String(primaryUrl || "").trim();
+  if (cleanPrimary) candidates.push(cleanPrimary);
+  if (vidId) {
+    const enc = encodeURIComponent(vidId);
+    candidates.push(`https://i.ytimg.com/vi/${enc}/hqdefault.jpg`);
+    candidates.push(`https://i.ytimg.com/vi/${enc}/mqdefault.jpg`);
+  }
+  const unique = [...new Set(candidates)];
+  if (!unique.length) {
+    bg.onerror = null;
+    bg.onload = null;
+    bg.removeAttribute("src");
+    bg.classList.add("hidden");
+    return;
+  }
+  let idx = 0;
+  const tryNext = () => {
+    if (idx >= unique.length) {
+      bg.onerror = null;
+      bg.classList.add("hidden");
+      return;
+    }
+    bg.src = unique[idx++];
+  };
+  bg.onload = () => {
+    bg.classList.remove("hidden");
+  };
+  bg.onerror = () => {
+    tryNext();
+  };
+  bg.classList.add("hidden");
+  tryNext();
+}
+
 function showYouTubeBootOverlay(rawUrl) {
   const overlay = el("liveYoutubeBootOverlay");
   const stage = el("liveVideoStage");
-  const bg = el("liveYoutubeBootBg");
   const titleEl = el("liveYoutubeBootTitle");
   state.liveBooting = true;
   if (stage) stage.classList.add("is-booting");
   if (!overlay) return;
   const vidId = extractYouTubeVideoIdClient(rawUrl);
-  if (bg) {
-    if (vidId) {
-      bg.onerror = () => bg.classList.add("hidden");
-      bg.src = `https://i.ytimg.com/vi/${encodeURIComponent(vidId)}/hqdefault.jpg`;
-      bg.classList.remove("hidden");
-    } else {
-      bg.removeAttribute("src");
-      bg.classList.add("hidden");
-    }
-  }
+  _applyYouTubeBootThumbnail("", vidId);
   if (titleEl) {
     titleEl.textContent = "유튜브 영상 정보 및 고화질 스트림 분석 중...";
   }
@@ -5938,6 +5976,13 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
           return;
         }
         resolvedPath = mediaMeta.webpage_url || cleanPath;
+        const curBg = el("liveYoutubeBootBg");
+        if (curBg && (curBg.classList.contains("hidden") || !curBg.getAttribute("src") || curBg.naturalWidth === 0)) {
+          _applyYouTubeBootThumbnail(
+            mediaMeta?.thumbnail || "",
+            extractYouTubeVideoIdClient(resolvedPath) || extractYouTubeVideoIdClient(cleanPath)
+          );
+        }
         updateYouTubeBootStage(
           "stream",
           mediaMeta?.title ? `${mediaMeta.title} · 첫 자막 준비 중...` : "유튜브 스트림 연결 완료 · 첫 자막 준비 중..."

@@ -94,3 +94,37 @@ def test_player_only_ui_and_simplified_settings_structure() -> None:
     assert "data-quick-lang=" in index_html, "간편 팝오버에 언어 선택 버튼이 있어야 합니다."
     assert 'id="quickOpenAdvancedSettingsBtn"' in index_html, "고급·모델 설정 바로가기 버튼이 있어야 합니다."
     assert "quickOpenAdvancedSettingsBtn" in app_js, "고급·모델 설정 버튼 이벤트 바인딩이 app.js에 있어야 합니다."
+
+
+def test_youtube_video_id_extractor_supports_shorts_and_live() -> None:
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    assert node, "node 실행 파일이 필요합니다."
+    app_js = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    match = re.search(r"function extractYouTubeVideoIdClient\(rawUrl\)\s*\{[\s\S]*?\n\}", app_js)
+    assert match, "extractYouTubeVideoIdClient 함수를 ui/app.js에서 찾을 수 없습니다."
+
+    script = (
+        match.group(0)
+        + "\nconst cases = {\n"
+        + '  watch: extractYouTubeVideoIdClient("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s"),\n'
+        + '  shorts: extractYouTubeVideoIdClient("https://www.youtube.com/shorts/abc123XYZ_-?si=foo"),\n'
+        + '  shortsNoProto: extractYouTubeVideoIdClient("youtube.com/shorts/short999_AB"),\n'
+        + '  live: extractYouTubeVideoIdClient("https://youtube.com/live/liveId12345"),\n'
+        + '  embed: extractYouTubeVideoIdClient("https://www.youtube.com/embed/embId67890"),\n'
+        + '  shortHost: extractYouTubeVideoIdClient("https://youtu.be/shortHostId1?si=xyz"),\n'
+        + "};\nconsole.log(JSON.stringify(cases));"
+    )
+    proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    result = json.loads(proc.stdout.strip())
+    assert result == {
+        "watch": "dQw4w9WgXcQ",
+        "shorts": "abc123XYZ_-",
+        "shortsNoProto": "short999_AB",
+        "live": "liveId12345",
+        "embed": "embId67890",
+        "shortHost": "shortHostId1",
+    }
