@@ -9,11 +9,38 @@ function loadPlayerWideMode() {
   }
 }
 
+function computeDampedWideSubtitleScale({
+  baseWidth = 0,
+  baseHeight = 0,
+  wideWidth = 0,
+  wideHeight = 0,
+  videoAspect = 16 / 9,
+} = {}) {
+  const bW = Number(baseWidth || 0);
+  const wW = Number(wideWidth || 0);
+  if (bW <= 0 || wW <= 0) return 1;
+  const aspect = Number(videoAspect) > 0 ? Number(videoAspect) : 16 / 9;
+  const bH = Number(baseHeight || 0) > 0 ? Number(baseHeight) : bW / aspect;
+  const wH = Number(wideHeight || 0) > 0 ? Number(wideHeight) : wW / aspect;
+  const baseRenderH = Math.min(bH, bW / aspect);
+  const wideRenderH = Math.min(wH, wW / aspect);
+  if (baseRenderH <= 0 || wideRenderH <= baseRenderH) return 1;
+  const linearRatio = wideRenderH / baseRenderH;
+  // 유튜브·넷플릭스식 아선형 감쇠 보정: 와이드 확대 시 과도한 비대화를 막기 위해 증가분의 52%만 반영 (최대 1.32x)
+  const damped = 1 + (linearRatio - 1) * 0.52;
+  return Math.max(1, Math.min(1.32, Number(damped.toFixed(3)) || 1));
+}
+
 function syncWideModeSubtitleScale() {
   const overlay = el("liveSubtitleOverlay");
   const stage = el("liveVideoStage");
   if (!overlay) return;
-  if (!state.playerWideMode || !stage) {
+  const isFs = Boolean(
+    document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      stage?.classList?.contains("is-pseudo-fullscreen")
+  );
+  if (!state.playerWideMode || !stage || isFs) {
     overlay.style.setProperty("--wide-sub-scale", "1");
     return;
   }
@@ -24,17 +51,17 @@ function syncWideModeSubtitleScale() {
     return;
   }
 
-  // 기본 보기(사이드바 420px + 간격 10px) 대비 실제 영상 프레임 확대 비율 산출
+  // 기본 보기(사이드바 404px + 간격 6px) 대비 실제 영상 프레임 렌더링 높이 비율 산출
   const grid = el("playerGrid");
   const gridRect = grid?.getBoundingClientRect();
   const baseStageW = state.normalStageSize?.width
     ? state.normalStageSize.width
     : window.innerWidth <= 1120
       ? stageRect.width
-      : Math.max(320, (gridRect?.width || stageRect.width) - 430);
+      : Math.max(320, (gridRect?.width || stageRect.width) - 410);
   const baseStageH = state.normalStageSize?.height
     ? state.normalStageSize.height
-    : baseStageW / (16 / 9);
+    : stageRect.height;
 
   const videoEl = el("liveVideo");
   const aspect =
@@ -42,10 +69,13 @@ function syncWideModeSubtitleScale() {
       ? videoEl.videoWidth / videoEl.videoHeight
       : 16 / 9;
 
-  const baseRenderW = Math.min(baseStageW, baseStageH * aspect);
-  const wideRenderW = Math.min(stageRect.width, stageRect.height * aspect);
-  const ratio = baseRenderW > 0 ? wideRenderW / baseRenderW : 1;
-  const clamped = Math.max(1, Math.min(2.0, Number(ratio.toFixed(3)) || 1));
+  const clamped = computeDampedWideSubtitleScale({
+    baseWidth: baseStageW,
+    baseHeight: baseStageH,
+    wideWidth: stageRect.width,
+    wideHeight: stageRect.height,
+    videoAspect: aspect,
+  });
   overlay.style.setProperty("--wide-sub-scale", String(clamped));
 }
 
@@ -86,6 +116,7 @@ function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {})
 
   window.requestAnimationFrame(() => {
     syncWideModeSubtitleScale();
+    liveOverlayCtrl?.syncSizeUi?.();
   });
   appStore?.emit?.("layout", { wideMode: isWide });
 
@@ -1623,6 +1654,7 @@ function createOverlayController(cfg) {
   function syncSizeUi() {
     const sizeCtrl = cfg.sizeCtrl;
     if (!sizeCtrl) return;
+    const isFs = isStageFullscreen();
     const active = getActiveLayout();
     const pct = Math.max(60, Math.min(200, Math.round((Number(active.scale) || 1) * 100)));
     if (sizeCtrl.sliderEl && Number(sizeCtrl.sliderEl.value) !== pct) {
@@ -1632,8 +1664,14 @@ function createOverlayController(cfg) {
       sizeCtrl.pctBtnEl.textContent = `${pct}%`;
       sizeCtrl.pctBtnEl.classList.toggle("is-custom", pct !== 100);
     }
+    if (sizeCtrl.labelEl) {
+      sizeCtrl.labelEl.textContent = isFs ? "크기·전체화면" : state.playerWideMode ? "크기·와이드" : "크기·기본";
+    }
     if (sizeCtrl.wrapEl) {
-      sizeCtrl.wrapEl.classList.toggle("is-fullscreen-scope", isStageFullscreen());
+      sizeCtrl.wrapEl.classList.toggle("is-fullscreen-scope", isFs);
+    }
+    if (typeof syncSubSizePresetButtons === "function") {
+      syncSubSizePresetButtons();
     }
   }
 
@@ -1646,6 +1684,9 @@ function createOverlayController(cfg) {
       o.style.setProperty("--sub-bottom", `${active.bottomPct.toFixed(1)}%`);
     } else {
       o.style.removeProperty("--sub-bottom");
+    }
+    if (typeof syncWideModeSubtitleScale === "function" && o.id === "liveSubtitleOverlay") {
+      syncWideModeSubtitleScale();
     }
     syncSizeUi();
     cfg.onSyncState?.();
@@ -1691,7 +1732,9 @@ function createOverlayController(cfg) {
 
   function formatLayoutHud() {
     const active = getActiveLayout();
-    const prefix = isStageFullscreen() ? "전체화면 자막" : "자막";
+    const prefix = isStageFullscreen()
+      ? "전체화면 전용(2세트) 자막"
+      : "기본·와이드 공용(1세트) 자막";
     const posText = active.bottomPct === null ? "기본 위치" : `하단 ${Math.round(active.bottomPct)}%`;
     return `${prefix} ${posText} · 크기 ${Math.round(active.scale * 100)}% (Shift+R 초기화)`;
   }
@@ -2178,6 +2221,9 @@ function createOverlayController(cfg) {
     v.addEventListener("loadedmetadata", () => {
       disableNativeTracks(v);
       sync();
+      if (typeof syncWideModeSubtitleScale === "function" && cfg.overlayEl?.id === "liveSubtitleOverlay") {
+        syncWideModeSubtitleScale();
+      }
       if (cfg.onFrameTick) cfg.onFrameTick();
     });
 
@@ -2347,6 +2393,7 @@ function createOverlayController(cfg) {
     setScale,
     adjustScale,
     resetLayout,
+    syncSizeUi,
     showHud,
     cycleDisplayMode,
     setDisplayMode,
@@ -4554,6 +4601,7 @@ const liveOverlayCtrl = createOverlayController({
   modeStorageKey: "substream.overlayMode.player.v1",
   sizeCtrl: {
     wrapEl: el("liveSubSizeCtrl"),
+    labelEl: el("liveSubSizeLabel"),
     sliderEl: el("liveSubSizeSlider"),
     pctBtnEl: el("liveSubSizePctBtn"),
     downBtnEl: el("liveSubSizeDownBtn"),

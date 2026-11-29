@@ -1791,14 +1791,7 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 .video-stage:fullscreen .subtitle-overlay,
 .live-video-stage:fullscreen .subtitle-overlay,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay,
-.live-video-stage.is-pseudo-fullscreen html[data-sub-font="pretendard"] { --sub-font-family: var(--sub-font-pretendard); }
-html[data-sub-font="nanum_square_neo"] { --sub-font-family: var(--sub-font-nanum-square-neo); }
-html[data-sub-font="suite"] { --sub-font-family: var(--sub-font-suite); }
-html[data-sub-font="suit"] { --sub-font-family: var(--sub-font-suit); }
-html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
-
-.subtitle-overlay {
-  font-family: var(--sub-font-family, var(--sub-font-pretendard));
+.live-video-stage.is-pseudo-fullscreen .subtitle-overlay {
   --wide-sub-scale: 1 !important;
 }
 
@@ -1806,7 +1799,7 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
 .live-video-stage:fullscreen .subtitle-overlay .overlay-ko,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay .overlay-ko,
 .live-video-stage.is-pseudo-fullscreen .subtitle-overlay .overlay-ko {
-  font-size: calc(clamp(22px, min(1.65vw, 2.85vh), 38px) * var(--sub-scale, 1));
+  font-size: calc(clamp(20px, min(1.38vw, 2.35vh), 30px) * var(--sub-scale, 1));
   line-height: 1.36;
 }
 
@@ -1814,14 +1807,14 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
 .live-video-stage:fullscreen .subtitle-overlay[data-size="sm"] .overlay-ko,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay[data-size="sm"] .overlay-ko,
 .live-video-stage.is-pseudo-fullscreen .subtitle-overlay[data-size="sm"] .overlay-ko {
-  font-size: calc(clamp(18px, min(1.3vw, 2.25vh), 30px) * var(--sub-scale, 1));
+  font-size: calc(clamp(16px, min(1.12vw, 1.9vh), 24px) * var(--sub-scale, 1));
 }
 
 .video-stage:fullscreen .subtitle-overlay[data-size="lg"] .overlay-ko,
 .live-video-stage:fullscreen .subtitle-overlay[data-size="lg"] .overlay-ko,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay[data-size="lg"] .overlay-ko,
 .live-video-stage.is-pseudo-fullscreen .subtitle-overlay[data-size="lg"] .overlay-ko {
-  font-size: calc(clamp(28px, min(2.15vw, 3.65vh), 48px) * var(--sub-scale, 1));
+  font-size: calc(clamp(24px, min(1.68vw, 2.85vh), 36px) * var(--sub-scale, 1));
 }
 
 .video-stage:fullscreen .subtitle-overlay .overlay-src,
@@ -1829,28 +1822,28 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
 .video-stage.is-pseudo-fullscreen .subtitle-overlay .overlay-src,
 .live-video-stage.is-pseudo-fullscreen .subtitle-overlay .overlay-src {
   margin-top: 5px;
-  font-size: calc(clamp(15px, min(1.15vw, 2.0vh), 26px) * var(--sub-scale, 1));
+  font-size: calc(clamp(13px, min(0.95vw, 1.62vh), 20px) * var(--sub-scale, 1));
 }
 
 .video-stage:fullscreen .subtitle-overlay[data-size="sm"] .overlay-src,
 .live-video-stage:fullscreen .subtitle-overlay[data-size="sm"] .overlay-src,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay[data-size="sm"] .overlay-src,
 .live-video-stage.is-pseudo-fullscreen .subtitle-overlay[data-size="sm"] .overlay-src {
-  font-size: calc(clamp(13px, min(0.95vw, 1.65vh), 21px) * var(--sub-scale, 1));
+  font-size: calc(clamp(11px, min(0.8vw, 1.38vh), 17px) * var(--sub-scale, 1));
 }
 
 .video-stage:fullscreen .subtitle-overlay[data-size="lg"] .overlay-src,
 .live-video-stage:fullscreen .subtitle-overlay[data-size="lg"] .overlay-src,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay[data-size="lg"] .overlay-src,
 .live-video-stage.is-pseudo-fullscreen .subtitle-overlay[data-size="lg"] .overlay-src {
-  font-size: calc(clamp(19px, min(1.45vw, 2.45vh), 32px) * var(--sub-scale, 1));
+  font-size: calc(clamp(16px, min(1.18vw, 2.0vh), 25px) * var(--sub-scale, 1));
 }
 
 .video-stage:fullscreen .subtitle-overlay .overlay-speaker,
 .live-video-stage:fullscreen .subtitle-overlay .overlay-speaker,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay .overlay-speaker,
 .live-video-stage.is-pseudo-fullscreen .subtitle-overlay .overlay-speaker {
-  font-size: calc(clamp(13px, min(1.0vw, 1.7vh), 20px) * var(--sub-scale, 1));
+  font-size: calc(clamp(11.5px, min(0.82vw, 1.4vh), 17px) * var(--sub-scale, 1));
 }
 
 .preview-toolbar {

@@ -2096,3 +2096,75 @@ test("applySubtitleFontSetting updates dataset/CSS variable/HUD select and persi
   assert.equal(sumBadge.classList.contains("is-ai-theme"), false);
   assert.equal(sumWrap.classList.contains("is-ai-theme"), false);
 });
+
+test("subtitle sizing isolates 1st set (normal+wide with sublinear wide ratio <=1.32x) from 2nd set (fullscreen independent scale)", () => {
+  const lsStore = new Map();
+  const { ctx, elements, docListeners } = bootUiRuntime();
+  ctx.window.localStorage = {
+    getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+    setItem: (k, v) => lsStore.set(k, String(v)),
+  };
+
+  // 아선형 감쇠 보정 검증: 영상 폭/높이가 크게 늘어나도 선형(1.5x~2.0x) 폭발 대신 완만히 증가(<=1.32x)
+  const damped = ctx.computeDampedWideSubtitleScale({
+    baseWidth: 840,
+    baseHeight: 472.5,
+    wideWidth: 1280,
+    wideHeight: 720,
+    videoAspect: 16 / 9,
+  });
+  assert.ok(damped > 1.2 && damped <= 1.32, `unexpected damped wide scale: ${damped}`);
+
+  const capped = ctx.computeDampedWideSubtitleScale({
+    baseWidth: 500,
+    baseHeight: 281.25,
+    wideWidth: 1800,
+    wideHeight: 1012.5,
+    videoAspect: 16 / 9,
+  });
+  assert.equal(capped, 1.32);
+
+  // 1세트(기본·와이드 공용) vs 2세트(전체화면 전용) 독립 저장 검증
+  const stage = ctx.document.getElementById("liveVideoStage");
+  const overlay = ctx.document.getElementById("liveSubtitleOverlay");
+  const slider = ctx.document.getElementById("liveSubSizeSlider");
+  const pctBtn = ctx.document.getElementById("liveSubSizePctBtn");
+  const sizeLabel = ctx.document.getElementById("liveSubSizeLabel");
+  ctx.document.fullscreenElement = null;
+
+  const fireSlider = (pct) => {
+    slider.value = String(pct);
+    const listeners = elements.get("liveSubSizeSlider")?.listeners?.get("input") || [];
+    listeners.forEach((fn) => fn({ target: slider }));
+  };
+  const fireFsChange = () => {
+    (docListeners.get("fullscreenchange") || []).forEach((fn) => fn({}));
+  };
+
+  fireSlider(140);
+  assert.equal(pctBtn.textContent, "140%");
+  assert.equal(sizeLabel.textContent, "크기·기본");
+
+  // 와이드 전환 시 1세트(140%) 그대로 유지
+  ctx.setPlayerWideMode(true, { persist: false, focusScroll: false });
+  fireFsChange();
+  assert.equal(pctBtn.textContent, "140%");
+  assert.equal(sizeLabel.textContent, "크기·와이드");
+
+  // 전체화면 진입 시 2세트(독립 100%)로 전환되며 --wide-sub-scale=1 강제 해제
+  stage.classList.add("is-pseudo-fullscreen");
+  ctx.syncWideModeSubtitleScale();
+  fireFsChange();
+  assert.equal(pctBtn.textContent, "100%");
+  assert.equal(sizeLabel.textContent, "크기·전체화면");
+
+  fireSlider(115);
+  assert.equal(pctBtn.textContent, "115%");
+
+  // 전체화면 종료 시 1세트(140%) 손상 없이 유지
+  stage.classList.remove("is-pseudo-fullscreen");
+  fireFsChange();
+  assert.equal(pctBtn.textContent, "140%");
+  assert.equal(slider.value, "140");
+  assert.ok(overlay);
+});
