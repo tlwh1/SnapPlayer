@@ -222,7 +222,10 @@ class LocalLlmTranslator(TranslatorInterface):
                 glossary=glossary,
                 line_hints=left_hints,
             )
-            right_ctx = ((context_before or []) + lines[:mid])[-3:]
+            right_ctx = (
+                (context_before or [])
+                + [f"{s} => {t}" if (t and t != s) else s for s, t in zip(lines[:mid], left)]
+            )[-3:]
             right = self._translate_group(
                 lines[mid:],
                 src_name=src_name,
@@ -284,7 +287,10 @@ class LocalLlmTranslator(TranslatorInterface):
                 glossary=glossary,
                 line_hints=left_hints,
             )
-            right_ctx = ((context_before or []) + source_lines[:mid])[-3:]
+            right_ctx = (
+                (context_before or [])
+                + [f"{s} => {t}" if (t and t != s) else s for s, t in zip(source_lines[:mid], left)]
+            )[-3:]
             right = self._refine_group(
                 source_lines[mid:],
                 draft_lines[mid:],

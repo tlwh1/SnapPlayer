@@ -617,3 +617,68 @@ def test_parakeet_recovers_empty_active_speech_window_via_split_fallback(tmp_pat
 
     assert "First half clause many times before." == raw_text
     assert [w.text for w in words] == ["First", "half", "clause", "many", "times", "before."]
+
+
+def test_parakeet_tokens_to_words_caps_span_splits_numbers_and_recovers_skip_gap(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from core.domain.models import AsrWord
+    from core.infra.asr.coverage_guard import find_uncovered_speech_gaps
+    from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter, tokens_to_words
+
+    # 1) 5초 이상 발화가 건너뛰어진 경우 직전 단어('together.')가 5.5s로 부풀어 CoverageGuard를 가리지 않아야 함
+    sr = 16000
+    dur_sec = 7.0
+    t_arr = np.arange(int(dur_sec * sr), dtype=np.float32) / float(sr)
+    audio = (0.18 * np.sin(2.0 * np.pi * 210.0 * t_arr)).astype(np.float32)
+    words_gap = tokens_to_words(
+        ["\u2581together", ".", "\u2581I"],
+        [0.20, 0.35, 5.80],
+        offset_sec=20.0,
+        max_end_sec=27.0,
+    )
+    assert words_gap[0].end_sec < 21.0
+    gaps = find_uncovered_speech_gaps(
+        audio,
+        sr,
+        [SimpleNamespace(start_sec=0.0, end_sec=7.0)],
+        [AsrWord(w.text, w.start_sec - 20.0, w.end_sec - 20.0, 1.0) for w in words_gap],
+        min_gap_sec=1.25,
+    )
+    assert len(gaps) == 1 and gaps[0].duration_sec >= 4.0
+
+    # 2) SentencePiece 숫자·화폐 앞 공백 누락 분리 + 기술 약어/모델명(CO2, MP3, Qwen3) 보존
+    words_num = tokens_to_words(
+        ["\u2581around", "$", "27", "\u2581by", "1600", "\u2581over", "90%", "\u2581CO", "2", "\u2581Qwen", "3"],
+        [0.1, 0.3, 0.4, 0.7, 0.9, 1.2, 1.4, 1.7, 1.8, 2.1, 2.2],
+        offset_sec=0.0,
+    )
+    assert [w.text for w in words_num] == ["around", "$27", "by", "1600", "over", "90%", "CO2", "Qwen3"]
+
+    # 3) TDT 서브워드 스킵 갭('bloc' 0.56s -> 'porter') 감지 시 무음 패딩 재인식으로 온전한 단어 복원
+    win3_dur = 3.8
+    win3_audio = audio[: int(win3_dur * sr)].copy()
+
+    class _FakeWin:
+        start_sec = 15.5
+        end_sec = 15.5 + win3_dur
+        def __init__(self, arr: np.ndarray) -> None:
+            self.audio = arr
+
+    class _SkipGapParakeetModel:
+        def recognize(self, arr: np.ndarray, sample_rate: int = 16000):
+            if len(arr) <= int(win3_dur * sr):
+                return SimpleNamespace(
+                    text="it blocporter proteins",
+                    tokens=["\u2581it", "\u2581blo", "c", "por", "ter", "\u2581proteins"],
+                    timestamps=[1.8, 2.0, 2.24, 2.80, 2.96, 3.20],
+                )
+            return SimpleNamespace(
+                text="it blocks transporter proteins",
+                tokens=["\u2581it", "\u2581blo", "cks", "\u2581transp", "orter", "\u2581proteins"],
+                timestamps=[1.95, 2.15, 2.40, 2.55, 2.90, 3.30],
+            )
+
+    adapter = ParakeetOnnxAsrAdapter(models_cache_dir=tmp_path)
+    rec_txt, rec_words = adapter._recognize_window_with_recovery(_SkipGapParakeetModel(), _FakeWin(win3_audio))
+    assert "blocks transporter" in rec_txt
+    assert [w.text for w in rec_words] == ["it", "blocks", "transporter", "proteins"]

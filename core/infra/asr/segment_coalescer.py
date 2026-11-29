@@ -26,6 +26,18 @@ from core.infra.asr.vad_segmenter import (
 _CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _INTERNAL_SENT_END_RE = re.compile(r"^(?P<head>.+?(?:[.!?](?=\s+\S)|[。！？]))\s*(?P<tail>.+)$")
 _STAGE_CUE_ONLY_RE = re.compile(r"^\s*[\[(]\s*([^\]\)]+?)\s*[\])]\s*$")
+_EN_QUANTITY_PREFIX_RE = re.compile(
+    r"(?:^|\b(?:of|about|around|over|under|nearly|approximately|roughly|at\s+least|up\s+to)\s*)"
+    r"\d+(?:[.,]\d+)*$",
+    re.IGNORECASE,
+)
+_EN_QUANTITY_SCALE_RE = re.compile(r"^(?:thousand|million|billion|trillion)\b", re.IGNORECASE)
+_EN_QUANTITY_UNIT_TAIL_RE = re.compile(
+    r"^(?:degrees?|percent|kilometers?|meters?|seconds?|minutes?|hours?|watts?|dollars?|grams?|kilograms?)[.?!,]?$",
+    re.IGNORECASE,
+)
+_EN_ATTACHED_NUMBER_RE = re.compile(r"(?<=[A-Za-z])(?=\d+(?:[.,]\d+)*\s*$)")
+
 _STAGE_CUE_ALIASES: dict[str, str] = {
     "music": "music",
     "bgm": "music",
@@ -224,9 +236,15 @@ def _merge_two_segments(prev: AsrSegment, cur: AsrSegment, *, spaceless: bool) -
     c_txt = (cur.text or "").strip()
     if not spaceless:
         c_txt = _strip_adjacent_phrase_overlap(p_txt, c_txt)
+    previous_words = list(prev.words or [])
+    if not spaceless and _is_english_segment(prev) and splits_english_quantity(p_txt, c_txt):
+        p_txt = _EN_ATTACHED_NUMBER_RE.sub(" ", p_txt, count=1)
+        if previous_words:
+            last = previous_words[-1]
+            previous_words[-1] = replace(last, text=_EN_ATTACHED_NUMBER_RE.sub(" ", last.text, count=1))
     joined_text = f"{p_txt}{c_txt}" if (spaceless and not p_txt.endswith((" ", ",", ".", "!", "?", "…"))) else f"{p_txt} {c_txt}".strip()
 
-    combined_words: list[AsrWord] = list(prev.words or []) + list(cur.words or [])
+    combined_words: list[AsrWord] = previous_words + list(cur.words or [])
     no_speech: Optional[float]
     if prev.no_speech_prob is not None and cur.no_speech_prob is not None:
         no_speech = min(prev.no_speech_prob, cur.no_speech_prob)
@@ -250,6 +268,18 @@ def _merge_two_segments(prev: AsrSegment, cur: AsrSegment, *, spaceless: bool) -
         voice_id=prev.voice_id or cur.voice_id,
         speech_onset_sec=first_onset,
     )
+
+
+def _is_english_segment(segment: AsrSegment) -> bool:
+    return str(segment.language or "").split("-", 1)[0].lower() == "en"
+
+
+def has_unfinished_english_quantity(segment: AsrSegment) -> bool:
+    return _is_english_segment(segment) and bool(_EN_QUANTITY_PREFIX_RE.search((segment.text or "").strip()))
+
+
+def splits_english_quantity(left: str, right: str) -> bool:
+    return bool(_EN_QUANTITY_PREFIX_RE.search(left.strip()) and _EN_QUANTITY_SCALE_RE.match(right.lstrip()))
 
 
 def _should_coalesce_pair(
@@ -298,6 +328,23 @@ def _should_coalesce_pair(
     c_dedup_len = len(c_dedup_txt)
     has_edge_overlap = (not spaceless) and (not prev_done) and (c_dedup_txt != c_txt)
     combined_len = len(p_txt) + sep_len + c_dedup_len
+    if (
+        not is_cjk and -0.08 <= gap <= 0.25
+        and new_span <= max_duration_sec + 3.0 and combined_len <= 2 * max_latin_chars
+        and (not cur.language or _is_english_segment(cur))
+        and _is_english_segment(prev) and splits_english_quantity(p_txt, c_txt)
+    ):
+        return True
+    if (
+        not is_cjk and not prev_done and -0.08 <= gap <= 0.15
+        and new_span <= max_duration_sec + 1.5 and combined_len <= max_latin_chars + 16
+        and (not cur.language or _is_english_segment(cur))
+        and _is_english_segment(prev)
+        and has_unfinished_english_quantity(prev)
+        and len(c_txt) <= 18
+        and _EN_QUANTITY_UNIT_TAIL_RE.match(c_txt)
+    ):
+        return True
 
     p_tokens = p_txt.rstrip(".,!?;:\"' ").split()
     last_token = p_tokens[-1].lower() if p_tokens else ""

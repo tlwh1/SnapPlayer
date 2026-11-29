@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import inspect
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -47,6 +48,20 @@ _SAMPLE_RATE = 16000
 _DEFAULT_MAX_CHUNK_SEC = 26.0
 _DEFAULT_MODEL_NAME = "istupakov/parakeet-tdt-0.6b-v3-onnx"
 _ONNX_ASR_MODEL_TYPE = "nemo-parakeet-tdt-0.6b-v3"
+_MAX_SUBWORD_SPAN_SEC = 0.45
+_SUBWORD_SKIP_GAP_SEC = 0.36
+_NUM_SPLIT_TWO_LETTER_WORDS = frozenset(
+    {"of", "by", "at", "in", "on", "to", "or", "as", "is", "up", "my", "an"}
+)
+_PROTECTED_ALNUM_PREFIXES = frozenset(
+    {
+        "mp", "co", "log", "win", "sha", "utf", "base", "sqlite", "python",
+        "llama", "qwen", "gpt", "gemma", "cuda", "int", "fp", "bf", "vram",
+        "ssd", "hdd", "usb", "hdmi", "hdr", "sdr", "rgb", "wav", "aac", "ogg",
+        "m4a", "av",
+    }
+)
+_TRAILING_ALPHA_RE = re.compile(r"([A-Za-z]+)$")
 PARAKEET_INT8_ALLOW_PATTERNS: tuple[str, ...] = (
     "config.json",
     "vocab.txt",
@@ -107,6 +122,53 @@ def download_parakeet_int8_snapshot(model_id: str, cache_dir: Optional[Path] = N
     return Path(snapshot_path)
 
 
+def _should_split_attached_number_token(cur_text: str, clean_piece: str) -> bool:
+    """SentencePiece가 영단어 뒤 숫자·통화 기호('$27', '1600', '90%') 앞 공백을 생략한 경우 분리합니다."""
+    if not cur_text or not clean_piece:
+        return False
+    first_ch = clean_piece[0]
+    if first_ch in "$€£¥":
+        return bool(re.search(r"[a-z]{2,}$", cur_text))
+    if not first_ch.isdigit():
+        return False
+    m = _TRAILING_ALPHA_RE.search(cur_text)
+    if not m:
+        return False
+    tail = m.group(1)
+    if len(tail) < 2 or tail.isupper():
+        return False
+    low = tail.lower()
+    if low in _PROTECTED_ALNUM_PREFIXES:
+        return False
+    if len(tail) == 2:
+        return low in _NUM_SPLIT_TWO_LETTER_WORDS
+    return bool(re.search(r"[a-z]{2,}$", tail))
+
+
+def _has_subword_skip_gap(tokens: Sequence[Any], timestamps: Sequence[Any]) -> bool:
+    """TDT INT8 디코더가 단어 중간 프레임을 건너뛰어 >=0.36초 간격으로 서브워드를 붙인 붕괴를 감지합니다."""
+    n = min(len(tokens), len(timestamps))
+    prev_ts: Optional[float] = None
+    prev_piece = ""
+    for i in range(n):
+        raw_tok = str(tokens[i] or "")
+        clean_piece = raw_tok.lstrip(" \u2581")
+        if not clean_piece:
+            continue
+        t = float(timestamps[i])
+        if (
+            prev_ts is not None
+            and not raw_tok.startswith((" ", "\u2581"))
+            and (t - prev_ts) >= _SUBWORD_SKIP_GAP_SEC
+            and prev_piece[-1:].isalnum()
+            and clean_piece[:1].isalnum()
+        ):
+            return True
+        prev_ts = t
+        prev_piece = clean_piece
+    return False
+
+
 def tokens_to_words(
     tokens: Sequence[Any],
     timestamps: Sequence[Any],
@@ -120,6 +182,7 @@ def tokens_to_words(
     cur_text = ""
     cur_start: Optional[float] = None
     cur_end: Optional[float] = None
+    prev_tok_ts: Optional[float] = None
     n = min(len(tokens), len(timestamps))
     if n == 0:
         return words
@@ -153,13 +216,25 @@ def tokens_to_words(
     for i in range(n):
         raw_tok = str(tokens[i] or "")
         t = offset_sec + float(timestamps[i])
-        t_next = offset_sec + (
+        raw_next_t = offset_sec + (
             float(timestamps[i + 1]) if i + 1 < n else float(timestamps[i]) + 0.08
         )
-        starts_new = raw_tok.startswith((" ", "\u2581")) or not cur_text
+        # 다음 토큰이 2~5초 뒤여도 현재 단어 끝을 비정상적으로 늘려 CoverageGuard가 공백을 놓치지 않도록 상한 제한
+        t_next = min(raw_next_t, t + _MAX_SUBWORD_SPAN_SEC)
         clean_piece = raw_tok.lstrip(" \u2581")
         if not clean_piece:
             continue
+        starts_new = raw_tok.startswith((" ", "\u2581")) or not cur_text
+        if not starts_new and cur_text:
+            if (
+                prev_tok_ts is not None
+                and (t - prev_tok_ts) >= _SUBWORD_SKIP_GAP_SEC
+                and cur_text[-1].isalnum()
+                and clean_piece[0].isalnum()
+            ):
+                starts_new = True
+            elif _should_split_attached_number_token(cur_text, clean_piece):
+                starts_new = True
         if starts_new and cur_text:
             _flush()
             cur_text = clean_piece
@@ -170,6 +245,7 @@ def tokens_to_words(
                 cur_start = t
             cur_text += clean_piece
             cur_end = t_next
+        prev_tok_ts = t
 
     _flush()
     return words
@@ -415,8 +491,8 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
                     recover_fn=_recover_gap_slice,
                     stitcher=stitcher,
                     language=effective_lang,
-                    min_gap_sec=1.8,
-                    max_heals=2,
+                    min_gap_sec=1.25,
+                    max_heals=3,
                 )
 
             if words:
@@ -561,6 +637,29 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
         return words
 
     @staticmethod
+    def _run_recognize_tokens_with_diag(
+        model: Any,
+        audio: np.ndarray,
+        *,
+        offset_sec: float,
+        min_start_sec: Optional[float] = None,
+        max_end_sec: Optional[float] = None,
+    ) -> tuple[str, list[AsrWord], bool]:
+        """단일 파형 구간에 Parakeet TDT를 실행하고 텍스트·단어 타임스탬프·서브워드 스킵 갭 여부를 반환합니다."""
+        res = model.recognize(audio, sample_rate=_SAMPLE_RATE)
+        txt = str(getattr(res, "text", "") or "").strip()
+        toks = getattr(res, "tokens", None) or []
+        ts = getattr(res, "timestamps", None) or []
+        words = tokens_to_words(
+            toks,
+            ts,
+            offset_sec,
+            min_start_sec=min_start_sec,
+            max_end_sec=max_end_sec,
+        )
+        return txt, words, _has_subword_skip_gap(toks, ts)
+
+    @staticmethod
     def _run_recognize_tokens(
         model: Any,
         audio: np.ndarray,
@@ -570,14 +669,10 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
         max_end_sec: Optional[float] = None,
     ) -> tuple[str, list[AsrWord]]:
         """단일 파형 구간에 Parakeet TDT를 실행하고 텍스트와 단어 타임스탬프를 반환합니다."""
-        res = model.recognize(audio, sample_rate=_SAMPLE_RATE)
-        txt = str(getattr(res, "text", "") or "").strip()
-        toks = getattr(res, "tokens", None) or []
-        ts = getattr(res, "timestamps", None) or []
-        words = tokens_to_words(
-            toks,
-            ts,
-            offset_sec,
+        txt, words, _has_skip = ParakeetOnnxAsrAdapter._run_recognize_tokens_with_diag(
+            model,
+            audio,
+            offset_sec=offset_sec,
             min_start_sec=min_start_sec,
             max_end_sec=max_end_sec,
         )
@@ -750,13 +845,31 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
         model: Any,
         window: Any,
     ) -> tuple[str, list[AsrWord]]:
-        """Parakeet TDT가 VAD 윈도우 끝 발화를 조기 종료하거나 빈 출력을 낼 때 잔여 구간을 복구합니다."""
-        raw_text, words = self._run_recognize_tokens(
+        """Parakeet TDT가 VAD 윈도우 끝 발화를 조기 종료하거나 빈 출력·서브워드 붕괴를 낼 때 잔여 구간을 복구합니다."""
+        raw_text, words, has_skip_gap = self._run_recognize_tokens_with_diag(
             model,
             window.audio,
             offset_sec=window.start_sec,
             max_end_sec=window.end_sec,
         )
+
+        # Case A-2: 단어 중간 프레임 스킵('blocporter' 등) 감지 시 대칭 무음 패딩 재인식으로 온전한 단어 복구
+        if words and has_skip_gap:
+            for pad_sec in (0.15, 0.25):
+                pad_n = int(round(pad_sec * _SAMPLE_RATE))
+                if pad_n <= 0:
+                    continue
+                padded = np.pad(window.audio, (pad_n, pad_n), mode="constant")
+                p_txt, p_words, p_skip = self._run_recognize_tokens_with_diag(
+                    model,
+                    padded,
+                    offset_sec=float(window.start_sec) - pad_sec,
+                    min_start_sec=float(window.start_sec),
+                    max_end_sec=float(window.end_sec),
+                )
+                if p_words and (not p_skip) and len(p_words) >= len(words):
+                    raw_text, words = p_txt, p_words
+                    break
 
         win_samples = len(window.audio)
 

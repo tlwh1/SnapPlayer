@@ -35,6 +35,32 @@ _DANGLING_LEFT_MODIFIERS: frozenset[str] = frozenset(
 )
 
 
+_CLAUSE_OPENER_STARTERS: frozenset[str] = frozenset(
+    {
+        "when", "while", "because", "since", "although", "though",
+        "unless", "until", "before", "after", "if", "where", "whereas",
+        "and", "but", "or", "so", "yet", "nor",
+    }
+)
+_LIST_TAIL_PREPOSITIONS: frozenset[str] = frozenset(
+    {"like", "including", "especially", "namely", "with"}
+)
+_ATTRIBUTIVE_DANGLING_TAILS: frozenset[str] = frozenset(
+    {"entire", "whole", "own", "same", "main", "first", "next", "only"}
+)
+_EN_MERGE_DANGLING_WORDS: frozenset[str] = frozenset(
+    {
+        "a", "an", "the", "my", "your", "his", "her", "our", "their", "its",
+        "this", "that", "these", "those", "to", "of", "in", "on", "at", "for",
+        "with", "by", "from", "as", "into", "onto", "upon", "through", "without",
+        "is", "are", "was", "were", "be", "been", "being", "am",
+        "can", "will", "would", "could", "should", "may", "might", "must",
+        "have", "has", "had", "do", "does", "did", "it", "them", "him", "her", "us",
+        "and", "or", "but", "so", "if", "when", "while", "because", "although", "unless", "until", "since",
+    }
+) | _ATTRIBUTIVE_DANGLING_TAILS
+
+
 @dataclass(frozen=True)
 class ClauseTranslationItem:
     """번역기 호출 단위(단독 큐 1개 또는 합본 큐 2개 쌍)."""
@@ -91,17 +117,40 @@ def can_merge_clause_pair(prev: AsrSegment, cur: AsrSegment) -> bool:
     if gap < min_gap or gap > 0.65:
         return False
 
+    prev_clean = (prev.text or "").strip()
+    prev_words = prev_clean.split()
+    cur_words = cur_txt.split()
+
     total_dur = max(0.0, float(cur.end_sec or 0.0) - float(prev.start_sec or 0.0))
-    if total_dur > 10.5:
+    if total_dur > 7.5:
         return False
 
-    combined_len = len((prev.text or "").strip()) + 1 + len(cur_txt)
-    if combined_len > 220:
+    combined_len = len(prev_clean) + 1 + len(cur_txt)
+    if combined_len > 135:
         return False
 
     # 앞 큐가 쉼표로 완결된 독립 절(4단어·24자 이상)이고 뒷 큐도 충분한 길이의 절(4단어·22자 이상)이면
     # 합본 번역 후 한국어 어순 역전·구절 오배분('..., 사용하면')을 피하기 위해 각자 독립 번역 유지
-    if is_clean_comma_clause_split(prev.text or "", cur_txt):
+    if is_clean_comma_clause_split(prev_clean, cur_txt):
+        return False
+
+    # 뒷 큐가 부사절/등위접속사(when/while/because/and/but 등)로 열리면 합본 시 한국어 어순 도치로 시간축이 뒤집힘
+    cur_first_tok = cur_words[0].lower().lstrip("\"'([") if cur_words else ""
+    if cur_first_tok in _CLAUSE_OPENER_STARTERS and len(prev_words) >= 5:
+        return False
+
+    # 앞 큐가 이미 충분한 절을 갖추고 열거 전치사('... neurotransmitters like')로 끝나면 열거구 도치를 막기 위해 분리 유지
+    prev_last_tok = prev_words[-1].lower().rstrip(".,!?;:\"'") if prev_words else ""
+    if len(prev_words) >= 6 and len(prev_clean) >= 36 and prev_last_tok in _LIST_TAIL_PREPOSITIONS and len(cur_words) >= 3:
+        return False
+
+    # 긴 앞 큐(>=7단어, >=42자)가 명백한 미완결 대명사/전치사/관형사로 끝나지 않으면 1:1 번역을 유지해 앞당김·도치 방지
+    if (
+        len(prev_words) >= 7
+        and len(prev_clean) >= 42
+        and prev_last_tok not in _EN_MERGE_DANGLING_WORDS
+        and len(cur_words) >= 5
+    ):
         return False
 
     # 뒤 큐가 소문자로 이어지거나 앞 큐가 문장 부호 없이 절이 열려 있으면 합본 대상

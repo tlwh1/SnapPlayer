@@ -401,7 +401,7 @@ def build_numbered_translation_messages(
         f"{script_example}"
         f"{unit_rule}"
         f"5. Output ONLY numbered lines matching the input count (`1. ...`, `2. ...`, ...) with plain subtitle text."
-        "\n6. Keep each numbered line aligned 1:1 with its input cue without skipping or repeating words across adjacent lines; "
+        "\n6. Preserve strict 1:1 cue boundaries: translate ONLY the words inside line `k` without pulling, borrowing, or duplicating phrases, nouns, numbers, or clauses from `k+1` or `k-1` (if line `k` ends mid-clause, leave its Korean ending naturally open like `~하는 / ~인데`); "
         "use [Previous Context] only as read-only reference, never translate it."
         f"{glossary_rule}"
     )
@@ -457,8 +457,8 @@ def build_numbered_reflection_messages(
         f"{tone_rule}"
         f"3. Enforce [Glossary / Proper Nouns] strictly if provided; eliminate ALL stray untranslated source characters so only natural {tgt_name} remains.\n"
         f"4. Output ONLY numbered lines `1. ...`..`{len(source_lines)}. ...` matching the exact input count with plain text (no angle brackets)."
-        "\n5. CRITICAL: Judge each line strictly from its own SRC — NEVER borrow numbers, facts, or words from other lines in the batch, "
-        "and never merge, split, or add notes."
+        "\n5. CRITICAL: Judge each line strictly from its own SRC — NEVER borrow numbers, facts, phrases, or clauses from neighboring lines (`id=k+1` or `id=k-1`), "
+        "and if DRAFT pulled meaning from a neighbor or duplicated an adjacent line, rewrite it cleanly from its own SRC only without merging or splitting."
     )
     user_content = (
         f"{rules}\n\n"
@@ -820,6 +820,9 @@ _KO_PARTICLE_TAIL_RE = re.compile(
     r"(?:에서|에게|한테|처럼|만큼|보다|부터|까지|마저|조차|이라도|라고|다고|다는|라는|거든|"
     r"면서|지만|니까|인데|은데|는데|이고|이며|이자|이야|이나|나|일|은|는|이|가|을|를|의|에|로|으로|와|과|도|만|께|야)$"
 )
+_KO_VERB_ENDING_TAIL_RE = re.compile(
+    r"(?:해서|해야|하는|하고|하면|했다|했고|할게|해야지|되는|되고|되면|됐다|되어)$"
+)
 _LATIN_PROPER_IN_TR_RE = re.compile(r"[A-Za-z][A-Za-z0-9.+-]{1,}")
 _EN_NEGATION_RE = re.compile(
     r"\b(?:not|never|don['’]t|doesn['’]t|didn['’]t|can['’]t|couldn['’]t|won['’]t|"
@@ -904,7 +907,7 @@ def _meaningful_ko_tokens(text: str) -> set[str]:
 
 
 def _meaningful_ko_stems(text: str) -> set[str]:
-    """한국어 어절·영한 혼합 토큰에서 조사·보조어미를 떼어낸 2음절 이상 핵심 어근 집합을 추출합니다."""
+    """한국어 어절·영한 혼합 토큰에서 조사·보조어미·일반 용언 활용어미를 떼어낸 2음절 이상 핵심 어근 집합을 추출합니다."""
     cleaned = re.sub(r"[.,?!'\"“”‘’…·—–~:;()\[\]{}/\\|<>]+", " ", str(text or ""))
     stems: set[str] = set()
     for tok in cleaned.split():
@@ -912,6 +915,10 @@ def _meaningful_ko_stems(text: str) -> set[str]:
         if len(low_tok) < 2 or low_tok in _KO_STOPWORDS_FOR_OVERLAP:
             continue
         stem = low_tok
+        if len(stem) >= 4:
+            v_stripped = _KO_VERB_ENDING_TAIL_RE.sub("", stem)
+            if len(v_stripped) >= 2:
+                stem = v_stripped
         if len(stem) >= 3:
             stripped = _KO_PARTICLE_TAIL_RE.sub("", stem)
             if len(stripped) >= 2:
@@ -919,6 +926,28 @@ def _meaningful_ko_stems(text: str) -> set[str]:
         if len(stem) >= 2 and stem not in _KO_STOPWORDS_FOR_OVERLAP:
             stems.add(stem)
     return stems
+
+
+def _has_cross_line_borrowed_anchor(src_a: str, tgt_a: str, src_b: str, tgt_b: str) -> bool:
+    """한 줄 번역에 자기 원문에는 없고 이웃 줄 원문에만 존재하는 시간·화폐 단서가 앞당겨 유출됐는지 검사합니다."""
+    pairs = (
+        (
+            re.compile(r"시간"),
+            re.compile(r"\b(?:hours?|time|long)\b", re.IGNORECASE),
+            re.compile(r"\bhours?\b", re.IGNORECASE),
+        ),
+        (
+            re.compile(r"(?:\$|달러)"),
+            re.compile(r"(?:\$|\bdollars?\b|\bbucks?\b|\bmoney\b)", re.IGNORECASE),
+            re.compile(r"(?:\$|\bdollars?\b)", re.IGNORECASE),
+        ),
+    )
+    for ko_pat, en_allow_pat, en_src_pat in pairs:
+        if ko_pat.search(tgt_a) and not en_allow_pat.search(src_a) and en_src_pat.search(src_b):
+            return True
+        if ko_pat.search(tgt_b) and not en_allow_pat.search(src_b) and en_src_pat.search(src_a):
+            return True
+    return False
 
 
 def _extract_foreign_proper_leak_overlap(src_a: str, tgt_a: str, src_b: str, tgt_b: str) -> bool:
@@ -942,9 +971,22 @@ def _extract_foreign_proper_leak_overlap(src_a: str, tgt_a: str, src_b: str, tgt
 
 
 def _shared_hangul_bigrams_count(norm_a: str, norm_b: str) -> int:
-    bg_a = {norm_a[i : i + 2] for i in range(max(0, len(norm_a) - 1))}
-    bg_b = {norm_b[i : i + 2] for i in range(max(0, len(norm_b) - 1))}
+    ko_a = re.sub(r"[^\uac00-\ud7af]", "", norm_a)
+    ko_b = re.sub(r"[^\uac00-\ud7af]", "", norm_b)
+    bg_a = {ko_a[i : i + 2] for i in range(max(0, len(ko_a) - 1))}
+    bg_b = {ko_b[i : i + 2] for i in range(max(0, len(ko_b) - 1))}
     return len(bg_a & bg_b)
+
+
+def _hangul_bigram_dice(norm_a: str, norm_b: str) -> float:
+    ko_a = re.sub(r"[^\uac00-\ud7af]", "", norm_a)
+    ko_b = re.sub(r"[^\uac00-\ud7af]", "", norm_b)
+    if len(ko_a) < 8 or len(ko_b) < 8:
+        return 0.0
+    bg_a = {ko_a[i : i + 2] for i in range(len(ko_a) - 1)}
+    bg_b = {ko_b[i : i + 2] for i in range(len(ko_b) - 1)}
+    denom = len(bg_a) + len(bg_b)
+    return (2.0 * len(bg_a & bg_b) / float(denom)) if denom > 0 else 0.0
 
 
 def has_source_negation_omission(
@@ -1015,19 +1057,32 @@ def has_cross_line_translation_overlap(
     if len(shared) >= 3 and longest >= 4:
         return True
 
-    # 한국어 조사/어미 변화('사실은/시작일' vs '사실/시작이')가 껴도 원문 주제가 완전히 다른 두 줄 사이에
-    # 핵심 어근 대다수가 중복되고 연속 2음절 청크가 3개 이상 겹치면 앞당겨짐/중복 번역으로 탐지
+    # 한국어 조사/어미 변화('사실은/시작일' vs '사실/시작이', '보급해서' vs '보급해야')가 껴도
+    # 원문 주제가 완전히 다른 두 줄 사이에 핵심 어근 또는 연속 2음절 청크가 중복되면 앞당겨짐/동어반복으로 탐지
     stems_a = _meaningful_ko_stems(t_a)
     stems_b = _meaningful_ko_stems(t_b)
     shared_stems = stems_a & stems_b
     stem_min = min(len(stems_a), len(stems_b))
     stem_ratio = len(shared_stems) / float(max(1, stem_min)) if (stems_a and stems_b) else 0.0
     no_en_overlap = not (en_a and en_b and (en_a & en_b))
+    shared_bigrams = _shared_hangul_bigrams_count(norm_t_a, norm_t_b)
+    bigram_dice = _hangul_bigram_dice(norm_t_a, norm_t_b)
+    shared_ko_stems = {s for s in shared_stems if re.search(r"[\uac00-\ud7af]", s)}
+
+    if no_en_overlap and len(shared) >= 2 and longest >= 4 and shared_ratio >= 0.35:
+        return True
     if (
         no_en_overlap
-        and _shared_hangul_bigrams_count(norm_t_a, norm_t_b) >= 4
+        and shared_bigrams >= 4
         and (len(shared_stems) >= 3 or (len(shared_stems) >= 2 and stem_ratio >= 0.62))
     ):
+        return True
+    if (
+        no_en_overlap
+        and (bigram_dice >= 0.44 or (bigram_dice >= 0.36 and len(shared_ko_stems) >= 2))
+    ):
+        return True
+    if no_en_overlap and _has_cross_line_borrowed_anchor(s_a, t_a, s_b, t_b):
         return True
 
     if check_proper_leak and _extract_foreign_proper_leak_overlap(s_a, t_a, s_b, t_b):

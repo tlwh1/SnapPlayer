@@ -393,6 +393,49 @@ def test_refinement_preserves_cache_provenance_and_protects_edits(tmp_path):
     assert replacement.translated_text == "새 초안"
 
 
+def test_tier2_loop_rescues_neighbor_duplicate_with_isolated_retranslate(tmp_path):
+    cache = SqliteTranslationCache(tmp_path / "cache.db")
+    iso_calls: list[tuple[list[str], object]] = []
+
+    class NeighborDupTranslator:
+        def translate_batch(self, texts, context_before=None, **kwargs):
+            iso_calls.append((list(texts), context_before))
+            if texts == ["when Claude could build you a highly specialized"]:
+                return ["클로드가 매우 전문적인"]
+            return ["몇 시간 만에 5달러짜리 클론을 만들 수 있을 때"]
+
+        def refine_batch(self, texts, drafts, temperature=None, **kwargs):
+            # 초기 배치 리파인/동일문맥 재시도는 인접 문장 5달러/몇시간 중복을 그대로 남김
+            return list(drafts)
+
+    draft1 = SubtitleSegment(
+        1,
+        0.0,
+        2.5,
+        "when Claude could build you a highly specialized",
+        "클로드가 몇 시간 만에 5달러짜리 초특수",
+        translation_cache_key="ctx-dup",
+    )
+    draft2 = SubtitleSegment(
+        2,
+        2.5,
+        5.0,
+        "clone in a few hours that costs $5",
+        "클론을 만들어 줄 수 있었을 때",
+        translation_cache_key="ctx-dup",
+    )
+    session = make_session(tmp_path, cache)
+    session._segments = [draft1, draft2]
+    work = (1, [draft1, draft2], [], NeighborDupTranslator(), "model", "en", "ko")
+    session._tier2_queue.put(work)
+    session._tier2_queue.put(None)
+    session._tier2_loop()
+
+    assert any(cb == [] and tx == ["when Claude could build you a highly specialized"] for tx, cb in iso_calls)
+    assert draft1.translated_text == "클로드가 매우 전문적인"
+    assert cache.get("when Claude could build you a highly specialized", "en", "ko", "ctx-dup") == "클로드가 매우 전문적인"
+
+
 def test_server_reuses_asr_and_translation_owners():
     import server
     assert server.service._asr_registry is server.player_manager._asr_registry is server.asr_probe_registry

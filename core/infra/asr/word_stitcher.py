@@ -186,6 +186,24 @@ class TimeAwareWordStitcher:
                 ni_cut = self._consume_split_compound_tail(prev_tail[pi_cut], next_list, ni_cut)
                 kept_prev = prev_list[: p_off + pi_cut + 1]
                 kept_next = next_list[ni_cut + 1 :]
+                prev_after = prev_tail[pi_cut + 1 :]
+                if prev_after:
+                    next_first = kept_next[0] if kept_next else None
+                    next_first_start = float(next_first.start_sec) if next_first is not None else float("inf")
+                    next_first_norm = normalize_word_token(next_first.text) if next_first is not None else ""
+                    anchor_next_norm = normalize_word_token(next_list[ni_cut].text)
+                    preserved_tail: list[AsrWord] = []
+                    for pw in prev_after:
+                        pw_norm = normalize_word_token(pw.text)
+                        if float(pw.end_sec) > next_first_start + 0.12:
+                            break
+                        if next_first_norm and pw_norm == next_first_norm:
+                            break
+                        if pw_norm and pw_norm == anchor_next_norm:
+                            continue
+                        preserved_tail.append(pw)
+                    if preserved_tail:
+                        kept_prev = [*kept_prev, *preserved_tail]
             else:
                 pi_last, ni_last = matched_pairs[-1]
                 ni_last = self._consume_split_compound_tail(prev_tail[pi_last], next_list, ni_last)

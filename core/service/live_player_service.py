@@ -58,9 +58,15 @@ from core.infra.asr.language_detector import (
     resolve_auto_asr_route,
 )
 from core.infra.asr.registry import AsrEngineRegistry
-from core.infra.asr.japanese_reference import resolve_sugar, select_sato_references
+from core.infra.asr.japanese_reference import (
+    resolve_application,
+    resolve_sugar,
+    select_application_references,
+    select_sato_references,
+)
 from core.infra.asr.segment_coalescer import (
     coalesce_asr_segments,
+    has_unfinished_english_quantity,
     coalesce_if_fragmented,
     is_stitch_orphan_segment,
     normalize_stage_cue_key,
@@ -108,10 +114,13 @@ from core.infra.subtitle.writers import get_subtitle_writer
 from core.infra.translation.glossary_extractor import (
     extract_glossary_with_translator,
     merge_glossary_text,
+    select_glossary_for_source,
 )
 from core.infra.translation.prompt_utils import (
     TranslationResponseError,
     build_asr_line_hints,
+    clean_translation_response,
+    has_cross_line_translation_overlap,
     normalize_glossary,
     sanitize_translated_subtitle_text,
 )
@@ -338,6 +347,7 @@ class LivePlayerSession:
         )
         self._auto_register_probed: bool = False
         self._sato_references: tuple[AsrSegment, ...] = ()
+        self._application_references: tuple[AsrSegment, ...] = ()
         self._retranslate_subtitles: Optional[ExtractedSubtitles] = preloaded_retranslate_subtitles
         self._speaker_refs: dict[str, dict[str, Any]] = {}
         self._speaker_cluster_refs: dict[str, list[dict[str, Any]]] = {}
@@ -388,6 +398,7 @@ class LivePlayerSession:
                     if extracted_ref is not None and getattr(extracted_ref, "segments", None):
                         if eff_src.startswith("ja") and not getattr(extracted_ref, "already_translated", False):
                             self._sato_references = select_sato_references(extracted_ref.segments)
+                            self._application_references = select_application_references(extracted_ref.segments)
                         if len(extracted_ref.segments) >= 4:
                             chosen_segs = list(extracted_ref.segments)
                             chosen_source = "reference_subtitles"
@@ -459,7 +470,7 @@ class LivePlayerSession:
                 self._asr_intervals.add(0.0, self.duration_sec)
             self._segments = []
             self._next_seg_id = 1
-            self._merge_and_collect_new_locked(list(snap.segments or []))
+            self._merge_and_collect_new_locked(self._persistence.segments_for_restore(snap))
             if self._segments:
                 self._next_seg_id = max(int(s.index) for s in self._segments) + 1
             self.subtitle_source_kind = str(getattr(snap, "subtitle_source_kind", "") or "").strip() or "saved"
@@ -1947,13 +1958,17 @@ class LivePlayerSession:
         self._visual_context_thread = t
         t.start()
 
-    def _effective_glossary(self, *, include_auto: bool = True) -> str:
+    def _effective_glossary(
+        self, *, include_auto: bool = True, source_texts: Sequence[str] | None = None
+    ) -> str:
         """사용자 용어집과 영상 시작 시 자동·시각 맥락 추출 용어집을 병합해 반환합니다(사용자 우선)."""
         base = normalize_glossary(self.options.glossary)
         with self._auto_glossary_lock:
             auto_txt = self._auto_glossary_text if include_auto else ""
             vis_hints = list(self._visual_context_glossary)
         extra_lines = [*([l for l in auto_txt.splitlines() if l.strip()] if auto_txt else []), *vis_hints]
+        if source_texts is not None:
+            extra_lines = select_glossary_for_source(extra_lines, source_texts)
         if not extra_lines:
             return base
         merged, _ = merge_glossary_text(base, extra_lines, max_entries=36)
@@ -2168,8 +2183,8 @@ class LivePlayerSession:
                 if not callable(refine_fn):
                     continue
 
-                storage_prefix = self._effective_glossary()
                 src_texts = [s.source_text for s in draft_subs]
+                storage_prefix = self._effective_glossary(source_texts=src_texts)
                 dft_texts = [s.translated_text for s in draft_subs]
                 with self._cond:
                     spk_regs = self._register_tracker.snapshot_hints()
@@ -2209,6 +2224,8 @@ class LivePlayerSession:
                 glossary_keys = extract_custom_glossary_keys(storage_prefix)
                 if _supports_kwarg(refine_fn, "temperature"):
                     reranked: list[str] = []
+                    tier2_cancelled = False
+                    translate_fn = getattr(translator, "translate_batch", None)
                     for i, (orig_sub, ref_txt) in enumerate(zip(draft_subs, refined_list)):
                         cand_ref = (ref_txt or orig_sub.translated_text or orig_sub.source_text).strip()
                         exp_reg = str((tier2_hints[i] if i < len(tier2_hints) else {}).get("register") or "").strip().lower() or None
@@ -2220,6 +2237,20 @@ class LivePlayerSession:
                             expected_register=exp_reg,
                             glossary_terms=glossary_keys,
                         )
+                        nb_pairs: list[tuple[str, str]] = []
+                        if i > 0:
+                            nb_pairs.append((draft_subs[i - 1].source_text, reranked[i - 1]))
+                        if i + 1 < len(draft_subs):
+                            nb_tgt_next = (refined_list[i + 1] or draft_subs[i + 1].translated_text or "").strip()
+                            if nb_tgt_next:
+                                nb_pairs.append((draft_subs[i + 1].source_text, nb_tgt_next))
+                        if nb_pairs and any(
+                            has_cross_line_translation_overlap(orig_sub.source_text, cand_ref, n_src, n_tgt)
+                            for n_src, n_tgt in nb_pairs
+                            if n_src and n_tgt
+                        ):
+                            if "neighbor_duplicate" not in risks:
+                                risks.append("neighbor_duplicate")
                         if risks and not self._is_stale(epoch_gen):
                             alt_kwargs = dict(refine_kwargs)
                             alt_kwargs["temperature"] = 0.52
@@ -2232,6 +2263,43 @@ class LivePlayerSession:
                                     alt_cands.append(str(alt_out[0]).strip())
                             except Exception:
                                 pass
+                            if (
+                                callable(translate_fn)
+                                and (
+                                    "neighbor_duplicate" in risks
+                                    or "missing_negation" in risks
+                                    or "quantity_mismatch" in risks
+                                )
+                                and not self._is_stale(epoch_gen)
+                            ):
+                                iso_kwargs: dict[str, Any] = {
+                                    "source_lang": src_lang,
+                                    "target_lang": tgt_lang,
+                                    "context_before": [],
+                                }
+                                if storage_prefix and _supports_kwarg(translate_fn, "glossary"):
+                                    iso_kwargs["glossary"] = storage_prefix
+                                if tier2_hints and _supports_kwarg(translate_fn, "line_hints"):
+                                    iso_kwargs["line_hints"] = [tier2_hints[i]]
+                                if _supports_kwarg(translate_fn, "temperature"):
+                                    iso_kwargs["temperature"] = 0.50
+                                if _supports_kwarg(translate_fn, "work_priority"):
+                                    iso_kwargs["work_priority"] = BACKGROUND
+                                if _supports_kwarg(translate_fn, "cancel_check"):
+                                    iso_kwargs["cancel_check"] = lambda: self._is_stale(epoch_gen)
+                                try:
+                                    iso_out = translate_fn([orig_sub.source_text], **iso_kwargs)
+                                    if isinstance(iso_out, list) and len(iso_out) == 1 and iso_out[0]:
+                                        iso_clean = clean_translation_response(iso_out[0])
+                                        if iso_clean:
+                                            alt_cands.append(iso_clean)
+                                except WorkCancelled:
+                                    tier2_cancelled = True
+                                    break
+                                except Exception:
+                                    pass
+                            if tier2_cancelled:
+                                break
                             if "untranslated_cjk" in risks and all(
                                 has_foreign_script_bleed(c, target_lang=tgt_lang) for c in alt_cands
                             ):
@@ -2248,7 +2316,8 @@ class LivePlayerSession:
                                     if repaired_cand:
                                         alt_cands.append(repaired_cand)
                                 except WorkCancelled:
-                                    continue
+                                    tier2_cancelled = True
+                                    break
                             cand_ref = select_best_translation_candidate(
                                 orig_sub.source_text,
                                 alt_cands,
@@ -2256,8 +2325,11 @@ class LivePlayerSession:
                                 target_lang=tgt_lang,
                                 expected_register=exp_reg,
                                 glossary_terms=glossary_keys,
+                                neighbor_pairs=nb_pairs,
                             ) or cand_ref
                         reranked.append(cand_ref)
+                    if tier2_cancelled or len(reranked) != len(draft_subs):
+                        continue
                     refined_list = reranked
                 use_concise = bool(getattr(self.options, "concise_dubbing", False))
                 use_tfit = bool(getattr(self.options, "timing_fit", True))
@@ -3032,7 +3104,7 @@ class LivePlayerSession:
                     use_cache=self.options.use_translation_cache,
                     context_before=context_copy,
                     max_line_chars=self.options.max_line_chars,
-                    glossary=self._effective_glossary(),
+                    glossary=self._effective_glossary(source_texts=[seg.text for seg in batch_segs]),
                     reflection_pass=self.options.reflection_pass,
                     selective_reflection=(
                         not bool(self.options.reflection_pass)
@@ -4047,8 +4119,11 @@ class LivePlayerSession:
                     source_lang=self.detected_language,
                     sample_source="first_asr_chunk",
                 )
-                if self._sato_references and self.detected_language == "ja":
-                    batch_segs = [resolve_sugar(seg, self._sato_references) for seg in batch_segs]
+                if self.detected_language == "ja":
+                    if self._sato_references:
+                        batch_segs = [resolve_sugar(seg, self._sato_references) for seg in batch_segs]
+                    if self._application_references:
+                        batch_segs = [resolve_application(seg, self._application_references) for seg in batch_segs]
                 with self._cond:
                     adaptive_chunk = self._evaluate_adaptive_policy_locked()
                     if adaptive_chunk.defer_low_risk_reflection:
@@ -4065,7 +4140,7 @@ class LivePlayerSession:
                         use_cache=self.options.use_translation_cache,
                         context_before=context_copy,
                         max_line_chars=self.options.max_line_chars,
-                        glossary=self._effective_glossary(),
+                        glossary=self._effective_glossary(source_texts=[seg.text for seg in batch_segs]),
                         reflection_pass=False if tier2_async else self.options.reflection_pass,
                         selective_reflection=(
                             not tier2_async
@@ -4166,7 +4241,10 @@ class LivePlayerSession:
                     and len(tail_txt) <= 65
                     and tail_tokens
                     and not ends_with_sentence_punct(tail_txt)
-                    and tail_tokens[-1].lower() in EN_DANGLING_TAIL_WORDS
+                    and (
+                        tail_tokens[-1].lower() in EN_DANGLING_TAIL_WORDS
+                        or has_unfinished_english_quantity(tail_seg)
+                    )
                 )
                 if (
                     flush_reason != "end_of_chunk"

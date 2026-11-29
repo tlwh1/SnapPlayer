@@ -152,7 +152,7 @@ def score_translation_candidate(
         if n_src and n_tgt
     ):
         risks = [*risks, "neighbor_duplicate"]
-        score -= 3.5
+        score -= 6.5
 
     exp = (expected_register or "").strip().lower()
     if exp in {"casual", "polite"}:

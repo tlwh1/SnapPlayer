@@ -610,3 +610,45 @@ def test_quality_gate_flags_casual_internal_yo_ne_and_honorific_leaks() -> None:
         )
         == []
     )
+
+
+def test_cross_line_overlap_catches_borrowed_time_currency_and_paraphrased_duplicates() -> None:
+    from core.infra.translation.prompt_utils import has_cross_line_translation_overlap
+
+    # 1) sPGzM3ktJVE #93/#94: 원문에 없는 '몇 시간 만에'를 다음 줄에서 미리 끌어와 양쪽에 중복
+    assert has_cross_line_translation_overlap(
+        "when Claude could build you a highly specialized",
+        "클로드가 몇 시간 만에 엄청 전문적인",
+        "clone in a few hours that costs $5",
+        "몇 시간 만에 복제해서 5달러 들게 하는 거?",
+    ) is True
+
+    # 2) 3X0UcSRQOY4 [18]/[19]: 활용 어미가 달라도('보급해서' vs '보급해야') 이전 줄 내용을 복제
+    assert has_cross_line_translation_overlap(
+        "start rolling out technology like Rapid Test Kits that makes checking",
+        "Rapid Test Kit 같은 기술을 보급해서 확인하는 걸 쉽게 만들어야 해.",
+        "micronutrient levels cheaper and easier.",
+        "키트 같은 기술도 보급해야 할 거야.",
+    ) is True
+
+    # 3) wqNIzUmNt9M #346/#347: 토씨는 달라도 같은 내용 중복(의미적 동어반복)
+    assert has_cross_line_translation_overlap(
+        "So I want to know which of these models have some taste",
+        "그래서 이 모델들 중에 취향이 있는 게 뭔지 알고 싶어.",
+        "when nobody's telling it what to do or specifically steering the design.",
+        "이 모델들 중에 어떤 모델이 좀 센스가 있는지 알고 싶어서 그래.",
+    ) is True
+
+    # 4) 정상 번역에는 오탐이 없어야 함
+    assert has_cross_line_translation_overlap(
+        "when Claude could build you a highly specialized",
+        "클로드가 엄청 전문화된",
+        "clone in a few hours that costs $5",
+        "복제본을 몇 시간 만에 5달러로 만들어 줄 수 있을 때",
+    ) is False
+    assert has_cross_line_translation_overlap(
+        "start rolling out technology like Rapid Test Kits that makes checking",
+        "검사 과정을 확인하는 신속 테스트 키트 같은 기술 보급을 시작해야 해,",
+        "micronutrient levels cheaper and easier.",
+        "미량 영양소 수치 확인이 더 싸고 쉬워지도록 말이야.",
+    ) is False

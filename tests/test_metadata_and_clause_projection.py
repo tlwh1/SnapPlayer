@@ -168,3 +168,25 @@ def test_clean_comma_clause_pairs_stay_independent_and_comma_connective_split() 
     )
     assert part_a == "근데 반대 방향으로도 되거든,"
     assert part_b.startswith("사용하면")
+
+
+def test_can_merge_clause_pair_blocks_sov_inverting_subordinate_and_list_pairs() -> None:
+    from core.infra.translation.clause_projection import can_merge_clause_pair
+
+    # 1) 뒷 큐가 부사절('when ...')로 시작하면 합본 시 한국어 어순 도치로 시간축이 뒤집히므로 분리 유지
+    assert can_merge_clause_pair(
+        AsrSegment(1, 1026.40, 1029.15, "So I want to know which of these models have some taste", language="en"),
+        AsrSegment(2, 1029.20, 1033.88, "when nobody's telling it what to do or specifically steering the design.", language="en"),
+    ) is False
+
+    # 2) 긴 앞 큐가 열거 전치사('... neurotransmitters like')로 끝나고 뒷 큐가 열거구이면 분리 유지
+    assert can_merge_clause_pair(
+        AsrSegment(7, 17.18, 21.34, "There, it blocks transporter proteins that normally clean up neurotransmitters like", language="en"),
+        AsrSegment(8, 21.34, 24.14, "dopamine, serotonin, and norepinephrine.", language="en"),
+    ) is False
+
+    # 3) 비종결 대명사/전치사 끝이 아닌 긴 앞 큐 + 긴 뒷 큐('... specialized' + 'clone in a few hours that costs $5') 분리 유지
+    assert can_merge_clause_pair(
+        AsrSegment(93, 232.09, 233.94, "when Claude could build you a highly specialized", language="en"),
+        AsrSegment(94, 233.99, 236.08, "clone in a few hours that costs $5", language="en"),
+    ) is False

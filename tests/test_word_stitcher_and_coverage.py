@@ -256,3 +256,23 @@ def test_coalesce_carry_forward_preserves_word_timestamps() -> None:
     assert [w.text for w in out[0].words] == ["First", "sentence."]
     assert out[1].text == "And then we continue."
     assert [w.text for w in out[1].words] == ["And", "then", "we", "continue."]
+
+
+def test_word_stitcher_preserves_unmatched_holdback_tail_before_next_chunk() -> None:
+    stitcher = TimeAwareWordStitcher()
+    # Y1vEGsnNYek 실측: holdback에 'fortify foods.'가 있었으나 다음 청크가 'foods.'를 빠뜨리고 'fortify.' + 'Putting'으로 나온 경우
+    prev = _mk_words([
+        ("is", 44.25, 44.49),
+        ("to", 44.49, 44.65),
+        ("fortify", 44.65, 45.45),
+        ("foods.", 45.45, 46.01),
+    ])
+    nxt = _mk_words([
+        ("is", 44.25, 44.49),
+        ("to", 44.49, 44.65),
+        ("fortify.", 44.65, 46.05),
+        ("Putting", 46.05, 46.40),
+        ("iron", 46.40, 46.70),
+    ])
+    res = stitcher.stitch(prev, nxt, allow_trim_prev=True, boundary_sec=46.15, language="en")
+    assert [w.text for w in res.merged] == ["is", "to", "fortify", "foods.", "Putting", "iron"]
