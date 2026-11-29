@@ -3120,6 +3120,15 @@ function applySummaryToolbarSelectChange(selectedValue) {
 const DEFAULT_SUBTITLE_TRANSLATED_COLOR = "#fde68a";
 const DEFAULT_SUBTITLE_BG_STYLE = "solid";
 const DEFAULT_SUBTITLE_OUTLINE = "normal";
+const DEFAULT_SUBTITLE_FONT = "pretendard";
+
+const SUBTITLE_FONT_MAP = {
+  pretendard: "var(--sub-font-pretendard)",
+  nanum_square_neo: "var(--sub-font-nanum-square-neo)",
+  suite: "var(--sub-font-suite)",
+  suit: "var(--sub-font-suit)",
+  maruburi: "var(--sub-font-maruburi)",
+};
 
 function normalizeSubtitleHexColor(rawColor) {
   const clean = String(rawColor || "").trim().toLowerCase();
@@ -3134,6 +3143,27 @@ function normalizeSubtitleBgStyle(rawStyle) {
 function normalizeSubtitleOutline(rawOutline) {
   const clean = String(rawOutline || "").trim().toLowerCase();
   return clean === "strong" || clean === "normal" ? clean : DEFAULT_SUBTITLE_OUTLINE;
+}
+
+function normalizeSubtitleFont(rawFont) {
+  const clean = String(rawFont || "").trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(SUBTITLE_FONT_MAP, clean) ? clean : DEFAULT_SUBTITLE_FONT;
+}
+
+function applySubtitleFontSetting(fontKey = null) {
+  const resolved = normalizeSubtitleFont(fontKey ?? document.documentElement.dataset.subFont);
+  document.documentElement.dataset.subFont = resolved;
+  document.documentElement.style.setProperty("--sub-font-family", SUBTITLE_FONT_MAP[resolved]);
+
+  const hudSelect = el("liveHudSubFontSelect");
+  if (hudSelect && hudSelect.value !== resolved) {
+    hudSelect.value = resolved;
+  }
+  document.querySelectorAll(".sub-font-chip[data-sub-font]").forEach((btn) => {
+    const active = btn.dataset.subFont === resolved;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
 }
 
 function applySubtitleStyleSettings(bgStyle = null, outlineStyle = null) {
@@ -3203,6 +3233,7 @@ function savePlayerSettings() {
       subColorBilingualOnly: Boolean(el("playerSubColorBilingualOnly")?.checked ?? true),
       subBgStyle: normalizeSubtitleBgStyle(document.documentElement.dataset.subBgStyle),
       subOutlineStyle: normalizeSubtitleOutline(document.documentElement.dataset.subOutline),
+      subFont: normalizeSubtitleFont(document.documentElement.dataset.subFont),
       autoLangPreset: Boolean(el("playerAutoLangPreset")?.checked ?? true),
       autoLangDefaultApplied: true,
       autoUnifiedDefaultApplied: true,
@@ -3327,6 +3358,7 @@ function loadSavedPlayerSettings() {
       saved.subBgStyle || DEFAULT_SUBTITLE_BG_STYLE,
       saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE
     );
+    applySubtitleFontSetting(saved.subFont || DEFAULT_SUBTITLE_FONT);
     syncSubSizePresetButtons();
     syncSettingsControlMirrors();
   } catch {
@@ -4003,8 +4035,10 @@ function setupChaptersForMedia(
   const wrap = el("liveChapterWrap");
   const labelEl = el("liveChapterLabel");
   const isGen = isGeneratedChapterSource(state.liveChapterSource);
+  const isOfficial = state.liveChapterSource === "official" && state.liveChapters.length > 0;
   if (wrap) {
     wrap.classList.toggle("is-generated-chapters", isGen);
+    wrap.classList.toggle("is-official-chapters", isOfficial);
   }
   if (labelEl) {
     labelEl.textContent =
@@ -10439,6 +10473,7 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   syncSummaryLangUiDisabledState();
   applySubtitleColorSettings(DEFAULT_SUBTITLE_TRANSLATED_COLOR, true);
   applySubtitleStyleSettings(DEFAULT_SUBTITLE_BG_STYLE, DEFAULT_SUBTITLE_OUTLINE);
+  applySubtitleFontSetting(DEFAULT_SUBTITLE_FONT);
   if (el("playerGlossary")) el("playerGlossary").value = "";
   _settingsModalLastReapplyScope = "retranslate_only";
   renderPresetOptions();
@@ -10534,6 +10569,16 @@ document.querySelectorAll(".sub-style-chip[data-sub-outline]").forEach((btn) => 
     applySubtitleStyleSettings(null, btn.dataset.subOutline);
     savePlayerSettings();
   });
+});
+document.querySelectorAll(".sub-font-chip[data-sub-font]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applySubtitleFontSetting(btn.dataset.subFont);
+    savePlayerSettings();
+  });
+});
+el("liveHudSubFontSelect")?.addEventListener("change", (e) => {
+  applySubtitleFontSetting(e.target?.value);
+  savePlayerSettings();
 });
 document.querySelectorAll(".sub-style-chip[data-sub-size-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -12498,8 +12543,10 @@ applySubtitleColorSettings(
       saved.subBgStyle || DEFAULT_SUBTITLE_BG_STYLE,
       saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE
     );
+    applySubtitleFontSetting(saved.subFont || DEFAULT_SUBTITLE_FONT);
   } catch {
     applySubtitleStyleSettings(DEFAULT_SUBTITLE_BG_STYLE, DEFAULT_SUBTITLE_OUTLINE);
+    applySubtitleFontSetting(DEFAULT_SUBTITLE_FONT);
   }
   syncSubSizePresetButtons();
 })();

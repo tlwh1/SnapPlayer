@@ -569,6 +569,16 @@
                     <button id="liveSubSizeUpBtn" type="button" class="sub-size-step-btn" title="자막 글자 크게 (단축키 =/+)">A+</button>
                   </div>
                 </div>
+                <div class="cp-caption-pop-row">
+                  <span class="cp-caption-pop-label">자막 글꼴</span>
+                  <select id="liveHudSubFontSelect" class="overlay-size-select cp-sub-font-select" aria-label="영상 자막 글꼴 선택" title="내장 무료 오픈소스 자막 글꼴 즉시 전환">
+                    <option value="pretendard" selected>프리텐다드 (기본)</option>
+                    <option value="nanum_square_neo">나눔스퀘어 네오</option>
+                    <option value="suite">스위트 (SUITE)</option>
+                    <option value="suit">수트 (SUIT)</option>
+                    <option value="maruburi">마루부리 명조</option>
+                  </select>
+                </div>
               </div>
               <div id="liveHudTtsPopover" class="cp-caption-popover cp-tts-popover hidden" role="dialog" aria-label="플레이어 AI 더빙 설정">
                 <div id="liveTtsGroup" class="cp-tts-pop-group" role="group" aria-label="실시간 한국어 AI 더빙(TTS)">
@@ -1206,6 +1216,16 @@
                       <button type="button" class="sub-style-chip is-active" data-sub-size-preset="100">100%</button>
                       <button type="button" class="sub-style-chip" data-sub-size-preset="115">115%</button>
                       <button type="button" class="sub-style-chip" data-sub-size-preset="130">130%</button>
+                    </div>
+                  </div>
+                  <div class="sub-font-picker-row" role="group" aria-label="영상 자막 내장 글꼴 선택 (SIL OFL 무료)">
+                    <span class="sub-style-mini-label">글꼴</span>
+                    <div class="sub-font-chips">
+                      <button type="button" class="sub-style-chip sub-font-chip is-active" data-sub-font="pretendard" title="가장 대중적인 OTT·웹 자막 표준 고딕 (기본 · SIL OFL)">프리텐다드 (기본)</button>
+                      <button type="button" class="sub-style-chip sub-font-chip" data-sub-font="nanum_square_neo" title="또렷하고 시원한 방송·유튜브 인기 직선 고딕 (SIL OFL)">나눔스퀘어네오</button>
+                      <button type="button" class="sub-style-chip sub-font-chip" data-sub-font="suite" title="둥글고 또렷한 기하학 모던 고딕 (SIL OFL)">스위트</button>
+                      <button type="button" class="sub-style-chip sub-font-chip" data-sub-font="suit" title="단정한 다국어·UI 자막용 고딕 (SIL OFL)">수트</button>
+                      <button type="button" class="sub-style-chip sub-font-chip" data-sub-font="maruburi" title="영화·다큐 감성 자막용 세리프 명조 (SIL OFL)">마루부리 명조</button>
                     </div>
                   </div>
                   <label class="settings-switch-row compact-switch-row" title="끄면 번역만 단독으로 표시할 때도 선택한 자막 색상을 유지합니다">

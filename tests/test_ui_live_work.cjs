@@ -2039,3 +2039,60 @@ test("readClipboardRawTextSafe uses desktop bridge and /api/system/clipboard fir
   assert.equal(clip, "https://youtube.com/shorts/abc123XYZ_-");
   assert.equal(promptCalls, 0);
 });
+
+test("applySubtitleFontSetting updates dataset/CSS variable/HUD select and persists, and official vs AI chapter & summary themes switch blue/violet", () => {
+  const lsStore = new Map();
+  const { ctx, elements } = bootUiRuntime();
+  ctx.window.localStorage = {
+    getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+    setItem: (k, v) => lsStore.set(k, String(v)),
+  };
+  const cssProps = new Map();
+  ctx.document.documentElement.style.setProperty = (k, v) => cssProps.set(k, v);
+  ctx.applySubtitleFontSetting("maruburi");
+  assert.equal(ctx.document.documentElement.dataset.subFont, "maruburi");
+  assert.equal(cssProps.get("--sub-font-family"), "var(--sub-font-maruburi)");
+  assert.equal(elements.get("liveHudSubFontSelect").value, "maruburi");
+
+  ctx.savePlayerSettings();
+  ctx.applySubtitleFontSetting("pretendard");
+  ctx.loadSavedPlayerSettings();
+  assert.equal(ctx.document.documentElement.dataset.subFont, "maruburi");
+
+  const wrap = ctx.document.getElementById("liveChapterWrap");
+  ctx.setupChaptersForMedia([{ start_sec: 10, title: "Intro" }], { source: "official", skipAutoTranslate: true });
+  assert.equal(wrap.classList.contains("is-official-chapters"), true);
+  assert.equal(wrap.classList.contains("is-generated-chapters"), false);
+
+  ctx.setupChaptersForMedia([{ start_sec: 10, title: "AI Intro" }], { source: "ai_summary", skipAutoTranslate: true });
+  assert.equal(wrap.classList.contains("is-generated-chapters"), true);
+  assert.equal(wrap.classList.contains("is-official-chapters"), false);
+
+  // 요약 타임라인 AI vs 비AI 테마 전환 검증
+  const sumBtn = makeMockElement("liveTabSummaryBtn");
+  const sumBadge = makeMockElement("liveSummaryTabBadge");
+  const sumWrap = makeMockElement("liveSummaryWrap");
+  const sumCtrl = ctx.createSummaryController({
+    scope: "live",
+    panelEl: makeMockElement("panelEl"),
+    primaryTabBtnEl: makeMockElement("primBtn"),
+    summaryTabBtnEl: sumBtn,
+    badgeEl: sumBadge,
+    primaryWrapEl: makeMockElement("primWrap"),
+    summaryWrapEl: sumWrap,
+    getMeta: () => ({}),
+    getSegments: () => [],
+    isVisible: () => true,
+  });
+  sumCtrl.summary = { generator_mode: "ai", title: "AI 요약", overview: "요약", timeline: [{ start_sec: 0, title: "서론", summary: "내용" }], keywords: [] };
+  sumCtrl.render();
+  assert.equal(sumBtn.classList.contains("is-ai-theme"), true);
+  assert.equal(sumBadge.classList.contains("is-ai-theme"), true);
+  assert.equal(sumWrap.classList.contains("is-ai-theme"), true);
+
+  sumCtrl.summary = { generator_mode: "extractive", title: "구조 요약", overview: "요약", timeline: [{ start_sec: 0, title: "서론", summary: "내용" }], keywords: [] };
+  sumCtrl.render();
+  assert.equal(sumBtn.classList.contains("is-ai-theme"), false);
+  assert.equal(sumBadge.classList.contains("is-ai-theme"), false);
+  assert.equal(sumWrap.classList.contains("is-ai-theme"), false);
+});

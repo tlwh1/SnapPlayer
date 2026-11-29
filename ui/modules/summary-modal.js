@@ -144,7 +144,19 @@ function createSummaryController({
       ctrl.startedAtMs = 0;
     },
 
-    _setBadge(text, { loading = false, visible = true } = {}) {
+    _syncAiTheme(isAiOverride = null) {
+      const isAi =
+        isAiOverride !== null
+          ? Boolean(isAiOverride)
+          : Boolean(ctrl.summary && ctrl.summary.generator_mode === "ai");
+      summaryTabBtnEl?.classList?.toggle("is-ai-theme", isAi);
+      badgeEl?.classList?.toggle("is-ai-theme", isAi);
+      summaryWrapEl?.classList?.toggle("is-ai-theme", isAi);
+      return isAi;
+    },
+
+    _setBadge(text, { loading = false, visible = true, isAi = null } = {}) {
+      ctrl._syncAiTheme(isAi);
       if (!badgeEl) return;
       badgeEl.textContent = text;
       badgeEl.classList.toggle("is-loading", Boolean(loading));
@@ -410,6 +422,7 @@ function createSummaryController({
 
     render() {
       if (!summaryWrapEl) return;
+      ctrl._syncAiTheme();
       if (ctrl.loading && !ctrl.summary) {
         const curElapsed = ctrl.startedAtMs ? ctrl._formatElapsed(Date.now() - ctrl.startedAtMs) : "0.0초";
         summaryWrapEl.innerHTML = `

@@ -130,3 +130,40 @@ def test_youtube_video_id_extractor_supports_shorts_and_live() -> None:
         "embed": "embId67890",
         "shortHost": "shortHostId1",
     }
+
+
+def test_bundled_subtitle_fonts_and_violet_ai_summary_theme_contract() -> None:
+    fonts_dir = UI_DIR / "vendor" / "fonts"
+    for fname in (
+        "PretendardVariable.woff2",
+        "NanumSquareNeo.woff2",
+        "NanumSquareNeoB.woff2",
+        "SUITE-Variable.woff2",
+        "SUIT-Variable.woff2",
+        "MaruBuri-SemiBold.woff2",
+        "MaruBuri-Bold.woff2",
+    ):
+        fpath = fonts_dir / fname
+        assert fpath.is_file() and fpath.stat().st_size > 100_000, f"내장 무료 자막 폰트 {fname}가 누락되었습니다."
+        assert fpath.read_bytes()[:4] == b"wOF2", f"{fname} 파일이 유효한 WOFF2 포맷이 아닙니다."
+
+    tokens_css = (UI_DIR / "tokens.css").read_text(encoding="utf-8")
+    for token_name in (
+        "--sub-font-pretendard",
+        "--sub-font-nanum-square-neo",
+        "--sub-font-suite",
+        "--sub-font-suit",
+        "--sub-font-maruburi",
+        "--sub-font-family",
+    ):
+        assert token_name in tokens_css
+
+    index_html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="liveHudSubFontSelect"' in index_html
+    for font_key in ("pretendard", "nanum_square_neo", "suite", "suit", "maruburi"):
+        assert f'data-sub-font="{font_key}"' in index_html
+
+    style_css = (UI_DIR / "style.css").read_text(encoding="utf-8")
+    assert ".chapter-control-wrap.is-official-chapters" in style_css
+    assert ".live-summary-wrap.is-ai-theme .summary-ts-btn" in style_css
+    assert ".side-panel-tab.is-ai-theme.is-active" in style_css
