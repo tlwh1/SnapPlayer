@@ -12686,17 +12686,46 @@ function initDesktopShellIntegration() {
 
     const topbar = el("desktopTopbar");
     if (topbar) {
+      const isInteractiveTopbarTarget = (target) =>
+        Boolean(target?.closest?.("button, a, input, select, textarea, [role='button'], .window-controls"));
+
+      let pendingDrag = null;
+      const cancelPendingDrag = () => {
+        if (!pendingDrag) return;
+        document.removeEventListener("mousemove", pendingDrag.onMove, true);
+        document.removeEventListener("mouseup", cancelPendingDrag, true);
+        window.removeEventListener("blur", cancelPendingDrag);
+        pendingDrag = null;
+      };
+
       topbar.addEventListener("mousedown", (e) => {
-        if (e.button !== 0) return;
-        if (e.target.closest("button, a, input, select, textarea, [role='button'], .window-controls")) {
+        if (e.button !== 0 || e.detail >= 2) {
+          cancelPendingDrag();
           return;
         }
-        window.pywebview?.api?.start_drag?.();
+        if (isInteractiveTopbarTarget(e.target)) return;
+        cancelPendingDrag();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const onMove = (moveEvt) => {
+          if ((moveEvt.buttons & 1) === 0) {
+            cancelPendingDrag();
+            return;
+          }
+          if (Math.hypot(moveEvt.clientX - startX, moveEvt.clientY - startY) >= 4) {
+            cancelPendingDrag();
+            window.pywebview?.api?.start_drag?.();
+          }
+        };
+        pendingDrag = { onMove };
+        document.addEventListener("mousemove", onMove, true);
+        document.addEventListener("mouseup", cancelPendingDrag, true);
+        window.addEventListener("blur", cancelPendingDrag, { once: true });
       });
+
       topbar.addEventListener("dblclick", (e) => {
-        if (e.target.closest("button, a, input, select, textarea, [role='button'], .window-controls")) {
-          return;
-        }
+        cancelPendingDrag();
+        if (isInteractiveTopbarTarget(e.target)) return;
         window.pywebview?.api?.toggle_maximize?.()?.then?.((res) => {
           if (res && typeof res.maximized === "boolean") syncMaxButtonIcon(res.maximized);
         })?.catch?.(() => {});
