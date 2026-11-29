@@ -506,10 +506,10 @@ def is_translation_specialized_model(model_name: Optional[str]) -> bool:
     return is_lightweight_translation_model(norm)
 
 
-def build_summary_json_schema(min_sections: int = 1, max_sections: int = 14) -> dict[str, Any]:
+def build_summary_json_schema(min_sections: int = 1, max_sections: int = 28) -> dict[str, Any]:
     """요약 타임라인 JSON 출력 구조를 GBNF 문법 수준으로 강제하는 스키마를 생성합니다."""
     lo = max(1, int(min_sections))
-    hi = max(lo, int(max_sections))
+    hi = max(lo, min(28, int(max_sections)))
     return {
         "type": "json_schema",
         "json_schema": {

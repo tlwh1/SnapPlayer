@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SnapPlayer — 실시간 AI 자막 영상 플레이어 &amp; 자막 생성기</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
-  <link rel="stylesheet" href="/static/style.css?v=20261124_4">
+  <link rel="stylesheet" href="/static/style.css?v=20261124_5">
 </head>
 <body>
   <div id="appShell" class="app-shell">
@@ -1797,11 +1797,11 @@
                       <span>적응형 재생 안정화</span>
                       <input id="settingsOptAdaptiveDegradation" type="checkbox">
                     </label>
-                    <label class="pipe-check-row" title="대사가 자막 슬롯보다 과도하게 길면 의미를 보존해 1회 간결화합니다 (Supertonic·IndexTTS2 지원)">
+                    <label class="pipe-check-row" title="긴 대사를 의미가 유지되도록 간결하게 조정합니다. Supertonic 한국어 더빙은 합성 전에 길이를 예측합니다.">
                       <span>자연스러운 더빙 길이 조절</span>
                       <input id="settingsOptClosedLoopDubbing" type="checkbox">
                     </label>
-                    <label class="pipe-check-row" title="WSOLA 피치 보존 배속(최대 1.42x)으로 발화 길이를 자막 슬롯에 맞춥니다">
+                    <label class="pipe-check-row" title="같은 화자의 이어지는 한국어 대사를 묶고, 피치를 보존하면서 발화 길이를 맞춥니다.">
                       <span>음성 싱크 정밀 보정</span>
                       <input id="settingsOptIsochronousDubbing" type="checkbox">
                     </label>
@@ -2483,19 +2483,19 @@
   <script src="/static/vendor/hls.min.js?v=1.7.4"></script>
   <script src="/static/player-audio.js?v=20261118_1"></script>
   <script src="/static/auto-scroll-controller.js?v=20261119_1"></script>
-  <script src="/static/tts-dubber.js?v=20261125_6"></script>
+  <script src="/static/tts-dubber.js?v=20261125_7"></script>
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
   <script src="/static/modules/core-state.js?v=20261124_1"></script>
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261119_1"></script>
   <script src="/static/modules/batch-studio.js?v=20261119_1"></script>
-  <script src="/static/modules/model-manager.js?v=20261122_2"></script>
+  <script src="/static/modules/model-manager.js?v=20261122_3"></script>
   <script src="/static/modules/dict-and-vocab.js?v=20261119_1"></script>
   <script src="/static/modules/lexicon-modal.js?v=20261123_3"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261122_1"></script>
-  <script src="/static/modules/summary-modal.js?v=20261122_1"></script>
+  <script src="/static/modules/summary-modal.js?v=20261129_1"></script>
   <script src="/static/modules/bgm-preserver.js?v=20261124_4"></script>
-  <script src="/static/app.js?v=20261125_6"></script>
+  <script src="/static/app.js?v=20261125_7"></script>
 </body>
 </html>

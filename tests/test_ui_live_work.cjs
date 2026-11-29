@@ -1877,3 +1877,73 @@ test("resetWorkspaceToInitial restores chapters, subtitle source bar, BGM chip/l
     "영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다."
   );
 });
+
+test("createSummaryController defaults to compact 1-2 line TOC view and toggles detailed view cleanly", () => {
+  const rootDir = path.resolve(__dirname, "..");
+  const modalJs = fs.readFileSync(path.join(rootDir, "ui", "modules", "summary-modal.js"), "utf8");
+  const storage = new Map();
+  const wrapEl = { innerHTML: "", querySelectorAll: () => [], querySelector: () => null };
+  const sandbox = {
+    console,
+    window: {
+      localStorage: {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        setItem: (k, v) => storage.set(k, String(v)),
+      },
+    },
+    escapeHtml: (v) => String(v ?? ""),
+    formatClock: (sec) => {
+      const s = Math.max(0, Math.round(Number(sec) || 0));
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    },
+    buildSummaryLangSelectHtml: () => '<select class="summary-lang-select"></select>',
+    applySummaryToolbarSelectChange: () => {},
+    showToast: () => {},
+    copyTextToClipboard: async () => true,
+  };
+  vm.runInNewContext(modalJs, sandbox);
+
+  const ctrl = sandbox.createSummaryController({
+    scope: "live",
+    summaryWrapEl: wrapEl,
+    getSegments: () => [],
+    getMeta: () => ({ outputTargetLang: "ko" }),
+    onJumpToTime: () => {},
+    onJumpToTranscript: () => {},
+  });
+  ctrl.summary = {
+    title: "촬영 전략 요약",
+    category: "튜토리얼",
+    overview: "핵심 촬영 전략을 다룹니다.",
+    keywords: ["흑백 촬영", "구도"],
+    takeaways: ["핵심 결론 문장"],
+    duration_sec: 600,
+    segment_count: 200,
+    generator_mode: "ai",
+    model_name: "Qwen3-4B",
+    timeline: [
+      {
+        index: 1,
+        start_sec: 5,
+        end_sec: 66,
+        title: "정오 흑백 활용",
+        summary: "정오 강한 빛을 흑백으로 전환",
+        key_points: ["포드 트랜짓 100km당 8.3리터"],
+      },
+    ],
+  };
+
+  ctrl.render();
+  assert.equal(ctrl.viewMode, "compact");
+  assert.ok(wrapEl.innerHTML.includes("summary-timeline-item is-compact"));
+  assert.ok(!wrapEl.innerHTML.includes("포드 트랜짓 100km당 8.3리터"));
+  assert.ok(!wrapEl.innerHTML.includes("summary-takeaways-card"));
+  assert.ok(!wrapEl.innerHTML.includes("summary-keyword-row"));
+
+  ctrl.setViewMode("detailed");
+  assert.equal(ctrl.viewMode, "detailed");
+  assert.equal(storage.get("snapplayer.summary.view_mode"), "detailed");
+  assert.ok(wrapEl.innerHTML.includes("포드 트랜짓 100km당 8.3리터"));
+  assert.ok(wrapEl.innerHTML.includes("summary-takeaways-card"));
+  assert.ok(wrapEl.innerHTML.includes("summary-keyword-row"));
+});

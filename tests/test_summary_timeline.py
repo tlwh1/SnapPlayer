@@ -1193,8 +1193,9 @@ def test_dense_10_trend_video_map_reduce_captures_all_subtopics_to_end(tmp_path:
     """11분대 271문장·10개 트렌드 장편 영상에서 후반부 누락·구간 병합 없이 10개 소주제를 모두 보존하는지 검증합니다."""
     from core.service.summary_helpers import compute_target_section_bounds
 
-    # 11:38(698초), 271세그먼트 기준 4~12구간 허용 확인
-    assert compute_target_section_bounds(698.3, 271) == (4, 12)
+    # 11:38(698초), 271세그먼트 기준: 일반 서사형은 4~9구간, 10가지 항목 감지 시 9~11구간 허용 확인
+    assert compute_target_section_bounds(698.3, 271) == (4, 9)
+    assert compute_target_section_bounds(698.3, 271, enumerated_count=10) == (9, 11)
 
     trend_anchors = [
         (73.0, "1번 트렌드 슬롭 유지보수자(The Slop Maintainer) 역할이 부상합니다."),
@@ -1336,6 +1337,30 @@ def test_korean_inflected_redundant_key_point_pruning() -> None:
         )
         is False
     )
+
+
+def test_enumerated_topic_count_and_adaptive_bounds() -> None:
+    """제목·도입의 명시적 항목 수(7가지/20가지 등)를 정확히 인식하되 퍼센트·연도는 오탐하지 않아야 합니다."""
+    from core.service.summary_helpers import compute_target_section_bounds, extract_enumerated_topic_count
+
+    assert extract_enumerated_topic_count("7 Mistakes Every Photographer Makes") == 7
+    assert extract_enumerated_topic_count("The Best 20 Gifts for Wildlife Photographers") == 20
+    assert extract_enumerated_topic_count("Top 15 VS Code Extensions") == 15
+    assert extract_enumerated_topic_count("개발자가 꼭 봐야 할 10가지 기술 트렌드") == 10
+    assert extract_enumerated_topic_count("초보자가 흔히 겪는 다섯 가지 실수") == 5
+    # 도입부에서 숫자가 언급되는 경우도 감지
+    assert extract_enumerated_topic_count(
+        "The wild world of tech in 2027",
+        ["Here are 10 trends every dev needs to watch in 2027."],
+    ) == 10
+    # 90%, 연도, 달러 등은 오탐하지 않음
+    assert extract_enumerated_topic_count("Why 90% of Photographers Miss the Best Shots") is None
+    assert extract_enumerated_topic_count("2027년 기술 전망과 $20 로봇") is None
+
+    assert compute_target_section_bounds(1100.0, 320, enumerated_count=20) == (19, 21)
+    assert compute_target_section_bounds(720.0, 220, enumerated_count=7) == (6, 8)
+    assert compute_target_section_bounds(1066.0, 294, enumerated_count=None) == (5, 10)
+
 
 
 

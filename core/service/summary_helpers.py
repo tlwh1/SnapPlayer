@@ -221,7 +221,7 @@ def compute_summary_key(
 ) -> str:
     """미디어 식별자·목표 언어·자막 출처·자막 내용 기반 고유 요약 캐시 키를 생성합니다."""
     hasher = hashlib.sha256()
-    hasher.update(b"summary-v5|")
+    hasher.update(b"summary-v6|")
     hasher.update(str(summary_source or "translated_subtitles").strip().lower().encode("utf-8"))
     hasher.update(b"|")
     hasher.update(str(media_identity or "").strip().lower().encode("utf-8"))
@@ -404,19 +404,66 @@ def clean_summary_media_title(media_title: str, *, fallback: str = "영상 요�
     return (cleaned or fallback), tags[:5]
 
 
+_ENUM_KO_NUM_MAP: dict[str, int] = {
+    "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
+}
+_ENUM_KO_PAT = re.compile(
+    r"(?:(?<!\d)(\d{1,2})\s*(?:가지|대|선|종|단계|원칙|습관|실수|팁|트렌드|방법|이유|기능|도구|특징|비결|아이템|선물)(?!\d))"
+    r"|(?:\b(두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:가지|단계|원칙|습관|실수|방법|이유|특징))"
+)
+_ENUM_EN_PAT = re.compile(
+    r"(?:\btop\s+(\d{1,2})\b)"
+    r"|(?:\b(\d{1,2})\s+(?:best\s+)?(?:trends?|tips?|mistakes?|ways?|steps?|reasons?|things?|tools?|gifts?|rules?|habits?|lessons?|secrets?|ideas?|features?|plugins?|apps?|projects?|examples?|facts?|myths?|principles?|items?|gadgets?|accessories)\b)",
+    re.IGNORECASE,
+)
+
+
+def extract_enumerated_topic_count(
+    title: str,
+    intro_lines: Sequence[str] = (),
+) -> Optional[int]:
+    """제목과 초반 도입 발화에서 '7가지 실수', '20 Gifts', '10 trends' 등 명시적 항목 개수를 추출합니다."""
+    candidates: list[str] = []
+    if title:
+        candidates.append(str(title))
+    for ln in list(intro_lines)[:18]:
+        if ln:
+            candidates.append(str(ln))
+
+    for text in candidates:
+        # 퍼센트('90%'), 연도('2027년'), 달러('$20') 오탐 방지
+        cleaned = re.sub(r"\b\d+\s*%", " ", text)
+        cleaned = re.sub(r"\$\s*\d+(?:\.\d+)?", " ", cleaned)
+        for m in _ENUM_KO_PAT.finditer(cleaned):
+            if m.group(1):
+                val = int(m.group(1))
+                if 2 <= val <= 28:
+                    return val
+            elif m.group(2) and m.group(2) in _ENUM_KO_NUM_MAP:
+                return _ENUM_KO_NUM_MAP[m.group(2)]
+        for m in _ENUM_EN_PAT.finditer(cleaned):
+            raw_num = m.group(1) or m.group(2)
+            if raw_num:
+                val = int(raw_num)
+                if 2 <= val <= 28:
+                    return val
+    return None
+
+
 def compute_target_section_bounds(
     duration_sec: float,
     segment_count: int,
     chapters: Sequence[dict[str, Any]] = (),
+    enumerated_count: Optional[int] = None,
 ) -> tuple[int, int]:
-    """영상 길이·자막 수·유튜브 챕터를 바탕으로 적절한 요약 구간 수(min, max)를 산출합니다."""
+    """영상 길이·자막 수·유튜브 챕터·명시적 항목 수(7가지/20가지 등)를 바탕으로 요약 구간 수(min, max)를 산출합니다."""
     clean_ch = [
         ch
         for ch in (chapters or [])
         if isinstance(ch, dict) and str(ch.get("translated_title") or ch.get("title") or "").strip()
     ]
     if len(clean_ch) >= 2:
-        n_ch = min(14, len(clean_ch))
+        n_ch = min(24, len(clean_ch))
         return max(2, min(n_ch, 4)), n_ch
 
     eff_dur = max(0.0, float(duration_sec or 0.0))
@@ -424,13 +471,20 @@ def compute_target_section_bounds(
         return 1, 2
     if segment_count <= 12 or (0.0 < eff_dur <= 60.0):
         return 1, 3
+
+    if enumerated_count is not None and 2 <= int(enumerated_count) <= 28:
+        cnt = int(enumerated_count)
+        lo = max(2, cnt - 1 if cnt >= 5 else cnt)
+        hi = min(28, cnt + 1)
+        return lo, hi
+
     if eff_dur <= 240.0 or segment_count <= 45:
-        return 2, 6
+        return 2, 5
     if eff_dur <= 900.0:
-        if segment_count >= 120 or eff_dur >= 420.0:
-            return 4, 12
-        return 3, 8
-    return 5, 14
+        if segment_count >= 140 or eff_dur >= 420.0:
+            return 4, 9
+        return 3, 7
+    return 5, 10
 
 
 def parse_map_chunk_notes(

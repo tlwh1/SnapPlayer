@@ -1,5 +1,24 @@
 // 체계적 요약 타임라인 컨트롤러 (실시간 플레이어 + 일괄 생성 공용)
 
+const SUMMARY_VIEW_MODE_STORAGE_KEY = "snapplayer.summary.view_mode";
+
+function loadSummaryViewMode() {
+  try {
+    const raw = window.localStorage?.getItem(SUMMARY_VIEW_MODE_STORAGE_KEY);
+    return raw === "detailed" ? "detailed" : "compact";
+  } catch {
+    return "compact";
+  }
+}
+
+function saveSummaryViewMode(mode) {
+  try {
+    window.localStorage?.setItem(SUMMARY_VIEW_MODE_STORAGE_KEY, mode === "detailed" ? "detailed" : "compact");
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function formatSummaryRichText(rawText) {
   const escaped = escapeHtml(String(rawText || ""));
   return escaped.replace(/\*\*(.+?)\*\*/g, '<strong class="summary-em">$1</strong>');
@@ -70,6 +89,15 @@ function createSummaryController({
     elapsedTimerId: null,
     lastElapsedSec: null,
     lastCached: false,
+    viewMode: loadSummaryViewMode(),
+
+    setViewMode(mode) {
+      const next = mode === "detailed" ? "detailed" : "compact";
+      if (ctrl.viewMode === next) return;
+      ctrl.viewMode = next;
+      saveSummaryViewMode(next);
+      ctrl.render();
+    },
 
     _formatElapsed(ms) {
       const sec = Math.max(0, Number(ms || 0) / 1000);
@@ -444,6 +472,7 @@ function createSummaryController({
       }
 
       const s = ctrl.summary;
+      const isCompact = ctrl.viewMode !== "detailed";
       const isAi = s.generator_mode === "ai";
       const isFastCc = ["youtube_official_cc", "youtube_auto_cc", "local_subtitles"].includes(s.summary_source || "");
       const sourceBadgeText = s.summary_source_label
@@ -454,7 +483,7 @@ function createSummaryController({
       const takeaways = Array.isArray(s.takeaways) ? s.takeaways : [];
       const kwFilter = (ctrl.activeKeyword || "").trim().toLowerCase();
 
-      const kwHtml = keywords.length
+      const kwHtml = !isCompact && keywords.length
         ? `<div class="summary-keyword-row">${keywords
             .map((kw) => {
               const active = kwFilter && kw.toLowerCase() === kwFilter;
@@ -468,15 +497,33 @@ function createSummaryController({
           const st = Number(item.start_sec || 0);
           const en = Number(item.end_sec || 0);
           const tsLabel = formatClock(st);
-          const rangeLabel = en > st + 1 ? `~ ${formatClock(en)}` : "";
-          const pts = Array.isArray(item.key_points) ? item.key_points : [];
+          const rangeLabel = !isCompact && en > st + 1 ? `~ ${formatClock(en)}` : "";
+          const pts = !isCompact && Array.isArray(item.key_points) ? item.key_points : [];
           const ptsHtml = pts.length
             ? `<ul class="summary-key-points">${pts.map((p) => `<li>${formatSummaryRichText(p)}</li>`).join("")}</ul>`
             : "";
-          const haystack = `${item.title || ""} ${item.summary || ""} ${pts.join(" ")}`.toLowerCase();
+          const haystack = `${item.title || ""} ${item.summary || ""} ${(item.key_points || []).join(" ")}`.toLowerCase();
           const kwMatched = kwFilter ? haystack.includes(kwFilter) : false;
           const kwClass = kwFilter ? (kwMatched ? " is-keyword-match" : " is-keyword-dimmed") : "";
           const curClass = idx === ctrl.currentTimelineIdx ? " is-current" : "";
+          if (isCompact) {
+            return `
+              <article class="summary-timeline-item is-compact${curClass}${kwClass}" data-start-sec="${st}" data-timeline-idx="${idx}">
+                <div class="summary-compact-head">
+                  <button type="button" class="summary-ts-btn is-compact" data-jump-sec="${st}" title="클릭하면 ${escapeHtml(tsLabel)} 위치로 이동해 재생됩니다">
+                    <span>▶ ${escapeHtml(tsLabel)}</span>
+                  </button>
+                  <div class="summary-item-title is-compact">${escapeHtml(item.title || `구간 ${idx + 1}`)}</div>
+                  ${
+                    onJumpToTranscript
+                      ? `<button type="button" class="summary-script-jump-btn is-compact-hover" data-script-sec="${st}" title="자막 피드에서 이 시점 대사 보기">대본</button>`
+                      : ""
+                  }
+                </div>
+                ${item.summary ? `<p class="summary-item-desc is-compact">${formatSummaryRichText(item.summary)}</p>` : ""}
+              </article>
+            `;
+          }
           return `
             <article class="summary-timeline-item${curClass}${kwClass}" data-start-sec="${st}" data-timeline-idx="${idx}">
               <div class="summary-item-head">
@@ -501,7 +548,7 @@ function createSummaryController({
         })
         .join("");
 
-      const takeawaysHtml = takeaways.length
+      const takeawaysHtml = !isCompact && takeaways.length
         ? `
           <div class="summary-takeaways-card">
             <div class="summary-takeaways-title">💡 핵심 결론 · 인사이트</div>
@@ -519,15 +566,22 @@ function createSummaryController({
         : ctrl.lastElapsedSec !== null
         ? ` · ${ctrl.lastElapsedSec.toFixed(1)}초`
         : "";
+      const modeTitleTip = !isAi && ctrl.fallbackReason
+        ? ctrl.fallbackReason
+        : [sourceBadgeText, s.model_name ? String(s.model_name).split("/").pop() : ""].filter(Boolean).join(" · ");
       summaryWrapEl.innerHTML = `
         <div class="summary-toolbar">
           <div class="summary-toolbar-meta">
             <span class="summary-mode-pill${isAi ? "" : " is-extractive"}"${
-              !isAi && ctrl.fallbackReason ? ` title="${escapeHtml(ctrl.fallbackReason)}"` : ""
-            }>${isAi ? "✨ AI 체계적 요약" : "📋 구간 구조 요약"}</span>
-            <span>${timeline.length}개 구간 · ${Number(s.segment_count || 0)}문장${escapeHtml(elapsedBadge)}</span>
+              modeTitleTip ? ` title="${escapeHtml(modeTitleTip)}"` : ""
+            }>${isAi ? "✨ AI 요약" : "📋 구조 요약"}</span>
+            <span>${timeline.length}구간${isCompact ? "" : ` · ${Number(s.segment_count || 0)}문장`}${escapeHtml(elapsedBadge)}</span>
           </div>
           <div class="summary-toolbar-actions">
+            <div class="summary-density-toggle" role="group" aria-label="요약 보기 밀도">
+              <button type="button" class="summary-density-btn${isCompact ? " is-active" : ""}" data-density="compact" title="한눈에 보는 1~2줄 간략 목차">간략</button>
+              <button type="button" class="summary-density-btn${!isCompact ? " is-active" : ""}" data-density="detailed" title="세부 불릿·핵심 결론 포함 상세 보기">상세</button>
+            </div>
             ${langSelectHtml}
             <button type="button" class="btn btn-secondary btn-xs summary-refresh-btn" ${ctrl.loading ? "disabled" : ""} title="현재 자막 기준으로 요약 타임라인 다시 생성">${ctrl.loading ? "생성 중..." : "↻ 재생성"}</button>
             <button type="button" class="btn btn-secondary btn-xs summary-copy-btn" title="마크다운 형식으로 클립보드 복사">📋 복사</button>
@@ -535,29 +589,39 @@ function createSummaryController({
           </div>
         </div>
 
-        <section class="summary-overview-card">
+        <section class="summary-overview-card${isCompact ? " is-compact" : ""}">
           <div class="summary-overview-badges">
             <span class="summary-cat-badge">${escapeHtml(s.category || "영상 요약")}</span>
-            ${sourceBadgeText ? `<span class="summary-source-pill${isFastCc ? " is-fast-cc" : ""}">${escapeHtml(sourceBadgeText)}</span>` : ""}
+            ${!isCompact && sourceBadgeText ? `<span class="summary-source-pill${isFastCc ? " is-fast-cc" : ""}">${escapeHtml(sourceBadgeText)}</span>` : ""}
             <span class="summary-stat-badge">전체 ${escapeHtml(formatClock(s.duration_sec || 0))}</span>
-            ${s.model_name && isAi ? `<span class="summary-stat-badge">${escapeHtml(String(s.model_name).split("/").pop())}</span>` : ""}
+            ${!isCompact && s.model_name && isAi ? `<span class="summary-stat-badge">${escapeHtml(String(s.model_name).split("/").pop())}</span>` : ""}
           </div>
-          <h3 class="summary-main-title">${escapeHtml(s.title || "영상 요약 타임라인")}</h3>
-          <p class="summary-overview-text">${formatSummaryRichText(s.overview || "")}</p>
+          <h3 class="summary-main-title${isCompact ? " is-compact" : ""}">${escapeHtml(s.title || "영상 요약 타임라인")}</h3>
+          <p class="summary-overview-text${isCompact ? " is-compact" : ""}" title="${escapeHtml(String(s.overview || "").replace(/\*\*/g, ""))}">${formatSummaryRichText(s.overview || "")}</p>
           ${kwHtml}
         </section>
 
-        <div class="summary-section-heading">
-          <span>⏱️ 타임라인별 주요 내용 (시간 클릭 시 즉시 이동)</span>
-          ${kwFilter ? `<button type="button" class="summary-script-jump-btn summary-kw-clear-btn">필터 해제 (${escapeHtml(ctrl.activeKeyword)})</button>` : ""}
-        </div>
+        ${
+          isCompact && !kwFilter
+            ? ""
+            : `<div class="summary-section-heading">
+                 <span>⏱️ 타임라인별 주요 내용 (시간 클릭 시 즉시 이동)</span>
+                 ${kwFilter ? `<button type="button" class="summary-script-jump-btn summary-kw-clear-btn">필터 해제 (${escapeHtml(ctrl.activeKeyword)})</button>` : ""}
+               </div>`
+        }
 
-        <div class="summary-timeline-list">
+        <div class="summary-timeline-list${isCompact ? " is-compact" : ""}">
           ${timelineHtml}
         </div>
 
         ${takeawaysHtml}
       `;
+
+      summaryWrapEl.querySelectorAll(".summary-density-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ctrl.setViewMode(btn.dataset.density === "detailed" ? "detailed" : "compact");
+        });
+      });
 
       summaryWrapEl.querySelector(".summary-lang-select")?.addEventListener("change", (ev) => {
         applySummaryToolbarSelectChange(ev.target?.value);
