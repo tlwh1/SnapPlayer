@@ -85,8 +85,9 @@ _INVALID_LANG_TOKENS = frozenset({"", "auto", "und", "unknown", "none", "null", 
 
 # 무음·BGM·비명 등에서 Whisper/LID가 흔히 환각으로 내놓는 희귀/소수 언어 코드 집합 (SSOT)
 RARE_HALLUCINATED_LANGS: frozenset[str] = frozenset({
-    "cy", "nn", "la", "mi", "haw", "yi", "sn", "jw", "jv", "su", "mg",
+    "ab", "cy", "nn", "la", "mi", "haw", "yi", "sn", "jw", "jv", "su", "mg",
     "sa", "bo", "fo", "lb", "oc", "br", "hy", "war", "mt", "gd",
+    "ceb", "eo", "gn", "gv", "ia", "sco",
 })
 
 MIN_LANG_LOCK_CONFIDENCE: float = 0.65

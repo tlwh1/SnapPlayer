@@ -38,6 +38,75 @@ from core.runtime_env import (
 
 logger = get_logger("substream.asr.faster_whisper")
 
+# Whisper(CTranslate2 / faster-whisper) Tokenizer._LANGUAGE_CODES 규격에 맞춘
+# 표준 ISO 639-1/2 -> Whisper 토크나이저 코드 매핑 테이블.
+# 예: Whisper는 자바어를 ISO 표준 'jv'가 아닌 구 코드 'jw'로만 허용합니다.
+_WHISPER_LANG_CODE_ALIASES: dict[str, str] = {
+    "jv": "jw",
+    "iw": "he",
+    "in": "id",
+    "fil": "tl",
+    "nb": "no",
+    "nob": "no",
+    "cmn": "zh",
+    "wuu": "zh",
+    "jp": "ja",
+    "jpn": "ja",
+    "kor": "ko",
+    "eng": "en",
+    "zho": "zh",
+    "chi": "zh",
+}
+
+_FALLBACK_WHISPER_LANGUAGE_CODES: frozenset[str] = frozenset({
+    "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs",
+    "ca", "cs", "cy", "da", "de", "el", "en", "es", "et", "eu", "fa", "fi",
+    "fo", "fr", "gl", "gu", "ha", "haw", "he", "hi", "hr", "ht", "hu", "hy",
+    "id", "is", "it", "ja", "jw", "ka", "kk", "km", "kn", "ko", "la", "lb",
+    "ln", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt",
+    "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt", "ro", "ru",
+    "sa", "sd", "si", "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw",
+    "ta", "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi",
+    "yi", "yo", "zh", "yue",
+})
+
+
+def _get_whisper_supported_languages() -> frozenset[str]:
+    """설치된 faster-whisper Tokenizer의 허용 언어 코드 집합을 반환합니다."""
+    try:
+        from faster_whisper.tokenizer import _LANGUAGE_CODES
+
+        if _LANGUAGE_CODES:
+            return frozenset(_LANGUAGE_CODES)
+    except Exception:
+        pass
+    return _FALLBACK_WHISPER_LANGUAGE_CODES
+
+
+def resolve_whisper_language_code(lang: Optional[str]) -> Optional[str]:
+    """외부/LID 언어 코드를 faster-whisper Tokenizer가 허용하는 코드로 변환합니다.
+
+    - `'auto'`, 빈 문자열 등 미지정 값은 `None`(자체 자동 감지)을 반환합니다.
+    - `'jv'` → `'jw'` 등 Whisper 전용 별칭을 변환합니다.
+    - Whisper가 지원하지 않는 언어 코드(예: VoxLingua107 전용 `'ab'`, `'ceb'` 등)는
+      Tokenizer ValueError 크래시를 막기 위해 경고 후 `None`(자동 감지)으로 폴백합니다.
+    """
+    raw = str(lang or "").strip().lower().replace("_", "-")
+    if not raw or raw in ("auto", "und", "unknown", "none", "null", "zxx", "mul"):
+        return None
+    supported = _get_whisper_supported_languages()
+    if raw in supported:
+        return raw
+    base = raw.split("-", 1)[0].strip()
+    mapped = _WHISPER_LANG_CODE_ALIASES.get(base, base)
+    if mapped in supported:
+        return mapped
+    logger.warning(
+        "faster-whisper 미지원 언어 코드 '%s' → Whisper 자동 감지(auto) 폴백",
+        lang,
+    )
+    return None
+
 
 def is_cuda_runtime_error(exc: BaseException) -> bool:
     """CUDA OOM·컨텍스트 손상(cudaErrorInvalidDevice 등) 예외 여부를 판별합니다."""
@@ -116,9 +185,17 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
         model_name = options.asr_model or preset["model"]
 
         with self._lock:
+            from core.infra.asr.language_detector import (
+                MIN_LANG_LOCK_CONFIDENCE,
+                MIN_RARE_LANG_LOCK_CONFIDENCE,
+                RARE_HALLUCINATED_LANGS,
+                normalize_detected_lang_code,
+            )
+
             model = self._get_or_load_model(model_name, options.device, options.compute_type)
 
-            lang_arg = None if options.source_lang in ("", "auto") else options.source_lang
+            requested_lang_norm = normalize_detected_lang_code(options.source_lang)
+            lang_arg = resolve_whisper_language_code(options.source_lang)
             vad_params = dict(preset.get("vad_parameters", {}))
 
             # Distil-Large-v3 includes valid alignment heads (verified with the
@@ -203,19 +280,12 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                 effective_kwargs["without_timestamps"] = bool(use_batched)
                 if effective_kwargs.get("language") is None:
                     if probed_lang:
-                        effective_kwargs["language"] = probed_lang
+                        effective_kwargs["language"] = resolve_whisper_language_code(probed_lang)
                     elif "distil" in model_name.lower():
                         effective_kwargs["language"] = "en"
                         probed_lang = "en"
                         probed_prob = 1.0
                     else:
-                        from core.infra.asr.language_detector import (
-                            MIN_LANG_LOCK_CONFIDENCE,
-                            MIN_RARE_LANG_LOCK_CONFIDENCE,
-                            RARE_HALLUCINATED_LANGS,
-                            normalize_detected_lang_code,
-                        )
-
                         v_lang, v_prob = self._detect_language_with_vad(curr_model, audio_input, vad_params)
                         v_norm = normalize_detected_lang_code(v_lang)
                         min_req = (
@@ -224,9 +294,13 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                             else MIN_LANG_LOCK_CONFIDENCE
                         )
                         if v_norm and v_prob >= min_req:
-                            effective_kwargs["language"] = v_norm
-                            probed_lang = v_norm
-                            probed_prob = v_prob
+                            whisper_lang = resolve_whisper_language_code(v_norm)
+                            if whisper_lang:
+                                effective_kwargs["language"] = whisper_lang
+                                probed_lang = v_norm
+                                probed_prob = v_prob
+
+                effective_kwargs["language"] = resolve_whisper_language_code(effective_kwargs.get("language"))
 
                 if use_batched:
                     batched = self._get_batched_pipeline(curr_model)
@@ -240,7 +314,9 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                 else:
                     segments_iter, info = curr_model.transcribe(audio_input, **effective_kwargs)
 
-                detected_lang = probed_lang or getattr(info, "language", None) or options.source_lang or "ja"
+                raw_info_lang = getattr(info, "language", None)
+                norm_info_lang = normalize_detected_lang_code(raw_info_lang) if raw_info_lang else ""
+                detected_lang = probed_lang or norm_info_lang or requested_lang_norm or "ja"
                 lang_prob = probed_prob if probed_lang else float(getattr(info, "language_probability", 0.0) or 0.0)
                 if on_detected_language is not None:
                     on_detected_language(detected_lang, lang_prob)

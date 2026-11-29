@@ -334,3 +334,97 @@ def test_live_player_session_locks_language_after_high_confidence_and_consensus(
         assert sess_b.detected_language == "ja"
     finally:
         sess_b.stop()
+
+
+def test_resolve_whisper_language_code_maps_jv_and_fallbacks_unsupported() -> None:
+    """Whisper 토크나이저 규격('jv'→'jw' 등) 변환과 미지원 코드의 auto 폴백을 검증합니다."""
+    from faster_whisper.tokenizer import _LANGUAGE_CODES
+    from core.infra.asr.faster_whisper_adapter import resolve_whisper_language_code
+
+    assert resolve_whisper_language_code("jv") == "jw"
+    assert resolve_whisper_language_code("jv-ID") == "jw"
+    assert resolve_whisper_language_code("jw") == "jw"
+    assert resolve_whisper_language_code("jv") in _LANGUAGE_CODES
+
+    assert resolve_whisper_language_code("iw") == "he"
+    assert resolve_whisper_language_code("in") == "id"
+    assert resolve_whisper_language_code("fil") == "tl"
+    assert resolve_whisper_language_code("nb") == "no"
+    assert resolve_whisper_language_code("jpn") == "ja"
+    assert resolve_whisper_language_code("yue") == "yue"
+
+    assert resolve_whisper_language_code("auto") is None
+    assert resolve_whisper_language_code("") is None
+    assert resolve_whisper_language_code(None) is None
+    assert resolve_whisper_language_code("und") is None
+
+    # VoxLingua107 전용 코드 등 Whisper 미지원 언어는 ValueError 대신 None(auto)으로 폴백
+    for unsupported in ("ab", "ceb", "eo", "gn", "gv", "ia", "sco", "war"):
+        assert resolve_whisper_language_code(unsupported) is None
+
+
+def test_faster_whisper_adapter_translates_jv_to_jw_and_falls_back_unsupported(monkeypatch, tmp_path: Path) -> None:
+    """source_lang='jv' 또는 VAD 감지가 'jw'→'jv'로 정규화되어도 Whisper에는 'jw'를 전달해 오류 없이 동작합니다."""
+    from faster_whisper.tokenizer import _LANGUAGE_CODES
+
+    wave = np.zeros(16000 * 3, dtype=np.float32)
+    seen_whisper_langs: list[Optional[str]] = []
+
+    class _StrictWhisperModel:
+        def transcribe(self, audio_input, **kwargs):
+            lang = kwargs.get("language")
+            if lang is not None and lang not in _LANGUAGE_CODES:
+                raise ValueError(f"'{lang}' is not a valid language code")
+            seen_whisper_langs.append(lang)
+            seg = types.SimpleNamespace(
+                start=0.2,
+                end=1.8,
+                text="Test dialogue",
+                avg_logprob=-0.1,
+                no_speech_prob=0.01,
+                words=[],
+            )
+            info = types.SimpleNamespace(language=lang or "zh", language_probability=0.95)
+            return iter([seg]), info
+
+    adapter = FasterWhisperAsrAdapter(models_cache_dir=tmp_path)
+    monkeypatch.setattr(adapter, "_get_or_load_model", lambda *a, **kw: _StrictWhisperModel())
+    monkeypatch.setattr(adapter, "_load_audio_input", lambda *a, **kw: wave)
+
+    # 케이스 1: LID/상위 계층에서 source_lang='jv'로 고정 전달된 경우 -> Whisper에는 'jw' 전달
+    cb_1: list[tuple[str, float]] = []
+    segs_1 = list(
+        adapter.transcribe_stream(
+            tmp_path / "a.wav",
+            PipelineOptions(video_path=tmp_path / "v.mp4", asr_preset="accurate_v3", source_lang="jv"),
+            on_detected_language=lambda l, p: cb_1.append((l, p)),
+        )
+    )
+    assert seen_whisper_langs[-1] == "jw"
+    assert segs_1[0].language == "jv"
+    assert cb_1[-1][0] == "jv"
+
+    # 케이스 2: source_lang='auto' + VAD 프로브가 ('jw', 0.92) 반환 -> normalize('jw')='jv' 후 Whisper에는 'jw' 전달
+    monkeypatch.setattr(adapter, "_detect_language_with_vad", lambda *a, **kw: ("jw", 0.92))
+    cb_2: list[tuple[str, float]] = []
+    segs_2 = list(
+        adapter.transcribe_stream(
+            tmp_path / "b.wav",
+            PipelineOptions(video_path=tmp_path / "v.mp4", asr_preset="accurate_v3", source_lang="auto"),
+            on_detected_language=lambda l, p: cb_2.append((l, p)),
+        )
+    )
+    assert seen_whisper_langs[-1] == "jw"
+    assert segs_2[0].language == "jv"
+    assert cb_2[-1] == ("jv", 0.92)
+
+    # 케이스 3: Whisper 미지원 코드('ceb') 전달 시 크래시 없이 language=None(auto)로 폴백
+    monkeypatch.setattr(adapter, "_detect_language_with_vad", lambda *a, **kw: (None, 0.0))
+    segs_3 = list(
+        adapter.transcribe_stream(
+            tmp_path / "c.wav",
+            PipelineOptions(video_path=tmp_path / "v.mp4", asr_preset="accurate_v3", source_lang="ceb"),
+        )
+    )
+    assert seen_whisper_langs[-1] is None
+    assert segs_3[0].language == "zh"
