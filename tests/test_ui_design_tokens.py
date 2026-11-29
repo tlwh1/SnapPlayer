@@ -46,9 +46,11 @@ def test_ui_has_no_slop_emojis_and_keeps_empty_stage_actions() -> None:
     found_in_html = sorted({ch for ch in index_html if ch in slop_emojis})
     assert not found_in_html, f"index.html에 이모지 장식이 남아있습니다: {found_in_html}"
 
-    for elem_id in ("emptyBrowseBtn", "emptyPasteBtn", "emptySampleBtn"):
+    for elem_id in ("emptyBrowseBtn", "emptyPasteBtn"):
         assert f'id="{elem_id}"' in index_html, f"빈 화면 액션 버튼 #{elem_id} 이 index.html에 있어야 합니다."
         assert elem_id in app_js, f"#{elem_id} 이벤트 바인딩이 app.js에 있어야 합니다."
+    assert 'id="emptySampleBtn"' not in index_html, "3분 샘플 버튼(#emptySampleBtn)은 폐기되어야 합니다."
+    assert 'id="loadSampleBtn"' not in index_html, "3분 샘플 메뉴(#loadSampleBtn)는 폐기되어야 합니다."
 
 
 def test_dynamic_hud_buttons_lock_width_to_prevent_layout_shift() -> None:

@@ -36,6 +36,77 @@ from core.infra.port_helper import probe_app_health, resolve_server_port
 BASE_DIR = Path(__file__).resolve().parent
 APP_USER_MODEL_ID = "SnapPlayer.Desktop.App.1"
 APP_ICON_PATH = BASE_DIR / "ui" / "app_icon.ico"
+WEBVIEW_PROFILE_DIR = BASE_DIR / "data" / "webview_profile"
+
+
+def _is_pid_running(pid: int | None) -> bool:
+    """대상 OS 프로세스가 아직 살아 있는지 확인합니다."""
+    if not pid or int(pid) <= 0:
+        return False
+    target = int(pid)
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            import ctypes.wintypes as wt
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=False)
+            kernel.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+            kernel.OpenProcess.restype = wt.HANDLE
+            kernel.CloseHandle.argtypes = [wt.HANDLE]
+            kernel.CloseHandle.restype = wt.BOOL
+            # SYNCHRONIZE (0x00100000) | PROCESS_QUERY_LIMITED_INFORMATION (0x1000)
+            handle = kernel.OpenProcess(0x00101000, False, target)
+            if not handle:
+                return False
+            try:
+                import _winapi
+
+                return _winapi.WaitForSingleObject(int(handle), 0) != 0
+            finally:
+                kernel.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(target, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _wait_pid_exit(pid: int | None, timeout: float = 5.0) -> bool:
+    if not _is_pid_running(pid):
+        return True
+    deadline = time.monotonic() + max(0.1, float(timeout))
+    while time.monotonic() < deadline:
+        if not _is_pid_running(pid):
+            return True
+        time.sleep(0.08)
+    return not _is_pid_running(pid)
+
+
+def _takeover_flag_path(state_root: Path, launcher_pid: int) -> Path:
+    return state_root / f"desktop_takeover_{int(launcher_pid)}.flag"
+
+
+def _write_takeover_flag(state_root: Path, launcher_pid: int | None) -> None:
+    if not launcher_pid or int(launcher_pid) <= 0 or int(launcher_pid) == os.getpid():
+        return
+    try:
+        state_root.mkdir(parents=True, exist_ok=True)
+        _takeover_flag_path(state_root, int(launcher_pid)).write_text("1", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _consume_takeover_flag(state_root: Path, launcher_pid: int) -> bool:
+    flag = _takeover_flag_path(state_root, int(launcher_pid))
+    if not flag.is_file():
+        return False
+    try:
+        flag.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return True
 
 
 def ensure_app_icon(icon_path: Path = APP_ICON_PATH) -> Optional[Path]:
@@ -313,7 +384,14 @@ class DesktopAppSession:
         def _focus(native: Any) -> None:
             try:
                 native.Activate()
-                native.Focus()
+                # 부모 Form이 아닌 자식 WebView2 컨트롤만 앞으로/포커스(부모 Form 포커스 시 배경 가림 방지)
+                controls = getattr(native, "Controls", None)
+                if controls is not None:
+                    for i in range(controls.Count):
+                        ctrl = controls[i]
+                        ctrl.Visible = True
+                        ctrl.BringToFront()
+                        ctrl.Focus()
             except Exception:
                 pass
 
@@ -323,6 +401,61 @@ class DesktopAppSession:
                 self.window.evaluate_js("window.focus();")
             except Exception:
                 pass
+
+    def _attach_webview_recovery_guard(self, target_url: str) -> None:
+        """WebView2 렌더러 프로세스 예기치 종료 시 검은 화면 방지를 위해 자동 복구합니다."""
+        if sys.platform != "win32":
+            return
+
+        def _hook(native: Any) -> None:
+            try:
+                controls = getattr(native, "Controls", None)
+                if controls is None:
+                    return
+                for i in range(controls.Count):
+                    ctrl = controls[i]
+                    core = getattr(ctrl, "CoreWebView2", None)
+                    if core is None:
+                        continue
+
+                    def _on_process_failed(_sender: Any, _args: Any) -> None:
+                        if self.allow_destroy or self._closing_started:
+                            return
+                        try:
+                            ctrl.Reload()
+                        except Exception:
+                            try:
+                                self.window.load_url(target_url)
+                            except Exception:
+                                pass
+
+                    core.ProcessFailed += _on_process_failed
+                    ctrl.Visible = True
+                    ctrl.BringToFront()
+                    break
+            except Exception:
+                pass
+
+        self._run_on_ui_thread(_hook)
+
+    def _watch_takeover_or_server_exit(self) -> None:
+        """새 인스턴스 인계 신호 또는 서버 외부 종료 감지 시 현재 창을 안전하게 자동 닫습니다."""
+        self_pid = os.getpid()
+        while not self.allow_destroy and not self._closing_started:
+            if _consume_takeover_flag(self.state_root, self_pid):
+                self.execute_graceful_shutdown()
+                return
+            proc = self.server_proc
+            if proc is not None and proc.poll() is not None:
+                self.cleanup_owner_resources()
+                self.allow_destroy = True
+                if self.window is not None:
+                    try:
+                        self.window.destroy()
+                    except Exception:
+                        pass
+                return
+            time.sleep(0.12)
 
     def _send_win32_nclbutton(self, hit_code: int) -> None:
         if sys.platform != "win32":
@@ -439,11 +572,15 @@ class DesktopAppSession:
                     if not self.restart:
                         self.port = port
                         return f"http://{self.host}:{port}/?desktop=1"
+                    _write_takeover_flag(self.state_root, old_launcher_pid)
                     requested = bool(owner and owner.get("token") and _request_restart(self.host, port, owner["token"]))
                     if not requested:
                         _write_restart_sentinel(self.state_root, old_launcher_pid)
                         _terminate_pid_tree(old_server_pid)
-                    time.sleep(0.25)
+                    if old_launcher_pid and int(old_launcher_pid) != os.getpid():
+                        if not _wait_pid_exit(old_launcher_pid, timeout=4.5):
+                            _terminate_pid_tree(old_launcher_pid)
+                    time.sleep(0.18)
                     continue
                 self.port = port
                 return self._spawn_owned_server(port)
@@ -456,12 +593,15 @@ class DesktopAppSession:
             old_server_pid = (health or {}).get("pid") or (owner or {}).get("server_pid")
             old_launcher_pid = (owner or {}).get("launcher_pid")
             if self.restart and old_launcher_pid and int(old_launcher_pid) != os.getpid():
+                _write_takeover_flag(self.state_root, old_launcher_pid)
                 requested = bool(owner and owner.get("token") and _request_restart(self.host, port, owner["token"]))
                 if not requested:
                     _write_restart_sentinel(self.state_root, old_launcher_pid)
                     _terminate_pid_tree(old_server_pid)
                     _terminate_old_launcher_console(old_launcher_pid)
-                time.sleep(0.3)
+                if not _wait_pid_exit(old_launcher_pid, timeout=4.5):
+                    _terminate_pid_tree(old_launcher_pid)
+                time.sleep(0.18)
                 continue
             if mode == "already_running" and not self.restart:
                 self.port = port
@@ -739,12 +879,17 @@ class WindowBridge:
 def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = None) -> int:
     _set_windows_app_user_model_id()
     icon_path = ensure_app_icon()
+    WEBVIEW_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     session = DesktopAppSession(restart=restart, preferred_port=preferred_port)
     bridge = WindowBridge(session)
 
+    # 창을 열기 전에 기존 창·서버 인계 및 새 서버 준비를 완료해
+    # WebView2 UserDataFolder 경합 및 _LOADING_HTML->load_url 전환 검은 화면을 원천 방지
+    target_url = session._start_or_takeover_server()
+
     window = webview.create_window(
         "SnapPlayer — 실시간 AI 자막 플레이어",
-        html=_LOADING_HTML,
+        url=target_url,
         js_api=bridge,
         width=1360,
         height=860,
@@ -763,29 +908,31 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
         bridge.request_app_close()
         return False
 
+    def _on_shown() -> None:
+        session._apply_win32_window_polish()
+
+    def _on_loaded() -> None:
+        session._attach_webview_recovery_guard(target_url)
+        session._focus_webview()
+
     window.events.closing += _on_closing
-    window.events.loaded += lambda: session._focus_webview()
+    window.events.shown += _on_shown
+    window.events.loaded += _on_loaded
 
     def _bootstrap_worker() -> None:
-        session._apply_win32_window_polish()
-        try:
-            target_url = session._start_or_takeover_server()
-            if not session.allow_destroy and not session._closing_started:
-                window.load_url(target_url)
-        except Exception as exc:
-            err_msg = json.dumps(f"서버 시작 오류: {exc}", ensure_ascii=False)
-            try:
-                window.evaluate_js(
-                    f"document.getElementById('loadingMsg').textContent={err_msg};"
-                )
-            except Exception:
-                pass
+        threading.Thread(
+            target=session._watch_takeover_or_server_exit,
+            daemon=True,
+            name="desktop-takeover-watcher",
+        ).start()
 
     try:
         webview.start(
             _bootstrap_worker,
             gui="edgechromium" if sys.platform == "win32" else None,
             debug=False,
+            private_mode=False,
+            storage_path=str(WEBVIEW_PROFILE_DIR),
             icon=str(icon_path) if icon_path else None,
         )
     finally:

@@ -125,3 +125,13 @@ def test_window_bridge_state_and_fullscreen_toggle(monkeypatch) -> None:
 
     bridge.minimize()
     assert session.window.minimized is True
+
+
+def test_desktop_persistent_profile_and_takeover_flag(tmp_path: Path) -> None:
+    src = (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert "private_mode=False" in src, "WebView2 localStorage 영속화를 위해 private_mode=False여야 합니다."
+    assert "WEBVIEW_PROFILE_DIR" in src and "storage_path=" in src
+
+    desktop_app._write_takeover_flag(tmp_path, 999999)
+    assert desktop_app._consume_takeover_flag(tmp_path, 999999) is True
+    assert desktop_app._consume_takeover_flag(tmp_path, 999999) is False

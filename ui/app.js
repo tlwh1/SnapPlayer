@@ -3425,11 +3425,6 @@ async function loadSystemStatus() {
     syncBufferModeSelection();
     updatePlayerSettingSummary();
 
-    if (data.sample_video_path) {
-      state.sampleVideoPath = data.sample_video_path;
-      el("loadSampleBtn")?.classList.remove("hidden");
-      el("emptySampleBtn")?.classList.remove("hidden");
-    }
     refreshModelsState(false);
   } catch {
     const gpuTextEl = el("gpuPillText");
@@ -11121,11 +11116,6 @@ if (el("playerPathWrap")) {
   window.addEventListener("resize", syncPlayerPathDisplay);
   syncPlayerPathDisplay();
 }
-el("loadSampleBtn").addEventListener("click", () => {
-  if (!state.sampleVideoPath) return;
-  closeRecentVideosMenu();
-  loadAndStartLiveVideo(state.sampleVideoPath);
-});
 let _reprocessTargetPath = "";
 
 function syncReprocessModalFields() {
@@ -12237,10 +12227,6 @@ if (el("liveEmptyState")) {
   el("emptyPasteBtn")?.addEventListener("click", (e) => {
     e.stopPropagation();
     void pasteAndStartLiveVideo();
-  });
-  el("emptySampleBtn")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    el("loadSampleBtn")?.click();
   });
 }
 
