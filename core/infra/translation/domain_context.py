@@ -164,18 +164,23 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
         label_en="Medicine, Biology & Health",
         label_ko="의학·생물·건강",
         keywords_re=re.compile(
-            r"\b(?:medical|doctor|patient|hospital|biology|bacteria|virus|vaccine|"
-            r"cell|cells|tissue|diagnosis|symptom|protein|dna|rna|gene|clinical|pathology)\b",
+            r"\b(?:medical|doctor|patient|hospital|biology|anatomy|physiology|metabolism|"
+            r"bacteria|virus|vaccine|cell|cells|tissue|tissues|organ|organs|heart|lungs|"
+            r"brain|blood|muscle|muscles|bone\s+marrow|marrow|enzyme|enzymes|lactic\s+acid|"
+            r"oxygen|glucose|death|dying|diagnosis|symptom|protein|dna|rna|mrna|gene|genes|"
+            r"clinical|pathology|survival\s+program)\b",
             re.IGNORECASE,
         ),
         anchors=(
+            _anchor("translating DNA", r"\btranslat(?:e|es|ed|ing)\s+(?:your\s+|the\s+)?(?:dna|rna|mrna|genes?)\b", "단백질 합성/유전자 발현(분자생물학 translation, NEVER '번역')"),
             _anchor("culture", r"\b(?:bacterial|cell|blood)?\s*culture\b", "배양/배양균(NEVER '문화')"),
             _anchor("strain", r"\bstrains?\b", "변종/균주 또는 근육 염좌(NEVER '긴장')"),
             _anchor("positive/negative", r"\b(?:tested?\s+)?(?:positive|negative)\b", "양성/음성 판정"),
+            _anchor("degenerates", r"\bdegenerat(?:e|es|ed|ing)\b", "변성·손상되다/퇴화하다"),
             _anchor("cell", r"\bcells?\b", "세포"),
             _anchor("carrier", r"\bcarriers?\b", "보균자/운반체"),
         ),
-        style_hint_ko="Use accurate Korean medical/biological terms (배양, 변종, 세포, 양성/음성).",
+        style_hint_ko="Use accurate Korean medical/biological terms (배양, 변종, 세포, 효소, 유전자 발현/단백질 합성, 양성/음성).",
     ),
     DomainProfile(
         domain_id="gaming",
@@ -218,7 +223,7 @@ def classify_media_domain(
     clean_title = _CLEAN_TITLE_SPACE_RE.sub(" ", str(title or "").strip())
     clean_ctx = _CLEAN_TITLE_SPACE_RE.sub(" ", str(media_context or "").strip())
     sample_blob = _CLEAN_TITLE_SPACE_RE.sub(
-        " ", " ".join(str(line or "").strip() for line in sample_lines[:16] if line)
+        " ", " ".join(str(line or "").strip() for line in sample_lines[:64] if line)
     )
     if not (clean_title or clean_ctx or sample_blob):
         return None
@@ -254,10 +259,11 @@ def format_topic_context_block(
     clean_title = _CLEAN_TITLE_SPACE_RE.sub(" ", str(video_title or "").strip())[:140]
     clean_premise = _CLEAN_TITLE_SPACE_RE.sub(" ", str(topic_premise or "").strip())[:180]
     src_list = [str(line or "").strip() for line in source_lines if str(line or "").strip()]
+    merged_samples = tuple(dict.fromkeys([*(str(x or "").strip() for x in sample_lines[:48]), *src_list[:24]]))
     profile = classify_media_domain(
         title=clean_title,
         media_context=media_context,
-        sample_lines=tuple(sample_lines) or tuple(src_list[:12]),
+        sample_lines=merged_samples,
     )
     if not clean_title and not clean_premise and profile is None:
         return ""

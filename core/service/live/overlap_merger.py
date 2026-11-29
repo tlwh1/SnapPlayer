@@ -83,7 +83,10 @@ def _analyze_overlap_duplicate(
         ex_tier = str(getattr(existing, "tier", "") or "")
         cand_tr = str(getattr(cand, "translated_text", "") or "").strip()
         ex_tr = str(getattr(existing, "translated_text", "") or "").strip()
-        is_translation_upgrade = bool(
+        cand_dub = str(getattr(cand, "dub_text", "") or "").strip()
+        ex_dub = str(getattr(existing, "dub_text", "") or "").strip()
+        is_dub_upgrade = bool(cand_dub and cand_dub != ex_dub)
+        is_translation_upgrade = is_dub_upgrade or bool(
             cand_tr
             and cand_tr != ex_tr
             and (
@@ -228,6 +231,8 @@ def merge_candidate_segments(
                 replace_target.source_text = cand.source_text
                 replace_target.translated_text = cand.translated_text
                 replace_target.translation_cache_key = cand.translation_cache_key
+                if getattr(cand, "dub_text", ""):
+                    replace_target.dub_text = cand.dub_text
                 if cand.tier:
                     replace_target.tier = cand.tier
                 if getattr(cand, "speaker", ""):

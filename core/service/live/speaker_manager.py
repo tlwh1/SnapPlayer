@@ -6,11 +6,16 @@ import re
 import tempfile
 import threading
 import wave
+from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from core.domain.models import SavedSessionState, SubtitleSegment
+from core.infra.asr.segment_prosody import (
+    SpeakerProsodyBaseline,
+    extract_raw_segment_prosody,
+)
 from core.infra.asr.speaker_diarizer import OnlineSpeakerClusterer
 from core.infra.asr.vad_segmenter import (
     compute_chunk_speech_profile,
@@ -148,6 +153,9 @@ class LiveSpeakerCoordinator:
     ) -> None:
         self._s = session
         self._get_embedder = embedder_getter
+        self._prosody_baseline = SpeakerProsodyBaseline()
+        self._prosody_lock = threading.Lock()
+        self._prosody_cache: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
 
     def tts_ref_dir(self) -> Path:
         base = self._s._settings.resolve_path(self._s._settings.temp_dir) / "tts_refs" / self._s.session_id
@@ -604,6 +612,64 @@ class LiveSpeakerCoordinator:
             }
             self._s._speaker_refs[key] = info
             return dict(info)
+
+    def get_tts_segment_prosody(
+        self,
+        speaker: str = "",
+        *,
+        segment_start_sec: float,
+        segment_end_sec: float,
+    ) -> Optional[dict[str, Any]]:
+        """원음 발화 구간의 실길이·상대 피치·음량 강약 및 감정 톤을 추출해 반환합니다."""
+        s0 = max(0.0, float(segment_start_sec))
+        s1 = max(s0 + 0.15, float(segment_end_sec))
+        dur = min(14.0, s1 - s0)
+        if dur < 0.25:
+            return None
+
+        spk_key = (speaker or "S1").strip().upper() or "S1"
+        cache_key = (spk_key, int(round(s0 * 100.0)), int(round(s1 * 100.0)))
+        with self._prosody_lock:
+            hit = self._prosody_cache.get(cache_key)
+            if hit is not None:
+                self._prosody_cache.move_to_end(cache_key)
+                return dict(hit)
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix=f"substream_prosody_{self._s.session_id}_",
+                suffix=".wav",
+                dir=str(self.tts_ref_dir()),
+                delete=False,
+            ) as tf:
+                tmp_path = Path(tf.name)
+            try:
+                extracted = self._s._extract_wav_with_refresh(
+                    tmp_path,
+                    audio_filter=None,
+                    start_sec=s0,
+                    duration_sec=dur,
+                )
+                if extracted is None or not Path(extracted).is_file():
+                    return None
+                pcm, sr = read_wav_pcm_float32(Path(extracted))
+                if pcm.size <= 0:
+                    return None
+                raw = extract_raw_segment_prosody(pcm, sr)
+                resolved = self._prosody_baseline.observe_and_resolve(spk_key, raw).to_dict()
+                with self._prosody_lock:
+                    self._prosody_cache[cache_key] = resolved
+                    while len(self._prosody_cache) > 256:
+                        self._prosody_cache.popitem(last=False)
+                return dict(resolved)
+            finally:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        except Exception as exc:
+            logger.debug("원음 프로소디 추출 스킵 (%.2f~%.2fs): %s", s0, s1, exc)
+            return None
 
     def build_speaker_clusterer(self) -> OnlineSpeakerClusterer:
         cache_dir = None

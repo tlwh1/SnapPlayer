@@ -5115,6 +5115,7 @@ function ensureTtsDubber() {
       return Number.isFinite(gen) && gen >= 0 ? gen : null;
     },
     closedLoopRecompress: Boolean(state.liveTelemetry?.closed_loop_dubbing ?? prefs.closedLoopDubbing),
+    closedLoopMinRequiredSpeed: 1.22,
     isochronousMode: Boolean(state.liveTelemetry?.isochronous_dubbing ?? prefs.isochronousDubbing),
     enabled: false, // 페이지 최초 로드는 항상 대기 후 사용자/초기화 시 활성화
     engine: prefs.engine,

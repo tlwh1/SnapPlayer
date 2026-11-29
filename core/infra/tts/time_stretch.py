@@ -183,3 +183,72 @@ def wsola_time_stretch(
     if peak > 0.98:
         result *= 0.98 / peak
     return result.astype(np.float32, copy=False)
+
+
+def pitch_shift_preserving_duration(
+    samples: np.ndarray,
+    sample_rate: int,
+    semitones: float,
+) -> np.ndarray:
+    """음성 길이(duration)를 유지한 채 안전 대역(±2.2 semitones) 내에서 피치를 이동합니다."""
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size < 256 or sample_rate <= 0:
+        return arr
+    safe_st = max(-2.2, min(2.2, float(semitones or 0.0)))
+    if abs(safe_st) < 0.15:
+        return arr
+
+    pitch_factor = float(2.0 ** (safe_st / 12.0))
+    # 길이를 먼저 1/pitch_factor 배속 WSOLA로 늘리거나 줄인 뒤 원샘플 수로 선형 리샘플링하면 길이 불변+피치 이동
+    stretched = wsola_time_stretch(arr, sample_rate, 1.0 / pitch_factor)
+    if stretched.size < 32:
+        return arr
+
+    src_x = np.linspace(0.0, float(stretched.size - 1), num=arr.size, dtype=np.float64)
+    shifted = np.interp(src_x, np.arange(stretched.size, dtype=np.float64), stretched).astype(np.float32)
+    peak = float(np.max(np.abs(shifted))) if shifted.size else 0.0
+    if peak > 0.98:
+        shifted *= 0.98 / peak
+    return shifted
+
+
+def apply_rms_gain_db(
+    samples: np.ndarray,
+    gain_db: float,
+    *,
+    max_peak: float = 0.96,
+) -> np.ndarray:
+    """안전 범위(-3.0~+2.5 dB) 내 음량 강약을 조절하고 소프트 리미터로 클리핑을 방지합니다."""
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0:
+        return arr
+    safe_db = max(-3.0, min(2.5, float(gain_db or 0.0)))
+    if abs(safe_db) < 0.25:
+        return arr
+
+    scaled = arr * float(10.0 ** (safe_db / 20.0))
+    ceiling = max(0.5, min(0.99, float(max_peak)))
+    peak = float(np.max(np.abs(scaled)))
+    if peak > ceiling:
+        knee = ceiling * 0.85
+        headroom = max(1e-4, ceiling - knee)
+        abs_s = np.abs(scaled)
+        over = abs_s > knee
+        if np.any(over):
+            sign = np.sign(scaled[over])
+            compressed = knee + headroom * np.tanh((abs_s[over] - knee) / headroom)
+            scaled = scaled.copy()
+            scaled[over] = sign * compressed
+    return scaled.astype(np.float32, copy=False)
+
+
+def apply_prosody_contour(
+    samples: np.ndarray,
+    sample_rate: int,
+    *,
+    pitch_shift_st: float = 0.0,
+    gain_db: float = 0.0,
+) -> np.ndarray:
+    """음성 클립 길이를 유지하면서 상대 피치와 강약 다이내믹을 순차 반영합니다."""
+    out = pitch_shift_preserving_duration(samples, sample_rate, pitch_shift_st)
+    return apply_rms_gain_db(out, gain_db)

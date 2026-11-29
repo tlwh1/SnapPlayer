@@ -21,7 +21,11 @@ from core.infra.tts.pronunciation_ko import (
     sub_with_korean_josa,
 )
 from core.infra.tts.registry import TtsEngineRegistry
-from core.infra.tts.time_stretch import compact_internal_pauses, wsola_time_stretch
+from core.infra.tts.time_stretch import (
+    apply_prosody_contour,
+    compact_internal_pauses,
+    wsola_time_stretch,
+)
 from core.logger import get_logger
 
 
@@ -425,6 +429,8 @@ class TtsDubbingService:
         instruct: Optional[str] = None,
         emotion_prompt: Optional[str] = None,
         emotion_alpha: float = 0.6,
+        pitch_shift_st: float = 0.0,
+        gain_db: float = 0.0,
         custom_pronunciations: Optional[Mapping[str, str]] = None,
     ) -> Optional[TtsClipResult]:
         """텍스트를 더빙용 WAV 클립으로 합성합니다. 비언어/빈 자막이면 None을 반환합니다."""
@@ -452,6 +458,8 @@ class TtsDubbingService:
         clean_instruct = str(instruct or "")
         clean_emo = str(emotion_prompt or "")
         safe_emo_alpha = round(max(0.0, min(1.0, float(emotion_alpha))), 2)
+        safe_pitch_st = round(max(-2.2, min(2.2, float(pitch_shift_st or 0.0))), 2)
+        safe_gain_db = round(max(-3.0, min(2.5, float(gain_db or 0.0))), 2)
 
         cache_key = (
             clean_engine,
@@ -467,6 +475,8 @@ class TtsDubbingService:
             clean_instruct,
             clean_emo,
             safe_emo_alpha if clean_emo else 0.0,
+            safe_pitch_st,
+            safe_gain_db,
             clean_text,
         )
         cached = self._cache_get(cache_key)
@@ -650,6 +660,14 @@ class TtsDubbingService:
                                 trimmed = stretched
                                 active_dur = trimmed.size / float(sr)
                                 applied_speed = target_speed
+
+            if (abs(safe_pitch_st) >= 0.15 or abs(safe_gain_db) >= 0.25) and trimmed.size >= 256:
+                trimmed = apply_prosody_contour(
+                    trimmed,
+                    sr,
+                    pitch_shift_st=safe_pitch_st,
+                    gain_db=safe_gain_db,
+                )
 
             wav_bytes = encode_wav_pcm16(trimmed, sr)
             synth_elapsed_ms = max(0.0, (time.perf_counter() - t_synth_start) * 1000.0)

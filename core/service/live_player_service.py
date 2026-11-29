@@ -692,6 +692,27 @@ class LivePlayerSession:
             segment_end_sec=segment_end_sec,
         )
 
+    def get_tts_segment_prosody(
+        self,
+        speaker: str = "",
+        *,
+        segment_start_sec: float,
+        segment_end_sec: float,
+    ) -> Optional[dict[str, Any]]:
+        """더빙 구간 원음의 상대 피치·강약 다이내믹·감정 톤 정보를 반환합니다."""
+        return self._speaker_coord.get_tts_segment_prosody(
+            speaker,
+            segment_start_sec=segment_start_sec,
+            segment_end_sec=segment_end_sec,
+        )
+
+    def _resolve_dub_duration_predictor(self):
+        """등시성/폐루프 더빙 활성화 시 Supertonic 1.0x 길이 예측기를 반환합니다."""
+        pred = getattr(self, "_dub_duration_predictor", None)
+        if pred is not None and (self._closed_loop_enabled or self._isochronous_enabled):
+            return pred
+        return None
+
     def _build_saved_state_locked(self, *, is_completed: Optional[bool] = None) -> SavedSessionState:
         return self._persistence.build_saved_state_locked(is_completed=is_completed)
 
@@ -3181,6 +3202,7 @@ class LivePlayerSession:
                     merge_clause_pairs=True,
                     cancel_check=lambda: self._is_stale(epoch_gen),
                     allow_unresolved_fallback=True,
+                    dub_duration_predictor=self._resolve_dub_duration_predictor(),
                 )
                 with self._cond:
                     self._consecutive_translation_failures = 0
@@ -4219,6 +4241,7 @@ class LivePlayerSession:
                         merge_clause_pairs=True,
                         cancel_check=lambda: self._is_stale(plan.epoch_gen),
                         allow_unresolved_fallback=True,
+                        dub_duration_predictor=self._resolve_dub_duration_predictor(),
                     )
                     with self._cond:
                         self._consecutive_translation_failures = 0

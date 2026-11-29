@@ -1581,7 +1581,7 @@
       if (!closedLoopRecompress || engine !== "supertonic" || !sid || !seg?.source_text ||
           seg.dub_text || !(slot >= 0.45) || condenseInflightCount > 0) return "";
       const spokenUnits = (text.match(/[가-힣A-Za-z0-9]/gu) || []).length;
-      if (spokenUnits <= 10 || spokenUnits / (5.5 * speed) < slot * 1.23) return "";
+      if (spokenUnits <= 10 || spokenUnits / (5.5 * speed) < slot * 1.15) return "";
       const video = getVideo();
       if (!video) return "";
       const leadSeconds = () => {

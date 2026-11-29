@@ -266,6 +266,13 @@ tts_dubbing_service = TtsDubbingService(
     tts_registry,
     max_cache_bytes=settings.tts_cache_max_bytes,
 )
+player_manager.set_dub_duration_predictor(
+    lambda text: tts_dubbing_service.predict_supertonic_duration(
+        text,
+        voice_id=settings.default_tts_voice,
+        speed=1.0,
+    )
+)
 vocal_separator_registry = VocalSeparatorRegistry(
     model_dir=settings.resolve_path(settings.models_cache_dir) / "vocal_separation",
     roformer_model=settings.vocal_separation_model,

@@ -376,6 +376,7 @@ class Qwen3TtsAdapter(TtsEngineInterface):
                     ref_text=str(ref_text or ""),
                     ref_cache_key=str(ref_cache_key or ref_audio_path),
                     xvec_only=True,
+                    instruct=instruct or "",
                 )
             else:
                 # 참조 클립이 아직 준비되지 않은 미리듣기/초기 구간은 성별 맞춤 CustomVoice로 안전 폴백

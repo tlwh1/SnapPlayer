@@ -78,6 +78,14 @@ class LivePlayerManager:
         self._lock = threading.Lock()
         self._sessions: dict[str, "LivePlayerSession"] = {}
         self._previous_source_snapshots: dict[str, dict[str, Any]] = {}
+        self._dub_duration_predictor: Optional[Callable[[str], Optional[float]]] = None
+
+    def set_dub_duration_predictor(
+        self,
+        predictor: Optional[Callable[[str], Optional[float]]],
+    ) -> None:
+        """번역 청크 완료 시 더빙 전용 대사(`dub_text`) 길이 예측기를 연결합니다."""
+        self._dub_duration_predictor = predictor
 
     @property
     def audio_extractor(self) -> AudioExtractorInterface:
@@ -303,6 +311,8 @@ class LivePlayerManager:
             preloaded_source_label=preloaded_source_label,
             preloaded_restore_state=preloaded_restore_state,
         )
+        if self._dub_duration_predictor is not None:
+            session._dub_duration_predictor = self._dub_duration_predictor
         with self._lock:
             for existing in self._sessions.values():
                 if not existing.stop_flag:

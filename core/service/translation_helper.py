@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import inspect
 import json
@@ -43,6 +44,7 @@ from core.infra.translation.prompt_utils import (
     build_json_dubbing_condense_messages,
     build_korean_bleed_repair_messages,
     build_subtitle_json_schema,
+    repair_asr_subword_splits,
     count_spoken_chars,
     find_dubbing_overbudget_items,
     glossary_digest,
@@ -55,7 +57,11 @@ from core.infra.translation.prompt_utils import (
     clean_translation_response,
     TranslationResponseError,
 )
-from core.infra.translation.register_consistency import SpeakerRegisterTracker, normalize_casual_address
+from core.infra.translation.register_consistency import (
+    SpeakerRegisterTracker,
+    detect_korean_register,
+    normalize_casual_address,
+)
 from core.infra.translation.scheduling import BACKGROUND, LIVE, WorkCancelled
 from core.infra.translation.terminology_ko import correct_korean_translation_calques
 
@@ -499,6 +505,7 @@ def condense_dubbing_candidate(
     glossary: str = "",
     expected_register: Optional[str] = None,
     min_required_speed: float = 1.35,
+    margin_sec: Optional[float] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
     duration_predictor: Optional[Callable[[str], float | None]] = None,
 ) -> dict[str, Any]:
@@ -554,7 +561,8 @@ def condense_dubbing_candidate(
                 return outcome
 
     # Reserve the uncertainty margin for the more expensive model call.
-    if duration_predictor is not None and raw_duration_sec < slot_budget_sec * min_required_speed + 0.15:
+    eff_margin = 0.15 if margin_sec is None else max(0.0, float(margin_sec))
+    if duration_predictor is not None and raw_duration_sec < slot_budget_sec * min_required_speed + eff_margin:
         return {"accepted": False, "dub_text": cur, "reason": "within_budget", "risks": []}
     if translator is None:
         return {"accepted": False, "dub_text": cur, "reason": "translator_unavailable", "risks": []}
@@ -619,6 +627,79 @@ def condense_dubbing_candidate(
     if outcome["accepted"] and not improves_duration(outcome):
         return {"accepted": False, "dub_text": cur, "reason": "insufficient_predicted_gain", "risks": []}
     return outcome
+
+
+def _segment_effective_slot_cap(seg: SubtitleSegment, next_seg: Optional[SubtitleSegment]) -> float:
+    slot_dur = max(0.25, float(seg.end_sec) - float(seg.start_sec))
+    if next_seg is None:
+        return round(slot_dur + 0.75, 3)
+    gap = max(0.0, float(next_seg.start_sec) - float(seg.end_sec))
+    borrow = min(0.80, max(0.0, gap * 0.72 - 0.06))
+    return round(max(0.45, slot_dur + borrow), 3)
+
+
+def enrich_segments_with_dub_text(
+    segments: list[SubtitleSegment],
+    *,
+    translator: Optional[TranslatorInterface],
+    duration_predictor: Callable[[str], float | None],
+    source_lang: str = "en",
+    target_lang: str = "ko",
+    glossary: str = "",
+    register_tracker: Optional[SpeakerRegisterTracker] = None,
+    min_required_speed: float = 1.22,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> tuple[list[SubtitleSegment], list[int]]:
+    """화면 자막(`translated_text`)은 보존한 채 슬롯 초과 구간의 더빙 전용 대사(`dub_text`)만 선제 생성합니다."""
+    if not segments or not (target_lang or "").strip().lower().startswith("ko"):
+        return segments, []
+
+    updated = list(segments)
+    changed_positions: list[int] = []
+    norm_glossary = normalize_glossary(glossary)
+    for pos, seg in enumerate(segments):
+        if cancel_check is not None and cancel_check():
+            break
+        if getattr(seg, "dub_text", "") or not str(seg.translated_text or "").strip():
+            continue
+        flat_trn = re.sub(r"\s*\n\s*", " ", seg.translated_text).strip()
+        if not flat_trn:
+            continue
+        nxt = segments[pos + 1] if pos + 1 < len(segments) else None
+        slot_cap = _segment_effective_slot_cap(seg, nxt)
+        if slot_cap < 0.45:
+            continue
+        pred_raw = duration_predictor(flat_trn)
+        if pred_raw is None or pred_raw <= 0.0:
+            continue
+        if (pred_raw / slot_cap) < float(min_required_speed):
+            continue
+
+        expected_reg = None
+        if register_tracker is not None:
+            expected_reg = register_tracker.get_register_hint(getattr(seg, "speaker", ""))
+        if expected_reg is None and (target_lang or "").strip().lower().startswith("ko"):
+            expected_reg = detect_korean_register(flat_trn)
+        outcome = condense_dubbing_candidate(
+            source_text=seg.source_text,
+            current_text=flat_trn,
+            slot_budget_sec=slot_cap,
+            raw_duration_sec=pred_raw,
+            translator=translator,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            glossary=norm_glossary,
+            expected_register=expected_reg,
+            min_required_speed=float(min_required_speed),
+            margin_sec=0.0,
+            cancel_check=cancel_check,
+            duration_predictor=duration_predictor,
+        )
+        dub_cand = str(outcome.get("dub_text") or "").strip()
+        if outcome.get("accepted") and dub_cand and dub_cand != flat_trn:
+            updated[pos] = replace(seg, dub_text=dub_cand)
+            changed_positions.append(pos)
+    return updated, changed_positions
 
 
 def _assess_dubbing_candidate(
@@ -721,6 +802,8 @@ def translate_chunk_with_cache(
     work_priority: int = LIVE,
     cancel_check: Optional[Callable[[], bool]] = None,
     allow_unresolved_fallback: bool = False,
+    dub_duration_predictor: Optional[Callable[[str], float | None]] = None,
+    dub_min_required_speed: float = 1.22,
 ) -> list[SubtitleSegment]:
     """캐시를 우선 조회한 뒤 미스된 대사만 번역기에 전달하고, 서브배치 완료 즉시 부분 스트리밍 콜백을 호출합니다."""
     if cancel_check is not None and cancel_check():
@@ -750,7 +833,11 @@ def translate_chunk_with_cache(
             on_partial_translated(passthrough_out)
         return passthrough_out
     norm_glossary = normalize_glossary(glossary)
-    chunk_src_texts = [s.text for s in asr_chunk if getattr(s, "text", None)]
+    chunk_src_texts = [
+        repair_asr_subword_splits(s.text, source_lang=source_lang)
+        for s in asr_chunk
+        if getattr(s, "text", None)
+    ]
     if term_ledger is not None and chunk_src_texts:
         ledger_block = term_ledger.format_glossary_for_source(
             chunk_src_texts,
@@ -939,7 +1026,7 @@ def translate_chunk_with_cache(
                         hit_indices.add(idx)
                         continue
         missing_indices.append(idx)
-        missing_texts.append(seg.text)
+        missing_texts.append(repair_asr_subword_splits(seg.text, source_lang=source_lang))
 
     if hit_indices and register_tracker is not None:
         sorted_hits = sorted(hit_indices)
@@ -970,7 +1057,7 @@ def translate_chunk_with_cache(
                 for idx in missing_indices
             ]
         )
-        call_texts = [item.source_text for item in plan]
+        call_texts = [repair_asr_subword_splits(item.source_text, source_lang=source_lang) for item in plan]
         call_hints = [item.hint for item in plan]
 
         def _expand_plan_output(plan_pos: int, text_val: str) -> list[tuple[int, str]]:
@@ -1532,9 +1619,23 @@ def translate_chunk_with_cache(
                     emitted_indices.add(idx)
             if not_sent:
                 on_partial_translated([sub])
+    if dub_duration_predictor is not None and out and not (cancel_check is not None and cancel_check()):
+        out, dub_changed = enrich_segments_with_dub_text(
+            out,
+            translator=translator,
+            duration_predictor=dub_duration_predictor,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            glossary=norm_glossary,
+            register_tracker=register_tracker,
+            min_required_speed=float(dub_min_required_speed or 1.22),
+            cancel_check=cancel_check,
+        )
+        if dub_changed and on_partial_translated is not None:
+            on_partial_translated([out[pos] for pos in dub_changed])
     if term_ledger is not None and out:
         term_ledger.observe_translated_pair_batch(
-            [s.source_text for s in out],
+            [repair_asr_subword_splits(s.source_text, source_lang=source_lang) for s in out],
             [s.translated_text for s in out],
             source_lang=source_lang,
             target_lang=target_lang,

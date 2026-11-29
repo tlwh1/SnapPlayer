@@ -58,6 +58,61 @@ def glossary_digest(glossary: Optional[str]) -> str:
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
 
 
+_ASR_BROKEN_FRAGMENTS = (
+    "tion",
+    "sion",
+    "ness",
+    "zing",
+    "ies",
+    "ves",
+    "zed",
+    "dge",
+    "ks",
+    "ts",
+    "ps",
+    "ds",
+    "gs",
+    "bs",
+    "vs",
+    "es",
+    "ch",
+    "sh",
+    "th",
+    "ng",
+    "nk",
+    "ck",
+)
+_ASR_FUNC_LEFT_SKIP = frozenset(
+    {
+        "a", "an", "as", "at", "be", "by", "do", "go", "he", "if", "in", "is", "it",
+        "me", "my", "no", "of", "on", "or", "so", "to", "up", "us", "we",
+        "all", "and", "are", "but", "can", "for", "get", "had", "has", "her", "him",
+        "his", "how", "new", "not", "now", "one", "our", "out", "see", "she", "the",
+        "too", "two", "was", "way", "who", "why", "you",
+    }
+)
+_ASR_SUBWORD_SPLIT_RE = re.compile(
+    r"\b([A-Za-z]{2,})\s+(" + "|".join(_ASR_BROKEN_FRAGMENTS) + r")\b"
+)
+
+
+def repair_asr_subword_splits(text: str, *, source_lang: str = "en") -> str:
+    """ASR BPE/자모 분절로 공백이 잘못 끼어든 비단어 어미('Jer ks'→'Jerks')만 안전하게 복구합니다."""
+    clean = str(text or "")
+    lang_head = (source_lang or "").strip().lower().split("-", 1)[0]
+    if not clean or (lang_head not in ("", "en", "auto")):
+        return clean
+
+    def _join_if_fragment(m: re.Match[str]) -> str:
+        left = m.group(1)
+        right = m.group(2)
+        if left.lower() in _ASR_FUNC_LEFT_SKIP:
+            return m.group(0)
+        return f"{left}{right}"
+
+    return _ASR_SUBWORD_SPLIT_RE.sub(_join_if_fragment, clean)
+
+
 def parse_numbered_output(raw_text: str, expected_count: int) -> Optional[list[str]]:
     """`1. ...`, `2. ...` 형식의 번호 매긴 LLM 응답을 줄 수에 맞게 파싱합니다."""
     mapped: dict[int, str] = {}

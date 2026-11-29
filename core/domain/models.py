@@ -103,6 +103,7 @@ class SubtitleSegment:
     speaker_gender: str = ""
     voice_id: str = ""
     speech_onset_sec: Optional[float] = None
+    dub_text: str = ""
     # Internal provenance for deferred refinement; never exported in JSON/SRT.
     translation_cache_key: str = field(default="", repr=False, compare=False)
 
@@ -128,6 +129,8 @@ class SubtitleSegment:
         }
         if self.speech_onset_sec is not None:
             payload["speech_onset_sec"] = round(float(self.speech_onset_sec), 3)
+        if self.dub_text:
+            payload["dub_text"] = self.dub_text
         return payload
 
 

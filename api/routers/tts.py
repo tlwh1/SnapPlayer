@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import time
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -165,6 +166,20 @@ async def warmup_tts_engine(engine: Optional[str] = Query(default=None)) -> dict
     return {"ok": True, **info}
 
 
+def _session_pronunciations(srv: Any, session_id: Optional[str], sess: Any, lang: str) -> dict[str, str]:
+    pronunciations = dict(srv.tts_pronunciation_resolver.get_session_map(session_id) or {})
+    options = getattr(sess, "options", None)
+    source_lang = str(getattr(sess, "detected_language", "") or getattr(options, "source_lang", "auto") or "auto")
+    lexicon = getattr(srv, "lexicon_service", None)
+    if lexicon is not None:
+        pronunciations.update(lexicon.build_tts_pronunciation_map(
+            target_lang=lang,
+            source_lang=source_lang,
+            media_identity=str(getattr(options, "video_path", "") or ""),
+        ) or {})
+    return pronunciations
+
+
 @router.post("/api/tts/synthesize")
 async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Response:
     """단일 자막 문장을 한국어 더빙 WAV(PCM16)로 즉시 합성해 반환합니다."""
@@ -177,22 +192,7 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
     ref_cache_key = ""
 
     sess = srv.player_manager.get_session(req.session_id) if req.session_id else None
-    session_pronunciations = srv.tts_pronunciation_resolver.get_session_map(req.session_id)
-    media_id = str(getattr(getattr(sess, "options", None), "video_path", "") or "") if sess is not None else ""
-    src_lang = str(getattr(sess, "detected_language", "") or getattr(getattr(sess, "options", None), "source_lang", "auto") or "auto") if sess is not None else "auto"
-    lexicon_pronunciations = (
-        srv.lexicon_service.build_tts_pronunciation_map(
-            target_lang=req.lang,
-            source_lang=src_lang,
-            media_identity=media_id,
-        )
-        if hasattr(srv, "lexicon_service") and srv.lexicon_service is not None
-        else {}
-    )
-    # 사용자 통합 사전(Lexicon) 발음이 세션 자동 추론 발음보다 항상 최우선 적용됨
-    custom_pronunciations = dict(session_pronunciations or {})
-    if lexicon_pronunciations:
-        custom_pronunciations.update(lexicon_pronunciations)
+    custom_pronunciations = _session_pronunciations(srv, req.session_id, sess, req.lang)
     if (req.lang or "ko").strip().lower().startswith("ko") and sess is not None:
         preview_norm = normalize_tts_text(
             req.text,
@@ -217,6 +217,31 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
         span = float(req.segment_end_sec) - float(req.segment_start_sec)
         if span >= 0.45:
             eff_target_dur = round(span, 3)
+
+    pitch_shift_st = 0.0
+    gain_db = 0.0
+    eff_instruct = req.instruct
+    if (
+        sess is not None
+        and req.segment_start_sec is not None
+        and req.segment_end_sec is not None
+        and hasattr(sess, "get_tts_segment_prosody")
+    ):
+        try:
+            prosody_info = await asyncio.to_thread(
+                sess.get_tts_segment_prosody,
+                req.speaker or "",
+                segment_start_sec=float(req.segment_start_sec),
+                segment_end_sec=float(req.segment_end_sec),
+            )
+            if isinstance(prosody_info, dict):
+                pitch_shift_st = float(prosody_info.get("pitch_shift_st") or 0.0)
+                gain_db = float(prosody_info.get("gain_db") or 0.0)
+                if not eff_instruct and prosody_info.get("qwen_instruct"):
+                    eff_instruct = str(prosody_info["qwen_instruct"])
+        except Exception:
+            pitch_shift_st = 0.0
+            gain_db = 0.0
     if req.isochronous_mode is not None:
         eff_iso = bool(req.isochronous_mode)
     elif sess is not None:
@@ -248,9 +273,11 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
                     ref_text=ref_text,
                     ref_cache_key=ref_cache_key,
                     speaker_gender=req.speaker_gender or "",
-                    instruct=req.instruct,
+                    instruct=eff_instruct,
                     emotion_prompt=req.emotion_prompt,
                     emotion_alpha=req.emotion_alpha,
+                    pitch_shift_st=pitch_shift_st,
+                    gain_db=gain_db,
                     custom_pronunciations=custom_pronunciations,
                 )
         else:
@@ -270,9 +297,11 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
                 ref_text=ref_text,
                 ref_cache_key=ref_cache_key,
                 speaker_gender=req.speaker_gender or "",
-                instruct=req.instruct,
+                instruct=eff_instruct,
                 emotion_prompt=req.emotion_prompt,
                 emotion_alpha=req.emotion_alpha,
+                pitch_shift_st=pitch_shift_st,
+                gain_db=gain_db,
                 custom_pronunciations=custom_pronunciations,
             )
     except HTTPException:
@@ -326,6 +355,41 @@ async def condense_dubbing_text_endpoint(req: TtsCondenseDubRequest) -> dict[str
             "generation_id": cur_gen,
         }
 
+    def decline(reason: str) -> dict[str, Any]:
+        return {
+            "ok": True, "accepted": False, "dub_text": req.current_text,
+            "reason": reason, "risks": [], "generation_id": cur_gen,
+        }
+
+    raw_duration = req.raw_duration_sec
+    cancel_check = None
+    duration_predictor = None
+    if req.prediction_voice_id:
+        if sess is None or req.target_lang.lower().split("-")[0] != "ko":
+            return decline("prediction_unavailable")
+        pronunciations = _session_pronunciations(srv, req.session_id, sess, req.target_lang)
+        deadline = time.monotonic() + 1.65
+
+        def cancel_check() -> bool:
+            return time.monotonic() >= deadline or getattr(sess, "generation_id", None) != cur_gen
+
+        def predict(text: str) -> float | None:
+            return srv.tts_dubbing_service.predict_supertonic_duration(
+                text, voice_id=req.prediction_voice_id, speed=req.prediction_speed,
+                custom_pronunciations=pronunciations,
+            )
+
+        duration_predictor = predict
+        raw_duration = await asyncio.to_thread(predict, req.current_text)
+        if raw_duration is None:
+            return decline("prediction_unavailable")
+        if raw_duration < req.slot_budget_sec * 1.22:
+            return decline("within_budget")
+        if cancel_check():
+            return decline("deadline")
+    if raw_duration is None:
+        raise HTTPException(status_code=422, detail="raw_duration_sec or prediction_voice_id is required")
+
     src_lang = (
         str(getattr(sess, "detected_language", "") or req.source_lang or "en").strip()
         if sess is not None
@@ -347,6 +411,7 @@ async def condense_dubbing_text_endpoint(req: TtsCondenseDubRequest) -> dict[str
             target_lang=req.target_lang,
             translator_backend=sess.options.translator_backend,
             translator_model=sess.options.translator_model,
+            device=getattr(sess.options, "device", "cuda"),
         )
         translator = srv.player_manager._translator_registry.get_translator(p_opts)
     else:
@@ -361,26 +426,25 @@ async def condense_dubbing_text_endpoint(req: TtsCondenseDubRequest) -> dict[str
 
     tr_id = getattr(translator, "translator_id", "")
     if tr_id == "passthrough" or (tr_id == "llm_local" and not getattr(translator, "is_loaded", False)):
-        return {
-            "ok": True,
-            "accepted": False,
-            "dub_text": req.current_text,
-            "reason": "translator_unavailable",
-            "risks": [],
-            "generation_id": cur_gen,
-        }
+        if duration_predictor is None:
+            return decline("translator_unavailable")
+        translator = None
 
     outcome = await asyncio.to_thread(
         condense_dubbing_candidate,
         source_text=req.source_text,
         current_text=req.current_text,
         slot_budget_sec=req.slot_budget_sec,
-        raw_duration_sec=req.raw_duration_sec,
+        raw_duration_sec=raw_duration,
         translator=translator,
         source_lang=src_lang,
         target_lang=req.target_lang,
         glossary=glossary,
         expected_register=expected_reg,
+        min_required_speed=1.22 if req.prediction_voice_id else 1.35,
+        margin_sec=0.0 if req.prediction_voice_id else None,
+        cancel_check=cancel_check,
+        duration_predictor=duration_predictor,
     )
     if sess is not None and req.generation_id is not None and getattr(sess, "generation_id", None) != req.generation_id:
         return {

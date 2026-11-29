@@ -353,11 +353,14 @@ def main() -> int:
                 if torch.cuda.is_available():
                     torch.cuda.manual_seed_all(clone_seed)
                 do_sample = bool(req.get("do_sample", False))
+                clone_instruct = _coerce_text(req.get("instruct")) or None
                 gen_kwargs: dict[str, Any] = {
                     "do_sample": do_sample,
                     "repetition_penalty": float(req.get("repetition_penalty", 1.08)),
                     "non_streaming_mode": True,
                 }
+                if clone_instruct:
+                    gen_kwargs["instruct"] = clone_instruct
                 if do_sample:
                     gen_kwargs["temperature"] = float(req.get("temperature", 0.45))
                     gen_kwargs["top_k"] = int(req.get("top_k", 16))
