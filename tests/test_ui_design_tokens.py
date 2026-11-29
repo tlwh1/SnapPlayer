@@ -167,3 +167,5 @@ def test_bundled_subtitle_fonts_and_violet_ai_summary_theme_contract() -> None:
     assert ".chapter-control-wrap.is-official-chapters" in style_css
     assert ".live-summary-wrap.is-ai-theme .summary-ts-btn" in style_css
     assert ".side-panel-tab.is-ai-theme.is-active" in style_css
+    assert style_css.count('html[data-sub-font="pretendard"]') == 1, "data-sub-font 중복 규칙이 없어야 합니다."
+    assert ".live-video-stage.is-pseudo-fullscreen html[data-sub-font" not in style_css, "깨진 자막 셀렉터가 없어야 합니다."

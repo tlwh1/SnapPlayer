@@ -1529,14 +1529,7 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
 .video-stage:fullscreen .subtitle-overlay,
 .live-video-stage:fullscreen .subtitle-overlay,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay,
-.live-video-stage.is-pseudo-fullscreen html[data-sub-font="pretendard"] { --sub-font-family: var(--sub-font-pretendard); }
-html[data-sub-font="nanum_square_neo"] { --sub-font-family: var(--sub-font-nanum-square-neo); }
-html[data-sub-font="suite"] { --sub-font-family: var(--sub-font-suite); }
-html[data-sub-font="suit"] { --sub-font-family: var(--sub-font-suit); }
-html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
-
-.subtitle-overlay {
-  font-family: var(--sub-font-family, var(--sub-font-pretendard));
+.live-video-stage.is-pseudo-fullscreen .subtitle-overlay {
   position: fixed;
   left: 50%;
   bottom: calc(var(--sub-bottom, 6%) + var(--cp-hud-lift, 0px));
@@ -1600,14 +1593,7 @@ html[data-sub-bg-style="clear"] .subtitle-overlay,
 html[data-sub-bg-style="clear"] .video-stage:fullscreen .subtitle-overlay,
 html[data-sub-bg-style="clear"] .live-video-stage:fullscreen .subtitle-overlay,
 html[data-sub-bg-style="clear"] .video-stage.is-pseudo-fullscreen .subtitle-overlay,
-html[data-sub-bg-style="clear"] .live-video-stage.is-pseudo-fullscreen html[data-sub-font="pretendard"] { --sub-font-family: var(--sub-font-pretendard); }
-html[data-sub-font="nanum_square_neo"] { --sub-font-family: var(--sub-font-nanum-square-neo); }
-html[data-sub-font="suite"] { --sub-font-family: var(--sub-font-suite); }
-html[data-sub-font="suit"] { --sub-font-family: var(--sub-font-suit); }
-html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
-
-.subtitle-overlay {
-  font-family: var(--sub-font-family, var(--sub-font-pretendard));
+html[data-sub-bg-style="clear"] .live-video-stage.is-pseudo-fullscreen .subtitle-overlay {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -1617,14 +1603,7 @@ html[data-sub-bg-style="soft"] .subtitle-overlay,
 html[data-sub-bg-style="soft"] .video-stage:fullscreen .subtitle-overlay,
 html[data-sub-bg-style="soft"] .live-video-stage:fullscreen .subtitle-overlay,
 html[data-sub-bg-style="soft"] .video-stage.is-pseudo-fullscreen .subtitle-overlay,
-html[data-sub-bg-style="soft"] .live-video-stage.is-pseudo-fullscreen html[data-sub-font="pretendard"] { --sub-font-family: var(--sub-font-pretendard); }
-html[data-sub-font="nanum_square_neo"] { --sub-font-family: var(--sub-font-nanum-square-neo); }
-html[data-sub-font="suite"] { --sub-font-family: var(--sub-font-suite); }
-html[data-sub-font="suit"] { --sub-font-family: var(--sub-font-suit); }
-html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
-
-.subtitle-overlay {
-  font-family: var(--sub-font-family, var(--sub-font-pretendard));
+html[data-sub-bg-style="soft"] .live-video-stage.is-pseudo-fullscreen .subtitle-overlay {
   background: rgb(var(--gray-950-rgb) / 0.52);
   border-color: rgb(var(--gray-0-rgb) / 0.1);
   box-shadow: 0 3px 12px rgb(var(--gray-1000-rgb) / 0.35);
