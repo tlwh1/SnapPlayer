@@ -589,23 +589,23 @@
     closedLoopActive = false,
   } = {}) {
     if (!dubbingEnabled) {
-      return { text: "더빙 끔", phase: "idle" };
+      return { text: "더빙 끔", detail: "AI 더빙 꺼짐", phase: "idle" };
     }
     const ph = String(ttsPhase || "idle");
     const adState = String(adaptiveState || "NORMAL").toUpperCase();
     if (ph === "error" || Boolean(firstDubDelayed)) {
-      return { text: "더빙 준비 지연", phase: "warning" };
+      return { text: "지연 중", detail: "더빙 준비 지연", phase: "warning" };
     }
     if (adaptiveEnabled && (adState === "CAUTION" || adState === "CRITICAL" || adState === "EMERGENCY")) {
-      return { text: "재생 안정화 중", phase: "warning" };
+      return { text: "안정화", detail: "재생 안정화 중", phase: "warning" };
     }
     if (closedLoopEnabled && Boolean(closedLoopActive)) {
-      return { text: "더빙 길이 최적화 중", phase: "active" };
+      return { text: "최적화", detail: "더빙 길이 최적화 중", phase: "active" };
     }
     if (ph === "speaking") {
-      return { text: "AI 더빙 재생 중", phase: "speaking" };
+      return { text: "더빙 중", detail: "AI 더빙 재생 중", phase: "speaking" };
     }
-    return { text: "더빙 준비 중", phase: "loading" };
+    return { text: "준비 중", detail: "더빙 준비 중", phase: "loading" };
   }
 
   const EDGE_TTS_CANONICAL = new Map([

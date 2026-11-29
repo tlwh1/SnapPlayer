@@ -5037,11 +5037,12 @@ function syncMinimalHudAndDevDiagnostics() {
         closedLoopEnabled: Boolean(srvTel?.closed_loop_dubbing ?? prefs.closedLoopDubbing),
         closedLoopActive: Boolean((dubTel?.closedLoopInflightCount || 0) > 0),
       })
-    : { text: dubOn ? "더빙 준비 중" : "더빙 끔", phase: dubOn ? "loading" : "idle" };
+    : { text: dubOn ? "준비 중" : "더빙 끔", detail: dubOn ? "더빙 준비 중" : "AI 더빙 꺼짐", phase: dubOn ? "loading" : "idle" };
 
   const labelEl = el("liveHudTtsLabel");
   if (labelEl) {
     labelEl.textContent = hud.text;
+    if (hud.detail) labelEl.title = hud.detail;
   }
 
   const detailsEl = el("settingsDevDiagnosticsDetails");

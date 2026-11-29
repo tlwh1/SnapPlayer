@@ -49,3 +49,26 @@ def test_ui_has_no_slop_emojis_and_keeps_empty_stage_actions() -> None:
     for elem_id in ("emptyBrowseBtn", "emptyPasteBtn", "emptySampleBtn"):
         assert f'id="{elem_id}"' in index_html, f"빈 화면 액션 버튼 #{elem_id} 이 index.html에 있어야 합니다."
         assert elem_id in app_js, f"#{elem_id} 이벤트 바인딩이 app.js에 있어야 합니다."
+
+
+def test_dynamic_hud_buttons_lock_width_to_prevent_layout_shift() -> None:
+    style_css = (UI_DIR / "style.css").read_text(encoding="utf-8")
+    tts_dubber_js = (UI_DIR / "tts-dubber.js").read_text(encoding="utf-8")
+
+    # 동적 라벨 변경 시 좌우 흔들림 방지를 위한 고정폭 선언 검증
+    for selector in (
+        r"\.cp-cc-toggle-btn\s*\{[^}]*\bwidth\s*:",
+        r"#liveHudSpeedBtn\s*\{[^}]*\bwidth\s*:",
+        r"\.cp-tts-toggle-btn\s*\{[^}]*\bwidth\s*:",
+        r"#liveHudTtsLabel\s*\{[^}]*\bwidth\s*:[^}]*text-overflow\s*:\s*ellipsis",
+        r"\.quick-profile-btn\s*\{[^}]*\bwidth\s*:",
+    ):
+        assert re.search(selector, style_css, flags=re.S), f"고정폭 레이아웃 시프트 방지 규칙이 누락되었습니다: {selector}"
+
+    # HUD 더빙 상태 라벨은 5자 이하의 균일한 짧은 문자열을 유지해야 함
+    _, _, tail = tts_dubber_js.partition("function resolveMinimalDubHudState")
+    assert tail, "resolveMinimalDubHudState 함수를 찾을 수 없습니다."
+    hud_body = tail.split("\n  const EDGE_TTS_CANONICAL", 1)[0]
+    labels = re.findall(r'text:\s*"([^"]+)"', hud_body)
+    assert len(labels) >= 5, f"HUD 상태 라벨 목록을 추출하지 못했습니다: {labels}"
+    assert all(len(lbl) <= 5 for lbl in labels), f"HUD 더빙 상태 라벨은 짧게 유지되어야 합니다: {labels}"

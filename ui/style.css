@@ -609,7 +609,11 @@ select:focus {
 }
 
 .percent-num {
+  display: inline-block;
+  min-width: 40px;
+  text-align: right;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--accent-200);
 }
 
@@ -919,7 +923,9 @@ select:focus {
 }
 
 .cp-cc-toggle-btn {
-  padding: 0 8px;
+  width: 74px;
+  justify-content: center;
+  padding: 0 6px;
   white-space: nowrap;
 }
 
@@ -928,6 +934,14 @@ select:focus {
   padding: 0 5px !important;
   border-left: 1px solid rgb(var(--gray-300-rgb) / 0.2) !important;
   font-size: 10px !important;
+}
+
+#liveHudSpeedBtn {
+  width: 50px;
+  justify-content: center;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .cp-quality-wrap {
@@ -1049,12 +1063,29 @@ select:focus {
 .cp-tts-toggle-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  width: 84px;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
+#liveHudTtsLabel {
+  display: inline-block;
+  width: 52px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
 }
 
 .cp-tts-toggle-btn .tts-status-indicator {
   width: 16px;
+  min-width: 16px;
+  max-width: 16px;
   height: 16px;
+  flex: 0 0 16px;
 }
 
 .cp-tts-popover {
@@ -2550,6 +2581,7 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .mode-tabs {
@@ -6699,6 +6731,24 @@ button.speaker-badge:hover,
   border-color: var(--line-2);
   background: var(--surface-2);
   color: var(--text-1);
+  width: 178px;
+  justify-content: space-between;
+}
+
+#playerQuickProfileChipText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+@media (max-width: 720px) {
+  .quick-profile-btn {
+    width: auto;
+    max-width: 100%;
+  }
 }
 
 .quick-profile-btn:hover {
