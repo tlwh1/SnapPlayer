@@ -117,7 +117,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
     "playerLlmModel",
     "liveVideo",
     "playerStartBtn",
-    "playerStopBtn",
+    "playerWorkActionBtn",
     "liveStatusPill",
     "liveStatusText",
     "liveHeaderTitle",
@@ -247,6 +247,11 @@ test("setLiveWorkProgress and syncLiveWorkUI render elapsedSec/chunkPct and hove
   state.liveDurationSec = 884;
   state.liveBufferMode = "lookahead";
 
+  ctx.updateSystemInfo({ gpu: { cuda_available: false }, ffmpeg_available: false });
+  ctx.syncLiveWorkUI();
+  assert.equal(elements.get("liveWorkMetaBox").classList.contains("hidden"), true);
+  assert.equal(elements.get("liveCudaNotice").classList.contains("hidden"), true);
+
   ctx.setLiveStatusBadge("loading");
   elements.get("liveStatusMessage").textContent = "저장 상태 확인 및 GPU 실시간 자막 준비 중...";
 
@@ -271,6 +276,8 @@ test("setLiveWorkProgress and syncLiveWorkUI render elapsedSec/chunkPct and hove
   assert.equal(card.querySelector(".live-waiting-fill").style.width, "34%");
 
   assert.equal(elements.get("liveWorkPercent").textContent, "12%");
+  assert.equal(elements.get("liveWorkMetaBox").classList.contains("hidden"), false);
+  assert.equal(elements.get("liveCudaNotice").classList.contains("hidden"), false);
   assert.equal(elements.get("liveWorkFill").style.width, "12%");
   assert.match(elements.get("liveWorkMetaBox").title, /선행 목표 3분/);
   assert.match(elements.get("liveWorkMetaBox").title, /42초 확보/);
@@ -878,7 +885,7 @@ test("syncLiveMediaMetaBar formats YouTube/local metadata and syncLiveWorkUI swi
   assert.match(avatarEl.innerHTML, /src="https:\/\/yt3\.googleusercontent\.com\/nigel=s176-c"/);
   assert.match(avatarEl.innerHTML, /referrerpolicy="no-referrer"/);
 
-  assert.match(text.innerHTML, /<a class="meta-item is-channel is-link" href="https:\/\/www\.youtube\.com\/@NigelDanson" target="_blank" rel="noopener noreferrer" title="새 탭에서 'Nigel Danson' 유튜브 채널 홈 열기 ↗">Nigel Danson<\/a>/);
+  assert.match(text.innerHTML, /<button type="button" class="meta-item is-channel is-link channel-profile-trigger" aria-controls="channelProfileMenu" aria-expanded="false">Nigel Danson <span aria-hidden="true">▴<\/span><\/button>/);
   assert.match(text.innerHTML, /조회수 48\.2만회/);
   assert.match(text.innerHTML, /2025\.03\.14/);
   assert.match(text.innerHTML, /1080p/);
@@ -1185,7 +1192,7 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
   assert.equal(appJs.includes("liveTtsEngineSelect"), false);
   assert.match(appJs, /upsertLiveTranscriptCard\(seg\)/);
   assert.match(appJs, /state\.liveSessionId\s*\|\|\s*state\.liveExportSessionId\s*\|\|\s*null/);
-  assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=20261123_3/);
+  assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=\d{8}_\d+/);
   assert.match(indexHtml, /\/static\/modules\/bgm-preserver\.js\?v=20261124_\d+/);
   assert.match(indexHtml, /\/static\/app\.js\?v=2026112[459]_\d+/);
   assert.match(indexHtml, /\/static\/style\.css\?v=2026112[49]_\d+/);
@@ -1207,7 +1214,6 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
     "lexSaveBtn",
     "lexCancelEditBtn",
     "lexiconModalStatus",
-    "lexiconCountPill",
     "lexiconEntriesList",
   ].forEach(getElem);
 
@@ -1265,16 +1271,12 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
       throw new Error("simulated UI error");
     },
   });
-  // Flush initial void refreshCount()
-  await new Promise((r) => setTimeout(r, 10));
-
   getElem("lexSaveBtn").listeners.get("click")[0]();
   await new Promise((r) => setTimeout(r, 30));
 
   const statusNode = getElem("lexiconModalStatus");
   assert.match(statusNode.textContent, /저장 완료/);
   assert.equal(statusNode.classList.contains("is-error"), false);
-  assert.equal(getElem("lexiconCountPill").textContent, "1");
   assert.equal(getElem("lexSourceTermInput").value, "");
   assert.equal(fetchCalls.some((c) => c.url === "/api/lexicon" && c.method === "POST"), true);
   assert.equal(fetchCalls.some((c) => c.url.startsWith("/api/lexicon?") && c.method === "GET"), true);
@@ -1762,7 +1764,6 @@ test("resetWorkspaceToInitial restores chapters, subtitle source bar, BGM chip/l
   const sourceRestored = ctx.document.getElementById("liveSourceRestoredTag");
   const revertBtn = ctx.document.getElementById("liveRevertSourceBtn");
   const bgmChip = ctx.document.getElementById("liveBgmStatusChip");
-  const bgmText = ctx.document.getElementById("liveBgmStatusText");
   const bgmLayer = ctx.document.getElementById("bufferBgmLayer");
   const searchBar = ctx.document.getElementById("liveSearchBar");
   const searchInput = ctx.document.getElementById("liveSearchInput");
@@ -1796,7 +1797,6 @@ test("resetWorkspaceToInitial restores chapters, subtitle source bar, BGM chip/l
   ctx.setPreserveBgmMode?.(true, { fromToggle: false });
   bgmChip.classList.remove("hidden");
   bgmChip.classList.add("is-ready");
-  bgmText.textContent = "🎵 AI 보컬 제거";
   bgmLayer.classList.remove("hidden");
   bgmLayer.style.width = "100%";
 
@@ -1826,7 +1826,8 @@ test("resetWorkspaceToInitial restores chapters, subtitle source bar, BGM chip/l
 
   assert.equal(bgmLayer.classList.contains("hidden"), true);
   assert.equal(bgmLayer.style.width, "0%");
-  assert.notEqual(bgmText.textContent, "🎵 AI 보컬 제거");
+  assert.equal(bgmChip.classList.contains("is-ready"), false);
+  assert.equal(ctx.document.getElementById("liveWorkMetaBox").classList.contains("hidden"), true);
 
   assert.equal(state.liveSearchQuery, "");
   assert.equal(searchInput.value, "");
@@ -2049,6 +2050,7 @@ test("applySubtitleFontSetting updates dataset/CSS variable/HUD select and persi
   };
   const cssProps = new Map();
   ctx.document.documentElement.style.setProperty = (k, v) => cssProps.set(k, v);
+  assert.equal(ctx.document.documentElement.dataset.subFont, "suite");
   ctx.applySubtitleFontSetting("maruburi");
   assert.equal(ctx.document.documentElement.dataset.subFont, "maruburi");
   assert.equal(cssProps.get("--sub-font-family"), "var(--sub-font-maruburi)");
@@ -2097,7 +2099,330 @@ test("applySubtitleFontSetting updates dataset/CSS variable/HUD select and persi
   assert.equal(sumWrap.classList.contains("is-ai-theme"), false);
 });
 
-test("subtitle sizing isolates 1st set (normal+wide with sublinear wide ratio <=1.32x) from 2nd set (fullscreen independent scale)", () => {
+test("subtitle background opacity persists, including the transparent setting", () => {
+  const { ctx, elements } = bootUiRuntime();
+  const storage = new Map();
+  ctx.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  };
+  const cssProps = new Map();
+  ctx.document.documentElement.style.setProperty = (key, value) => cssProps.set(key, value);
+  const slider = elements.get("playerSubBgOpacity");
+  assert.equal(slider.value, "50");
+  slider.value = "0";
+  slider.listeners.get("input")[0]({ target: slider });
+  assert.equal(elements.get("playerSubBgOpacityValue").textContent, "0%");
+  assert.equal(cssProps.get("--sub-bg-opacity"), "0");
+
+  ctx.applyPlayerDisplaySettings({});
+  assert.equal(cssProps.get("--sub-bg-opacity"), "0.5");
+  ctx.loadSavedPlayerSettings();
+  assert.equal(slider.value, "0");
+});
+
+test("the player bar BGM toggle can be switched off and back on and respects its visibility preference", () => {
+  const { ctx, elements } = bootUiRuntime();
+  const storage = new Map();
+  ctx.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  };
+  vm.runInContext(`
+    let bgmEnabled = true;
+    liveBgmPreserver = {
+      isEnabled: () => bgmEnabled,
+      setEnabled: (enabled) => { bgmEnabled = enabled; },
+      isActive: () => true,
+      getProgressInfo: () => ({ phase: "ready" }),
+    };
+    let dubbingEnabled = true;
+    liveTtsDubber = {
+      isEnabled: () => dubbingEnabled,
+      setEnabled: (enabled) => { dubbingEnabled = enabled; },
+      syncMediaRouting() {},
+    };
+  `, ctx);
+  ctx.syncPreserveBgmControls();
+  const preference = elements.get("settingsShowBgmStatusChip");
+  const chip = elements.get("liveBgmStatusChip");
+  const badge = elements.get("liveTtsBgmModeBadge");
+  const overlaySwitch = elements.get("liveHudTtsPreserveBgmChk");
+  assert.equal(chip.classList.contains("hidden"), false);
+  assert.equal(chip.getAttribute("aria-pressed"), "true");
+  chip.listeners.get("click")[0]();
+  assert.equal(chip.getAttribute("aria-pressed"), "false");
+  assert.equal(chip.classList.contains("hidden"), false);
+  assert.equal(overlaySwitch.checked, false);
+  chip.listeners.get("click")[0]();
+  assert.equal(chip.getAttribute("aria-pressed"), "true");
+  assert.equal(overlaySwitch.checked, true);
+
+  vm.runInContext("liveTtsDubber.setEnabled(false)", ctx);
+  ctx.syncPreserveBgmControls();
+  assert.equal(chip.disabled, true);
+  assert.equal(chip.getAttribute("aria-pressed"), "false");
+  assert.match(chip.title, /한국어 더빙을 켜면/);
+  chip.listeners.get("click")[0]();
+  assert.equal(overlaySwitch.checked, true);
+  vm.runInContext("liveTtsDubber.setEnabled(true)", ctx);
+  ctx.syncPreserveBgmControls();
+  assert.equal(chip.disabled, false);
+  assert.equal(chip.getAttribute("aria-pressed"), "true");
+
+  preference.checked = false;
+  preference.listeners.get("change")[0]();
+  assert.equal(chip.classList.contains("hidden"), true);
+  assert.equal(badge.classList.contains("hidden"), false);
+  assert.equal(overlaySwitch.checked, true);
+
+  ctx.applyPlayerDisplaySettings({});
+  assert.equal(chip.classList.contains("hidden"), false);
+  ctx.loadSavedPlayerSettings();
+  assert.equal(preference.checked, false);
+  assert.equal(chip.classList.contains("hidden"), true);
+});
+
+test("the player work action switches between preparing, stopping, and reprocessing", () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  const button = elements.get("playerWorkActionBtn");
+  const { document } = ctx;
+  const label = document.getElementById("playerWorkActionLabel");
+  const actions = [];
+  ctx.stopLiveSession = (notify) => actions.push(["stop", notify]);
+  ctx.openReprocessModal = () => actions.push(["reprocess"]);
+  const click = () => button.listeners.get("click")[0]({ currentTarget: button });
+
+  ctx.syncPlayerWorkAction();
+  assert.equal(button.classList.contains("hidden"), true);
+  state.liveVideoPath = "test.mp4";
+  state.liveStarting = true;
+  ctx.syncPlayerWorkAction();
+  assert.equal(label.textContent, "준비 중");
+  assert.equal(button.disabled, true);
+  click();
+  assert.deepEqual(actions, []);
+
+  state.liveSessionId = "test-session";
+  state.liveStarting = false;
+  ctx.syncPlayerWorkAction();
+  assert.equal(label.textContent, "중단");
+  assert.equal(button.disabled, false);
+  click();
+  state.liveCompleted = true;
+  ctx.syncPlayerWorkAction();
+  assert.equal(label.textContent, "재작업");
+  click();
+  assert.deepEqual(actions, [["stop", true], ["reprocess"]]);
+});
+
+test("player splitter resizes by pointer and keyboard, persists the ratio, and resets to the default", () => {
+  const { ctx, elements } = bootUiRuntime();
+  const grid = elements.get("playerGrid");
+  const handle = elements.get("playerSplitHandle");
+  const transcript = elements.get("playerTranscriptPanel");
+  const storage = new Map();
+  const storageKey = "snapplayer.transcriptWidthPercent.v1";
+  ctx.window.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+  grid.clientWidth = 1400;
+  handle.offsetWidth = 12;
+  handle.setPointerCapture = () => {};
+  let width = 420;
+  grid.style.setProperty = (_, value) => { width = parseFloat(value) * 14; };
+  grid.style.removeProperty = () => { width = 420; };
+  transcript.getBoundingClientRect = () => ({ width });
+  ctx.window.getComputedStyle = () => ({
+    getPropertyValue: (key) => key === "--transcript-min-width" ? "320px" : "45%",
+  });
+  const fire = (name, detail = {}) => handle.listeners.get(name)[0]({
+    pointerId: 1, preventDefault() {}, stopPropagation() {}, ...detail,
+  });
+
+  fire("pointerdown", { button: 0, clientX: 980 });
+  fire("pointermove", { clientX: 910 });
+  assert.equal(handle.getAttribute("aria-valuenow"), "35");
+  fire("pointerup");
+  assert.equal(storage.get(storageKey), "35");
+
+  fire("keydown", { key: "End" });
+  assert.equal(handle.getAttribute("aria-valuenow"), "45");
+  assert.equal(storage.get(storageKey), "45");
+  fire("dblclick");
+  assert.equal(handle.getAttribute("aria-valuenow"), "30");
+  assert.equal(storage.has(storageKey), false);
+});
+
+test("playback feedback offers a retry after a stall and clears on real progress", () => {
+  const { ctx, elements } = bootUiRuntime();
+  const video = makeMockElement("testVideo");
+  const timers = new Map();
+  let timerId = 0;
+  ctx.setTimeout = (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; };
+  ctx.clearTimeout = (id) => timers.delete(id);
+  video.paused = false;
+  let retryCalls = 0;
+  video.pause = () => { video.paused = true; };
+  video.play = async () => { video.paused = false; retryCalls++; };
+  const feedback = ctx.bindLivePlaybackFeedback(video);
+  const notice = elements.get("livePlaybackNotice");
+  const message = elements.get("livePlaybackNoticeText");
+  const retry = elements.get("livePlaybackRetryBtn");
+
+  feedback.setGate(true);
+  assert.equal(retry.textContent, "지금 재생");
+  feedback.setGate(false);
+  [...timers.values()].find(({ ms }) => ms === 850).fn();
+  assert.equal(message.textContent, "재생을 시작하는 중…");
+  assert.equal(retry.classList.contains("hidden"), true);
+  [...timers.values()].find(({ ms }) => ms === 4200).fn();
+  assert.equal(retry.textContent, "다시 재생");
+  assert.equal(retry.classList.contains("hidden"), false);
+
+  retry.listeners.get("click").at(-1)();
+  assert.equal(retryCalls, 1);
+  video.currentTime = 0.25;
+  video.listeners.get("timeupdate")[0]();
+  assert.equal(notice.classList.contains("hidden"), true);
+});
+
+test("desktop restores the split ratio from its profile even with empty browser storage", async () => {
+  const { ctx, elements } = bootUiRuntime();
+  const writes = [];
+  const css = new Map();
+  const grid = elements.get("playerGrid");
+  const handle = elements.get("playerSplitHandle");
+  grid.style.setProperty = (key, value) => css.set(key, value);
+  grid.style.removeProperty = (key) => css.delete(key);
+  ctx.pywebview = { api: {
+    get_player_split: async () => ({ saved: true, percent: 36.25 }),
+    save_player_split: async (percent) => { writes.push(percent); return true; },
+  } };
+  const flush = ctx.bindPlayerSplitHandle();
+  await new Promise(setImmediate);
+  assert.equal(css.get("--transcript-width"), "36.25%");
+  handle.listeners.get("dblclick").at(-1)();
+  assert.equal(await flush(), true);
+  assert.deepEqual(writes, [null]);
+  assert.equal(css.has("--transcript-width"), false);
+});
+
+test("clipboard video preview keeps the newest link through slow lookups and a stale open click", async () => {
+  const file = path.join(__dirname, "..", "ui", "modules", "clipboard-youtube.js");
+  const nodes = Object.fromEntries(
+    ["panel", "title", "detail", "thumbnail", "openButton", "dismissButton", "preference"]
+      .map((key) => [key, makeMockElement(key)])
+  );
+  const timers = new Map();
+  const requests = [];
+  const opened = [];
+  let text = "";
+  let id = 0;
+  const sandbox = {
+    URL, AbortController,
+    document: { addEventListener() {} },
+    setInterval() {},
+    setTimeout: (fn) => { timers.set(++id, fn); return id; },
+    clearTimeout: (key) => timers.delete(key),
+    fetch: (url, { signal }) => new Promise((respond) => requests.push({ url, signal, respond })),
+    addEventListener() {},
+    localStorage: { getItem: () => null },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(fs.readFileSync(file, "utf8"), sandbox);
+  const feature = sandbox.SnapPlayerClipboardYouTube;
+  const video = feature.findLastYouTubeVideo(
+    "https://youtu.be/abcdefghijk https://www.youtube.com/shorts/12345678901?si=tracking"
+  );
+  assert.equal(video.url, "https://www.youtube.com/shorts/12345678901");
+  assert.equal(feature.findLastYouTubeVideo("https://youtube.com.example/watch?v=abcdefghijk"), null);
+  assert.equal(feature.findLastYouTubeVideo("https://www.youtube.com/playlist?list=PLAYLIST"), null);
+
+  const preview = feature.bind({
+    ...nodes,
+    read: async () => text,
+    canRead: () => true,
+    canShow: () => true,
+    currentPath: () => "",
+    open: (url) => opened.push(url),
+  });
+  const runLookup = () => {
+    const [key, fn] = [...timers].at(-1);
+    timers.delete(key);
+    return fn();
+  };
+  const reply = (request, title) => request.respond({ ok: true, json: async () => ({ title }) });
+  await preview.scan();
+  text = "https://youtu.be/abcdefghijk";
+  await preview.scan();
+  const oldLookup = runLookup();
+  text = video.url;
+  await preview.scan();
+  assert.equal(requests[0].signal.aborted, true);
+  const newLookup = runLookup();
+  reply(requests[1], "Latest title");
+  await newLookup;
+  reply(requests[0], "Old title");
+  await oldLookup;
+  assert.equal(nodes.title.textContent, "Latest title");
+
+  const clickOpen = nodes.openButton.listeners.get("click")[0];
+  text = "https://www.youtube.com/watch?v=zyxwvutsrqp";
+  await clickOpen();
+  assert.deepEqual(opened, []);
+  await clickOpen();
+  assert.deepEqual(opened, ["https://www.youtube.com/watch?v=zyxwvutsrqp"]);
+  assert.equal(nodes.panel.classList.contains("hidden"), true);
+});
+
+test("chapter menu follows the active source theme when switching between official and AI chapters", () => {
+  const { ctx, state } = bootUiRuntime();
+  state.liveChapters = [{ start_sec: 12, title: "Test chapter", summary: "Summary" }];
+  const list = ctx.document.getElementById("liveChapterMenuList");
+  for (const [source, aiTheme] of [["official", false], ["ai_summary", true], ["extractive_summary", true], ["official", false]]) {
+    state.liveChapterSource = source;
+    ctx.renderChapterMenuList();
+    assert.equal(list.classList.contains("is-ai-theme"), aiTheme);
+    assert.equal(list.children[0].classList.contains("is-active"), true);
+    assert.equal(list.children[0].children[0].textContent, "00:12");
+  }
+});
+
+test("recent thumbnails use one image identity for watch and Shorts URLs", () => {
+  const { ctx } = bootUiRuntime();
+  const watch = "https://www.youtube.com/watch?v=MW_OU5duS3w&t=10";
+  const shorts = "https://www.youtube.com/shorts/MW_OU5duS3w";
+  const image = makeMockElement("thumbnail");
+  const slot = makeMockElement("slot");
+  slot.querySelector = () => image;
+  ctx.syncRecentThumbnail(slot, watch, { prepare: true });
+  const url = new URL(image.src, "http://localhost");
+  assert.equal(url.searchParams.get("path"), "https://www.youtube.com/watch?v=MW_OU5duS3w");
+  assert.equal(url.searchParams.get("prepare"), "true");
+  image.onload();
+  ctx.syncRecentThumbnail(slot, shorts, { prepare: true });
+  assert.equal(slot.classList.contains("has-image"), true);
+  assert.equal(ctx.recentMediaKey(watch), ctx.recentMediaKey(shorts));
+  assert.match(ctx.formatRecentSubMeta({
+    uploader: "Test channel", is_youtube: true, playback_sec: 35, duration_sec: 300,
+    is_completed: true, segment_count: 96,
+  }), /^Test channel · 00:35부터 이어보기 · 자막 완료/);
+});
+
+test("vertical player layout requires a 16:9 video and room for controls and subtitles", () => {
+  const { ctx } = bootUiRuntime();
+  const layout = { width: 1070, frameInset: 10, controlsHeight: 116, rowGap: 6 };
+  assert.equal(ctx.canStackPlayerLayout({ ...layout, height: 590 }), false);
+  assert.equal(ctx.canStackPlayerLayout({ ...layout, height: 938 }), false);
+  assert.equal(ctx.canStackPlayerLayout({ ...layout, height: 939 }), true);
+  assert.equal(ctx.canStackPlayerLayout({ ...layout, height: 939, controlsHeight: 140 }), false);
+  assert.equal(ctx.canStackPlayerLayout({ ...layout, width: 1160, height: 1200 }), false);
+});
+
+test("subtitle sizing isolates normal and wide from fullscreen and restores each default", () => {
   const lsStore = new Map();
   const { ctx, elements, docListeners } = bootUiRuntime();
   ctx.window.localStorage = {
@@ -2141,6 +2466,7 @@ test("subtitle sizing isolates 1st set (normal+wide with sublinear wide ratio <=
     (docListeners.get("fullscreenchange") || []).forEach((fn) => fn({}));
   };
 
+  assert.equal(pctBtn.textContent, "149%");
   fireSlider(140);
   assert.equal(pctBtn.textContent, "140%");
   assert.equal(sizeLabel.textContent, "크기·기본");
@@ -2151,20 +2477,24 @@ test("subtitle sizing isolates 1st set (normal+wide with sublinear wide ratio <=
   assert.equal(pctBtn.textContent, "140%");
   assert.equal(sizeLabel.textContent, "크기·와이드");
 
-  // 전체화면 진입 시 2세트(독립 100%)로 전환되며 --wide-sub-scale=1 강제 해제
+  // 전체화면 진입 시 독립 기본값 148%로 전환
   stage.classList.add("is-pseudo-fullscreen");
   ctx.syncWideModeSubtitleScale();
   fireFsChange();
-  assert.equal(pctBtn.textContent, "100%");
+  assert.equal(pctBtn.textContent, "148%");
   assert.equal(sizeLabel.textContent, "크기·전체화면");
 
   fireSlider(115);
   assert.equal(pctBtn.textContent, "115%");
+  pctBtn.listeners.get("click")[0]();
+  assert.equal(slider.value, "148");
 
   // 전체화면 종료 시 1세트(140%) 손상 없이 유지
   stage.classList.remove("is-pseudo-fullscreen");
   fireFsChange();
   assert.equal(pctBtn.textContent, "140%");
   assert.equal(slider.value, "140");
+  pctBtn.listeners.get("click")[0]();
+  assert.equal(slider.value, "149");
   assert.ok(overlay);
 });

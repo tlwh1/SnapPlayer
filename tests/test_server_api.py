@@ -112,7 +112,7 @@ def test_index_serves_html() -> None:
     assert 'id="playerOpenMenuBtn"' in resp.text
     assert 'id="playerBrowseFolderBtn"' in resp.text
     assert 'settings-storage-grid' in resp.text
-    assert 'data-sub-bg-style="clear"' in resp.text
+    assert 'data-sub-outline="none"' in resp.text
     assert 'data-sub-outline="strong"' in resp.text
     assert 'data-sub-size-preset="115"' in resp.text
     assert 'data-translation-profile="e2b_fast"' in resp.text
@@ -184,6 +184,7 @@ def test_system_status_returns_gpu_and_presets() -> None:
     resp = client.get("/api/system/status")
     assert resp.status_code == 200
     data = resp.json()
+    assert data["app_version"] == app.version
     assert "gpu" in data
     assert "presets" in data
     assert "accurate_v3" in data["presets"]
@@ -300,6 +301,58 @@ def test_player_recent_endpoints_and_repo(tmp_path, monkeypatch) -> None:
     assert del_all.status_code == 200
     assert del_all.json()["deleted"] == 1
     assert client.get("/api/player/recent").json()["items"] == []
+
+
+def test_recent_thumbnail_survives_reopen_and_is_removed_with_history(tmp_path, monkeypatch) -> None:
+    import server
+    from api.routers import media
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+
+    db = tmp_path / "recent.db"
+    repo = SqliteSessionStateRepository(db)
+    monkeypatch.setattr(server.player_manager, "_state_repo", repo)
+    watch_url = "https://www.youtube.com/watch?v=MW_OU5duS3w"
+    shorts_url = "https://www.youtube.com/shorts/MW_OU5duS3w"
+    thumbnail_url = "/api/media/recent-thumbnail"
+    image = b"\xff\xd8cached thumbnail"
+    fetched = []
+
+    large_image = b"\xff\xd8larger thumbnail"
+
+    def fetch_thumbnail(video_id, *, preview=False):
+        fetched.append((video_id, preview))
+        return large_image if preview else image
+
+    monkeypatch.setattr(media, "_fetch_recent_youtube_thumbnail", fetch_thumbnail)
+    assert client.get(thumbnail_url, params={"path": watch_url}).status_code == 404
+    saved = client.get(thumbnail_url, params={"path": shorts_url, "prepare": True, "uploader": "Test channel"})
+    assert saved.content == image
+    assert saved.headers["cache-control"] == "no-store"
+
+    reopened = SqliteSessionStateRepository(db)
+    monkeypatch.setattr(server.player_manager, "_state_repo", reopened)
+    assert client.get(thumbnail_url, params={"path": watch_url, "prepare": True}).content == image
+    assert fetched == [("MW_OU5duS3w", False)]
+    assert client.get(thumbnail_url, params={"path": watch_url, "prepare": True, "preview": True}).content == large_image
+    assert client.get(thumbnail_url, params={"path": shorts_url}).content == large_image
+    assert client.get(thumbnail_url, params={"path": shorts_url, "prepare": True, "preview": True}).content == large_image
+    assert fetched == [("MW_OU5duS3w", False), ("MW_OU5duS3w", True)]
+    assert client.delete("/api/player/recent", params={"path": watch_url}).status_code == 200
+    assert client.get(thumbnail_url, params={"path": shorts_url}).status_code == 404
+
+    def build_while_deleted():
+        reopened.delete_by_video_path(watch_url)
+        return image
+
+    assert reopened.get_recent_thumbnail(shorts_url, build_while_deleted) is None
+    assert reopened.get_recent_thumbnail(watch_url) is None
+
+    local = tmp_path / "local.mp4"
+    local.touch()
+    monkeypatch.setattr(media, "_capture_recent_local_thumbnail", lambda path, ffmpeg, **kwargs: image)
+    assert client.get(thumbnail_url, params={"path": str(local), "prepare": True}).content == image
+    assert client.delete("/api/player/recent", params={"clear_all": True}).status_code == 200
+    assert client.get(thumbnail_url, params={"path": str(local)}).status_code == 404
 
 
 def test_fullscreen_buttons_and_keyf_shortcut_sync() -> None:
@@ -770,12 +823,8 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
         "liveInlineFullscreenBtn",
         "appShell",
         "wideBrandBtn",
-        "wideLexiconBtn",
-        "wideVocabBtn",
-        "wideSettingsBtn",
         "wideExitBtn",
         "lexiconModalBtn",
-        "lexiconCountPill",
         "lexiconModal",
         "lexTtsTestBtn",
         "lexSaveBtn",

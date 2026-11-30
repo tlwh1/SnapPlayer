@@ -1,5 +1,216 @@
 
 const PLAYER_WIDE_MODE_STORAGE_KEY = "substream.playerWideMode.v1";
+const PLAYER_SPLIT_STORAGE_KEY = "snapplayer.transcriptWidthPercent.v1";
+let systemCudaAvailable = null;
+let systemFfmpegAvailable = null;
+let youtubeClipboardPreview = null;
+
+function bindPlayerSplitHandle() {
+  const grid = el("playerGrid");
+  const handle = el("playerSplitHandle");
+  const transcript = el("playerTranscriptPanel");
+  if (!grid || !handle || !transcript) return;
+
+  let drag = null;
+  let preferredPercent = null;
+  let widthEdited = false;
+  let desktopSplitReady = false;
+  let desktopSplitWrite = Promise.resolve(true);
+  try {
+    const saved = Number(window.localStorage.getItem(PLAYER_SPLIT_STORAGE_KEY));
+    if (saved > 0 && saved <= 100) preferredPercent = saved;
+  } catch {
+    // storage 비활성 환경 무시
+  }
+
+  function applyPreferredWidth() {
+    if (preferredPercent === null) {
+      grid.style.removeProperty("--transcript-width");
+    } else {
+      grid.style.setProperty("--transcript-width", `${preferredPercent}%`);
+    }
+  }
+
+  function writeLocalWidth() {
+    try {
+      if (preferredPercent === null) {
+        window.localStorage.removeItem(PLAYER_SPLIT_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(PLAYER_SPLIT_STORAGE_KEY, String(preferredPercent));
+      }
+    } catch {
+      // storage 비활성 환경 무시
+    }
+  }
+
+  function writeDesktopWidth() {
+    const api = window.pywebview?.api;
+    if (typeof api?.save_player_split !== "function") return;
+    const percent = preferredPercent;
+    desktopSplitWrite = desktopSplitWrite.then(() => api.save_player_split(percent)).catch(() => false);
+  }
+
+  function savePreferredWidth() {
+    widthEdited = true;
+    writeLocalWidth();
+    writeDesktopWidth();
+  }
+
+  function restoreDesktopWidth() {
+    const api = window.pywebview?.api;
+    if (desktopSplitReady || typeof api?.get_player_split !== "function") return;
+    desktopSplitReady = true;
+    if (widthEdited) {
+      writeDesktopWidth();
+      return;
+    }
+    api.get_player_split().then((saved) => {
+      if (widthEdited || drag?.moved) return;
+      if (saved?.saved) {
+        preferredPercent = saved.percent;
+        applyPreferredWidth();
+        writeLocalWidth();
+        syncSplitAccessibility();
+      } else if (preferredPercent !== null) {
+        writeDesktopWidth();
+      }
+    }).catch(() => {});
+  }
+
+  function getSplitMetrics() {
+    const width = grid.clientWidth;
+    if (!width || !handle.offsetWidth) return null;
+    const style = window.getComputedStyle(grid);
+    return {
+      width,
+      min: (parseFloat(style.getPropertyValue("--transcript-min-width")) / width) * 100,
+      max: parseFloat(style.getPropertyValue("--transcript-max-width")),
+      current: (transcript.getBoundingClientRect().width / width) * 100,
+    };
+  }
+
+  function updateSplitAccessibility({ min, max, current }) {
+    const percent = Math.round(current);
+    handle.setAttribute("aria-valuemin", String(Math.round(min)));
+    handle.setAttribute("aria-valuemax", String(Math.round(max)));
+    handle.setAttribute("aria-valuenow", String(percent));
+    handle.setAttribute("aria-valuetext", `${percent}%`);
+  }
+
+  function syncSplitAccessibility() {
+    const metrics = getSplitMetrics();
+    if (metrics) updateSplitAccessibility(metrics);
+  }
+
+  function resetSplit() {
+    preferredPercent = null;
+    applyPreferredWidth();
+    savePreferredWidth();
+    syncSplitAccessibility();
+  }
+
+  function setPreferredWidth(percent, { min, max }) {
+    preferredPercent = Math.min(max, Math.max(min, percent));
+    applyPreferredWidth();
+    updateSplitAccessibility({ min, max, current: preferredPercent });
+  }
+
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || drag) return;
+    const metrics = getSplitMetrics();
+    if (!metrics) return;
+    drag = { id: event.pointerId, x: event.clientX, metrics, moved: false };
+    handle.setPointerCapture(event.pointerId);
+    grid.classList.add("is-resizing-split");
+    event.preventDefault();
+  });
+
+  handle.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== drag?.id) return;
+    const delta = drag.x - event.clientX;
+    if (!delta && !drag.moved) return;
+    drag.moved = true;
+    setPreferredWidth(drag.metrics.current + (delta / drag.metrics.width) * 100, drag.metrics);
+  });
+
+  function finishDrag(event) {
+    if (event.pointerId !== drag?.id) return;
+    if (drag.moved) savePreferredWidth();
+    drag = null;
+    grid.classList.remove("is-resizing-split");
+  }
+
+  handle.addEventListener("pointerup", finishDrag);
+  handle.addEventListener("pointercancel", finishDrag);
+  handle.addEventListener("lostpointercapture", finishDrag);
+  handle.addEventListener("dblclick", resetSplit);
+  handle.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const metrics = getSplitMetrics();
+    if (!metrics) return;
+    const widths = {
+      ArrowLeft: metrics.current + 2,
+      ArrowRight: metrics.current - 2,
+      Home: metrics.min,
+      End: metrics.max,
+    };
+    if (event.key === "Enter") {
+      resetSplit();
+    } else if (Object.hasOwn(widths, event.key)) {
+      setPreferredWidth(widths[event.key], metrics);
+      savePreferredWidth();
+    } else {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
+  applyPreferredWidth();
+  syncSplitAccessibility();
+  window.addEventListener("pywebviewready", restoreDesktopWidth);
+  restoreDesktopWidth();
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(syncSplitAccessibility);
+    observer.observe(grid);
+    observer.observe(transcript);
+  }
+  return () => desktopSplitWrite;
+}
+
+const flushPlayerSplitSave = bindPlayerSplitHandle();
+
+function canStackPlayerLayout({ width, height, frameInset, controlsHeight, rowGap }) {
+  const maxStackWidth = 1120;
+  const minTranscriptHeight = 220;
+  const videoHeight = Math.ceil((width - frameInset) * 9 / 16);
+  return width > frameInset && width <= maxStackWidth &&
+    height >= videoHeight + controlsHeight + rowGap + minTranscriptHeight;
+}
+
+function syncResponsivePlayerLayout() {
+  const grid = el("playerGrid");
+  const videoWrap = el("liveDropZone");
+  const player = videoWrap?.parentElement;
+  if (!grid?.clientWidth || !player) return;
+
+  const desktop = document.body.classList.contains("desktop-app");
+  const width = grid.clientWidth;
+  const height = desktop
+    ? grid.clientHeight
+    : window.innerHeight - grid.getBoundingClientRect().top - window.scrollY;
+  // The lower controls can wrap independently of the video viewport.
+  const shouldStack = (!desktop && width <= 720) || canStackPlayerLayout({
+    width,
+    height,
+    frameInset: player.offsetWidth - videoWrap.offsetWidth,
+    controlsHeight: player.offsetHeight - videoWrap.offsetHeight,
+    rowGap: parseFloat(window.getComputedStyle(grid).rowGap) || 0,
+  });
+  if (shouldStack === grid.classList.contains("is-stacked")) return;
+  grid.classList.toggle("is-stacked", shouldStack);
+  if (state.playerWideMode) syncWideModeSubtitleScale();
+}
 
 function loadPlayerWideMode() {
   try {
@@ -56,7 +267,7 @@ function syncWideModeSubtitleScale() {
   const gridRect = grid?.getBoundingClientRect();
   const baseStageW = state.normalStageSize?.width
     ? state.normalStageSize.width
-    : window.innerWidth <= 1120
+    : grid?.classList.contains("is-stacked")
       ? stageRect.width
       : Math.max(320, (gridRect?.width || stageRect.width) - 410);
   const baseStageH = state.normalStageSize?.height
@@ -141,6 +352,7 @@ function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {})
 }
 
 window.addEventListener("resize", () => {
+  syncResponsivePlayerLayout();
   if (!state.playerWideMode) {
     const stage = el("liveVideoStage");
     const r = stage?.getBoundingClientRect();
@@ -462,8 +674,7 @@ function syncLiveMediaMetaBar() {
       items.push({
         text: ytUploader,
         cls: ytChannelHref ? "is-channel is-link" : "is-channel",
-        href: ytChannelHref,
-        title: ytChannelHref ? `새 탭에서 '${ytUploader}' 유튜브 채널 홈 열기 ↗` : ytUploader,
+        channelMenu: true,
       });
     }
     if (meta.is_live) {
@@ -519,15 +730,13 @@ function syncLiveMediaMetaBar() {
     barEl.classList.add("has-channel-avatar");
     avatarEl.classList.remove("hidden");
     avatarEl.classList.toggle("is-link", Boolean(ytChannelHref));
-    avatarEl.setAttribute("aria-hidden", ytChannelHref ? "false" : "true");
+    avatarEl.setAttribute("aria-hidden", "false");
     if (ytChannelHref) {
-      avatarEl.href = ytChannelHref;
       avatarEl.setAttribute("href", ytChannelHref);
-      avatarEl.title = `새 탭에서 '${ytUploader}' 유튜브 채널 홈 열기 ↗`;
     } else {
       avatarEl.removeAttribute?.("href");
-      avatarEl.title = ytUploader;
     }
+    avatarEl.title = "채널 메뉴 열기";
     if (avatarEl.dataset.avatarKey !== avatarKey) {
       avatarEl.dataset.avatarKey = avatarKey;
       avatarEl.style.background = getChannelAvatarGradient(ytUploader);
@@ -554,6 +763,9 @@ function syncLiveMediaMetaBar() {
   textEl.innerHTML = items
     .map((it) => {
       const cls = it.cls ? ` ${it.cls}` : "";
+      if (it.channelMenu) {
+        return `<button type="button" class="meta-item${cls} channel-profile-trigger" aria-controls="channelProfileMenu" aria-expanded="${document.getElementById("channelProfileMenu")?.matches?.(":popover-open") || false}">${escapeHtml(it.text)} <span aria-hidden="true">▴</span></button>`;
+      }
       if (it.href) {
         const tipAttr = it.title ? ` title="${escapeHtml(it.title)}"` : "";
         return `<a class="meta-item${cls}" href="${escapeHtml(it.href)}" target="_blank" rel="noopener noreferrer"${tipAttr}>${escapeHtml(it.text)}</a>`;
@@ -741,6 +953,9 @@ function showAppAlert(message, opts = {}) {
 
 const RECENT_VIDEOS_STORAGE_KEY = "substream.recentVideos.v1";
 const RECENT_TITLES_STORAGE_KEY = "substream.recentTitles.v1";
+let recentVideosRevision = 0;
+let forgottenCurrentMediaKey = "";
+let recentThumbnailHover = null;
 const PLAYER_AUDIO_STORAGE_KEY = "substream.playerAudio.v2";
 
 function loadSavedPlayerAudio() {
@@ -824,11 +1039,113 @@ function loadRecentVideos() {
   }
 }
 
+function recentMediaKey(videoPath) {
+  const path = String(videoPath || "").trim();
+  const videoId = isYouTubeUrl(path) && extractYouTubeVideoIdClient(path);
+  if (videoId) return `youtube:${videoId}`;
+  return /^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replaceAll("/", "\\").toLowerCase() : path;
+}
+
+function hideRecentThumbnailPreview() {
+  const hover = recentThumbnailHover;
+  if (!hover) return;
+  recentThumbnailHover = null;
+  clearTimeout(hover.timer);
+  hover.abort?.abort();
+  const preview = el("recentThumbnailPreview");
+  preview.classList.add("hidden");
+  preview.removeAttribute("src");
+  if (hover.objectUrl) URL.revokeObjectURL(hover.objectUrl);
+}
+
+function positionRecentThumbnailPreview(preview, slot) {
+  const edge = 12;
+  const anchor = slot.getBoundingClientRect();
+  const { width, height } = preview.getBoundingClientRect();
+  const right = anchor.right + edge;
+  const left = anchor.left - width - edge;
+  const below = anchor.bottom + edge;
+  const above = anchor.top - height - edge;
+  const maxLeft = Math.max(edge, window.innerWidth - width - edge);
+  const maxTop = Math.max(edge, window.innerHeight - height - edge);
+  const fitsBeside = right <= maxLeft || left >= edge;
+  const x = fitsBeside ? (right <= maxLeft ? right : left) : anchor.left;
+  const y = fitsBeside ? anchor.top : (below <= maxTop || above < edge ? below : above);
+  preview.style.left = `${Math.max(edge, Math.min(x, maxLeft))}px`;
+  preview.style.top = `${Math.max(edge, Math.min(y, maxTop))}px`;
+}
+
+async function showRecentThumbnailPreview(hover) {
+  const preview = el("recentThumbnailPreview");
+  const { width, height } = hover.slot.getBoundingClientRect();
+  const scale = 4;
+  preview.style.setProperty("--preview-max-width", `${width * scale}px`);
+  preview.style.setProperty("--preview-max-height", `${height * scale}px`);
+  preview.onload = () => {
+    if (recentThumbnailHover !== hover || !hover.slot.getClientRects().length) return;
+    preview.classList.remove("hidden");
+    positionRecentThumbnailPreview(preview, hover.slot);
+  };
+  preview.src = hover.source;
+
+  const large = new URL(hover.source, window.location.href);
+  large.searchParams.set("prepare", "true");
+  large.searchParams.set("preview", "true");
+  large.searchParams.delete("uploader");
+  hover.abort = new AbortController();
+  try {
+    const response = await fetch(large, { signal: hover.abort.signal });
+    if (!response.ok) return;
+    const image = await response.blob();
+    if (recentThumbnailHover !== hover || !image.size) return;
+    hover.objectUrl = URL.createObjectURL(image);
+    preview.src = hover.objectUrl;
+  } catch {
+    // The saved thumbnail is already displayed while the larger image loads.
+  }
+}
+
+function bindRecentThumbnailHover(slot, image) {
+  if (image.dataset.thumbnailHoverBound) return;
+  image.dataset.thumbnailHoverBound = "1";
+  slot.addEventListener("pointerenter", (event) => {
+    if (event.pointerType === "touch" || !slot.classList.contains("has-image") || !el("recentThumbnailPreview")) return;
+    hideRecentThumbnailPreview();
+    const hover = { slot, source: image.dataset.thumbnailSrc };
+    recentThumbnailHover = hover;
+    hover.timer = setTimeout(() => void showRecentThumbnailPreview(hover), 220);
+  });
+  slot.addEventListener("pointerleave", () => {
+    if (recentThumbnailHover?.slot === slot) hideRecentThumbnailPreview();
+  });
+}
+
+function syncRecentThumbnail(slot, videoPath, { prepare = false, uploader = "" } = {}) {
+  const image = slot?.querySelector("img");
+  if (!image) return;
+  bindRecentThumbnailHover(slot, image);
+  const path = String(videoPath || "").trim();
+  const videoId = isYouTubeUrl(path) && extractYouTubeVideoIdClient(path);
+  const params = new URLSearchParams({ path: videoId ? `https://www.youtube.com/watch?v=${videoId}` : path });
+  if (prepare) params.set("prepare", "true");
+  if (uploader) params.set("uploader", String(uploader).slice(0, 200));
+  const src = path ? `/api/media/recent-thumbnail?${params}` : "";
+  if (src === image.dataset.thumbnailSrc) return;
+  if (recentThumbnailHover?.slot === slot) hideRecentThumbnailPreview();
+  image.dataset.thumbnailSrc = src;
+  slot.classList.remove("has-image");
+  image.onload = () => slot.classList.add("has-image");
+  image.onerror = () => slot.classList.remove("has-image");
+  if (src) image.src = src;
+  else image.removeAttribute("src");
+}
+
 function recordRecentVideo(videoPath) {
   const clean = (videoPath || "").trim();
   if (!clean) return;
   try {
-    const next = [clean, ...loadRecentVideos().filter((p) => p !== clean)].slice(0, 12);
+    const key = recentMediaKey(clean);
+    const next = [clean, ...loadRecentVideos().filter((p) => recentMediaKey(p) !== key)].slice(0, 12);
     window.localStorage.setItem(RECENT_VIDEOS_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // storage 비활성 환경 무시
@@ -836,11 +1153,12 @@ function recordRecentVideo(videoPath) {
 }
 
 async function fetchServerRecentVideos(limit = 12) {
+  const revision = recentVideosRevision;
   try {
     const res = await fetch(`/api/player/recent?limit=${encodeURIComponent(limit)}`);
     if (!res.ok) return state.recentServerItems;
     const data = await res.json();
-    if (Array.isArray(data.items)) {
+    if (revision === recentVideosRevision && Array.isArray(data.items)) {
       state.recentServerItems = data.items;
       syncPlayerPathDisplay();
     }
@@ -852,20 +1170,24 @@ async function fetchServerRecentVideos(limit = 12) {
 
 function mergeRecentEntries(filterText = "") {
   const titlesMap = loadRecentTitles();
+  const currentKey = recentMediaKey(state.liveVideoPath);
+  const currentMeta = state.liveMediaMeta;
   const merged = [];
   const seen = new Set();
 
   (state.recentServerItems || []).forEach((item) => {
     const vp = String(item.video_path || "").trim();
-    if (!vp || seen.has(vp)) return;
-    seen.add(vp);
+    const key = recentMediaKey(vp);
+    if (!vp || seen.has(key)) return;
+    seen.add(key);
     const isYt = Boolean(item.is_youtube) || isYouTubeUrl(vp);
     const fallbackName = vp.split(/[\\/]/).pop() || vp;
     merged.push({
       video_path: vp,
       title: item.title || titlesMap[vp] || fallbackName,
+      uploader: String(item.uploader || (key === currentKey && currentMeta?.uploader) || ""),
       is_youtube: isYt,
-      duration_sec: Number(item.duration_sec || 0),
+      duration_sec: Number(item.duration_sec || (key === currentKey && currentMeta?.duration_sec) || 0),
       playback_sec: Number(item.playback_sec || 0),
       covered_sec: Number(item.covered_sec || 0),
       covered_pct: Number(item.covered_pct ?? item.progress_pct ?? 0),
@@ -877,15 +1199,17 @@ function mergeRecentEntries(filterText = "") {
 
   loadRecentVideos().forEach((vp) => {
     const clean = vp.trim();
-    if (!clean || seen.has(clean)) return;
-    seen.add(clean);
+    const key = recentMediaKey(clean);
+    if (!clean || seen.has(key)) return;
+    seen.add(key);
     const isYt = isYouTubeUrl(clean);
     const fallbackName = clean.split(/[\\/]/).pop() || clean;
     merged.push({
       video_path: clean,
       title: titlesMap[clean] || fallbackName,
+      uploader: String((key === currentKey && currentMeta?.uploader) || ""),
       is_youtube: isYt,
-      duration_sec: 0,
+      duration_sec: Number((key === currentKey && currentMeta?.duration_sec) || 0),
       playback_sec: 0,
       segment_count: 0,
       is_completed: false,
@@ -905,65 +1229,70 @@ function mergeRecentEntries(filterText = "") {
 
 function formatRecentSubMeta(entry) {
   const parts = [];
+  parts.push(entry.uploader || (entry.is_youtube ? "YouTube" : "로컬 파일"));
+  if (entry.playback_sec > 3 && entry.duration_sec > 0 && entry.playback_sec < entry.duration_sec - 2) {
+    parts.push(`${formatClock(entry.playback_sec)}부터 이어보기`);
+  } else if (entry.duration_sec > 0) {
+    parts.push(formatClock(entry.duration_sec));
+  }
   if (entry.is_completed) {
-    parts.push("완료");
+    parts.push("자막 완료");
   } else {
     const covPct = Math.round(Number(entry.covered_pct || 0));
     if (entry.has_server_state && (entry.segment_count > 0 || covPct > 0)) {
-      parts.push(`미완료 ${covPct}%`);
-    }
-    if (entry.playback_sec > 3 && entry.duration_sec > 0) {
-      parts.push(`이어보기 ${formatClock(entry.playback_sec)} / ${formatClock(entry.duration_sec)}`);
-    } else if (entry.duration_sec > 0) {
-      parts.push(formatClock(entry.duration_sec));
+      parts.push(`자막 ${covPct}%`);
     }
   }
   if (entry.segment_count > 0) {
     parts.push(`${entry.segment_count}자막`);
   }
-  if (parts.length > 0) return parts.join(" · ");
-  if (entry.is_youtube) return entry.video_path;
-  const dirParts = entry.video_path.split(/[\\/]/);
-  dirParts.pop();
-  return dirParts.join("/") || entry.video_path;
+  return parts.join(" · ");
+}
+
+function forgetRecentVideos(paths = []) {
+  recentVideosRevision += 1;
+  const keys = new Set(paths.map(recentMediaKey));
+  const keep = (path) => keys.size > 0 && !keys.has(recentMediaKey(path));
+  if (state.liveVideoPath && !keep(state.liveVideoPath)) {
+    forgottenCurrentMediaKey = recentMediaKey(state.liveVideoPath);
+  }
+  try {
+    const videos = loadRecentVideos().filter(keep);
+    const titles = Object.fromEntries(Object.entries(loadRecentTitles()).filter(([path]) => keep(path)));
+    window.localStorage.setItem(RECENT_VIDEOS_STORAGE_KEY, JSON.stringify(videos));
+    window.localStorage.setItem(RECENT_TITLES_STORAGE_KEY, JSON.stringify(titles));
+  } catch {
+    // storage 비활성 환경 무시
+  }
+  state.recentServerItems = (state.recentServerItems || []).filter((item) => keep(item.video_path));
 }
 
 async function removeRecentVideoEntry(videoPath) {
   try {
-    const next = loadRecentVideos().filter((p) => p !== videoPath);
-    window.localStorage.setItem(RECENT_VIDEOS_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // storage 비활성 환경 무시
-  }
-  state.recentServerItems = (state.recentServerItems || []).filter(
-    (item) => item.video_path !== videoPath
-  );
-  try {
-    await fetch(`/api/player/recent?path=${encodeURIComponent(videoPath)}`, {
+    const response = await fetch(`/api/player/recent?path=${encodeURIComponent(videoPath)}`, {
       method: "DELETE",
     });
+    if (!response.ok) throw new Error();
+    forgetRecentVideos([videoPath]);
   } catch {
-    // 무시
+    showToast("최근 기록 삭제 실패", "잠시 후 다시 시도해 주세요.", true);
   }
 }
 
 async function clearAllRecentVideos() {
   try {
-    window.localStorage.removeItem(RECENT_VIDEOS_STORAGE_KEY);
+    const response = await fetch("/api/player/recent?clear_all=true", { method: "DELETE" });
+    if (!response.ok) throw new Error();
+    forgetRecentVideos();
   } catch {
-    // storage 비활성 환경 무시
-  }
-  state.recentServerItems = [];
-  try {
-    await fetch("/api/player/recent?clear_all=true", { method: "DELETE" });
-  } catch {
-    // 무시
+    showToast("최근 기록 삭제 실패", "잠시 후 다시 시도해 주세요.", true);
   }
 }
 
 function renderRecentVideosMenu(filterText = "") {
   const menu = el("recentVideosMenu");
   if (!menu) return;
+  if (recentThumbnailHover && menu.contains(recentThumbnailHover.slot)) hideRecentThumbnailPreview();
   const items = mergeRecentEntries(filterText);
   menu.innerHTML = "";
 
@@ -1005,23 +1334,22 @@ function renderRecentVideosMenu(filterText = "") {
   items.forEach((entry) => {
     const row = document.createElement("div");
     row.className = "recent-video-row";
-    if (currentPath && entry.video_path === currentPath) {
+    if (currentPath && recentMediaKey(entry.video_path) === recentMediaKey(currentPath)) {
       row.classList.add("is-active");
     }
 
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "recent-video-item";
-    btn.title = entry.video_path;
+    btn.title = entry.title;
     btn.innerHTML = `
+      <span class="media-thumbnail" aria-hidden="true"><img alt="" loading="lazy" decoding="async"></span>
       <span class="recent-video-main">
-        <span class="recent-badge ${entry.is_youtube ? "is-youtube" : ""}">${
-      entry.is_youtube ? "YouTube" : "로컬"
-    }</span>
         <span class="recent-video-name"></span>
+        <span class="recent-video-dir"></span>
       </span>
-      <span class="recent-video-dir"></span>
     `;
+    syncRecentThumbnail(btn.querySelector(".media-thumbnail"), entry.video_path, { prepare: entry.is_youtube });
     btn.querySelector(".recent-video-name").textContent = entry.title;
     btn.querySelector(".recent-video-dir").textContent = formatRecentSubMeta(entry);
     btn.addEventListener("click", (e) => {
@@ -1078,7 +1406,9 @@ function renderRecentVideosMenu(filterText = "") {
 
 function closeRecentVideosMenu() {
   const menu = el("recentVideosMenu");
+  if (recentThumbnailHover && menu?.contains(recentThumbnailHover.slot)) hideRecentThumbnailPreview();
   if (menu) menu.classList.add("hidden");
+  el("recentVideosBtn")?.setAttribute("aria-expanded", "false");
 }
 
 function openRecentVideosMenu({ filterText = "", refresh = true } = {}) {
@@ -1086,6 +1416,7 @@ function openRecentVideosMenu({ filterText = "", refresh = true } = {}) {
   if (!menu) return;
   renderRecentVideosMenu(filterText);
   menu.classList.remove("hidden");
+  el("recentVideosBtn")?.setAttribute("aria-expanded", "true");
   if (refresh) {
     fetchServerRecentVideos().then(() => {
       if (!menu.classList.contains("hidden")) {
@@ -1219,6 +1550,7 @@ function syncPlayerPathDisplay() {
   const badgeEl = el("playerPathBadge");
   const titleEl = el("playerPathTitle");
   const subEl = el("playerPathSub");
+  const thumbnail = el("playerPathThumbnail");
   const copyBtn = el("playerCopyPathBtn");
   if (!input || !wrap || !displayEl || !badgeEl || !titleEl || !subEl) return;
 
@@ -1240,28 +1572,34 @@ function syncPlayerPathDisplay() {
   const info = rawPath ? resolvePlayerPathDisplayInfo(rawPath) : null;
 
   if (!info) {
+    syncRecentThumbnail(thumbnail, "");
     wrap.classList.remove("has-rich-display", "is-editing", "is-compact-display");
     displayEl.classList.add("hidden");
-    input.title = "클릭하면 최근 재생 목록이 열립니다 · 로컬 영상 경로 또는 유튜브 URL 입력";
     return;
   }
 
   wrap.classList.add("has-rich-display");
   wrap.classList.toggle("is-editing", isEditing);
   displayEl.classList.toggle("hidden", isEditing);
+  if (isEditing && recentThumbnailHover?.slot === thumbnail) hideRecentThumbnailPreview();
 
   badgeEl.textContent = info.badgeText;
   badgeEl.classList.toggle("is-youtube", info.isYouTube);
   titleEl.textContent = info.title;
-  input.title = info.sub
-    ? `${info.title}\n${info.rawPath}\n\n클릭해 최근 재생 선택 또는 주소 직접 수정`
-    : `${info.rawPath}\n\n클릭해 최근 재생 선택 또는 주소 직접 수정`;
+  const currentKey = recentMediaKey(rawPath);
+  const isCurrentMedia = currentKey === recentMediaKey(state.liveVideoPath) && currentKey !== forgottenCurrentMediaKey;
+  if (!isEditing) {
+    syncRecentThumbnail(thumbnail, rawPath, {
+      prepare: isCurrentMedia,
+      uploader: isCurrentMedia ? state.liveMediaMeta?.uploader : "",
+    });
+  }
 
   const wrapWidth = wrap.clientWidth || 0;
   const compactMode = wrapWidth > 0 && wrapWidth < 260;
   wrap.classList.toggle("is-compact-display", compactMode);
 
-  const availPx = Math.max(0, wrapWidth - (compactMode ? 76 : 140));
+  const availPx = Math.max(0, wrapWidth - (compactMode ? 76 : 140) - (thumbnail?.offsetWidth || 0));
   const titlePx = _measureUiTextWidth(info.title);
   // 타이틀이 전혀 잘리지 않도록 남은 여유 폭만 주소/경로 영역의 최대 폭으로 제한
   const remainingForSub = Math.floor(availPx - titlePx - 16);
@@ -1328,6 +1666,8 @@ function disableNativeTracks(video) {
 
 const OVERLAY_LAYOUT_STORAGE_KEY = "substream.overlayLayout.v1";
 const OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY = "substream.overlayLayout.fullscreen.v1";
+const DEFAULT_OVERLAY_SCALE = 1.49;
+const DEFAULT_FULLSCREEN_OVERLAY_SCALE = 1.48;
 const OVERLAY_DISPLAY_MODES = ["translated", "source", "both"];
 
 function loadSavedOverlayMode(storageKey) {
@@ -1348,22 +1688,25 @@ function saveOverlayMode(storageKey, mode) {
 }
 
 function loadSavedOverlayLayout(storageKey = OVERLAY_LAYOUT_STORAGE_KEY) {
+  const defaultScale = storageKey === OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY
+    ? DEFAULT_FULLSCREEN_OVERLAY_SCALE
+    : DEFAULT_OVERLAY_SCALE;
   try {
     const raw = window.localStorage.getItem(storageKey);
     const parsed = raw ? JSON.parse(raw) : null;
-    if (!parsed || typeof parsed !== "object") return { bottomPct: null, scale: 1 };
+    if (!parsed || typeof parsed !== "object") return { bottomPct: null, scale: defaultScale };
     const bottomPct =
       parsed.bottomPct === null || parsed.bottomPct === undefined
         ? null
         : Math.max(1.5, Math.min(82, Number(parsed.bottomPct)));
-    const scaleNum = Number(parsed.scale);
-    const scale = Number.isFinite(scaleNum) ? Math.max(0.6, Math.min(2.0, scaleNum)) : 1;
+    const scaleNum = Number(parsed.scale ?? defaultScale);
+    const scale = Number.isFinite(scaleNum) ? Math.max(0.6, Math.min(2.0, scaleNum)) : defaultScale;
     return {
       bottomPct: bottomPct !== null && Number.isFinite(bottomPct) ? bottomPct : null,
       scale,
     };
   } catch {
-    return { bottomPct: null, scale: 1 };
+    return { bottomPct: null, scale: defaultScale };
   }
 }
 
@@ -1584,8 +1927,8 @@ function createOverlayController(cfg) {
   let rafId = null;
   let fallbackTrack = null;
   let lastCueKey = "";
-  let normalLayout = loadSavedOverlayLayout(OVERLAY_LAYOUT_STORAGE_KEY);
-  let fullscreenLayout = loadSavedOverlayLayout(OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY);
+  const normalLayout = loadSavedOverlayLayout(OVERLAY_LAYOUT_STORAGE_KEY);
+  const fullscreenLayout = loadSavedOverlayLayout(OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY);
   let displayMode = loadSavedOverlayMode(cfg.modeStorageKey);
   let hudEl = null;
   let hudHideTimer = null;
@@ -1643,6 +1986,10 @@ function createOverlayController(cfg) {
     return isStageFullscreen() ? fullscreenLayout : normalLayout;
   }
 
+  function getDefaultScale() {
+    return isStageFullscreen() ? DEFAULT_FULLSCREEN_OVERLAY_SCALE : DEFAULT_OVERLAY_SCALE;
+  }
+
   function saveActiveLayout() {
     if (isStageFullscreen()) {
       saveOverlayLayout(fullscreenLayout, OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY);
@@ -1662,7 +2009,7 @@ function createOverlayController(cfg) {
     }
     if (sizeCtrl.pctBtnEl) {
       sizeCtrl.pctBtnEl.textContent = `${pct}%`;
-      sizeCtrl.pctBtnEl.classList.toggle("is-custom", pct !== 100);
+      sizeCtrl.pctBtnEl.classList.toggle("is-custom", active.scale !== getDefaultScale());
     }
     if (sizeCtrl.labelEl) {
       sizeCtrl.labelEl.textContent = isFs ? "크기·전체화면" : state.playerWideMode ? "크기·와이드" : "크기·기본";
@@ -1766,14 +2113,20 @@ function createOverlayController(cfg) {
   }
 
   function resetLayout() {
-    if (isStageFullscreen()) {
-      fullscreenLayout = { bottomPct: null, scale: 1 };
-    } else {
-      normalLayout = { bottomPct: null, scale: 1 };
-    }
+    const active = getActiveLayout();
+    active.bottomPct = null;
+    active.scale = getDefaultScale();
     applyLayout();
     saveActiveLayout();
     showHud(isStageFullscreen() ? "전체화면 자막 위치 · 크기 기본값 복원" : "자막 위치 · 크기 기본값 복원");
+  }
+
+  function resetSizes() {
+    normalLayout.scale = DEFAULT_OVERLAY_SCALE;
+    fullscreenLayout.scale = DEFAULT_FULLSCREEN_OVERLAY_SCALE;
+    saveOverlayLayout(normalLayout, OVERLAY_LAYOUT_STORAGE_KEY);
+    saveOverlayLayout(fullscreenLayout, OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY);
+    applyLayout();
   }
 
   function ensureFallbackTrack() {
@@ -1940,16 +2293,21 @@ function createOverlayController(cfg) {
         speakerEl.className = "overlay-speaker hidden";
       }
 
-      koEl.textContent = "";
+      const primaryBlock = document.createElement("span");
+      primaryBlock.className = "subtitle-language-block";
       if (spkPrefix) {
         const spkInline = document.createElement("span");
         spkInline.className = `overlay-speaker-inline ${spkColor}`;
         spkInline.textContent = spkPrefix;
-        koEl.appendChild(spkInline);
+        primaryBlock.appendChild(spkInline);
       }
-      koEl.appendChild(document.createTextNode(primaryText));
+      primaryBlock.appendChild(document.createTextNode(primaryText));
+      koEl.replaceChildren(primaryBlock);
       if (secondaryText) {
-        srcEl.textContent = secondaryText;
+        const secondaryBlock = document.createElement("span");
+        secondaryBlock.className = "subtitle-language-block";
+        secondaryBlock.textContent = secondaryText;
+        srcEl.replaceChildren(secondaryBlock);
         srcEl.classList.remove("hidden");
       } else {
         srcEl.textContent = "";
@@ -2243,11 +2601,11 @@ function createOverlayController(cfg) {
     const sizeCtrl = cfg.sizeCtrl;
     if (sizeCtrl) {
       sizeCtrl.sliderEl?.addEventListener("input", (e) => {
-        setScale(Number(e.target?.value || 100) / 100, { showFeedback: true });
+        setScale(Number(e.target.value) / 100, { showFeedback: true });
       });
       sizeCtrl.downBtnEl?.addEventListener("click", () => adjustScale(-0.05));
       sizeCtrl.upBtnEl?.addEventListener("click", () => adjustScale(0.05));
-      sizeCtrl.pctBtnEl?.addEventListener("click", () => setScale(1.0, { showFeedback: true }));
+      sizeCtrl.pctBtnEl?.addEventListener("click", () => setScale(getDefaultScale(), { showFeedback: true }));
     }
 
     const ov = cfg.overlayEl;
@@ -2393,6 +2751,7 @@ function createOverlayController(cfg) {
     setScale,
     adjustScale,
     resetLayout,
+    resetSizes,
     syncSizeUi,
     showHud,
     cycleDisplayMode,
@@ -2431,7 +2790,7 @@ function focusSettingsPipelineCard(cardId) {
 function setSettingsModalTab(tabId = "general") {
   const legacyTabMap = { quick: "general", source: "general", storage: "advanced" };
   const mappedTab = legacyTabMap[tabId] || tabId;
-  const validTabs = new Set(["general", "dubbing", "advanced", "shortcuts"]);
+  const validTabs = new Set(["general", "dubbing", "advanced", "shortcuts", "about"]);
   const activeTab = validTabs.has(mappedTab) ? mappedTab : "general";
   document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
     const active = btn.dataset.settingsTab === activeTab;
@@ -2441,6 +2800,7 @@ function setSettingsModalTab(tabId = "general") {
   document.querySelectorAll("[data-settings-panel]").forEach((panel) => {
     panel.classList.toggle("is-active", panel.dataset.settingsPanel === activeTab);
   });
+  el("settingsModal")?.classList.toggle("is-about-tab", activeTab === "about");
   if (activeTab === "advanced") {
     refreshSystemCacheStats();
   }
@@ -3165,9 +3525,9 @@ function applySummaryToolbarSelectChange(selectedValue) {
 }
 
 const DEFAULT_SUBTITLE_TRANSLATED_COLOR = "#fde68a";
-const DEFAULT_SUBTITLE_BG_STYLE = "solid";
-const DEFAULT_SUBTITLE_OUTLINE = "normal";
-const DEFAULT_SUBTITLE_FONT = "pretendard";
+const DEFAULT_SUBTITLE_BG_OPACITY = 50;
+const DEFAULT_SUBTITLE_OUTLINE = "none";
+const DEFAULT_SUBTITLE_FONT = "suite";
 
 const SUBTITLE_FONT_MAP = {
   pretendard: "var(--sub-font-pretendard)",
@@ -3182,14 +3542,14 @@ function normalizeSubtitleHexColor(rawColor) {
   return /^#[0-9a-f]{6}$/.test(clean) ? clean : DEFAULT_SUBTITLE_TRANSLATED_COLOR;
 }
 
-function normalizeSubtitleBgStyle(rawStyle) {
-  const clean = String(rawStyle || "").trim().toLowerCase();
-  return clean === "clear" || clean === "soft" || clean === "solid" ? clean : DEFAULT_SUBTITLE_BG_STYLE;
+function normalizeSubtitleBgOpacity(rawOpacity) {
+  const opacity = Number(rawOpacity ?? DEFAULT_SUBTITLE_BG_OPACITY);
+  return Number.isFinite(opacity) ? Math.max(0, Math.min(100, Math.round(opacity))) : DEFAULT_SUBTITLE_BG_OPACITY;
 }
 
 function normalizeSubtitleOutline(rawOutline) {
   const clean = String(rawOutline || "").trim().toLowerCase();
-  return clean === "strong" || clean === "normal" ? clean : DEFAULT_SUBTITLE_OUTLINE;
+  return clean === "strong" || clean === "normal" || clean === "none" ? clean : DEFAULT_SUBTITLE_OUTLINE;
 }
 
 function normalizeSubtitleFont(rawFont) {
@@ -3213,22 +3573,30 @@ function applySubtitleFontSetting(fontKey = null) {
   });
 }
 
-function applySubtitleStyleSettings(bgStyle = null, outlineStyle = null) {
-  const resolvedBg = normalizeSubtitleBgStyle(bgStyle ?? document.documentElement.dataset.subBgStyle);
+function applySubtitleStyleSettings(bgOpacity = null, outlineStyle = null) {
+  const slider = el("playerSubBgOpacity");
+  const opacity = normalizeSubtitleBgOpacity(bgOpacity ?? slider?.value);
   const resolvedOutline = normalizeSubtitleOutline(outlineStyle ?? document.documentElement.dataset.subOutline);
-  document.documentElement.dataset.subBgStyle = resolvedBg;
+  document.documentElement.style.setProperty("--sub-bg-opacity", String(opacity / 100));
   document.documentElement.dataset.subOutline = resolvedOutline;
 
-  document.querySelectorAll(".sub-style-chip[data-sub-bg-style]").forEach((btn) => {
-    const active = btn.dataset.subBgStyle === resolvedBg;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-pressed", active ? "true" : "false");
-  });
+  if (slider) slider.value = String(opacity);
+  const opacityLabel = el("playerSubBgOpacityValue");
+  if (opacityLabel) opacityLabel.textContent = `${opacity}%`;
   document.querySelectorAll(".sub-style-chip[data-sub-outline]").forEach((btn) => {
     const active = btn.dataset.subOutline === resolvedOutline;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
+}
+
+function applyPlayerDisplaySettings(saved) {
+  const legacyOpacity = saved.subBgStyle === "clear" ? 0 : DEFAULT_SUBTITLE_BG_OPACITY;
+  applySubtitleStyleSettings(saved.subBgOpacity ?? legacyOpacity, saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE);
+  applySubtitleFontSetting(saved.subFont || DEFAULT_SUBTITLE_FONT);
+  const showBgmStatus = el("settingsShowBgmStatusChip");
+  if (showBgmStatus) showBgmStatus.checked = saved.showBgmStatusChip !== false;
+  syncPreserveBgmControls();
 }
 
 function syncSubSizePresetButtons() {
@@ -3278,9 +3646,10 @@ function savePlayerSettings() {
       koreanForeignLang: el("playerKoreanForeignLang")?.value || "en",
       subTranslatedColor: normalizeSubtitleHexColor(el("playerSubColorPicker")?.value),
       subColorBilingualOnly: Boolean(el("playerSubColorBilingualOnly")?.checked ?? true),
-      subBgStyle: normalizeSubtitleBgStyle(document.documentElement.dataset.subBgStyle),
+      subBgOpacity: normalizeSubtitleBgOpacity(el("playerSubBgOpacity")?.value),
       subOutlineStyle: normalizeSubtitleOutline(document.documentElement.dataset.subOutline),
       subFont: normalizeSubtitleFont(document.documentElement.dataset.subFont),
+      showBgmStatusChip: el("settingsShowBgmStatusChip")?.checked ?? true,
       autoLangPreset: Boolean(el("playerAutoLangPreset")?.checked ?? true),
       autoLangDefaultApplied: true,
       autoUnifiedDefaultApplied: true,
@@ -3401,11 +3770,7 @@ function loadSavedPlayerSettings() {
       saved.subTranslatedColor || DEFAULT_SUBTITLE_TRANSLATED_COLOR,
       typeof saved.subColorBilingualOnly === "boolean" ? saved.subColorBilingualOnly : true
     );
-    applySubtitleStyleSettings(
-      saved.subBgStyle || DEFAULT_SUBTITLE_BG_STYLE,
-      saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE
-    );
-    applySubtitleFontSetting(saved.subFont || DEFAULT_SUBTITLE_FONT);
+    applyPlayerDisplaySettings(saved);
     syncSubSizePresetButtons();
     syncSettingsControlMirrors();
   } catch {
@@ -3413,30 +3778,59 @@ function loadSavedPlayerSettings() {
   }
 }
 
+function updateSystemGpuMemory(used, total) {
+  const memory = el("settingsGpuMemory");
+  if (memory && total > 0) {
+    const text = `${used ?? "—"} / ${total} MB`;
+    if (memory.textContent !== text) memory.textContent = text;
+  }
+}
+
+function syncLiveCudaNotice() {
+  el("liveCudaNotice")?.classList.toggle("hidden", !state.liveWorkActive || systemCudaAvailable !== false);
+}
+
+function updateSystemInfo(data) {
+  const gpu = data.gpu;
+  systemCudaAvailable = gpu?.cuda_available ?? null;
+  systemFfmpegAvailable = data.ffmpeg_available ?? null;
+  const name = el("settingsGpuName");
+  if (name) {
+    name.textContent = systemCudaAvailable === true
+      ? gpu.device_name || "CUDA 사용 가능"
+      : systemCudaAvailable === false ? "CUDA 미감지" : "확인할 수 없음";
+  }
+  const memory = el("settingsGpuMemory");
+  if (memory) memory.textContent = "—";
+  updateSystemGpuMemory(gpu?.used_vram_mb, gpu?.total_vram_mb);
+  const ffmpeg = el("settingsFfmpegStatus");
+  if (ffmpeg) {
+    ffmpeg.textContent = systemFfmpegAvailable === null ? "확인할 수 없음" : systemFfmpegAvailable ? "사용 가능" : "미감지";
+  }
+  syncLiveCudaNotice();
+}
+
+async function checkFfmpegFor(action) {
+  if (systemFfmpegAvailable !== false) return true;
+  try {
+    const response = await fetch("/api/system/status");
+    if (response.ok) updateSystemInfo(await response.json());
+  } catch {
+    // 이전 검사 결과 사용
+  }
+  if (systemFfmpegAvailable !== false) return true;
+  showToast("FFmpeg가 필요합니다", `${action}을 하려면 FFmpeg를 설치하고 PATH에 추가하거나 FFMPEG_BIN을 설정해 주세요.`, true);
+  return false;
+}
+
 async function loadSystemStatus() {
   try {
     const res = await fetch("/api/system/status");
     const data = await res.json();
 
-    const gpuPill = el("gpuPill");
-    const gpuTextEl = el("gpuPillText");
-    if (data.gpu.cuda_available) {
-      const gpuLabel = `${data.gpu.device_name} (${data.gpu.used_vram_mb}/${data.gpu.total_vram_mb} MB)`;
-      if (gpuTextEl) gpuTextEl.textContent = gpuLabel;
-      else gpuPill.textContent = gpuLabel;
-      gpuPill.className = "pill status-pill ok";
-    } else {
-      if (gpuTextEl) gpuTextEl.textContent = "CUDA 미감지 (CPU 모드)";
-      else gpuPill.textContent = "CUDA 미감지 (CPU 모드)";
-      gpuPill.className = "pill status-pill warn";
-    }
-
-    const ffmpegPill = el("ffmpegPill");
-    const ffmpegTextEl = el("ffmpegPillText");
-    const ffLabel = data.ffmpeg_available ? "FFmpeg 준비됨" : "FFmpeg 미설치";
-    if (ffmpegTextEl) ffmpegTextEl.textContent = ffLabel;
-    else ffmpegPill.textContent = ffLabel;
-    ffmpegPill.className = data.ffmpeg_available ? "pill status-pill ok" : "pill status-pill warn";
+    updateSystemInfo(data);
+    const versionLabel = el("settingsAppVersion");
+    if (versionLabel && data.app_version) versionLabel.textContent = `v${data.app_version}`;
 
     const wjavPill = el("wjavPill");
     if (wjavPill) {
@@ -3494,9 +3888,7 @@ async function loadSystemStatus() {
 
     refreshModelsState(false);
   } catch {
-    const gpuTextEl = el("gpuPillText");
-    if (gpuTextEl) gpuTextEl.textContent = "상태 조회 실패";
-    else if (el("gpuPill")) el("gpuPill").textContent = "상태 조회 실패";
+    updateSystemInfo({});
   }
 }
 
@@ -3881,6 +4273,7 @@ function renderChapterMenuList(activeIdx = 0) {
   const isAiGen = chapSource === "ai_summary";
   const isExtGen = chapSource === "extractive_summary";
   const isGen = isAiGen || isExtGen;
+  listEl.classList.toggle("is-ai-theme", isGen);
   if (titleEl) {
     titleEl.textContent = isAiGen
       ? `AI 생성 챕터 (${chapters.length}개)`
@@ -5071,24 +5464,12 @@ function syncMinimalHudAndDevDiagnostics() {
   const dubOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
   const srvTel = state.liveTelemetry || null;
   const dubTel = liveTtsDubber?.getTelemetry?.() || null;
-  const hudResolver = window.SubstreamTtsDubber?.resolveMinimalDubHudState;
-  const hud = typeof hudResolver === "function"
-    ? hudResolver({
-        dubbingEnabled: dubOn,
-        ttsPhase: state.liveLastTtsPhase || "idle",
-        firstDubDelayed: Boolean(state.liveFirstDubDelayed),
-        adaptiveEnabled: Boolean(srvTel?.adaptive_enabled ?? prefs.adaptiveDegradation),
-        adaptiveState: srvTel?.adaptive_state || "NORMAL",
-        closedLoopEnabled: Boolean(srvTel?.closed_loop_dubbing ?? prefs.closedLoopDubbing),
-        closedLoopActive: Boolean((dubTel?.closedLoopInflightCount || 0) > 0),
-      })
-    : { text: dubOn ? "준비 중" : "더빙 끔", detail: dubOn ? "더빙 준비 중" : "AI 더빙 꺼짐", phase: dubOn ? "loading" : "idle" };
-
-  const labelEl = el("liveHudTtsLabel");
-  if (labelEl) {
-    labelEl.textContent = hud.text;
-    if (hud.detail) labelEl.title = hud.detail;
-  }
+  const switchEl = el("liveHudTtsSwitch");
+  if (switchEl) switchEl.textContent = dubOn ? "켬" : "끔";
+  const video = el("liveVideo");
+  const preparing = dubOn && video && !video.paused && !video.ended
+    && ["loading", "synth"].includes(state.liveLastTtsPhase);
+  el("liveHudTtsPreparing")?.classList.toggle("hidden", !preparing);
 
   const detailsEl = el("settingsDevDiagnosticsDetails");
   const devPre = el("settingsDevDiagnosticsContent");
@@ -5319,45 +5700,39 @@ function syncPreserveBgmControls() {
   }
 
   const chip = el("liveBgmStatusChip");
-  const chipText = el("liveBgmStatusText");
-  if (chip && chipText) {
-    const showChip = wanted && ttsOn;
-    chip.classList.toggle("hidden", !showChip);
-    if (showChip) {
-      chip.classList.remove("is-realtime", "is-partial", "is-ready", "is-error");
+  if (chip) {
+    chip.classList.toggle("hidden", !(el("settingsShowBgmStatusChip")?.checked ?? true));
+    chip.disabled = !ttsOn;
+    chip.setAttribute("aria-pressed", String(ttsOn && wanted));
+    chip.classList.remove("is-realtime", "is-partial", "is-ready", "is-error");
+    const toggleHint = wanted ? "원음 보컬 제거 끄기" : "원음 보컬 제거 켜기";
+    chip.style.setProperty("--bgm-pct", "0%");
+    chip.title = ttsOn ? toggleHint : "한국어 더빙을 켜면 원음 보컬 제거를 사용할 수 있어요.";
+    if (wanted && ttsOn && state.liveVideoPath) {
       chip.style.setProperty("--bgm-pct", `${pct}%`);
       if (phase === "ready") {
         chip.classList.add("is-ready");
-        chipText.textContent = "AI 보컬 제거";
-        chip.title = `전체 구간 AI 반주(${info.backendId || "HTDemucs"}) 재생 중 · 클릭해 믹서 열기`;
+        chip.title = `전체 구간 AI 반주(${info.backendId || "HTDemucs"}) 준비됨 · ${toggleHint}`;
       } else if (phase === "partial") {
         chip.classList.add("is-partial");
-        const spanText = endSec > startSec ? ` ${formatBgmTimeShort(endSec)}` : "";
-        chipText.textContent = `AI 선행${spanText} · ${pct}%`;
         chip.title = [
-          info.stageLabel || "AI 반주 선행 재생",
-          `${formatBgmTimeShort(startSec)}~${formatBgmTimeShort(endSec)} 준비됨`,
+          `${info.stageLabel || "AI 반주 선행 재생"} ${pct}%`,
+          endSec > startSec ? `${formatBgmTimeShort(startSec)}~${formatBgmTimeShort(endSec)} 준비됨` : "",
           etaText,
-          "클릭해 믹서 열기",
+          toggleHint,
         ].filter(Boolean).join(" · ");
       } else if (phase === "error") {
         chip.classList.add("is-error");
-        chipText.textContent = "실시간 필터 · AI 오류";
-        chip.title = `${info.error || "AI 분리 실패"} (내장 실시간 필터로 보컬 억제 유지 중)`;
+        chip.title = `${info.error || "AI 분리 실패"} · 실시간 필터 적용 · ${toggleHint}`;
       } else {
         chip.classList.add("is-realtime");
-        chipText.textContent = pct > 0 ? `실시간 · AI ${pct}%` : "실시간 보컬 제거";
         chip.title = [
           "실시간 Web Audio 필터로 보컬 억제 중",
-          info.stageLabel || "AI 반주 준비 중",
+          `${info.stageLabel || "AI 반주 준비 중"}${pct > 0 ? ` ${pct}%` : ""}`,
           etaText,
-          "클릭해 믹서 열기",
+          toggleHint,
         ].filter(Boolean).join(" · ");
       }
-    } else {
-      chip.classList.remove("is-realtime", "is-partial", "is-ready", "is-error");
-      chip.style.setProperty("--bgm-pct", "0%");
-      chipText.textContent = "실시간 보컬 제거";
     }
   }
 
@@ -5522,7 +5897,10 @@ function syncLiveUndoButtonUI() {
   const depth = Array.isArray(state.liveUndoStack) ? state.liveUndoStack.length : 0;
   btn.classList.toggle("hidden", !hasSegs);
   btn.disabled = !hasSegs || depth === 0 || Boolean(state.liveSavingEdits);
-  btn.textContent = depth > 0 ? `↶ 되돌리기 (${depth})` : "↶ 되돌리기";
+  const label = depth > 0 ? `되돌리기 (${depth})` : "되돌리기";
+  el("liveUndoEditLabel").textContent = label;
+  btn.setAttribute("aria-label", label);
+  btn.title = `${label} (Ctrl+Z)`;
 }
 
 function syncLiveSaveButtonUI() {
@@ -5535,15 +5913,17 @@ function syncLiveSaveButtonUI() {
   const dirtyCount = state.livePendingEdits ? state.livePendingEdits.size : 0;
   btn.classList.toggle("is-dirty", dirtyCount > 0 && !state.liveSavingEdits);
   btn.classList.toggle("is-saved", dirtyCount === 0 && Boolean(state.liveHasSavedState) && !state.liveSavingEdits);
+  let label = "교정 저장";
   if (state.liveSavingEdits) {
-    btn.textContent = "저장 중...";
+    label = "저장 중...";
   } else if (dirtyCount > 0) {
-    btn.textContent = `● 교정 저장 (${dirtyCount})`;
+    label = `교정 저장 (${dirtyCount})`;
   } else if (state.liveHasSavedState) {
-    btn.textContent = "✓ 저장됨";
-  } else {
-    btn.textContent = "교정 저장";
+    label = "저장됨";
   }
+  el("liveSaveEditsLabel").textContent = label;
+  btn.setAttribute("aria-label", label);
+  btn.title = `${label} (Ctrl+S)`;
   syncLiveUndoButtonUI();
 }
 
@@ -5977,6 +6357,7 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   if (!cleanPath) return;
   const forceReplace = Boolean(opts.forceReplace);
   if (!forceReplace && (state.liveStarting || state.liveResolving)) return;
+  youtubeClipboardPreview?.dismiss();
 
   const loadToken = (state.liveLoadToken || 0) + 1;
   state.liveLoadToken = loadToken;
@@ -6007,6 +6388,7 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   el("playerVideoPath").value = cleanPath;
   syncPlayerPathDisplay();
   state.liveResolving = true;
+  syncPlayerWorkAction();
   let resolvedPath = cleanPath;
   let mediaMeta = null;
   try {
@@ -6071,6 +6453,7 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   } finally {
     if (loadToken === state.liveLoadToken) {
       state.liveResolving = false;
+      syncPlayerWorkAction();
     }
   }
   if (loadToken !== state.liveLoadToken) return;
@@ -6126,7 +6509,7 @@ function autoResizeKoEditor(editor) {
 function resizeAllLiveKoEditors({ onlyPending = false } = {}) {
   const wrap = el("liveTranscriptWrap");
   if (!wrap) return;
-  const editors = wrap.querySelectorAll(".ko-editor, .src-editor:not(.hidden)");
+  const editors = wrap.querySelectorAll(".ko-editor:not(.hidden), .src-editor:not(.hidden)");
   editors.forEach((editor) => {
     if (onlyPending && editor.dataset?.needsResize !== "1") return;
     autoResizeKoEditor(editor);
@@ -6544,6 +6927,8 @@ async function undoLastLiveEdit() {
           editor.classList.remove("is-edit-pending");
           autoResizeKoEditor(editor);
         }
+        const text = card.querySelector(".transcript-ko");
+        if (text) text.textContent = formatTranscriptCardDisplayText(entry.prevValue);
       } else if (field === "source_text") {
         const srcBox = card.querySelector(".transcript-src");
         const srcEditor = card.querySelector(".src-editor");
@@ -6740,27 +7125,36 @@ function upsertLiveTranscriptCard(seg) {
     card.dataset.endSec = String(seg.end_sec);
     card.innerHTML = `
       <div class="transcript-card-head">
-        <div class="transcript-card-meta" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <div class="transcript-card-meta">
           <button type="button" class="time-btn">
             <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
             <span>${formatClock(dispStart)} → ${formatClock(dispEnd)}</span>
           </button>
         </div>
-        <div style="display:inline-flex;align-items:center;gap:4px;">
+        <div class="transcript-card-actions">
           <button type="button" class="card-lexicon-btn" title="이 대사의 용어·TTS 발음을 통합 사전에 등록">사전+</button>
-          <button type="button" class="card-edit-src-btn" title="원문 자막 직접 수정">✎</button>
+          <button type="button" class="card-edit-src-btn" title="원문 자막 수정" aria-label="원문 자막 수정">원문</button>
+          <button type="button" class="card-edit-ko-btn" title="번역 자막 수정" aria-label="번역 자막 수정">✎</button>
           <button type="button" class="card-star-btn live-star-btn" title="이 문장을 단어장에 스크랩">☆</button>
-          <span class="hint-text" style="margin:0;">#${seg.index}</span>
+          <span class="hint-text">#${seg.index}</span>
         </div>
       </div>
       <div class="transcript-src"></div>
       <textarea class="src-editor hidden" rows="1" placeholder="원문 자막 수정 (Enter 저장)"></textarea>
-      <textarea class="ko-editor" rows="1"></textarea>
+      <div class="transcript-ko"></div>
+      <textarea class="ko-editor hidden" rows="1" aria-label="번역 자막 수정"></textarea>
     `;
 
-    card.querySelector(".time-btn").addEventListener("click", () => {
+    const jumpToCard = () => {
       const targetStart = Math.max(0, Number(card.dataset.startSec || 0) + (state.liveSubtitleOffsetSec || 0));
       jumpLiveVideoTo(targetStart, true);
+    };
+    card.querySelector(".time-btn").addEventListener("click", jumpToCard);
+    card.addEventListener("click", (event) => {
+      if (event.target.closest?.("button, textarea, a, .src-word, .speaker-badge")) return;
+      const selection = window.getSelection?.();
+      if (selection?.anchorNode && card.contains(selection.anchorNode) && !selection.isCollapsed) return;
+      jumpToCard();
     });
     card.querySelector(".transcript-card-meta")?.addEventListener("click", (metaEvt) => {
       const badgeOrGender = metaEvt.target.closest?.(".speaker-badge, .speaker-gender-btn");
@@ -6877,6 +7271,17 @@ function upsertLiveTranscriptCard(seg) {
     });
 
     const editor = card.querySelector(".ko-editor");
+    const koText = card.querySelector(".transcript-ko");
+    const koEditBtn = card.querySelector(".card-edit-ko-btn");
+    koEditBtn?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+      editor.value = String(target.translated_text || "");
+      koText?.classList.add("hidden");
+      editor.classList.remove("hidden");
+      autoResizeKoEditor(editor);
+      editor.focus();
+    });
     const commitKoEdit = () => {
       const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
       const prevVal = String(target.translated_text || "");
@@ -6920,14 +7325,12 @@ function upsertLiveTranscriptCard(seg) {
     editor.addEventListener("keydown", (evt) => {
       if (evt.key === "Enter" && !evt.shiftKey && !evt.isComposing) {
         evt.preventDefault();
-        commitKoEdit();
         editor.blur();
       } else if (evt.key === "Escape") {
         evt.preventDefault();
         const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
         editor.value = String(target.translated_text || "");
         editor.classList.remove("is-edit-pending");
-        autoResizeKoEditor(editor);
         editor.dataset.cancelRevert = "1";
         editor.blur();
       }
@@ -6935,9 +7338,14 @@ function upsertLiveTranscriptCard(seg) {
     editor.addEventListener("blur", () => {
       if (editor.dataset.cancelRevert === "1") {
         delete editor.dataset.cancelRevert;
-        return;
+      } else {
+        commitKoEdit();
       }
-      commitKoEdit();
+      editor.classList.add("hidden");
+      if (koText) {
+        koText.textContent = formatTranscriptCardDisplayText(editor.value);
+        koText.classList.remove("hidden");
+      }
     });
 
     // 정방향 추가 시 O(1) 빠른 append 우선 체크 후 필요 시만 정렬 삽입
@@ -7019,7 +7427,11 @@ function upsertLiveTranscriptCard(seg) {
     }
   } else if (document.activeElement !== editor && !editor.classList.contains("is-edit-pending")) {
     editor.value = formatTranscriptCardDisplayText(effectiveSeg.translated_text || "");
-    autoResizeKoEditor(editor);
+    if (!editor.classList.contains("hidden")) autoResizeKoEditor(editor);
+  }
+  const koText = card.querySelector(".transcript-ko");
+  if (koText && !koText.classList.contains("hidden")) {
+    koText.textContent = formatTranscriptCardDisplayText(effectiveSeg.translated_text || "");
   }
   const tier = effectiveSeg.tier || "final";
   card.classList.toggle("is-draft-tier", tier === "draft");
@@ -7086,6 +7498,8 @@ function syncLiveWorkUI() {
   const active = Boolean(state.liveWorkActive);
   const ready = !active && state.liveWorkPhase === "ready";
   const pct = Math.max(0, Math.min(100, Math.round(state.liveWorkPercent || 0)));
+  el("liveWorkMetaBox")?.classList.toggle("hidden", !active && !ready);
+  syncLiveCudaNotice();
   const chunkPct = Math.max(
     0,
     Math.min(100, Math.round(state.liveWorkChunkPercent || pct || 0))
@@ -7286,7 +7700,7 @@ function jumpLiveVideoTo(targetSec, autoPlay = false) {
   const dur = state.liveDurationSec || video.duration || 0;
   const clamped = Math.max(0, dur > 0 ? Math.min(dur - 0.1, targetSec) : targetSec);
   video.currentTime = clamped;
-  if (autoPlay) video.play().catch(() => {});
+  if (autoPlay) requestLivePlayback(video);
   renderBufferMap();
   liveOverlayCtrl.sync();
   notifyLiveSeekImmediate(clamped);
@@ -7348,6 +7762,12 @@ async function sendLiveHeartbeat() {
 }
 
 let activeFirstDubGate = null;
+let livePlaybackFeedback = null;
+
+function requestLivePlayback(video) {
+  if (livePlaybackFeedback?.video === video) livePlaybackFeedback.request();
+  else video.play().catch(() => {});
+}
 
 function cancelFirstDubPlaybackGate() {
   if (!activeFirstDubGate) return;
@@ -7359,6 +7779,7 @@ function cancelFirstDubPlaybackGate() {
     activeFirstDubGate.cleanupListeners();
   }
   activeFirstDubGate = null;
+  livePlaybackFeedback?.setGate(false);
 }
 
 function startFirstDubGatedPlayback({
@@ -7384,7 +7805,7 @@ function startFirstDubGatedPlayback({
   if (!dubEnabled) {
     state.liveStartupMetrics.playbackStartSec = 0;
     state.liveStartupMetrics.gateReason = "dubbing_disabled";
-    video.play().catch(() => {});
+    requestLivePlayback(video);
     return;
   }
 
@@ -7423,6 +7844,7 @@ function startFirstDubGatedPlayback({
     cleanupListeners,
   };
   activeFirstDubGate = gate;
+  livePlaybackFeedback?.setGate(true);
 
   const releasePlayback = (reason) => {
     if (settled || gate.cancelled || state.liveSessionId !== sessionId) {
@@ -7433,11 +7855,12 @@ function startFirstDubGatedPlayback({
     cleanupListeners();
     if (gate.timer) clearInterval(gate.timer);
     if (activeFirstDubGate === gate) activeFirstDubGate = null;
+    livePlaybackFeedback?.setGate(false);
     if (state.liveStartupMetrics) {
       state.liveStartupMetrics.playbackStartSec = Number(((Date.now() - startedAtMs) / 1000).toFixed(3));
       state.liveStartupMetrics.gateReason = reason;
     }
-    video.play().catch(() => {});
+    requestLivePlayback(video);
   };
 
   const probeReadiness = () => {
@@ -7513,7 +7936,7 @@ async function stopLiveSession(notifyServer = true, opts = {}) {
   syncMinimalHudAndDevDiagnostics();
   if (typeof clearAbLoop === "function") clearAbLoop({ silent: true });
   el("playerStartBtn").disabled = false;
-  el("playerStopBtn").disabled = true;
+  syncPlayerWorkAction();
   if (!preserveBootUi && notifyServer && sid) {
     setLiveStatusBadge("stopped");
     el("liveStatusMessage").textContent =
@@ -7547,7 +7970,7 @@ function markLiveSessionCompleted(msg = {}) {
     state.liveEventSource = null;
   }
   el("playerStartBtn").disabled = false;
-  el("playerStopBtn").disabled = true;
+  syncPlayerWorkAction();
   setLiveStatusBadge("completed");
   if (state.liveSegments.length > 0) {
     syncPlayerExportButtons({ ready: true });
@@ -7595,10 +8018,27 @@ function markLiveSessionCompleted(msg = {}) {
 }
 
 function syncPlayerReprocessBtn() {
-  const btn = el("playerToolbarReprocessBtn");
-  const hasPath = Boolean((el("playerVideoPath")?.value || state.liveVideoPath || "").trim());
-  if (btn) btn.classList.toggle("hidden", !hasPath);
+  syncPlayerWorkAction();
   syncSettingsReapplyBar();
+}
+
+function syncPlayerWorkAction() {
+  const btn = el("playerWorkActionBtn");
+  if (!btn) return;
+  const hasPath = Boolean((el("playerVideoPath")?.value || state.liveVideoPath || "").trim());
+  const running = Boolean(state.liveSessionId && !state.liveCompleted && !state.liveResolving);
+  const preparing = !running && Boolean(state.liveStarting || state.liveResolving);
+  const action = running ? "stop" : preparing ? "preparing" : "reprocess";
+  btn.dataset.action = action;
+  btn.disabled = preparing;
+  btn.classList.toggle("hidden", !hasPath);
+  btn.classList.toggle("btn-danger", running);
+  btn.classList.toggle("btn-secondary", !running);
+  btn.querySelector(".work-stop-icon")?.classList.toggle("hidden", !running);
+  btn.querySelector(".work-reprocess-icon")?.classList.toggle("hidden", running || preparing);
+  const label = el("playerWorkActionLabel");
+  if (label) label.textContent = running ? "중단" : preparing ? "준비 중" : "재작업";
+  btn.title = running ? "현재 자막 작업 중단" : preparing ? "자막 작업을 시작하는 중" : "현재 영상 다시 작업";
 }
 
 async function startLiveSession(opts = {}) {
@@ -7623,10 +8063,21 @@ async function startLiveSession(opts = {}) {
     await showAppAlert("재생할 영상 파일이나 유튜브 주소를 입력해 주세요.", { title: "입력 확인" });
     return;
   }
+  if (forceHardsubOcr && systemFfmpegAvailable === false) {
+    state.liveStarting = true;
+    syncPlayerWorkAction();
+    try {
+      if (!(await checkFfmpegFor("하드섭 자막 추출"))) return;
+    } finally {
+      state.liveStarting = false;
+      syncPlayerWorkAction();
+    }
+  }
 
   let mediaMeta = opts.mediaMeta || null;
   if (isYouTubeUrl(videoPath) && !mediaMeta) {
     state.liveStarting = true;
+    syncPlayerWorkAction();
     setLiveStatusBadge("loading");
     el("liveStatusMessage").textContent = "유튜브 영상 정보 및 실시간 스트림 분석 중...";
     try {
@@ -7636,12 +8087,14 @@ async function startLiveSession(opts = {}) {
       recordRecentTitle(videoPath, mediaMeta.title);
     } catch (err) {
       state.liveStarting = false;
+      syncPlayerWorkAction();
       setLiveStatusBadge("failed");
       el("liveStatusMessage").textContent = err.message;
       showToast("유튜브 로드 실패", err.message, true);
       return;
     }
     state.liveStarting = false;
+    syncPlayerWorkAction();
   }
 
   if (
@@ -7649,6 +8102,7 @@ async function startLiveSession(opts = {}) {
     state.liveCompleted &&
     !state.liveModelDirty &&
     state.liveSessionId &&
+    forgottenCurrentMediaKey !== recentMediaKey(videoPath) &&
     state.liveVideoPath === videoPath
   ) {
     el("liveVideo").play().catch(() => {});
@@ -7662,9 +8116,16 @@ async function startLiveSession(opts = {}) {
 
   state.liveStarting = true;
   try {
+    if (opts.forceHardsubOcr) {
+      showToast(
+        "영상 하드섭 OCR 시작",
+        "화면 자막을 30fps RapidOCR로 추출해 번역 및 같은 폴더에 한/영 .SMI·.TXT를 자동 생성합니다."
+      );
+    }
     recordRecentVideo(videoPath);
     syncPlayerReprocessBtn();
     await stopLiveSession(true, { preserveBootUi: Boolean(state.liveBooting) });
+    if (forgottenCurrentMediaKey === recentMediaKey(videoPath)) forgottenCurrentMediaKey = "";
     const pathChanged = attachLiveVideo(videoPath, mediaMeta);
     rebuildLiveTranscript([]);
     state.liveIntervals = [];
@@ -7706,7 +8167,6 @@ async function startLiveSession(opts = {}) {
     syncLiveTtsForSourceLang(el("playerSourceLang")?.value || "auto");
     updatePlayerSettingSummary();
     el("playerStartBtn").disabled = true;
-    el("playerStopBtn").disabled = false;
     setLiveStatusBadge("loading");
     el("liveStatusMessage").textContent =
       sourceOverride === "custom_file" || sourceOverride === "sidecar"
@@ -7807,6 +8267,7 @@ async function startLiveSession(opts = {}) {
     state.liveCompleted = data.status === "completed";
     // 새 영상 세션이 확정되면 이미 켜져 있던 'BGM 유지' 옵션을 즉시 자동 시작
     ensureBgmPreserver()?.syncState();
+    syncPlayerWorkAction();
     if (data.subtitle_source_label || data.subtitle_source_kind) {
       updateLiveSubtitleSourceBar({
         kind: data.subtitle_source_kind || "",
@@ -7862,12 +8323,7 @@ async function startLiveSession(opts = {}) {
     es.onmessage = (evt) => {
       const msg = JSON.parse(evt.data);
 
-      if (msg.gpu_total_vram_mb > 0) {
-        const gpuLabel = `RTX GPU (${msg.gpu_used_vram_mb}/${msg.gpu_total_vram_mb} MB)`;
-        const gpuTextEl = el("gpuPillText");
-        if (gpuTextEl) gpuTextEl.textContent = gpuLabel;
-        else el("gpuPill").textContent = gpuLabel;
-      }
+      updateSystemGpuMemory(msg.gpu_used_vram_mb, msg.gpu_total_vram_mb);
       if (msg.duration_sec > 0) {
         state.liveDurationSec = msg.duration_sec;
       }
@@ -8156,6 +8612,7 @@ async function startLiveSession(opts = {}) {
     await stopLiveSession(false);
   } finally {
     state.liveStarting = false;
+    syncPlayerWorkAction();
   }
 }
 
@@ -8208,6 +8665,7 @@ async function muxLiveVideo() {
   if (btn) btn.disabled = true;
   if (labelSpan) labelSpan.textContent = "병합 중";
   try {
+    if (!(await checkFfmpegFor("영상 병합"))) return;
     const res = await fetch(`/api/player/sessions/${exportSid}/mux`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -8350,6 +8808,90 @@ async function toggleLivePip() {
   }
 }
 
+function bindLivePlaybackFeedback(video) {
+  const notice = el("livePlaybackNotice");
+  const text = el("livePlaybackNoticeText");
+  const retry = el("livePlaybackRetryBtn");
+  if (!notice || !text || !retry) return null;
+
+  let pendingTimer = null;
+  let retryTimer = null;
+  let lastTime = video.currentTime;
+  let waitingForDub = false;
+  let playAttempt = 0;
+
+  function show(message = "", action = "") {
+    if (text.textContent !== message) text.textContent = message;
+    notice.classList.toggle("hidden", !message);
+    retry.classList.toggle("hidden", !action);
+    if (action) retry.textContent = action;
+  }
+
+  function clearWatch() {
+    clearTimeout(pendingTimer);
+    clearTimeout(retryTimer);
+    pendingTimer = retryTimer = null;
+  }
+
+  function watchProgress() {
+    if (pendingTimer !== null || retryTimer !== null || video.paused || video.ended) return;
+    pendingTimer = setTimeout(() => {
+      if (!video.paused && !video.ended && !waitingForDub) show("재생을 시작하는 중…");
+    }, 850);
+    retryTimer = setTimeout(() => {
+      if (!video.paused && !video.ended && !waitingForDub) show("재생이 지연되고 있어요.", "다시 재생");
+    }, 4200);
+  }
+
+  function request() {
+    const attempt = ++playAttempt;
+    video.play().catch((error) => {
+      if (attempt === playAttempt && error?.name !== "AbortError" && video.getAttribute("src")) {
+        clearWatch();
+        show("재생을 시작하지 못했어요.", "다시 재생");
+      }
+    });
+    watchProgress();
+  }
+
+  function setGate(active) {
+    waitingForDub = active;
+    clearWatch();
+    show(active ? "한국어 음성을 준비하는 중…" : "", active ? "지금 재생" : "");
+    if (!active) watchProgress();
+  }
+
+  retry.addEventListener("click", () => {
+    cancelFirstDubPlaybackGate();
+    if (!video.paused) video.pause();
+    clearWatch();
+    show();
+    request();
+  });
+  ["pointerdown", "click", "dblclick"].forEach((eventName) => {
+    notice.addEventListener(eventName, (event) => event.stopPropagation());
+  });
+  ["play", "playing", "waiting", "stalled", "seeked"].forEach((eventName) => {
+    video.addEventListener(eventName, watchProgress);
+  });
+  video.addEventListener("timeupdate", () => {
+    if (video.seeking || video.currentTime === lastTime) return;
+    lastTime = video.currentTime;
+    clearWatch();
+    if (!waitingForDub) show();
+    watchProgress();
+  });
+  ["pause", "ended", "emptied"].forEach((eventName) => {
+    video.addEventListener(eventName, () => {
+      if (eventName === "pause" && !video.paused) return;
+      if (eventName === "emptied") waitingForDub = false;
+      clearWatch();
+      if (!waitingForDub) show();
+    });
+  });
+  return { video, request, setGate };
+}
+
 function setupCustomPlayerHud(video) {
   const stage = el("liveVideoStage");
   const hud = el("livePlayerHud");
@@ -8379,6 +8921,7 @@ function setupCustomPlayerHud(video) {
   const speedUpBtn = el("liveHudSpeedUpBtn");
   const burstEl = el("liveStagePlayBurst");
   if (!video || !stage || !hud) return;
+  livePlaybackFeedback = bindLivePlaybackFeedback(video);
 
   let hudIdleTimer = null;
   let burstTimer = null;
@@ -8411,7 +8954,7 @@ function setupCustomPlayerHud(video) {
     if (!video.getAttribute("src")) return;
     wakeHud();
     if (video.paused || video.ended) {
-      video.play().catch(() => {});
+      requestLivePlayback(video);
       triggerPlayBurst(true);
     } else {
       window.__substreamPipGuard?.cancelGuard?.();
@@ -9038,6 +9581,7 @@ function setupCustomPlayerHud(video) {
       syncSeekAndTime();
       scheduleHudHide();
       syncVideoAutoScrollPlaybackState();
+      if (evtName !== "loadedmetadata") syncMinimalHudAndDevDiagnostics();
     });
   });
   ["timeupdate", "progress", "durationchange", "seeked", "seeking"].forEach((evtName) => {
@@ -9593,7 +10137,6 @@ function setupLivePlayerControls() {
       }
       el("liveTtsMixerBtn")?.setAttribute("aria-expanded", "false");
       el("liveStageMixerBtn")?.setAttribute("aria-expanded", "false");
-      el("liveBgmStatusChip")?.setAttribute("aria-expanded", "false");
       activeMixerAnchor = null;
       window.__wakeCustomPlayerHud?.();
     };
@@ -9611,7 +10154,6 @@ function setupLivePlayerControls() {
       pop.classList.remove("hidden");
       el("liveTtsMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveTtsMixerBtn")));
       el("liveStageMixerBtn")?.setAttribute("aria-expanded", String(anchorBtn === el("liveStageMixerBtn")));
-      el("liveBgmStatusChip")?.setAttribute("aria-expanded", String(anchorBtn === el("liveBgmStatusChip")));
       positionTtsMixerPopover();
       window.__wakeCustomPlayerHud?.();
     };
@@ -9623,10 +10165,6 @@ function setupLivePlayerControls() {
     el("liveStageMixerBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       toggleTtsMixerPopover(el("liveStageMixerBtn"));
-    });
-    el("liveBgmStatusChip")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleTtsMixerPopover(el("liveBgmStatusChip"));
     });
     el("liveTtsMixerResetBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -9685,8 +10223,7 @@ function setupLivePlayerControls() {
       if (
         pop.contains(evt.target) ||
         evt.target.closest?.("#liveTtsMixerBtn") ||
-        evt.target.closest?.("#liveStageMixerBtn") ||
-        evt.target.closest?.("#liveBgmStatusChip")
+        evt.target.closest?.("#liveStageMixerBtn")
       ) {
         return;
       }
@@ -9769,6 +10306,8 @@ function setupLivePlayerControls() {
       const activeEl = document.activeElement;
       const isSliderInput = (activeEl?.tagName || "").toUpperCase() === "INPUT" && String(activeEl.type || "").toLowerCase() === "range";
       const code = e.code || "";
+      if (activeEl?.id === "livePlaybackRetryBtn" && code === "Space") return;
+      if (activeEl?.id === "playerSplitHandle" && (code === "ArrowLeft" || code === "ArrowRight")) return;
       if (isEditableInputFocused(activeEl, { allowDropdownBlur: true, keyCode: code })) {
         return;
       }
@@ -10312,6 +10851,10 @@ el("quickTtsEnabledChk")?.addEventListener("change", () => {
     setPreserveBgmMode(Boolean(evt.target?.checked), { fromToggle: true });
   });
 });
+el("liveBgmStatusChip")?.addEventListener("click", () => {
+  if (el("liveBgmStatusChip")?.disabled) return;
+  setPreserveBgmMode(!ensureBgmPreserver()?.isEnabled(), { fromToggle: false });
+});
 document.querySelectorAll("[data-bgm-mode]").forEach((btn) => {
   btn.addEventListener("click", (evt) => {
     evt.stopPropagation();
@@ -10520,8 +11063,8 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   if (el("playerSummaryFixedLang")) el("playerSummaryFixedLang").value = "ko";
   syncSummaryLangUiDisabledState();
   applySubtitleColorSettings(DEFAULT_SUBTITLE_TRANSLATED_COLOR, true);
-  applySubtitleStyleSettings(DEFAULT_SUBTITLE_BG_STYLE, DEFAULT_SUBTITLE_OUTLINE);
-  applySubtitleFontSetting(DEFAULT_SUBTITLE_FONT);
+  applyPlayerDisplaySettings({});
+  liveOverlayCtrl.resetSizes();
   if (el("playerGlossary")) el("playerGlossary").value = "";
   _settingsModalLastReapplyScope = "retranslate_only";
   renderPresetOptions();
@@ -10606,11 +11149,13 @@ el("playerSubColorBilingualOnly")?.addEventListener("change", () => {
   applySubtitleColorSettings(null, Boolean(el("playerSubColorBilingualOnly")?.checked ?? true));
   savePlayerSettings();
 });
-document.querySelectorAll(".sub-style-chip[data-sub-bg-style]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    applySubtitleStyleSettings(btn.dataset.subBgStyle, null);
-    savePlayerSettings();
-  });
+el("playerSubBgOpacity")?.addEventListener("input", (e) => {
+  applySubtitleStyleSettings(e.target.value);
+  savePlayerSettings();
+});
+el("settingsShowBgmStatusChip")?.addEventListener("change", () => {
+  syncPreserveBgmControls();
+  savePlayerSettings();
 });
 document.querySelectorAll(".sub-style-chip[data-sub-outline]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -10879,6 +11424,42 @@ async function readClipboardRawTextSafe() {
   return "";
 }
 
+function setupYouTubeClipboardPreview() {
+  const panel = el("youtubeClipboardPreview");
+  const preference = el("settingsClipboardYoutubePreview");
+  const feature = window.SnapPlayerClipboardYouTube;
+  if (!panel || !preference || !feature) return;
+  const desktop = new URLSearchParams(window.location.search).get("desktop") === "1" || Boolean(window.pywebview?.api);
+  el("settingsClipboardYoutubeRow")?.classList.toggle("hidden", !desktop);
+  if (!desktop) return;
+
+  youtubeClipboardPreview = feature.bind({
+    panel,
+    title: el("youtubeClipboardTitle"),
+    detail: el("youtubeClipboardDetail"),
+    thumbnail: el("youtubeClipboardThumb"),
+    openButton: el("youtubeClipboardOpen"),
+    dismissButton: el("youtubeClipboardDismiss"),
+    preference,
+    read: async () => {
+      const result = await window.pywebview.api.read_clipboard();
+      return result?.ok ? String(result.text || "") : null;
+    },
+    canRead: () => !document.hidden && document.hasFocus() && typeof window.pywebview?.api?.read_clipboard === "function",
+    canShow: () => {
+      const focused = document.activeElement;
+      return state.mode === "player" && !state.liveStarting && !state.liveResolving
+        && !document.fullscreenElement && !el("liveVideoStage")?.classList.contains("is-pseudo-fullscreen")
+        && !document.querySelector(".modal-backdrop:not(.hidden)")
+        && !focused?.isContentEditable && !["INPUT", "TEXTAREA", "SELECT"].includes(focused?.tagName);
+    },
+    currentPath: () => state.liveVideoPath,
+    open: (url) => { void loadAndStartLiveVideo(url, { forceReplace: true }); },
+  });
+}
+
+setupYouTubeClipboardPreview();
+
 function triggerLocalVideoBrowse(triggerBtn = null) {
   closeAllToolbarDropdowns();
   const targetBtn = triggerBtn || el("playerSmartOpenBtn") || el("playerBrowseBtn");
@@ -11094,26 +11675,14 @@ el("playerBrowseFolderBtn")?.addEventListener("click", async () => {
     }
   }
 });
-el("playerVideoPath").addEventListener("focus", () => {
-  syncPlayerPathDisplay();
-  openRecentVideosMenu({ filterText: "", refresh: true });
-});
+el("playerVideoPath").addEventListener("focus", syncPlayerPathDisplay);
 el("playerVideoPath").addEventListener("blur", () => {
   syncPlayerPathDisplay();
-});
-el("playerVideoPath").addEventListener("click", (e) => {
-  e.stopPropagation();
-  const menu = el("recentVideosMenu");
-  if (menu && menu.classList.contains("hidden")) {
-    openRecentVideosMenu({ filterText: "", refresh: true });
-  }
 });
 el("playerVideoPath").addEventListener("input", () => {
   state.liveLastCommittedInput = "";
   syncPlayerPathDisplay();
-  const raw = el("playerVideoPath").value.trim();
-  const filterText = raw && raw !== state.liveVideoPath ? raw : "";
-  openRecentVideosMenu({ filterText, refresh: false });
+  closeRecentVideosMenu();
 });
 function _looksLikeDirectMediaPaste(val) {
   const s = String(val || "").trim();
@@ -11445,7 +12014,12 @@ el("confirmReprocessModalBtn")?.addEventListener("click", async () => {
 });
 
 el("playerStartBtn").addEventListener("click", () => startLiveSession({ ignoreSavedState: false }));
-el("playerToolbarReprocessBtn")?.addEventListener("click", () => openReprocessModal());
+el("playerWorkActionBtn")?.addEventListener("click", (event) => {
+  const btn = event.currentTarget;
+  if (btn.disabled) return;
+  if (btn.dataset.action === "stop") void stopLiveSession(true);
+  else if (btn.dataset.action === "reprocess") openReprocessModal();
+});
 el("playerReprocessBtn").addEventListener("click", () => openReprocessModal());
 el("playerHardsubOcrBtn")?.addEventListener("click", async () => {
   const pathVal = el("playerVideoPath").value.trim();
@@ -11453,10 +12027,6 @@ el("playerHardsubOcrBtn")?.addEventListener("click", async () => {
     showToast("영상을 먼저 선택해 주세요", "", true);
     return;
   }
-  showToast(
-    "영상 하드섭 OCR 시작",
-    "화면 자막을 30fps RapidOCR로 추출해 번역 및 같은 폴더에 한/영 .SMI·.TXT를 자동 생성합니다."
-  );
   startLiveSession({ ignoreSavedState: true, forceHardsubOcr: true });
 });
 if (el("recentVideosBtn") && el("recentVideosMenu")) {
@@ -11476,8 +12046,7 @@ if (el("recentVideosBtn") && el("recentVideosMenu")) {
     if (
       !menu.contains(e.target) &&
       e.target !== el("recentVideosBtn") &&
-      !el("playerCopyPathBtn")?.contains(e.target) &&
-      e.target !== el("playerVideoPath")
+      !el("playerCopyPathBtn")?.contains(e.target)
     ) {
       closeRecentVideosMenu();
     }
@@ -12034,7 +12603,6 @@ document.addEventListener("click", (evt) => {
   }
 });
 
-el("playerStopBtn").addEventListener("click", () => stopLiveSession(true));
 el("playerExportSmiBtn").addEventListener("click", () => exportLiveSubtitles("smi"));
 el("playerExportSrtBtn").addEventListener("click", () => exportLiveSubtitles("srt"));
 el("playerMuxVideoBtn")?.addEventListener("click", muxLiveVideo);
@@ -12236,15 +12804,6 @@ async function resetWorkspaceToInitial() {
 
 el("wideBrandBtn")?.addEventListener("click", () => {
   el("brandResetBtn")?.click();
-});
-el("wideVocabBtn")?.addEventListener("click", () => {
-  el("vocabModalBtn")?.click();
-});
-el("wideLexiconBtn")?.addEventListener("click", () => {
-  el("lexiconModalBtn")?.click();
-});
-el("wideSettingsBtn")?.addEventListener("click", () => {
-  el("tabSettingsBtn")?.click();
 });
 el("wideExitBtn")?.addEventListener("click", () => {
   setPlayerWideMode(false, { persist: true, focusScroll: true });
@@ -12587,19 +13146,13 @@ applySubtitleColorSettings(
 (() => {
   try {
     const saved = JSON.parse(window.localStorage.getItem(PLAYER_SETTINGS_STORAGE_KEY) || "{}");
-    applySubtitleStyleSettings(
-      saved.subBgStyle || DEFAULT_SUBTITLE_BG_STYLE,
-      saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE
-    );
-    applySubtitleFontSetting(saved.subFont || DEFAULT_SUBTITLE_FONT);
+    applyPlayerDisplaySettings(saved);
   } catch {
-    applySubtitleStyleSettings(DEFAULT_SUBTITLE_BG_STYLE, DEFAULT_SUBTITLE_OUTLINE);
-    applySubtitleFontSetting(DEFAULT_SUBTITLE_FONT);
+    applyPlayerDisplaySettings({});
   }
   syncSubSizePresetButtons();
 })();
 loadSystemStatus();
-refreshVocabularyCount();
 refreshSystemCacheStats();
 
 // ============================================================================
@@ -12794,20 +13347,22 @@ window.__snapDesktopUpdateShutdown = function __snapDesktopUpdateShutdown(payloa
   const titleEl = el("appShutdownTitle");
   const footerEl = el("appShutdownFooterText");
   const isDone = Boolean(payload?.done);
+  const steps = Array.isArray(payload?.steps) ? payload.steps : [];
+  const environmentFailed = steps.some((step) => step.id === "environment" && step.status === "error");
   if (spinner) spinner.classList.toggle("is-done", isDone);
   if (titleEl) titleEl.textContent = isDone ? "안전 종료 완료" : "SnapPlayer 안전 종료 중…";
   if (footerEl) {
     footerEl.textContent = isDone
-      ? "모든 세션 저장과 서버 정리가 완료되어 창을 닫습니다."
+      ? (environmentFailed ? "일부 창 환경을 저장하지 못했습니다. 서버 정리를 마치고 창을 닫습니다." : "환경 저장과 서버 정리를 마쳤습니다.")
       : "창을 강제로 닫지 않아도 정리가 끝나면 자동으로 종료됩니다.";
   }
 
-  const steps = Array.isArray(payload?.steps) ? payload.steps : [];
   for (const step of steps) {
     const li = overlay.querySelector(`.shutdown-step[data-step-id="${step.id}"]`);
     if (!li) continue;
     li.classList.toggle("is-running", step.status === "running");
     li.classList.toggle("is-done", step.status === "done");
+    li.classList.toggle("is-error", step.status === "error");
     const detailEl = li.querySelector(".shutdown-step-detail");
     if (detailEl) {
       if (step.detail) {
@@ -12908,10 +13463,13 @@ function initDesktopShellIntegration() {
         if (res && typeof res.maximized === "boolean") syncMaxButtonIcon(res.maximized);
       })?.catch?.(() => {});
     });
-    el("winCloseBtn")?.addEventListener("click", () => {
+    el("winCloseBtn")?.addEventListener("click", async () => {
       if (window.pywebview?.api?.request_app_close) {
         window.__snapDesktopUpdateShutdown({ active: true, done: false, steps: [] });
-        window.pywebview.api.request_app_close();
+        const splitSaved = !flushPlayerSplitSave || await Promise.race([
+          flushPlayerSplitSave(), new Promise((resolve) => setTimeout(() => resolve(false), 500)),
+        ]);
+        window.pywebview.api.request_app_close(splitSaved);
       }
     });
 
@@ -12936,3 +13494,18 @@ function initDesktopShellIntegration() {
 }
 
 initDesktopShellIntegration();
+el("playerPathThumbnail")?.addEventListener("click", () => el("playerVideoPath")?.focus());
+window.addEventListener("resize", hideRecentThumbnailPreview);
+window.addEventListener("blur", hideRecentThumbnailPreview);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideRecentThumbnailPreview();
+}, true);
+document.addEventListener("scroll", (event) => {
+  if (recentThumbnailHover && event.target.contains?.(recentThumbnailHover.slot)) hideRecentThumbnailPreview();
+}, true);
+syncResponsivePlayerLayout();
+if (typeof ResizeObserver === "function" && el("liveDropZone")?.parentElement) {
+  const playerLayoutObserver = new ResizeObserver(syncResponsivePlayerLayout);
+  playerLayoutObserver.observe(el("playerGrid"));
+  playerLayoutObserver.observe(el("liveDropZone"));
+}
