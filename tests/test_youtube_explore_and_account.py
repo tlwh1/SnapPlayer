@@ -17,6 +17,7 @@ client = TestClient(__import__("server").app, base_url="http://127.0.0.1:4900", 
 
 def _reset_yt_account_state(monkeypatch, tmp_path: Path, client_config: dict | None = None) -> Path:
     from api.routers import youtube_account as ya
+    from core.service.youtube_subscription_feed import subscription_feed_service
 
     token_path = tmp_path / "youtube-account.dpapi"
     monkeypatch.setattr(ya, "TOKEN_PATH", token_path)
@@ -25,6 +26,7 @@ def _reset_yt_account_state(monkeypatch, tmp_path: Path, client_config: dict | N
     monkeypatch.setattr(ya, "_loaded", False)
     monkeypatch.setattr(ya, "_message", "")
     monkeypatch.setattr(ya, "_pages", {})
+    subscription_feed_service.clear_cache()
     if client_config is None:
         monkeypatch.setattr(ya, "_client", lambda: None)
     else:
@@ -230,3 +232,147 @@ def test_youtube_channel_uploads_and_search_validation_and_bounds(monkeypatch) -
     search_data = search_resp.json()
     assert len(search_data["entries"]) == 20
     assert search_data["has_more"] is True
+
+
+def test_youtube_subscription_feed_batch_rss_enrichment_and_cache(tmp_path: Path, monkeypatch) -> None:
+    from api.routers import youtube_account as ya
+    from core.service.youtube_subscription_feed import parse_iso8601_duration
+
+    assert parse_iso8601_duration("PT13M39S") == 819
+    assert parse_iso8601_duration("PT1H2M3S") == 3723
+    assert parse_iso8601_duration("invalid") is None
+
+    cfg = {"client_id": "demo-client.apps.googleusercontent.com", "client_secret": "demo-secret"}
+    _reset_yt_account_state(monkeypatch, tmp_path, client_config=cfg)
+
+    # 미연결 상태에서는 401 반환
+    unauth = client.post(
+        "/api/youtube-account/subscription-feed",
+        json={"channel_ids": ["channel/UC1111111111111111111111"]},
+    )
+    assert unauth.status_code == 401
+
+    ya._token = {
+        "client_id": cfg["client_id"],
+        "access_token": "tok-live",
+        "refresh_token": "ref-live",
+        "expires_at": time.time() + 3600,
+        "channel_name": "My Channel",
+    }
+
+    rss_ch1 = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <yt:videoId>vidShort001</yt:videoId>
+    <title>Quick Short</title>
+    <link rel="alternate" href="https://www.youtube.com/shorts/vidShort001"/>
+    <published>2026-12-01T08:00:00+00:00</published>
+    <media:group><media:community><media:statistics views="1200"/></media:community></media:group>
+  </entry>
+  <entry>
+    <yt:videoId>bad</yt:videoId>
+    <title>Skip Invalid</title>
+  </entry>
+</feed>"""
+    rss_ch2 = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <yt:videoId>vidLong0002</yt:videoId>
+    <title>Deep Dive</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=vidLong0002"/>
+    <published>2026-12-01T06:00:00+00:00</published>
+    <media:group><media:community><media:statistics views="5000"/></media:community></media:group>
+  </entry>
+</feed>"""
+
+    rss_calls: list[str] = []
+    videos_api_calls: list[str] = []
+
+    class FakeResponse:
+        def __init__(self, status_code: int, *, content: bytes = b"", body: dict | None = None):
+            self.status_code = status_code
+            self.content = content
+            self._body = body or {}
+            self.is_success = 200 <= status_code < 300
+
+        def raise_for_status(self) -> None:
+            if not self.is_success:
+                raise ya.httpx.HTTPStatusError("err", request=None, response=self)
+
+        def json(self) -> dict:
+            return self._body
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+        async def get(self, url: str, params: dict | None = None, headers: dict | None = None, **kwargs):
+            params = params or {}
+            if "feeds/videos.xml" in url:
+                cid = params["channel_id"]
+                rss_calls.append(cid)
+                if cid == "UC1111111111111111111111":
+                    return FakeResponse(200, content=rss_ch1)
+                if cid == "UC2222222222222222222222":
+                    return FakeResponse(200, content=rss_ch2)
+                return FakeResponse(503)
+            if "googleapis.com/youtube/v3/videos" in url:
+                videos_api_calls.append(params["id"])
+                return FakeResponse(
+                    200,
+                    body={
+                        "items": [
+                            {
+                                "id": "vidShort001",
+                                "contentDetails": {"duration": "PT42S"},
+                                "statistics": {"viewCount": "1500"},
+                                "snippet": {"publishedAt": "2026-12-01T08:00:00Z"},
+                            },
+                            {
+                                "id": "vidLong0002",
+                                "contentDetails": {"duration": "PT19M01S"},
+                                "statistics": {"viewCount": "5400"},
+                                "snippet": {"publishedAt": "2026-12-01T06:00:00Z"},
+                            },
+                        ]
+                    },
+                )
+            raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(ya.httpx, "AsyncClient", FakeAsyncClient)
+
+    channels = [
+        "channel/UC1111111111111111111111",
+        "channel/UC2222222222222222222222",
+        "channel/UC3333333333333333333333",
+        "invalid-channel",
+    ]
+    resp = client.post("/api/youtube-account/subscription-feed", json={"channel_ids": channels, "refresh": False})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["channels_checked"] == 3
+    assert body["failed_channels"] == 1
+    assert body["failed_channel_keys"] == ["channel/UC3333333333333333333333"]
+    assert body["cached"] is False
+    assert len(videos_api_calls) == 1
+    assert [e["id"] for e in body["entries"]] == ["vidShort001", "vidLong0002"]
+    assert body["entries"][0]["type"] == "shorts"
+    assert body["entries"][0]["duration"] == 42
+    assert body["entries"][0]["view_count"] == 1500
+    assert body["entries"][1]["type"] == "videos"
+    assert body["entries"][1]["duration"] == 1141
+
+    # 동일 채널 묶음 재요청 시 서버 캐시 적중으로 외부 호출 없음
+    prev_rss_count = len(rss_calls)
+    prev_api_count = len(videos_api_calls)
+    cached_resp = client.post("/api/youtube-account/subscription-feed", json={"channel_ids": channels[:3], "refresh": False})
+    assert cached_resp.status_code == 200
+    assert cached_resp.json()["cached"] is True
+    assert len(rss_calls) == prev_rss_count
+    assert len(videos_api_calls) == prev_api_count

@@ -7,6 +7,8 @@
   const cacheFormat = 2;
   const manualCooldown = 60 * 1000;
   const retryCooldown = 10 * 60 * 1000;
+  const maxSubscriptionFeedChannels = 50;
+  const maxCacheEntries = 300;
   const attempted = new Map();
   const pending = new Map();
   let saved = {};
@@ -182,7 +184,7 @@
     if (view === "subscriptions") {
       if (!account.connected) return [];
       const selectedChannel = account.channels.get(account.selected);
-      return selectedChannel ? [selectedChannel] : [...account.channels.values()].slice(0, 5);
+      return selectedChannel ? [selectedChannel] : [...account.channels.values()].slice(0, maxSubscriptionFeedChannels);
     }
     if (!selected) return grouped(favorites);
     const channel = favorites.get(selected) || (preview?.key === selected ? preview : null);
@@ -598,7 +600,90 @@
     };
   }
 
+  function setCacheEntry(key, value) {
+    cache.set(key, value);
+    while (cache.size > maxCacheEntries) {
+      const evictKey = [...cache].find(([, entry]) => entry.private)?.[0] ?? cache.keys().next().value;
+      cache.delete(evictKey);
+    }
+  }
+
+  async function lookupSubscriptions(channels = visibleChannels(), manual = false) {
+    const now = Date.now();
+    const targets = channels.filter(channel => ["videos", "shorts"].some(type => {
+      const key = cacheKey(channel, type);
+      if (now - (attempted.get(key) ?? 0) < (manual ? manualCooldown : retryCooldown)) return false;
+      const previous = cache.get(key);
+      return manual || previous?.format !== cacheFormat || now - previous.at >= maxAge;
+    }));
+    if (busy || !targets.length) {
+      if (manual && !busy) {
+        message = "최근 조회한 목록입니다. 1분 간격으로 다시 조회할 수 있어요.";
+        render();
+      }
+      return;
+    }
+    busy = true;
+    message = `구독 채널 ${targets.length}개 한 번에 조회 중…`;
+    render();
+    const stamp = Date.now();
+    for (const channel of targets) {
+      attempted.set(cacheKey(channel, "videos"), stamp);
+      attempted.set(cacheKey(channel, "shorts"), stamp);
+    }
+    let authExpired = false;
+    try {
+      const response = await fetch("/api/youtube-account/subscription-feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel_ids: targets.map(channel => channel.key), refresh: manual }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (response.status === 401) {
+        authExpired = true;
+        account.connected = false;
+        clearSubscriptions();
+        account.message = "YouTube 연결 권한이 만료되었습니다. 다시 연결해 주세요.";
+        message = "";
+        return;
+      }
+      if (!response.ok) throw new Error("Subscription feed failed");
+      const data = await response.json();
+      if (!Array.isArray(data.entries)) throw new Error("Invalid response");
+      if (!account.connected) return;
+      const groupedByChannel = new Map();
+      for (const entry of data.entries) {
+        if (!entry?.channel_key) continue;
+        let bucket = groupedByChannel.get(entry.channel_key);
+        if (!bucket) {
+          bucket = { videos: [], shorts: [] };
+          groupedByChannel.set(entry.channel_key, bucket);
+        }
+        if (entry.type === "shorts") bucket.shorts.push(entry);
+        else bucket.videos.push(entry);
+      }
+      const failedKeys = new Set(Array.isArray(data.failed_channel_keys) ? data.failed_channel_keys : []);
+      const fetchedAt = Date.now();
+      for (const channel of targets) {
+        if (!account.channels.has(channel.key) || failedKeys.has(channel.key)) continue;
+        const bucket = groupedByChannel.get(channel.key) || { videos: [], shorts: [] };
+        const isPrivate = !favorites.has(channel.key);
+        setCacheEntry(cacheKey(channel, "videos"), { at: fetchedAt, format: cacheFormat, entries: bucket.videos, private: isPrivate });
+        setCacheEntry(cacheKey(channel, "shorts"), { at: fetchedAt, format: cacheFormat, entries: bucket.shorts, private: isPrivate });
+      }
+      message = data.failed_channels > 0
+        ? `일부 구독 채널(${data.failed_channels}개)을 가져오지 못했습니다. 수동 조회로 다시 시도할 수 있습니다.`
+        : "구독 영상 목록을 갱신했습니다.";
+    } catch {
+      if (!authExpired) message = "구독 영상 목록을 가져오지 못했습니다. 수동 조회로 다시 시도할 수 있습니다.";
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
   async function lookup(channels = visibleChannels(), types = tabs(), manual = false) {
+    if (view === "subscriptions") return lookupSubscriptions(channels, manual);
     const now = Date.now();
     for (const channel of channels) {
       for (const type of types) {
@@ -630,8 +715,7 @@
           const { entries } = await response.json();
           if (!Array.isArray(entries)) throw new Error("Invalid response");
           if (!favorites.has(channel.key) && channel !== preview && !account.channels.has(channel.key)) continue;
-          cache.set(key, { at: Date.now(), format: cacheFormat, entries, private: account.channels.has(channel.key) && !favorites.has(channel.key) });
-          if (cache.size > 100) cache.delete(cache.keys().next().value);
+          setCacheEntry(key, { at: Date.now(), format: cacheFormat, entries, private: account.channels.has(channel.key) && !favorites.has(channel.key) });
           persist();
         } catch { failed++; }
         finally { pending.delete(key); }
@@ -775,7 +859,7 @@
       account.message = "";
       if (view === "subscriptions") {
         updateChannelOptions();
-        void lookup();
+        void lookup(visibleChannels(), tabs(), refresh);
       }
     } catch (error) {
       if (error.status === 401) {
@@ -861,7 +945,12 @@
 
   function updateChannelOptions() {
     const subscriptions = view === "subscriptions";
-    select.replaceChildren(new Option(subscriptions ? "구독 모아보기 · 처음 5개 채널" : "모든 즐겨찾기 채널", ""));
+    const subLabel = account.channels.size > maxSubscriptionFeedChannels
+      ? `구독 모아보기 · 처음 ${maxSubscriptionFeedChannels}개 채널`
+      : account.channels.size
+        ? `구독 모아보기 · 전체 ${account.channels.size}개 채널`
+        : "구독 모아보기";
+    select.replaceChildren(new Option(subscriptions ? subLabel : "모든 즐겨찾기 채널", ""));
     const choices = subscriptions ? new Map(account.channels) : new Map(grouped(favorites).map(channel => [channel.key, channel]));
     if (!subscriptions && preview) choices.set(preview.key, preview);
     for (const choice of choices.values()) select.add(new Option(choice.name, choice.key));

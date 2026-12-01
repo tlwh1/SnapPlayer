@@ -254,6 +254,9 @@ function loadChannelLibraryHarness(fetchImpl) {
     dialogNode,
     elementsById,
     viewButtons,
+    tabButtons,
+    channelSelect,
+    gridEl,
     accountTools,
     accountTitle,
     accountMsg,
@@ -306,4 +309,69 @@ test("channel-library boots, checks subscriptions unconfigured state, and querie
   assert.equal(harness.accountHome.hidden, false);
   assert.equal(harness.accountTools.hidden, false);
   assert.match(harness.accountMsg.textContent, /계정 연결을 사용할 수 없어요/);
+});
+
+test("subscriptions view fetches all channels in one batch subscription-feed call without channel-uploads", async () => {
+  const calls = [];
+  const channels = Array.from({ length: 7 }, (_, i) => ({
+    key: `channel/UC${String(i).padStart(22, "0")}`,
+    name: `Channel ${i + 1}`,
+    avatar: "",
+  }));
+
+  const harness = loadChannelLibraryHarness(async (url, opts = {}) => {
+    const u = String(url);
+    calls.push({ url: u, method: opts.method || "GET", body: opts.body || "" });
+    if (u === "/api/youtube-account/status") {
+      return { ok: true, async json() { return { configured: true, connected: true, pending: false, message: "", channel_name: "Tester" }; } };
+    }
+    if (u.startsWith("/api/youtube-account/subscriptions?")) {
+      return { ok: true, async json() { return { channels, cursor: "" }; } };
+    }
+    if (u === "/api/youtube-account/subscription-feed") {
+      return {
+        ok: true,
+        async json() {
+          return {
+            entries: [
+              { id: "vid00000001", channel_key: channels[0].key, type: "videos", title: "Full Video", duration: 600, view_count: 100, published_at: "2026-12-01T08:00:00Z" },
+              { id: "vid00000002", channel_key: channels[6].key, type: "shorts", title: "Short Clip", duration: 30, view_count: 200, published_at: "2026-12-01T09:00:00Z" },
+            ],
+            channels_checked: 7,
+            failed_channels: 0,
+            failed_channel_keys: [],
+            cached: false,
+          };
+        },
+      };
+    }
+    throw new Error("Unexpected endpoint: " + u);
+  });
+
+  harness.elementsById.get("openYoutubeExplore").listeners.get("click")[0]();
+  const subsBtn = harness.viewButtons.find((b) => b.dataset.view === "subscriptions");
+  subsBtn.onclick();
+  await new Promise((r) => setTimeout(r, 30));
+
+  const feedCalls = calls.filter((c) => c.url === "/api/youtube-account/subscription-feed");
+  assert.equal(feedCalls.length, 1);
+  assert.equal(feedCalls[0].method, "POST");
+  const payload = JSON.parse(feedCalls[0].body);
+  assert.equal(payload.channel_ids.length, 7);
+  assert.equal(calls.some((c) => c.url.includes("/api/media/youtube/channel-uploads")), false);
+  assert.equal(harness.gridEl.children.length, 2);
+  assert.equal(harness.channelSelect.children[0].text, "구독 모아보기 · 전체 7개 채널");
+
+  // 쇼츠 탭 전환 및 개별 채널 선택 시 추가 네트워크 요청 없이 캐시에서 즉시 렌더
+  const shortsTab = harness.tabButtons.find((b) => b.dataset.tab === "shorts");
+  shortsTab.onclick();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(harness.gridEl.children.length, 1);
+  assert.equal(calls.filter((c) => c.url === "/api/youtube-account/subscription-feed").length, 1);
+
+  harness.channelSelect.value = channels[6].key;
+  harness.channelSelect.onchange();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(harness.gridEl.children.length, 1);
+  assert.equal(calls.filter((c) => c.url === "/api/youtube-account/subscription-feed").length, 1);
 });

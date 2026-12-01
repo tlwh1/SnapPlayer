@@ -19,8 +19,10 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 
 from config import BASE_DIR, DATA_DIR
+from core.service.youtube_subscription_feed import subscription_feed_service
 
 router = APIRouter(prefix="/api/youtube-account")
 SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
@@ -209,6 +211,7 @@ async def callback(state: str = "", code: str = "", error: str = "") -> HTMLResp
             _message = "YouTube 계정을 연결하지 못했습니다. 앱에서 다시 시도해 주세요."
             return _callback_page(_message)
         _pages.clear()
+        subscription_feed_service.clear_cache()
         return _callback_page("YouTube 계정을 연결했습니다.")
 
 
@@ -224,6 +227,7 @@ async def disconnect() -> dict:
             raise HTTPException(500, "저장된 연결 정보를 지우지 못했습니다.") from exc
         _token = _pending = None
         _pages.clear()
+        subscription_feed_service.clear_cache()
         _message = ""
         revoked = True
         if token:
@@ -234,6 +238,42 @@ async def disconnect() -> dict:
             except httpx.HTTPError:
                 revoked = False
         return {"connected": False, "revoked": revoked}
+
+
+class SubscriptionFeedRequest(BaseModel):
+    """구독 채널 일괄 피드 조회 요청 스키마."""
+
+    channel_ids: list[str] = Field(default_factory=list, max_length=50)
+    refresh: bool = False
+
+
+def _clear_expired_token() -> None:
+    """인증 만료 시 메모리·디스크 토큰과 구독 캐시를 정리한다."""
+    global _token
+    _token = None
+    _pages.clear()
+    subscription_feed_service.clear_cache()
+    try:
+        _save(None)
+    except OSError:
+        pass
+
+
+async def _ensure_access_token(client: httpx.AsyncClient, config: dict) -> str:
+    """유효한 OAuth 액세스 토큰을 보장하고 필요 시 refresh_token으로 갱신한다."""
+    assert _token is not None
+    if _token["expires_at"] <= time.time() + 60:
+        if not _token.get("refresh_token"):
+            raise HTTPException(401, "연결이 만료되었습니다. 다시 연결해 주세요.")
+        result = await client.post(TOKEN_URL, data={
+            "client_id": config["client_id"], "client_secret": config["client_secret"],
+            "refresh_token": _token["refresh_token"], "grant_type": "refresh_token",
+        })
+        if result.status_code == 400 and result.json().get("error") == "invalid_grant":
+            raise HTTPException(401, "연결이 만료되었습니다. 다시 연결해 주세요.")
+        result.raise_for_status()
+        _remember(result.json(), config, _token)
+    return _token["access_token"]
 
 
 @router.get("/subscriptions")
@@ -249,32 +289,17 @@ async def subscriptions(cursor: str = Query("", max_length=256), refresh: bool =
             return cached[1]
         try:
             async with httpx.AsyncClient(timeout=10) as client:
-                if _token["expires_at"] <= time.time() + 60:
-                    if not _token.get("refresh_token"):
-                        raise HTTPException(401, "연결이 만료되었습니다. 다시 연결해 주세요.")
-                    result = await client.post(TOKEN_URL, data={
-                        "client_id": config["client_id"], "client_secret": config["client_secret"],
-                        "refresh_token": _token["refresh_token"], "grant_type": "refresh_token",
-                    })
-                    if result.status_code == 400 and result.json().get("error") == "invalid_grant":
-                        raise HTTPException(401, "연결이 만료되었습니다. 다시 연결해 주세요.")
-                    result.raise_for_status()
-                    _remember(result.json(), config, _token)
+                access_token = await _ensure_access_token(client, config)
                 response = await client.get("https://www.googleapis.com/youtube/v3/subscriptions", params={
                     "part": "snippet", "mine": "true", "maxResults": 50, "order": "alphabetical",
                     **({"pageToken": cursor} if cursor else {}),
-                }, headers={"Authorization": "Bearer " + _token["access_token"]})
+                }, headers={"Authorization": "Bearer " + access_token})
                 if response.status_code == 401:
                     raise HTTPException(401, "YouTube 연결 권한이 만료되었습니다.")
                 response.raise_for_status()
                 payload = response.json()
         except HTTPException:
-            _token = None
-            _pages.clear()
-            try:
-                _save(None)
-            except OSError:
-                pass
+            _clear_expired_token()
             raise
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             raise HTTPException(502, "구독 목록을 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.") from exc
@@ -292,3 +317,32 @@ async def subscriptions(cursor: str = Query("", max_length=256), refresh: bool =
             _pages.pop(next(iter(_pages)))
         _pages[cursor] = (time.monotonic(), result)
         return result
+
+
+@router.post("/subscription-feed")
+async def subscription_feed(req: SubscriptionFeedRequest) -> dict:
+    """여러 구독 채널의 최신 업로드를 1회 요청으로 일괄 조회한다."""
+    config = _client()
+    async with _lock:
+        _load(config)
+        if not config or not _token:
+            raise HTTPException(401, "YouTube 계정을 연결해 주세요.")
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                access_token = await _ensure_access_token(client, config)
+        except HTTPException:
+            _clear_expired_token()
+            raise
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            raise HTTPException(502, "구독 영상을 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.") from exc
+
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            return await subscription_feed_service.fetch_feed(
+                client,
+                req.channel_ids,
+                access_token=access_token,
+                refresh=req.refresh,
+            )
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "구독 영상을 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.") from exc
