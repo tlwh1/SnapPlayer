@@ -1,9 +1,11 @@
 # SnapPlayer 기술 검토 · 벤치마크 아카이브 (`docs/reports/`)
 
-SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리포트 모음입니다. 아키텍처 개요는 [`../ARCHITECTURE.md`](../ARCHITECTURE.md), 전체 유지보수 가이드는 [`../MAINTENANCE.md`](../MAINTENANCE.md), 프로젝트 개요는 [`../../README.md`](../../README.md)를 참고하세요.
+SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리포트 모음입니다. 아키텍처 개요는 [`../ARCHITECTURE.md`](../ARCHITECTURE.md), 전체 유지보수 가이드는 [`../MAINTENANCE.md`](../MAINTENANCE.md), 배포·릴리스 관리는 [`../DEPLOYMENT.md`](../DEPLOYMENT.md), 프로젝트 개요는 [`../../README.md`](../../README.md)를 참고하세요.
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
+| [SnapPlayer 앱 종합 검수 리포트 (2026-12-01)](snapplayer-app-review-2026-12-01/index.html) | 2026-12-01 | 앱 전반 UX·파이프라인·일관성·기능 종합 검수 결과 |
+| [SnapPlayer 앱 검수 리포트 (2026-11-24)](snapplayer-app-review-2026-11-24/index.html) | 2026-11-24 | UI/UX·실시간 파이프라인 개선 항목 및 검증 기록 |
 | [P4-D·P3.1 감사·V1 Chrome 검증·UI 토글 및 RC 준비 보고서](p4d-rc-2026-11-25/report.md) | 2026-11-25 | 일본어 청크 경계(`血\|液`·`料理\|って`) 해소, P3.1 통계·배속 상한(`1.58x`)·의역 감시 정합성, 실제 Chrome WebAudio 검증·청취 샘플·UI 독립 토글·RC 계획 |
 | [P4-B·V0.1·P3.1-A/B 구현 및 P4-C 오프라인 실험 완료 보고서](p4b-p31-p4c-2026-11-25/report.md) | 2026-11-25 | 일본어 단어 경계 최적화, 첫 더빙 재생 게이트/정밀 underrun 분류, 라이프사이클 분리, 폐루프 의미·배속·마감 안전성 보강 및 P4-C 오프라인 실험 결과 |
 | [V0 계측·2×2 E2E 및 P4-A 일본어 ASR 진단 보고서](v0-p4a-2026-11-25/report.md) | 2026-11-25 | V0 4종 라이프사이클 검증, 6회 2×2 E2E 비교, 일본어 3편 경계·음향 오인식 단계별 원인 진단 및 P3.1/P4-B/C 권장 범위 |

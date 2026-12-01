@@ -1,36 +1,100 @@
 # Install SnapPlayer on Windows
 
-## Apply code changes while developing
+This guide covers installing, running, updating, and configuring SnapPlayer (`v0.3.0`) on Windows 10/11.  
+Language: [English README](../README.md) · [한국어 README](../README.ko.md) · [日本語 README](../README.ja.md)
 
-Run `start_snapplayer.bat` again while the desktop app is open to reset the player view in the current window, even if no files changed. SnapPlayer closes settings and YouTube Explore automatically. It waits for playback and subtitle work to pause or finish and for other dialogs to close. Server Python changes restart the local server in the same window. The refreshed player does not start playback automatically.
+---
 
-Use `start_snapplayer.bat --restart` after changing the desktop launcher or to restart the entire app explicitly.
+## 1. Prerequisites
 
-## Optional YouTube account connection
+- **OS**: Windows 10 or Windows 11 (64-bit)
+- **Python**: Python **3.11 or 3.12** (recommended: 3.12 via python.org or `uv`)
+- **UI Runtime**: **Microsoft Edge WebView2 Runtime** (preinstalled on most Windows 10/11 systems)
+- **GPU (Recommended)**: NVIDIA GPU with CUDA drivers for local speech recognition (`Faster-Whisper`) and GGUF translation (`llama.cpp`). CPU/no-VRAM paths (`Parakeet v3`, `FireRedVAD`, `Supertonic-3`) also work without dedicated VRAM.
+- **Media Tools**: **FFmpeg** (`ffmpeg` + `ffprobe`) and **yt-dlp** — automatically installed into `data/runtime/bin/` by `install_snapplayer.bat` if not already on `PATH`.
 
-In a configured build, choose **YouTube 탐색 → 내 구독 → Google 계정으로 연결**. Consent opens in your default browser. SnapPlayer uses read-only YouTube access and saves the connection on Windows using the current user's Windows credential protection. Use **설정 → 일반 → 계정 연결 관리** to review or disconnect it. Search, playback, and local favorites work without an account.
+---
 
-### For release maintainers
+## 2. Quick Setup (Recommended: One-Click Installer)
 
-Enable YouTube Data API v3 in the project's Google Cloud console, configure the OAuth consent screen, and create a **Desktop app** OAuth client. Include the client JSON as `resources/youtube-oauth-client.json` in configured desktop distributions. For local builds, use `data/youtube-oauth-client.json` or set `SNAPPLAYER_YOUTUBE_OAUTH_CLIENT_FILE` to its path. If the consent screen is in testing, register the test users in Google Cloud. Keep the file out of the public source tree.
-
-SnapPlayer is a local desktop application distributed here as source code. Use Python 3.11 or 3.12, Microsoft Edge WebView2 Runtime, and FFmpeg with both `ffmpeg` and `ffprobe` on PATH. The default speech recognition profile uses NVIDIA CUDA. Model downloads can require several gigabytes.
-
-From PowerShell in the repository folder, create the environment expected by the Windows launcher.
+1. Clone the repository or extract a clean distribution archive (see [`docs/DEPLOYMENT.md`](DEPLOYMENT.md)).
+2. Double-click **`install_snapplayer.bat`** (or run it from PowerShell):
+   - Detects `uv` (or falls back to `py -3.12` / `py -3.11`) and creates `.venv`.
+   - Checks `nvidia-smi`: installs **CUDA 12.4 PyTorch (`torch`, `torchaudio`)** when an NVIDIA GPU is detected, or CPU PyTorch otherwise.
+   - Installs SnapPlayer (`pip install -e .`) including FastAPI, PyWebView, OpenCV headless, and RapidOCR.
+   - Runs [`scripts/setup_runtime.py`](../scripts/setup_runtime.py) to ensure `ffmpeg.exe`, `ffprobe.exe`, and `yt-dlp.exe` exist on `PATH` or in `data/runtime/bin/`.
+3. Launch the desktop window with **`start_snapplayer.bat`** (if `.venv` does not exist yet, `start_snapplayer.bat` automatically runs `install_snapplayer.bat --no-pause` first).
 
 ```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install -e .
+# Or install & diagnose from PowerShell
+.\install_snapplayer.bat
 .venv\Scripts\python.exe cli.py --diagnose
 .\start_snapplayer.bat
 ```
 
-Use `py -3.11` if Python 3.11 is installed instead. For YouTube, install a current [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) and make it available on PATH. Check yt-dlp's requirements if YouTube streams fail to load.
+### Manual Setup (Advanced / Developers)
 
-Start with a local video. Open **More → Model management** to check installed runtimes and models, or **Settings → Advanced → System information** to check CUDA, VRAM, and FFmpeg. Select a speech recognition and translation backend that your hardware supports. Some audio separation, OCR, and dubbing backends require additional dependencies or models. Model weights and runtime data are stored under `data/`.
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install --upgrade pip setuptools
+.venv\Scripts\python.exe -m pip install -e .[dev]
+.venv\Scripts\python.exe scripts\setup_runtime.py
+.venv\Scripts\python.exe cli.py --diagnose
+```
 
-For custom executable paths or backends, copy [`.env.example`](../.env.example) to `.env` and edit the copy. Keep the server on the default loopback address (`127.0.0.1`). The local API can access desktop resources, including the clipboard, and is intended for use from the same machine.
+---
 
-Local processing depends on the selected backend. YouTube, model downloads, online dictionaries, Edge TTS, and configured remote AI endpoints use the network. Keep your `.env`, cookies, logs, and media out of commits.
+## 3. First-Run AI Model Setup & Hardware Diagnostics
 
-[English README](../README.md) · [한국어](../README.ko.md) · [日本語](../README.ja.md)
+- On first launch with empty `data/models/`, SnapPlayer offers a **Model Bundle Onboarding** dialog (also reachable anytime via **More → Model management** / **더보기 → 모델 관리**):
+  - **`standard` (Recommended, 10GB+ VRAM)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `Qwen3-4B-Instruct` (summary sidecar), `Index-Translate 9B`.
+  - **`lite` (4GB+ VRAM / Low-Spec)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`.
+- Open **Settings (`Ctrl+,`) → Advanced → System information** (or **Program Info** / **프로그램 정보**) to verify CUDA availability, VRAM, FFmpeg readiness, app version (`v0.3.0`), and live UI/Server code revision.
+- Model weights, SQLite caches, logs, and runtime binaries stay under `data/` (excluded from Git). Large local models can require several gigabytes of disk space.
+
+---
+
+## 4. Environment Configuration & Local Security
+
+- Copy [`.env.example`](../.env.example) to `.env` only when overriding defaults (custom FFmpeg/yt-dlp paths, OpenAI-compatible LLM/VLM endpoints, buffer lengths, or cache limits).
+- Keep the server bound to the default loopback host (`SNAPPLAYER_HOST=127.0.0.1`). The local API interacts with desktop resources such as the clipboard and local files and is designed for single-machine use only.
+- Remote network requests occur only when using YouTube playback/subscriptions, downloading Hugging Face/external ONNX models, querying online dictionaries, using `Edge-TTS`, or targeting external OpenAI-compatible endpoints.
+- Keep `.env`, `data/`, cookies, logs, and personal media out of version control.
+
+---
+
+## 5. Optional YouTube Account Connection
+
+In a configured build, open **YouTube Explorer → Subscriptions → Connect Google Account** (**YouTube 탐색 → 내 구독 → Google 계정으로 연결**).
+
+- OAuth 2.0 PKCE consent opens in your default browser using the read-only scope `https://www.googleapis.com/auth/youtube.readonly`.
+- OAuth tokens stay local at `data/webview_profile/youtube-account.dpapi`, encrypted with Windows DPAPI (`CryptProtectData`).
+- Open **Settings → General → Manage account connection** (**설정 → 일반 → 계정 연결 관리**) or click **Disconnect** anytime to delete the local token and revoke access.
+- YouTube search, video/playlist playback, and local favorites work without signing in.
+
+### For Release Maintainers (OAuth Client Bundling)
+
+1. Enable **YouTube Data API v3** in Google Cloud Console, configure the OAuth consent screen, and create a **Desktop app** OAuth client JSON.
+2. Place it at `data/youtube-oauth-client.json` (gitignored) or point `SNAPPLAYER_YOUTUBE_OAUTH_CLIENT_FILE` to it for local development.
+3. [`scripts/build_dist.py`](../scripts/build_dist.py) automatically copies `data/youtube-oauth-client.json` into `resources/youtube-oauth-client.json` in clean desktop distributions (pass `--no-oauth` for public source archives).
+4. Keep both `data/youtube-oauth-client.json` and `/resources/youtube-oauth-client.json` out of public Git commits (protected by [`.gitignore`](../.gitignore)). See [`OAUTH_VERIFICATION_GUIDE.md`](OAUTH_VERIFICATION_GUIDE.md) and [`DEPLOYMENT.md`](DEPLOYMENT.md) for verification and release steps.
+
+---
+
+## 6. Applying Code Changes While Developing
+
+Run `start_snapplayer.bat` again while the desktop window is open (`desktop_app.py --refresh`) to apply edits in the same window without restarting the whole UI manually:
+
+- Closes settings and YouTube Explorer modals cleanly and waits for active playback/subtitle tasks to pause or finish.
+- If backend Python files changed, restarts the local server automatically in the same window.
+- Use `start_snapplayer.bat --restart` (or `desktop_app.py --restart`) after modifying `desktop_app.py` itself, or `start_snapplayer.bat --console` to run with an attached console (`console_launcher.py`).
+
+---
+
+## Related Documentation
+
+- [Architecture Guide](ARCHITECTURE.md)
+- [Maintenance Handbook](MAINTENANCE.md)
+- [Release & Deployment Guide](DEPLOYMENT.md)
+- [Changelog](../CHANGELOG.md)
+- [Third-Party Notices](../THIRD_PARTY_NOTICES.md)

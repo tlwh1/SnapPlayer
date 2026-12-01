@@ -1,14 +1,14 @@
 # SnapPlayer 유지보수 · 아키텍처 가이드
 
 이 문서는 SnapPlayer의 계층 구조, 품질 고도화 파이프라인, 규칙 확장 지점, API·UI 옵션 추가 체크리스트 및 트러블슈팅 절차를 정리한 **개발·유지보수용 핸드북**입니다.
-전체 End-to-End 차세대 파이프라인(1~4순위)과 인터페이스 확장 계약은 [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md)를 함께 참고하세요.
+전체 End-to-End 차세대 파이프라인(1~4순위)과 인터페이스 확장 계약은 [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md), 배포·릴리스 절차는 [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md), 변경 이력은 [`CHANGELOG.md`](../CHANGELOG.md)를 함께 참고하세요.
 
 Windows에서 처음 실행하는 방법은 [설치 가이드](SETUP.md)를 참고하세요.
 
 ## 공개 전 확인
 
 - 공개할 커밋의 작성자·커미터 이메일을 확인하고, 개인 이메일이 담긴 개발 이력은 비공개로 보관합니다.
-- 공개할 파일에서 사용자 경로, 키, 쿠키, 로컬 DB, 영상과 로그를 확인합니다. 보고서의 첨부 이미지와 내장 미디어도 검토 대상입니다.
+- 공개할 파일에서 사용자 경로, 키, 쿠키, 로컬 DB, OAuth 클라이언트 JSON(`data/youtube-oauth-client.json`, `resources/youtube-oauth-client.json`), 영상과 로그를 확인합니다. 보고서의 첨부 이미지와 내장 미디어도 검토 대상입니다.
 - 화면 예시는 직접 제작하거나 공개 사용 권한이 확인된 영상으로 준비합니다. [제3자 라이선스 고지](../THIRD_PARTY_NOTICES.md)를 배포 파일과 함께 유지합니다.
 
 ---
@@ -62,6 +62,9 @@ flowchart LR
 | **로컬 LLM 고속 번역 · 6슬롯 선행 웨이브** | [`core/infra/translation/llama_cpp_adapter.py`](../core/infra/translation/llama_cpp_adapter.py)<br/>[`core/infra/translation/registry.py`](../core/infra/translation/registry.py)<br/>[`core/service/live_player_service.py`](../core/service/live_player_service.py) | `prefer_plain_numbered`, `_supports_bulk_ramp()`, `_translate_wave_parallel()` | `Index-Translate 9B`에 고속 번호 모드 + 4문장×6병렬 슬롯 적용(`peg-native 500`·문맥 분할 0건), `lookahead_3m`도 초반 40초 확보 후 6슬롯 일괄 GPU 웨이브 가속 |
 | **3순위 · 키프레임 OCR/VLM 시각 맥락 추출** | [`core/infra/subtitle/visual_context.py`](../core/infra/subtitle/visual_context.py)<br/>[`core/service/visual_context_service.py`](../core/service/visual_context_service.py)<br/>[`api/routers/media.py`](../api/routers/media.py) | `RapidOcrVisualContextExtractor`, `VlmVisualContextExtractor`, `VisualContextService`, `POST /api/media/visual-context` | 로컬 영상 세션 시작 시 비차단 데몬 스레드로 슬라이드·코드 고유명사 추출 → `_effective_asr_hotwords()` / `_effective_glossary()` 자동 병합 |
 | **4순위 · 벡터 WSOLA · Supertonic 2-슬롯 · IndexTTS 2.5 등시성 더빙** | [`core/infra/tts/time_stretch.py`](../core/infra/tts/time_stretch.py)<br/>[`core/infra/tts/supertonic_adapter.py`](../core/infra/tts/supertonic_adapter.py)<br/>[`core/infra/tts/indextts_adapter.py`](../core/infra/tts/indextts_adapter.py)<br/>[`core/service/tts_dubbing_service.py`](../core/service/tts_dubbing_service.py) | `wsola_time_stretch()` (C/SIMD 벡터화 7.9×), `SupertonicTtsAdapter` (`Semaphore(2)`), `IndexTts2Adapter` | `np.cumsum`+`np.correlate` 벡터 WSOLA + 다중코어 2-슬롯 동시 프리페치(`1.87×` 처리량) + 전 엔진 범용 등시성 길이 예산 맞춤(`0.86x~1.42x`) |
+| **다국어(I18n) · 프로그램 정보 · 출력 언어 기본값** | [`ui/modules/i18n.js`](../ui/modules/i18n.js)<br/>[`api/routers/system.py`](../api/routers/system.py)<br/>[`ui/app.js`](../ui/app.js) | `SnapI18n`, `getDefaultOutputLang()`, `GET /api/system/info`, `#settingsAboutPanel` | `auto` → 시스템 로케일(`ko`/`en`) 자동 판별, 프로그램 정보 탭·런타임 진단 다국어 렌더 |
+| **YouTube OAuth · 내 구독 일괄 배치 피드** | [`api/routers/youtube_account.py`](../api/routers/youtube_account.py)<br/>[`core/service/youtube_subscription_feed.py`](../core/service/youtube_subscription_feed.py)<br/>[`ui/modules/channel-library.js`](../ui/modules/channel-library.js) | `start_youtube_oauth()`, DPAPI 토큰 보호, `fetch_subscription_feed()` | `youtube.readonly` PKCE 로컬 암호화 저장, Atom RSS + `videos.list` 1회 배치 조회 |
+| **클린 배포 · 런타임 설치 · 모델 번들 온보딩** | [`scripts/build_dist.py`](../scripts/build_dist.py)<br/>[`scripts/setup_runtime.py`](../scripts/setup_runtime.py)<br/>[`install_snapplayer.bat`](../install_snapplayer.bat)<br/>[`core/service/model_manager_service.py`](../core/service/model_manager_service.py) | `build_distribution()`, `MODEL_BUNDLES` (`standard` / `lite`), `ensure_ffmpeg()`, `ensure_yt_dlp()` | `.venv`·`data/` 제외 경량 배포본 빌드, `nvidia-smi` 기반 CUDA 12.4/CPU 분기, 첫 실행 번들 다운로드 |
 
 ---
 
@@ -101,6 +104,8 @@ flowchart LR
 | `data/tmp/youtube_cache/.channel_avatars.json` | 유튜브 채널 프로필 아바타 URL 디스크 캐시 (최대 400채널 · 176px 정규화) | 다음 유튜브 재생 시 비동기 자동 재조회 |
 | `data/runtime_prefs.json` | YouTube 캐시 상한 등 런타임 환경설정 영구값 | 기본값(`1024MB`) 복원 |
 | `data/tts_pronunciation_overrides.json` | 사용자 커스텀 TTS 발음 사전 (선택 생성) | 기본 사전(`pronunciation_rules_ko.json`)만 사용 |
+| `data/webview_profile/youtube-account.dpapi` | YouTube OAuth PKCE 토큰 (Windows DPAPI 사용자 계정 암호화) | 내 구독 계정 연결 해제됨 (브라우저 재인증으로 복구) |
+| `data/youtube-oauth-client.json` / `resources/youtube-oauth-client.json` | Google OAuth 데스크톱 클라이언트 설정 (`.gitignore` 제외) | Google 계정 연결 버튼 비활성화 (`SNAPPLAYER_YOUTUBE_OAUTH_CLIENT_FILE` 대체 가능) |
 
 ### 자주 확인하는 트러블슈팅 포인트
 
@@ -113,25 +118,27 @@ flowchart LR
 - **BGM 유지 더빙 폴백·파일 잠금 주의**: `auto` 모드에서는 `HTDemucs v4`(20× 실시간 · 760MB VRAM)를 우선 사용하고 미설치 시 `BS-RoFormer` → `ffmpeg_center_cancel` 순으로 폴백합니다. Windows 스트리밍 중 `WinError 32` 파일 잠금을 막기 위해 부분 파일은 반드시 고유 리비전명(`instrumental_partial_r{rev}.m4a`)으로 생성하고 기존 파일을 덮어쓰지 않도록 유지합니다.
 - **Index-Translate 9B `peg-native` 500 오류 주의**: `llama-server`의 Qwen3.5 구조화 출력 파서 충돌을 피하기 위해 [`TranslatorRegistry`](../core/infra/translation/registry.py)에서 `Index-Translate` 계열에는 `prefer_plain_numbered=True` 및 `group_size<=4`를 적용합니다.
 - **특정 락 순서 주의**: [`LivePlayerSession`](../core/service/live_player_service.py)에서 `_cond` 보유 중 `_auto_glossary_lock`을 읽을 수 있으므로(`_build_snapshot_locked`), `_auto_glossary_lock` 내부에서 절대 `_cond`를 획득하지 않도록 유지할 것.
+- **크로스 로케일(`cp1252` / `en-US`) · 오프라인 CI 방어 규칙**:
+  - CLI/런처(`cli.py`, `desktop_app.py`) 진입점에서는 반드시 [`ensure_utf8_stdio()`](../core/logger.py)를 호출해 영문 Windows 콘솔(`cp1252`)에서도 `--help` 한글 출력 시 `UnicodeEncodeError`가 나지 않도록 유지합니다.
+  - `pytest` 내 `subprocess.run(..., text=True)` / `Popen(..., text=True)` 호출에는 항상 `encoding="utf-8", errors="replace"`를 명시해 한글 JSON stdout 디코딩 오류를 방지합니다.
+  - HTTP/HF Hub에서 보조 모델을 내려받는 모든 모듈은 [`_is_offline_env()`](../core/infra/asr/speaker_gender_classifier.py)처럼 `HF_HUB_OFFLINE`·`TRANSFORMERS_OFFLINE` 환경변수를 존중해 오프라인/CI 실행 시 즉시 내장 폴백으로 전환해야 합니다.
+  - 브라우저 E2E 스모크([`scripts/browser_e2e_smoke.mjs`](../scripts/browser_e2e_smoke.mjs))는 `en-US` 등 비한국어 OS 로케일에서도 `.ko.srt` 픽스처가 동일하게 동작하도록 `#playerTargetLang`을 명시 고정합니다.
+- **버전 관리 SSOT**: 앱 버전은 [`pyproject.toml`](../pyproject.toml)의 `project.version`만 단일 수정하면 [`config.py`](../config.py) `APP_VERSION`, [`server.py`](../server.py), `/api/system/info`, 프로그램 정보 탭에 자동 반영됩니다.
 
 ---
 
 ## 5. 표준 검증 명령어
 
-코드 변경 후 아래 전체 검증 통과를 기준으로 커밋합니다.
+코드 변경 후 아래 전체 검증 통과를 기준으로 커밋합니다. (GitHub Actions [`SnapPlayer CI`](../.github/workflows/ci.yml) 게이트와 동일)
 
 ```powershell
 # 1. 차세대 1~4순위 파이프라인 · 핵심 품질 · API 회귀 테스트
 .venv\Scripts\python.exe -m pytest -q tests/test_vocal_separation.py tests/test_nextgen_asr_and_sortformer.py tests/test_visual_context.py tests/test_isochronous_dubbing.py tests/test_register_consistency.py tests/test_summary_timeline.py tests/test_storage_cache_reset.py tests/test_server_api.py tests/test_quality_gate_and_auto_glossary.py
 
-# 2. Python 전체 회귀 테스트
-.venv\Scripts\python.exe -m pytest -q
+# 2. Python 전체 회귀 테스트 (CI 오프라인 환경 시뮬레이션)
+$env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 
-# 3. JS 문법 검증 + Node 프론트엔드 단위 테스트 (.cjs 전체)
-node --check ui\app.js
-node --check ui\modules\bgm-preserver.js
-node --check ui\modules\batch-studio.js
-node --check ui\modules\core-state.js
-node --check ui\tts-dubber.js
+# 3. JS 문법 검증 (ui/*.js, ui/modules/*.js) + Node 프론트엔드 단위 테스트 (.cjs 전체)
+Get-ChildItem ui\*.js, ui\modules\*.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
 ```

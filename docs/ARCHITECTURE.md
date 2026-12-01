@@ -2,7 +2,7 @@
 
 > 이 문서는 SnapPlayer의 5계층 클린 아키텍처, End-to-End 차세대 AI 파이프라인(음원 분리 · Sortformer 화자 캐시 · 차세대 ASR · 키프레임 OCR/VLM 맥락 주입 · 등시성 AI 더빙), 추상 인터페이스 확장 계약(OCP) 및 VRAM 예산 관리 전략을 정리합니다.
 >
-> 일상적인 유지보수 체크리스트와 트러블슈팅은 [`docs/MAINTENANCE.md`](./MAINTENANCE.md), 프로젝트 개요는 [`../README.md`](../README.md)를 참고하세요.
+> 일상적인 유지보수 체크리스트와 트러블슈팅은 [`docs/MAINTENANCE.md`](./MAINTENANCE.md), 설치 안내는 [`docs/SETUP.md`](./SETUP.md), 배포·릴리스 관리는 [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md), 프로젝트 개요는 [`../README.md`](../README.md)를 참고하세요.
 
 ---
 
@@ -67,9 +67,9 @@ flowchart TB
 
 | 계층 | 핵심 모듈 | 책임 | 의존 방향 |
 | :--- | :--- | :--- | :--- |
-| **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `modules/bgm-preserver.js`, `modules/lexicon-modal.js`, `modules/store.js` | 플레이어 제어, SSE 수신, 활성(파랑)/최근(회색) 자막 하이라이트, BGM 스템 동기화, 통합 사전 UI | HTTP/SSE → `api/` |
-| **API (`api/`, `server.py`)** | `api/schemas.py`, `api/routers/{audio,jobs,lexicon,media,player,summary_vocab,system,tts}.py` | Pydantic 요청 검증, 로컬 접근 제어(`LocalAccessMiddleware`), 서비스 싱글턴 조립 | `api/` → `core/service/` |
-| **Service (`core/service/`)** | `live_player_service.py`, `pipeline_service.py`, `vocal_separation_service.py`, `visual_context_service.py`, `tts_dubbing_service.py`, `lexicon_service.py`, `model_manager_service.py` | 유스케이스 조율, 비동기 작업 코얼레싱, 캐시 수명·LRU 관리, 스트리밍 스케줄링 | `core/service/` → `core/domain/` + `core/infra/` |
+| **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `modules/{i18n,bgm-preserver,channel-library,lexicon-modal,store}.js` | 플레이어 제어, `SnapI18n` 다국어 UI(`ko`/`en`), SSE 수신, BGM 스템 동기화, YouTube 탐색·구독, 통합 사전 UI | HTTP/SSE → `api/` |
+| **API (`api/`, `server.py`)** | `api/schemas.py`, `api/routers/{audio,jobs,lexicon,media,player,summary_vocab,system,tts,youtube_account}.py` | Pydantic 요청 검증, 로컬 접근 제어(`LocalAccessMiddleware`), 서비스 싱글턴 조립, OAuth PKCE/DPAPI 계정 라우터 | `api/` → `core/service/` |
+| **Service (`core/service/`)** | `live_player_service.py`, `pipeline_service.py`, `vocal_separation_service.py`, `visual_context_service.py`, `tts_dubbing_service.py`, `lexicon_service.py`, `model_manager_service.py`, `youtube_subscription_feed.py` | 유스케이스 조율, 비동기 작업 코얼레싱, 모델 번들 온보딩, 구독 일괄 피드, 캐시 수명·LRU 관리 | `core/service/` → `core/domain/` + `core/infra/` |
 | **Domain (`core/domain/`)** | `models.py`, `interfaces.py` | 불변 도메인 모델(`AsrSegment`, `SubtitleSegment`, `VocalSeparationResult`, `VisualContextSnapshot`) 및 ABC 계약 | 외부 프레임워크 무의존 |
 | **Infra (`core/infra/`)** | `asr/`, `translation/`, `tts/`, `subtitle/`, `media/`, `repository/`, `dictionary/` | 외부 모델/엔진 어댑터, SQLite 저장소, FFmpeg/OpenCV/RapidOCR/ONNX/HTTP 연동 | `core/domain/` 구현 |
 
@@ -105,3 +105,16 @@ flowchart TB
 
 - `_unload_all_cached_models()`([`server.py`](../server.py))가 ASR · 번역 LLM · TTS · 음원 분리 레지스트리의 VRAM/메모리를 일괄 회수합니다.
 - GPU TTS(`qwen3`, `qwen3_clone`) 활성화 시 `_build_live_translator_profile()`이 LLM 병렬 슬롯과 `fit_target_mb`를 자동 축소해 OOM을 예방합니다.
+
+---
+
+## 5. 다국어(I18n) · 선택형 YouTube OAuth · 클린 배포 아키텍처
+
+- **중앙 다국어 인프라 (`SnapI18n` · [`ui/modules/i18n.js`](../ui/modules/i18n.js))**:
+  - 시스템 로케일(`auto` → `ko`/`en`) 및 사용자 선택 언어를 단일 모듈에서 해석해 UI 문구, 기본 출력 번역 언어(`getDefaultOutputLang()`), **프로그램 정보** 탭(`GET /api/system/info`)까지 일관되게 현지화합니다.
+- **선택형 YouTube OAuth PKCE & 1회 일괄 구독 피드**:
+  - [`api/routers/youtube_account.py`](../api/routers/youtube_account.py)가 로컬 Loopback 콜백 기반 OAuth 2.0 PKCE(`youtube.readonly`)를 처리하며, 토큰은 외부 서버 없이 사용자 Windows 계정 범위의 DPAPI(`CryptProtectData`)로 [`data/webview_profile/youtube-account.dpapi`](../docs/privacy.html)에 암호화 저장됩니다.
+  - [`core/service/youtube_subscription_feed.py`](../core/service/youtube_subscription_feed.py)가 구독 채널별 Atom RSS와 Data API v3 `videos.list` 일괄 조회를 결합해 1회 요청으로 최신 업로드 피드 및 공식 다국어 제목(`localizations`)을 제공합니다.
+- **쓰기 가능 데이터 루트 분리 & 클린 배포 (`config.py`, `scripts/build_dist.py`)**:
+  - [`config.resolve_app_data_root()`](../config.py#L37-L51)가 소스 체크아웃(`pyproject.toml` 기준), `wheel` 격리 설치(`%LOCALAPPDATA%\SnapPlayer`), `SNAPPLAYER_DATA_DIR` 오버라이드를 자동 구분해 코드 영역과 사용자 데이터(`data/`, `output/`)를 분리합니다.
+  - 배포·설치·온보딩 상세 절차는 [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md)를 참고하세요.

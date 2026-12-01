@@ -26,6 +26,7 @@ ROOT_FILES: tuple[str, ...] = (
     "README.md",
     "README.ko.md",
     "README.ja.md",
+    "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md",
     "install_snapplayer.bat",
     "start_snapplayer.bat",

@@ -1,6 +1,6 @@
 # Google OAuth 정식 심사 통과 가이드 (SnapPlayer)
 
-Google Cloud Console(`snapplayer-516311`)의 브랜딩·스코프·앱 정보는 아래 공개 URL 및 문서를 기준으로 구성되었습니다.
+Google Cloud Console(`snapplayer-516311`)의 브랜딩·스코프·앱 정보는 아래 공개 URL 및 문서를 기준으로 구성되었습니다. 전체 GitHub Pages 및 릴리스 절차는 [`DEPLOYMENT.md`](./DEPLOYMENT.md)를 함께 참고하세요.
 
 ## 1. GitHub Pages 공개 활성화 (최초 1회)
 
@@ -23,7 +23,7 @@ Google OAuth 심사 시 `tlwh1.github.io` 소유권 확인이 필요합니다.
 2. 확인 방법 중 **HTML 태그** 선택 후 `<meta name="google-site-verification" content="..." />` 복사
 3. `docs/index.html` 상단 주석 자리에 해당 `<meta>` 태그를 붙여넣고 commit & push → Search Console에서 **확인** 클릭
 
-> 참고: Google Cloud Console **브랜딩 → 사용자 지원 이메일**에 개인 Gmail 대신 공개 문의용 메일을 쓰고 싶다면 [Google Groups](https://groups.google.com)에서 지원 그룹 이메일(예: `snapplayer-support@googlegroups.com`)을 만들어 지정하는 것을 권장합니다.
+> 참고: 현재 공개 문서와 브랜딩 지원 이메일은 `tlwh11@gmail.com`으로 구성되어 있습니다. 향후 공용 지원 주소로 분리하고 싶다면 [Google Groups](https://groups.google.com)에서 지원 그룹 이메일을 생성해 교체할 수 있습니다.
 
 ## 3. 인증 센터(Verification Center) 스코프 사유 영문 템플릿
 

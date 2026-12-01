@@ -1,14 +1,14 @@
 # SnapPlayer
 
-언어 선택: [English](README.md) · [日本語](README.ja.md)
+**v0.3.0** · 언어 선택: [English](README.md) · **한국어** · [日本語](README.ja.md)
 
 **작성자: SnapSketch**
 
-> **영상 파일을 끌어다 놓거나 유튜브 링크만 붙여넣으면, 내 PC에서 실시간 한국어 AI 자막 + 남·여 화자별 AI 음성 더빙 + 30fps 하드섭 OCR 추출까지 한 번에 제공하는 독립 로컬 AI 미디어 스튜디오**
+> **영상 파일을 끌어다 놓거나 유튜브 링크만 붙여넣으면, 내 PC에서 실시간 AI 자막 + 남·여 화자별 AI 음성 더빙 + 30fps 하드섭 OCR 추출까지 한 번에 제공하는 독립 로컬 AI 미디어 스튜디오**
 
-클라우드 유료 API 과금 없이 로컬 GPU(`llama.cpp` CUDA + Gemma-3 12B / Index-Translate-9B / TranslateGemma E2B, `faster-whisper`, `Qwen3-ASR`, `Qwen3-TTS`)와 ONNX/경량 엔진(`Edge-TTS`, `Supertonic-3` TTS, `w2v2-L-robust-6`, `CAM++`, `RapidOCR`)의 이종 하이브리드 파이프라인으로 **실시간 AI 자막**, **남·여 자동 매칭 및 원음 클론 AI 더빙**, **30fps 하드섭 OCR 추출 및 통합 `.smi` 제작**, **단어 클릭 사전 학습**을 모두 로컬에서 처리합니다.
+클라우드 유료 API 과금 없이 로컬 GPU(`llama.cpp` CUDA + Gemma-3 12B / Index-Translate-9B / TranslateGemma E2B, `faster-whisper`, `Qwen3-ASR`, `Qwen3-TTS`)와 ONNX/경량 엔진(`Edge-TTS`, `Supertonic-3` TTS, `w2v2-L-robust-6`, `CAM++`, `RapidOCR`)의 이종 하이브리드 파이프라인으로 **실시간 AI 자막**, **남·여 자동 매칭 및 원음 클론 AI 더빙**, **30fps 하드섭 OCR 추출 및 통합 `.smi` 제작**, **단어 클릭 사전 학습**, **한국어/영어 다국어 UI 및 선택형 YouTube 내 구독 연동**을 모두 로컬에서 처리합니다.
 
-> 전체 아키텍처 및 차세대 파이프라인 설계는 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md), 개발·운영 유지보수 가이드는 [`docs/MAINTENANCE.md`](./docs/MAINTENANCE.md), 기술 벤치마크 리포트는 [`docs/reports/README.md`](./docs/reports/README.md)를 참고하세요.
+> 📚 문서 바로가기: [설치 가이드](docs/SETUP.md) · [아키텍처](docs/ARCHITECTURE.md) · [유지보수 핸드북](docs/MAINTENANCE.md) · [배포·릴리스 관리](docs/DEPLOYMENT.md) · [변경 이력](CHANGELOG.md) · [기술 리포트](docs/reports/README.md) · [제3자 라이선스](THIRD_PARTY_NOTICES.md)
 
 ---
 
@@ -29,15 +29,18 @@
 
 ## 🚀 빠른 시작
 
-1. Windows에 Python 3.11 또는 3.12, Microsoft Edge WebView2 Runtime, FFmpeg를 설치합니다. YouTube 재생에는 yt-dlp도 필요합니다. 기본 음성 인식 프로필은 NVIDIA CUDA를 사용합니다. 가상환경과 모델 준비는 [Windows 설치 가이드](docs/SETUP.md)를 참고하세요.
-2. 루트의 [`start_snapplayer.bat`](./start_snapplayer.bat)을 실행하면 SnapPlayer 데스크톱 창이 열립니다.
-3. **실시간 플레이어 탭**에서 원하는 영상을 엽니다.
+1. Windows 10/11에 **Python 3.11 또는 3.12**와 **Microsoft Edge WebView2 Runtime**을 준비합니다.
+2. 루트의 [`install_snapplayer.bat`](./install_snapplayer.bat)을 실행하면 `.venv` 생성, NVIDIA CUDA 12.4(또는 CPU) PyTorch 설치, 패키지 설치, `ffmpeg`/`ffprobe`/`yt-dlp` 자동 점검([`scripts/setup_runtime.py`](./scripts/setup_runtime.py))이 한 번에 완료됩니다. (수동 설정 및 OAuth 구성은 [설치 가이드](docs/SETUP.md) 참고)
+3. [`start_snapplayer.bat`](./start_snapplayer.bat)을 실행하면 무콘솔 PyWebView 데스크톱 창([`desktop_app.py`](./desktop_app.py))이 열립니다. (`.venv`가 없으면 첫 실행 시 자동으로 설치기를 먼저 수행합니다.)
+4. 첫 실행 시 기본 AI 모델이 비어 있으면 **기본 AI 모델 패키지 온보딩**이 표시됩니다:
+   - **`표준 AI 패키지` (`standard`, VRAM 10GB+ 권장)**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `Qwen3-4B-Instruct` 요약 사이드카, `Index-Translate 9B`
+   - **`경량 AI 패키지` (`lite`, VRAM 4GB+ 권장)**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`
+5. **실시간 플레이어 탭**에서 원하는 영상을 엽니다.
    - **스마트 통합 열기 (파란 Split 버튼)**: 클릭 시 클립보드에 유튜브 링크가 있으면 자동 붙여넣기·즉시 재생하고, 없으면 로컬 파일 열기 창을 띄웁니다(우측 드롭다운으로 `붙여넣기` / `로컬 파일 열기` 직접 선택 가능 · 드래그 앤 드롭 지원).
-   - **유튜브 영상**: URL 또는 재생목록(`playlist?list=...`) 붙여넣기 시 원어 오디오 고정 + `hls.js` 적응형 스트리밍 + 좌측 일체형 32px 채널 아바타·새 탭 바로가기 자동 표시.
+   - **유튜브 탐색 & 내 구독 (`YouTube 탐색 → 내 구독`)**: URL 또는 재생목록(`playlist?list=...`) 붙여넣기 시 원어 오디오 고정 + `hls.js` 적응형 스트리밍 + 공식 다국어 제목(`localizations`) + 32px 채널 아바타를 표시하며, 선택적으로 Google OAuth(`youtube.readonly` · Windows DPAPI 로컬 암호화)를 연결하면 Atom RSS + Data API v3 1회 일괄 배치 조회로 구독 채널 최신 업로드를 불러옵니다.
    - **재작업 모달**: 자막 소스(AI인식/기존자막/하드섭 OCR)·번역 모델·말투·AI 더빙·보컬 제거·요약 옵션까지 최신 파이프라인에 맞춰 1클릭 재실행합니다.
-4. 자막이 준비되면 영상 아래와 오른쪽 자막 피드에 표시됩니다. **원하는 시점으로 이동**하면 해당 위치부터 우선 처리합니다. 처리 시간은 모델과 하드웨어에 따라 달라집니다.
-5. **플레이어 상단 빠른 설정**이나 **설정**(`Ctrl+,`)에서 음성 인식·번역·더빙 옵션을 조정할 수 있습니다.
-6. 기본 보기에서 플레이어와 자막 목록 사이의 구분선을 드래그해 너비를 조절합니다. 비율은 자동 저장되며, 구분선을 더블클릭하면 기본 너비로 돌아갑니다.
+6. **UI 언어 및 지역 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반 → 언어 및 지역**에서 시스템 자동 감지(`auto` → 한국어/English) 또는 수동 UI 언어를 전환할 수 있으며, **프로그램 정보** 탭에서 앱 버전(`v0.3.0`)·런타임 상태를 다국어로 확인할 수 있습니다.
+7. 기본 보기에서 플레이어와 자막 목록 사이의 구분선을 드래그해 너비를 조절합니다. 비율은 자동 저장되며, 구분선을 더블클릭하면 기본 너비로 돌아갑니다.
 
 ---
 
@@ -156,61 +159,65 @@
 
 ```text
 SnapPlayer/
-├── start_snapplayer.bat             # Windows 런처 진입점 (순수 ASCII + CRLF)
-├── console_launcher.py              # 콘솔 소유권 락, SSE 안전 재시작, 브라우저 분리 실행
+├── install_snapplayer.bat           # 원클릭 .venv·CUDA PyTorch·FFmpeg·yt-dlp 설치기
+├── start_snapplayer.bat             # Windows 데스크톱 앱 실행 런처 (--console 시 콘솔 모드)
+├── desktop_app.py                   # PyWebView 무콘솔 데스크톱 창, 코드 리비전 감시, 핫리프레시(--refresh)
+├── console_launcher.py              # 콘솔 소유권 락, 안전 재시작, 브라우저 분리 실행
 ├── server.py                        # FastAPI 앱 진입점 및 런타임 싱글턴/스트림 브릿지
 ├── cli.py                           # 일괄 자막 생성 및 GPU 환경 진단 CLI
-├── config.py                        # .env 설정(AppSettings), ASR 프리셋 및 캐시 상한
-├── pyproject.toml                   # 독립 패키지 명세 (snapplayer)
+├── config.py                        # AppSettings(.env), APP_VERSION SSOT, 쓰기 가능 데이터 루트 해석
+├── pyproject.toml                   # 독립 패키지 명세 (snapplayer v0.3.0)
 ├── api/
-│   ├── schemas.py                   # Pydantic 요청/응답 스키마 (Job, Player, Audio, VisualContext, Lexicon 등)
-│   └── routers/                     # audio, jobs, lexicon, media, player, summary_vocab, system, tts 라우터
+│   ├── schemas.py                   # Pydantic 요청/응답 스키마
+│   └── routers/                     # audio, jobs, lexicon, media, player, summary_vocab, system, tts, youtube_account
 ├── core/
-│   ├── domain/                      # 도메인 모델(PipelineOptions, VocalSeparationResult, VisualContextSnapshot 등) & 인터페이스
-│   ├── service/                     # pipeline, live_player, live/, vocal_separation_service, visual_context_service,
-│   │                                # lexicon_service, tts_dubbing_service, translation_helper, summary_service, model_manager
-│   └── infra/                       # asr(language_detector, parakeet, faster_whisper, crisper_whisper, nextgen_streaming, speaker_diarizer),
-│                                    # translation(register_policy, register_consistency, quality_gate, clause_projection, terminology_ko),
-│                                    # tts(supertonic, edge, qwen3, indextts_adapter, time_stretch, pronunciation_ko),
-│                                    # subtitle(hardsub_ocr, visual_context, overlap_merger), media(vocal_separator, metadata_context, hls_proxy),
-│                                    # dictionary, repository(lexicon_repo, chapter_repo, summary_repo), port_helper, managed_process
+│   ├── domain/                      # 도메인 모델(PipelineOptions, VocalSeparationResult 등) & ABC 인터페이스
+│   ├── service/                     # live_player, live/, pipeline, batch_queue, vocal_separation, visual_context,
+│   │                                # lexicon, tts_dubbing, summary, model_manager, youtube_subscription_feed
+│   └── infra/                       # asr, translation, tts, subtitle, media, dictionary, repository, port_helper, managed_process
 ├── ui/
-│   ├── index.html / style.css       # 설정·플레이어·일괄 스튜디오 웹 UI
+│   ├── index.html / style.css / tokens.css
 │   ├── app.js                       # 플레이어·SSE·설정 제어 메인 컨트롤러
-│   ├── modules/                     # store, core-state, bgm-preserver, lexicon-modal, batch-studio, dict-and-vocab,
-│   │                                # model-manager, saved-and-cache, summary-modal, tooltip-manager, youtube-player
+│   ├── modules/                     # i18n(SnapI18n), store, core-state, bgm-preserver, channel-library,
+│   │                                # clipboard-youtube, lexicon-modal, batch-studio, dict-and-vocab, model-manager,
+│   │                                # saved-and-cache, summary-modal, tooltip-manager, youtube-player
 │   └── tts-dubber.js / player-audio.js / auto-scroll-controller.js / overlay-speaker.js
+├── scripts/
+│   ├── build_dist.py                # 최소 용량 클린 배포판·ZIP 아카이브 생성기
+│   ├── setup_runtime.py             # FFmpeg/FFprobe·yt-dlp 자동 점검/설치기
+│   └── browser_e2e_smoke.mjs        # Chromium CDP Core E2E + 3,000행 피드 성능 스모크
+├── .github/workflows/ci.yml         # Frontend JS/Node UI + Windows Python/Wheel/Browser E2E CI
 ├── .agents/skills/                  # hardsub-smi-extractor 등 전용 에이전트 스킬
 ├── docs/
-│   ├── ARCHITECTURE.md              # End-to-End 1~4순위 아키텍처·인터페이스 계약·VRAM 예산 가이드
-│   ├── MAINTENANCE.md               # 유지보수·품질 규칙 치트시트·트러블슈팅 핸드북
-│   ├── images/                      # UI 스크린샷
+│   ├── SETUP.md / ARCHITECTURE.md / MAINTENANCE.md / DEPLOYMENT.md
+│   ├── OAUTH_VERIFICATION_GUIDE.md / index.html / privacy.html / terms.html
+│   ├── images/                      # UI 스크린샷 (TED-Ed 실영상 기반)
 │   └── reports/                     # 기술 검토 · 벤치마크 · 복구 검증 리포트 아카이브
 ├── tests/                           # 백엔드(pytest) 및 프론트엔드(node:test *.cjs) 테스트
-└── data/                            # 로컬 모델, 런타임(llama_cpp, qwen_tts_venv), DB, 캐시, 오버라이드 JSON
+└── data/                            # 로컬 모델, 런타임(bin, llama_cpp, qwen_tts_venv), DB, DPAPI 토큰, 캐시
 ```
 
-- **안전 재시작 & 프로세스 정리**: 콘솔이 열린 상태에서 [`start_snapplayer.bat`](./start_snapplayer.bat) 을 다시 실행하면 기존 서버 세션을 안전 저장·종료한 뒤 **최신 코드 기준으로 자동 재시작**하고 이전 콘솔 창을 닫습니다(재시작 없이 대시보드만 열려면 `start_snapplayer.bat --no-restart`). 콘솔 창(`X`)을 닫거나 `Ctrl+C`를 누르면 Windows Job Object가 하위 서버·`llama-server`·`ffmpeg`를 함께 회수합니다.
-- **테스트 환경변수**: 브라우저 자동 실행 억제는 `SNAPPLAYER_NO_BROWSER=1` (또는 `WEB_JONKU_NO_BROWSER=1`)을 지원합니다.
+- **안전 재시작 & 프로세스 정리**: 데스크톱 창이 열린 상태에서 [`start_snapplayer.bat`](./start_snapplayer.bat) 을 다시 실행하면 코드 변경 여부를 판별해 같은 창에서 즉시 UI/서버를 안전 갱신(`--refresh`)합니다(전체 재시작은 `start_snapplayer.bat --restart`, 콘솔 모드는 `start_snapplayer.bat --console`). 콘솔 모드에서 창(`X`)을 닫거나 `Ctrl+C`를 누르면 Windows Job Object가 하위 프로세스를 함께 회수합니다.
+- **테스트·오프라인 환경변수**: 브라우저 자동 실행 억제는 `SNAPPLAYER_NO_BROWSER=1`, 데이터 경로 분리는 `SNAPPLAYER_DATA_DIR`, 오프라인 모델 다운로드 차단은 `HF_HUB_OFFLINE=1`을 사용합니다.
 
 ---
 
-## 🧪 테스트 및 검증
+## 🧪 테스트 · CI 및 클린 배포 검증
 
 ```powershell
-# 전체 백엔드 단위·통합 테스트
-.venv\Scripts\python.exe -m pytest -q
+# 1. 전체 백엔드 단위·통합 테스트 (CI와 동일한 오프라인 모드 시뮬레이션 가능)
+$env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 
-# 1~4순위 차세대 파이프라인 · 주요 품질 게이트 · API 핵심 스위트 빠르게 실행
-.venv\Scripts\python.exe -m pytest tests/test_vocal_separation.py tests/test_nextgen_asr_and_sortformer.py tests/test_visual_context.py tests/test_isochronous_dubbing.py tests/test_quality_gate_and_auto_glossary.py tests/test_server_api.py tests/test_live_player_service.py tests/test_metadata_and_clause_projection.py tests/test_register_consistency.py tests/test_terminology_ko.py tests/test_pronunciation_ko.py -q
+# 2. 패키징 · 클린 배포판 · 실제 Chromium Browser E2E 테스트
+.venv\Scripts\python.exe -m pytest tests/test_dist_packaging.py tests/test_packaging_wheel.py tests/test_browser_e2e.py -q
 
-# 프론트엔드 JS 문법 검사 및 전체 Node UI 단위 테스트 (.cjs 전체)
+# 3. 프론트엔드 JS 문법 검사 및 전체 Node UI 단위 테스트 (.cjs 전체)
 node --check ui\app.js
-node --check ui\modules\bgm-preserver.js
-node --check ui\modules\batch-studio.js
-node --check ui\modules\core-state.js
-node --check ui\tts-dubber.js
+Get-ChildItem ui\*.js, ui\modules\*.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
+
+# 4. 최소 용량 클린 배포본 및 ZIP 아카이브 빌드
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.3.0.zip --no-oauth
 ```
 
 ---

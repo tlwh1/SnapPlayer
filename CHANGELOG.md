@@ -1,0 +1,24 @@
+# 변경 이력 (Changelog)
+
+SnapPlayer의 주요 버전별 변경 내역을 기록합니다.  
+배포·빌드·릴리스 절차는 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)를 참고하세요.
+
+---
+
+## [0.3.0] - 2026-12-01
+
+### 추가 (Added)
+- **무콘솔 PyWebView 데스크톱 앱 & 핫리프레시** ([`desktop_app.py`](desktop_app.py), [`start_snapplayer.bat`](start_snapplayer.bat)): 창 상태 영구 저장, 서버/UI 코드 리비전 불일치 감지 토스트, 동일 창 안전 갱신(`--refresh`) 및 명시 재시작(`--restart`) 지원.
+- **최소 용량 클린 배포 & 원클릭 설치 파이프라인** ([`scripts/build_dist.py`](scripts/build_dist.py), [`scripts/setup_runtime.py`](scripts/setup_runtime.py), [`install_snapplayer.bat`](install_snapplayer.bat)): `nvidia-smi` 기반 CUDA 12.4/CPU PyTorch 자동 설치, `ffmpeg`/`ffprobe`/`yt-dlp` 자동 점검, 첫 실행 기본 AI 모델 번들(`standard` / `lite`) 온보딩 구현.
+- **중앙 다국어 인프라 (`SnapI18n`) 및 프로그램 정보 다국어 최적화** ([`ui/modules/i18n.js`](ui/modules/i18n.js), [`api/routers/system.py`](api/routers/system.py)): 시스템 로케일(`auto` → `ko`/`en`) 자동 판별, 설정 내 언어·지역 전환, 프로그램 정보·런타임 진단 다국어 표시.
+- **YouTube 내 구독 일괄 배치 조회 & 선택형 Google OAuth PKCE** ([`api/routers/youtube_account.py`](api/routers/youtube_account.py), [`core/service/youtube_subscription_feed.py`](core/service/youtube_subscription_feed.py), [`ui/modules/channel-library.js`](ui/modules/channel-library.js)): Atom RSS + Data API v3 `videos.list` 1회 일괄 조회 최적화, 공식 다국어 제목(`localizations`) 지원, Windows DPAPI 로컬 토큰 암호화 및 OAuth 심사용 정적 웹 문서(`docs/index.html`, `privacy.html`, `terms.html`) 추가.
+- **GitHub Actions CI & 실제 Chromium CDP Core E2E 스모크** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`scripts/browser_e2e_smoke.mjs`](scripts/browser_e2e_smoke.mjs), [`tests/test_browser_e2e.py`](tests/test_browser_e2e.py), [`tests/test_packaging_wheel.py`](tests/test_packaging_wheel.py)).
+- **차세대 1~4순위 AI 파이프라인**: `HTDemucs v4` (20× 실시간) 음원 분리 및 더블버퍼 BGM 보존, `FireRedVAD ONNX` + `Word-Timeline SSOT`, `OnlineSpeakerClusterer` (`CAM++` 선비교 + `w2v2-L`) + `ArrivalOrderSpeakerCache`, 키프레임 `RapidOCR`/`VLM` 시각 맥락 추출, `IndexTTS 2.5` + 벡터 WSOLA 등시성 더빙, 통합 자막·TTS 발음 사전(`data/lexicon.db`).
+
+### 수정 (Fixed)
+- **GitHub Actions 영문 Windows CI 호환성 및 오프라인 안정성** ([`core/logger.py`](core/logger.py), [`core/infra/asr/speaker_gender_classifier.py`](core/infra/asr/speaker_gender_classifier.py), [`pyproject.toml`](pyproject.toml)):
+  - `ensure_utf8_stdio()`로 비-UTF-8(`cp1252`) 콘솔에서의 `--help` `UnicodeEncodeError` 해결.
+  - `pyproject.toml`에 `opencv-python-headless`, `rapidocr-onnxruntime`, `torchaudio` 누락 의존성 추가.
+  - `HF_HUB_OFFLINE`·`TRANSFORMERS_OFFLINE` 환경에서 `Zenodo(w2v2)` 및 HF Hub 원격 다운로드를 즉시 차단하고 내장 음향 F0/MFCC 폴백으로 전환.
+  - `en-US` 브라우저 E2E 로케일 고정 및 Windows `subprocess` UTF-8 파이프 디코딩(`encoding="utf-8", errors="replace"`) 보강.
+- **문서·배포 관리 일원화**: 다국어 README(`README.md`, `README.ko.md`, `README.ja.md`), [`docs/SETUP.md`](docs/SETUP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md), [`.env.example`](.env.example), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) 전면 최신화.
