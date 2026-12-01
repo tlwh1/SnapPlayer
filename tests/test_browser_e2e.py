@@ -119,6 +119,8 @@ def test_real_browser_core_player_e2e_and_3000_row_feed(tmp_path: Path) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     try:
         base_url = f"http://127.0.0.1:{port}"
@@ -154,6 +156,8 @@ def test_real_browser_core_player_e2e_and_3000_row_feed(tmp_path: Path) -> None:
             cwd=str(ROOT_DIR),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
             check=False,
         )
