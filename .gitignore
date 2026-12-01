@@ -14,9 +14,13 @@ logs/
 
 # 대용량 모델 · 런타임 · 로컬 DB · 캐시 · 산출물
 data/
+/resources/youtube-oauth-client.json
+build/
+dist/
 output/
 tmp/
 scratch/
+prototypes/
 
 # 리포트 내 대용량 임시 캐시·가상환경·프로브 오디오 제외 (HTML/JSON/스크립트 문서는 보존)
 docs/reports/**/uv-cache/

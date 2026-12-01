@@ -1498,15 +1498,20 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
     return 0
 
 
-if __name__ == "__main__":
+def main(argv: Optional[list[str]] = None) -> int:
     import argparse
 
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description="SnapPlayer 독립 데스크톱 앱")
     parser.add_argument("--restart", dest="restart", action="store_true", help="기존 서버를 안전 재시작 후 앱 창 실행")
     parser.add_argument("--no-restart", dest="restart", action="store_false", help="이미 실행 중이면 재시작 없이 연결")
     parser.add_argument("--refresh", action="store_true", help="실행 중인 데스크톱 창에 변경 코드 적용 요청")
     parser.add_argument("--port", type=int, default=None, help="우선 사용할 로컬 포트")
     parser.set_defaults(restart=True)
-    args = parser.parse_args()
-    force_mode = "--restart" in sys.argv or "--no-restart" in sys.argv
-    raise SystemExit(run_desktop_app(restart=args.restart, preferred_port=args.port, refresh=args.refresh and not force_mode))
+    args = parser.parse_args(raw_argv)
+    force_mode = "--restart" in raw_argv or "--no-restart" in raw_argv
+    return run_desktop_app(restart=args.restart, preferred_port=args.port, refresh=args.refresh and not force_mode)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

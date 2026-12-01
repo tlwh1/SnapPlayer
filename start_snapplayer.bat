@@ -28,9 +28,9 @@ if /I "%~1"=="--console" (
 )
 
 if exist ".venv\Scripts\pythonw.exe" (
-    start "" ".venv\Scripts\pythonw.exe" desktop_app.py --restart %*
+    start "" ".venv\Scripts\pythonw.exe" desktop_app.py --refresh %*
 ) else (
-    start "" ".venv\Scripts\python.exe" desktop_app.py --restart %*
+    start "" ".venv\Scripts\python.exe" desktop_app.py --refresh %*
 )
 
 endlocal

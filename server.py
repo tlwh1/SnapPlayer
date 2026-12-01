@@ -113,7 +113,7 @@ from api.schemas import (
     VocabularySaveRequest,
     VocabularyUpdateRequest,
 )
-from config import BASE_DIR, load_settings
+from config import APP_VERSION, BASE_DIR, load_settings
 from core.domain.models import (
     JobStage,
     PipelineOptions,
@@ -724,7 +724,7 @@ async def lifespan(_app: FastAPI):
         await asyncio.to_thread(_shutdown_resources)
 
 
-app = FastAPI(title="SnapPlayer", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="SnapPlayer", version=APP_VERSION, lifespan=lifespan)
 app.add_middleware(LocalAccessMiddleware)
 ACTIVE_PORT = settings.substream_port
 UI_DIR = BASE_DIR / "ui"

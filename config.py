@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import tomllib
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Optional
 from pydantic import AliasChoices, Field
@@ -18,6 +20,16 @@ from core.infra.port_helper import load_app_port_spec
 
 BASE_DIR = Path(__file__).resolve().parent
 _DEFAULT_PORT = int(load_app_port_spec("snapplayer", 4900)["port"])
+
+_PROJECT_MANIFEST = BASE_DIR / "pyproject.toml"
+if _PROJECT_MANIFEST.is_file():
+    with _PROJECT_MANIFEST.open("rb") as manifest:
+        APP_VERSION = tomllib.load(manifest)["project"]["version"]
+else:
+    try:
+        APP_VERSION = version("snapplayer")
+    except PackageNotFoundError:
+        APP_VERSION = "0+unknown"
 
 
 class AppSettings(BaseSettings):

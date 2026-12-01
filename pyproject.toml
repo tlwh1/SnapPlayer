@@ -1,6 +1,6 @@
 [project]
 name = "snapplayer"
-version = "0.2.0"
+version = "0.3.0"
 description = "RTX 4080 최적화 실시간·배치 AI 음성인식, 문맥 번역 및 AI 더빙 스튜디오 (SnapPlayer)"
 requires-python = ">=3.11,<3.13"
 dependencies = [
@@ -35,12 +35,17 @@ bgm-sep = [
 
 [project.scripts]
 snapplayer = "cli:main"
+snapplayer-desktop = "desktop_app:main"
 
 [tool.setuptools]
-py-modules = ["cli", "config", "server", "console_launcher"]
+py-modules = ["cli", "config", "server", "console_launcher", "desktop_app"]
+include-package-data = true
 
 [tool.setuptools.packages.find]
-include = ["core*"]
+include = ["core*", "api*", "ui*"]
+
+[tool.setuptools.package-data]
+ui = ["*.*", "**/*.*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

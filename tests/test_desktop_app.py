@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
+import sys
+from types import ModuleType, SimpleNamespace
 from fastapi.testclient import TestClient
 
 import desktop_app
@@ -86,7 +89,7 @@ def test_admin_shutdown_endpoints_auth_and_steps(monkeypatch) -> None:
     assert res_get.json()["phase"] == "saving"
 
 
-def test_window_bridge_state_and_fullscreen_toggle(monkeypatch) -> None:
+def test_window_bridge_state_and_fullscreen_toggle(monkeypatch, tmp_path: Path) -> None:
     class DummyNative:
         is_fullscreen = False
         WindowState = "Normal"
@@ -106,7 +109,9 @@ def test_window_bridge_state_and_fullscreen_toggle(monkeypatch) -> None:
         def destroy(self) -> None:
             self.destroyed = True
 
-    session = desktop_app.DesktopAppSession(restart=False, preferred_port=4988)
+    session = desktop_app.DesktopAppSession(
+        restart=False, preferred_port=4988, window_state_path=tmp_path / "window_state.json"
+    )
     session.window = DummyWindow()
     session.server_pid = 4321
     bridge = desktop_app.WindowBridge(session)
@@ -189,3 +194,74 @@ def test_window_maximized_state_persistence_and_win11_full_buffer_defaults(tmp_p
     opts = LivePlayerOptions(video_path="dummy.mp4")
     assert req.buffer_mode == "full" and float(req.lookahead_sec) == 0.0
     assert opts.buffer_mode == "full" and float(opts.lookahead_sec) == 0.0
+
+
+def test_window_restore_uses_saved_monitor_and_centers_invalid_bounds(monkeypatch, tmp_path: Path) -> None:
+    def rect(x, y, width, height):
+        return SimpleNamespace(X=x, Y=y, Width=width, Height=height)
+
+    primary = SimpleNamespace(WorkingArea=rect(0, 0, 1920, 1040))
+    secondary = SimpleNamespace(WorkingArea=rect(-1600, 0, 1600, 860))
+    system = ModuleType("System")
+    system.Drawing = SimpleNamespace(Size=lambda w, h: (w, h))
+    windows = ModuleType("System.Windows")
+    windows.Forms = SimpleNamespace(
+        FormStartPosition=SimpleNamespace(Manual="manual"),
+        Screen=SimpleNamespace(AllScreens=[primary, secondary], PrimaryScreen=primary),
+    )
+    system.Windows = windows
+    monkeypatch.setitem(sys.modules, "System", system)
+    monkeypatch.setitem(sys.modules, "System.Drawing", system.Drawing)
+    monkeypatch.setitem(sys.modules, "System.Windows", windows)
+    monkeypatch.setitem(sys.modules, "System.Windows.Forms", windows.Forms)
+
+    class NativeWindow:
+        DeviceDpi = 96
+
+        def SetBounds(self, *bounds):
+            self.bounds = bounds
+
+    native = NativeWindow()
+    session = desktop_app.DesktopAppSession(window_state_path=tmp_path / "window_state.json")
+    saved = (-1510, 40, 1200, 760)
+    session._normal_bounds = saved
+    assert session._restore_normal_window(native) == (secondary.WorkingArea, True)
+    assert native.bounds == saved
+
+    # 모니터 분리, 화면 밖에 걸친 위치, 최소 크기 위반은 모두 주 모니터 기본값으로 복구합니다.
+    windows.Forms.Screen.AllScreens = [primary]
+    for invalid in (saved, (1200, 70, 1360, 860), (100, 100, 999, 660), (100, 100, 8000, 8000)):
+        session._normal_bounds = invalid
+        assert session._restore_normal_window(native) == (primary.WorkingArea, False)
+        assert native.bounds == (280, 90, 1360, 860)
+
+    # 작업표시줄로 인해 기본 크기보다 작은 화면에서도 창 전체가 보입니다.
+    primary.WorkingArea = rect(0, 32, 1024, 600)
+    session._normal_bounds = None
+    assert session._restore_normal_window(native) == (primary.WorkingArea, False)
+    assert native.bounds == (0, 32, 1024, 600)
+    assert native.MinimumSize == (1000, 600)
+
+
+def test_window_shutdown_records_environment_before_server_steps(monkeypatch, tmp_path: Path) -> None:
+    state_path = tmp_path / "window_state.json"
+    session = desktop_app.DesktopAppSession(window_state_path=state_path)
+    session._normal_bounds = (667, 493, 1360, 860)
+    bridge = desktop_app.WindowBridge(session)
+    assert bridge.get_player_split() == {"saved": False}
+    assert bridge.save_player_split(36.25) is True
+
+    payloads = []
+    monkeypatch.setattr(session, "_push_shutdown_ui", lambda payload: payloads.append(deepcopy(payload)))
+    monkeypatch.setattr(session, "cleanup_owner_resources", lambda: None)
+    monkeypatch.setattr(desktop_app.time, "sleep", lambda *_: None)
+    session.execute_graceful_shutdown()
+
+    assert payloads[0]["phase"] == "environment"
+    assert payloads[0]["steps"][0]["status"] == "running"
+    assert payloads[-1]["steps"][0]["status"] == "done"
+    assert desktop_app.load_window_state(state_path)["normal_bounds"] == (667, 493, 1360, 860)
+    reloaded = desktop_app.WindowBridge(desktop_app.DesktopAppSession(window_state_path=state_path))
+    assert reloaded.get_player_split() == {"saved": True, "percent": 36.25}
+    assert reloaded.save_player_split(None) is True
+    assert reloaded.get_player_split() == {"saved": True, "percent": None}
