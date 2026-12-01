@@ -348,6 +348,8 @@ class BatchQueueManager:
                     )
                 )
                 added += 1
+            if added > 0 and qstate.status in {"completed", "partial_failed", "cancelled"}:
+                qstate.status = "queued"
         if added > 0:
             qstate.publish()
             self._ensure_worker_running(qstate, runner_fn)
@@ -437,63 +439,74 @@ class BatchQueueManager:
         qstate: BatchQueueState,
         runner_fn: Callable[[BatchQueueState, BatchQueueItem, dict[str, Any]], None],
     ) -> None:
-        with _GLOBAL_QUEUE_EXEC_LOCK:
-            with qstate.lock:
-                qstate.status = "running"
-            qstate.publish()
-
-            while True:
-                next_item: Optional[BatchQueueItem] = None
+        cur_thread = threading.current_thread()
+        try:
+            with _GLOBAL_QUEUE_EXEC_LOCK:
                 with qstate.lock:
-                    if qstate.cancel_requested:
-                        for it in qstate.items:
-                            if it.status == "queued":
-                                it.status = "cancelled"
-                                it.stage = "cancelled"
-                                it.message = "사용자 취소"
-                        break
-                    for it in qstate.items:
-                        if it.status == "queued":
-                            next_item = it
-                            it.status = "running"
-                            it.stage = "starting"
-                            it.percent = 0.0
-                            it.message = "작업 준비 중..."
-                            it.error = None
-                            qstate.active_item_id = it.item_id
+                    qstate.status = "running"
+                qstate.publish()
+
+                while True:
+                    next_item: Optional[BatchQueueItem] = None
+                    should_finish = False
+                    with qstate.lock:
+                        if qstate.cancel_requested:
+                            for it in qstate.items:
+                                if it.status == "queued":
+                                    it.status = "cancelled"
+                                    it.stage = "cancelled"
+                                    it.message = "사용자 취소"
+                            should_finish = True
+                        else:
+                            for it in qstate.items:
+                                if it.status == "queued":
+                                    next_item = it
+                                    it.status = "running"
+                                    it.stage = "starting"
+                                    it.percent = 0.0
+                                    it.message = "작업 준비 중..."
+                                    it.error = None
+                                    qstate.active_item_id = it.item_id
+                                    break
+                            if next_item is None:
+                                should_finish = True
+
+                        if should_finish:
+                            has_cancel = any(it.status == "cancelled" for it in qstate.items)
+                            has_fail = any(it.status == "failed" for it in qstate.items)
+                            has_done = any(it.status == "completed" for it in qstate.items)
+                            if qstate.cancel_requested and not has_done and not has_fail:
+                                qstate.status = "cancelled"
+                            elif has_fail or (has_cancel and has_done):
+                                qstate.status = "partial_failed"
+                            elif has_cancel:
+                                qstate.status = "cancelled"
+                            else:
+                                qstate.status = "completed"
+                            if qstate.worker is cur_thread:
+                                qstate.worker = None
                             break
 
-                if next_item is None:
-                    break
+                    qstate.publish()
+                    try:
+                        runner_fn(qstate, next_item, dict(qstate.payload_template))
+                    except Exception as exc:
+                        logger.exception("일괄 큐 항목 실행 실패: queue=%s, source=%s", qstate.queue_id, next_item.source)
+                        with qstate.lock:
+                            if next_item.status == "running":
+                                next_item.status = "failed"
+                                next_item.stage = "failed"
+                                next_item.error = str(exc)
+                                next_item.message = f"오류: {exc}"
+                    finally:
+                        with qstate.lock:
+                            if qstate.active_item_id == next_item.item_id:
+                                qstate.active_item_id = None
+                        qstate.publish()
 
                 qstate.publish()
-                try:
-                    runner_fn(qstate, next_item, dict(qstate.payload_template))
-                except Exception as exc:
-                    logger.exception("일괄 큐 항목 실행 실패: queue=%s, source=%s", qstate.queue_id, next_item.source)
-                    with qstate.lock:
-                        if next_item.status == "running":
-                            next_item.status = "failed"
-                            next_item.stage = "failed"
-                            next_item.error = str(exc)
-                            next_item.message = f"오류: {exc}"
-                finally:
-                    with qstate.lock:
-                        if qstate.active_item_id == next_item.item_id:
-                            qstate.active_item_id = None
-                    qstate.publish()
-
+                qstate.close_subscribers()
+        finally:
             with qstate.lock:
-                has_cancel = any(it.status == "cancelled" for it in qstate.items)
-                has_fail = any(it.status == "failed" for it in qstate.items)
-                has_done = any(it.status == "completed" for it in qstate.items)
-                if qstate.cancel_requested and not has_done and not has_fail:
-                    qstate.status = "cancelled"
-                elif has_fail or (has_cancel and has_done):
-                    qstate.status = "partial_failed"
-                elif has_cancel:
-                    qstate.status = "cancelled"
-                else:
-                    qstate.status = "completed"
-            qstate.publish()
-            qstate.close_subscribers()
+                if qstate.worker is cur_thread:
+                    qstate.worker = None

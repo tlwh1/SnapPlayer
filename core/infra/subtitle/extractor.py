@@ -109,6 +109,7 @@ class ExtractedSubtitles:
     already_translated: bool = False
     pretranslated_segments: Optional[list[SubtitleSegment]] = None
     available_languages: tuple[str, ...] = ()
+    created_sidecar_paths: tuple[Path, ...] = ()
 
 
 def normalize_lang_base(code: Optional[str]) -> str:

@@ -1188,6 +1188,8 @@ def write_source_sidecar_files(
     lang: str = "en",
     out_dir: Optional[Path] = None,
     explicit_stem: Optional[str] = None,
+    overwrite: bool = False,
+    created_out: Optional[list[Path]] = None,
 ) -> dict[str, Path]:
     """추출된 원어 세그먼트를 같은 폴더에 <stem>.<lang>.smi 1개 파일로 저장합니다."""
     target_dir = out_dir or video_path.parent
@@ -1200,7 +1202,12 @@ def write_source_sidecar_files(
     for idx, st in enumerate(stems):
         smi_content = build_single_language_smi_text(cue_tuples, lang=lang_code, title=st)
         p_smi = target_dir / f"{st}.{lang_code}.smi"
+        if p_smi.exists() and not overwrite:
+            logger.info("기존 사이드카 자막 보호 — 덮어쓰지 않고 유지합니다: %s", p_smi)
+            continue
         p_smi.write_text(smi_content, encoding="utf-8-sig")
+        if created_out is not None:
+            created_out.append(p_smi)
         if idx == 0:
             primary_saved = {f"{lang_code}_smi": p_smi}
     return primary_saved
@@ -1304,9 +1311,16 @@ def extract_hardsub_subtitle_segments(
     if not segments:
         return None
 
+    created_sidecars: list[Path] = []
     if save_sidecar:
         try:
-            write_source_sidecar_files(vpath, segments, lang=lang_code)
+            write_source_sidecar_files(
+                vpath,
+                segments,
+                lang=lang_code,
+                overwrite=False,
+                created_out=created_sidecars,
+            )
         except Exception as exc:
             logger.warning("하드섭 사이드카 파일 저장 중 경고: %s", exc)
 
@@ -1317,4 +1331,5 @@ def extract_hardsub_subtitle_segments(
         is_auto=False,
         already_translated=False,
         available_languages=(lang_code,),
+        created_sidecar_paths=tuple(created_sidecars),
     )

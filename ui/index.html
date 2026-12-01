@@ -6,8 +6,8 @@
   <title>SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
-  <link rel="stylesheet" href="/static/style.css?v=20261129_18">
-  <link rel="stylesheet" href="/static/channel-library.css?v=1">
+  <link rel="stylesheet" href="/static/style.css?v=20261201_9">
+  <link rel="stylesheet" href="/static/channel-library.css?v=11">
 </head>
 <body>
   <div id="windowResizeEdges" class="window-resize-edges" aria-hidden="true">
@@ -60,8 +60,9 @@
         <div class="youtube-clipboard-label">복사한 영상 열기</div>
         <h2 id="youtubeClipboardTitle" aria-live="polite">YouTube 영상</h2>
         <p id="youtubeClipboardDetail"></p>
+        <p id="youtubeClipboardProgress" class="youtube-clipboard-progress" role="status"></p>
         <div class="youtube-clipboard-actions">
-          <button id="youtubeClipboardDismiss" type="button" class="btn btn-secondary btn-sm">닫기</button>
+          <button id="youtubeClipboardDismiss" type="button" class="btn btn-secondary btn-sm">취소</button>
           <button id="youtubeClipboardOpen" type="button" class="btn btn-primary btn-sm">영상 열기</button>
         </div>
       </div>
@@ -99,6 +100,7 @@
               <svg class="ui-ico ico-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               <svg class="ui-ico ico-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
             </button>
+            <span id="playerCopyStatus" class="sr-only" role="status"></span>
             <button id="recentVideosBtn" type="button" class="recent-toggle-btn" title="최근 재생 영상" aria-label="최근 재생 영상 목록" aria-controls="recentVideosMenu" aria-expanded="false">
               <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
@@ -128,6 +130,7 @@
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                 <span>로컬 영상 파일 열기…</span>
               </button>
+              <button id="playerPendingClipboardBtn" type="button" class="dropdown-action-item hidden" role="menuitem">감지된 YouTube 영상 열기</button>
               <button id="playerBrowseFolderBtn" type="button" class="dropdown-action-item" role="menuitem" title="폴더를 선택해 에피소드 연속 재생 목록 구성">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h5l2 2h11v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
                 <span>폴더 연속 재생 목록 열기…</span>
@@ -147,6 +150,10 @@
               </button>
             </div>
           </div>
+          <button type="button" aria-haspopup="dialog" class="btn btn-secondary btn-sm youtube-explore-btn" id="openYoutubeExplore" title="YouTube 탐색" aria-label="YouTube 탐색">
+            <i class="youtube-play-mark" aria-hidden="true"></i>
+            <span>YouTube 탐색</span>
+          </button>
           <button type="button" aria-haspopup="dialog" class="btn btn-secondary btn-sm toolbar-settings-btn" id="tabSettingsBtn" title="플레이어 · AI 환경 설정 팝업 열기 (단축키 Ctrl+,)">
             <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span>설정</span>
@@ -174,17 +181,19 @@
                 <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </button>
             <div id="playerQuickProfilePopover" class="toolbar-dropdown-menu quick-profile-popover hidden" role="dialog" aria-label="언어 · 말투 · 더빙 빠른 설정">
-              <div class="quick-pop-stage">
-                <div class="quick-pop-stage-head">
-                  <span class="quick-pop-label">영상 언어</span>
-                </div>
-                <div class="quick-pop-seg quick-lang-seg" role="group" aria-label="빠른 원본 언어 선택">
-                  <button type="button" class="quick-seg-btn is-active" data-quick-lang="auto">자동</button>
-                  <button type="button" class="quick-seg-btn" data-quick-lang="ja">일본어</button>
-                  <button type="button" class="quick-seg-btn" data-quick-lang="en">영어</button>
-                  <button type="button" class="quick-seg-btn" data-quick-lang="zh">중국어</button>
-                  <button type="button" class="quick-seg-btn" data-quick-lang="ko">한국어</button>
-                </div>
+              <div class="quick-pop-stage quick-language-pair">
+                <label>입력 언어
+                  <select id="quickPlayerSourceLang"></select>
+                </label>
+                <span aria-hidden="true">→</span>
+                <label>출력 언어
+                  <select id="playerTargetLang">
+                    <option value="ko" selected>한국어</option>
+                    <option value="en">영어</option>
+                    <option value="ja">일본어</option>
+                    <option value="zh">중국어</option>
+                  </select>
+                </label>
               </div>
 
               <div class="quick-pop-stage">
@@ -254,6 +263,7 @@
               <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <div id="playerMoreMenu" class="toolbar-dropdown-menu hidden" role="menu" aria-label="추가 작업 및 옵션">
+              <button type="button" role="menuitem" class="dropdown-action-item" id="saveCurrentVideoFavorite">☆ 현재 영상 즐겨찾기에 저장</button>
               <button type="button" role="menuitem" class="dropdown-action-item" id="vocabModalBtn" title="저장한 단어 · 문장 단어장 열기 및 Anki/CSV 내보내기">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
                 <span>단어장</span>
@@ -305,14 +315,12 @@
                   <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3V9z"/></svg>
                   <span>영상+자막 무손실 병합 (.mp4/.mkv)</span>
                 </button>
+                <div id="playerExportResult" class="export-result hidden" role="none">
+                  <div id="playerExportMessage" role="status"></div>
+                  <div id="playerExportPath" class="export-result-path"></div>
+                  <button id="playerExportLocationBtn" type="button" class="btn btn-secondary btn-xs hidden" role="menuitem">폴더 열기</button>
+                </div>
               </div>
-            </div>
-            <span class="toolbar-group-sep wide-only-ctrl" aria-hidden="true"></span>
-            <div class="wide-only-ctrl wide-util-group">
-              <button id="wideExitBtn" type="button" class="btn btn-secondary btn-sm wide-exit-btn" title="기본 보기 · 자막 사이드바 열기 (단축키 T)" aria-label="기본 보기로 돌아가기">
-                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/><polyline points="11 9 8 12 11 15"/></svg>
-                <span>기본</span>
-              </button>
             </div>
           </div>
         </div>
@@ -413,9 +421,15 @@
                   <div class="cp-seek-track">
                     <div id="liveHudSeekBuffered" class="cp-seek-buffered"></div>
                     <div id="liveHudSeekFill" class="cp-seek-fill"></div>
+                    <div id="liveHudSeekChapterHover" class="cp-seek-chapter-hover hidden" aria-hidden="true"></div>
                   </div>
+                  <div id="liveHudSeekChapters" class="cp-seek-chapters" aria-hidden="true"></div>
                   <div id="liveHudSeekThumb" class="cp-seek-thumb"></div>
-                  <div id="liveHudSeekTooltip" class="cp-seek-tooltip hidden">00:00</div>
+                  <div id="liveHudSeekTooltip" class="cp-seek-tooltip hidden" aria-hidden="true">
+                    <span id="liveHudSeekTooltipTime">00:00</span>
+                    <span id="liveHudSeekTooltipSource" class="cp-seek-tooltip-source"></span>
+                    <span id="liveHudSeekTooltipChapter" class="cp-seek-tooltip-chapter"></span>
+                  </div>
                 </div>
                 <div id="liveStageActions" class="cp-controls-row">
                   <div class="cp-controls-left">
@@ -514,28 +528,28 @@
                     <button id="livePipBtn" type="button" class="cp-btn cp-view-btn hidden" title="작은 창(PiP) 모드 (단축키 P)" aria-label="작은 창 모드">
                       <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="10" width="8" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
                     </button>
-                    <button
-                      id="liveHudWideBtn"
-                      type="button"
-                      class="cp-btn cp-wide-btn"
-                      title="와이드 모드 · 자막 사이드바 닫기 (단축키 T)"
-                      aria-label="와이드 모드 전환"
-                      aria-pressed="false"
-                    >
-                      <svg class="ui-ico ico-wide-enter" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><rect x="4" y="7" width="16" height="10" rx="1" stroke-dasharray="3 2" opacity="0.55"/></svg>
-                      <svg class="ui-ico ico-wide-exit hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
-                    </button>
-                    <button
-                      id="liveInlineFullscreenBtn"
-                      type="button"
-                      class="stage-inline-fs-btn cp-btn cp-fs-btn"
-                      title="자막 포함 전체화면 (단축키 F)"
-                      aria-label="자막 포함 전체화면 전환"
-                      aria-pressed="false"
-                    >
-                      <svg class="ui-ico ico-fs-enter" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-                      <svg class="ui-ico ico-fs-exit hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="10" y1="14" x2="3" y2="21"/></svg>
-                    </button>
+                    <div class="cp-fullscreen-actions">
+                      <button
+                        id="liveInlineFullscreenBtn"
+                        type="button"
+                        class="stage-inline-fs-btn cp-btn cp-fs-btn"
+                        title="자막 포함 전체화면 (단축키 F)"
+                        aria-label="자막 포함 전체화면 전환"
+                        aria-pressed="false"
+                      >
+                        <svg class="ui-ico ico-fs-enter" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                        <svg class="ui-ico ico-fs-exit hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="10" y1="14" x2="3" y2="21"/></svg>
+                      </button>
+                      <span class="cp-hud-sep fullscreen-transcript-separator" aria-hidden="true"></span>
+                      <button id="fullscreenTranscriptToggleBtn" type="button" class="cp-btn player-transcript-toggle fullscreen-transcript-control"
+                              title="자막 패널 열기 (단축키 T)" aria-label="자막 패널" aria-controls="playerTranscriptPanel" aria-expanded="false">
+                        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M14 4v16"/>
+                          <path class="transcript-toggle-open" d="m9.5 9-3 3 3 3"/>
+                          <path class="transcript-toggle-close" d="M6.5 9l3 3-3 3M17 9h2m-2 3h2m-2 3h2"/>
+                        </svg>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -570,13 +584,14 @@
                 <div class="cp-caption-pop-row">
                   <span class="cp-caption-pop-label">자막 글꼴</span>
                   <select id="liveHudSubFontSelect" class="overlay-size-select cp-sub-font-select" aria-label="영상 자막 글꼴 선택" title="내장 무료 오픈소스 자막 글꼴 즉시 전환">
-                    <option value="pretendard" selected>프리텐다드 (기본)</option>
+                    <option value="pretendard">프리텐다드</option>
                     <option value="nanum_square_neo">나눔스퀘어 네오</option>
-                    <option value="suite" selected>스위트 (SUITE)</option>
+                    <option value="suite" selected>스위트 (기본)</option>
                     <option value="suit">수트 (SUIT)</option>
                     <option value="maruburi">마루부리 명조</option>
                   </select>
                 </div>
+                <button id="liveHudOpenAppearanceSettings" type="button" class="cp-pop-mini-btn">자막 모양 설정…</button>
               </div>
               <div id="liveHudTtsPopover" class="cp-caption-popover cp-tts-popover hidden" role="dialog" aria-label="플레이어 AI 더빙 설정">
                 <div id="liveTtsGroup" class="cp-tts-pop-group" role="group" aria-label="실시간 한국어 AI 더빙(TTS)">
@@ -625,6 +640,7 @@
                       <input id="liveHudTtsPreserveBgmChk" type="checkbox">
                       <span>원음 보컬 제거 · BGM 유지</span>
                     </label>
+                    <button id="liveHudOpenDubbingSettings" type="button" class="cp-pop-mini-btn">더빙 환경 설정…</button>
                   </div>
                 </div>
               </div>
@@ -664,6 +680,7 @@
                 <div id="liveOverlayKo" class="overlay-ko"></div>
                 <div id="liveOverlaySrc" class="overlay-src hidden"></div>
               </div>
+              <div id="fullscreenTranscriptDock" class="fullscreen-transcript-dock" hidden></div>
               <div class="drop-overlay-hint">여기에 영상 파일을 놓으면 바로 재생됩니다</div>
             </div>
           </div>
@@ -733,16 +750,18 @@
             </div>
 
             <div class="buffer-legend">
-              <span><i class="swatch covered"></i>완료</span>
-              <span><i class="swatch active"></i>처리 중</span>
+              <span><i class="swatch covered"></i>자막 완료</span>
+              <span><i class="swatch active"></i>자막 처리 중</span>
               <span><i class="swatch horizon"></i><span id="bufferHorizonLegendText">미처리 · 스마트 전체 목표</span></span>
+              <span class="buffer-legend-bgm"><i class="swatch bgm"></i>보컬 제거 준비 구간</span>
+              <span class="buffer-legend-chapter"><i class="swatch chapter"></i>챕터</span>
               <span><i class="swatch playhead"></i>현재 재생 위치</span>
               <span id="liveTimeLabel" class="time-readout">00:00 / 00:00</span>
             </div>
           </div>
 
-          <div class="preview-toolbar preview-toolbar-live">
-            <!-- 단일 행: 영상 정보 요약 (좌) ↔ 문장 쉐도잉 · A/B 반복 (우) -->
+
+          <div id="playerBottomToolbar" class="preview-toolbar preview-toolbar-live">
             <div class="preview-controls preview-row-single">
               <div class="preview-row-cluster preview-row-view-start">
                 <div id="liveMediaMetaBar" class="live-media-meta-bar is-empty" title="영상을 열면 채널·조회수·업로드일·해상도 정보가 표시됩니다.">
@@ -777,6 +796,14 @@
                 </div>
               </div>
             </div>
+            <button id="playerTranscriptToggleBtn" type="button" class="btn btn-secondary btn-sm player-transcript-toggle"
+              title="자막 패널 닫기 (단축키 T)" aria-label="자막 패널" aria-controls="playerTranscriptPanel" aria-expanded="true">
+              <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M14 4v16"/>
+                <path class="transcript-toggle-open" d="m9.5 9-3 3 3 3"/>
+                <path class="transcript-toggle-close" d="M6.5 9l3 3-3 3M17 9h2m-2 3h2m-2 3h2"/>
+              </svg>
+            </button>
           </div>
         </div>
 
@@ -816,11 +843,15 @@
                   <span id="liveUndoEditLabel">되돌리기</span>
                 </button>
                 <button id="liveSaveEditsBtn" type="button" class="btn btn-secondary btn-xs live-save-btn hidden" disabled aria-label="교정 저장" title="교정한 화자·자막을 영구 DB와 기존 .SMI/.SRT 파일에 즉시 저장 (Ctrl+S)">
-                  <svg class="ui-ico transcript-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M7 3v6h10V3M7 21v-8h10v8"/></svg>
-                  <span id="liveSaveEditsLabel">교정 저장</span>
+                  <svg class="ui-ico transcript-action-icon save-edit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M7 3v6h10V3M7 21v-8h10v8"/></svg>
+                  <svg class="ui-ico transcript-action-icon save-state-icon save-pending-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4a8 8 0 1 1-8 8"/></svg>
+                  <svg class="ui-ico transcript-action-icon save-state-icon save-done-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>
+                  <svg class="ui-ico transcript-action-icon save-state-icon save-error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v1"/></svg>
+                  <span id="liveSaveEditsLabel" role="status">교정 저장</span>
                 </button>
               </div>
             </div>
+            <div id="liveSaveEditsError" class="save-edits-error hidden" role="status"></div>
             <div id="liveSubtitleSourceBar" class="subtitle-source-bar">
               <div id="liveSourcePopoverWrap" class="source-popover-wrap">
                 <button
@@ -1065,49 +1096,61 @@
             <h2 id="settingsModalTitle">환경 설정</h2>
             <span id="settingsActiveProfileBadge" class="pill ok">자동 · 9B</span>
           </div>
-          <p class="modal-sub">자주 쓰는 언어·말투·자막 디자인과 AI 더빙을 간편하게 설정하세요. 모델·사전 등 세부 옵션은 고급 탭에 있습니다.</p>
         </div>
         <div class="settings-header-actions">
-          <button id="resetPlayerSettingsBtn" type="button" class="btn btn-secondary btn-xs" title="설정을 권장 기본값으로 되돌립니다">기본값 초기화</button>
+          <button id="resetPlayerSettingsBtn" type="button" class="btn btn-secondary btn-xs" title="플레이어 설정을 권장 기본값으로 되돌립니다">플레이어 설정 초기화</button>
           <button id="closeSettingsModalBtn" type="button" class="btn btn-secondary btn-xs" aria-label="닫기">✕ 닫기</button>
         </div>
       </div>
 
-      <div class="settings-topbar-tabs" role="tablist" aria-label="설정 분류 탭">
-        <button type="button" class="settings-top-tab is-active" data-settings-tab="general" role="tab" aria-selected="true">
-          <span>1. 일반 · 자막</span>
-        </button>
-        <button type="button" class="settings-top-tab" data-settings-tab="dubbing" role="tab" aria-selected="false">
-          <span>2. AI 더빙</span>
-        </button>
-        <button type="button" class="settings-top-tab" data-settings-tab="advanced" role="tab" aria-selected="false">
-          <span>3. 고급</span>
-        </button>
-        <button type="button" class="settings-top-tab" data-settings-tab="shortcuts" role="tab" aria-selected="false">
-          <span>4. 단축키</span>
-        </button>
-        <button id="settingsAboutTab" type="button" class="settings-top-tab" data-settings-tab="about"
-                role="tab" aria-selected="false" aria-controls="settingsAboutPanel">프로그램 정보</button>
-      </div>
-
       <div class="settings-modal-shell">
-        <div class="settings-tab-panels">
-          <!-- 탭 1: 일반 사용자용 (언어 · 말투 · 자막 방식 · 자막 스타일) -->
-          <div class="settings-tab-panel is-active" data-settings-panel="general" role="tabpanel">
-            <div class="settings-storage-grid">
-              <div class="settings-storage-col">
+        <div class="settings-topbar-tabs" role="tablist" aria-label="설정 카테고리" aria-orientation="vertical">
+          <button type="button" class="settings-top-tab" data-settings-tab="general" role="tab" aria-selected="false">일반</button>
+          <button type="button" class="settings-top-tab is-active" data-settings-tab="subtitles" role="tab" aria-selected="true">자막·번역</button>
+          <button type="button" class="settings-top-tab" data-settings-tab="appearance" role="tab" aria-selected="false">자막 모양</button>
+          <button type="button" class="settings-top-tab" data-settings-tab="dubbing" role="tab" aria-selected="false">AI 더빙</button>
+          <button type="button" class="settings-top-tab" data-settings-tab="advanced" role="tab" aria-selected="false">모델·저장 공간</button>
+          <button type="button" class="settings-top-tab settings-reference-tab" data-settings-tab="shortcuts" role="tab" aria-selected="false">단축키</button>
+          <button id="settingsAboutTab" type="button" class="settings-top-tab" data-settings-tab="about" role="tab" aria-selected="false">프로그램 정보</button>
+        </div>
+        <div class="settings-tab-panels" id="settingsTabPanels">
+          <h3 id="settingsPageTitle" class="settings-page-title">자막·번역</h3>
+          <div class="settings-tab-panel" data-settings-panel="general" role="tabpanel">
                 <section class="settings-storage-card">
                   <div class="settings-section-head">
-                    <h3>영상 언어 · 번역 말투</h3>
+                    <h3>YouTube 링크 감지</h3>
                   </div>
                   <label class="settings-switch-row compact-switch-row" id="settingsClipboardYoutubeRow">
                     <div class="switch-copy">
-                      <span class="switch-title">복사한 YouTube 링크 미리보기</span>
-                      <span class="switch-sub">SnapPlayer가 활성화되어 있을 때 새 링크를 보여줍니다.</span>
+                      <span class="switch-title">로컬 클립보드 YouTube 링크 감지</span>
+                      <span class="switch-sub">복사한 텍스트에서 YouTube 링크 형식만 로컬로 감지해 열기 배너를 표시합니다.</span>
                     </div>
                     <input id="settingsClipboardYoutubePreview" type="checkbox" checked>
                   </label>
+                  <label class="settings-switch-row compact-switch-row" id="settingsClipboardRemotePrepareRow">
+                    <div class="switch-copy">
+                      <span class="switch-title">감지 시 원격 메타데이터·재생 미리 준비</span>
+                      <span class="switch-sub">허용 시 복사한 링크의 제목·썸네일·재생 경로를 미리 YouTube에 조회합니다. 끄면 '영상 열기'를 누를 때만 요청합니다.</span>
+                    </div>
+                    <input id="settingsClipboardRemotePrepare" type="checkbox">
+                  </label>
+                  <label class="settings-switch-row compact-switch-row" id="settingsClipboardDesktopNoticeRow">
+                    <div class="switch-copy">
+                      <span class="switch-title">Windows 우하단 링크 알림</span>
+                      <span class="switch-sub">알림을 꺼도 앱에서 감지한 링크를 열 수 있습니다.</span>
+                    </div>
+                    <input id="settingsClipboardDesktopNotice" type="checkbox" checked>
+                  </label>
 
+                </section>
+                <section class="settings-storage-card">
+                  <div class="settings-section-head"><h3>YouTube 계정</h3></div>
+                  <button id="openYoutubeAccountSettings" type="button" class="btn btn-secondary btn-sm">계정 연결 관리</button>
+                </section>
+          </div>
+          <div class="settings-tab-panel is-active" data-settings-panel="subtitles" role="tabpanel">
+                <section class="settings-storage-card">
+                  <div class="settings-language-pair">
                   <div class="field-group">
                     <label for="playerSourceLang">영상 원본 언어</label>
                     <select id="playerSourceLang">
@@ -1117,6 +1160,16 @@
                       <option value="zh">중국어</option>
                       <option value="ko">한국어</option>
                     </select>
+                  </div>
+                  <div class="field-group">
+                    <label for="settingsPlayerTargetLang">번역 출력 언어</label>
+                    <select id="settingsPlayerTargetLang">
+                      <option value="ko">한국어</option>
+                      <option value="en">영어</option>
+                      <option value="ja">일본어</option>
+                      <option value="zh">중국어</option>
+                    </select>
+                  </div>
                   </div>
 
                   <div class="field-group">
@@ -1174,10 +1227,9 @@
                     <p id="playerGlossaryHint" class="hint-text pipe-compact-hint"></p>
                   </div>
                 </section>
-              </div>
-
-              <div class="settings-storage-col">
-                <section class="settings-storage-card">
+          </div>
+          <div class="settings-tab-panel" data-settings-panel="appearance" role="tabpanel">
+                <section class="settings-storage-card settings-appearance-card">
                   <div class="settings-section-head">
                     <h3>영상 자막 디자인 · 가독성</h3>
                     <span class="counter-badge">즉시 적용</span>
@@ -1188,6 +1240,7 @@
                       <div class="sub-color-preview-src"><span class="subtitle-language-block">But most people make mistakes here.</span></div>
                     </div>
                   </div>
+                  <div class="settings-appearance-controls">
                   <div class="sub-color-swatches storage-swatches-compact" role="group" aria-label="번역 자막 추천 색상 선택">
                     <button type="button" class="sub-color-swatch is-active" data-sub-color="#fde68a">
                       <span class="sub-color-dot" style="background:#fde68a;"></span>
@@ -1255,9 +1308,8 @@
                     </div>
                     <input id="playerSubColorBilingualOnly" type="checkbox" checked>
                   </label>
+                  </div>
                 </section>
-              </div>
-            </div>
           </div>
 
           <!-- 탭 2: AI 더빙 (일반 사용자용 성우·속도·음량 밸런스) -->
@@ -1750,10 +1802,7 @@
         <span id="settingsDirtyNotice" class="settings-dirty-notice">모든 변경 사항은 즉시 자동 저장됩니다.</span>
         <div class="settings-footer-actions">
           <div id="settingsReapplyGroup" class="settings-reapply-group hidden">
-            <select id="settingsReapplyScope" class="overlay-size-select" title="현재 영상에 적용할 재작업 범위">
-              <option value="retranslate_only" selected>번역만 다시 (빠름)</option>
-              <option value="full_asr">음성인식·소스부터 다시</option>
-            </select>
+            <span id="settingsReapplyScopeLabel" class="settings-dirty-notice"></span>
             <button id="settingsReapplyNowBtn" type="button" class="btn btn-primary btn-sm" title="방금 변경한 설정으로 현재 재생 영상을 즉시 다시 처리합니다">↻ 현재 영상에 바로 적용</button>
           </div>
           <button id="closeSettingsFooterBtn" type="button" class="btn btn-secondary btn-sm">닫기</button>
@@ -2276,7 +2325,7 @@
   <script src="/static/tts-dubber.js?v=20261129_1"></script>
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
-  <script src="/static/modules/core-state.js?v=20261124_1"></script>
+  <script src="/static/modules/core-state.js?v=20261201_1"></script>
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261119_1"></script>
   <script src="/static/modules/media-io.js?v=20261129_1"></script>
@@ -2286,9 +2335,9 @@
   <script src="/static/modules/saved-and-cache.js?v=20261129_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261129_1"></script>
   <script src="/static/modules/bgm-preserver.js?v=20261124_4"></script>
-  <script src="/static/modules/clipboard-youtube.js?v=20261129_1"></script>
+  <script src="/static/modules/clipboard-youtube.js?v=20261130_3"></script>
   <img id="recentThumbnailPreview" class="media-thumbnail-preview hidden" alt="" aria-hidden="true">
-  <script src="/static/app.js?v=20261129_21"></script>
-  <script src="/static/modules/channel-library.js?v=1"></script>
+  <script src="/static/app.js?v=20261201_6"></script>
+  <script src="/static/modules/channel-library.js?v=11"></script>
 </body>
 </html>

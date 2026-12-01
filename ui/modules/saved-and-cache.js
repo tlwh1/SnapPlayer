@@ -238,7 +238,7 @@ async function runSystemCacheClear(scope) {
         el("liveStatusMessage").textContent =
           "작업 상태가 초기화되었습니다. 영상을 열거나 URL을 붙여넣으면 새 분석이 바로 시작됩니다.";
       }
-      state.recentServerItems = [];
+      forgetRecentVideos();
       renderRecentVideosMenu();
     }
 
@@ -607,9 +607,7 @@ async function deleteSavedVideoPaths(paths, singleTitle = "") {
     savedVideosCtrl.items = Array.isArray(data.items)
       ? data.items
       : savedVideosCtrl.items.filter((it) => !delSet.has(it.video_path.toLowerCase()));
-    state.recentServerItems = (state.recentServerItems || []).filter(
-      (it) => !delSet.has(String(it.video_path || "").toLowerCase())
-    );
+    forgetRecentVideos(targets);
     renderRecentVideosMenu();
     if (data.stats) renderSystemCacheStats(data.stats);
     renderSavedVideosList();
@@ -622,13 +620,20 @@ async function deleteSavedVideoPaths(paths, singleTitle = "") {
 function openSavedVideosModal() {
   const modal = el("savedVideosModal");
   if (!modal) return;
+  if (typeof rememberModalTriggerFocus === "function") {
+    rememberModalTriggerFocus("savedVideosModal");
+  }
   savedVideosCtrl.selectedPaths.clear();
   modal.classList.remove("hidden");
+  el("closeSavedVideosModalBtn")?.focus();
   void loadSavedVideosList();
 }
 
 function closeSavedVideosModal() {
   el("savedVideosModal")?.classList.add("hidden");
+  if (typeof restoreModalTriggerFocus === "function") {
+    restoreModalTriggerFocus("savedVideosModal");
+  }
 }
 
 el("openSavedVideosBtn")?.addEventListener("click", openSavedVideosModal);

@@ -18,10 +18,15 @@ class SegmentEditItem(BaseModel):
     end_sec: float
     source_text: str
     translated_text: str
+    tier: str = "final"
     speaker: str = ""
     speaker_gender: str = ""
     voice_id: str = ""
     speech_onset_sec: Optional[float] = None
+
+
+class RetranslateSegmentsRequest(BaseModel):
+    indices: list[int] = Field(default_factory=list)
 
 
 class SegmentFieldPatch(BaseModel):

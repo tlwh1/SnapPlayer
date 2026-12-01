@@ -182,6 +182,11 @@ def save_substream_backup(
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "media": {
             "filename": video_filename or Path(str(state.video_path or "")).name,
+            "source_hash": (
+                hashlib.sha256(str(state.video_path or "").strip().lower().encode("utf-8")).hexdigest()[:16]
+                if str(state.video_path or "").strip()
+                else ""
+            ),
             "duration_sec": round(float(state.duration_sec or 0.0), 3),
             "playback_sec": round(float(state.playback_sec or 0.0), 2),
             "detected_language": str(state.detected_language or state.source_lang or "auto"),

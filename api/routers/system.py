@@ -21,7 +21,7 @@ from api.schemas import (
     YoutubeAuthConfigUpdateRequest,
 )
 from config import save_runtime_prefs
-from config import ASR_PRESETS, BASE_DIR, LANGUAGE_MAP, RECOMMENDED_ASR_PRESET_BY_LANG
+from config import APP_VERSION, ASR_PRESETS, BASE_DIR, LANGUAGE_MAP, RECOMMENDED_ASR_PRESET_BY_LANG
 from core.infra.asr.language_detector import build_auto_routing_summary
 from core.runtime_env import get_gpu_status
 
@@ -146,11 +146,13 @@ def request_console_restart(request: Request) -> dict[str, Any]:
 
 
 @router.post("/api/admin/shutdown", status_code=202)
-def request_graceful_shutdown(request: Request) -> dict[str, Any]:
+def request_graceful_shutdown(request: Request, development: bool = False) -> dict[str, Any]:
     """데스크톱 앱 종료 시 단계별 안전 종료 시퀀스를 시작합니다."""
     import server as srv
 
     _verify_admin_token(request)
+    if development and (srv._active_job_ids() or srv.player_manager.has_active_work()):
+        return {"ok": True, "deferred": True}
     status = srv.start_graceful_shutdown()
     return {"ok": True, **status}
 
@@ -194,6 +196,7 @@ def system_status() -> dict[str, Any]:
     gpu = get_gpu_status()
     sample_file = BASE_DIR / "data" / "samples" / "test_200GANA_3min.mp4"
     return {
+        "app_version": APP_VERSION,
         "gpu": {
             "cuda_available": gpu.cuda_available,
             "device_name": gpu.device_name,
@@ -270,7 +273,7 @@ def delete_saved_videos(req: DeleteSavedVideosRequest) -> dict[str, Any]:
         if not clean or low in seen:
             continue
         seen.add(low)
-        removed = int(srv.player_manager.delete_recent_session(video_path=clean) or 0)
+        removed = int(srv.player_manager.delete_saved_session(video_path=clean) or 0)
         removed_ch = int(srv.chapter_repo.delete(clean) or 0)
         deleted_count += removed
         if removed > 0 or removed_ch > 0:

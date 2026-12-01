@@ -43,15 +43,55 @@ def format_ass_timestamp(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}.{cs:02d}"
 
 
+_SMI_LANG_META: dict[str, tuple[str, str, str]] = {
+    "ko": ("KRCC", "한국어", "ko-KR"),
+    "en": ("ENCC", "English", "en-US"),
+    "ja": ("JPCC", "日本語", "ja-JP"),
+    "zh": ("CNCC", "中文", "zh-CN"),
+    "es": ("ESCC", "Español", "es-ES"),
+    "fr": ("FRCC", "Français", "fr-FR"),
+    "de": ("DECC", "Deutsch", "de-DE"),
+}
+
+
+def _normalize_smi_lang(code: Optional[str], default: str) -> str:
+    raw = str(code or "").strip().lower().replace("_", "-")
+    if not raw or raw in {"auto", "und", "unknown"}:
+        return default
+    base = raw.split("-", 1)[0]
+    aliases = {"kor": "ko", "kr": "ko", "eng": "en", "jpn": "ja", "jp": "ja", "zho": "zh", "chi": "zh", "cn": "zh"}
+    return aliases.get(base, base)
+
+
+def _smi_track_meta(lang_code: str) -> tuple[str, str, str]:
+    if lang_code in _SMI_LANG_META:
+        return _SMI_LANG_META[lang_code]
+    safe_code = re.sub(r"[^a-z]", "", lang_code)[:4] or "un"
+    return (f"{safe_code.upper()}CC", safe_code.upper(), safe_code)
+
+
+def count_fallback_segments(segments: Sequence[SubtitleSegment]) -> int:
+    """번역 응답 누락 등으로 원문 폴백(`tier='fallback'`) 상태로 남은 세그먼트 수를 반환합니다."""
+    return sum(
+        1
+        for seg in segments
+        if str(getattr(seg, "tier", "") or "").strip().lower() == "fallback"
+    )
+
+
 def _build_display_text(seg: SubtitleSegment, bilingual: bool, *, show_speaker: bool = False) -> str:
     """이중 자막 및 다중 화자 옵션에 따라 출력 텍스트를 조합합니다."""
     ko = seg.translated_text.strip()
     src = seg.source_text.strip()
+    is_fallback = str(getattr(seg, "tier", "") or "").strip().lower() == "fallback"
     prefix = ""
     if show_speaker:
         label = speaker_display_label(getattr(seg, "speaker", ""))
         if label:
             prefix = f"[{label}] "
+    if is_fallback:
+        fallback_src = src or ko
+        return f"{prefix}[미번역] {fallback_src}" if fallback_src else f"{prefix}[미번역]"
     if bilingual and src and src != ko:
         main = f"{prefix}{ko}" if prefix and ko else (ko or "")
         return f"{main}\n{src}" if main else f"{prefix}{src}"
@@ -102,24 +142,34 @@ class SmiSubtitleWriter(SubtitleWriterInterface):
         output_path.parent.mkdir(parents=True, exist_ok=True)
         safe_title = html.escape(title)
         src_lang = "en"
+        tgt_lang = "ko"
         has_distinct_src = False
         for seg in segments:
-            raw_sl = str(getattr(seg, "source_lang", "") or "").strip().lower()
-            if raw_sl.startswith("ja"):
-                src_lang = "ja"
-            elif raw_sl.startswith("zh"):
-                src_lang = "zh"
-            elif raw_sl.startswith("en"):
-                src_lang = "en"
-            if seg.source_text.strip() and seg.source_text.strip() != seg.translated_text.strip():
+            cand_sl = _normalize_smi_lang(getattr(seg, "source_lang", ""), "")
+            if cand_sl:
+                src_lang = cand_sl
+                break
+        for seg in segments:
+            cand_tl = _normalize_smi_lang(getattr(seg, "target_lang", ""), "")
+            if cand_tl:
+                tgt_lang = cand_tl
+                break
+        for seg in segments:
+            if seg.source_text.strip() and (
+                seg.source_text.strip() != seg.translated_text.strip() or src_lang != tgt_lang
+            ):
                 has_distinct_src = True
+                break
 
-        src_cls_map = {
-            "en": ("ENCC", "English", "en-US"),
-            "ja": ("JPCC", "日本語", "ja-JP"),
-            "zh": ("CNCC", "中文", "zh-CN"),
-        }
-        src_cls, src_label, src_tag = src_cls_map.get(src_lang, ("ENCC", "English", "en-US"))
+        tgt_cls, tgt_label, tgt_tag = _smi_track_meta(tgt_lang)
+        src_cls, src_label, src_tag = _smi_track_meta(src_lang)
+        emit_dual_tracks = has_distinct_src and src_cls != tgt_cls
+
+        style_lines = [
+            f".{tgt_cls} {{ Name:{tgt_label}; lang:{tgt_tag}; SAMIType:CC; }}",
+        ]
+        if emit_dual_tracks:
+            style_lines.append(f".{src_cls} {{ Name:{src_label}; lang:{src_tag}; SAMIType:CC; }}")
 
         lines: list[str] = [
             "<SAMI>",
@@ -131,8 +181,7 @@ class SmiSubtitleWriter(SubtitleWriterInterface):
             "P { margin-left:8pt; margin-right:8pt; margin-bottom:2pt; margin-top:2pt;",
             "    text-align:center; font-size:20pt; font-family:Malgun Gothic, sans-serif;",
             "    font-weight:bold; color:white; background-color:black; }",
-            ".KRCC { Name:한국어; lang:ko-KR; SAMIType:CC; }",
-            f".{src_cls} {{ Name:{src_label}; lang:{src_tag}; SAMIType:CC; }}",
+            *style_lines,
             "-->",
             "</STYLE>",
             "</HEAD>",
@@ -144,8 +193,10 @@ class SmiSubtitleWriter(SubtitleWriterInterface):
             start_ms = max(0, int(round(seg.start_sec * 1000)))
             end_ms = max(start_ms + 100, int(round(seg.end_sec * 1000)))
 
-            ko_html = "<br>".join(html.escape(line) for line in seg.translated_text.strip().splitlines())
+            is_fallback = str(getattr(seg, "tier", "") or "").strip().lower() == "fallback"
+            ko_clean = seg.translated_text.strip()
             src_clean = seg.source_text.strip()
+            ko_html = "<br>".join(html.escape(line) for line in ko_clean.splitlines())
             src_only_html = "<br>".join(html.escape(line) for line in src_clean.splitlines())
             spk_prefix = ""
             if show_speaker:
@@ -155,15 +206,20 @@ class SmiSubtitleWriter(SubtitleWriterInterface):
                     spk_color = SPEAKER_SMI_HEX_COLORS.get(spk_id, "#7DD3FC")
                     spk_prefix = f'<font color="{spk_color}">[{html.escape(spk_label)}]</font> '
 
-            if bilingual and src_clean and src_clean != seg.translated_text.strip():
+            if is_fallback:
+                fb_text = src_only_html or ko_html
+                body_html = (
+                    f"{spk_prefix}[미번역] {fb_text}" if fb_text else f"{spk_prefix}[미번역]"
+                )
+            elif bilingual and src_clean and src_clean != ko_clean:
                 main_html = f"{spk_prefix}{ko_html}" if ko_html else ""
                 body_html = f'{main_html}<br><font color="#CFCFCF" size="3">{src_only_html}</font>' if main_html else f'<font color="#CFCFCF" size="3">{spk_prefix}{src_only_html}</font>'
             else:
-                base_html = ko_html or html.escape(src_clean)
+                base_html = ko_html or src_only_html
                 body_html = f"{spk_prefix}{base_html}" if (spk_prefix and base_html) else base_html
 
-            lines.append(f"<SYNC Start={start_ms}><P Class=KRCC>{body_html}")
-            if has_distinct_src and src_only_html:
+            lines.append(f"<SYNC Start={start_ms}><P Class={tgt_cls}>{body_html}")
+            if emit_dual_tracks and src_only_html:
                 lines.append(f"<P Class={src_cls}>{src_only_html}")
 
             # 다음 자막 시작 전 공백 구간이 존재하면 빈 SYNC(&nbsp;)로 화면 자막을 지워줌
@@ -173,8 +229,8 @@ class SmiSubtitleWriter(SubtitleWriterInterface):
                 else None
             )
             if next_start_ms is None or next_start_ms - end_ms > 40:
-                lines.append(f"<SYNC Start={end_ms}><P Class=KRCC>&nbsp;")
-                if has_distinct_src and src_only_html:
+                lines.append(f"<SYNC Start={end_ms}><P Class={tgt_cls}>&nbsp;")
+                if emit_dual_tracks and src_only_html:
                     lines.append(f"<P Class={src_cls}>&nbsp;")
 
         lines.extend(["</BODY>", "</SAMI>", ""])

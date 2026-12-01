@@ -1,0 +1,360 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function makeEl(id = "", tagName = "DIV") {
+  const classes = new Set();
+  const attrs = new Map();
+  const listeners = new Map();
+  return {
+    id,
+    tagName,
+    type: "",
+    value: "",
+    checked: false,
+    disabled: false,
+    isConnected: true,
+    textContent: "",
+    title: "",
+    src: "",
+    readyState: 1,
+    currentTime: 0,
+    paused: true,
+    style: { width: "", setProperty() {}, removeProperty() {} },
+    dataset: {},
+    children: [],
+    options: [],
+    add(opt) { this.options.push(opt); },
+    listeners,
+    classList: {
+      add(...names) { names.forEach((n) => classes.add(n)); },
+      remove(...names) { names.forEach((n) => classes.delete(n)); },
+      toggle(name, force) {
+        if (force === undefined) {
+          if (classes.has(name)) classes.delete(name);
+          else classes.add(name);
+        } else if (force) classes.add(name);
+        else classes.delete(name);
+        return classes.has(name);
+      },
+      contains(name) { return classes.has(name); },
+    },
+    contains() { return false; },
+    closest() { return null; },
+    matches() { return false; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener(ev, fn) {
+      const list = listeners.get(ev);
+      if (list) listeners.set(ev, list.filter((x) => x !== fn));
+    },
+    appendChild(child) { this.children.push(child); },
+    replaceChildren() { this.children = []; },
+    insertBefore() {},
+    focus() {},
+    blur() {},
+    select() {},
+    setAttribute(k, v) { attrs.set(String(k), String(v)); },
+    removeAttribute(k) { attrs.delete(String(k)); },
+    getAttribute(k) { return attrs.get(String(k)) ?? ""; },
+    hasAttribute(k) { return attrs.has(String(k)); },
+    getBoundingClientRect() { return { width: 800, height: 450, left: 0, top: 0, right: 800, bottom: 450 }; },
+    play: async () => {},
+    pause() {},
+    load() {},
+  };
+}
+
+function bootApp({ fetchImpl, onDocumentQuerySelector } = {}) {
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) {
+      const tag = id.endsWith("Btn") ? "BUTTON" : id === "liveVideo" ? "VIDEO" : "DIV";
+      elements.set(id, makeEl(id, tag));
+    }
+    return elements.get(id);
+  };
+  for (const id of [
+    "playerUseSavedState", "playerVideoPath", "playerSourceLang", "playerTranslatorBackend",
+    "playerAsrPreset", "playerLlmBaseUrl", "playerLlmModel", "liveVideo", "playerStartBtn",
+    "playerWorkActionBtn", "liveStatusPill", "liveStatusText", "liveHeaderTitle",
+    "liveStatusMessage", "liveWorkProgressWrap", "liveWorkMetaBox", "liveWorkPercent",
+    "liveWorkFill", "bufferFallbackFill", "bufferTimeline", "liveWorkSteps",
+    "liveMediaMetaBar", "liveMediaMetaText", "liveTranscriptWrap", "liveCountPill",
+    "liveSaveEditsBtn", "liveSaveEditsLabel", "liveSaveEditsError",
+    "settingsModal", "modelManagerModal", "savedVideosModal", "appDialogModal",
+    "reprocessModal", "lexiconModal", "vocabularyModal",
+  ]) {
+    getEl(id);
+  }
+  getEl("settingsModal").classList.add("hidden");
+  getEl("modelManagerModal").classList.add("hidden");
+  getEl("savedVideosModal").classList.add("hidden");
+  getEl("appDialogModal").classList.add("hidden");
+  getEl("reprocessModal").classList.add("hidden");
+  getEl("lexiconModal").classList.add("hidden");
+  getEl("vocabularyModal").classList.add("hidden");
+
+  const docListeners = new Map();
+  const sandbox = {
+    console, setTimeout, clearTimeout,
+    setInterval: () => 1, clearInterval() {},
+    Math, Date, JSON, Array, Object, String, Number, Boolean, Map, Set, RegExp, Error, Promise,
+    URL, URLSearchParams, encodeURIComponent, decodeURIComponent,
+    Option: function (text, value) { return { text, value }; },
+    performance: { now: () => 1000 },
+    navigator: {},
+    fetch: fetchImpl || (async () => ({ ok: true, json: async () => ({ ok: true }) })),
+    EventSource: function () { return { close() {}, addEventListener() {} }; },
+    Intl: { Segmenter: undefined },
+    document: {
+      getElementById: (id) => getEl(id),
+      querySelectorAll: () => [],
+      querySelector: onDocumentQuerySelector || (() => null),
+      addEventListener: (ev, fn) => {
+        if (!docListeners.has(ev)) docListeners.set(ev, []);
+        docListeners.get(ev).push(fn);
+      },
+      createElement: (tag) => makeEl("", tag.toUpperCase()),
+      createDocumentFragment: () => makeEl("frag"),
+      activeElement: null,
+      fullscreenElement: null,
+      webkitFullscreenElement: null,
+      documentElement: makeEl("html"),
+      body: makeEl("body"),
+    },
+    ResizeObserver: function () { return { observe() {} }; },
+    AudioContext: function () {
+      return { state: "suspended", createGain: () => ({ gain: { value: 1 }, connect() {} }), destination: {} };
+    },
+    CustomEvent: function () {},
+    localStorage: { getItem: () => null, setItem() {} },
+    location: { href: "http://localhost/", origin: "http://localhost", pathname: "/", search: "" },
+    history: { state: {}, replaceState() {} },
+    requestAnimationFrame: () => 0,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.window.addEventListener = () => {};
+  const ctx = vm.createContext(sandbox);
+
+  const root = path.join(__dirname, "..");
+  for (const rel of [
+    "ui/player-audio.js",
+    "ui/auto-scroll-controller.js",
+    "ui/tts-dubber.js",
+    "ui/overlay-speaker.js",
+    "ui/modules/store.js",
+    "ui/modules/core-state.js",
+    "ui/modules/youtube-player.js",
+    "ui/modules/batch-studio.js",
+    "ui/modules/model-manager.js",
+    "ui/modules/dict-and-vocab.js",
+    "ui/modules/saved-and-cache.js",
+    "ui/modules/summary-modal.js",
+    "ui/app.js",
+  ]) {
+    vm.runInContext(fs.readFileSync(path.join(root, rel), "utf8"), ctx, { filename: rel });
+  }
+  vm.runInContext("window.__testState = state;", ctx);
+  return { ctx, state: ctx.__testState, docListeners, getEl };
+}
+
+test("flushLiveSegmentEdits ignores out-of-order stale response A after B settles and preserves failed edits for retry", async () => {
+  const pendingResponses = [];
+  const { ctx, state } = bootApp({
+    fetchImpl: (url, opts) => new Promise((resolve) => {
+      pendingResponses.push({ url, body: JSON.parse(opts.body), resolve });
+    }),
+  });
+
+  state.liveSessionId = "sess-rev-1";
+  state.liveSegments = [
+    { index: 1, start_sec: 0.5, end_sec: 2.0, source_text: "Hello", translated_text: "초기", tier: "final" },
+  ];
+
+  // 편집 A 전송
+  state.liveSegments[0].translated_text = "편집 A";
+  ctx.queueLiveSegmentPatch(1, { translated_text: "편집 A" }, { immediate: true });
+  // 편집 B 연속 전송 (A 응답 오기 전)
+  state.liveSegments[0].translated_text = "편집 B";
+  ctx.queueLiveSegmentPatch(1, { translated_text: "편집 B" }, { immediate: true });
+
+  assert.equal(pendingResponses.length, 2);
+
+  // B 응답이 먼저 도착
+  pendingResponses[1].resolve({
+    ok: true,
+    json: async () => ({
+      ok: true,
+      segments: [{ index: 1, source_text: "Hello", translated_text: "편집 B", tier: "final" }],
+    }),
+  });
+  await new Promise(setImmediate);
+  assert.equal(state.liveSegments[0].translated_text, "편집 B");
+
+  // 늦은 A 응답이 나중에 도착해도 B를 덮어쓰지 않아야 함
+  pendingResponses[0].resolve({
+    ok: true,
+    json: async () => ({
+      ok: true,
+      segments: [{ index: 1, source_text: "Hello", translated_text: "편집 A", tier: "final" }],
+    }),
+  });
+  await new Promise(setImmediate);
+  assert.equal(state.liveSegments[0].translated_text, "편집 B");
+  assert.equal(state.liveHasSavedState, true);
+
+  // 편집 C 전송 후 저장 실패(500 / ok:false) 시 재시도 큐에 복구되어야 함
+  state.liveSegments[0].translated_text = "편집 C";
+  ctx.queueLiveSegmentPatch(1, { translated_text: "편집 C" }, { immediate: true });
+  assert.equal(pendingResponses.length, 3);
+  pendingResponses[2].resolve({
+    ok: false,
+    json: async () => ({ ok: false, detail: "DB 쓰기 오류" }),
+  });
+  await new Promise(setImmediate);
+  assert.equal(state.liveHasSavedState, false);
+  assert.equal(state.livePendingEdits.get(1)?.translated_text, "편집 C");
+  assert.match(state.liveSaveError, /DB 쓰기 오류/);
+});
+
+test("Space on focused button does not toggle video playback, Escape closes only topmost modal, and focus returns to trigger", () => {
+  let toggleCalls = 0;
+  const { ctx, state, docListeners, getEl } = bootApp({
+    onDocumentQuerySelector: (sel) => {
+      if (sel === ".modal-backdrop:not(.hidden)") {
+        for (const id of ["modelManagerModal", "settingsModal"]) {
+          if (!getEl(id).classList.contains("hidden")) return getEl(id);
+        }
+      }
+      return null;
+    },
+  });
+
+  state.mode = "player";
+  const video = getEl("liveVideo");
+  video.setAttribute("src", "/stream.mp4");
+  ctx.window.__toggleLivePlayWithBurst = () => { toggleCalls += 1; };
+
+  // 1) '교정 저장' 버튼에 초점을 둔 채 Space 입력 시 재생 전환이 호출되지 않아야 함
+  const saveBtn = getEl("liveSaveEditsBtn");
+  ctx.document.activeElement = saveBtn;
+  let prevented = false;
+  for (const fn of docListeners.get("keydown") || []) {
+    fn({
+      key: " ",
+      code: "Space",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault() { prevented = true; },
+      stopPropagation() {},
+    });
+  }
+  assert.equal(toggleCalls, 0);
+  assert.equal(prevented, false);
+
+  // 2) 설정 모달을 열고 위에 모델 관리 모달을 연 뒤 Escape 1회 입력 -> 모델 관리만 닫혀야 함
+  const triggerBtn = getEl("tabSettingsBtn");
+  let triggerFocused = 0;
+  triggerBtn.focus = () => { triggerFocused += 1; };
+  ctx.document.activeElement = triggerBtn;
+
+  ctx.openSettingsModal();
+  assert.equal(getEl("settingsModal").classList.contains("hidden"), false);
+
+  ctx.openModelManagerModal();
+  assert.equal(getEl("modelManagerModal").classList.contains("hidden"), false);
+
+  for (const fn of docListeners.get("keydown") || []) {
+    fn({
+      key: "Escape",
+      code: "Escape",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+  }
+  assert.equal(getEl("modelManagerModal").classList.contains("hidden"), true);
+  assert.equal(getEl("settingsModal").classList.contains("hidden"), false);
+
+  // 두 번째 Escape -> 설정 모달 닫히고 호출 버튼으로 포커스 복귀
+  for (const fn of docListeners.get("keydown") || []) {
+    fn({
+      key: "Escape",
+      code: "Escape",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+  }
+  assert.equal(getEl("settingsModal").classList.contains("hidden"), true);
+  assert.ok(triggerFocused >= 1);
+});
+
+test("clipboard YouTube detector makes zero remote requests when remotePreference is off", async () => {
+  const file = path.join(__dirname, "..", "ui", "modules", "clipboard-youtube.js");
+  const nodes = Object.fromEntries(
+    ["panel", "title", "detail", "progress", "thumbnail", "openButton", "dismissButton", "preference", "remotePreference"]
+      .map((key) => [key, makeEl(key, "INPUT")])
+  );
+  const requests = [];
+  const timers = [];
+  let clipText = "";
+  const sandbox = {
+    URL, AbortController,
+    document: { addEventListener() {} },
+    setInterval() {},
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout() {},
+    fetch: (url) => {
+      requests.push(url);
+      return Promise.resolve({ ok: true, json: async () => ({ title: "Remote Title" }) });
+    },
+    addEventListener() {},
+    localStorage: { getItem: () => null, setItem() {} },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(fs.readFileSync(file, "utf8"), sandbox);
+
+  const preview = sandbox.SnapPlayerClipboardYouTube.bind({
+    ...nodes,
+    read: async () => clipText,
+    canRead: () => true,
+    canShow: () => true,
+    currentPath: () => "",
+    open: () => {},
+  });
+
+  // 기본 상태: remotePreference 체크 안 됨(false)
+  assert.equal(nodes.remotePreference.checked, false);
+  await preview.scan();
+  clipText = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  await preview.scan();
+  while (timers.length) await timers.shift()();
+
+  // 원격 요청과 외부 썸네일 src 설정이 전혀 발생하지 않아야 함
+  assert.equal(requests.length, 0);
+  assert.equal(nodes.thumbnail.getAttribute("src"), "");
+  assert.equal(nodes.panel.classList.contains("hidden"), false);
+
+  // 사용자가 원격 준비를 켜면 그때만 요청이 발생해야 함
+  nodes.remotePreference.checked = true;
+  for (const fn of nodes.remotePreference.listeners.get("change") || []) fn();
+  while (timers.length) await timers.shift()();
+  assert.ok(requests.some((u) => u.includes("/api/media/youtube/metadata-preview")));
+});

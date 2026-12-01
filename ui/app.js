@@ -299,6 +299,7 @@ function syncAppShellWideClass() {
 function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {}) {
   const isWide = Boolean(enabled);
   const stage = el("liveVideoStage");
+  const panelToggle = el("playerTranscriptToggleBtn");
   if (!state.playerWideMode && isWide && stage) {
     const r = stage.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
@@ -307,22 +308,17 @@ function setPlayerWideMode(enabled, { persist = true, focusScroll = true } = {})
   }
   state.playerWideMode = isWide;
 
+  if (isWide && document.activeElement?.closest?.("#playerTranscriptPanel")) {
+    panelToggle?.focus({ preventScroll: true });
+  }
+
   const grid = el("playerGrid");
   if (grid) grid.classList.toggle("is-wide-mode", isWide);
   syncAppShellWideClass();
 
-  const wideLabel = isWide
-    ? "기본 보기 · 자막 사이드바 열기 (단축키 T)"
-    : "와이드 모드 · 자막 사이드바 닫기 (단축키 T)";
-
-  const hudWideBtn = el("liveHudWideBtn");
-  if (hudWideBtn) {
-    hudWideBtn.classList.toggle("is-active", isWide);
-    hudWideBtn.setAttribute("aria-pressed", isWide ? "true" : "false");
-    hudWideBtn.querySelector(".ico-wide-enter")?.classList.toggle("hidden", isWide);
-    hudWideBtn.querySelector(".ico-wide-exit")?.classList.toggle("hidden", !isWide);
-    hudWideBtn.title = wideLabel;
-    hudWideBtn.setAttribute("aria-label", wideLabel);
+  if (panelToggle) {
+    panelToggle.setAttribute("aria-expanded", String(!isWide));
+    panelToggle.title = isWide ? "자막 패널 열기 (단축키 T)" : "자막 패널 닫기 (단축키 T)";
   }
 
   window.requestAnimationFrame(() => {
@@ -378,6 +374,46 @@ el("liveVideo")?.addEventListener("loadedmetadata", syncWideModeSubtitleScale);
 
 function togglePlayerWideMode() {
   setPlayerWideMode(!state.playerWideMode, { persist: true, focusScroll: true });
+}
+
+function setFullscreenTranscriptOpen(open) {
+  const stage = el("liveVideoStage");
+  const dock = el("fullscreenTranscriptDock");
+  const panel = el("playerTranscriptPanel");
+  const grid = el("playerGrid");
+  const toggle = el("fullscreenTranscriptToggleBtn");
+  if (!stage || !dock || !panel || !grid || !toggle || (panel.parentElement === dock) === open) return;
+  if (open && !stage.classList.contains("is-stage-fullscreen")) return;
+
+  const hadPanelFocus = panel.contains(document.activeElement);
+  const scrollPositions = ["liveTranscriptWrap", "liveSummaryWrap"].map((id) => {
+    const scroller = el(id);
+    return [scroller, scroller?.scrollTop ?? 0];
+  });
+  hideCorrectionHoverPopover();
+  closeDictPopover();
+  const target = open ? dock : grid;
+  target.appendChild(panel);
+  for (const id of ["dictPopover", "correctionHoverPopover", "lexiconModal"]) {
+    const popover = el(id);
+    if (popover) (open ? stage : document.body).appendChild(popover);
+  }
+  dock.hidden = !open;
+  stage.classList.toggle("has-fullscreen-transcript", open);
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.title = open ? "자막 패널 닫기 (단축키 T)" : "자막 패널 열기 (단축키 T)";
+  for (const [scroller, scrollTop] of scrollPositions) {
+    if (scroller) scroller.scrollTop = scrollTop;
+  }
+  if (!open && hadPanelFocus) {
+    const focusTarget = stage.classList.contains("is-stage-fullscreen") ? toggle : el("playerTranscriptToggleBtn");
+    focusTarget?.focus({ preventScroll: true });
+  }
+}
+
+function toggleFullscreenTranscript() {
+  window.__wakeCustomPlayerHud?.();
+  setFullscreenTranscriptOpen(Boolean(el("fullscreenTranscriptDock")?.hidden));
 }
 
 const YOUTUBE_QUALITY_STORAGE_KEY = "substream.youtubeQualityPref.v1";
@@ -785,7 +821,13 @@ function setLiveStatusBadge(rawStatus) {
   }
   const wrapEl = el("liveWorkProgressWrap");
   if (wrapEl) {
-    wrapEl.classList.toggle("is-completed", String(rawStatus || "").trim().toLowerCase() === "completed");
+    const completed = String(rawStatus || "").trim().toLowerCase() === "completed";
+    if (completed !== wrapEl.classList.contains("is-completed")) {
+      const interacting = el("liveHudSeekBar")?.classList.contains("is-scrubbing")
+        || el("livePlayerHud")?.matches(":hover");
+      wrapEl.classList.toggle("is-collapse-deferred", completed && Boolean(interacting));
+      wrapEl.classList.toggle("is-completed", completed);
+    }
   }
 }
 
@@ -1145,7 +1187,10 @@ function recordRecentVideo(videoPath) {
   if (!clean) return;
   try {
     const key = recentMediaKey(clean);
-    const next = [clean, ...loadRecentVideos().filter((p) => recentMediaKey(p) !== key)].slice(0, 12);
+    const history = loadRecentVideos();
+    const previousShortsPath = history.find(path => isRecentShortsPath(path) && recentMediaKey(path) === key);
+    const next = [isRecentShortsPath(clean) ? clean : previousShortsPath || clean,
+      ...history.filter(path => recentMediaKey(path) !== key)].slice(0, 12);
     window.localStorage.setItem(RECENT_VIDEOS_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // storage 비활성 환경 무시
@@ -1170,6 +1215,8 @@ async function fetchServerRecentVideos(limit = 12) {
 
 function mergeRecentEntries(filterText = "") {
   const titlesMap = loadRecentTitles();
+  const localPaths = loadRecentVideos();
+  const shortsKeys = new Set(localPaths.filter(isRecentShortsPath).map(recentMediaKey));
   const currentKey = recentMediaKey(state.liveVideoPath);
   const currentMeta = state.liveMediaMeta;
   const merged = [];
@@ -1187,6 +1234,7 @@ function mergeRecentEntries(filterText = "") {
       title: item.title || titlesMap[vp] || fallbackName,
       uploader: String(item.uploader || (key === currentKey && currentMeta?.uploader) || ""),
       is_youtube: isYt,
+      is_shorts: isYt && (isRecentShortsPath(vp) || shortsKeys.has(key)),
       duration_sec: Number(item.duration_sec || (key === currentKey && currentMeta?.duration_sec) || 0),
       playback_sec: Number(item.playback_sec || 0),
       covered_sec: Number(item.covered_sec || 0),
@@ -1197,7 +1245,7 @@ function mergeRecentEntries(filterText = "") {
     });
   });
 
-  loadRecentVideos().forEach((vp) => {
+  localPaths.forEach((vp) => {
     const clean = vp.trim();
     const key = recentMediaKey(clean);
     if (!clean || seen.has(key)) return;
@@ -1209,6 +1257,7 @@ function mergeRecentEntries(filterText = "") {
       title: titlesMap[clean] || fallbackName,
       uploader: String((key === currentKey && currentMeta?.uploader) || ""),
       is_youtube: isYt,
+      is_shorts: isYt && isRecentShortsPath(clean),
       duration_sec: Number((key === currentKey && currentMeta?.duration_sec) || 0),
       playback_sec: 0,
       segment_count: 0,
@@ -1225,6 +1274,10 @@ function mergeRecentEntries(filterText = "") {
         entry.title.toLowerCase().includes(q) || entry.video_path.toLowerCase().includes(q)
     )
     .slice(0, 12);
+}
+
+function isRecentShortsPath(path) {
+  return isYouTubeUrl(path) && /youtube\.com\/shorts\//i.test(path);
 }
 
 function formatRecentSubMeta(entry) {
@@ -1345,12 +1398,19 @@ function renderRecentVideosMenu(filterText = "") {
     btn.innerHTML = `
       <span class="media-thumbnail" aria-hidden="true"><img alt="" loading="lazy" decoding="async"></span>
       <span class="recent-video-main">
-        <span class="recent-video-name"></span>
+        <span class="recent-video-heading">
+          <span class="recent-badge"></span>
+          <span class="recent-video-name"></span>
+        </span>
         <span class="recent-video-dir"></span>
       </span>
     `;
     syncRecentThumbnail(btn.querySelector(".media-thumbnail"), entry.video_path, { prepare: entry.is_youtube });
     btn.querySelector(".recent-video-name").textContent = entry.title;
+    const badge = btn.querySelector(".recent-badge");
+    badge.textContent = entry.is_shorts ? "쇼츠" : entry.is_youtube ? "영상" : "파일";
+    badge.classList.toggle("is-shorts", entry.is_shorts);
+    badge.classList.toggle("is-video", entry.is_youtube && !entry.is_shorts);
     btn.querySelector(".recent-video-dir").textContent = formatRecentSubMeta(entry);
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1387,8 +1447,8 @@ function renderRecentVideosMenu(filterText = "") {
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "recent-item-del";
-    delBtn.title = "목록에서 제거";
-    delBtn.setAttribute("aria-label", "목록에서 제거");
+    delBtn.title = "최근 목록에서 제거 (저장된 자막은 '전체 관리'에 유지)";
+    delBtn.setAttribute("aria-label", "최근 목록에서 제거");
     delBtn.textContent = "×";
     delBtn.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -1502,45 +1562,26 @@ const _copyFeedbackTimers = typeof WeakMap !== "undefined" ? new WeakMap() : nul
 
 async function copyMediaLinkWithFeedback(rawPath, { triggerBtn = null, includeTimestamp = false } = {}) {
   const cleanRaw = String(rawPath || "").trim();
-  if (!cleanRaw) {
-    showToast("복사할 링크가 없습니다", "유튜브 URL이나 영상 경로를 먼저 불러와 주세요.", true);
-    return false;
-  }
-
   const videoEl = el("liveVideo");
   const currentTimeSec = Number(videoEl?.currentTime || 0);
   const linkToCopy = buildShareableMediaLink(cleanRaw, {
     includeTimestamp,
     currentTimeSec,
   });
-  const ok = await copyTextToClipboard(linkToCopy);
-  if (!ok) {
-    showToast("클립보드 복사 실패", "브라우저 권한으로 인해 복사에 실패했습니다.", true);
-    return false;
+  const ok = Boolean(cleanRaw && await copyTextToClipboard(linkToCopy));
+  const status = el("playerCopyStatus");
+  if (status) status.textContent = ok ? "복사됨" : cleanRaw ? "클립보드에 복사하지 못했습니다." : "복사할 링크가 없습니다.";
+  if (triggerBtn) {
+    triggerBtn.classList.toggle("is-copied", ok);
+    triggerBtn.classList.toggle("is-copy-failed", !ok);
+    clearTimeout(_copyFeedbackTimers?.get(triggerBtn));
+    const timer = setTimeout(() => {
+      triggerBtn.classList.remove("is-copied", "is-copy-failed");
+      _copyFeedbackTimers?.delete(triggerBtn);
+    }, ok ? 1500 : 4000);
+    _copyFeedbackTimers?.set(triggerBtn, timer);
   }
-
-  if (triggerBtn && triggerBtn.classList) {
-    triggerBtn.classList.add("is-copied");
-    if (_copyFeedbackTimers) {
-      const prevTimer = _copyFeedbackTimers.get(triggerBtn);
-      if (prevTimer) clearTimeout(prevTimer);
-      const nextTimer = setTimeout(() => {
-        triggerBtn.classList.remove("is-copied");
-        _copyFeedbackTimers.delete(triggerBtn);
-      }, 1500);
-      _copyFeedbackTimers.set(triggerBtn, nextTimer);
-    }
-  }
-
-  const isYt = isYouTubeUrl(linkToCopy);
-  const addedTimestamp = includeTimestamp && isYt && linkToCopy !== cleanRaw;
-  const toastTitle = addedTimestamp
-    ? "시점 포함 유튜브 링크 복사 완료"
-    : isYt
-      ? "유튜브 링크 복사 완료"
-      : "영상 경로 복사 완료";
-  showToast(toastTitle, linkToCopy);
-  return true;
+  return ok;
 }
 
 function syncPlayerPathDisplay() {
@@ -2510,6 +2551,7 @@ function createOverlayController(cfg) {
     const isFs = isStageFullscreen();
     lastFsUiKey = `${isFs ? "1" : "0"}|${fsEl === cfg.videoEl ? "v" : fsEl === cfg.stageEl ? "s" : "n"}`;
     cfg.stageEl?.classList.toggle("is-stage-fullscreen", isFs);
+    cfg.onFullscreenChange?.(isFs);
 
     if (cfg.fullscreenBtnEl) {
       syncFullscreenButtonIcons(cfg.fullscreenBtnEl, isFs);
@@ -2769,7 +2811,8 @@ const PLAYER_SETTINGS_STORAGE_KEY = "snapplayer.playerSettings.v1";
 const LEGACY_PLAYER_SETTINGS_STORAGE_KEY = "substream.playerSettings.v1";
 
 let _settingsModalDirty = false;
-let _settingsModalLastReapplyScope = "retranslate_only";
+let _settingsModalLastReapplyScope = null;
+const SETTINGS_PAGE_KEY = "snapplayer.settingsPage";
 
 let _pipeFocusTimer = null;
 
@@ -2787,32 +2830,48 @@ function focusSettingsPipelineCard(cardId) {
   }, 1100);
 }
 
-function setSettingsModalTab(tabId = "general") {
-  const legacyTabMap = { quick: "general", source: "general", storage: "advanced" };
+function setSettingsModalTab(tabId = "subtitles") {
+  const legacyTabMap = { quick: "subtitles", source: "subtitles", storage: "advanced" };
   const mappedTab = legacyTabMap[tabId] || tabId;
-  const validTabs = new Set(["general", "dubbing", "advanced", "shortcuts", "about"]);
-  const activeTab = validTabs.has(mappedTab) ? mappedTab : "general";
+  const tabButton = [...document.querySelectorAll("[data-settings-tab]")]
+    .find(btn => btn.dataset.settingsTab === mappedTab && !btn.hidden);
+  const activeTab = tabButton?.dataset.settingsTab || "subtitles";
+  const previousTab = el("settingsModal")?.dataset.activePage;
   document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
     const active = btn.dataset.settingsTab === activeTab;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-selected", active ? "true" : "false");
+    btn.tabIndex = active ? 0 : -1;
   });
   document.querySelectorAll("[data-settings-panel]").forEach((panel) => {
     panel.classList.toggle("is-active", panel.dataset.settingsPanel === activeTab);
   });
   el("settingsModal")?.classList.toggle("is-about-tab", activeTab === "about");
+  const modal = el("settingsModal");
+  if (modal) modal.dataset.activePage = activeTab;
+  const title = el("settingsPageTitle");
+  if (title) title.textContent = document.querySelector("[data-settings-tab].is-active")?.textContent.trim() || "";
+  if (previousTab !== activeTab && el("settingsTabPanels")) el("settingsTabPanels").scrollTop = 0;
+  try { localStorage.setItem(SETTINGS_PAGE_KEY, activeTab); } catch {}
   if (activeTab === "advanced") {
+    void refreshModelsState();
     refreshSystemCacheStats();
   }
 }
 
 function syncSettingsControlMirrors() {
   const srcLang = el("playerSourceLang")?.value || "auto";
-  document.querySelectorAll("[data-quick-lang]").forEach((btn) => {
-    const active = btn.dataset.quickLang === srcLang;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-pressed", active ? "true" : "false");
-  });
+  const output = el("settingsPlayerTargetLang");
+  if (output) output.value = el("playerTargetLang")?.value || "ko";
+  const quickSource = el("quickPlayerSourceLang");
+  if (quickSource) {
+    if (!quickSource.options.length) {
+      for (const option of el("playerSourceLang").options) {
+        quickSource.add(new Option(option.value === "auto" ? "자동 감지" : option.text, option.value));
+      }
+    }
+    quickSource.value = srcLang;
+  }
 
   const register = el("playerPreferredRegister")?.value || "auto";
   document.querySelectorAll("[data-register-choice]").forEach((btn) => {
@@ -3087,54 +3146,109 @@ function syncSettingsPipelineSummary() {
 }
 
 function syncSettingsReapplyBar() {
-  const hasPath = Boolean((el("playerVideoPath")?.value || state.liveVideoPath || "").trim());
+  const hasPath = Boolean(state.liveVideoPath);
+  const scope = _settingsModalLastReapplyScope;
+  const canReapply = hasPath && Boolean(scope);
   const reapplyGroup = el("settingsReapplyGroup");
-  if (reapplyGroup) reapplyGroup.classList.toggle("hidden", !hasPath);
+  if (reapplyGroup) reapplyGroup.classList.toggle("hidden", !canReapply);
   const quickReapply = el("quickReapplyVideoBtn");
-  if (quickReapply) quickReapply.classList.toggle("hidden", !hasPath);
-  const scopeSel = el("settingsReapplyScope");
-  if (scopeSel && _settingsModalLastReapplyScope) {
-    scopeSel.value = _settingsModalLastReapplyScope;
-  }
+  if (quickReapply) quickReapply.classList.toggle("hidden", !canReapply);
+  const scopeLabel = el("settingsReapplyScopeLabel");
+  if (scopeLabel) scopeLabel.textContent = scope === "full_asr" ? "자막 다시 생성" : "번역만 다시";
   const noticeEl = el("settingsDirtyNotice");
   if (noticeEl) {
-    const dirty = Boolean(_settingsModalDirty || state.liveModelDirty);
-    noticeEl.classList.toggle("is-dirty", dirty);
-    if (dirty && hasPath) {
-      noticeEl.textContent = "● 설정이 변경되었습니다. 다음 영상 자동 적용 또는 현재 영상에 바로 적용할 수 있습니다.";
-    } else if (dirty) {
-      noticeEl.textContent = "● 설정이 변경되어 자동 저장되었습니다.";
+    noticeEl.classList.toggle("is-dirty", canReapply);
+    if (canReapply) {
+      noticeEl.textContent = "설정 저장됨 · 현재 영상에 적용하려면 다시 처리하세요.";
+    } else if (_settingsModalDirty) {
+      noticeEl.textContent = "설정을 저장했습니다.";
     } else {
       noticeEl.textContent = "모든 변경 사항은 즉시 자동 저장됩니다.";
     }
   }
 }
 
-function openSettingsModal(initialTab = "general") {
+const modalPreviousFocusMap = new Map();
+const MODAL_STACK_TOP_TO_BOTTOM = [
+  "appDialogModal",
+  "lexiconModal",
+  "vocabularyModal",
+  "reprocessModal",
+  "modelManagerModal",
+  "savedVideosModal",
+  "settingsModal",
+];
+
+function rememberModalTriggerFocus(modalId) {
+  const modal = el(modalId);
+  const active = document.activeElement;
+  if (active && modal && !modal.contains(active) && typeof active.focus === "function") {
+    modalPreviousFocusMap.set(modalId, active);
+  }
+}
+
+function restoreModalTriggerFocus(modalId) {
+  const prev = modalPreviousFocusMap.get(modalId);
+  modalPreviousFocusMap.delete(modalId);
+  if (prev && prev.isConnected && typeof prev.focus === "function") {
+    prev.focus();
+  }
+}
+
+function getTopmostOpenModal() {
+  for (const id of MODAL_STACK_TOP_TO_BOTTOM) {
+    const node = el(id);
+    if (node && !node.classList.contains("hidden")) return node;
+  }
+  return document.querySelector(".modal-backdrop:not(.hidden)") || null;
+}
+
+function getModalFocusableElements(modal) {
+  if (!modal) return [];
+  const selector = [
+    'a[href]:not([tabindex="-1"])',
+    'button:not(:disabled):not([tabindex="-1"])',
+    'input:not(:disabled):not([type="hidden"]):not([tabindex="-1"])',
+    'select:not(:disabled):not([tabindex="-1"])',
+    'textarea:not(:disabled):not([tabindex="-1"])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(",");
+  return Array.from(modal.querySelectorAll(selector)).filter((node) => {
+    if (node.closest(".hidden")) return false;
+    if (typeof window.getComputedStyle === "function") {
+      const style = window.getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+    }
+    return true;
+  });
+}
+
+function openSettingsModal(initialTab = null) {
   closeAllToolbarDropdowns();
   const modal = el("settingsModal");
   if (!modal) return;
+  rememberModalTriggerFocus("settingsModal");
   syncSettingsControlMirrors();
   syncLangProfileButtons();
   updatePlayerSettingSummary();
   syncSettingsReapplyBar();
-  setSettingsModalTab(initialTab);
   modal.classList.remove("hidden");
+  let lastPage = null;
+  try { lastPage = localStorage.getItem(SETTINGS_PAGE_KEY); } catch {}
+  setSettingsModalTab(initialTab || lastPage || "subtitles");
+  modal.querySelector("[data-settings-tab].is-active")?.focus();
   el("tabSettingsBtn")?.classList.add("is-active");
-  void refreshModelsState();
-  if (initialTab !== "advanced" && initialTab !== "storage") {
-    refreshSystemCacheStats();
-  }
 }
 
 function closeSettingsModal() {
   el("settingsModal")?.classList.add("hidden");
   el("tabSettingsBtn")?.classList.remove("is-active");
+  restoreModalTriggerFocus("settingsModal");
 }
 
 function switchMode(mode) {
   if (mode === "settings") {
-    openSettingsModal("general");
+    openSettingsModal();
     return;
   }
   state.mode = "player";
@@ -3400,14 +3514,11 @@ function updateQuickProfileChipText() {
   if (langCode === "auto" && detectedCode && detectedCode !== "auto") {
     langShort = langShortMap[detectedCode] || detectedCode.toUpperCase();
   }
-  const effKoTgt = getEffectiveKoreanTargetLang();
   const koOutBadge =
-    effKoTgt !== "ko" && (langCode === "ko" || String(state.liveDetectedLanguage || "").startsWith("ko"))
-      ? `→${langShortMap[effKoTgt] || effKoTgt.toUpperCase()}`
-      : "";
+    langShortMap[resolvePlayerTargetLangForSource(langCode === "auto" ? detectedCode : langCode)] || "한국어";
   const regMap = { auto: "", polite: "·해요", casual: "·반말" };
   const regSuffix = regMap[el("playerPreferredRegister")?.value || "auto"] || "";
-  const langPart = `${langShort}${koOutBadge}${regSuffix}`;
+  const langPart = `${langShort} → ${koOutBadge}${regSuffix}`;
 
   const quickBtn = el("playerQuickProfileBtn");
   if (quickBtn) {
@@ -3443,12 +3554,15 @@ function normalizeComparableSubtitleText(text) {
 }
 
 function getEffectiveKoreanTargetLang() {
+  if (el("playerTargetLang")?.dataset.explicit === "true") return "ko";
   const enabled = Boolean(el("playerKoreanForeignEnabled")?.checked);
   if (!enabled) return "ko";
   return String(el("playerKoreanForeignLang")?.value || "en").split("-")[0].trim().toLowerCase() || "en";
 }
 
 function resolvePlayerTargetLangForSource(srcLang) {
+  const output = el("playerTargetLang");
+  if (output?.dataset.explicit === "true") return output.value || "ko";
   const baseSrc = String(srcLang || "").split("-")[0].trim().toLowerCase();
   if (baseSrc === "ko") {
     return getEffectiveKoreanTargetLang();
@@ -3642,6 +3756,7 @@ function savePlayerSettings() {
     const payload = {
       asrPreset: el("playerAsrPreset")?.value || "",
       sourceLang: el("playerSourceLang")?.value || "auto",
+      outputLang: el("playerTargetLang")?.dataset.explicit === "true" ? el("playerTargetLang").value : "",
       koreanForeignEnabled: Boolean(el("playerKoreanForeignEnabled")?.checked ?? false),
       koreanForeignLang: el("playerKoreanForeignLang")?.value || "en",
       subTranslatedColor: normalizeSubtitleHexColor(el("playerSubColorPicker")?.value),
@@ -3693,6 +3808,11 @@ function loadSavedPlayerSettings() {
       el("playerAutoLangPreset").checked = saved.autoLangPreset;
     }
     // 기존 수동 '영·유럽어 고속(en + english_fast)' 포함 중복 옵션을 통합 '자동 스마트(auto)'로 일원화
+    const output = el("playerTargetLang");
+    if (output && [...output.options].some(option => option.value === saved.outputLang)) {
+      output.value = saved.outputLang;
+      output.dataset.explicit = "true";
+    }
     const legacyPreset = saved.asrPreset;
     const shouldMigrateToAuto =
       (!saved.autoLangDefaultApplied &&
@@ -3810,7 +3930,7 @@ function updateSystemInfo(data) {
   syncLiveCudaNotice();
 }
 
-async function checkFfmpegFor(action) {
+async function checkFfmpegFor(action, { notify = true } = {}) {
   if (systemFfmpegAvailable !== false) return true;
   try {
     const response = await fetch("/api/system/status");
@@ -3819,7 +3939,7 @@ async function checkFfmpegFor(action) {
     // 이전 검사 결과 사용
   }
   if (systemFfmpegAvailable !== false) return true;
-  showToast("FFmpeg가 필요합니다", `${action}을 하려면 FFmpeg를 설치하고 PATH에 추가하거나 FFMPEG_BIN을 설정해 주세요.`, true);
+  if (notify) showToast("FFmpeg가 필요합니다", `${action}을 하려면 FFmpeg를 설치하고 PATH에 추가하거나 FFMPEG_BIN을 설정해 주세요.`, true);
   return false;
 }
 
@@ -3880,6 +4000,7 @@ async function loadSystemStatus() {
     if (el("playerLlmModel")) el("playerLlmModel").value = data.defaults.llm_model || "qwen2.5:14b";
 
     loadSavedPlayerSettings();
+    syncSettingsControlMirrors();
     if (typeof updateTranslatorFields === "function") updateTranslatorFields();
     updatePlayerTranslatorFields();
     updatePlayerPresetDescription();
@@ -3955,8 +4076,17 @@ const _bufferRenderCache = {
   lastHorizonWidth: "",
   lastActiveKey: "",
   lastCoveredKey: "",
-  lastChapterKey: "",
+  chapterTimeline: null,
 };
+
+function getLiveSeekDuration(video) {
+  const videoDuration = video?.duration;
+  const stateDuration = Number(state.liveDurationSec);
+  return Math.max(
+    Number.isFinite(videoDuration) ? videoDuration : 0,
+    Number.isFinite(stateDuration) ? stateDuration : 0,
+  );
+}
 
 function renderBufferMap(opts = null) {
   const fromRaf = Boolean(opts && opts.fromAnimationFrame);
@@ -3967,7 +4097,7 @@ function renderBufferMap(opts = null) {
   _bufferRenderCache.lastPaintAt = nowPerf;
 
   const video = el("liveVideo");
-  const dur = state.liveDurationSec || video.duration || 0;
+  const dur = getLiveSeekDuration(video);
   const cur = video.currentTime || 0;
   const timeText = `${formatClock(cur)} / ${formatClock(dur)}`;
   if (timeText !== _bufferRenderCache.lastTimeLabel) {
@@ -3976,6 +4106,7 @@ function renderBufferMap(opts = null) {
   }
   const fallbackFill = el("bufferFallbackFill");
   const activeLayer = el("bufferActiveLayer");
+  renderChapterTicks(dur);
 
   if (dur <= 0) {
     if (_bufferRenderCache.lastPlayheadStyle !== "0%") {
@@ -4070,7 +4201,6 @@ function renderBufferMap(opts = null) {
     layer.replaceChildren(frag);
   }
 
-  renderChapterTicks(dur);
   syncCurrentChapterUI(cur);
   if (typeof renderBgmTimelineLayer === "function") {
     renderBgmTimelineLayer(dur);
@@ -4088,27 +4218,31 @@ function getChapterDisplayTitle(ch, idx = 0) {
 }
 
 function renderChapterTicks(dur) {
-  const chLayer = el("bufferChapterLayer");
-  if (!chLayer) return;
-  const chapters = Array.isArray(state.liveChapters) ? state.liveChapters : [];
+  const chapters = state.liveChapters;
   const chapSource = String(state.liveChapterSource || "");
-  const chapKey = `${Number(dur || 0).toFixed(2)}|${chapSource}|${chapters.length}|${chapters[0]?.start_sec ?? ""}|${chapters.map((c) => c.translated_title || c.title || "").join("|")}`;
-  if (chapKey === _bufferRenderCache.lastChapterKey) return;
-  _bufferRenderCache.lastChapterKey = chapKey;
-
-  chLayer.innerHTML = "";
-  if (!dur || dur <= 0 || !chapters.length) {
-    return;
-  }
+  const previous = _bufferRenderCache.chapterTimeline;
+  if (previous?.duration === dur && previous.chapters === chapters && previous.source === chapSource) return;
+  const entries = dur > 0 && Array.isArray(chapters)
+    ? chapters.map((chapter, index) => ({ chapter, index, start: Number(chapter.start_sec) }))
+      .filter(({ start }) => Number.isFinite(start) && start >= 0 && start < dur)
+      .sort((a, b) => a.start - b.start)
+    : [];
+  _bufferRenderCache.chapterTimeline = { duration: dur, chapters, source: chapSource, entries };
+  el("liveHudSeekChapterHover")?.classList.add("hidden");
   const isGen = isGeneratedChapterSource(chapSource);
   const srcPrefix = chapSource === "ai_summary" ? "[AI 챕터] " : isGen ? "[요약 챕터] " : "";
   const frag = document.createDocumentFragment();
-  chapters.forEach((ch, idx) => {
-    const startSec = Number(ch.start_sec || 0);
-    if (startSec <= 0.5 || startSec >= dur - 0.5) return;
+  const seekFrag = document.createDocumentFragment();
+  entries.forEach(({ chapter: ch, index: idx, start: startSec }) => {
+    if (startSec === 0) return;
     const tick = document.createElement("div");
     tick.className = isGen ? "buffer-chapter-tick is-ai-chapter" : "buffer-chapter-tick";
-    tick.style.left = `${Math.max(0, Math.min(100, (startSec / dur) * 100))}%`;
+    tick.style.left = `${(startSec / dur) * 100}%`;
+    const seekTick = document.createElement("span");
+    seekTick.className = isGen ? "cp-seek-chapter-tick is-ai-chapter" : "cp-seek-chapter-tick";
+    seekTick.style.left = tick.style.left;
+    seekFrag.appendChild(seekTick);
+    if (startSec <= 0.5 || startSec >= dur - 0.5) return;
     const dispTitle = getChapterDisplayTitle(ch, idx);
     const origTitle = String(ch.title || "").trim();
     tick.title = origTitle && dispTitle !== origTitle
@@ -4116,7 +4250,8 @@ function renderChapterTicks(dur) {
       : `${srcPrefix}${formatClock(startSec)} · ${dispTitle}`;
     frag.appendChild(tick);
   });
-  chLayer.replaceChildren(frag);
+  el("bufferChapterLayer")?.replaceChildren(frag);
+  el("liveHudSeekChapters")?.replaceChildren(seekFrag);
 }
 
 let _chapterTranslateToken = 0;
@@ -4431,8 +4566,8 @@ async function translateLiveChaptersAsync(token, { targetLang = "", forceRefresh
     } else {
       setChapterStatusBadge("", { visible: false });
     }
-    _bufferRenderCache.lastChapterKey = "";
-    renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
+    _bufferRenderCache.chapterTimeline = null;
+    renderChapterTicks(getLiveSeekDuration(el("liveVideo")));
     if (anyTranslated || forceRefresh) {
       const curActiveIdx = Number(el("liveChapterBtn")?.dataset.activeIdx || 0);
       renderChapterMenuList(curActiveIdx);
@@ -4507,14 +4642,12 @@ function setupChaptersForMedia(
     const listEl = el("liveChapterMenuList");
     if (listEl) listEl.innerHTML = "";
     setChapterStatusBadge("", { visible: false });
-    _bufferRenderCache.lastChapterKey = "";
-    renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
+    renderChapterTicks(getLiveSeekDuration(el("liveVideo")));
     return;
   }
   wrap.classList.remove("hidden");
   if (progressWrap) progressWrap.classList.add("has-chapters");
-  _bufferRenderCache.lastChapterKey = "";
-  renderChapterTicks(state.liveDurationSec || el("liveVideo")?.duration || 0);
+  renderChapterTicks(getLiveSeekDuration(el("liveVideo")));
   renderChapterMenuList(0);
   syncCurrentChapterUI(el("liveVideo")?.currentTime || 0);
   if (state.liveChapterSource === "official" && state.liveChapters.length > 0 && !skipAutoTranslate) {
@@ -5047,6 +5180,9 @@ const liveOverlayCtrl = createOverlayController({
     const v = el("liveVideo");
     if (v) syncPairedAudioNow(!v.paused, false);
   },
+  onFullscreenChange: (isFullscreen) => {
+    if (!isFullscreen) setFullscreenTranscriptOpen(false);
+  },
   onActiveSegment: (segIndex, meta = null) => {
     const wrap = el("liveTranscriptWrap");
     updateSegmentHighlightClasses({
@@ -5391,10 +5527,8 @@ function syncLiveTtsControlsEnabled(enabled) {
 function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
   const baseLang = String(langCode || "").split("-")[0].trim().toLowerCase();
   const ttsChk = el("liveTtsEnabled");
-  const effTarget =
-    baseLang === "ko"
-      ? String(effectiveTargetOverride || getEffectiveKoreanTargetLang()).split("-")[0].trim().toLowerCase() || "ko"
-      : "ko";
+  const effTarget = String(effectiveTargetOverride || resolvePlayerTargetLangForSource(baseLang))
+    .split("-")[0].trim().toLowerCase() || "ko";
   if (typeof liveTtsDubber !== "undefined" && liveTtsDubber) {
     liveTtsDubber.updateConfig({ lang: effTarget });
   }
@@ -5707,6 +5841,11 @@ function syncPreserveBgmControls() {
     chip.classList.remove("is-realtime", "is-partial", "is-ready", "is-error");
     const toggleHint = wanted ? "원음 보컬 제거 끄기" : "원음 보컬 제거 켜기";
     chip.style.setProperty("--bgm-pct", "0%");
+    const preparing = wanted && ttsOn && state.liveVideoPath && (phase === "separating" || phase === "partial");
+    const chipLabel = !preparing ? "보컬 제거"
+      : pct > 0 && pct < 100 ? `보컬 제거 준비 중 ${pct}%` : "보컬 제거 준비 중";
+    const chipText = chip.querySelector(".bgm-chip-text");
+    if (chipText && chipText.textContent !== chipLabel) chipText.textContent = chipLabel;
     chip.title = ttsOn ? toggleHint : "한국어 더빙을 켜면 원음 보컬 제거를 사용할 수 있어요.";
     if (wanted && ttsOn && state.liveVideoPath) {
       chip.style.setProperty("--bgm-pct", `${pct}%`);
@@ -5880,10 +6019,16 @@ function syncLiveStageEmptyState() {
 
 
 function syncPlayerExportButtons({ disabled = null, ready = null } = {}) {
+  const result = el("playerExportResult");
+  const busy = result?.getAttribute("data-busy") === "true";
   ["playerExportMenuBtn", "playerExportSmiBtn", "playerExportSrtBtn", "playerMuxVideoBtn"].forEach((id) => {
     const btn = el(id);
     if (!btn) return;
-    if (disabled !== null) btn.disabled = Boolean(disabled);
+    if (disabled !== null) {
+      btn.disabled = id === "playerExportMenuBtn"
+        ? Boolean(disabled) && (!result || result.classList.contains("hidden"))
+        : Boolean(disabled) || busy;
+    }
     if (ready !== null) btn.classList.toggle("is-ready", Boolean(ready));
   });
   syncLiveSaveButtonUI();
@@ -5911,17 +6056,29 @@ function syncLiveSaveButtonUI() {
   btn.classList.toggle("hidden", !hasSegs);
   btn.disabled = !hasSegs || !exportSid || state.liveSavingEdits;
   const dirtyCount = state.livePendingEdits ? state.livePendingEdits.size : 0;
-  btn.classList.toggle("is-dirty", dirtyCount > 0 && !state.liveSavingEdits);
-  btn.classList.toggle("is-saved", dirtyCount === 0 && Boolean(state.liveHasSavedState) && !state.liveSavingEdits);
+  const failed = hasSegs && Boolean(state.liveSaveError) && !state.liveSavingEdits;
+  btn.classList.toggle("is-dirty", dirtyCount > 0 && !state.liveSavingEdits && !failed);
+  btn.classList.toggle("is-saved", dirtyCount === 0 && Boolean(state.liveHasSavedState) && !state.liveSavingEdits && !failed);
+  btn.classList.toggle("is-saving", Boolean(state.liveSavingEdits));
+  btn.classList.toggle("is-error", failed);
+  const errorBox = el("liveSaveEditsError");
+  if (errorBox) {
+    const message = failed ? `교정 저장 실패 · ${state.liveSaveError}` : "";
+    if (errorBox.textContent !== message) errorBox.textContent = message;
+    errorBox.classList.toggle("hidden", !failed);
+  }
   let label = "교정 저장";
   if (state.liveSavingEdits) {
-    label = "저장 중...";
+    label = "저장 중";
+  } else if (failed) {
+    label = "다시 시도";
   } else if (dirtyCount > 0) {
     label = `교정 저장 (${dirtyCount})`;
   } else if (state.liveHasSavedState) {
     label = "저장됨";
   }
-  el("liveSaveEditsLabel").textContent = label;
+  const labelEl = el("liveSaveEditsLabel");
+  if (labelEl.textContent !== label) labelEl.textContent = label;
   btn.setAttribute("aria-label", label);
   btn.title = `${label} (Ctrl+S)`;
   syncLiveUndoButtonUI();
@@ -6357,6 +6514,7 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   if (!cleanPath) return;
   const forceReplace = Boolean(opts.forceReplace);
   if (!forceReplace && (state.liveStarting || state.liveResolving)) return;
+  livePlaybackFeedback?.clearLoadFailure();
   youtubeClipboardPreview?.dismiss();
 
   const loadToken = (state.liveLoadToken || 0) + 1;
@@ -6441,7 +6599,7 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
         setLiveWorkProgress({ active: false, phase: "idle", percent: 0, chunkPercent: 0, message: "" });
         setLiveStatusBadge("failed");
         el("liveStatusMessage").textContent = err.message;
-        showToast("유튜브 로드 실패", err.message, true);
+        livePlaybackFeedback?.showLoadFailure(`유튜브 영상을 열지 못했습니다. ${err.message}`, () => loadAndStartLiveVideo(cleanPath, opts));
         return;
       }
     }
@@ -6553,11 +6711,41 @@ function _cardMatchesSearchQuery(card, q) {
 
 function syncLiveCountPill(matchedCount = null) {
   const total = state.liveSegments.length;
+  const fallbackCount = state.liveSegments.filter((s) => s.tier === "fallback").length;
   const q = (state.liveSearchQuery || "").trim();
   const isFiltered = Boolean(q && matchedCount !== null);
-  const pillText = isFiltered ? `${matchedCount}/${total}개 자막` : `${total}개 자막`;
+  const baseText = isFiltered ? `${matchedCount}/${total}개 자막` : `${total}개 자막`;
+  const pillText = fallbackCount > 0 ? `${baseText} · 미번역 ${fallbackCount}` : baseText;
   const countEl = el("liveCountPill");
   if (countEl) countEl.textContent = pillText;
+}
+
+async function retranslateLiveSegments(indices) {
+  const exportSid = state.liveSessionId || state.liveExportSessionId;
+  if (!exportSid || !Array.isArray(indices) || !indices.length) return null;
+  try {
+    const res = await fetch(`/api/player/sessions/${exportSid}/retranslate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ indices }),
+    });
+    const data = await res.json();
+    if (!res.ok || data?.ok === false) {
+      throw new Error(data?.detail || data?.error || "재번역에 실패했습니다.");
+    }
+    if (Array.isArray(data.segments)) {
+      data.segments.forEach((srvSeg) => {
+        upsertLiveTranscriptCard(srvSeg);
+      });
+    }
+    liveOverlayCtrl.sync();
+    syncLiveCountPill();
+    showToast("문장 재번역 완료", `${data.updated_count || indices.length}개 문장을 다시 번역했습니다.`);
+    return data;
+  } catch (err) {
+    showToast("문장 재번역 실패", err?.message || "다시 시도해 주세요.", true);
+    return null;
+  }
 }
 
 function applyTranscriptSearchFilter() {
@@ -6599,10 +6787,24 @@ function syncLiveSpeakerBadges() {
   });
 }
 
+function areAllLiveEditsAcked() {
+  if (state.livePendingEdits && state.livePendingEdits.size > 0) return false;
+  if (!(state.liveSegmentEditRevs instanceof Map)) return true;
+  for (const [idx, rev] of state.liveSegmentEditRevs.entries()) {
+    const acked = state.liveSegmentAckedRevs?.get(idx) || 0;
+    if (rev > acked) return false;
+  }
+  return true;
+}
+
 function queueLiveSegmentPatch(segIndex, fields, { immediate = false, syncSidecars = false, invalidateTts = true } = {}) {
   if (segIndex === null || segIndex === undefined) return;
   const key = Number(segIndex);
   const prev = state.livePendingEdits.get(key) || { index: key };
+  const nextRev = (state.liveEditRevision || 0) + 1;
+  state.liveEditRevision = nextRev;
+  if (!(state.liveSegmentEditRevs instanceof Map)) state.liveSegmentEditRevs = new Map();
+  state.liveSegmentEditRevs.set(key, nextRev);
   state.livePendingEdits.set(key, { ...prev, ...fields, index: key });
   state.liveHasSavedState = false;
   syncLiveSaveButtonUI();
@@ -6616,9 +6818,12 @@ function queueLiveSegmentPatch(segIndex, fields, { immediate = false, syncSideca
   }
 }
 
-async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = false, showNotice = false } = {}) {
+async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = false } = {}) {
   const exportSid = state.liveSessionId || state.liveExportSessionId;
   if (!exportSid) return null;
+  const segments = state.liveSegments;
+  const stillCurrent = () => segments === state.liveSegments
+    && exportSid === (state.liveSessionId || state.liveExportSessionId);
   clearTimeout(state.liveSaveDebounceTimer);
   const pendingList = Array.from(state.livePendingEdits.values());
   if (!pendingList.length && !syncSidecars) {
@@ -6626,8 +6831,13 @@ async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = fal
     return null;
   }
   const snapshotMap = new Map(pendingList.map((e) => [e.index, e]));
+  const sentRevs = new Map(
+    pendingList.map((e) => [e.index, state.liveSegmentEditRevs?.get(e.index) || 0])
+  );
   state.livePendingEdits.clear();
+  state.liveSavingFlightCount = (state.liveSavingFlightCount || 0) + 1;
   state.liveSavingEdits = true;
+  state.liveSaveError = "";
   syncLiveSaveButtonUI();
   try {
     const res = await fetch(`/api/player/sessions/${exportSid}/segments`, {
@@ -6639,51 +6849,67 @@ async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = fal
       }),
     });
     const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.detail || "자막 교정 저장에 실패했습니다.");
+    if (!stillCurrent()) return null;
+    if (!res.ok || data?.ok === false) {
+      throw new Error(data?.detail || data?.error || "자막 교정 저장에 실패했습니다.");
     }
+    if (!(state.liveSegmentAckedRevs instanceof Map)) state.liveSegmentAckedRevs = new Map();
+    sentRevs.forEach((sentRev, idx) => {
+      const prevAck = state.liveSegmentAckedRevs.get(idx) || 0;
+      if (sentRev > prevAck) state.liveSegmentAckedRevs.set(idx, sentRev);
+    });
     const updatedIdx = [];
     if (Array.isArray(data.segments)) {
       data.segments.forEach((srvSeg) => {
+        const idx = Number(srvSeg.index);
+        const sentRev = sentRevs.get(idx) || 0;
+        const latestRev = state.liveSegmentEditRevs?.get(idx) || 0;
         const localSeg = state.liveSegments.find((s) => s.index === srvSeg.index);
-        if (localSeg) {
+        // 요청 시점보다 더 최신 편집이 로컬에 있으면 늦은 서버 응답으로 덮어쓰지 않음
+        if (localSeg && !state.livePendingEdits.has(idx) && latestRev <= sentRev) {
           localSeg.speaker = srvSeg.speaker || "";
           localSeg.speaker_gender = srvSeg.speaker_gender || "";
           localSeg.voice_id = srvSeg.voice_id || "";
           localSeg.source_text = srvSeg.source_text;
           localSeg.translated_text = srvSeg.translated_text;
           localSeg.tier = srvSeg.tier || "final";
+          updatedIdx.push(srvSeg.index);
         }
-        updatedIdx.push(srvSeg.index);
       });
     }
-    state.liveHasSavedState = true;
-    syncLiveSpeakerBadges();
-    liveOverlayCtrl.sync();
-    if (invalidateTts && liveTtsDubber?.invalidateSegments && updatedIdx.length) {
-      liveTtsDubber.invalidateSegments(updatedIdx);
-    }
-    if (showNotice) {
-      const backupName = data.backup_file ? String(data.backup_file).split(/[\\/]/).pop() : "";
-      const sidecars = Array.isArray(data.synced_files) && data.synced_files.length
-        ? `\n기존 자막 파일 동기화: ${data.synced_files.map((p) => String(p).split(/[\\/]/).pop()).join(", ")}`
-        : "\n다음 영상 재열람 시에도 교정 내용이 유지됩니다.";
-      const backupNote = backupName ? `\n폴더 포터블 백업: ${backupName}` : "";
-      showToast("화자 · 자막 교정 영구 저장 완료", `작업 상태 DB 반영${backupNote}${sidecars}`);
+    state.liveHasSavedState = areAllLiveEditsAcked();
+    if (updatedIdx.length) {
+      syncLiveSpeakerBadges();
+      liveOverlayCtrl.sync();
+      if (invalidateTts && liveTtsDubber?.invalidateSegments) {
+        liveTtsDubber.invalidateSegments(updatedIdx);
+      }
     }
     return data;
   } catch (err) {
-    // 저장 실패 시 재시도할 수 있도록 실패 항목 복구
+    if (!stillCurrent()) return null;
+    // 이미 더 최신 리비전이 저장 성공했거나 대기 중인 항목은 건드리지 않고, 미확인 실패 항목만 복구
+    let restoredAny = false;
     snapshotMap.forEach((val, k) => {
-      if (!state.livePendingEdits.has(k)) {
+      const sentRev = sentRevs.get(k) || 0;
+      const latestRev = state.liveSegmentEditRevs?.get(k) || 0;
+      const ackedRev = state.liveSegmentAckedRevs?.get(k) || 0;
+      if (!state.livePendingEdits.has(k) && ackedRev < sentRev && latestRev <= sentRev) {
         state.livePendingEdits.set(k, val);
+        restoredAny = true;
       }
     });
-    showToast("교정 저장 실패", err?.message || "저장 중 오류가 발생했습니다.", true);
+    if (restoredAny || !areAllLiveEditsAcked() || pendingList.length === 0) {
+      state.liveHasSavedState = false;
+      state.liveSaveError = err?.message || "저장 중 오류가 발생했습니다.";
+    }
     return null;
   } finally {
-    state.liveSavingEdits = false;
-    syncLiveSaveButtonUI();
+    if (stillCurrent()) {
+      state.liveSavingFlightCount = Math.max(0, (state.liveSavingFlightCount || 1) - 1);
+      state.liveSavingEdits = state.liveSavingFlightCount > 0;
+      syncLiveSaveButtonUI();
+    }
   }
 }
 
@@ -6868,7 +7094,7 @@ function setLiveCardEditedMark(card, segIndex, edited, tier = "final") {
     delete card.dataset.userEdited;
     card.classList.remove("is-user-edited");
   }
-  const idxBadge = card.querySelector(".transcript-card-head .hint-text");
+  const idxBadge = card.querySelector(".card-status-full");
   if (idxBadge) {
     idxBadge.textContent = edited
       ? `#${segIndex} · 교정됨`
@@ -7073,7 +7299,10 @@ function upsertLiveTranscriptCard(seg) {
     const prevText = String(prevSeg.translated_text || "").trim();
     const nextText = String(seg.translated_text || "").trim();
     const mergedCorrections = mergeSegCorrections(prevSeg.corrections, seg.corrections);
-    if (existingCard?.dataset.userEdited === "1") {
+    const hasUnackedLocalEdit =
+      state.livePendingEdits?.has(seg.index) ||
+      (state.liveSegmentEditRevs?.get(seg.index) || 0) > (state.liveSegmentAckedRevs?.get(seg.index) || 0);
+    if (existingCard?.dataset.userEdited === "1" || hasUnackedLocalEdit) {
       // 사용자가 실시간 교정한 카드는 서버 비동기 업데이트가 번역·원문·화자를 덮어쓰지 않도록 유지
       state.liveSegments[existingIdx] = {
         ...seg,
@@ -7126,17 +7355,25 @@ function upsertLiveTranscriptCard(seg) {
     card.innerHTML = `
       <div class="transcript-card-head">
         <div class="transcript-card-meta">
-          <button type="button" class="time-btn">
+          <button type="button" class="time-btn" title="${formatClock(dispStart)} → ${formatClock(dispEnd)}">
             <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
-            <span>${formatClock(dispStart)} → ${formatClock(dispEnd)}</span>
+            <span class="card-time-start">${formatClock(dispStart)}</span>
+            <span class="card-time-end">→ ${formatClock(dispEnd)}</span>
           </button>
         </div>
         <div class="transcript-card-actions">
-          <button type="button" class="card-lexicon-btn" title="이 대사의 용어·TTS 발음을 통합 사전에 등록">사전+</button>
-          <button type="button" class="card-edit-src-btn" title="원문 자막 수정" aria-label="원문 자막 수정">원문</button>
+          <button type="button" class="card-retranslate-btn hidden" title="이 문장만 다시 번역" aria-label="이 문장만 다시 번역">↻ 재번역</button>
+          <button type="button" class="card-lexicon-btn" title="이 대사의 용어·TTS 발음을 통합 사전에 등록" aria-label="통합 사전에 등록">
+            <span class="card-action-label">사전+</span>
+            <svg class="card-action-icon ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19H6a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2h14v8M3 16a3 3 0 0 1 3-3h5m6 0v8m-4-4h8"/></svg>
+          </button>
+          <button type="button" class="card-edit-src-btn" title="원문 자막 수정" aria-label="원문 자막 수정">
+            <span class="card-action-label">원문</span>
+            <svg class="card-action-icon ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M12 5v14m-4 0h8"/></svg>
+          </button>
           <button type="button" class="card-edit-ko-btn" title="번역 자막 수정" aria-label="번역 자막 수정">✎</button>
           <button type="button" class="card-star-btn live-star-btn" title="이 문장을 단어장에 스크랩">☆</button>
-          <span class="hint-text">#${seg.index}</span>
+          <span class="hint-text"><span class="card-status-full">#${seg.index}</span><span class="card-status-short" aria-hidden="true">#${seg.index}</span></span>
         </div>
       </div>
       <div class="transcript-src"></div>
@@ -7149,6 +7386,17 @@ function upsertLiveTranscriptCard(seg) {
       const targetStart = Math.max(0, Number(card.dataset.startSec || 0) + (state.liveSubtitleOffsetSec || 0));
       jumpLiveVideoTo(targetStart, true);
     };
+    const retranslateBtn = card.querySelector(".card-retranslate-btn");
+    retranslateBtn?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (retranslateBtn.disabled) return;
+      retranslateBtn.disabled = true;
+      try {
+        await retranslateLiveSegments([seg.index]);
+      } finally {
+        retranslateBtn.disabled = false;
+      }
+    });
     card.querySelector(".time-btn").addEventListener("click", jumpToCard);
     card.addEventListener("click", (event) => {
       if (event.target.closest?.("button, textarea, a, .src-word, .speaker-badge")) return;
@@ -7182,6 +7430,11 @@ function upsertLiveTranscriptCard(seg) {
     statusBadge?.addEventListener("mouseleave", hideCorrectionHoverPopover);
     statusBadge?.addEventListener("focus", () => showCorrectionHoverPopover(statusBadge, card.dataset.index));
     statusBadge?.addEventListener("blur", hideCorrectionHoverPopover);
+    statusBadge?.addEventListener("click", (event) => {
+      if (!statusBadge.classList.contains("has-correction-info")) return;
+      event.stopPropagation();
+      showCorrectionHoverPopover(statusBadge, card.dataset.index);
+    });
 
     const srcBox = card.querySelector(".transcript-src");
     const srcEditor = card.querySelector(".src-editor");
@@ -7362,9 +7615,13 @@ function upsertLiveTranscriptCard(seg) {
   } else {
     card.dataset.startSec = String(seg.start_sec);
     card.dataset.endSec = String(seg.end_sec);
-    const timeLabel = card.querySelector(".time-btn span");
-    if (timeLabel) {
-      timeLabel.textContent = `${formatClock(dispStart)} → ${formatClock(dispEnd)}`;
+    const timeButton = card.querySelector(".time-btn");
+    if (timeButton) {
+      const startLabel = formatClock(dispStart);
+      const endLabel = formatClock(dispEnd);
+      timeButton.querySelector(".card-time-start").textContent = startLabel;
+      timeButton.querySelector(".card-time-end").textContent = `→ ${endLabel}`;
+      timeButton.title = `${startLabel} → ${endLabel}`;
     }
   }
 
@@ -7436,7 +7693,9 @@ function upsertLiveTranscriptCard(seg) {
   const tier = effectiveSeg.tier || "final";
   card.classList.toggle("is-draft-tier", tier === "draft");
   card.classList.toggle("is-refined-tier", tier === "refined");
-  const idxBadge = card.querySelector(".transcript-card-head .hint-text");
+  card.classList.toggle("is-fallback-tier", tier === "fallback");
+  card.querySelector(".card-retranslate-btn")?.classList.toggle("hidden", tier !== "fallback");
+  const idxBadge = card.querySelector(".card-status-full");
   if (idxBadge) {
     const hasLexCorrection = Array.isArray(effectiveSeg.corrections) && effectiveSeg.corrections.some((c) => c.kind === "lexicon");
     if (card.dataset.userEdited === "1") {
@@ -7641,7 +7900,13 @@ function rebuildLiveTranscript(segments) {
   state.liveActiveSegIndex = null;
   state.liveRecentSegIndex = null;
   state.livePendingEdits.clear();
+  state.liveEditRevision = 0;
+  state.liveSegmentEditRevs?.clear();
+  state.liveSegmentAckedRevs?.clear();
+  state.liveSavingFlightCount = 0;
   state.liveHasSavedState = false;
+  state.liveSavingEdits = false;
+  state.liveSaveError = "";
   state.liveUndoStack = [];
   clearTimeout(state.liveSaveDebounceTimer);
   syncLiveUndoButtonUI();
@@ -8058,11 +8323,12 @@ async function startLiveSession(opts = {}) {
     typeof opts.useTranslationCache === "boolean" ? opts.useTranslationCache : true;
   if (state.liveStarting || state.liveResolving) return;
   if (!localTranslationModelReady(el("playerTranslatorBackend").value)) return;
-  let videoPath = el("playerVideoPath").value.trim();
+  let videoPath = (opts.videoPath || el("playerVideoPath").value).trim();
   if (!videoPath) {
     await showAppAlert("재생할 영상 파일이나 유튜브 주소를 입력해 주세요.", { title: "입력 확인" });
     return;
   }
+  livePlaybackFeedback?.clearLoadFailure();
   if (forceHardsubOcr && systemFfmpegAvailable === false) {
     state.liveStarting = true;
     syncPlayerWorkAction();
@@ -8090,7 +8356,7 @@ async function startLiveSession(opts = {}) {
       syncPlayerWorkAction();
       setLiveStatusBadge("failed");
       el("liveStatusMessage").textContent = err.message;
-      showToast("유튜브 로드 실패", err.message, true);
+      livePlaybackFeedback?.showLoadFailure(`유튜브 영상을 열지 못했습니다. ${err.message}`, () => startLiveSession({ ...opts, videoPath }));
       return;
     }
     state.liveStarting = false;
@@ -8263,6 +8529,9 @@ async function startLiveSession(opts = {}) {
 
     state.liveSessionId = data.session_id;
     state.liveModelDirty = false;
+    _settingsModalDirty = false;
+    _settingsModalLastReapplyScope = null;
+    syncSettingsReapplyBar();
     state.liveExportSessionId = data.session_id;
     state.liveCompleted = data.status === "completed";
     // 새 영상 세션이 확정되면 이미 켜져 있던 'BGM 유지' 옵션을 즉시 자동 시작
@@ -8306,7 +8575,6 @@ async function startLiveSession(opts = {}) {
       } else {
         liveVideo.addEventListener("loadedmetadata", applyResumeSeek, { once: true });
       }
-      showToast("이어보기 복원", `${formatClock(resumeSec)}부터 이어서 재생합니다.`);
       return true;
     };
 
@@ -8616,70 +8884,112 @@ async function startLiveSession(opts = {}) {
   }
 }
 
+function updatePlayerExportResult(message, { path = "", isError = false } = {}) {
+  const result = el("playerExportResult");
+  if (!result) return;
+  result.classList.remove("hidden");
+  result.classList.toggle("is-error", isError);
+  el("playerExportMessage").textContent = message;
+  el("playerExportPath").textContent = path;
+  const locationBtn = el("playerExportLocationBtn");
+  locationBtn.classList.toggle("hidden", !path);
+  locationBtn.textContent = window.pywebview?.api?.open_export_folder ? "폴더 열기" : "경로 복사";
+}
+
+async function runPlayerExport(progress, failLabel, operation) {
+  const result = el("playerExportResult");
+  if (result?.getAttribute("data-busy") === "true") return;
+  result?.setAttribute("data-busy", "true");
+  updatePlayerExportResult(progress);
+  syncPlayerExportButtons({ disabled: false });
+  try {
+    const { message, path } = await operation();
+    updatePlayerExportResult(message, { path });
+  } catch (error) {
+    updatePlayerExportResult(`${failLabel} · ${error.message || "다시 시도해 주세요."}`, { isError: true });
+  } finally {
+    result?.removeAttribute("data-busy");
+    syncPlayerExportButtons({ disabled: state.liveSegments.length === 0 });
+  }
+}
+
 async function exportLiveSubtitles(fmt) {
   const exportSid = state.liveSessionId || state.liveExportSessionId;
   if (!exportSid || !state.liveSegments.length) return;
+  const segments = state.liveSegments;
+  const pendingEdits = new Map(state.livePendingEdits);
+  const isYouTube = isYouTubeUrl(state.liveVideoPath);
+  const mode = liveOverlayCtrl.getDisplayMode() === "both";
   const offsetSec = Number(state.liveSubtitleOffsetSec || 0);
-  const res = await fetch(`/api/player/sessions/${exportSid}/export`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      segments: state.liveSegments,
-      formats: [fmt],
-      bilingual: liveOverlayCtrl.getDisplayMode() === "both",
-      save_next_to_video: true,
-      offset_sec: offsetSec,
-    }),
-  });
-  const data = await res.json();
-  if (res.ok) {
-    state.livePendingEdits.clear();
-    state.liveHasSavedState = true;
-    syncLiveSaveButtonUI();
-    if (isYouTubeUrl(state.liveVideoPath)) {
-      const bilingual = liveOverlayCtrl.getDisplayMode() === "both" ? "true" : "false";
+  const label = `.${fmt.toUpperCase()} 자막`;
+  return runPlayerExport(`${label} 저장 중…`, "자막 저장 실패", async () => {
+    const res = await fetch(`/api/player/sessions/${exportSid}/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        segments,
+        formats: [fmt],
+        bilingual: mode,
+        save_next_to_video: true,
+        offset_sec: offsetSec,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "저장 중 오류가 발생했습니다.");
+    if (!data.saved?.[fmt]) throw new Error("저장된 파일을 찾을 수 없습니다.");
+    if (segments === state.liveSegments && exportSid === (state.liveSessionId || state.liveExportSessionId)) {
+      for (const [index, edit] of pendingEdits) {
+        if (state.livePendingEdits.get(index) === edit) {
+          state.livePendingEdits.delete(index);
+          const curRev = state.liveSegmentEditRevs?.get(index) || 0;
+          const prevAck = state.liveSegmentAckedRevs?.get(index) || 0;
+          if (curRev > prevAck) state.liveSegmentAckedRevs?.set(index, curRev);
+        }
+      }
+      state.liveHasSavedState = areAllLiveEditsAcked();
+      syncLiveSaveButtonUI();
+    }
+    const fbCount = Number(data.fallback_count || 0);
+    const fbNote = fbCount > 0 ? ` (미번역 ${fbCount}문장 포함)` : "";
+    if (isYouTube) {
       const dlLink = document.createElement("a");
-      dlLink.href = `/api/player/sessions/${exportSid}/download/${encodeURIComponent(fmt)}?bilingual=${bilingual}&offset_sec=${encodeURIComponent(offsetSec)}`;
+      dlLink.href = `/api/player/sessions/${exportSid}/download/${encodeURIComponent(fmt)}?bilingual=${mode}&offset_sec=${encodeURIComponent(offsetSec)}`;
       dlLink.download = "";
       dlLink.style.display = "none";
       document.body.appendChild(dlLink);
       dlLink.click();
       dlLink.remove();
+      return { message: `${label} 다운로드를 요청했습니다.${fbNote} 다운로드 목록에서 확인하세요.` };
     }
-    showToast(
-      `.${fmt.toUpperCase()} 자막 저장 완료`,
-      Object.values(data.saved || {}).join("\n")
-    );
-  } else {
-    showToast("자막 저장 실패", data.detail || "저장 중 오류가 발생했습니다.", true);
-  }
+    return { message: `${label} 저장 완료${fbNote}`, path: data.saved[fmt] };
+  });
 }
 
 async function muxLiveVideo() {
   const exportSid = state.liveSessionId || state.liveExportSessionId;
   if (!exportSid || !state.liveSegments.length) return;
+  const segments = state.liveSegments;
+  const isYouTube = isYouTubeUrl(state.liveVideoPath);
+  const mode = liveOverlayCtrl.getDisplayMode() === "both";
   const offsetSec = Number(state.liveSubtitleOffsetSec || 0);
-  const btn = el("playerMuxVideoBtn");
-  const labelSpan = btn?.querySelector("span");
-  const prevLabel = labelSpan?.textContent || "영상병합";
-  if (btn) btn.disabled = true;
-  if (labelSpan) labelSpan.textContent = "병합 중";
-  try {
-    if (!(await checkFfmpegFor("영상 병합"))) return;
+  return runPlayerExport("영상 병합 중…", "영상 병합 실패", async () => {
+    if (!(await checkFfmpegFor("영상 병합", { notify: false }))) {
+      throw new Error("영상을 병합하려면 FFmpeg를 설치해 주세요.");
+    }
     const res = await fetch(`/api/player/sessions/${exportSid}/mux`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        segments: state.liveSegments,
+        segments,
         container: el("muxContainerSelect")?.value || "auto",
-        bilingual: liveOverlayCtrl.getDisplayMode() === "both",
+        bilingual: mode,
         save_next_to_video: true,
         offset_sec: offsetSec,
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "영상 병합 실패");
-    if (isYouTubeUrl(state.liveVideoPath) && data.download_url) {
+    if (isYouTube && data.download_url) {
       const dlLink = document.createElement("a");
       dlLink.href = data.download_url;
       dlLink.download = data.filename || "";
@@ -8687,14 +8997,10 @@ async function muxLiveVideo() {
       document.body.appendChild(dlLink);
       dlLink.click();
       dlLink.remove();
+      return { message: "병합 영상 다운로드를 요청했습니다. 다운로드 목록에서 확인하세요." };
     }
-    showToast("무손실 영상+자막 병합 완료", data.output_path || data.filename);
-  } catch (err) {
-    showToast("영상 병합 실패", err.message, true);
-  } finally {
-    if (btn) btn.disabled = state.liveSegments.length === 0;
-    if (labelSpan) labelSpan.textContent = prevLabel;
-  }
+    return { message: "영상 병합 완료", path: data.output_path };
+  });
 }
 
 let _liveVolumeOsdTimer = null;
@@ -8819,6 +9125,7 @@ function bindLivePlaybackFeedback(video) {
   let lastTime = video.currentTime;
   let waitingForDub = false;
   let playAttempt = 0;
+  let reloadAction = null;
 
   function show(message = "", action = "") {
     if (text.textContent !== message) text.textContent = message;
@@ -8834,7 +9141,7 @@ function bindLivePlaybackFeedback(video) {
   }
 
   function watchProgress() {
-    if (pendingTimer !== null || retryTimer !== null || video.paused || video.ended) return;
+    if (reloadAction || pendingTimer !== null || retryTimer !== null || video.paused || video.ended) return;
     pendingTimer = setTimeout(() => {
       if (!video.paused && !video.ended && !waitingForDub) show("재생을 시작하는 중…");
     }, 850);
@@ -8846,7 +9153,7 @@ function bindLivePlaybackFeedback(video) {
   function request() {
     const attempt = ++playAttempt;
     video.play().catch((error) => {
-      if (attempt === playAttempt && error?.name !== "AbortError" && video.getAttribute("src")) {
+      if (attempt === playAttempt && !reloadAction && error?.name !== "AbortError" && video.getAttribute("src")) {
         clearWatch();
         show("재생을 시작하지 못했어요.", "다시 재생");
       }
@@ -8856,12 +9163,31 @@ function bindLivePlaybackFeedback(video) {
 
   function setGate(active) {
     waitingForDub = active;
+    if (reloadAction) return;
     clearWatch();
     show(active ? "한국어 음성을 준비하는 중…" : "", active ? "지금 재생" : "");
     if (!active) watchProgress();
   }
 
+  function showLoadFailure(message, action) {
+    clearWatch();
+    reloadAction = action;
+    show(message, "다시 시도");
+  }
+
+  function clearLoadFailure() {
+    if (!reloadAction) return;
+    reloadAction = null;
+    show();
+  }
+
   retry.addEventListener("click", () => {
+    if (reloadAction) {
+      const action = reloadAction;
+      clearLoadFailure();
+      void action();
+      return;
+    }
     cancelFirstDubPlaybackGate();
     if (!video.paused) video.pause();
     clearWatch();
@@ -8878,18 +9204,21 @@ function bindLivePlaybackFeedback(video) {
     if (video.seeking || video.currentTime === lastTime) return;
     lastTime = video.currentTime;
     clearWatch();
-    if (!waitingForDub) show();
+    if (!waitingForDub && !reloadAction) show();
     watchProgress();
   });
   ["pause", "ended", "emptied"].forEach((eventName) => {
     video.addEventListener(eventName, () => {
       if (eventName === "pause" && !video.paused) return;
-      if (eventName === "emptied") waitingForDub = false;
+      if (eventName === "emptied") {
+        waitingForDub = false;
+        clearLoadFailure();
+      }
       clearWatch();
-      if (!waitingForDub) show();
+      if (!waitingForDub && !reloadAction) show();
     });
   });
-  return { video, request, setGate };
+  return { video, request, setGate, showLoadFailure, clearLoadFailure };
 }
 
 function setupCustomPlayerHud(video) {
@@ -8902,6 +9231,13 @@ function setupCustomPlayerHud(video) {
   const seekFill = el("liveHudSeekFill");
   const seekThumb = el("liveHudSeekThumb");
   const seekTooltip = el("liveHudSeekTooltip");
+  const seekTooltipTime = el("liveHudSeekTooltipTime");
+  const seekTooltipSource = el("liveHudSeekTooltipSource");
+  const seekTooltipChapter = el("liveHudSeekTooltipChapter");
+  const seekChapterHover = el("liveHudSeekChapterHover");
+  const fullscreenTranscriptInteraction = (target) => target.closest?.(
+    "#fullscreenTranscriptDock, #dictPopover, #correctionHoverPopover, #lexiconModal",
+  );
   const captionGroup = el("liveHudCaptionGroup");
   const captionBtn = el("liveHudCaptionBtn");
   const captionModeBtn = el("liveHudCaptionModeBtn");
@@ -8932,11 +9268,14 @@ function setupCustomPlayerHud(video) {
   let preStageClickPlaying = false;
   let lastStageDownAt = 0;
 
-  const getTotalDuration = () => {
-    const vidDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-    const stateDur = Number(state.liveDurationSec || 0);
-    return Math.max(vidDur, stateDur);
+  const settleProcessingBar = () => {
+    if (!scrubbing && !hud.matches(":hover")) {
+      el("liveWorkProgressWrap")?.classList.remove("is-collapse-deferred");
+    }
   };
+  hud.addEventListener("pointerleave", settleProcessingBar);
+
+  const getTotalDuration = () => getLiveSeekDuration(video);
 
   const triggerPlayBurst = (isPlayingNow) => {
     if (!burstEl) return;
@@ -8973,6 +9312,7 @@ function setupCustomPlayerHud(video) {
 
   const syncSeekAndTime = () => {
     const dur = getTotalDuration();
+    renderChapterTicks(dur);
     const cur = scrubbing
       ? scrubRatio * dur
       : Math.max(0, Number(video.currentTime || 0));
@@ -9142,6 +9482,7 @@ function setupCustomPlayerHud(video) {
       video.paused ||
       video.ended ||
       isHoveringHud ||
+      document.activeElement?.id === "fullscreenTranscriptToggleBtn" ||
       scrubbing ||
       isAnyHudPopoverOpen() ||
       stage.classList.contains("is-empty")
@@ -9150,7 +9491,8 @@ function setupCustomPlayerHud(video) {
       return;
     }
     hudIdleTimer = setTimeout(() => {
-      if (!video.paused && !video.ended && !isHoveringHud && !scrubbing && !isAnyHudPopoverOpen()) {
+      if (!video.paused && !video.ended && !isHoveringHud && !scrubbing && !isAnyHudPopoverOpen()
+        && document.activeElement?.id !== "fullscreenTranscriptToggleBtn") {
         stage.classList.add("is-hud-hidden");
       }
     }, 2200);
@@ -9162,6 +9504,9 @@ function setupCustomPlayerHud(video) {
   };
 
   window.__wakeCustomPlayerHud = wakeHud;
+  const fullscreenPanelToggle = el("fullscreenTranscriptToggleBtn");
+  fullscreenPanelToggle?.addEventListener("focus", wakeHud);
+  fullscreenPanelToggle?.addEventListener("blur", () => requestAnimationFrame(scheduleHudHide));
   window.__toggleLivePlayWithBurst = togglePlayPauseWithBurst;
   window.__syncCustomHudControls = () => {
     syncPlayBtn();
@@ -9206,7 +9551,8 @@ function setupCustomPlayerHud(video) {
     if (!video.paused && !video.ended && !scrubbing && !isAnyHudPopoverOpen()) {
       clearTimeout(hudIdleTimer);
       hudIdleTimer = setTimeout(() => {
-        if (!video.paused && !video.ended && !isHoveringHud && !scrubbing && !isAnyHudPopoverOpen()) {
+        if (!video.paused && !video.ended && !isHoveringHud && !scrubbing && !isAnyHudPopoverOpen()
+          && document.activeElement?.id !== "fullscreenTranscriptToggleBtn") {
           stage.classList.add("is-hud-hidden");
         }
       }, 320);
@@ -9218,6 +9564,7 @@ function setupCustomPlayerHud(video) {
       stage.classList.contains("is-empty") ||
       !video.getAttribute("src") ||
       hud.contains(e.target) ||
+      fullscreenTranscriptInteraction(e.target) ||
       el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
       ttsPopover?.contains(e.target) ||
@@ -9244,6 +9591,7 @@ function setupCustomPlayerHud(video) {
       stage.classList.contains("is-empty") ||
       !video.getAttribute("src") ||
       hud.contains(e.target) ||
+      fullscreenTranscriptInteraction(e.target) ||
       el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
       ttsPopover?.contains(e.target) ||
@@ -9497,12 +9845,10 @@ function setupCustomPlayerHud(video) {
     });
   }
 
-  el("liveHudWideBtn")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    togglePlayerWideMode();
-  });
-
   if (seekBar) {
+    let previewFrame = 0;
+    let previewClientX = 0;
+    let previewChapter = null;
     const ratioFromClientX = (clientX) => {
       const rect = seekBar.getBoundingClientRect();
       if (!rect.width) return 0;
@@ -9511,21 +9857,55 @@ function setupCustomPlayerHud(video) {
     const updateTooltip = (ratio) => {
       if (!seekTooltip) return;
       const dur = getTotalDuration();
-      seekTooltip.textContent = formatClock(ratio * dur);
-      seekTooltip.style.left = `${Math.max(4, Math.min(96, ratio * 100)).toFixed(2)}%`;
+      renderChapterTicks(dur);
+      const time = ratio * dur;
+      const { entries, source } = _bufferRenderCache.chapterTimeline;
+      const index = entries.findLastIndex(({ start }) => start <= time);
+      const entry = entries[index] ?? null;
+      const label = formatClock(time);
+      if (seekTooltipTime.textContent !== label) seekTooltipTime.textContent = label;
+      if (entry !== previewChapter) {
+        previewChapter = entry;
+        const sourceLabel = source === "ai_summary" ? "AI 챕터"
+          : source === "extractive_summary" ? "요약 챕터" : "공식 챕터";
+        seekTooltipSource.textContent = entry ? sourceLabel : "";
+        seekTooltipChapter.textContent = entry ? getChapterDisplayTitle(entry.chapter, entry.index) : "";
+        seekTooltip.classList.toggle("has-chapter", Boolean(entry));
+        const isGenerated = isGeneratedChapterSource(source);
+        seekTooltip.classList.toggle("is-ai-chapter", isGenerated);
+        if (entry && seekChapterHover) {
+          const end = entries[index + 1]?.start ?? dur;
+          seekChapterHover.style.left = `${(entry.start / dur) * 100}%`;
+          seekChapterHover.style.width = `${((end - entry.start) / dur) * 100}%`;
+          seekChapterHover.classList.toggle("is-ai-chapter", isGenerated);
+        }
+      }
+      seekChapterHover?.classList.toggle("hidden", !entry);
+      seekTooltip.style.setProperty("--seek-pointer", `${(ratio * 100).toFixed(2)}%`);
       seekTooltip.classList.remove("hidden");
     };
 
+    const hideTooltip = () => {
+      cancelAnimationFrame(previewFrame);
+      previewFrame = 0;
+      seekTooltip?.classList.add("hidden");
+      seekChapterHover?.classList.add("hidden");
+    };
     seekBar.addEventListener("pointermove", (e) => {
-      const r = ratioFromClientX(e.clientX);
-      updateTooltip(r);
-      if (scrubbing) {
-        scrubRatio = r;
-        syncSeekAndTime();
-      }
+      previewClientX = e.clientX;
+      if (previewFrame) return;
+      previewFrame = requestAnimationFrame(() => {
+        previewFrame = 0;
+        const ratio = ratioFromClientX(previewClientX);
+        updateTooltip(ratio);
+        if (scrubbing) {
+          scrubRatio = ratio;
+          syncSeekAndTime();
+        }
+      });
     });
     seekBar.addEventListener("pointerleave", () => {
-      if (!scrubbing) seekTooltip?.classList.add("hidden");
+      if (!scrubbing) hideTooltip();
     });
     seekBar.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
@@ -9541,6 +9921,8 @@ function setupCustomPlayerHud(video) {
     });
     const finishScrub = (e) => {
       if (!scrubbing) return;
+      const commit = e.type === "pointerup";
+      if (commit) scrubRatio = ratioFromClientX(e.clientX);
       scrubbing = false;
       seekBar.classList.remove("is-scrubbing");
       try {
@@ -9548,16 +9930,18 @@ function setupCustomPlayerHud(video) {
       } catch {
         // ignore
       }
-      seekTooltip?.classList.add("hidden");
+      hideTooltip();
       const dur = getTotalDuration();
-      if (dur > 0) {
+      if (commit && dur > 0) {
         jumpLiveVideoTo(scrubRatio * dur, false);
       }
+      settleProcessingBar();
       syncSeekAndTime();
       scheduleHudHide();
     };
     seekBar.addEventListener("pointerup", finishScrub);
     seekBar.addEventListener("pointercancel", finishScrub);
+    seekBar.addEventListener("lostpointercapture", finishScrub);
     seekBar.addEventListener("keydown", (e) => {
       if (e.key === "ArrowLeft") {
         e.preventDefault();
@@ -9805,7 +10189,6 @@ function setupLivePlayerControls() {
         syncYouTubeQualityUI();
         evaluateAdaptiveYouTubeQuality();
       }
-      showToast("유튜브 화질: 자동", "스트리밍 여유에 따라 최적 화질로 자동 전환합니다.");
     } else {
       switchYouTubeQuality(val, { reason: "manual", force: true });
     }
@@ -10294,6 +10677,22 @@ function setupLivePlayerControls() {
     return false;
   };
 
+  const isSpaceActionControlFocused = (activeEl) => {
+    if (!activeEl) return false;
+    const tag = (activeEl.tagName || "").toUpperCase();
+    if (tag === "BUTTON" || tag === "SUMMARY") return true;
+    if (tag === "A" && activeEl.hasAttribute("href")) return true;
+    const role = String(activeEl.getAttribute?.("role") || "").toLowerCase();
+    if (["button", "checkbox", "radio", "switch", "menuitem", "tab", "option"].includes(role)) {
+      return true;
+    }
+    if (tag === "INPUT") {
+      const inputType = String(activeEl.type || "text").toLowerCase();
+      return ["checkbox", "radio", "button", "submit", "reset", "file"].includes(inputType);
+    }
+    return false;
+  };
+
   document.addEventListener(
     "keydown",
     (e) => {
@@ -10306,6 +10705,7 @@ function setupLivePlayerControls() {
       const activeEl = document.activeElement;
       const isSliderInput = (activeEl?.tagName || "").toUpperCase() === "INPUT" && String(activeEl.type || "").toLowerCase() === "range";
       const code = e.code || "";
+      if (code === "Space" && isSpaceActionControlFocused(activeEl)) return;
       if (activeEl?.id === "livePlaybackRetryBtn" && code === "Space") return;
       if (activeEl?.id === "playerSplitHandle" && (code === "ArrowLeft" || code === "ArrowRight")) return;
       if (isEditableInputFocused(activeEl, { allowDropdownBlur: true, keyCode: code })) {
@@ -10383,6 +10783,7 @@ function setupLivePlayerControls() {
       const activeEl = document.activeElement;
       const isSliderInput = (activeEl?.tagName || "").toUpperCase() === "INPUT" && String(activeEl.type || "").toLowerCase() === "range";
       const code = e.code || "";
+      if (code === "Space" && isSpaceActionControlFocused(activeEl)) return;
       if (isEditableInputFocused(activeEl, { allowDropdownBlur: true, keyCode: code })) {
         return;
       }
@@ -10400,20 +10801,21 @@ function setupLivePlayerControls() {
             code === "ArrowUp" ? 0.05 : -0.05
           );
           savePlayerAudio(previewVideo.muted, previewVideo.volume);
-          showToast("미리보기 음량", res.muted ? "음소거 (0%)" : `${res.percent}%`);
         }
         return;
       }
 
       if (state.mode !== "player" && !inStageFs) return;
       const openModal = document.querySelector(".modal-backdrop:not(.hidden)");
-      if (openModal && !inStageFs) return;
+      if (openModal) return;
       if (isSliderInput) activeEl.blur();
 
-      if ((key === "t" || code === "KeyT") && !inStageFs) {
+      if (key === "t" || code === "KeyT") {
+        if (openModal) return;
         e.preventDefault();
         e.stopPropagation();
-        togglePlayerWideMode();
+        if (inStageFs) toggleFullscreenTranscript();
+        else togglePlayerWideMode();
         return;
       }
 
@@ -10529,10 +10931,6 @@ function setupLivePlayerControls() {
         if (chk) {
           chk.checked = !chk.checked;
           chk.dispatchEvent(new Event("change"));
-          showToast(
-            chk.checked ? "문장 끝 자동 정지 ON" : "문장 끝 자동 정지 OFF",
-            chk.checked ? "각 자막 문장이 끝나면 일시정지합니다." : "연속 재생 모드로 복귀합니다."
-          );
         }
       } else if (e.key >= "0" && e.key <= "9") {
         const dur = state.liveDurationSec || video.duration || 0;
@@ -10570,9 +10968,9 @@ function bindVideoCodecFallback(videoEl, getPathFn, getStatusElFn = null) {
   };
 
   const triggerH264Retry = async () => {
-    if (videoEl.dataset.h264FallbackApplied === "1") return;
+    if (videoEl.dataset.h264FallbackApplied === "1") return false;
     const rawSrc = videoEl.getAttribute("src") || "";
-    if (!rawSrc.startsWith("/api/media/preview") || rawSrc.includes("force_h264=1")) return;
+    if (!rawSrc.startsWith("/api/media/preview") || rawSrc.includes("force_h264=1")) return false;
     videoEl.dataset.h264FallbackApplied = "1";
     const mediaPath = String(getPathFn() || "").trim();
     const resumeTime = Number(videoEl.currentTime || 0);
@@ -10581,10 +10979,10 @@ function bindVideoCodecFallback(videoEl, getPathFn, getStatusElFn = null) {
     const nextSrc = `${rawSrc}${sep}force_h264=1`;
     const statusEl = typeof getStatusElFn === "function" ? getStatusElFn() : null;
 
-    showToast("미지원 코덱 감지", "브라우저 호환 H.264/AAC 스트림 변환을 시작합니다.");
+    if (statusEl) statusEl.textContent = "영상 호환 형식으로 변환 중…";
     if (!mediaPath) {
       applyConvertedSrc(nextSrc, resumeTime, wasPlaying);
-      return;
+      return true;
     }
 
     try {
@@ -10611,9 +11009,20 @@ function bindVideoCodecFallback(videoEl, getPathFn, getStatusElFn = null) {
       // 비동기 상태 폴백 실패 시 직접 요청으로 이어서 처리
     }
     applyConvertedSrc(nextSrc, resumeTime, wasPlaying);
+    return true;
   };
-  videoEl.addEventListener("error", () => {
-    triggerH264Retry();
+  videoEl.addEventListener("error", async () => {
+    const source = videoEl.getAttribute("src");
+    if (await triggerH264Retry()) return;
+    if (videoEl !== livePlaybackFeedback?.video || !source || source !== videoEl.getAttribute("src")
+      || !videoEl.error || videoEl.error.code === 1 || isYouTubeUrl(state.liveVideoPath)) return;
+    const message = videoEl.error.code === 4
+      ? "이 영상 형식을 재생할 수 없습니다."
+      : "영상 파일을 읽지 못했습니다.";
+    livePlaybackFeedback.showLoadFailure(message, () => {
+      videoEl.load();
+      livePlaybackFeedback.request();
+    });
   });
   videoEl.addEventListener("loadedmetadata", () => {
     const mediaPath = String(getPathFn() || "").trim().toLowerCase();
@@ -10640,11 +11049,11 @@ if (el("tabSettingsBtn")) {
   el("tabSettingsBtn").addEventListener("click", () => {
     const modal = el("settingsModal");
     if (modal && !modal.classList.contains("hidden")) closeSettingsModal();
-    else openSettingsModal("general");
+    else openSettingsModal();
   });
 }
 if (el("playerSettingSummaryBtn")) {
-  el("playerSettingSummaryBtn").addEventListener("click", () => openSettingsModal("general"));
+  el("playerSettingSummaryBtn").addEventListener("click", () => openSettingsModal("subtitles"));
 }
 if (el("closeSettingsModalBtn")) {
   el("closeSettingsModalBtn").addEventListener("click", closeSettingsModal);
@@ -10659,8 +11068,28 @@ if (el("settingsModal")) {
 }
 document.querySelectorAll("[data-settings-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    setSettingsModalTab(btn.dataset.settingsTab || "general");
+    setSettingsModalTab(btn.dataset.settingsTab);
   });
+  const panel = document.querySelector(`[data-settings-panel="${btn.dataset.settingsTab}"]`);
+  if (panel) {
+    btn.id ||= "settingsTab-" + btn.dataset.settingsTab;
+    panel.id ||= "settingsPanel-" + btn.dataset.settingsTab;
+    btn.setAttribute("aria-controls", panel.id);
+    panel.setAttribute("aria-labelledby", btn.id);
+  }
+});
+document.querySelector(".settings-topbar-tabs")?.addEventListener("keydown", event => {
+  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const tabs = [...event.currentTarget.querySelectorAll("[data-settings-tab]:not([hidden])")];
+  const current = tabs.indexOf(document.activeElement);
+  if (current < 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const offset = ["ArrowUp", "ArrowLeft"].includes(event.key) ? -1 : 1;
+  const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+    (current + offset + tabs.length) % tabs.length;
+  tabs[index].click();
+  tabs[index].focus();
 });
 
 document.querySelectorAll("#settingsPipelineStrip [data-pipe-focus]").forEach((chip) => {
@@ -10722,7 +11151,7 @@ batchOverlayCtrl?.bindEvents();
 const onPlayerSettingChanged = (suggestedScope = null) => {
   state.liveModelDirty = true;
   _settingsModalDirty = true;
-  if (suggestedScope === "full_asr" || suggestedScope === "retranslate_only") {
+  if (suggestedScope === "full_asr" || (suggestedScope === "retranslate_only" && !_settingsModalLastReapplyScope)) {
     _settingsModalLastReapplyScope = suggestedScope;
   }
   savePlayerSettings();
@@ -10796,39 +11225,34 @@ document.querySelectorAll("[data-lang-profile]").forEach((btn) => {
     }
     updatePlayerPresetDescription();
     onPlayerSettingChanged("full_asr");
-    const labelMap = {
-      auto: "자동 스마트 통합 (영·유럽어 Parakeet / 다국어 Large-v3)",
-      en: "영·유럽어 초고속 (Parakeet v3 · 무VRAM)",
-    };
-    showToast("언어 · 프리셋 적용", labelMap[lang] || labelMap.auto);
   });
 });
 document.querySelectorAll("[data-translation-profile]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    _settingsModalLastReapplyScope = "retranslate_only";
     applyTranslationProfile(btn.dataset.translationProfile || "");
   });
 });
-document.querySelectorAll("[data-quick-lang]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const lang = btn.dataset.quickLang || "auto";
-    if (el("playerSourceLang")) {
-      el("playerSourceLang").value = lang;
-      el("playerSourceLang").dispatchEvent(new Event("change"));
-    }
-    const langLabelMap = { auto: "자동 감지", ja: "일본어", en: "영어", zh: "중국어", ko: "한국어" };
-    showToast("영상 언어 변경", langLabelMap[lang] || lang);
-  });
+el("quickPlayerSourceLang")?.addEventListener("change", (event) => {
+  el("playerSourceLang").value = event.target.value;
+  el("playerSourceLang").dispatchEvent(new Event("change"));
+});
+el("playerTargetLang")?.addEventListener("change", (event) => {
+  event.target.dataset.explicit = "true";
+  if (el("playerKoreanForeignEnabled")) el("playerKoreanForeignEnabled").checked = false;
+  syncKoreanForeignUiDisabledState();
+  onPlayerSettingChanged("retranslate_only");
+});
+el("settingsPlayerTargetLang")?.addEventListener("change", event => {
+  const output = el("playerTargetLang");
+  if (!output) return;
+  output.value = event.target.value;
+  output.dispatchEvent(new Event("change"));
 });
 document.querySelectorAll("[data-register-choice]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const nextReg = btn.dataset.registerChoice || "auto";
     if (el("playerPreferredRegister")) el("playerPreferredRegister").value = nextReg;
     onPlayerSettingChanged("retranslate_only");
-    if (btn.closest("#playerQuickProfilePopover")) {
-      const regText = { auto: "자동 감지", polite: "해요체 고정", casual: "반말 고정" }[nextReg] || nextReg;
-      showToast("말투 기준 변경", regText);
-    }
   });
 });
 document.querySelectorAll("[data-quick-source]").forEach((btn) => {
@@ -10837,8 +11261,6 @@ document.querySelectorAll("[data-quick-source]").forEach((btn) => {
     if (el("playerPreferSubtitles")) el("playerPreferSubtitles").checked = val === "sidecar";
     if (el("playerPreferHardsubOcr")) el("playerPreferHardsubOcr").checked = val === "hardsub_ocr";
     onPlayerSettingChanged("full_asr");
-    const labelMap = { asr: "AI 음성인식(ASR)", sidecar: "기존 자막 우선", hardsub_ocr: "화면 하드섭 OCR" };
-    showToast("자막 추출 방식 변경", labelMap[val] || val);
   });
 });
 el("quickTtsEnabledChk")?.addEventListener("change", () => {
@@ -11003,25 +11425,37 @@ el("settingsDevDiagnosticsDetails")?.addEventListener("toggle", () => {
   syncMinimalHudAndDevDiagnostics();
 });
 el("quickOpenFullSettingsBtn")?.addEventListener("click", () => {
-  openSettingsModal("general");
+  openSettingsModal("subtitles");
 });
 el("quickOpenAdvancedSettingsBtn")?.addEventListener("click", () => {
   openSettingsModal("advanced");
 });
+el("liveHudOpenAppearanceSettings")?.addEventListener("click", () => {
+  el("liveHudCaptionCloseBtn")?.click();
+  openSettingsModal("appearance");
+});
+el("liveHudOpenDubbingSettings")?.addEventListener("click", () => {
+  el("liveHudTtsCloseBtn")?.click();
+  openSettingsModal("dubbing");
+});
 
 const reapplyCurrentVideoFromSettings = async (forcedScope = null) => {
-  const pathVal = (el("playerVideoPath")?.value || state.liveVideoPath || "").trim();
+  const pathVal = state.liveVideoPath;
   if (!pathVal) {
     showToast("영상을 먼저 선택해 주세요", "", true);
     return;
   }
-  const scope = forcedScope || el("settingsReapplyScope")?.value || "retranslate_only";
+  const scope = forcedScope || _settingsModalLastReapplyScope;
+  if (!scope) return;
+  if (state.liveStarting || state.liveResolving) {
+    showToast("영상 준비 중", "준비가 끝난 뒤 다시 적용해 주세요.");
+    return;
+  }
   const preferSrc = Boolean(el("playerPreferSubtitles")?.checked || el("playerPreferHardsubOcr")?.checked);
-  _settingsModalDirty = false;
-  syncSettingsReapplyBar();
   closeAllToolbarDropdowns();
   closeSettingsModal();
   await startLiveSession({
+    videoPath: pathVal,
     ignoreSavedState: true,
     rerunMode: scope,
     ignoreSidecarSubtitles: scope === "full_asr" && !preferSrc,
@@ -11043,6 +11477,10 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
     // ignore
   }
   if (el("playerSourceLang")) el("playerSourceLang").value = "auto";
+  if (el("playerTargetLang")) {
+    el("playerTargetLang").value = "ko";
+    delete el("playerTargetLang").dataset.explicit;
+  }
   if (el("playerAutoLangPreset")) el("playerAutoLangPreset").checked = true;
   if (el("playerAsrPreset")) el("playerAsrPreset").value = getRecommendedPresetForLang("auto");
   if (el("playerTranslatorBackend")) el("playerTranslatorBackend").value = "llm_local";
@@ -11066,12 +11504,11 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   applyPlayerDisplaySettings({});
   liveOverlayCtrl.resetSizes();
   if (el("playerGlossary")) el("playerGlossary").value = "";
-  _settingsModalLastReapplyScope = "retranslate_only";
   renderPresetOptions();
   updatePlayerTranslatorFields();
   updatePlayerPresetDescription();
   syncBufferModeSelection();
-  onPlayerSettingChanged();
+  onPlayerSettingChanged("full_asr");
   liveOverlayCtrl.sync();
   syncLiveSpeakerBadges();
   showToast("플레이어 설정 초기화", "권장 기본값으로 복원했습니다.");
@@ -11092,6 +11529,10 @@ el("playerPreferHardsubOcr")?.addEventListener("change", () => onPlayerSettingCh
 el("playerHardsubBand")?.addEventListener("change", () => onPlayerSettingChanged("full_asr"));
 el("playerPreferredRegister")?.addEventListener("change", () => onPlayerSettingChanged("retranslate_only"));
 el("playerKoreanForeignEnabled")?.addEventListener("change", () => {
+  if (el("playerTargetLang")) {
+    delete el("playerTargetLang").dataset.explicit;
+    el("playerTargetLang").value = "ko";
+  }
   syncKoreanForeignUiDisabledState();
   const dubber = ensureTtsDubber();
   if (dubber) {
@@ -11431,30 +11872,43 @@ function setupYouTubeClipboardPreview() {
   if (!panel || !preference || !feature) return;
   const desktop = new URLSearchParams(window.location.search).get("desktop") === "1" || Boolean(window.pywebview?.api);
   el("settingsClipboardYoutubeRow")?.classList.toggle("hidden", !desktop);
+  el("settingsClipboardRemotePrepareRow")?.classList.toggle("hidden", !desktop);
+  el("settingsClipboardDesktopNoticeRow")?.classList.toggle("hidden", !desktop);
   if (!desktop) return;
 
+  const canOpen = () => state.mode === "player" && !state.liveStarting && !state.liveResolving
+    && !document.fullscreenElement && !el("liveVideoStage")?.classList.contains("is-pseudo-fullscreen")
+    && !document.querySelector(".modal-backdrop:not(.hidden), dialog[open]");
   youtubeClipboardPreview = feature.bind({
     panel,
     title: el("youtubeClipboardTitle"),
     detail: el("youtubeClipboardDetail"),
+    progress: el("youtubeClipboardProgress"),
     thumbnail: el("youtubeClipboardThumb"),
     openButton: el("youtubeClipboardOpen"),
     dismissButton: el("youtubeClipboardDismiss"),
     preference,
+    remotePreference: el("settingsClipboardRemotePrepare"),
+    desktopPreference: el("settingsClipboardDesktopNotice"),
+    pendingButton: el("playerPendingClipboardBtn"),
     read: async () => {
       const result = await window.pywebview.api.read_clipboard();
       return result?.ok ? String(result.text || "") : null;
     },
-    canRead: () => !document.hidden && document.hasFocus() && typeof window.pywebview?.api?.read_clipboard === "function",
+    canRead: () => !document.body.inert && typeof window.pywebview?.api?.read_clipboard === "function",
     canShow: () => {
       const focused = document.activeElement;
-      return state.mode === "player" && !state.liveStarting && !state.liveResolving
-        && !document.fullscreenElement && !el("liveVideoStage")?.classList.contains("is-pseudo-fullscreen")
-        && !document.querySelector(".modal-backdrop:not(.hidden)")
+      return !document.hidden && document.hasFocus() && canOpen()
         && !focused?.isContentEditable && !["INPUT", "TEXTAREA", "SELECT"].includes(focused?.tagName);
     },
+    canOpen,
+    updateNotice: (notice) => window.pywebview?.api?.update_clipboard_notice?.(notice),
+    takeNoticeAction: () => window.pywebview?.api?.take_clipboard_notice_action?.(),
     currentPath: () => state.liveVideoPath,
-    open: (url) => { void loadAndStartLiveVideo(url, { forceReplace: true }); },
+    open: (url) => {
+      closeAllToolbarDropdowns();
+      void loadAndStartLiveVideo(url, { forceReplace: true });
+    },
   });
 }
 
@@ -11676,6 +12130,12 @@ el("playerBrowseFolderBtn")?.addEventListener("click", async () => {
   }
 });
 el("playerVideoPath").addEventListener("focus", syncPlayerPathDisplay);
+function showRecentVideosForPathInput() {
+  if (el("recentVideosMenu")?.classList.contains("hidden")) {
+    openRecentVideosMenu({ filterText: "", refresh: true });
+  }
+}
+el("playerVideoPath").addEventListener("click", showRecentVideosForPathInput);
 el("playerVideoPath").addEventListener("blur", () => {
   syncPlayerPathDisplay();
 });
@@ -11871,11 +12331,14 @@ function openReprocessModal(explicitPath = "", opts = {}) {
   if (defaultScope) defaultScope.checked = true;
 
   syncReprocessModalFields();
+  rememberModalTriggerFocus("reprocessModal");
   modal.classList.remove("hidden");
+  el("closeReprocessModalBtn")?.focus();
 }
 
 function closeReprocessModal() {
   el("reprocessModal")?.classList.add("hidden");
+  restoreModalTriggerFocus("reprocessModal");
 }
 
 el("closeReprocessModalBtn")?.addEventListener("click", closeReprocessModal);
@@ -12044,9 +12507,7 @@ if (el("recentVideosBtn") && el("recentVideosMenu")) {
     const menu = el("recentVideosMenu");
     if (!menu || menu.classList.contains("hidden")) return;
     if (
-      !menu.contains(e.target) &&
-      e.target !== el("recentVideosBtn") &&
-      !el("playerCopyPathBtn")?.contains(e.target)
+      !el("playerPathWrap")?.contains(e.target)
     ) {
       closeRecentVideosMenu();
     }
@@ -12587,7 +13048,7 @@ function bindToolbarDropdown(btnId, menuId) {
     }
   });
   menu.addEventListener("click", (evt) => {
-    if (evt.target.closest?.(".dropdown-action-item")) {
+    if (menuId !== "playerExportMenu" && evt.target.closest?.(".dropdown-action-item")) {
       closeAllToolbarDropdowns();
     }
   });
@@ -12606,8 +13067,24 @@ document.addEventListener("click", (evt) => {
 el("playerExportSmiBtn").addEventListener("click", () => exportLiveSubtitles("smi"));
 el("playerExportSrtBtn").addEventListener("click", () => exportLiveSubtitles("srt"));
 el("playerMuxVideoBtn")?.addEventListener("click", muxLiveVideo);
+el("playerExportLocationBtn")?.addEventListener("click", async () => {
+  const path = el("playerExportPath")?.textContent;
+  if (!path) return;
+  const nativeApi = window.pywebview?.api;
+  if (nativeApi?.open_export_folder) {
+    const opened = await nativeApi.open_export_folder(path).catch(() => false);
+    if (!opened && el("playerExportPath")?.textContent === path) {
+      updatePlayerExportResult("폴더를 열지 못했습니다.", { path, isError: true });
+    }
+  } else {
+    const copied = await copyTextToClipboard(path);
+    if (el("playerExportPath")?.textContent === path) {
+      updatePlayerExportResult(copied ? "저장 경로를 복사했습니다." : "저장 경로를 복사하지 못했습니다.", { path, isError: !copied });
+    }
+  }
+});
 el("liveSaveEditsBtn")?.addEventListener("click", () => {
-  void flushLiveSegmentEdits({ syncSidecars: true, invalidateTts: true, showNotice: true });
+  void flushLiveSegmentEdits({ syncSidecars: true, invalidateTts: true });
 });
 el("liveUndoEditBtn")?.addEventListener("click", () => {
   void undoLastLiveEdit();
@@ -12619,7 +13096,7 @@ document.addEventListener("keydown", (evt) => {
   const key = String(evt.key || "").toLowerCase();
   if ((evt.ctrlKey || evt.metaKey) && key === "s" && state.mode === "player" && state.liveSegments.length) {
     evt.preventDefault();
-    void flushLiveSegmentEdits({ syncSidecars: true, invalidateTts: true, showNotice: true });
+    void flushLiveSegmentEdits({ syncSidecars: true, invalidateTts: true });
     return;
   }
   if ((evt.ctrlKey || evt.metaKey) && !evt.shiftKey && key === "z" && state.mode === "player" && state.liveUndoStack?.length) {
@@ -12805,9 +13282,8 @@ async function resetWorkspaceToInitial() {
 el("wideBrandBtn")?.addEventListener("click", () => {
   el("brandResetBtn")?.click();
 });
-el("wideExitBtn")?.addEventListener("click", () => {
-  setPlayerWideMode(false, { persist: true, focusScroll: true });
-});
+el("playerTranscriptToggleBtn")?.addEventListener("click", togglePlayerWideMode);
+el("fullscreenTranscriptToggleBtn")?.addEventListener("click", toggleFullscreenTranscript);
 
 el("brandResetBtn")?.addEventListener("click", () => {
   void resetWorkspaceToInitial();
@@ -12863,20 +13339,61 @@ if (el("pruneModelsBtn")) {
   el("pruneModelsBtn").addEventListener("click", triggerModelPrune);
 }
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") {
+    const topModal = getTopmostOpenModal();
+    if (topModal) {
+      const focusables = getModalFocusableElements(topModal);
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (!topModal.contains(active) || active === first) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!topModal.contains(active) || active === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    return;
+  }
   if (e.key === "Escape") {
     closeDictPopover();
-    const modal = el("modelManagerModal");
-    if (modal && !modal.classList.contains("hidden")) {
-      closeModelManagerModal();
+    if (el("appDialogModal") && !el("appDialogModal").classList.contains("hidden")) {
+      return;
     }
-    const settingsModal = el("settingsModal");
+    if (el("lexiconModal") && !el("lexiconModal").classList.contains("hidden")) {
+      if (typeof window.SubstreamLexicon?.closeModal === "function") {
+        window.SubstreamLexicon.closeModal();
+      } else {
+        el("lexiconModal")?.classList.add("hidden");
+      }
+      return;
+    }
+    if (el("vocabularyModal") && !el("vocabularyModal").classList.contains("hidden")) {
+      el("vocabularyModal")?.classList.add("hidden");
+      restoreModalTriggerFocus("vocabularyModal");
+      return;
+    }
+    if (el("reprocessModal") && !el("reprocessModal").classList.contains("hidden")) {
+      closeReprocessModal();
+      return;
+    }
+    const modelModal = el("modelManagerModal");
+    if (modelModal && !modelModal.classList.contains("hidden")) {
+      closeModelManagerModal();
+      return;
+    }
     const savedModal = el("savedVideosModal");
-    const appDialogOpen = el("appDialogModal") && !el("appDialogModal").classList.contains("hidden");
-    if (savedModal && !savedModal.classList.contains("hidden") && !appDialogOpen) {
+    if (savedModal && !savedModal.classList.contains("hidden")) {
       closeSavedVideosModal();
       return;
     }
-    if (settingsModal && !settingsModal.classList.contains("hidden") && !appDialogOpen) {
+    const settingsModal = el("settingsModal");
+    if (settingsModal && !settingsModal.classList.contains("hidden")) {
       closeSettingsModal();
     }
     return;
@@ -12886,7 +13403,7 @@ document.addEventListener("keydown", (e) => {
   const editingField = tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || active?.isContentEditable;
   if ((e.ctrlKey || e.metaKey) && e.key === ",") {
     e.preventDefault();
-    openSettingsModal("quick");
+    openSettingsModal();
     return;
   }
   if (!editingField && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "?") {
@@ -13338,9 +13855,63 @@ window.SubstreamLexicon?.initLexiconManager?.({
 // ============================================================================
 // 독립 데스크톱 앱 창(pywebview) 타이틀바 드래그 · 창 제어 · 안전 종료 UI 연동
 // ============================================================================
+let devReloadWaiting = false;
+let devReloadReady = false;
+window.__snapDevReloadNotice = message => console.info("코드 새로고침", message);
+window.__snapPrepareDevReload = needsServer => {
+  if (devReloadReady) return true;
+  const settings = el("settingsModal");
+  if (settings && !settings.classList.contains("hidden")) closeSettingsModal();
+  document.querySelector("dialog.channel-library[open]")?.close();
+  closeAllToolbarDropdowns();
+  closeRecentVideosMenu();
+  for (const popover of document.querySelectorAll(":popover-open")) popover.hidePopover();
+  const video = el("liveVideo");
+  const blocked = (video && !video.paused && !video.ended) ||
+    state.liveStarting || state.liveResolving || (state.liveSessionId && !state.liveCompleted) ||
+    document.fullscreenElement || el("liveVideoStage")?.classList.contains("is-pseudo-fullscreen") ||
+    document.querySelector(".modal-backdrop:not(.hidden), dialog[open], #appShutdownOverlay:not(.hidden)");
+  if (blocked) {
+    if (!devReloadWaiting) {
+      devReloadWaiting = true;
+      window.__snapDevReloadNotice("재생이나 자막 작업이 끝나고 진행 중인 대화상자가 닫히면 초기화합니다.");
+    }
+    return false;
+  }
+  if (!document.body.inert) {
+    document.body.inert = true;
+    if (!needsServer) window.__snapDevReloadNotice("화면 코드를 새로 불러옵니다.");
+    youtubeClipboardPreview?.dismiss();
+    void Promise.race([
+      Promise.resolve().then(() => flushPlayerSplitSave?.()),
+      new Promise(resolve => setTimeout(resolve, 700)),
+    ]).catch(() => {}).finally(() => { devReloadReady = true; });
+  }
+  return false;
+};
+window.__snapDeferDevReload = () => {
+  devReloadReady = false;
+  document.body.inert = false;
+  if (!devReloadWaiting) {
+    devReloadWaiting = true;
+    window.__snapDevReloadNotice("백그라운드 작업이 끝나면 코드를 적용합니다.");
+  }
+};
+window.__snapCancelDevReload = message => {
+  devReloadWaiting = devReloadReady = false;
+  document.body.inert = false;
+  window.__snapDevReloadNotice(message);
+};
+try {
+  const reloadMessage = sessionStorage.getItem("snapplayer.devReload");
+  sessionStorage.removeItem("snapplayer.devReload");
+  if (reloadMessage) window.__snapDevReloadNotice(reloadMessage);
+} catch {}
+
 window.__snapDesktopUpdateShutdown = function __snapDesktopUpdateShutdown(payload) {
   const overlay = el("appShutdownOverlay");
   if (!overlay) return;
+  youtubeClipboardPreview?.dismiss();
   overlay.classList.remove("hidden");
 
   const spinner = el("appShutdownSpinner");
@@ -13494,7 +14065,10 @@ function initDesktopShellIntegration() {
 }
 
 initDesktopShellIntegration();
-el("playerPathThumbnail")?.addEventListener("click", () => el("playerVideoPath")?.focus());
+el("playerPathThumbnail")?.addEventListener("click", () => {
+  el("playerVideoPath")?.focus();
+  showRecentVideosForPathInput();
+});
 window.addEventListener("resize", hideRecentThumbnailPreview);
 window.addEventListener("blur", hideRecentThumbnailPreview);
 document.addEventListener("keydown", (event) => {

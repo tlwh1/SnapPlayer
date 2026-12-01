@@ -23,7 +23,7 @@ from core.domain.models import (
 from core.infra.asr.registry import AsrEngineRegistry
 from core.infra.ffmpeg_audio import FfmpegAudioExtractor
 from core.infra.media.youtube_resolver import sanitize_media_title
-from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+from core.infra.repository.session_state_repo import SqliteSessionStateRepository, recent_media_key
 from core.infra.repository.sqlite_cache import SqliteTranslationCache
 from core.infra.subtitle.extractor import ExtractedSubtitles
 from core.infra.subtitle.muxer import mux_segments_into_video
@@ -295,6 +295,12 @@ class LivePlayerManager:
                             )
                             self._previous_source_snapshots.pop(oldest_key, None)
 
+        if self._state_repo is not None:
+            unhide_fn = getattr(self._state_repo, "unhide_recent", None)
+            if callable(unhide_fn):
+                lookup_path = options.source_url or str(options.video_path.resolve())
+                unhide_fn(lookup_path)
+
         session_id = uuid.uuid4().hex[:12]
         session_cls = self._resolve_session_cls()
         session = session_cls(
@@ -557,6 +563,17 @@ class LivePlayerManager:
                     )
         return items
 
+    def get_recent_thumbnail(
+        self,
+        video_path: str,
+        build: Optional[Callable[[], Optional[bytes]]] = None,
+        uploader: str = "",
+        *,
+        preview: bool = False,
+    ) -> Optional[bytes]:
+        get_thumbnail = getattr(self._state_repo, "get_recent_thumbnail", None)
+        return get_thumbnail(video_path, build, uploader, preview=preview) if callable(get_thumbnail) else None
+
     def list_saved_videos(self, limit: int = 200) -> list[dict[str, Any]]:
         """저장된 전체 영상 및 작업 상태 그룹 목록을 반환합니다(실시간 활성 세션 상태 포함)."""
         list_fn = getattr(self._state_repo, "list_saved_videos", None)
@@ -584,13 +601,36 @@ class LivePlayerManager:
                     item["title"] = ov["title"]
         return items
 
-    def delete_recent_session(
+    def hide_recent_session(
         self,
         *,
         video_path: Optional[str] = None,
         clear_all: bool = False,
     ) -> int:
-        """최근 시청 기록을 단일 항목 또는 전체 삭제합니다."""
+        """저장된 자막·교정본과 활성 세션 자동 저장은 유지한 채 최근 재생 목록 노출만 숨깁니다."""
+        if clear_all:
+            hide_all_fn = getattr(self._state_repo, "hide_all_recent", None)
+            return int(hide_all_fn()) if callable(hide_all_fn) else 0
+        if video_path:
+            hide_fn = getattr(self._state_repo, "hide_recent_by_video_path", None)
+            return int(hide_fn(video_path)) if callable(hide_fn) else 0
+        return 0
+
+    def delete_saved_session(
+        self,
+        *,
+        video_path: Optional[str] = None,
+        clear_all: bool = False,
+    ) -> int:
+        """저장된 작업 상태(자막·교정본)와 활성 세션 자동 저장을 명시적으로 영구 삭제합니다."""
+        if clear_all or video_path:
+            key = recent_media_key(video_path) if video_path else ""
+            with self._lock:
+                sessions = list(self._sessions.values())
+            for session in sessions:
+                session_path = session.options.source_url or str(session.options.video_path)
+                if clear_all or recent_media_key(session_path) == key:
+                    session.disable_persistence()
         if clear_all:
             clear_fn = getattr(self._state_repo, "clear_all", None)
             return int(clear_fn()) if callable(clear_fn) else 0
@@ -598,6 +638,18 @@ class LivePlayerManager:
             del_fn = getattr(self._state_repo, "delete_by_video_path", None)
             return int(del_fn(video_path)) if callable(del_fn) else 0
         return 0
+
+    def delete_recent_session(
+        self,
+        *,
+        video_path: Optional[str] = None,
+        clear_all: bool = False,
+        delete_saved: bool = False,
+    ) -> int:
+        """최근 시청 기록을 목록에서 숨기거나(기본값), 명시 요청 시 저장된 작업 상태를 삭제합니다."""
+        if delete_saved:
+            return self.delete_saved_session(video_path=video_path, clear_all=clear_all)
+        return self.hide_recent_session(video_path=video_path, clear_all=clear_all)
 
     def export_session_subtitles(
         self,

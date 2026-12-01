@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 import uuid
 from pathlib import Path
@@ -245,6 +247,7 @@ class PipelineService:
                 already_translated=True,
                 pretranslated_segments=pre_segs,
                 available_languages=extracted.available_languages,
+                created_sidecar_paths=getattr(extracted, "created_sidecar_paths", ()),
             )
 
         segs = extracted.segments
@@ -263,6 +266,7 @@ class PipelineService:
             source_label=extracted.source_label,
             is_auto=extracted.is_auto,
             available_languages=extracted.available_languages,
+            created_sidecar_paths=getattr(extracted, "created_sidecar_paths", ()),
         )
 
     def _translate_asr_segments_in_batches(
@@ -903,12 +907,43 @@ class PipelineService:
             if options.media_title
             else options.video_path.stem
         )
+        source_identity = options.source_url or str(options.video_path.resolve())
+        source_hash_16 = hashlib.sha256(source_identity.strip().lower().encode("utf-8")).hexdigest()[:16]
+        source_hash = source_hash_16[:8]
+
+        def _dir_conflicts_with_other_source(candidate_dir: Path) -> bool:
+            if not candidate_dir.is_dir():
+                return False
+            backup_candidate = candidate_dir / f"{stem}.substream.json"
+            if backup_candidate.is_file():
+                try:
+                    raw_meta = json.loads(backup_candidate.read_text(encoding="utf-8"))
+                    media_meta = raw_meta.get("media") or {}
+                    prev_hash = str(media_meta.get("source_hash") or "").strip()
+                    if not prev_hash or prev_hash != source_hash_16:
+                        return True
+                except Exception:
+                    return True
+            for fmt in options.output_formats:
+                clean_fmt = fmt.lower().strip()
+                if (candidate_dir / f"{stem}.{clean_fmt}").exists() and not backup_candidate.is_file():
+                    return True
+            return False
+
         if options.output_dir is not None:
-            out_dir = options.output_dir.resolve()
-        elif options.source_url:
-            out_dir = self._settings.resolve_path(self._settings.output_dir) / stem
+            requested_out_dir = options.output_dir.resolve()
+            is_same_as_video_dir = (not options.source_url) and requested_out_dir == options.video_path.resolve().parent
+            if not is_same_as_video_dir and _dir_conflicts_with_other_source(requested_out_dir):
+                out_dir = requested_out_dir / f"{stem}_{source_hash}"
+            else:
+                out_dir = requested_out_dir
         else:
-            out_dir = self._settings.resolve_path(self._settings.output_dir)
+            base_out_dir = self._settings.resolve_path(self._settings.output_dir)
+            candidate_dir = base_out_dir / stem
+            if _dir_conflicts_with_other_source(candidate_dir):
+                out_dir = base_out_dir / f"{stem}_{source_hash}"
+            else:
+                out_dir = candidate_dir
         out_dir.mkdir(parents=True, exist_ok=True)
         output_files: dict[str, Path] = {}
 
@@ -926,11 +961,12 @@ class PipelineService:
             )
             output_files[clean_fmt] = target_path
 
-        if "하드섭 OCR" in subtitle_source_label and "smi" in output_files:
-            src_code = (detected_lang_holder[0] or "en").strip().lower()
-            for tmp_stem in {stem, options.video_path.stem}:
-                tmp_sidecar = options.video_path.resolve().parent / f"{tmp_stem}.{src_code}.smi"
-                tmp_sidecar.unlink(missing_ok=True)
+        if extracted_subs is not None and "smi" in output_files:
+            for tmp_sidecar in getattr(extracted_subs, "created_sidecar_paths", ()) or ():
+                try:
+                    Path(tmp_sidecar).unlink(missing_ok=True)
+                except OSError:
+                    pass
 
         if final_segments:
             try:

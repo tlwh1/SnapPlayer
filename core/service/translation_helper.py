@@ -954,6 +954,8 @@ def translate_chunk_with_cache(
         return finalized
 
     def _seg_tier(idx: int) -> str:
+        if idx in unresolved_indices:
+            return "fallback"
         if defer_cache_write and idx in hit_indices:
             return "refined"
         return default_tier
@@ -982,7 +984,11 @@ def translate_chunk_with_cache(
                         translated_text=txt,
                         source_lang=source_lang,
                         target_lang=target_lang,
-                        tier="refined" if force_update else _seg_tier(c_idx),
+                        tier=(
+                            "fallback"
+                            if c_idx in unresolved_indices
+                            else ("refined" if force_update else _seg_tier(c_idx))
+                        ),
                         speaker=getattr(seg, "speaker", ""),
                         speaker_gender=getattr(seg, "speaker_gender", ""),
                         voice_id=getattr(seg, "voice_id", ""),

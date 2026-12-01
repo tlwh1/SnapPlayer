@@ -18,6 +18,7 @@ from api.schemas import (
     PlayerHeartbeatRequest,
     PlayerMuxRequest,
     PlayerSeekRequest,
+    RetranslateSegmentsRequest,
     SegmentEditItem,
     UpdatePlayerDubbingOptionsRequest,
 )
@@ -49,6 +50,7 @@ def _edit_items_to_segments(
             translated_text=item.translated_text,
             source_lang=source_lang,
             target_lang=target_lang,
+            tier=item.tier or "final",
             speaker=item.speaker,
             speaker_gender=item.speaker_gender,
             voice_id=item.voice_id,
@@ -99,10 +101,10 @@ def delete_recent_player_video(
     path: Optional[str] = Query(default=None),
     clear_all: bool = Query(default=False),
 ) -> dict[str, Any]:
-    """최근 재생 목록 항목을 개별 삭제하거나 전체 초기화합니다."""
+    """최근 재생 목록 노출만 개별 제거하거나 전체 비웁니다(저장된 자막·교정본은 유지)."""
     import server as srv
 
-    deleted = srv.player_manager.delete_recent_session(video_path=path, clear_all=clear_all)
+    deleted = srv.player_manager.hide_recent_session(video_path=path, clear_all=clear_all)
     return {"deleted": deleted}
 
 
@@ -161,6 +163,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
 
     options = LivePlayerOptions(
         video_path=video_path,
+        device=req.device,
         asr_backend=resolve_asr_backend(req.asr_backend, req.asr_preset),
         asr_preset=req.asr_preset,
         asr_model=req.asr_model or None,
@@ -355,12 +358,36 @@ def patch_player_segments(session_id: str, req: LiveSegmentPatchRequest) -> dict
     if session is None:
         raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
     edits = [item.model_dump(exclude_none=True) for item in req.edits]
-    return session.patch_segments(edits, sync_sidecars=bool(req.sync_sidecars))
+    result = session.patch_segments(edits, sync_sidecars=bool(req.sync_sidecars))
+    if result.get("ok") is False:
+        raise HTTPException(
+            status_code=500,
+            detail=result.get("error") or "자막 교정 저장에 실패했습니다.",
+        )
+    return result
+
+
+@router.post("/api/player/sessions/{session_id}/retranslate")
+def retranslate_player_segments(session_id: str, req: RetranslateSegmentsRequest) -> dict[str, Any]:
+    """미번역(원문 폴백) 또는 지정된 문장만 선택적으로 재번역합니다."""
+    import server as srv
+
+    session = srv.player_manager.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
+    result = session.retranslate_segments(list(req.indices or []))
+    if result.get("ok") is False:
+        raise HTTPException(
+            status_code=500,
+            detail=result.get("error") or "선택 문장 재번역에 실패했습니다.",
+        )
+    return result
 
 
 @router.post("/api/player/sessions/{session_id}/export")
 def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[str, Any]:
     import server as srv
+    from core.infra.subtitle.writers import count_fallback_segments
 
     session = srv.player_manager.get_session(session_id)
     if session is None:
@@ -383,7 +410,16 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
         edited_segments=edited,
         offset_sec=req.offset_sec,
     )
-    return {"saved": {k: str(v) for k, v in saved.items()}}
+    if edited is not None:
+        export_segs = edited
+    elif callable(getattr(session, "get_segments_sorted", None)):
+        export_segs = session.get_segments_sorted()
+    else:
+        export_segs = getattr(session, "segments", []) or []
+    return {
+        "saved": {k: str(v) for k, v in saved.items()},
+        "fallback_count": count_fallback_segments(export_segs),
+    }
 
 
 @router.get("/api/player/sessions/{session_id}/download/{fmt}")

@@ -361,6 +361,7 @@ class LivePlayerSession:
         self._last_saved_backup_sig: Optional[tuple[Any, ...]] = None
         self._last_persist_monotonic: float = 0.0
         self.backup_file_path: Optional[Path] = None
+        self._auto_saved_sidecar_paths: set[Path] = set()
         if preloaded_restore_state is not None:
             self._apply_restored_snapshot_in_memory(preloaded_restore_state)
         else:
@@ -728,9 +729,9 @@ class LivePlayerSession:
             snapshot=snapshot, force=force, target_path=target_path
         )
 
-    def _persist_state(self, *, is_completed: Optional[bool] = None) -> None:
+    def _persist_state(self, *, is_completed: Optional[bool] = None, raise_on_error: bool = False) -> bool:
         """현재까지 확보된 구간·자막을 압축 저장소에 영구 저장하고 포터블 백업을 동기화합니다."""
-        self._persistence.persist_state(is_completed=is_completed)
+        return bool(self._persistence.persist_state(is_completed=is_completed, raise_on_error=raise_on_error))
 
     def _maybe_persist_incremental(self, *, min_interval_sec: float = 4.0) -> None:
         """장편 청크/기존자막 처리 중 중간 진행률(구간·세그먼트)을 주기적으로 체크포인트 저장합니다."""
@@ -1007,6 +1008,9 @@ class LivePlayerSession:
                 "batch_target": cur_policy.target_count,
                 "batch_label": cur_policy.label,
                 "segment_count": len(self._segments),
+                "fallback_count": sum(
+                    1 for s in self._segments if getattr(s, "tier", "") == "fallback"
+                ),
                 "telemetry": telemetry,
             }
 
@@ -1220,18 +1224,123 @@ class LivePlayerSession:
             self._backup_revision += 1
 
         self._invalidate_speaker_cluster_ranges(inval_ranges)
-        self._persist_state()
+        persisted = self._persist_state()
         backup_path = self.backup_file_path
         if backup_path is None and sync_sidecars:
             backup_path = self._export_portable_backup(force=True)
         synced_files = self._sync_existing_video_sidecars(sorted_snapshot) if sync_sidecars else []
+        persist_required = bool(
+            self._persistence_enabled
+            and self._state_repo is not None
+            and self._state_key
+            and self._segments
+        )
+        persist_ok = (not persist_required) or (persisted and int(self.saved_compressed_bytes or 0) > 0)
         return {
-            "ok": True,
+            "ok": bool(persist_ok),
+            "persisted": bool(persist_ok),
+            "error": "" if persist_ok else "작업 상태 저장소(DB)에 자막 교정을 저장하지 못했습니다.",
             "updated_count": len(updated_segments),
             "segments": [s.to_dict() for s in updated_segments],
             "saved_bytes": int(self.saved_compressed_bytes),
             "synced_files": synced_files,
             "backup_file": str(backup_path) if backup_path else None,
+        }
+
+    def retranslate_segments(self, indices: list[int]) -> dict[str, Any]:
+        """원문 폴백 등으로 남은 특정 문장만 선택적으로 다시 번역합니다."""
+        clean_indices = [int(i) for i in indices if int(i) > 0]
+        if not clean_indices:
+            with self._cond:
+                clean_indices = [
+                    int(s.index)
+                    for s in self._segments
+                    if getattr(s, "tier", "") == "fallback"
+                ]
+        if not clean_indices:
+            return {"ok": True, "updated_count": 0, "segments": [], "fallback_count": 0}
+
+        if self._translator_registry is None:
+            return {"ok": False, "error": "번역 엔진 레지스트리를 사용할 수 없습니다."}
+
+        with self._cond:
+            sorted_segs = sorted(self._segments, key=lambda x: (x.start_sec, x.end_sec))
+            target_set = set(clean_indices)
+            targets = [s for s in sorted_segs if int(s.index) in target_set]
+            if not targets:
+                return {"ok": True, "updated_count": 0, "segments": [], "fallback_count": 0}
+            first_pos = sorted_segs.index(targets[0])
+            ctx_before = [
+                s.translated_text
+                for s in sorted_segs[max(0, first_pos - 4) : first_pos]
+                if getattr(s, "tier", "") != "fallback" and s.translated_text
+            ]
+            src_lang = self.detected_language or targets[0].source_lang or self.options.source_lang or "en"
+            tgt_lang = self._effective_target_lang(src_lang)
+
+        translator = self._translator_registry.get_translator(self.options)
+        asr_inputs = [
+            AsrSegment(
+                index=s.index,
+                start_sec=s.start_sec,
+                end_sec=s.end_sec,
+                text=s.source_text,
+                language=src_lang,
+                speaker=getattr(s, "speaker", ""),
+                speaker_gender=getattr(s, "speaker_gender", ""),
+                voice_id=getattr(s, "voice_id", ""),
+                speech_onset_sec=getattr(s, "speech_onset_sec", None),
+            )
+            for s in targets
+        ]
+        try:
+            translated = translate_chunk_with_cache(
+                asr_inputs,
+                translator,
+                self._cache,
+                source_lang=src_lang,
+                target_lang=tgt_lang,
+                model_cache_key=translation_cache_identity(self.options, self._settings),
+                use_cache=False,
+                context_before=ctx_before,
+                max_line_chars=self.options.max_line_chars,
+                glossary=self.options.glossary,
+                reflection_pass=False,
+                selective_reflection=False,
+                register_tracker=self._register_tracker,
+                concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
+                video_title=str(getattr(self.options, "media_title", "") or ""),
+                allow_unresolved_fallback=False,
+            )
+        except Exception as exc:
+            logger.warning("선택 문장 재번역 실패 (%s): %s", self.session_id, exc)
+            return {"ok": False, "error": str(exc)}
+
+        by_idx = {int(s.index): s for s in translated}
+        updated_segments: list[SubtitleSegment] = []
+        with self._cond:
+            for seg in self._segments:
+                new_seg = by_idx.get(int(seg.index))
+                if new_seg is None:
+                    continue
+                seg.translated_text = new_seg.translated_text
+                seg.tier = "final"
+                updated_segments.append(seg)
+                self._publish_locked(
+                    {
+                        "type": "subtitle_update",
+                        "session_id": self.session_id,
+                        "segment": seg.to_dict(),
+                    }
+                )
+            self._backup_revision += 1
+            fallback_count = sum(1 for s in self._segments if getattr(s, "tier", "") == "fallback")
+        self._persist_state()
+        return {
+            "ok": True,
+            "updated_count": len(updated_segments),
+            "segments": [s.to_dict() for s in updated_segments],
+            "fallback_count": fallback_count,
         }
 
     def _current_policy_locked(self, *, is_backfill: bool = False) -> _BatchPolicy:
@@ -2771,6 +2880,7 @@ class LivePlayerSession:
                 source_label=extracted.source_label,
                 is_auto=extracted.is_auto,
                 available_languages=extracted.available_languages,
+                created_sidecar_paths=getattr(extracted, "created_sidecar_paths", ()),
             )
         return extracted
 
@@ -2993,34 +3103,46 @@ class LivePlayerSession:
                         vpath = self.options.video_path.resolve()
                         sorted_segs = self.get_segments_sorted()
                         if vpath.parent.is_dir() and sorted_segs:
+                            target_smi = vpath.parent / f"{vpath.stem}.smi"
+                            if target_smi.exists() and target_smi.resolve() not in self._auto_saved_sidecar_paths:
+                                candidate = vpath.parent / f"{vpath.stem}.snapplayer.smi"
+                                suffix_idx = 2
+                                while candidate.exists() and candidate.resolve() not in self._auto_saved_sidecar_paths:
+                                    candidate = vpath.parent / f"{vpath.stem}.snapplayer-{suffix_idx}.smi"
+                                    suffix_idx += 1
+                                target_smi = candidate
                             get_subtitle_writer("smi").write(
                                 sorted_segs,
-                                vpath.parent / f"{vpath.stem}.smi",
+                                target_smi,
                                 bilingual=self.options.bilingual,
                                 title=vpath.stem,
                             )
-                            # 하드섭 OCR 중간 단계에서 생성된 원어 단독 .smi 는 통합 .smi 완성 후 정리
-                            if "하드섭 OCR" in extracted.source_label:
-                                src_code = (extracted.language or "en").strip().lower()
-                                for suffix in (f".{src_code}.smi", f".{src_code}.srt"):
-                                    tmp_sidecar = vpath.parent / f"{vpath.stem}{suffix}"
-                                    tmp_sidecar.unlink(missing_ok=True)
-                            auto_saved_note = " · 같은 폴더에 한/영 통합 .SMI 자동 저장 완료"
+                            self._auto_saved_sidecar_paths.add(target_smi.resolve())
+                            # 이번 하드섭 OCR 작업에서 새로 생성한 임시 원어 사이드카만 정리
+                            for tmp_sidecar in getattr(extracted, "created_sidecar_paths", ()) or ():
+                                try:
+                                    Path(tmp_sidecar).unlink(missing_ok=True)
+                                except OSError:
+                                    pass
+                            auto_saved_note = f" · {target_smi.name} 자동 저장 완료"
                     except Exception as exc:
                         logger.warning("자막 번역 완료 후 SMI 자동 저장 실패: %s", exc)
                 gpu = get_gpu_status()
                 with self._cond:
                     self.status = LiveSessionStatus.COMPLETED
                     ahead = round(self._intervals.buffered_ahead(self.playback_sec), 1)
+                    fb_count = sum(1 for s in self._segments if getattr(s, "tier", "") == "fallback")
+                    fb_note = f" · 미번역 {fb_count}문장" if fb_count > 0 else ""
                     self._publish_locked(
                         {
                             "type": "status",
                             "session_id": self.session_id,
                             "status": self.status.value,
                             "message": (
-                                f"기존 자막 전체 번역 완료 (100% · {len(self._segments)}문장)"
+                                f"기존 자막 전체 번역 완료 (100% · {len(self._segments)}문장{fb_note})"
                                 f"{auto_saved_note or ' · .SMI/.SRT 저장 가능'}"
                             ),
+                            "fallback_count": fb_count,
                             "position_sec": round(self.playback_sec, 2),
                             "duration_sec": round(self.duration_sec, 2),
                             "buffer_mode": "full" if self._is_full_mode else "lookahead_3m",
@@ -3592,15 +3714,18 @@ class LivePlayerSession:
                         self.status = LiveSessionStatus.COMPLETED
                         ahead = round(self._intervals.buffered_ahead(self.playback_sec), 1)
                         cur_policy = self._current_policy_locked()
+                        fb_count = sum(1 for s in self._segments if getattr(s, "tier", "") == "fallback")
+                        fb_note = f" · 미번역 {fb_count}문장" if fb_count > 0 else ""
                         self._publish_locked(
                             {
                                 "type": "status",
                                 "session_id": self.session_id,
                                 "status": self.status.value,
                                 "message": (
-                                    f"전체 영상 자막 생성 완료 (100% · {len(self._segments)}문장) · "
+                                    f"전체 영상 자막 생성 완료 (100% · {len(self._segments)}문장{fb_note}) · "
                                     ".SMI/.SRT 저장 가능"
                                 ),
+                                "fallback_count": fb_count,
                                 "position_sec": round(self.playback_sec, 2),
                                 "duration_sec": round(self.duration_sec, 2),
                                 "buffer_mode": "full" if self._is_full_mode else "lookahead_3m",

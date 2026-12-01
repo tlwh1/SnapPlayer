@@ -10,17 +10,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import threading
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from config import ASR_PRESETS, AppSettings
 from core.domain.interfaces import SessionStateRepositoryInterface
 from core.domain.models import LivePlayerOptions, SavedSessionState, SubtitleSegment
+from core.infra.media.youtube_formats import extract_youtube_video_id
 from core.infra.translation.prompt_utils import glossary_digest
 from core.infra.subtitle.source_profile import build_subtitle_input_profile
 
@@ -150,6 +152,12 @@ def build_live_state_key(options: LivePlayerOptions, settings: Optional[AppSetti
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def recent_media_key(video_path: str) -> str:
+    if video_id := extract_youtube_video_id(video_path):
+        return f"youtube:{video_id}"
+    return os.path.normcase(os.path.abspath(video_path))
+
+
 class SqliteSessionStateRepository(SessionStateRepositoryInterface):
     """스레드 안전한 SQLite + zlib 압축 작업 상태 저장소."""
 
@@ -157,6 +165,8 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
         self._db_path = db_path
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._thumbnail_revision = 0
+        self._deleted_thumbnail_revisions: dict[str, int] = {}
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -166,6 +176,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS session_states (
@@ -176,11 +187,66 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                     segment_count INTEGER NOT NULL DEFAULT 0,
                     compressed_bytes INTEGER NOT NULL DEFAULT 0,
                     payload_zlib BLOB NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    recent_hidden INTEGER NOT NULL DEFAULT 0
                 )
                 """
             )
+            if "recent_hidden" not in {row[1] for row in conn.execute("PRAGMA table_info(session_states)")}:
+                conn.execute("ALTER TABLE session_states ADD COLUMN recent_hidden INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS recent_thumbnails (
+                    media_key TEXT PRIMARY KEY,
+                    image BLOB NOT NULL,
+                    uploader TEXT NOT NULL DEFAULT '',
+                    preview_ready INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
+            if "preview_ready" not in {row[1] for row in conn.execute("PRAGMA table_info(recent_thumbnails)")}:
+                conn.execute("ALTER TABLE recent_thumbnails ADD COLUMN preview_ready INTEGER NOT NULL DEFAULT 0")
             conn.commit()
+
+    def get_recent_thumbnail(
+        self,
+        video_path: str,
+        build: Optional[Callable[[], Optional[bytes]]] = None,
+        uploader: str = "",
+        *,
+        preview: bool = False,
+    ) -> Optional[bytes]:
+        key = recent_media_key(video_path)
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT image, uploader, preview_ready FROM recent_thumbnails WHERE media_key = ?", (key,)
+            ).fetchone()
+            if row:
+                if uploader and uploader != row[1]:
+                    conn.execute("UPDATE recent_thumbnails SET uploader = ? WHERE media_key = ?", (uploader, key))
+                if not preview or row[2] or build is None:
+                    return bytes(row[0])
+            if build is None:
+                return None
+            revision = (self._thumbnail_revision, self._deleted_thumbnail_revisions.get(key))
+
+        image = build()
+        with self._lock, self._connect() as conn:
+            if revision != (self._thumbnail_revision, self._deleted_thumbnail_revisions.get(key)):
+                return None
+            if image:
+                conn.execute(
+                    """
+                    INSERT INTO recent_thumbnails (media_key, image, uploader, preview_ready) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(media_key) DO UPDATE SET
+                        image = CASE WHEN excluded.preview_ready > preview_ready THEN excluded.image ELSE image END,
+                        uploader = COALESCE(NULLIF(excluded.uploader, ''), uploader),
+                        preview_ready = MAX(preview_ready, excluded.preview_ready)
+                    """,
+                    (key, image, uploader, int(preview)),
+                )
+            row = conn.execute("SELECT image FROM recent_thumbnails WHERE media_key = ?", (key,)).fetchone()
+            return bytes(row[0]) if row else None
 
     @staticmethod
     def _decode_row(state_key: str, row: tuple[Any, ...]) -> Optional[SavedSessionState]:
@@ -199,9 +265,11 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             if isinstance(iv, (list, tuple)) and len(iv) >= 2 and float(iv[1]) > float(iv[0])
         ]
         segments: list[SubtitleSegment] = []
+        raw_tiers = data.get("tiers") if isinstance(data.get("tiers"), dict) else {}
         for idx, item in enumerate(data.get("seg") or [], start=1):
             if not isinstance(item, (list, tuple)) or len(item) < 4:
                 continue
+            seg_tier = str(raw_tiers.get(str(idx - 1)) or "final").strip() or "final"
             segments.append(
                 SubtitleSegment(
                     index=idx,
@@ -211,6 +279,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                     translated_text=str(item[3]),
                     source_lang=src_lang,
                     target_lang=tgt_lang,
+                    tier=seg_tier,
                     speaker=str(item[4]) if len(item) >= 5 and item[4] else "",
                     speaker_gender=str(item[5]) if len(item) >= 6 and item[5] else "",
                     voice_id=str(item[6]) if len(item) >= 7 and item[6] else "",
@@ -382,6 +451,13 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             compact["sk"] = str(state.subtitle_source_kind).strip()
         if getattr(state, "subtitle_source_label", ""):
             compact["slb"] = str(state.subtitle_source_label).strip()
+        non_final_tiers = {
+            str(i): str(getattr(seg, "tier", "") or "").strip()
+            for i, seg in enumerate(state.segments)
+            if str(getattr(seg, "tier", "") or "").strip() not in ("", "final")
+        }
+        if non_final_tiers:
+            compact["tiers"] = non_final_tiers
         encoded = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         compressed = zlib.compress(encoded, level=6)
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -390,10 +466,18 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO session_states (
+                INSERT INTO session_states (
                     state_key, video_path, duration_sec, is_completed,
-                    segment_count, compressed_bytes, payload_zlib, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    segment_count, compressed_bytes, payload_zlib, updated_at, recent_hidden
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                ON CONFLICT(state_key) DO UPDATE SET
+                    video_path = excluded.video_path,
+                    duration_sec = excluded.duration_sec,
+                    is_completed = excluded.is_completed,
+                    segment_count = excluded.segment_count,
+                    compressed_bytes = excluded.compressed_bytes,
+                    payload_zlib = excluded.payload_zlib,
+                    updated_at = excluded.updated_at
                 """,
                 (
                     state.state_key,
@@ -427,6 +511,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 """
                 SELECT state_key, video_path, duration_sec, is_completed, segment_count, payload_zlib, updated_at
                 FROM session_states
+                WHERE recent_hidden = 0
                 ORDER BY updated_at DESC
                 LIMIT ?
                 """,
@@ -437,8 +522,10 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
         seen_paths: set[str] = set()
         for state_key, video_path, duration_sec, is_completed, seg_count, payload_blob, updated_at in rows:
             raw_path = str(video_path or "").strip()
-            norm_key = raw_path.lower()
-            if not raw_path or norm_key in seen_paths:
+            if not raw_path:
+                continue
+            norm_key = recent_media_key(raw_path)
+            if norm_key in seen_paths:
                 continue
             seen_paths.add(norm_key)
 
@@ -473,20 +560,87 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             )
             if len(results) >= max(1, int(limit)):
                 break
+        if results:
+            keys = [recent_media_key(item["video_path"]) for item in results]
+            placeholders = ",".join("?" for _ in keys)
+            with self._lock, self._connect() as conn:
+                uploaders = dict(conn.execute(
+                    f"SELECT media_key, uploader FROM recent_thumbnails WHERE media_key IN ({placeholders})", keys
+                ))
+            for item, key in zip(results, keys):
+                item["uploader"] = uploaders.get(key, "")
         return results
 
-    def delete_by_video_path(self, video_path: str) -> int:
-        """지정된 영상 경로/URL의 최근 기록을 삭제합니다."""
+    def _matching_video_paths_locked(self, conn: sqlite3.Connection, target: str) -> list[str]:
+        if video_id := extract_youtube_video_id(target):
+            rows = conn.execute(
+                "SELECT DISTINCT video_path FROM session_states WHERE instr(video_path, ?) > 0", (video_id,)
+            ).fetchall()
+            return [path for (path,) in rows if extract_youtube_video_id(path) == video_id]
+        rows = conn.execute(
+            "SELECT DISTINCT video_path FROM session_states WHERE lower(video_path) = lower(?)", (target,)
+        ).fetchall()
+        return [path for (path,) in rows]
+
+    def hide_recent_by_video_path(self, video_path: str) -> int:
+        """저장된 작업 상태(자막·교정본)는 유지한 채 최근 재생 목록 노출과 썸네일 캐시만 제거합니다."""
+        target = str(video_path or "").strip()
+        if not target:
+            return 0
+        key = recent_media_key(target)
+        with self._lock, self._connect() as conn:
+            matches = [(path,) for path in self._matching_video_paths_locked(conn, target)]
+            affected = 0
+            if matches:
+                cur = conn.executemany(
+                    "UPDATE session_states SET recent_hidden = 1 WHERE video_path = ? AND recent_hidden = 0",
+                    matches,
+                )
+                affected = int(cur.rowcount or 0)
+            conn.execute("DELETE FROM recent_thumbnails WHERE media_key = ?", (key,))
+            conn.commit()
+            self._deleted_thumbnail_revisions[key] = self._deleted_thumbnail_revisions.get(key, 0) + 1
+            return affected
+
+    def hide_all_recent(self) -> int:
+        """저장된 작업 상태는 보존하고 최근 재생 목록 노출과 썸네일 캐시만 모두 비웁니다."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("UPDATE session_states SET recent_hidden = 1 WHERE recent_hidden = 0")
+            conn.execute("DELETE FROM recent_thumbnails")
+            conn.commit()
+            self._thumbnail_revision += 1
+            self._deleted_thumbnail_revisions.clear()
+            return int(cur.rowcount or 0)
+
+    def unhide_recent(self, video_path: str) -> int:
+        """영상을 다시 열 때 최근 재생 목록에서 숨겨졌던 노출 상태를 복원합니다."""
         target = str(video_path or "").strip()
         if not target:
             return 0
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "DELETE FROM session_states WHERE lower(video_path) = lower(?)",
-                (target,),
+            matches = [(path,) for path in self._matching_video_paths_locked(conn, target)]
+            if not matches:
+                return 0
+            cur = conn.executemany(
+                "UPDATE session_states SET recent_hidden = 0 WHERE video_path = ? AND recent_hidden != 0",
+                matches,
             )
             conn.commit()
             return int(cur.rowcount or 0)
+
+    def delete_by_video_path(self, video_path: str) -> int:
+        """지정된 영상 경로/URL의 저장된 작업 상태와 최근 기록을 영구 삭제합니다."""
+        target = str(video_path or "").strip()
+        if not target:
+            return 0
+        key = recent_media_key(target)
+        with self._lock, self._connect() as conn:
+            matches = [(path,) for path in self._matching_video_paths_locked(conn, target)]
+            cur = conn.executemany("DELETE FROM session_states WHERE video_path = ?", matches) if matches else None
+            conn.execute("DELETE FROM recent_thumbnails WHERE media_key = ?", (key,))
+            conn.commit()
+            self._deleted_thumbnail_revisions[key] = self._deleted_thumbnail_revisions.get(key, 0) + 1
+            return int(cur.rowcount or 0) if cur is not None else 0
 
     def list_saved_videos(self, limit: int = 200) -> list[dict[str, Any]]:
         """저장된 모든 영상을 영상 경로 기준으로 묶어 메타·용량·진행률과 함께 반환합니다."""
@@ -602,5 +756,8 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
         """저장된 모든 최근 세션 기록을 비웁니다."""
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM session_states")
+            conn.execute("DELETE FROM recent_thumbnails")
             conn.commit()
+            self._thumbnail_revision += 1
+            self._deleted_thumbnail_revisions.clear()
             return int(cur.rowcount or 0)

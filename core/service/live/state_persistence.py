@@ -269,9 +269,11 @@ class LiveStatePersistence:
 
     def build_saved_state_locked(self, *, is_completed: Optional[bool] = None) -> SavedSessionState:
         s = self._s
-        dur = float(s.duration_sec)
-        intervals = s._intervals.as_tuples()
         segments = list(s._segments)
+        dur = float(s.duration_sec or 0.0)
+        if dur <= 0.0 and segments:
+            dur = max((float(seg.end_sec) for seg in segments), default=0.0)
+        intervals = s._intervals.as_tuples()
         comp_flag = (
             bool(is_completed)
             if is_completed is not None
@@ -355,24 +357,32 @@ class LiveStatePersistence:
             logger.warning("포터블 백업(.substream.json) 저장 실패 (%s): %s", s.session_id, exc)
             return None
 
-    def persist_state(self, *, is_completed: Optional[bool] = None) -> None:
+    def persist_state(self, *, is_completed: Optional[bool] = None, raise_on_error: bool = False) -> bool:
         """현재까지 확보된 구간·자막을 압축 저장소에 영구 저장하고 포터블 백업을 동기화합니다."""
         s = self._s
-        if not s._persistence_enabled:
-            return
+        db_attempted = False
+        db_saved = False
         with s._cond:
+            if not s._persistence_enabled:
+                return False
             snapshot = self.build_saved_state_locked(is_completed=is_completed)
             if snapshot.duration_sec <= 0 or (not snapshot.intervals and not snapshot.segments):
-                return
-        if s._state_repo is not None and s._state_key:
-            try:
-                comp_bytes = s._state_repo.save(snapshot)
-                s._last_persist_monotonic = time.monotonic()
-                with s._cond:
+                return False
+            if s._state_repo is not None and s._state_key:
+                db_attempted = True
+                try:
+                    comp_bytes = s._state_repo.save(snapshot)
+                    s._last_persist_monotonic = time.monotonic()
                     s.saved_compressed_bytes = int(comp_bytes)
-            except Exception as exc:
-                logger.warning("작업 상태 자동 저장 실패 (%s): %s", s.session_id, exc)
-        self.export_portable_backup(snapshot=snapshot)
+                    db_saved = int(comp_bytes) > 0
+                except Exception as exc:
+                    logger.warning("작업 상태 자동 저장 실패 (%s): %s", s.session_id, exc)
+                    if raise_on_error:
+                        raise
+        backup_path = self.export_portable_backup(snapshot=snapshot)
+        if db_attempted:
+            return db_saved
+        return backup_path is not None
 
     def maybe_persist_incremental(self, *, min_interval_sec: float = 4.0) -> None:
         """장편 청크/기존자막 처리 중 중간 진행률(구간·세그먼트)을 주기적으로 체크포인트 저장합니다."""
