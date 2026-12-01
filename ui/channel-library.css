@@ -9,11 +9,11 @@
 
 #channelProfileMenu,
 .channel-library {
-  color: var(--gray-50, #f2f4f9);
-  background: var(--surface-2, #191b21);
-  border: 1px solid var(--line-2, #343743);
-  border-radius: 12px;
-  box-shadow: 0 12px 38px #0008;
+  color: var(--gray-50);
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
 }
 
 #channelProfileMenu {
@@ -22,7 +22,7 @@
   margin: 0;
   width: min(212px, calc(100vw - 16px));
   padding: 5px;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   font-size: 12px;
   line-height: 1.35;
 }
@@ -35,13 +35,13 @@
 
 .channel-profile-heading {
   padding: 5px 6px 7px;
-  border-bottom: 1px solid var(--line-2, #343743);
+  border-bottom: 1px solid var(--line-2);
   margin-bottom: 4px;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 
-.channel-profile-heading small { display: block; color: #b5bdd0; font-weight: 400; }
+.channel-profile-heading small { display: block; color: var(--text-2); font-weight: 400; }
 #channelProfileMenu .channel-library-avatar { flex-basis: 23px; width: 23px; height: 23px; }
 
 .channel-library-avatar {
@@ -53,7 +53,7 @@
   place-items: center;
   overflow: hidden;
   border-radius: 50%;
-  background: #354369;
+  background: var(--accent-800);
 }
 
 .channel-library-avatar img {
@@ -68,9 +68,9 @@
 .channel-library button,
 .channel-library select {
   color: inherit;
-  background: var(--surface-3, #252832);
-  border: 1px solid var(--line-2, #343743);
-  border-radius: 7px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
   padding: 7px 10px;
   font: inherit;
 }
@@ -87,26 +87,26 @@
 
 #channelProfileMenu button:hover:enabled,
 #channelProfileMenu button:focus-visible {
-  background: #263b62;
+  background: var(--accent-800);
 }
 
 .channel-library :disabled, #channelProfileMenu :disabled { opacity: .55; }
 
 .channel-library {
-  --explore-background: #17191d;
-  --explore-field: #202329;
-  --explore-rule: #30343c;
-  --explore-faint: #aeb5c2;
-  --explore-hover: #ffffff0c;
-  --explore-selection: #303744;
-  --explore-accent: #ff5863;
+  --explore-background: var(--surface-1);
+  --explore-field: var(--surface-2);
+  --explore-rule: var(--line-2);
+  --explore-faint: var(--text-2);
+  --explore-hover: rgb(var(--gray-0-rgb) / 0.05);
+  --explore-selection: var(--surface-3);
+  --explore-accent: var(--red-400);
   --explore-inset: clamp(14px, 2.4vw, 26px);
   width: min(1040px, calc(100vw - 28px));
   height: min(760px, 86dvh);
   max-height: calc(100dvh - 28px);
   box-sizing: border-box;
   padding: 0 var(--explore-inset) 12px;
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: var(--explore-background);
   color-scheme: dark;
   overflow: hidden;
@@ -114,7 +114,7 @@
 
 .channel-library[open] { display: flex; flex-direction: column; }
 .channel-library > :not(.channel-library-grid) { flex: 0 0 auto; }
-.channel-library::backdrop { background: #090b1280; }
+.channel-library::backdrop { background: rgb(var(--gray-1000-rgb) / 0.5); }
 
 .channel-library header, .channel-library-tools, .channel-library-tabs {
   display: flex;
@@ -147,12 +147,12 @@
 .channel-library select { width: auto; max-width: min(100%, 240px); min-height: 31px; }
 .channel-library :is(.channel-library-tools, .youtube-search-tools, .youtube-account-tools) :is(button, select) {
   padding: 5px 9px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   border-color: var(--explore-rule);
   background: var(--explore-field);
   font-size: 12px;
 }
-.channel-library :is(button, select, input):focus-visible { outline: 2px solid #8ab9ff; outline-offset: 2px; }
+.channel-library :is(button, select, input):focus-visible { outline: 2px solid var(--accent-300); outline-offset: 2px; }
 .channel-library button:hover:enabled { background: var(--explore-hover); }
 .channel-library-status { color: var(--explore-faint); margin-block: 10px; font-size: 11px; }
 .channel-library-status:empty { display: none; }
@@ -174,7 +174,7 @@
   padding: 0 0 5px;
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   align-content: start;
   text-align: left;
   min-width: 0;
@@ -182,7 +182,7 @@
   width: 100%;
 }
 .channel-library-grid .youtube-video-card:hover:enabled { outline: 1px solid var(--explore-rule); outline-offset: 3px; }
-.channel-library-grid .youtube-video-card:focus-visible { outline: 2px solid #8ab9ff; outline-offset: 2px; }
+.channel-library-grid .youtube-video-card:focus-visible { outline: 2px solid var(--accent-300); outline-offset: 2px; }
 
 .youtube-video-tile { position: relative; min-width: 0; }
 .channel-library .youtube-video-save {
@@ -195,14 +195,14 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border: 1px solid #ffffff35;
-  border-radius: 6px;
-  color: #fff;
-  background: #111318e8;
+  border: 1px solid rgb(var(--gray-0-rgb) / 0.21);
+  border-radius: var(--r-sm);
+  color: var(--gray-0);
+  background: rgb(var(--gray-925-rgb) / 0.91);
   font-size: 17px;
 }
 .channel-library .youtube-video-save:hover:enabled,
-.channel-library .youtube-video-save.is-saved { color: #ffe18c; background: #17191e; }
+.channel-library .youtube-video-save.is-saved { color: var(--yellow-200); background: var(--surface-1); }
 .favorite-channel-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -210,7 +210,7 @@
   align-items: center;
   padding: 8px;
   border: 1px solid var(--explore-rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .channel-library .favorite-channel-card button { font-size: 12px; }
 .channel-library .favorite-channel-card button:first-child {
@@ -230,7 +230,7 @@
   display: block;
   overflow: hidden;
   aspect-ratio: 16 / 9;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--explore-field);
 }
 .youtube-video-artwork img {
@@ -250,14 +250,14 @@
   position: absolute;
   z-index: 1;
   padding: 2px 5px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   font-size: 10px;
   font-weight: 700;
-  color: #fff;
-  background: #101217ed;
+  color: var(--gray-0);
+  background: rgb(var(--gray-925-rgb) / 0.93);
 }
 .youtube-video-duration { inset: auto 6px 6px auto; font-variant-numeric: tabular-nums; }
-.youtube-video-kind { inset: 6px auto auto 6px; color: #f3e5e7; }
+.youtube-video-kind { inset: 6px auto auto 6px; color: var(--pink-200); }
 .channel-library-grid strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -280,8 +280,8 @@
   place-items: center;
   width: 17px;
   height: 12px;
-  border-radius: 4px;
-  background: #df3048;
+  border-radius: var(--r-xs);
+  background: var(--red-500);
 }
 .youtube-play-mark::after {
   content: "";
@@ -290,7 +290,7 @@
   margin-left: 1px;
   border: 3px solid transparent;
   border-right: 0;
-  border-left: 5px solid white;
+  border-left: 5px solid var(--gray-0);
 }
 .youtube-search-form, .youtube-search-tools {
   display: flex;
@@ -303,7 +303,7 @@
   min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--explore-rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   color: inherit;
   background: var(--explore-field);
   font: inherit;
@@ -314,7 +314,7 @@
   flex: 0 0 auto;
   padding-inline: 12px;
   white-space: nowrap;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border-color: var(--explore-rule);
   background: var(--explore-field);
   font-size: 12px;
@@ -322,7 +322,7 @@
 }
 .channel-library .youtube-search-form button:hover:enabled { background: var(--explore-selection); }
 .channel-library .youtube-search-form :is(input, button):focus-visible {
-  outline: 1px solid #8ab9ff;
+  outline: 1px solid var(--accent-300);
   outline-offset: -2px;
 }
 .youtube-explore-tabs { flex-wrap: wrap; column-gap: 17px; row-gap: 0; border-bottom: 1px solid var(--explore-rule); }
@@ -335,10 +335,10 @@
   color: var(--explore-faint);
   font-size: 13px;
 }
-.youtube-explore-tabs button[aria-pressed="true"] { border-bottom-color: var(--explore-accent); color: #fff; font-weight: 650; }
-.channel-library-tools .channel-library-tabs { gap: 2px; padding: 2px; background: var(--explore-field); border-radius: 6px; }
+.youtube-explore-tabs button[aria-pressed="true"] { border-bottom-color: var(--explore-accent); color: var(--gray-0); font-weight: 650; }
+.channel-library-tools .channel-library-tabs { gap: 2px; padding: 2px; background: var(--explore-field); border-radius: var(--r-sm); }
 .channel-library .channel-library-tools [data-tab] { border-color: transparent; background: transparent; color: var(--explore-faint); }
-.channel-library .channel-library-tools [data-tab][aria-pressed="true"] { background: var(--explore-selection); color: #fff; }
+.channel-library .channel-library-tools [data-tab][aria-pressed="true"] { background: var(--explore-selection); color: var(--gray-0); }
 .youtube-search-tools { flex-wrap: wrap; }
 .youtube-search-tools label { font-size: 12px; }
 .channel-library [hidden] { display: none; }
@@ -352,20 +352,20 @@
 }
 .youtube-account-tools:not(.is-disconnected) { gap: 4px 9px; padding-bottom: 6px; border-bottom: 1px solid var(--explore-rule); }
 .channel-library .youtube-account-tools:not(.is-disconnected) > button { border-color: transparent; background: transparent; color: var(--explore-faint); }
-.channel-library .youtube-account-tools:not(.is-disconnected) > button:hover:enabled { background: var(--explore-hover); color: white; }
+.channel-library .youtube-account-tools:not(.is-disconnected) > button:hover:enabled { background: var(--explore-hover); color: var(--gray-0); }
 .youtube-account-tools.is-disconnected {
   justify-content: center;
   margin: clamp(16px, 6vh, 58px) auto 10px;
   width: min(470px, 100%);
   padding: 20px;
   box-sizing: border-box;
-  border: 1px solid var(--line-2, #343743);
-  border-radius: 14px;
-  background: #ffffff06;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: rgb(var(--gray-0-rgb) / 0.03);
   text-align: center;
 }
 .youtube-account-intro { flex: 1 1 100%; min-width: 0; color: var(--explore-faint); }
-.youtube-account-intro h3 { margin: 8px 0; color: var(--gray-50, #f2f4f9); font-size: 17px; }
+.youtube-account-intro h3 { margin: 8px 0; color: var(--gray-50); font-size: 17px; }
 .youtube-account-intro p { margin: 0; font-size: 13px; line-height: 1.55; }
 .youtube-account-intro.is-connected { display: flex; align-items: center; gap: 8px; flex-basis: 210px; }
 .youtube-account-intro.is-connected > .youtube-play-mark { display: none; }
@@ -374,9 +374,9 @@
 .youtube-account-intro.is-connected .youtube-account-actions { margin-top: 0; }
 .youtube-account-actions:has(> :not([hidden])) { min-height: 24px; }
 .youtube-account-actions:not(:has(> :not([hidden]))) { display: none; }
-.youtube-account-actions a { color: #adcfff; font-size: 12px; text-underline-offset: 3px; }
-.youtube-account-actions [data-account-connect] { background: #2e67bb; border-color: transparent; color: white; }
-.youtube-account-actions [data-account-connect]:hover:enabled { background: #3977cf; }
+.youtube-account-actions a { color: var(--accent-200); font-size: 12px; text-underline-offset: 3px; }
+.youtube-account-actions [data-account-connect] { background: var(--accent-600); border-color: transparent; color: var(--gray-0); }
+.youtube-account-actions [data-account-connect]:hover:enabled { background: var(--accent-500); }
 @media (max-width: 1250px) {
   .youtube-explore-btn span { display: none; }
 }
@@ -395,7 +395,7 @@
   min-width: 0;
   padding: 5px 8px;
   border: 1px solid var(--explore-rule);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   color: inherit;
   background: var(--explore-field);
   font: inherit;
@@ -403,7 +403,7 @@
 }
 .channel-library .favorite-library-tools button[aria-pressed="true"] {
   background: var(--explore-selection);
-  border-color: #7485a1;
+  border-color: rgb(var(--accent-400-rgb) / 0.65);
 }
 
 .favorite-editor {
@@ -412,15 +412,15 @@
   padding: 18px;
   overflow: auto;
   box-sizing: border-box;
-  border: 1px solid #414653;
-  border-radius: 10px;
-  color: #f2f4f9;
-  background: #1b1e24;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  color: var(--gray-50);
+  background: var(--surface-2);
   color-scheme: dark;
 }
-.favorite-editor::backdrop { background: #090b12a0; }
+.favorite-editor::backdrop { background: rgb(var(--gray-1000-rgb) / 0.63); }
 .favorite-editor h2 { margin: 0 0 11px; font-size: 16px; }
-.favorite-editor p { margin: 0; color: #bac0cd; font-size: 12px; overflow-wrap: anywhere; }
+.favorite-editor p { margin: 0; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
 .favorite-editor-item { padding-block: 3px; }
 .favorite-editor-body { display: grid; gap: 12px; }
 .favorite-editor-groups { display: grid; gap: 4px; max-height: 34dvh; overflow-y: auto; }
@@ -431,14 +431,14 @@
 .favorite-editor-row select { max-width: 100%; }
 .favorite-editor-actions { justify-content: flex-end; }
 .favorite-editor :is(button, select, input[type="text"]) {
-  border: 1px solid #3b404b;
-  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
   padding: 6px 9px;
   color: inherit;
-  background: #242833;
+  background: var(--surface-3);
   font: inherit;
   font-size: 12px;
 }
-.favorite-editor :is(button, input, select):focus-visible { outline: 2px solid #8ab9ff; outline-offset: 2px; }
-.favorite-editor .favorite-editor-primary { background: #2e67bb; border-color: #447acd; }
+.favorite-editor :is(button, input, select):focus-visible { outline: 2px solid var(--accent-300); outline-offset: 2px; }
+.favorite-editor .favorite-editor-primary { background: var(--accent-600); border-color: var(--accent-500); }
 .favorite-editor button[hidden] { display: none; }

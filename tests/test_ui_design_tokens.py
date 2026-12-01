@@ -27,15 +27,16 @@ def test_tokens_css_and_local_font_exist_and_loaded_first() -> None:
 
 
 def test_style_css_has_no_hardcoded_color_literals() -> None:
-    style_css = (UI_DIR / "style.css").read_text(encoding="utf-8")
-    code_only = _strip_css_comments(style_css)
+    for css_name in ("style.css", "channel-library.css"):
+        css_text = (UI_DIR / css_name).read_text(encoding="utf-8")
+        code_only = _strip_css_comments(css_text)
 
-    hex_matches = re.findall(r"#[0-9a-fA-F]{3,8}\b", code_only)
-    rgb_matches = re.findall(r"rgba?\(\s*\d+", code_only)
+        hex_matches = re.findall(r"#[0-9a-fA-F]{3,8}\b", code_only)
+        rgb_matches = re.findall(r"rgba?\(\s*\d+", code_only)
 
-    assert not hex_matches, f"style.css에 하드코딩 hex 색상이 남아있습니다: {hex_matches[:10]}"
-    assert not rgb_matches, f"style.css에 하드코딩 rgb/rgba 숫자가 남아있습니다: {rgb_matches[:10]}"
-    assert "Pretendard" not in code_only, "style.css의 font-family는 var(--font-sans) 토큰을 사용해야 합니다."
+        assert not hex_matches, f"{css_name}에 하드코딩 hex 색상이 남아있습니다: {hex_matches[:10]}"
+        assert not rgb_matches, f"{css_name}에 하드코딩 rgb/rgba 숫자가 남아있습니다: {rgb_matches[:10]}"
+        assert "Pretendard" not in code_only, f"{css_name}의 font-family는 var(--font-sans) 토큰을 사용해야 합니다."
 
 
 def test_ui_has_no_slop_emojis_and_keeps_empty_stage_actions() -> None:
