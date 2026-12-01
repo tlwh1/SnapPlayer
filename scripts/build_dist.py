@@ -49,11 +49,19 @@ def _ignore_filter(_dir: str, names: list[str]) -> set[str]:
     return ignored
 
 
+STAGING_PARENT_NAMES = frozenset({"build", "dist", "tmp"})
+
+
 def _is_unsafe_clean_target(target: Path) -> str | None:
     resolved = target.expanduser().resolve()
     root_resolved = ROOT_DIR.expanduser().resolve()
-    if resolved == root_resolved or resolved in root_resolved.parents or root_resolved in resolved.parents:
-        return f"소스 체크아웃 루트 또는 상위·하위 경로는 --clean으로 초기화할 수 없습니다: {target}"
+    if resolved == root_resolved or resolved in root_resolved.parents:
+        return f"소스 체크아웃 루트 또는 상위 경로는 --clean으로 초기화할 수 없습니다: {target}"
+    if root_resolved in resolved.parents:
+        rel_parts = resolved.relative_to(root_resolved).parts
+        # DEPLOYMENT.md 권장 build/<릴리스> 등 스테이징 하위 경로(build/dist/tmp)만 허용하고 소스/데이터 폴더는 차단
+        if len(rel_parts) < 2 or rel_parts[0].lower() not in STAGING_PARENT_NAMES:
+            return f"허용된 스테이징 폴더(build/dist/tmp) 밖의 체크아웃 하위 경로는 --clean으로 초기화할 수 없습니다: {target}"
     for marker in (".git", "tests", ".venv"):
         if (resolved / marker).exists():
             return f"개발/가상환경 디렉터리({marker})가 포함된 폴더는 --clean으로 초기화할 수 없습니다: {target}"

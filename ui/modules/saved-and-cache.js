@@ -611,7 +611,18 @@ async function deleteSavedVideoPaths(paths, singleTitle = "") {
     renderRecentVideosMenu();
     if (data.stats) renderSystemCacheStats(data.stats);
     renderSavedVideosList();
-    showToast("저장 기록 삭제 완료", `${targets.length}개 영상 (${data.deleted_count || 0}건 작업) 삭제되었습니다.`);
+    const failedFiles = Array.isArray(data.failed_files) ? data.failed_files.filter(Boolean) : [];
+    if (failedFiles.length > 0) {
+      const preview = failedFiles.slice(0, 2).join(", ");
+      const suffix = failedFiles.length > 2 ? ` 외 ${failedFiles.length - 2}건` : "";
+      showToast(
+        "일부 백업 파일 삭제 실패",
+        `DB 기록은 정리됐지만 잠금/권한 문제로 삭제하지 못한 파일이 있습니다: ${preview}${suffix}`,
+        true,
+      );
+    } else {
+      showToast("저장 기록 삭제 완료", `${targets.length}개 영상 (${data.deleted_count || 0}건 작업) 삭제되었습니다.`);
+    }
   } catch (err) {
     showToast("삭제 실패", err.message || "처리 중 오류가 발생했습니다.", true);
   }

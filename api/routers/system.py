@@ -286,6 +286,7 @@ def delete_saved_videos(req: DeleteSavedVideosRequest) -> dict[str, Any]:
 
     deleted_count = 0
     deleted_paths: list[str] = []
+    failed_files: list[str] = []
     seen: set[str] = set()
     for raw_path in req.paths:
         clean = str(raw_path or "").strip()
@@ -293,7 +294,13 @@ def delete_saved_videos(req: DeleteSavedVideosRequest) -> dict[str, Any]:
         if not clean or low in seen:
             continue
         seen.add(low)
-        removed = int(srv.player_manager.delete_saved_session(video_path=clean) or 0)
+        removed = int(
+            srv.player_manager.delete_saved_session(
+                video_path=clean,
+                failed_paths=failed_files,
+            )
+            or 0
+        )
         removed_ch = int(srv.chapter_repo.delete(clean) or 0)
         deleted_count += removed
         if removed > 0 or removed_ch > 0:
@@ -305,9 +312,10 @@ def delete_saved_videos(req: DeleteSavedVideosRequest) -> dict[str, Any]:
     for item in items:
         item["chapter_variants"] = variants_map.get(str(item.get("video_path") or ""), [])
     return {
-        "ok": True,
+        "ok": len(failed_files) == 0,
         "deleted_count": deleted_count,
         "deleted_paths": deleted_paths,
+        "failed_files": failed_files,
         "items": items,
         "stats": srv.storage_cache_service.get_stats(),
     }

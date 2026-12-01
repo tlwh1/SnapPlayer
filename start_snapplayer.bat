@@ -13,7 +13,12 @@ if not exist ".venv\Scripts\python.exe" (
     if errorlevel 1 (
         set "NEED_SETUP=1"
     ) else (
-        echo ok>".venv\.snapplayer_installed"
+        ".venv\Scripts\python.exe" "scripts\setup_runtime.py" --check >nul 2>&1
+        if errorlevel 1 (
+            set "NEED_SETUP=1"
+        ) else (
+            echo ok>".venv\.snapplayer_installed"
+        )
     )
 )
 

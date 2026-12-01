@@ -76,8 +76,9 @@ def test_build_distribution_bundles_local_oauth_client_without_user_token(tmp_pa
     assert not (target / "data" / "webview_profile" / "youtube-account.dpapi").exists()
 
 
-def test_build_distribution_clean_rejects_source_and_unsafe_dirs(tmp_path: Path) -> None:
+def test_build_distribution_clean_rejects_source_and_unsafe_dirs(tmp_path: Path, monkeypatch) -> None:
     import pytest
+    import scripts.build_dist as bd
 
     unsafe = tmp_path / "unsafe_checkout"
     unsafe.mkdir()
@@ -96,6 +97,26 @@ def test_build_distribution_clean_rejects_source_and_unsafe_dirs(tmp_path: Path)
     res2 = build_distribution(safe_stage, clean=True, include_oauth=False)
     assert res2["file_count"] > 10
 
+    # 체크아웃 내부 build/<릴리스> 스테이징 경로도 센티넬이 있으면 2회차 --clean 재빌드 허용,
+    # 반면 build/ 외 소스 하위 폴더(core/ 등)는 차단
+    fake_root = tmp_path / "repo_checkout"
+    (fake_root / "api").mkdir(parents=True)
+    (fake_root / "core" / "stage").mkdir(parents=True)
+    (fake_root / "core" / "stage" / ".snapplayer-dist").write_text("x\n", encoding="utf-8")
+    (fake_root / "ui").mkdir(parents=True)
+    (fake_root / "pyproject.toml").write_text('[project]\nname="snapplayer"\nversion="0.3.0"\n', encoding="utf-8")
+    (fake_root / "desktop_app.py").write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(bd, "ROOT_DIR", fake_root)
+
+    with pytest.raises(RuntimeError):
+        bd.build_distribution(fake_root / "core" / "stage", clean=True, include_oauth=False)
+
+    repo_build_stage = fake_root / "build" / "SnapPlayer-v0.3.0"
+    bd.build_distribution(repo_build_stage, clean=False, include_oauth=False)
+    assert (repo_build_stage / ".snapplayer-dist").is_file()
+    res_repo_clean = bd.build_distribution(repo_build_stage, clean=True, include_oauth=False)
+    assert res_repo_clean["file_count"] > 0
+
 
 def test_windows_install_and_start_scripts_guard_py_cmd_and_partial_venv() -> None:
     root = Path(__file__).resolve().parent.parent
@@ -106,4 +127,6 @@ def test_windows_install_and_start_scripts_guard_py_cmd_and_partial_venv() -> No
     assert "!PY_CMD! -m venv .venv" in install_bat
     assert ".snapplayer_installed" in install_bat
     assert ".snapplayer_installed" in start_bat
+    assert "setup_runtime.py" in start_bat
+    assert "--check" in start_bat
 

@@ -504,3 +504,33 @@ test("SnapI18n translates empty stage, clipboard rows, and language selects in E
   ctx.renderLocalModelOptions();
   assert.equal(state.localLlmModel, "17slever17/translate-gemma-4-sub-e2b-GGUF");
 });
+
+test("deleteSavedVideoPaths surfaces warning toast when portable backup unlink reports failed_files", async () => {
+  const toasts = [];
+  const { ctx } = bootApp({
+    fetchImpl: async (url) => {
+      if (String(url).includes("/api/system/saved-videos/delete")) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: false,
+            deleted_count: 1,
+            failed_files: ["D:/Videos/clip.substream.json"],
+            items: [],
+            stats: null,
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+  });
+  ctx.showAppConfirm = async () => true;
+  ctx.renderRecentVideosMenu = () => {};
+  ctx.showToast = (title, message, isError) => {
+    toasts.push({ title, message, isError: Boolean(isError) });
+  };
+  await ctx.deleteSavedVideoPaths(["D:/Videos/clip.mp4"], "clip");
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].isError, true);
+  assert.match(toasts[0].message, /clip\.substream\.json/);
+});

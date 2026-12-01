@@ -621,6 +621,7 @@ class LivePlayerManager:
         *,
         video_path: Optional[str] = None,
         clear_all: bool = False,
+        failed_paths: Optional[list[str]] = None,
     ) -> int:
         """저장된 작업 상태(자막·교정본·포터블 백업)를 영구 삭제하고 활성 세션 자동 저장을 비활성화합니다."""
         backup_targets: list[tuple[Path, Optional[str]]] = []
@@ -643,7 +644,11 @@ class LivePlayerManager:
                         backup_targets.append((Path(raw_vp), item.get("media_title")))
             removed_backups = 0
             for vp, title in backup_targets:
-                removed_backups += delete_substream_backup(vp, media_title=title)
+                removed_backups += delete_substream_backup(
+                    vp,
+                    media_title=title,
+                    failed_paths=failed_paths,
+                )
             clear_fn = getattr(self._state_repo, "clear_all", None)
             db_removed = int(clear_fn()) if callable(clear_fn) else 0
             return db_removed or removed_backups
@@ -653,7 +658,11 @@ class LivePlayerManager:
             if raw_vp and not raw_vp.startswith(("http://", "https://")):
                 backup_targets.append((Path(raw_vp), None))
             for vp, title in backup_targets:
-                removed_backups += delete_substream_backup(vp, media_title=title)
+                removed_backups += delete_substream_backup(
+                    vp,
+                    media_title=title,
+                    failed_paths=failed_paths,
+                )
             del_fn = getattr(self._state_repo, "delete_by_video_path", None)
             db_removed = int(del_fn(video_path)) if callable(del_fn) else 0
             return db_removed or removed_backups
@@ -774,9 +783,12 @@ class LivePlayerManager:
         if session is None:
             raise KeyError(f"플레이어 세션을 찾을 수 없습니다: {session_id}")
 
-        if edited_segments is not None:
-            session.update_edited_segments(edited_segments)
-        segments = shift_segments_by_offset(session.get_segments_sorted(), offset_sec)
+        source_segs = (
+            sorted(edited_segments, key=lambda s: (s.start_sec, s.end_sec))
+            if edited_segments is not None
+            else session.get_segments_sorted()
+        )
+        segments = shift_segments_by_offset(source_segs, offset_sec)
         if not segments:
             raise ValueError("병합할 자막이 아직 생성되지 않았습니다.")
 

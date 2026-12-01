@@ -226,8 +226,8 @@ class BatchQueueState:
             }
 
     def publish(self) -> None:
-        snap = self.snapshot()
         with self.lock:
+            snap = self.snapshot()
             for sub in list(self.subscribers):
                 sub.put(snap)
 
@@ -238,8 +238,8 @@ class BatchQueueState:
 
     def add_subscriber(self) -> thread_queue.Queue[Optional[dict[str, Any]]]:
         q: thread_queue.Queue[Optional[dict[str, Any]]] = thread_queue.Queue()
-        snap = self.snapshot()
         with self.lock:
+            snap = self.snapshot()
             q.put(snap)
             if self.status in {"completed", "partial_failed", "cancelled"}:
                 q.put(None)
@@ -508,7 +508,6 @@ class BatchQueueManager:
                                 qstate.active_item_id = None
                         qstate.publish()
 
-                should_close = False
                 with qstate.lock:
                     has_pending = any(it.status in {"queued", "running"} for it in qstate.items)
                     if (
@@ -517,10 +516,10 @@ class BatchQueueManager:
                         and not has_pending
                         and qstate.status in {"completed", "partial_failed", "cancelled"}
                     ):
-                        should_close = True
-                if should_close:
-                    qstate.publish()
-                    qstate.close_subscribers()
+                        # 스냅샷 발행과 기존 구독자 종료를 동일 락 안에서 원자 처리해
+                        # 종료 직후 append_items()/add_subscriber()가 연 새 SSE를 닫지 않도록 함
+                        qstate.publish()
+                        qstate.close_subscribers()
         finally:
             with qstate.lock:
                 if qstate.worker is cur_thread:

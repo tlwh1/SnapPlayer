@@ -52,6 +52,7 @@ def delete_substream_backup(
     video_path: Path | str,
     *,
     media_title: Optional[str] = None,
+    failed_paths: Optional[list[str]] = None,
 ) -> int:
     """로컬 영상 폴더의 `.substream.json` 및 아카이브 백업 파일을 삭제합니다."""
     vpath = Path(video_path)
@@ -69,13 +70,23 @@ def delete_substream_backup(
             safe_t = sanitize_media_title(media_title, fallback="")
             if safe_t:
                 stems.add(safe_t)
+        backup_stem_suffix = (
+            BACKUP_FILE_SUFFIX[:-5]
+            if BACKUP_FILE_SUFFIX.endswith(".json")
+            else BACKUP_FILE_SUFFIX
+        )
         for st in [s for s in stems if s]:
             cand = resolved.parent / f"{st}{BACKUP_FILE_SUFFIX}"
             if cand.is_file():
                 targets.add(cand)
-            for archived in resolved.parent.glob(f"{st}.saved-*.json"):
-                if archived.is_file():
-                    targets.add(archived)
+            # save_substream_backup는 backup_path.stem(= {stem}.substream) 기준으로 아카이브를 생성함
+            for pattern in (
+                f"{st}{backup_stem_suffix}.saved-*.json",
+                f"{st}.saved-*.json",
+            ):
+                for archived in resolved.parent.glob(pattern):
+                    if archived.is_file():
+                        targets.add(archived)
 
     removed = 0
     for p in targets:
@@ -84,8 +95,12 @@ def delete_substream_backup(
                 if p.exists():
                     p.unlink()
                     removed += 1
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.warning("포터블 백업 삭제 실패 (%s): %s", p, exc)
+                if failed_paths is not None:
+                    text = str(p)
+                    if text not in failed_paths:
+                        failed_paths.append(text)
     return removed
 
 
@@ -199,6 +214,7 @@ def save_substream_backup(
     video_filename: Optional[str] = None,
     subtitle_input_profile: Optional[dict[str, bool]] = None,
     backup_revision: Optional[int] = None,
+    writer_session_id: str = "",
 ) -> Path:
     """세션의 자막·화자·성별·성우·발화 타이밍 메타데이터를 `.substream.json`으로 원자 저장합니다."""
     edited_set = {int(idx) for idx in (user_edited_indices or ())}
@@ -242,9 +258,11 @@ def save_substream_backup(
     doc: dict[str, Any] = {
         "schema_version": BACKUP_SCHEMA_VERSION,
         "backup_revision": int(backup_revision) if backup_revision is not None else 0,
+        "writer_session_id": str(writer_session_id or ""),
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "media": {
             "filename": video_filename or Path(str(state.video_path or "")).name,
+            "state_key": str(state.state_key or ""),
             "source_hash": (
                 hashlib.sha256(str(state.video_path or "").strip().lower().encode("utf-8")).hexdigest()[:16]
                 if str(state.video_path or "").strip()
@@ -288,6 +306,7 @@ def save_substream_backup(
                 backup_revision is not None
                 and isinstance(previous, dict)
                 and str((previous.get("media") or {}).get("state_key") or "") == str(state.state_key or "")
+                and str(previous.get("writer_session_id") or "") == str(writer_session_id or "")
             ):
                 try:
                     prev_rev = int(previous.get("backup_revision") or 0)

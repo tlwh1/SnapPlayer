@@ -806,3 +806,237 @@ def test_batch_queue_restarted_worker_keeps_new_sse_subscribers_open() -> None:
     assert events[-1]["completed"] == 2
 
 
+def test_mux_session_video_does_not_overwrite_session_or_db_segments(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import types
+    import core.service.live.manager as live_mgr_mod
+    from core.service.live.manager import LivePlayerManager
+
+    video_path = tmp_path / "sample.mp4"
+    video_path.write_bytes(b"fake-video")
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    mgr = LivePlayerManager(settings)
+
+    orig_seg = SubtitleSegment(1, 0.5, 2.5, "Original", "원본 자막")
+    session = mgr.create_session(
+        LivePlayerOptions(video_path=video_path, source_lang="en", target_lang="ko"),
+        auto_start=False,
+    )
+    session.duration_sec = 10.0
+    session._intervals.add(0.0, 3.0)
+    session._segments = [orig_seg]
+    session._persist_state(is_completed=True)
+
+    captured: dict[str, object] = {}
+
+    def _fake_mux_segments_into_video(src_video, segments, out_dir, **_kwargs):
+        captured["muxed_texts"] = [s.translated_text for s in segments]
+        out = Path(out_dir) / "sample_sub.mp4"
+        out.write_bytes(b"muxed")
+        return types.SimpleNamespace(output_path=out)
+
+    monkeypatch.setattr(live_mgr_mod, "mux_segments_into_video", _fake_mux_segments_into_video)
+
+    temp_edited = [SubtitleSegment(1, 0.5, 2.5, "Original", "임시 오프셋 병합본")]
+    out_path = mgr.mux_session_video(
+        session.session_id,
+        edited_segments=temp_edited,
+        save_next_to_video=True,
+    )
+
+    assert out_path.is_file()
+    assert captured["muxed_texts"] == ["임시 오프셋 병합본"]
+    assert [s.translated_text for s in session.get_segments_sorted()] == ["원본 자막"]
+    reloaded = mgr._state_repo.load(session._state_key or "")
+    assert reloaded is not None
+    assert [s.translated_text for s in reloaded.segments] == ["원본 자막"]
+
+
+def test_save_substream_backup_blocks_reverse_revision_within_session_and_allows_app_restart(
+    tmp_path: Path,
+) -> None:
+    import json
+    from core.domain.models import SavedSessionState, SubtitleSegment
+    from core.infra.subtitle.portable_backup import save_substream_backup
+
+    backup_path = tmp_path / "clip.substream.json"
+
+    def _state(text: str) -> SavedSessionState:
+        return SavedSessionState(
+            state_key="state-key-xyz",
+            video_path=str(tmp_path / "clip.mp4"),
+            duration_sec=10.0,
+            playback_sec=0.0,
+            detected_language="en",
+            source_lang="en",
+            target_lang="ko",
+            intervals=[(0.0, 10.0)],
+            segments=[SubtitleSegment(1, 0.5, 2.0, "Hi", text)],
+            is_completed=True,
+            has_user_edits=True,
+        )
+
+    save_substream_backup(backup_path, _state("rev5"), backup_revision=5, writer_session_id="sess-1")
+    # 같은 세션의 더 낮은 리비전(5 -> 2)은 덮어쓰지 않고 무시
+    save_substream_backup(backup_path, _state("stale-rev2"), backup_revision=2, writer_session_id="sess-1")
+    doc1 = json.loads(backup_path.read_text(encoding="utf-8"))
+    assert doc1["media"]["state_key"] == "state-key-xyz"
+    assert doc1["backup_revision"] == 5
+    assert doc1["segments"][0]["translated_text"] == "rev5"
+
+    # 앱 재실행으로 새 세션 ID(sess-2)에서 첫 교정(rev=1)을 저장할 때는 허용되어야 함
+    save_substream_backup(backup_path, _state("restarted-rev1"), backup_revision=1, writer_session_id="sess-2")
+    doc2 = json.loads(backup_path.read_text(encoding="utf-8"))
+    assert doc2["backup_revision"] == 1
+    assert doc2["writer_session_id"] == "sess-2"
+    assert doc2["segments"][0]["translated_text"] == "restarted-rev1"
+
+
+def test_delete_substream_backup_removes_substream_archives_and_reports_unlink_failures(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from fastapi.testclient import TestClient
+    import server as srv
+    from core.domain.models import SavedSessionState, SubtitleSegment
+    from core.infra.subtitle.portable_backup import delete_substream_backup, save_substream_backup
+
+    video_path = tmp_path / "archive_case.mp4"
+    video_path.write_bytes(b"video")
+    backup_path = tmp_path / "archive_case.substream.json"
+
+    st = SavedSessionState(
+        state_key="arch-key",
+        video_path=str(video_path),
+        duration_sec=10.0,
+        playback_sec=0.0,
+        detected_language="en",
+        source_lang="en",
+        target_lang="ko",
+        intervals=[(0.0, 10.0)],
+        segments=[SubtitleSegment(1, 0.5, 2.0, "Hello", "수정본")],
+        is_completed=True,
+        has_user_edits=True,
+    )
+    save_substream_backup(
+        backup_path,
+        st,
+        user_edited_indices=[1],
+        subtitle_input_profile={"prefer_existing_subtitles": False, "prefer_hardsub_ocr": False},
+        backup_revision=1,
+    )
+    save_substream_backup(
+        backup_path,
+        st,
+        user_edited_indices=[1],
+        subtitle_input_profile={"prefer_existing_subtitles": True, "prefer_hardsub_ocr": False},
+        backup_revision=2,
+    )
+    archives = list(tmp_path.glob("archive_case.substream.saved-*.json"))
+    assert len(archives) == 1
+
+    # 아카이브 포함 정상 삭제 확인
+    failed: list[str] = []
+    removed = delete_substream_backup(video_path, failed_paths=failed)
+    assert removed == 2
+    assert failed == []
+    assert not backup_path.exists()
+    assert not list(tmp_path.glob("archive_case.substream.saved-*.json"))
+
+    # 잠긴 파일 삭제 실패가 API 응답 failed_files에 노출되는지 확인
+    save_substream_backup(backup_path, st, backup_revision=3)
+    real_unlink = Path.unlink
+
+    def _blocked_unlink(self: Path, *args, **kwargs):
+        if self.name == "archive_case.substream.json":
+            raise PermissionError("locked")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", _blocked_unlink)
+
+    orig_mgr = srv.player_manager
+    orig_ch = srv.chapter_repo
+    orig_stats = srv.storage_cache_service
+
+    class _FakeMgr:
+        def delete_saved_session(self, *, video_path=None, clear_all=False, failed_paths=None):
+            return delete_substream_backup(video_path, failed_paths=failed_paths)
+
+        def list_saved_videos(self, limit=200):
+            return []
+
+    class _FakeCh:
+        def delete(self, _p):
+            return 0
+
+        def list_media_variants_map(self, _paths):
+            return {}
+
+    class _FakeStats:
+        def get_stats(self):
+            return {}
+
+    try:
+        srv.player_manager = _FakeMgr()
+        srv.chapter_repo = _FakeCh()
+        srv.storage_cache_service = _FakeStats()
+        client = TestClient(srv.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+        resp = client.post(
+            "/api/system/saved-videos/delete",
+            json={"paths": [str(video_path)]},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is False
+        assert any("archive_case.substream.json" in p for p in body["failed_files"])
+    finally:
+        srv.player_manager = orig_mgr
+        srv.chapter_repo = orig_ch
+        srv.storage_cache_service = orig_stats
+
+
+def test_batch_queue_atomic_worker_finish_checks_lock_before_closing_subscribers() -> None:
+    mgr = BatchQueueManager()
+    allow_finish = threading.Event()
+    done = threading.Event()
+    saw_publish_under_lock: list[bool] = []
+
+    def runner(qstate, item, _tpl):
+        allow_finish.wait(timeout=2.0)
+        with qstate.lock:
+            item.status = "completed"
+            item.stage = "completed"
+            item.percent = 100.0
+
+    q = mgr.create_queue([{"source": "x.mp4", "title": "x"}], payload_template={}, runner_fn=runner)
+    orig_close = q.close_subscribers
+
+    def _spy_close():
+        # 워커 완료 시 close_subscribers()는 반드시 qstate.lock 보유 상태에서 호출되어야
+        # append_items()/add_subscriber()와 레이스하지 않는다.
+        acquired = q.lock.acquire(blocking=False)
+        try:
+            other_acquired = []
+            t = threading.Thread(target=lambda: other_acquired.append(q.lock.acquire(blocking=False)))
+            t.start()
+            t.join(timeout=1.0)
+            saw_publish_under_lock.append(other_acquired == [False])
+        finally:
+            if acquired:
+                q.lock.release()
+        orig_close()
+        done.set()
+
+    q.close_subscribers = _spy_close  # type: ignore[method-assign]
+    allow_finish.set()
+    assert done.wait(timeout=3.0)
+    assert saw_publish_under_lock == [True]
+    assert q.snapshot()["completed"] == 1
+
+
