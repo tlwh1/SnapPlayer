@@ -6,7 +6,7 @@
 
 ## 1. 버전 관리 단일 진실 공급원 (SSOT)
 
-- **원천 파일**: [`pyproject.toml`](../pyproject.toml) → `[project] version` (현재 `0.3.1`)
+- **원천 파일**: [`pyproject.toml`](../pyproject.toml) → `[project] version` (현재 `0.3.2`)
 - **런타임 전파 경로**: [`config.py`](../config.py)의 `APP_VERSION`이 소스 체크아웃에서는 `pyproject.toml`을, `wheel` 설치 환경에서는 `importlib.metadata.version("snapplayer")`를 읽어 [`server.py`](../server.py) (`FastAPI.version`), `GET /api/system/info` ([`api/routers/system.py`](../api/routers/system.py)), UI **설정 → 프로그램 정보** 탭에 자동 반영합니다.
 - **버전 승격 정책**: [`AGENTS.md`](../AGENTS.md)(배포 미포함 내부 규약)의 SemVer 배치 기준에 따라 배포 단위로 `PATCH`/`MINOR`를 자동 승격하고, 공개된 태그·ZIP은 덮어쓰지 않고 새 버전으로 게시합니다.
 - 새 릴리스 준비 시 아래 2곳만 버전을 갱신합니다:
@@ -24,7 +24,7 @@
 | 구분 | 대상 |
 | :--- | :--- |
 | **루트 실행 파일 (`ROOT_FILES`)** | `cli.py`, `config.py`, `console_launcher.py`, `desktop_app.py`, `server.py`, `pyproject.toml`, `.env.example`, `install_snapplayer.bat`, `start_snapplayer.bat`, `README*.md`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md` |
-| **패키지·UI 디렉터리 (`COPY_DIRS`)** | `api/`, `core/`, `ui/` (`__pycache__`, `*.pyc` 자동 제외) |
+| **패키지·UI 디렉터리 (`COPY_DIRS`)** | `api/`, `core/`, `ui/`, `docs/images/` (`__pycache__`, `*.pyc` 자동 제외) |
 | **보조 문서·스크립트 (`EXTRA_FILES`)** | `docs/SETUP.md`, `scripts/setup_runtime.py` |
 | **빈 데이터 골격 (`EMPTY_DATA_DIRS`)** | `data/models/`, `data/output/`, `data/runtime/bin/` |
 | **OAuth 클라이언트(선택)** | `--no-oauth` 미지정 시 로컬 `data/youtube-oauth-client.json`을 `resources/youtube-oauth-client.json`으로 동봉 (`.gitignore`로 소스 커밋 차단) |
@@ -34,10 +34,10 @@
 
 ```powershell
 # 1) 공개 GitHub Release용 클린 배포본 + ZIP (OAuth 클라이언트 미포함)
-.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-v0.3.1 --clean --zip build\SnapPlayer-v0.3.1-win64-src.zip --no-oauth
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-v0.3.2 --clean --zip build\SnapPlayer-v0.3.2-win64-src.zip --no-oauth
 
 # 2) 개인/사내 배포용 (로컬 data/youtube-oauth-client.json 자동 동봉)
-.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-personal --clean --zip build\SnapPlayer-v0.3.1-personal.zip
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-personal --clean --zip build\SnapPlayer-v0.3.2-personal.zip
 ```
 
 > [!WARNING]
@@ -92,9 +92,9 @@ node --test tests\*.cjs
 3. 태그 생성 및 GitHub Release 게시:
 
 ```powershell
-git tag -a v0.3.1 -m "SnapPlayer v0.3.1"
-git push origin v0.3.1
-gh release create v0.3.1 build\SnapPlayer-v0.3.1-win64-src.zip --title "SnapPlayer v0.3.1" --notes-file CHANGELOG.md
+git tag -a v0.3.2 -m "SnapPlayer v0.3.2"
+git push origin v0.3.2
+gh release create v0.3.2 build\SnapPlayer-v0.3.2-win64-src.zip --title "SnapPlayer v0.3.2" --notes-file CHANGELOG.md
 ```
 
 ### B. GitHub Pages · Google OAuth 정식 심사 웹 문서 공개

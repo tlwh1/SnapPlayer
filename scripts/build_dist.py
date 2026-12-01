@@ -32,7 +32,7 @@ ROOT_FILES: tuple[str, ...] = (
     "start_snapplayer.bat",
 )
 
-COPY_DIRS: tuple[str, ...] = ("api", "core", "ui")
+COPY_DIRS: tuple[str, ...] = ("api", "core", "ui", "docs/images")
 EXTRA_FILES: tuple[str, ...] = ("docs/SETUP.md", "scripts/setup_runtime.py")
 EMPTY_DATA_DIRS: tuple[str, ...] = ("data/models", "data/output", "data/runtime/bin")
 

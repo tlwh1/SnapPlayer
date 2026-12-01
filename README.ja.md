@@ -1,53 +1,39 @@
 # SnapPlayer
 
-**v0.3.1 · 作者: SnapSketch**
+**v0.3.2 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
 
-**リアルタイム AI 字幕生成・文脈翻訳・韓国語 AI 音声吹き替え・ハードサブ OCR 抽出に対応した Windows ローカル AI メディアスタジオです。**
+[![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20Download)](https://github.com/tlwh1/SnapPlayer/releases/latest)
+![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6)
 
-SnapPlayer は PyWebView ベースのデスクトップ動画プレーヤーとバッチ CLI を統合しています。音声認識、ローカル GGUF LLM 翻訳、韓国語 AI 吹き替え、ボーカル分離による BGM 保持、焼き込み字幕の 30fps OCR、単語帳検索をローカル PC 上で実行します（YouTube 連携・モデル取得・`Edge-TTS`・オンライン辞書・外部 API 利用時はネットワークを使用します）。
+> **海外動画をローカル AI による対訳字幕付きで視聴しながら、同じ画面でセリフをクリックして移動・修正でき、必要に応じて BGM 保持付きの韓国語 AI 吹き替えや 30fps ハードサブ OCR まで実行できる Windows デスクトッププレーヤーです。**
 
-## 言語
+**[最新の Windows ZIP をダウンロード](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[セットアップガイド](docs/SETUP.md)** · **[公式サイト](https://tlwh1.github.io/SnapPlayer/)**
 
-- [English](README.md) · [한국어](README.ko.md) · **日本語**
-
-## プレーヤー画面
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 対応。大容量モデル（`Lite ~6.82 GB` / `Standard ~11.75 GB`）をダウンロードする前に、既存の `.srt`/`.smi` や字幕付き YouTube URL ですぐに視聴・編集機能を試せます。*
 
 ![対訳字幕と文字起こしパネルを表示した SnapPlayer の標準画面](docs/images/01-player-main.png)
 
-## 主な機能
+## 主なできること
 
-- **リアルタイム字幕・優先解析**: 対訳／単一字幕オーバーレイ、自動追従フィード、シーク位置優先処理（`lookahead_3m` / `full`）、多言語チャプター保存。
-- **次世代 ASR & 自動言語ルーティング**: `Parakeet-TDT v3`（VRAM 不要 ONNX）・`Faster-Whisper Large-v3`・`Qwen3-ASR`・`CrisperWhisper 2.0`・`VibeVoice-ASR`・`Moonshine v2`、`FireRedVAD ONNX` による境界安定化。
-- **文脈翻訳・品質ゲート**: `Index-Translate-9B`・`Gemma-3 12B`・`TranslateGemma E2B` プリセット、`Qwen3-4B` 要約サイドカー、Selective Quality Gate、自動用語集・文体統一ポリシー。
-- **AI 音声吹き替え・BGM 保持**: `Supertonic-3`・`Edge-TTS`・`Qwen3-TTS 0.6B`・`IndexTTS 2.5` に加え、`HTDemucs v4`（20× 高速分離）／WebAudio 3バンドフィルタによる BGM 保持と `CAM++`/`w2v2-L` 話者性別マッチング。
-- **多言語 UI & YouTube 登録チャンネル連携**: 韓国語・英語 UI 切り替え（`SnapI18n`）、`hls.js` 適応ストリーミング、登録チャンネル一括フィード、Windows DPAPI ローカル暗号化を用いた任意の Google OAuth 読み取り専用連携。
-- **ワンクリック環境構築・クリーン配布**: `install_snapplayer.bat` による CUDA/CPU・FFmpeg・yt-dlp 自動セットアップおよび `scripts/build_dist.py` によるクリーン配布パッケージ生成。
+- **再生しながら字幕を確認・その場で修正**: 対訳／単一字幕オーバーレイ、自動追従フィード、セリフクリックで即シーク、`A-B` シャドーイング、SQLite + ポータブル `.substream.json` への自動保存と `.srt`/`.smi`/無劣化 MP4 マージ書き出しに対応します。
+- **ローカル AI 音声認識 & 文脈翻訳**: `Parakeet-TDT v3`（VRAM 不要 ONNX）、`Faster-Whisper Large-v3`、`Qwen3-ASR`、`CrisperWhisper 2.0`、`Moonshine v2` とローカル GGUF 翻訳（`Index-Translate-9B`、`Gemma-3 12B`、`TranslateGemma E2B`）を組み合わせます。
+- **AI 音声吹き替え & BGM 保持**: `Supertonic-3`・`Edge-TTS`・`Qwen3-TTS 0.6B`・`IndexTTS 2.5` に加え、`HTDemucs v4`（20× 高速分離）／WebAudio 3バンドフィルタによる BGM 保持と `CAM++`/`w2v2-L` 話者性別マッチングを備えます。
+- **ハードサブ OCR & YouTube 登録チャンネル連携**: 30fps ハードサブ OCR 抽出（`.smi` / `.srt`）、韓国語・英語 UI 切り替え（`SnapI18n`）、`hls.js` ストリーミング、Windows DPAPI ローカル暗号化を用いた任意の Google OAuth 読み取り専用連携に対応します。
 
-## クイックスタート (Windows)
+## クイックスタート (Windows 10 / 11)
 
-Windows 10 / 11 に **Python 3.11 または 3.12** と **Microsoft Edge WebView2 Runtime** を用意し、ワンクリックインストーラーを実行します。
-
-```powershell
-git clone https://github.com/tlwh1/SnapPlayer.git
-cd SnapPlayer
-.\install_snapplayer.bat
-.\start_snapplayer.bat
-```
-
-初回起動時のモデルバンドル導入（`Standard` / `Lite`）で推奨モデルを取得するか、ローカル動画・YouTube URL を直接開いて再生できます。手動設定や OAuth 設定の詳細は [Windows セットアップガイド](docs/SETUP.md) を参照してください。
+1. **[GitHub Releases](https://github.com/tlwh1/SnapPlayer/releases/latest)** から最新 ZIP をダウンロードして展開するか、`git clone https://github.com/tlwh1/SnapPlayer.git` で取得します。
+2. `install_snapplayer.bat` を実行します（`.venv` 作成、CUDA 12.4 / CPU PyTorch、`ffmpeg`/`ffprobe`/`yt-dlp` を自動構成）。
+3. `start_snapplayer.bat` でデスクトップアプリを起動します。詳細は [Windows セットアップガイド](docs/SETUP.md) を参照してください。
 
 ## ドキュメント
 
-- [Windows セットアップガイド](docs/SETUP.md)
-- [アーキテクチャガイド](docs/ARCHITECTURE.md)
-- [メンテナンスハンドブック](docs/MAINTENANCE.md)
-- [リリース・配布管理ガイド](docs/DEPLOYMENT.md)
-- [変更履歴 (Changelog)](CHANGELOG.md)
-- [技術レポート・ベンチマーク](docs/reports/README.md)
-- [サードパーティのライセンス情報](THIRD_PARTY_NOTICES.md)
+- [Windows セットアップガイド](docs/SETUP.md) · [変更履歴 (Changelog)](CHANGELOG.md) · [サードパーティのライセンス情報](THIRD_PARTY_NOTICES.md)
+- GitHub 上の開発資料: [Architecture Guide](https://github.com/tlwh1/SnapPlayer/blob/main/docs/ARCHITECTURE.md) · [Maintenance Handbook](https://github.com/tlwh1/SnapPlayer/blob/main/docs/MAINTENANCE.md) · [Release & Deployment Guide](https://github.com/tlwh1/SnapPlayer/blob/main/docs/DEPLOYMENT.md) · [Benchmarks & Reports](https://github.com/tlwh1/SnapPlayer/blob/main/docs/reports/README.md)
 
 ## ライセンスと商用利用
 
-SnapPlayer 独自のコードには現在、**プロジェクトライセンスがありません**。同梱およびオプションのサードパーティコンポーネントには、それぞれの利用条件が適用されます（[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
+SnapPlayer 独自のコードには現在、**オープンソースライセンスが設定されていません**（評価・個人利用向けの source-available 公開）。同梱・任意コンポーネントには各ライセンスが適用されます（[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
 
-将来的に有料商用ライセンスを提供する場合があります。条件については [@tlwh1](https://github.com/tlwh1) または [tlwh11@gmail.com](mailto:tlwh11@gmail.com) までお問い合わせください。
+商用ライセンスのご相談は [@tlwh1](https://github.com/tlwh1) または [tlwh11@gmail.com](mailto:tlwh11@gmail.com) までご連絡ください。役に立ったと感じたらぜひ **GitHub Star** で応援してください。

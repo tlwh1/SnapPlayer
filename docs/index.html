@@ -5,17 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Google Search Console 소유권 확인 시 아래 메타태그의 content 값을 발급받은 토큰으로 교체하세요 -->
   <!-- <meta name="google-site-verification" content="YOUR_VERIFICATION_TOKEN" /> -->
-  <title>SnapPlayer — Local AI Video Subtitles, Translation &amp; YouTube Explorer</title>
+  <title>SnapPlayer — Local AI Video Subtitles, Translation, Live Editing &amp; Dubbing</title>
   <link rel="icon" type="image/png" href="./assets/snapplayer-logo-120.png">
   <style>
     :root {
       color-scheme: dark;
       --bg: #0b0e14;
       --surface: #131822;
+      --surface-2: #192130;
       --border: #242c3d;
       --text: #eef2f8;
       --muted: #9aa7bd;
       --accent: #3b82f6;
+      --accent-hover: #2563eb;
       --accent-soft: rgba(59, 130, 246, 0.14);
     }
     * { box-sizing: border-box; }
@@ -26,20 +28,20 @@
       color: var(--text);
       line-height: 1.65;
     }
-    .wrap { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+    .wrap { max-width: 1020px; margin: 0 auto; padding: 32px 20px 64px; }
     header {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
       flex-wrap: wrap;
-      padding-bottom: 24px;
+      padding-bottom: 22px;
       border-bottom: 1px solid var(--border);
     }
     .brand { display: flex; align-items: center; gap: 14px; text-decoration: none; color: inherit; }
     .brand img { width: 48px; height: 48px; border-radius: 12px; }
     .brand h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
-    nav { display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; }
+    nav { display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; align-items: center; }
     nav a { color: var(--muted); text-decoration: none; }
     nav a:hover { color: var(--text); text-decoration: underline; }
     .hero {
@@ -48,9 +50,13 @@
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 16px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 24px;
+      align-items: center;
     }
-    .hero h2 { margin: 0 0 10px; font-size: 22px; }
-    .hero p { margin: 0 0 14px; color: var(--muted); }
+    .hero h2 { margin: 0 0 12px; font-size: 26px; line-height: 1.28; }
+    .hero p { margin: 0 0 12px; color: var(--muted); font-size: 15px; }
     .badge {
       display: inline-block;
       padding: 4px 10px;
@@ -61,9 +67,43 @@
       font-weight: 600;
       margin-bottom: 12px;
     }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 18px 0 14px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--surface-2);
+    }
+    .btn:hover { background: #202a3d; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .req-note { font-size: 12.5px !important; color: #8b9bb4 !important; margin-bottom: 0 !important; }
+    .hero-shot {
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #080b10;
+    }
+    .hero-shot img { display: block; width: 100%; height: auto; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
       gap: 16px;
       margin-top: 22px;
     }
@@ -75,6 +115,21 @@
     }
     .card h3 { margin: 0 0 8px; font-size: 16px; }
     .card p { margin: 0; font-size: 14px; color: var(--muted); }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-top: 22px;
+    }
+    .gallery figure {
+      margin: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .gallery img { display: block; width: 100%; height: auto; }
+    .gallery figcaption { padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
     .oauth-box {
       margin-top: 22px;
       padding: 20px;
@@ -84,6 +139,7 @@
     }
     .oauth-box h3 { margin: 0 0 8px; font-size: 17px; }
     .oauth-box p, .oauth-box li { font-size: 14px; color: var(--muted); }
+    .oauth-box a { color: #93c5fd; }
     footer {
       margin-top: 40px;
       padding-top: 20px;
@@ -97,6 +153,9 @@
     }
     footer a { color: #93c5fd; text-decoration: none; }
     footer a:hover { text-decoration: underline; }
+    @media (max-width: 820px) {
+      .hero { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -110,6 +169,8 @@
       </a>
       <nav aria-label="Primary navigation">
         <a href="./index.html">Home</a>
+        <a href="https://github.com/tlwh1/SnapPlayer/releases/latest" target="_blank" rel="noopener noreferrer">Download</a>
+        <a href="https://github.com/tlwh1/SnapPlayer/blob/main/docs/SETUP.md" target="_blank" rel="noopener noreferrer">Setup</a>
         <a href="./privacy.html">Privacy Policy</a>
         <a href="./terms.html">Terms of Service</a>
         <a href="https://github.com/tlwh1/SnapPlayer" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -118,31 +179,72 @@
 
     <main>
       <section class="hero">
-        <span class="badge">Local Windows Desktop Media Studio</span>
-        <h2>Real-Time AI Subtitles, Translation, Dubbing &amp; YouTube Subscriptions Explorer</h2>
-        <p>
-          SnapPlayer is a local-first, source-available Windows desktop video player and subtitle studio.
-          It generates real-time speech recognition subtitles, context-aware translations, and optional AI dubbing directly on your own PC.
-        </p>
-        <p>
-          한국어 안내: SnapPlayer는 사용자의 로컬 PC에서 직접 실행하는 데스크톱 AI 자막·번역·더빙 스튜디오입니다.
-          모든 미디어 처리와 계정 인증 정보는 사용자 PC 내부에만 저장되며 외부 개발자 서버로 전송되지 않습니다.
-        </p>
+        <div>
+          <span class="badge">Windows Desktop Media Studio · v0.3.2</span>
+          <h2>Watch Foreign Videos with Live AI Subtitles, Inline Editing &amp; Dubbing</h2>
+          <p>
+            Open local videos or YouTube links on your Windows PC, navigate sentence-by-sentence in the transcript feed,
+            edit translations live while watching, and toggle Korean AI dubbing with background-music preservation.
+          </p>
+          <p>
+            한국어 안내: 내 PC에서 영어·일본어 영상을 이중 자막으로 시청하면서 같은 화면에서 바로 자막을 수정하고,
+            배경음을 살린 한국어 AI 더빙과 30fps 하드섭 OCR까지 실행할 수 있습니다.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/tlwh1/SnapPlayer/releases/latest" target="_blank" rel="noopener noreferrer">Download Windows ZIP</a>
+            <a class="btn" href="https://github.com/tlwh1/SnapPlayer" target="_blank" rel="noopener noreferrer">Star on GitHub</a>
+            <a class="btn" href="https://github.com/tlwh1/SnapPlayer/blob/main/docs/SETUP.md" target="_blank" rel="noopener noreferrer">1-Min Setup</a>
+          </div>
+          <p class="req-note">
+            Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Try immediately with existing <code>.srt</code>/<code>.smi</code> files (0 GB) or download optional AI bundles (Lite ~6.82 GB / Standard ~11.75 GB).
+          </p>
+        </div>
+        <div class="hero-shot">
+          <img src="./images/01-player-main.png" alt="SnapPlayer main player window with bilingual subtitles and interactive transcript panel">
+        </div>
       </section>
 
       <section class="grid" aria-label="Core Features">
         <article class="card">
-          <h3>Local AI Subtitles &amp; Translation</h3>
-          <p>Supports Faster-Whisper, Parakeet ONNX, and local GGUF / OpenAI-compatible translation engines directly on user hardware.</p>
+          <h3>Dual Subtitles &amp; Live Editing</h3>
+          <p>Click any line to seek, edit mistranslations inline, and auto-save to SQLite + portable <code>.substream.json</code> next to your video.</p>
+        </article>
+        <article class="card">
+          <h3>Local AI Subtitles &amp; Dubbing</h3>
+          <p>Run <code>Parakeet ONNX</code>, <code>Faster-Whisper</code>, local GGUF translators, and <code>Supertonic-3</code>/<code>Qwen3-TTS</code> dubbing with <code>HTDemucs</code> BGM separation.</p>
         </article>
         <article class="card">
           <h3>YouTube Explorer (Optional Sign-In)</h3>
-          <p>Browse local favorites, recent playback, and optionally connect your YouTube account to view your subscribed channels inside the player.</p>
+          <p>Stream playlists via <code>hls.js</code>, localize titles, and optionally connect your YouTube account to view subscribed channels inside the player.</p>
         </article>
         <article class="card">
           <h3>Local-Only Privacy</h3>
-          <p>No developer backend server exists. OAuth credentials are encrypted locally on Windows using DPAPI (<code>CryptProtectData</code>).</p>
+          <p>Source-available evaluation desktop app with no developer backend server. OAuth credentials are encrypted locally on Windows using DPAPI (<code>CryptProtectData</code>).</p>
         </article>
+      </section>
+
+      <section class="gallery" aria-label="Workflow Screenshots">
+        <figure>
+          <img src="./images/02-quick-profile-popover.png" alt="Quick profile popover for instant translation and dubbing preset switching">
+          <figcaption>Toolbar Quick Profile for switching presets and dubbing on the fly</figcaption>
+        </figure>
+        <figure>
+          <img src="./images/04-settings-dubbing.png" alt="AI Dubbing and speaker matching settings tab">
+          <figcaption>AI Dubbing, speaker gender matching, and vocal separation controls</figcaption>
+        </figure>
+        <figure>
+          <img src="./images/05-saved-videos-modal.png" alt="Saved videos and portable backup manager modal">
+          <figcaption>Per-video saved subtitle management and portable backup cleanup</figcaption>
+        </figure>
+      </section>
+
+      <section class="oauth-box">
+        <h3>Quick Start &amp; First-Run Tips</h3>
+        <p>
+          1. Download and extract the latest <a href="https://github.com/tlwh1/SnapPlayer/releases/latest" target="_blank" rel="noopener noreferrer">Windows Release ZIP</a> &rarr;
+          2. Run <code>install_snapplayer.bat</code> once (creates <code>.venv</code>, CUDA/CPU PyTorch, <code>ffmpeg</code>, and <code>yt-dlp</code>) &rarr;
+          3. Launch <code>start_snapplayer.bat</code>. Drop a local video + existing <code>.srt</code>/<code>.smi</code> to test playback and editing right away before downloading AI model bundles.
+        </p>
       </section>
 
       <section class="oauth-box">

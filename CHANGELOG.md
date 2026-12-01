@@ -5,6 +5,17 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## [0.3.2] - 2026-12-01
+
+### 개선 (Improved)
+- **해외·신규 사용자 온보딩, README 및 GitHub Pages 전면 개편** ([`README.md`](README.md), [`README.ko.md`](README.ko.md), [`README.ja.md`](README.ja.md), [`docs/index.html`](docs/index.html), [`docs/SETUP.md`](docs/SETUP.md)):
+  - 영문·한국어·일본어 README 최상단에 제품 핵심 가치(이중 AI 자막 시청 · 인라인 교정 · 한국어 AI 더빙 · 하드섭 OCR), **Windows 최신 릴리스 ZIP 직접 다운로드 링크**, 실행 요구사항(`Lite ~6.82 GB` / `Standard ~11.75 GB` 및 모델 다운로드 전 즉시 `.srt`/`.smi` 재생 가이드) 및 메인 스크린샷 갤러리를 배치하고, 세부 엔진 목록은 접이식 섹션으로 정리했습니다.
+  - [`docs/index.html`](docs/index.html)에 실제 앱 스크린샷 갤러리, 최신 ZIP 다운로드 버튼, GitHub 저장소 바로가기를 추가하면서 Google OAuth 투명성·개인정보/약관 안내를 그대로 유지했습니다.
+- **배포 ZIP 내 이미지 동봉 및 상대 링크 정리** ([`scripts/build_dist.py`](scripts/build_dist.py), [`docs/SETUP.md`](docs/SETUP.md), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)):
+  - `docs/images/` 스크린샷을 클린 배포 패키지에 포함하고, ZIP에 미포함된 개발자 문서 링크(`ARCHITECTURE.md`, `MAINTENANCE.md`, `DEPLOYMENT.md`, `docs/reports/`)를 GitHub 원격 URL로 연결해 압축 해제 후 깨지는 링크를 제거했습니다.
+
+---
+
 ## [0.3.1] - 2026-12-01
 
 ### 수정 (Fixed)

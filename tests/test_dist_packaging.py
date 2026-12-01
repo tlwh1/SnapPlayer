@@ -27,6 +27,8 @@ def test_build_distribution_excludes_runtime_caches_and_includes_launchers(tmp_p
         "scripts/setup_runtime.py",
         "ui/index.html",
         "ui/modules/i18n.js",
+        "docs/SETUP.md",
+        "docs/images/01-player-main.png",
         "core/service/model_manager_service.py",
     ):
         assert (target / required).exists(), f"Missing in dist: {required}"
@@ -39,6 +41,21 @@ def test_build_distribution_excludes_runtime_caches_and_includes_launchers(tmp_p
     assert not (target / "data" / "youtube_cache").exists()
     assert list((target / "data" / "models").iterdir()) == []
     assert (target / "data" / "runtime" / "bin").is_dir()
+
+    # 배포본에 동봉된 README/SETUP 문서의 모든 상대 링크가 실제 배포본 내부 파일을 가리켜야 함
+    import re
+    broken_links = []
+    for doc_rel in ("README.md", "README.ko.md", "README.ja.md", "docs/SETUP.md"):
+        doc_path = target / doc_rel
+        text = doc_path.read_text(encoding="utf-8")
+        for match in re.finditer(r"\]\(([^)]+)\)", text):
+            href = match.group(1).strip().split("#")[0]
+            if not href or href.startswith(("http://", "https://", "mailto:")):
+                continue
+            resolved = (doc_path.parent / href).resolve()
+            if not resolved.exists():
+                broken_links.append((doc_rel, href))
+    assert not broken_links, f"Broken links in distribution archive: {broken_links}"
 
 
 def test_ensure_runtime_bin_on_path_prepends_directory(tmp_path: Path, monkeypatch) -> None:
