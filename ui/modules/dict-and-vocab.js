@@ -598,18 +598,6 @@ document.addEventListener("mousedown", (e) => {
 let _vocabItemsCache = [];
 let _vocabSearchTimer = null;
 
-async function refreshVocabularyCount() {
-  try {
-    const res = await fetch("/api/vocabulary?limit=1");
-    if (!res.ok) return;
-    const data = await res.json();
-    const pill = el("vocabCountPill");
-    if (pill) pill.textContent = String(Number(data.total || 0));
-  } catch {
-    // ignore
-  }
-}
-
 async function saveVocabularyEntry(payload) {
   try {
     const res = await fetch("/api/vocabulary", {
@@ -619,8 +607,6 @@ async function saveVocabularyEntry(payload) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "저장 실패");
-    const pill = el("vocabCountPill");
-    if (pill && data.total !== undefined) pill.textContent = String(data.total);
     if (!el("vocabularyModal")?.classList.contains("hidden")) {
       loadVocabularyList();
     }
@@ -683,7 +669,6 @@ async function loadVocabularyList() {
     if (!res.ok) throw new Error(data.detail || "조회 실패");
     const items = Array.isArray(data.items) ? data.items : [];
     _vocabItemsCache = items;
-    if (el("vocabCountPill")) el("vocabCountPill").textContent = String(data.total ?? items.length);
     if (summaryEl) {
       summaryEl.textContent = `전체 ${data.total ?? items.length}개 중 ${items.length}개 표시 · Anki 카드로 바로 가져오기 지원`;
     }

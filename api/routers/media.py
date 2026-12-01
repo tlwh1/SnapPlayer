@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
+import subprocess
+import threading
+import time
 import uuid
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
+import httpx
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
@@ -48,6 +55,8 @@ from core.service.translation_helper import translation_cache_identity, translat
 
 logger = get_logger("substream.server")
 router = APIRouter()
+_clipboard_prepare_slot = threading.Lock()
+_youtube_search_slots = threading.BoundedSemaphore(2)
 
 _PREVIEW_ALLOWED_EXTS = {
     ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".ts", ".m4v", ".webm", ".flv",
@@ -66,6 +75,92 @@ def _validate_preview_media_path(path: str) -> Path:
     if media_path.suffix.lower() not in _PREVIEW_ALLOWED_EXTS:
         raise HTTPException(status_code=400, detail="지원되는 영상·오디오 파일만 미리 볼 수 있습니다.")
     return media_path
+
+
+_MAX_RECENT_THUMBNAIL_BYTES = 256 * 1024
+_MAX_RECENT_PREVIEW_BYTES = 1536 * 1024
+
+
+def _fetch_recent_youtube_thumbnail(video_id: str, *, preview: bool = False) -> Optional[bytes]:
+    filenames = ("maxresdefault", "sddefault", "hqdefault") if preview else ("mqdefault",)
+    max_bytes = _MAX_RECENT_PREVIEW_BYTES if preview else _MAX_RECENT_THUMBNAIL_BYTES
+    try:
+        with httpx.Client(timeout=3.0, follow_redirects=False) as client:
+            for filename in filenames:
+                url = f"https://i.ytimg.com/vi/{video_id}/{filename}.jpg"
+                with client.stream("GET", url) as upstream:
+                    if upstream.status_code != 200 or upstream.headers.get("content-type", "").split(";")[0] != "image/jpeg":
+                        continue
+                    image = bytearray()
+                    for chunk in upstream.iter_bytes():
+                        image.extend(chunk)
+                        if len(image) > max_bytes:
+                            break
+                    if len(image) <= max_bytes and image.startswith(b"\xff\xd8"):
+                        return bytes(image)
+    except httpx.HTTPError:
+        return None
+    return None
+
+
+def _capture_recent_local_thumbnail(path: Path, ffmpeg_bin: str, *, preview: bool = False) -> Optional[bytes]:
+    video_filter = (
+        "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
+        if preview else
+        "scale=256:144:force_original_aspect_ratio=decrease,pad=256:144:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    )
+    max_bytes = _MAX_RECENT_PREVIEW_BYTES if preview else _MAX_RECENT_THUMBNAIL_BYTES
+    for timestamp in ("2", "0"):
+        try:
+            frame = subprocess.run(
+                [
+                    ffmpeg_bin, "-nostdin", "-v", "error", "-ss", timestamp,
+                    "-protocol_whitelist", "file", "-i", str(path),
+                    "-map", "0:V:0", "-frames:v", "1",
+                    "-vf", video_filter, "-threads", "1", "-c:v", "mjpeg", "-q:v", "3",
+                    "-pix_fmt", "yuvj420p", "-f", "image2pipe", "pipe:1",
+                ],
+                capture_output=True, timeout=5, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if not frame.returncode and frame.stdout.startswith(b"\xff\xd8") and len(frame.stdout) <= max_bytes:
+            return frame.stdout
+    return None
+
+
+@router.get("/api/media/recent-thumbnail")
+def recent_media_thumbnail(
+    path: str = Query(min_length=1, max_length=4096),
+    prepare: bool = False,
+    uploader: str = Query(default="", max_length=200),
+    preview: bool = False,
+) -> Response:
+    """Serve a saved thumbnail and prepare it in the background of the video UI when requested."""
+    import server as srv
+
+    path = path.strip()
+    build = None
+    video_id = extract_youtube_video_id(path)
+    if video_id:
+        if prepare:
+            build = lambda: _fetch_recent_youtube_thumbnail(video_id, preview=preview)
+    elif prepare and path and not path.lower().startswith(("http://", "https://")):
+        def build() -> Optional[bytes]:
+            try:
+                media_path = _validate_preview_media_path(path)
+            except (HTTPException, OSError, ValueError):
+                return None
+            return _capture_recent_local_thumbnail(media_path, srv.settings.ffmpeg_bin, preview=preview)
+
+    image = srv.player_manager.get_recent_thumbnail(
+        path, build, uploader.strip() if video_id else "", preview=preview,
+    ) if path else None
+    return Response(
+        image, status_code=200 if image else 404, media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @dataclass
@@ -324,6 +419,143 @@ def preview_media_status(
 
     media_path = _validate_preview_media_path(path)
     return srv.preview_service.get_prepare_status(media_path, force_h264=force_h264)
+
+
+@router.get("/api/media/youtube/metadata-preview")
+async def youtube_metadata_preview(
+    video_id: str = Query(pattern=r"^[A-Za-z0-9_-]{11}$"),
+) -> dict[str, str]:
+    """Fetch public preview metadata without resolving or prefetching a media stream."""
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(
+                "https://www.youtube.com/oembed",
+                params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
+            )
+            response.raise_for_status()
+            data = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="영상 미리보기 정보를 불러오지 못했습니다.") from exc
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=502, detail="영상 미리보기 정보를 불러오지 못했습니다.")
+    return {"title": str(data.get("title") or ""), "channel": str(data.get("author_name") or "")}
+
+
+@router.post("/api/media/youtube/clipboard-prepare")
+def prepare_clipboard_video(video_id: str = Query(pattern=r"^[A-Za-z0-9_-]{11}$")) -> dict[str, str]:
+    """Warm the shared playback resolver without downloading media or starting a session."""
+    import server as srv
+
+    if not _clipboard_prepare_slot.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="다른 링크 준비가 진행 중입니다.")
+    try:
+        info = srv.youtube_resolver.resolve(
+            f"https://www.youtube.com/watch?v={video_id}", allow_download_fallback=False,
+        )
+        return {"title": info.title, "channel": info.uploader}
+    except YouTubeResolveError as exc:
+        raise HTTPException(status_code=502, detail="재생 경로를 미리 준비하지 못했습니다.") from exc
+    finally:
+        _clipboard_prepare_slot.release()
+
+
+@lru_cache(maxsize=128)
+def _channel_feed_dates(channel_id: str, _time_slot: int) -> dict[str, str]:
+    """Use the channel's recent upload feed for exact timestamps when available."""
+    try:
+        response = httpx.get(
+            "https://www.youtube.com/feeds/videos.xml",
+            params={"channel_id": channel_id}, timeout=4.0,
+        )
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+    except (httpx.HTTPError, ET.ParseError):
+        return {}
+    ns = {"atom": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
+    return {
+        video_id: published
+        for entry in root.findall("atom:entry", ns)
+        if (video_id := entry.findtext("yt:videoId", namespaces=ns))
+        and (published := entry.findtext("atom:published", namespaces=ns))
+    }
+
+
+@router.get("/api/media/youtube/channel-uploads")
+def youtube_channel_uploads(
+    channel: str = Query(min_length=2, max_length=150),
+    tab: str = Query(default="videos", pattern=r"^(videos|shorts)$"),
+) -> dict[str, Any]:
+    """Read a bounded public channel listing without resolving individual videos."""
+    import server as srv
+
+    if not re.fullmatch(r"(?:channel/UC[A-Za-z0-9_-]{22}|@[\w.-]{1,100}|(?:user|c)/[\w.-]{1,100})", channel):
+        raise HTTPException(status_code=400, detail="유효한 YouTube 채널 주소가 필요합니다.")
+    url = f"https://www.youtube.com/{quote(channel, safe='/@')}/{tab}"
+    try:
+        result = subprocess.run(
+            [srv.youtube_resolver.resolve_yt_dlp_bin(), "--ignore-config", "--flat-playlist",
+             "--extractor-args", "youtubetab:approximate_date",
+             "--playlist-end", "12", "--dump-single-json", "--no-warnings", "--", url],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=35, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        data = json.loads(result.stdout)
+        if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+            raise ValueError("Invalid channel listing")
+    except (YouTubeResolveError, OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="채널 목록을 가져오지 못했습니다.") from exc
+    channel_id = str(data.get("channel_id") or (channel.removeprefix("channel/") if channel.startswith("channel/") else ""))
+    published = (
+        _channel_feed_dates(channel_id, int(time.time() // 600))
+        if re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel_id) and data["entries"] else {}
+    )
+    entries = []
+    for entry in data["entries"]:
+        if not isinstance(entry, dict) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", str(entry.get("id") or "")):
+            continue
+        item = {key: entry.get(key) for key in ("id", "title", "duration", "view_count", "timestamp", "upload_date")}
+        item["published_at"] = published.get(entry["id"])
+        entries.append(item)
+    return {"entries": entries}
+
+
+@router.get("/api/media/youtube/search")
+def search_youtube_videos(
+    q: str = Query(min_length=1, max_length=150),
+    page: int = Query(default=1, ge=1, le=3),
+) -> dict[str, Any]:
+    """Return one bounded page of public results without fetching individual videos."""
+    import server as srv
+
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="검색어를 입력하세요.")
+    if not _youtube_search_slots.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="다른 검색을 처리 중입니다. 잠시 후 다시 시도하세요.")
+    start, end = (page - 1) * 20 + 1, page * 20
+    try:
+        result = subprocess.run(
+            [srv.youtube_resolver.resolve_yt_dlp_bin(), "--ignore-config", "--flat-playlist",
+             "--extractor-args", "youtubetab:approximate_date",
+             "--socket-timeout", "8", "--retries", "1", "--extractor-retries", "1",
+             "--playlist-start", str(start), "--playlist-end", str(end),
+             "--dump-single-json", "--no-warnings", "--", f"ytsearch{end}:{query}"],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=35, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        data = json.loads(result.stdout)
+        if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+            raise ValueError("Invalid search results")
+    except (YouTubeResolveError, OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="YouTube 검색 결과를 가져오지 못했습니다.") from exc
+    finally:
+        _youtube_search_slots.release()
+    entries = [
+        {key: entry.get(key) for key in ("id", "title", "channel", "uploader", "duration", "view_count", "timestamp", "upload_date")}
+        for entry in data["entries"][:20]
+        if isinstance(entry, dict) and re.fullmatch(r"[A-Za-z0-9_-]{11}", str(entry.get("id") or ""))
+    ]
+    return {"entries": entries, "has_more": page < 3 and len(data["entries"]) >= 20}
 
 
 @router.get("/api/media/youtube/resolve")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +10,8 @@ import numpy as np
 
 from config import AppSettings
 from core.domain.interfaces import TtsEngineInterface
-from core.domain.models import AsrSegment
-from core.infra.asr.segment_coalescer import coalesce_asr_segments, coalesce_if_fragmented
+from core.domain.models import AsrSegment, AsrWord
+from core.infra.asr.segment_coalescer import coalesce_asr_segments, coalesce_if_fragmented, has_unfinished_english_quantity
 from core.infra.tts.registry import TtsEngineRegistry
 from core.service.tts_dubbing_service import TtsDubbingService
 
@@ -35,6 +36,23 @@ def test_coalesce_merges_fragmented_japanese_and_english_clauses() -> None:
     merged_en = coalesce_asr_segments(en_segs)
     assert len(merged_en) == 1
     assert merged_en[0].text == "if you have a contrasting point of view."
+
+
+def test_number_scale_remains_in_same_english_cue() -> None:
+    first = AsrSegment(1, 0.0, 3.6, "As for the actual proof, the PDF just links to a download of17",
+                       language="en", speaker="S1", words=[AsrWord("of17", 3.0, 3.6)])
+    second = AsrSegment(
+        2, 3.6, 7.92, "million lines of Lean, which you can think of as a programming language that won't compile",
+        language="en", speaker="S1",
+    )
+    assert has_unfinished_english_quantity(first)
+    assert not has_unfinished_english_quantity(replace(first, text="And the answer is 17."))
+    joined = coalesce_asr_segments([first, second])
+    assert len(joined) == 1
+    assert "of 17 million lines of Lean" in joined[0].text
+    assert joined[0].words[0].text == "of 17"
+    assert joined[0].end_sec == 7.92
+    assert len(coalesce_asr_segments([first, replace(second, speaker="S2")])) == 2
 
 
 def test_coalesce_never_merges_across_distinct_speakers_or_clear_pauses() -> None:

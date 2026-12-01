@@ -58,12 +58,6 @@
     node.classList.toggle("hidden", !msg);
   }
 
-  function updateCountBadges(total) {
-    const num = Math.max(0, Number(total || 0));
-    const pill = el("lexiconCountPill");
-    if (pill) pill.textContent = String(num);
-  }
-
   function stopPreviewAudio() {
     if (_previewAudio) {
       try {
@@ -461,22 +455,11 @@
       const res = await fetch(`/api/lexicon?${params.toString()}`);
       if (!res.ok) return;
       const data = await res.json();
-      updateCountBadges(data.enabled_total ?? data.total ?? 0);
+
       renderAnalytics(data.analytics);
       renderEntries(data.items || []);
     } catch {
       // ignore offline error
-    }
-  }
-
-  async function refreshCount() {
-    try {
-      const res = await fetch("/api/lexicon?limit=1&include_analytics=false");
-      if (!res.ok) return;
-      const data = await res.json();
-      updateCountBadges(data.enabled_total ?? data.total ?? 0);
-    } catch {
-      // ignore
     }
   }
 
@@ -495,7 +478,7 @@
     if (!res.ok) {
       throw new Error(data.detail || "사전 저장에 실패했습니다.");
     }
-    updateCountBadges(data.enabled_total ?? data.total ?? 0);
+
     applySessionEffect(data.applied);
     return data;
   }
@@ -535,7 +518,7 @@
       if (!res.ok) {
         throw new Error(data.detail || "사전 저장에 실패했습니다.");
       }
-      updateCountBadges(data.enabled_total ?? data.total ?? 0);
+
       applySessionEffect(data.applied);
       const updCnt = Array.isArray(data.applied?.updated_indices) ? data.applied.updated_indices.length : 0;
       const ttsCnt = Array.isArray(data.applied?.tts_invalidate_indices) ? data.applied.tts_invalidate_indices.length : 0;
@@ -1191,7 +1174,6 @@
       }
     });
 
-    void refreshCount();
   }
 
   root.SubstreamLexicon = {
@@ -1200,7 +1182,6 @@
     closeLexiconModal,
     openQuickAddForSegment,
     maybeSuggestFromInlineEdit,
-    refreshCount,
     buildTokenChips,
     inferLexiconIntent,
     resolveFormPayloadByIntent,

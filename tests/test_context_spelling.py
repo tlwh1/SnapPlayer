@@ -1,5 +1,10 @@
 from core.domain.models import AsrSegment, AsrWord
-from core.infra.asr.japanese_reference import resolve_sugar, select_sato_references
+from core.infra.asr.japanese_reference import (
+    resolve_application,
+    resolve_sugar,
+    select_application_references,
+    select_sato_references,
+)
 from core.infra.translation.prompt_utils import sanitize_translated_subtitle_text
 
 
@@ -28,4 +33,22 @@ def test_malformed_sugar_needs_matching_context_even_with_particle_error():
         seg = AsrSegment(1, 1, 4, spelling + "だ最後の方です")
         assert resolve_sugar(seg, (ref,)).text.startswith("砂糖")
         assert resolve_sugar(seg, (AsrSegment(1, 1, 4, "砂糖が最後かな"),)) is seg
+
+
+def test_japanese_application_requires_an_overlapping_reference_with_matching_words():
+    prefix = "面白そうだなと思って"
+    segment = AsrSegment(1, 37.6, 41.0, prefix + "オープンしました", language="ja", words=[
+        AsrWord(prefix, 37.6, 39.2),
+        AsrWord("オー", 39.2, 39.6),
+        AsrWord("プンしました", 39.6, 41.0),
+    ])
+    reference = AsrSegment(2, 36.2, 41.709, "あの" + prefix + "はい応募しましたここで", language="ja")
+    corrected = resolve_application(segment, select_application_references([reference]))
+    assert corrected.text == prefix + "応募しました"
+    assert "".join(w.text for w in corrected.words) == corrected.text
+    assert (corrected.words[-1].start_sec, corrected.words[-1].end_sec) == (39.2, 41.0)
+    unrelated = AsrSegment(3, 37.7, 41.0, "明日応募しました", language="ja")
+    late = AsrSegment(4, 50.0, 55.0, reference.text, language="ja")
+    for refs in ((), (reference, segment), (unrelated,), (late,)):
+        assert resolve_application(segment, refs) is segment
 

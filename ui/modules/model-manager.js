@@ -56,21 +56,27 @@ function setModelNotice(message, isError = false) {
     return;
   }
   box.textContent = message;
-  box.style.borderColor = isError ? "rgba(239, 68, 68, 0.55)" : "rgba(59, 130, 246, 0.45)";
-  box.style.background = isError ? "rgba(239, 68, 68, 0.14)" : "rgba(59, 130, 246, 0.14)";
-  box.style.color = isError ? "#fecaca" : "#bfdbfe";
+  box.style.borderColor = isError ? "rgb(var(--red-500-rgb) / 0.55)" : "rgb(var(--accent-500-rgb) / 0.45)";
+  box.style.background = isError ? "rgb(var(--red-500-rgb) / 0.14)" : "rgb(var(--accent-500-rgb) / 0.14)";
+  box.style.color = isError ? "var(--red-200)" : "var(--accent-200)";
   box.classList.remove("hidden");
 }
 
-function scheduleModelPolling(hasDownloading) {
+function scheduleModelPolling() {
   if (state.modelPollTimer) {
     clearTimeout(state.modelPollTimer);
     state.modelPollTimer = null;
   }
-  if (hasDownloading) {
+  const models = state.modelsData?.models;
+  if (!Array.isArray(models)) return;
+  const hasDownloading = models.some((m) => m.download_state === "downloading");
+  const waitingForRuntime = models.some((m) => m.installed && m.runtime_ready === false)
+    && ["modelManagerModal", "settingsModal", "playerQuickProfilePopover", "liveHudTtsPopover"]
+      .some((id) => el(id)?.classList.contains("hidden") === false);
+  if (hasDownloading || waitingForRuntime) {
     state.modelPollTimer = setTimeout(() => {
       refreshModelsState(false);
-    }, 1500);
+    }, hasDownloading ? 1500 : 5000);
   }
 }
 
@@ -82,13 +88,6 @@ async function refreshModelsState(renderModal = false) {
     state.modelsData = data;
     renderLocalModelOptions();
 
-    const btn = el("modelManagerBtn");
-    const btnText = el("modelManagerBtnText");
-    if (btnText) {
-      btnText.textContent = `모델 ${data.total_used_gb} GB`;
-    } else if (btn) {
-      btn.textContent = `📦 모델 ${data.total_used_gb} GB`;
-    }
     renderPresetOptions();
     if (typeof renderTtsEngineOptions === "function") {
       renderTtsEngineOptions();
@@ -102,12 +101,10 @@ async function refreshModelsState(renderModal = false) {
     if (renderModal || isModalOpen) {
       renderModelManager(data);
     }
-
-    const downloading = Array.isArray(data.models)
-      && data.models.some((m) => m.download_state === "downloading");
-    scheduleModelPolling(downloading);
   } catch {
     // 네트워크 일시 오류 시 다음 폴링/사용자 열기에서 재시도
+  } finally {
+    scheduleModelPolling();
   }
 }
 
@@ -201,7 +198,7 @@ function renderModelManager(data) {
     if (m.download_state === "downloading") {
       statusBadge = `<span class="pill warn">다운로드 중...</span>`;
     } else if (m.installed && m.runtime_ready === false) {
-      statusBadge = `<span class="pill warn">런타임 미설치</span>`;
+      statusBadge = `<span class="pill warn">모델 설치됨 · 런타임 미설치</span>`;
     } else if (m.installed && m.is_active_default) {
       statusBadge = `<span class="pill ok">기본 프리셋 · 설치됨</span>`;
     } else if (m.installed) {

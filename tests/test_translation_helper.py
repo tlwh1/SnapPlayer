@@ -25,6 +25,34 @@ def test_long_translation_retranslates_at_word_times_instead_of_character_ratios
     assert all(len(wrap_korean_subtitle(s.translated_text).splitlines()) <= 2 for s in output)
 
 
+def test_long_translation_keeps_number_with_scale_at_acoustic_split():
+    words = [
+        AsrWord("There", 0.0, 0.2),
+        AsrWord(" are", 0.2, 0.4),
+        AsrWord(" 17", 0.4, 0.6),
+        AsrWord(" million", 1.0, 1.2),
+        AsrWord(" lines", 1.2, 1.45),
+        AsrWord(" here.", 1.45, 1.7),
+    ]
+    original = AsrSegment(1, 0.0, 1.7, "There are 17 million lines here.", language="en", words=words)
+
+    class Translator:
+        def translate_batch(self, texts, **kwargs):
+            translations = {
+                original.text: "실제 길이가 긴 번역문에서는 음성 인식으로 확인한 단어 경계에서 나누어야 합니다. " * 3,
+                "There are": "여기에는",
+                "17 million lines here.": "1,700만 줄이 있어요.",
+            }
+            return [translations[text] for text in texts]
+
+    output = translate_chunk_with_cache(
+        [original], Translator(), None, source_lang="en", target_lang="ko", model_cache_key="test",
+        use_cache=False, context_before=[],
+    )
+    assert [cue.source_text for cue in output] == ["There are", "17 million lines here."]
+    assert output[1].start_sec == 0.4
+
+
 def test_translate_chunk_forwards_timing_and_speaker_hints(tmp_path) -> None:
     from core.infra.repository.sqlite_cache import SqliteTranslationCache
     from core.infra.translation.prompt_utils import build_json_translation_messages

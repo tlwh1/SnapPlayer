@@ -193,7 +193,6 @@ def test_fullscreen_shadowing_and_vocab_ui_wiring() -> None:
         "liveSegAutoPauseChk",
         "liveShadowBadge",
         "vocabModalBtn",
-        "vocabCountPill",
         "vocabularyModal",
         "dictPopSaveVocabBtn",
     ):

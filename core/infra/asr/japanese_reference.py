@@ -1,4 +1,4 @@
-"""Resolve satō only when an overlapping Japanese caption corroborates its spelling."""
+"""Resolve Japanese ASR spellings corroborated by overlapping captions."""
 import re
 from dataclasses import replace
 from os.path import commonprefix
@@ -8,6 +8,10 @@ from core.domain.models import AsrSegment
 _SATO = re.compile(r"(?:佐[藤藂]|砂[頭头東])(?!さん|氏|君|くん|様|ちゃん|先生)")
 _TERMS = re.compile(r"砂糖|佐[藤藂]")
 _FOOD = re.compile(r"調味料|醤油|みりん|味醂|胡椒|豆板醤|甜麺醤|小麦粉|大さじ|小さじ|グラニュー糖")
+
+
+_APPLICATION = re.compile(r"(?:[、。\s]|はい|ええ|あの)*応募しました")
+_OPENING = "オープンしました"
 
 
 def resolve_sugar(segment: AsrSegment, references: tuple[AsrSegment, ...]) -> AsrSegment:
@@ -61,4 +65,55 @@ def select_sato_references(segments) -> tuple[AsrSegment, ...]:
         ):
             selected.append(cue)
     return tuple(selected)
+
+
+def select_application_references(segments) -> tuple[AsrSegment, ...]:
+    return tuple(
+        cue for cue in segments
+        if isinstance(cue, AsrSegment) and (cue.language or "").startswith("ja")
+        and ("応募しました" in cue.text or _OPENING in cue.text)
+    )
+
+
+def resolve_application(segment: AsrSegment, references: tuple[AsrSegment, ...]) -> AsrSegment:
+    start = segment.text.find(_OPENING)
+    if start < 8 or not references:
+        return segment
+    nearby = [cue for cue in references if cue.start_sec < segment.end_sec and cue.end_sec > segment.start_sec]
+    if any(_OPENING in cue.text for cue in nearby):
+        return segment
+    left = segment.text[:start].rstrip("、。 \u3000")
+    if not any(
+        len(commonprefix([left[::-1], cue.text[:match.start()][::-1]])) >= 8
+        for cue in nearby
+        for match in _APPLICATION.finditer(cue.text)
+    ):
+        return segment
+
+    end = start + len("オープン")
+    text = segment.text[:start] + "応募" + segment.text[end:]
+    if not segment.words:
+        return replace(segment, text=text)
+
+    words = list(segment.words)
+    cursor = 0
+    hits = []
+    for index, word in enumerate(words):
+        token = word.text.strip()
+        pos = segment.text.find(token, cursor)
+        if pos < 0:
+            return segment
+        cursor = pos + len(token)
+        if pos < end and cursor > start:
+            hits.append((index, pos, cursor))
+    if not hits or hits[0][1] > start or hits[-1][2] < end:
+        return segment
+    first, start_pos, _ = hits[0]
+    last, _, end_pos = hits[-1]
+    corrected_word = replace(
+        words[first],
+        text=segment.text[start_pos:start] + "応募" + segment.text[end:end_pos],
+        end_sec=words[last].end_sec,
+    )
+    return replace(segment, text=text, words=[*words[:first], corrected_word, *words[last + 1:]])
 

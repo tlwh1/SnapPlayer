@@ -59,7 +59,7 @@ _JA_CASUAL_SLANG_RE = re.compile(r"(?:マジ|ヤバい|やばい|めっちゃ|�
 # ── 3) 메타데이터(제목·설명·챕터) 장르 단서 ──
 _META_POLITE_RE = re.compile(
     r"(?:"
-    r"\b(?:tutorial|course|lecture|lesson|guide|how\s+(?:\([^()]{1,32}\)\s+)?to|explained|walkthrough|masterclass|workshop|documentary|news|interview|seminar|conference|keynote|presentation|ted\s+talk|review|breakdown|analysis)\b"
+    r"\b(?:tutorial|course|lecture|lesson|guide|how\s+(?:\([^()]{1,32}\)\s+)?to|explained|walkthrough|masterclass|workshop|documentary|news|interview|seminar|conference|keynote|presentation|ted\s+talk|ted[-\s]ed|tedx(?:\w+)?|review|breakdown|analysis)\b"
     r"|(?:강의|강좌|튜토리얼|가이드|설명|해설|리뷰|인터뷰|다큐|뉴스|발표|세미나|입문|기초)"
     r")",
     re.IGNORECASE,

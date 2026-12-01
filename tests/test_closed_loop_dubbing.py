@@ -17,9 +17,11 @@ class _StubTranslator:
         self.translator_id = translator_id
         self.is_loaded = is_loaded
         self.calls = 0
+        self.last_items = []
 
     def condense_for_dubbing_batch(self, items: list[dict[str, Any]], **_: Any) -> list[str]:
         self.calls += 1
+        self.last_items = items
         return [self.output for _ in items]
 
 
@@ -35,6 +37,32 @@ def test_condense_dubbing_candidate_skips_when_within_budget() -> None:
     assert out["accepted"] is False
     assert out["reason"] == "within_budget"
     assert tr.calls == 0
+
+
+def test_spoken_phrase_shortening_requires_measured_gain_and_respects_glossary() -> None:
+    original = "같은 방법을 사용해서 검사하면 안 돼요."
+    rewritten = "같은 방법으로 검사하면 안 돼요."
+    params = dict(
+        source_text="You must not check using the same method.",
+        current_text=original, slot_budget_sec=1.6, raw_duration_sec=2.8,
+        translator=None, expected_register="polite",
+    )
+    result = condense_dubbing_candidate(**params, duration_predictor=lambda _text: 2.05)
+    assert result["accepted"] is True
+    assert result["reason"] == "condensed_spoken_phrases"
+    assert result["dub_text"] == rewritten
+    near_limit = {**params, "raw_duration_sec": 2.2}
+    assert condense_dubbing_candidate(**near_limit, duration_predictor=lambda _text: 1.78)["accepted"]
+    assert condense_dubbing_candidate(**near_limit, duration_predictor=lambda _text: 2.15)["reason"] == "within_budget"
+    assert not condense_dubbing_candidate(**params, duration_predictor=lambda _text: 2.72)["accepted"]
+    assert not condense_dubbing_candidate(
+        **params, glossary="using the same method=같은 방법을 사용해서", duration_predictor=lambda _text: 2.05,
+    )["accepted"]
+
+    from core.service.translation_helper import _shorten_korean_spoken_phrases
+
+    assert _shorten_korean_spoken_phrases("확인을 하고 다음으로 넘어가세요.", "") == "확인하고 다음으로 넘어가세요."
+    assert _shorten_korean_spoken_phrases("검사를 하루 미루세요.", "") == "검사를 하루 미루세요."
 
 
 def test_condense_dubbing_candidate_handles_invalid_budget() -> None:
@@ -106,6 +134,22 @@ def test_condense_dubbing_candidate_accepts_verified_shorter_text() -> None:
     assert out["dub_text"] == "6시간마다 2알씩 드세요."
     assert out["reason"] == "condensed"
     assert tr.calls == 1
+    assert tr.last_items[0]["sec"] == 1.6
+    assert 4 <= tr.last_items[0]["budget"] < tr.last_items[0]["spoken_len"]
+    assert tr.last_items[0]["register"] == "polite"
+
+
+def test_casual_condensation_does_not_restore_audience_honorifics() -> None:
+    outcome = condense_dubbing_candidate(
+        source_text="As you can see, your photo is darker.",
+        current_text="보다시피, 지금 화면에서 확인할 수 있듯이 네 사진은 훨씬 더 어두워.",
+        slot_budget_sec=2.0,
+        raw_duration_sec=4.0,
+        translator=_StubTranslator("보시다시피, 여러분의 사진이 어두워."),
+        expected_register="casual",
+    )
+    assert outcome["accepted"] is True
+    assert outcome["dub_text"] == "보다시피, 네 사진이 어두워."
 
 
 @dataclass
@@ -194,6 +238,46 @@ def test_condense_dub_endpoint_accepts_verified_candidate(monkeypatch) -> None:
     assert body["dub_text"] == "6시간마다 2알씩 드세요."
     assert body["generation_id"] == 7
     assert tr.calls == 1
+
+
+def test_predicted_dub_checks_gain_and_avoids_translation_for_fitting_cues(monkeypatch) -> None:
+    import asyncio
+
+    from api.routers.tts import condense_dubbing_text_endpoint
+    from api.schemas import TtsCondenseDubRequest
+
+    original = "물과 함께 여섯 시간마다 약 두 알을 복용하세요."
+    shortened = "물과 함께 6시간마다 2알씩 드세요."
+    tr = _StubTranslator(shortened, translator_id="llm_local", is_loaded=True)
+    sess = _StubSession(generation_id=7)
+    monkeypatch.setattr(srv.player_manager, "get_session", lambda _sid: sess)
+    monkeypatch.setattr(srv.player_manager._translator_registry, "get_translator", lambda _opts: tr)
+    request = TtsCondenseDubRequest(
+        source_text="Take two pills with water every six hours.",
+        current_text=original,
+        slot_budget_sec=1.8,
+        session_id="s1",
+        generation_id=7,
+        expected_register="yo",
+        prediction_voice_id="M1",
+    )
+    durations = {original: 2.1, shortened: 1.64}
+    monkeypatch.setattr(
+        srv.tts_dubbing_service, "predict_supertonic_duration", lambda text, **_opts: durations[text],
+    )
+    assert asyncio.run(condense_dubbing_text_endpoint(request))["reason"] == "within_budget"
+    assert tr.calls == 0
+
+    durations[original] = 3.2
+    result = asyncio.run(condense_dubbing_text_endpoint(request))
+    assert result["accepted"] is True
+    assert result["dub_text"] == shortened
+    assert tr.calls == 1
+
+    durations[shortened] = 3.0
+    result = asyncio.run(condense_dubbing_text_endpoint(request))
+    assert result["reason"] == "insufficient_predicted_gain"
+    assert result["dub_text"] == original
 
 
 def test_condense_dubbing_rejects_omitted_specific_and_accepts_preserved_qualifier() -> None:

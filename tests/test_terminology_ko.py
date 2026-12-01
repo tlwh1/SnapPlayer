@@ -16,6 +16,58 @@ from core.infra.translation.terminology_ko import (
 from core.service.translation_helper import translate_chunk_with_cache
 
 
+def test_print_gallery_uses_art_context_without_changing_print_shop_translation() -> None:
+    source = "The print gallery offers a perfect example."
+    draft = "이 프린트 갤러리가 좋은 예시죠."
+    assert correct_korean_translation_calques(
+        source, draft, source_lang="en", target_lang="ko", batch_source_context="Esher's art"
+    ) == "이 판화 갤러리가 좋은 예시죠."
+    assert correct_korean_translation_calques(
+        source, draft, source_lang="en", target_lang="ko", batch_source_context="a print shop"
+    ) == draft
+
+
+def test_calendar_decade_fix_requires_matching_english_source() -> None:
+    draft = "지금 20대 20분대에 있으니까요."
+    assert correct_korean_translation_calques(
+        "Since we're in the twenty twenties,", draft, source_lang="en", target_lang="ko",
+    ) == "지금 2020년대에 있으니까요."
+    assert correct_korean_translation_calques(
+        "When I was in my twenties", draft, source_lang="en", target_lang="ko",
+    ) == draft
+
+
+def test_monolingual_person_distinguishes_language_from_word() -> None:
+    draft = "단어만 쓰는 친구들과는 달라요."
+    assert correct_korean_translation_calques(
+        "It's different from your monolingual friends.", draft, source_lang="en", target_lang="ko",
+    ) == "한 언어만 쓰는 친구들과는 달라요."
+    assert correct_korean_translation_calques(
+        "It's different from your friends who only use words.", draft, source_lang="en", target_lang="ko",
+    ) == draft
+
+
+def test_leetcode_alias_requires_programming_context() -> None:
+    draft = "그건 리크 코드 문제였어요."
+    assert correct_korean_translation_calques(
+        "The same Leak Code problem counts primes.", draft, source_lang="en", target_lang="ko",
+    ) == "그건 리트코드 문제였어요."
+    assert correct_korean_translation_calques(
+        "The same leak code problem was in the plumbing report.", draft, source_lang="en", target_lang="ko",
+    ) == draft
+
+
+def test_named_metaphor_survives_asr_word_joining() -> None:
+    draft = "인스타만족 원숭이는 운전석에 앉히고 싶지 않아요."
+    source = "The Instagratification Monkey shouldn't be behind the wheel."
+    assert correct_korean_translation_calques(
+        source, draft, source_lang="en", target_lang="ko",
+    ) == "즉각 만족 원숭이는 운전석에 앉히고 싶지 않아요."
+    assert correct_korean_translation_calques(
+        "This monkey likes Instagram.", draft, source_lang="en", target_lang="ko",
+    ) == draft
+
+
 def test_terminology_hints_preserve_kv_prefix_cache_and_inject_user_hints() -> None:
     plain_msgs = build_json_translation_messages(
         ["Hello everyone, welcome back to the channel."],
@@ -338,3 +390,22 @@ def test_simplified_hanzi_cognate_bleed_sanitization() -> None:
     assert fixed == "동의어지만, 빛을 스탑 단위로 측정하니까 F 스탑이라고 부르는 사람도 있어."
     assert not has_foreign_script_bleed(fixed)
     assert sanitize_korean_mixed_script_bleed("동의어(同义词)지만") == "동의어지만"
+def test_japanese_skill_idiom_requires_skill_context():
+    source = "腕を上げましたので我々もうまくなったから"
+    wrong = "팔을 들었으니 저희도 이제 좀 늘었잖아요."
+    assert correct_korean_translation_calques(source, wrong, source_lang="ja") == (
+        "실력이 늘었으니 저희도 이제 좀 늘었잖아요."
+    )
+    assert correct_korean_translation_calques(
+        "合図に腕を上げましたので", "신호에 팔을 들었으니", source_lang="ja"
+    ) == "신호에 팔을 들었으니"
+
+
+def test_sleeping_beauty_probability_name_is_consistent():
+    assert correct_korean_translation_calques(
+        "Sleeping Beaut volunteers to be the subject of an experiment",
+        "슬리핑 뷰티가 피험자가 되기로 했어요.",
+    ) == "잠자는 미녀가 피험자가 되기로 했어요."
+    assert correct_korean_translation_calques(
+        "I watched Sleeping Beauty", "슬리핑 뷰티를 봤어요."
+    ) == "슬리핑 뷰티를 봤어요."

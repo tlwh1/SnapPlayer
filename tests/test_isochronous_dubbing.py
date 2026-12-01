@@ -98,7 +98,7 @@ def test_indextts2_graceful_fallback_when_unconfigured() -> None:
     assert samples.size > 0
 
 
-def test_universal_isochronous_duration_fitting_compress_and_stretch() -> None:
+def test_universal_isochronous_duration_fitting_compress_and_stretch(monkeypatch: pytest.MonkeyPatch) -> None:
     # 1) 생성 오디오(3.0s) > 목표 슬롯(2.2s) -> 자연 범위 내 WSOLA 압축으로 등시성 맞춤
     dummy_long = _DummyEngine(duration_sec=3.0)
 
@@ -119,6 +119,26 @@ def test_universal_isochronous_duration_fitting_compress_and_stretch() -> None:
     assert clip_fast is not None
     assert clip_fast.isochronous_applied is True
     assert clip_fast.duration_sec < 2.5
+
+    from core.service import tts_dubbing_service
+
+    real_stretch = tts_dubbing_service.wsola_time_stretch
+    passes = []
+
+    def record_stretch(samples, sample_rate, factor):
+        passes.append(factor)
+        return real_stretch(samples, sample_rate, factor)
+
+    monkeypatch.setattr(tts_dubbing_service, "wsola_time_stretch", record_stretch)
+    combined = svc.synthesize_clip(
+        "다음 발화에 맞추기 위해 슬롯 제한도 적용합니다.",
+        target_duration_sec=2.7,
+        max_duration_sec=2.1,
+        isochronous_mode=True,
+    )
+    assert combined is not None
+    assert combined.duration_sec <= 2.1
+    assert len(passes) == 1
 
     # 2) 생성 오디오(1.2s) < 목표 슬롯(2.4s) -> 자연 하한(0.86x) 내에서 부드럽게 늘림
     dummy_short = _DummyEngine(duration_sec=1.2)

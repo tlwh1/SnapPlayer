@@ -355,12 +355,7 @@ function attachJobEventSource(jobId, videoPath, { managedByQueue = false } = {})
     el("percentText").textContent = `${Math.round(msg.percent || 0)}%`;
     el("progressBar").style.width = `${Math.min(100, msg.percent || 0)}%`;
 
-    if (msg.gpu_total_vram_mb > 0) {
-      const gpuLabel = `RTX GPU (${msg.gpu_used_vram_mb}/${msg.gpu_total_vram_mb} MB)`;
-      const gpuTextEl = el("gpuPillText");
-      if (gpuTextEl) gpuTextEl.textContent = gpuLabel;
-      else el("gpuPill").textContent = gpuLabel;
-    }
+    updateSystemGpuMemory(msg.gpu_used_vram_mb, msg.gpu_total_vram_mb);
 
     if (msg.segment) {
       const idx = state.segments.findIndex((s) => s.index === msg.segment.index);
