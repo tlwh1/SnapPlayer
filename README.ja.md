@@ -34,4 +34,4 @@ Windows、Python 3.11 または 3.12、Microsoft Edge WebView2 Runtime、FFmpeg 
 
 SnapPlayer 独自のコードには現在、**プロジェクトライセンスがありません**。同梱およびオプションのサードパーティコンポーネントには、それぞれの利用条件が適用されます。[サードパーティのライセンス情報](THIRD_PARTY_NOTICES.md)
 
-将来的に有料商用ライセンスを提供する場合があります。条件については [@tlwh1](https://github.com/tlwh1) にお問い合わせください。
+将来的に有料商用ライセンスを提供する場合があります。条件については [@tlwh1](https://github.com/tlwh1) または [tlwh11@gmail.com](mailto:tlwh11@gmail.com) までお問い合わせください。

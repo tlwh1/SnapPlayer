@@ -60,7 +60,7 @@ Model files and runtime data are managed under `data/` and excluded from Git. Th
 
 SnapPlayer's original code currently has **no project license**. Bundled and optional third-party components follow their own terms. See [Third-party notices](THIRD_PARTY_NOTICES.md).
 
-The owner may offer a separate paid commercial license in the future. Contact [@tlwh1](https://github.com/tlwh1) to discuss licensing.
+The owner may offer a separate paid commercial license in the future. Contact [@tlwh1](https://github.com/tlwh1) or [tlwh11@gmail.com](mailto:tlwh11@gmail.com) to discuss licensing.
 
 ## Contributing
 

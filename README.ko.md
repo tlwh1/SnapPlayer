@@ -219,4 +219,4 @@ node --test tests\*.cjs
 
 SnapPlayer 자체 코드에는 현재 **프로젝트 라이선스가 없습니다**. 포함된 글꼴·라이브러리와 선택형 모델에는 각 배포처의 이용 조건이 적용됩니다. [제3자 라이선스 고지](THIRD_PARTY_NOTICES.md)
 
-향후 별도 유료 상용 라이선스를 제공할 수 있습니다. 이용 조건은 저장소 소유자 [@tlwh1](https://github.com/tlwh1)에게 문의해 주세요.
+향후 별도 유료 상용 라이선스를 제공할 수 있습니다. 이용 조건은 저장소 소유자 [@tlwh1](https://github.com/tlwh1) 또는 [tlwh11@gmail.com](mailto:tlwh11@gmail.com)으로 문의해 주세요.
