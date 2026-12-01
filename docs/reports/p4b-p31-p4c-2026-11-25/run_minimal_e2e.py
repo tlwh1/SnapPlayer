@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -21,7 +22,15 @@ WORK_DIR = ROOT / "output" / "p4b-p31-minimal-e2e-20261125"
 DRIVER_JS = ROOT / "docs" / "reports" / "v0-p4a-2026-11-25" / "dubber_driver.cjs"
 
 
-def start_server_with_flags(run_dir: Path, *, adaptive: bool, closed_loop: bool, isochronous: bool) -> tuple[subprocess.Popen[str], str]:
+def start_server_with_flags(
+    run_dir: Path,
+    *,
+    adaptive: bool,
+    closed_loop: bool,
+    isochronous: bool,
+    device: str = "cuda",
+    parallel_groups: int | None = None,
+) -> tuple[subprocess.Popen[str], str]:
     run_dir.mkdir(parents=True, exist_ok=True)
     port = rv.find_free_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -43,6 +52,10 @@ def start_server_with_flags(run_dir: Path, *, adaptive: bool, closed_loop: bool,
             "PYTHONUNBUFFERED": "1",
         }
     )
+    if device == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = "-1"
+    if parallel_groups is not None:
+        env["LIVE_FULL_LLM_PARALLEL_GROUPS"] = str(parallel_groups)
     stdout_f = open(run_dir / "server.stdout.log", "w", encoding="utf-8")
     stderr_f = open(run_dir / "server.stderr.log", "w", encoding="utf-8")
     proc = subprocess.Popen(
@@ -65,7 +78,11 @@ def start_server_with_flags(run_dir: Path, *, adaptive: bool, closed_loop: bool,
         text=True,
     )
     proc._log_files = (stdout_f, stderr_f)  # type: ignore[attr-defined]
-    rv.wait_server_ready(base_url, timeout_sec=60.0)
+    try:
+        rv.wait_server_ready(base_url, timeout_sec=60.0)
+    except BaseException:
+        rv.stop_server(proc)
+        raise
     return proc, base_url
 
 
@@ -77,8 +94,11 @@ def run_e2e_case(
     closed_loop: bool,
     isochronous: bool,
     max_play_sec: float,
+    local_media: Path | None = None,
+    device: str = "cuda",
+    parallel_groups: int | None = None,
 ) -> dict[str, Any]:
-    video = rv.VIDEOS[video_id]
+    video = {"path": str(local_media)} if local_media else rv.VIDEOS[video_id]
     run_dir = WORK_DIR / name
     out_json = run_dir / "e2e_result.json"
     print(f"[MIN-E2E] start {name}: vid={video_id} max_play={max_play_sec}s adaptive={adaptive} closed_loop={closed_loop} iso={isochronous}", flush=True)
@@ -87,25 +107,29 @@ def run_e2e_case(
         adaptive=adaptive,
         closed_loop=closed_loop,
         isochronous=isochronous,
+        device=device,
+        parallel_groups=parallel_groups,
     )
-    sampler = rv.ResourceSampler(proc.pid)
+    sampler = rv.ResourceSampler(proc.pid, include_other_llama_servers=local_media is None)
     sampler.start()
     try:
         sess = rv.http_json(
             f"{base_url}/api/player/sessions",
             method="POST",
             payload={
-                "video_path": video["url"],
-                "asr_preset": "accurate_v3",
-                "source_lang": "auto",
+                "video_path": str(local_media) if local_media else video["url"],
+                "device": device,
+                "asr_backend": "parakeet_onnx" if local_media else "faster_whisper",
+                "asr_preset": "english_fast" if local_media else "accurate_v3",
+                "source_lang": "en" if local_media else "auto",
                 "target_lang": "ko",
                 "translator_backend": "llm_local",
                 "translator_model": rv.TRANSLATOR_MODEL,
-                "enable_speaker_diarization": True,
+                "enable_speaker_diarization": local_media is None,
                 "speaker_diarization_mode": "gender_fixed",
                 "preferred_register": "auto",
                 "buffer_mode": "lookahead_3m",
-                "lookahead_sec": 180.0,
+                "lookahead_sec": 45.0 if local_media else 180.0,
                 "first_chunk_sec": 18.0,
                 "chunk_sec": 30.0,
                 "use_translation_cache": False,
@@ -138,6 +162,8 @@ def run_e2e_case(
 
     data = json.loads(out_json.read_text(encoding="utf-8"))
     data["caseName"] = name
+    data["device"] = device
+    data["requestedParallelGroups"] = parallel_groups
     data["video"] = video
     data["flags"] = {
         "enable_adaptive_degradation": adaptive,
@@ -168,6 +194,11 @@ def run_e2e_case(
         "firstDubGateReason": data.get("firstDubGateReason"),
         "playbackStartWallSec": data.get("playbackStartWallSec"),
         "firstAudioPlayWallSec": data.get("firstAudioPlayWallSec"),
+        "lastVideoSec": max((r["videoSec"] for r in tl), default=0.0),
+        "playbackProgressSamples": [
+            {key: row.get(key) for key in ("wallSec", "videoSec", "ttsBufferSec", "ttsReadyUntilSec", "server")}
+            for row in tl[::5]
+        ] if local_media else [],
         "segmentCount": data.get("segmentCount"),
         "lifecyclesObserved": all_lifecycles,
         "startupAdaptiveStates": startup_states,
@@ -291,11 +322,35 @@ def run_parakeet_en_compat_check() -> dict[str, Any]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--summarize-existing", action="store_true")
+    parser.add_argument("--local-english-media", type=Path)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--seconds", type=float, default=180.0)
+    parser.add_argument("--parallel-groups", type=int, choices=range(1, 7))
+    args = parser.parse_args()
+    if args.local_english_media:
+        media = args.local_english_media.resolve(strict=True)
+        slots = f"_{args.parallel_groups}slots" if args.parallel_groups else ""
+        summary = run_e2e_case(
+            f"local_english_{args.device}{slots}_{media.stem}",
+            media.stem,
+            adaptive=False,
+            closed_loop=False,
+            isochronous=False,
+            max_play_sec=args.seconds,
+            local_media=media,
+            device=args.device,
+            parallel_groups=args.parallel_groups,
+        )
+        summary_path = WORK_DIR / summary["caseName"] / "summary.json"
+        summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        return
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     xe_json = WORK_DIR / "XeSu9fBJ2sI_D_ON_ON_ISO_105s" / "e2e_result.json"
     ja_json = WORK_DIR / "3qJXDMMXUpI_DEFAULT_OFF_95s" / "e2e_result.json"
     results: dict[str, Any] = {}
-    if "--summarize-existing" in sys.argv and xe_json.exists() and ja_json.exists():
+    if args.summarize_existing and xe_json.exists() and ja_json.exists():
         results["xe_d_on_on_iso_105s"] = summarize_existing_e2e(xe_json, "XeSu9fBJ2sI_D_ON_ON_ISO_105s", "XeSu9fBJ2sI")
         results["ja_3q_default_off_95s"] = summarize_existing_e2e(ja_json, "3qJXDMMXUpI_DEFAULT_OFF_95s", "3qJXDMMXUpI")
     else:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import statistics
 import subprocess
@@ -212,9 +213,17 @@ def _run_native_prompt_pass(adapter: Any, corpus: dict[str, Any]) -> dict[str, A
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    parser.add_argument("--index-q4-only", action="store_true")
+    parser.add_argument("--language", choices=LANGUAGES, action="append")
+    parser.add_argument("--repeats", type=int, choices=range(1, 11), default=REPEATS)
+    parser.add_argument("--output", type=Path, default=OUT_DIR / "benchmark-results.json")
+    args = parser.parse_args()
+    languages = tuple(dict.fromkeys(args.language or LANGUAGES))
     _install_index_translate_popen_hook()
     gpu = get_gpu_status(refresh=True)
-    if not gpu.cuda_available:
+    if args.device == "cuda" and not gpu.cuda_available:
         raise RuntimeError(f"CUDA unavailable: {gpu}")
 
     cache_dir = server.settings.resolve_path(server.settings.models_cache_dir)
@@ -249,15 +258,19 @@ def main() -> None:
         },
     ]
 
+    if args.index_q4_only:
+        model_specs = [spec for spec in model_specs if spec["key"] == "index_9b_q4_k_m"]
+
     results: dict[str, Any] = {
         "date": "2026-11-22",
         "method": (
-            "SnapPlayer 실사용 번역 파이프라인(translate_chunk_with_cache + shared_translator_registry) 동일 CUDA 조건 비교: "
-            "영어(12)·일본어(12)·중국어(12) 총 36문장 × 3회 반복, cache off, reflection off. "
-            "Index-Translate-9B는 <think> 출력 억제를 위해 --reasoning off --reasoning-budget 0 --chat-template-kwargs '{\"enable_thinking\":false}' 적용 및 공식 네이티브 단문 프롬프트 참고 측정 병행."
+            "SnapPlayer 번역 파이프라인(translate_chunk_with_cache + shared_translator_registry), "
+            "번역 저장 캐시와 전체 Reflection 비활성화. "
+            "Index-Translate-9B는 reasoning 비활성화."
         ),
-        "repeats_per_language": REPEATS,
-        "corpus_counts": {lang: len(CORPUS[lang]["items"]) for lang in LANGUAGES},
+        "requested_device": args.device,
+        "repeats_per_language": args.repeats,
+        "corpus_counts": {lang: len(CORPUS[lang]["items"]) for lang in languages},
         "hardware": {
             "device_name": gpu.device_name,
             "total_vram_mb": gpu.total_vram_mb,
@@ -280,7 +293,7 @@ def main() -> None:
             video_path=OUT_DIR / "synthetic-no-media.mp4",
             translator_backend="llm_local",
             translator_model=translator_model,
-            device="cuda",
+            device=args.device,
             source_lang="ja",
             target_lang="ko",
             use_translation_cache=False,
@@ -297,13 +310,13 @@ def main() -> None:
         sampler.set_phase("inference")
 
         outputs: dict[str, list[dict[str, Any]]] = {}
-        timings: dict[str, list[float]] = {lang: [] for lang in LANGUAGES}
-        cue_ready: dict[str, list[float]] = {lang: [] for lang in LANGUAGES}
+        timings: dict[str, list[float]] = {lang: [] for lang in languages}
+        cue_ready: dict[str, list[float]] = {lang: [] for lang in languages}
 
-        for lang in LANGUAGES:
+        for lang in languages:
             pack = CORPUS[lang]
             segments = make_segments(lang, pack["items"])
-            for repeat in range(REPEATS):
+            for repeat in range(args.repeats):
                 ready: list[tuple[float, int]] = []
                 started = time.perf_counter()
                 translated = translate_chunk_with_cache(
@@ -337,18 +350,18 @@ def main() -> None:
                         for i, s in enumerate(translated)
                     ]
                 print(
-                    f"[{key}] {lang} run {repeat + 1}/{REPEATS}: {elapsed:.2f}s ({len(translated)} cues)",
+                    f"[{key}] {lang} run {repeat + 1}/{args.repeats}: {elapsed:.2f}s ({len(translated)} cues)",
                     flush=True,
                 )
 
-        native_single = _run_native_prompt_pass(adapter, CORPUS) if spec["is_index"] else None
+        native_single = _run_native_prompt_pass(adapter, CORPUS) if spec["is_index"] and not args.index_q4_only else None
 
         adapter_profile = {
             "group_size": adapter._group_size,
             "parallel_groups": adapter._active_parallel_groups,
             "context_per_slot": adapter._active_ctx_per_slot,
             "fit_target_mb": adapter._active_fit_target_mb,
-            "gpu_layers": adapter._active_gpu_layers,
+            "gpu_layers": 0 if args.device == "cpu" else adapter._active_gpu_layers,
             "hybrid_offload": adapter._active_hybrid_mode,
         }
         samples = sampler.snapshot()
@@ -357,11 +370,11 @@ def main() -> None:
         summary: dict[str, Any] = {}
         total_cues = 0
         total_sec = 0.0
-        for lang in LANGUAGES:
+        for lang in languages:
             runs = timings[lang]
             med = statistics.median(sorted(runs))
             total_sec += sum(runs)
-            total_cues += len(CORPUS[lang]["items"]) * REPEATS
+            total_cues += len(CORPUS[lang]["items"]) * args.repeats
             summary[lang] = {
                 "runs_sec": runs,
                 "median_sec": round(med, 3),
@@ -388,7 +401,8 @@ def main() -> None:
         )
         translator.unload()
 
-    out_path = OUT_DIR / "benchmark-results.json"
+    out_path = args.output
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Saved results to {out_path}", flush=True)
 

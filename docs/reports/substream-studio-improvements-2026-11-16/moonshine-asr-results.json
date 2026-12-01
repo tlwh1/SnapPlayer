@@ -138,7 +138,7 @@
           "hypothesis": "いいニュースと悪いニュース、どっちから聞きたい?"
         }
       ],
-      "model_root": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\moonshine-models\\download.moonshine.ai\\model\\small-streaming-ja\\quantized_26_08_23"
+      "model_root": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\moonshine-models\\download.moonshine.ai\\model\\small-streaming-ja\\quantized_26_08_23"
     },
     "tiny_streaming": {
       "label": "tiny_streaming",
@@ -276,7 +276,7 @@
           "hypothesis": "いいニュースと悪いニュース、どっちから聞きたい"
         }
       ],
-      "model_root": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\moonshine-models\\download.moonshine.ai\\model\\tiny-streaming-ja\\quantized_26_08_23"
+      "model_root": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\moonshine-models\\download.moonshine.ai\\model\\tiny-streaming-ja\\quantized_26_08_23"
     }
   }
 }

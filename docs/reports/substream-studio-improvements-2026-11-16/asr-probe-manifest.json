@@ -4,84 +4,84 @@
   "samples": [
     {
       "index": 1,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-01-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-01-16000.wav",
       "reference": "本気で言ってる？ あの橋、もう半分崩れてるよ。",
       "duration_sec": 3.901,
       "tts_synthesis_sec": 0.511
     },
     {
       "index": 2,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-02-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-02-16000.wav",
       "reference": "冗談じゃない。奈緒を置いていけるわけないだろ。",
       "duration_sec": 3.413,
       "tts_synthesis_sec": 0.44
     },
     {
       "index": 3,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-03-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-03-16000.wav",
       "reference": "平気なふりはやめて。手、震えてる。",
       "duration_sec": 2.926,
       "tts_synthesis_sec": 0.452
     },
     {
       "index": 4,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-04-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-04-16000.wav",
       "reference": "あと三分で列車が出る。乗るなら今しかない。",
       "duration_sec": 3.762,
       "tts_synthesis_sec": 0.515
     },
     {
       "index": 5,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-05-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-05-16000.wav",
       "reference": "課長には私から話す。あなたは資料を仕上げて。",
       "duration_sec": 4.249,
       "tts_synthesis_sec": 0.562
     },
     {
       "index": 6,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-06-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-06-16000.wav",
       "reference": "この店、閉店したはずじゃなかった？",
       "duration_sec": 3.065,
       "tts_synthesis_sec": 0.56
     },
     {
       "index": 7,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-07-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-07-16000.wav",
       "reference": "財布を拾っただけです。中身は見ていません。",
       "duration_sec": 3.692,
       "tts_synthesis_sec": 0.513
     },
     {
       "index": 8,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-08-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-08-16000.wav",
       "reference": "駅まで送るよ。雨、さっきより強くなってきた。",
       "duration_sec": 3.483,
       "tts_synthesis_sec": 0.584
     },
     {
       "index": 9,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-09-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-09-16000.wav",
       "reference": "それ、褒めてるつもり？",
       "duration_sec": 1.95,
       "tts_synthesis_sec": 0.284
     },
     {
       "index": 10,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-10-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-10-16000.wav",
       "reference": "一回だけチャンスをくれ。次は絶対に失敗しない。",
       "duration_sec": 3.762,
       "tts_synthesis_sec": 0.535
     },
     {
       "index": 11,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-11-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-11-16000.wav",
       "reference": "暗証番号は四桁。誕生日にするのはやめたほうがいい。",
       "duration_sec": 5.085,
       "tts_synthesis_sec": 0.71
     },
     {
       "index": 12,
-      "wav": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-12-16000.wav",
+      "wav": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\reports\\substream-studio-improvements-2026-11-16\\asr-probes\\ja-12-16000.wav",
       "reference": "いいニュースと悪いニュース、どっちから聞きたい？",
       "duration_sec": 3.553,
       "tts_synthesis_sec": 0.49

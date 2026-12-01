@@ -85,8 +85,9 @@ def wait_server_ready(base_url: str, timeout_sec: float = 45.0) -> None:
 class ResourceSampler:
     """실행 중 서버 트리(uvicorn + llama-server) RAM/CPU와 GPU VRAM/Util을 주기 계측합니다."""
 
-    def __init__(self, root_pid: int) -> None:
+    def __init__(self, root_pid: int, *, include_other_llama_servers: bool = True) -> None:
         self.root_pid = root_pid
+        self.include_other_llama_servers = include_other_llama_servers
         self.stop_event = threading.Event()
         self.samples: list[dict[str, float]] = []
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -130,7 +131,7 @@ class ResourceSampler:
                         proc_cache[c.pid] = c
                         c.cpu_percent(interval=None)
                     cur_procs.append(proc_cache[c.pid])
-                for p in psutil.process_iter(["name", "pid"]):
+                for p in psutil.process_iter(["name", "pid"]) if self.include_other_llama_servers else ():
                     try:
                         if "llama-server" in (p.info.get("name") or "").lower() and p.pid not in proc_cache:
                             proc_cache[p.pid] = p

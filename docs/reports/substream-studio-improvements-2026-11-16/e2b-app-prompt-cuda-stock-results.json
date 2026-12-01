@@ -7,7 +7,7 @@
     "physical_memory_mb": 32480
   },
   "path": "actual app translate_chunk_with_cache -> adapter; stock model-ID detection",
-  "adapter_model_name": "C:\\Users\\tlwh1\\Desktop\\cursor\\Antigravity\\Web_jonku\\apps\\substream-studio\\data\\models\\models--17slever17--translate-gemma-4-sub-e2b-GGUF\\snapshots\\dc7285667d34af7679d4d6b824d6565e7b69ec84\\translate_gemma4_sub-E2B-Q4_K_XL.gguf",
+  "adapter_model_name": "C:\\Users\\Example\\Desktop\\cursor\\Antigravity\\Web_jonku\\apps\\substream-studio\\data\\models\\models--17slever17--translate-gemma-4-sub-e2b-GGUF\\snapshots\\dc7285667d34af7679d4d6b824d6565e7b69ec84\\translate_gemma4_sub-E2B-Q4_K_XL.gguf",
   "translategemma_id_detected": false,
   "prompt_mode": "app generic JSON/schema prompt",
   "reasoning": "off; budget 0 via inherited llama.cpp environment",
