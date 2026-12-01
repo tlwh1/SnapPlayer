@@ -87,7 +87,11 @@
       const status = video.playRequested ? "재생 대기 중 · 현재 작업이 끝나면 열어요" : video.status;
       const description = video.channel ? `${video.label} · ${video.channel}` : video.label;
       sendNotice(desktopEnabled ? {
-        token: video.token, videoId: video.id, title: heading, status: description,
+        token: video.token,
+        videoId: remoteEnabled ? video.id : "",
+        remotePrepare: remoteEnabled,
+        title: heading,
+        status: description,
         waiting: Boolean(video.playRequested),
       } : null);
       if (pendingButton) {

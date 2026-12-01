@@ -166,7 +166,7 @@ function bootApp({ fetchImpl, onDocumentQuerySelector } = {}) {
   return { ctx, state: ctx.__testState, docListeners, getEl };
 }
 
-test("flushLiveSegmentEdits ignores out-of-order stale response A after B settles and preserves failed edits for retry", async () => {
+test("flushLiveSegmentEdits serializes in-flight patches, ignores stale response, and preserves failed edits for retry", async () => {
   const pendingResponses = [];
   const { ctx, state } = bootApp({
     fetchImpl: (url, opts) => new Promise((resolve) => {
@@ -182,29 +182,36 @@ test("flushLiveSegmentEdits ignores out-of-order stale response A after B settle
   // 편집 A 전송
   state.liveSegments[0].translated_text = "편집 A";
   ctx.queueLiveSegmentPatch(1, { translated_text: "편집 A" }, { immediate: true });
-  // 편집 B 연속 전송 (A 응답 오기 전)
+  // 편집 B 연속 전송 (A가 in-flight인 동안 B는 대기 큐에 누적되어 A 종료 직후 전송됨)
   state.liveSegments[0].translated_text = "편집 B";
   ctx.queueLiveSegmentPatch(1, { translated_text: "편집 B" }, { immediate: true });
 
-  assert.equal(pendingResponses.length, 2);
+  assert.equal(pendingResponses.length, 1);
+  assert.equal(pendingResponses[0].body.edits[0].translated_text, "편집 A");
+  assert.equal(pendingResponses[0].body.edits[0].rev, 1);
 
-  // B 응답이 먼저 도착
-  pendingResponses[1].resolve({
-    ok: true,
-    json: async () => ({
-      ok: true,
-      segments: [{ index: 1, source_text: "Hello", translated_text: "편집 B", tier: "final" }],
-    }),
-  });
-  await new Promise(setImmediate);
-  assert.equal(state.liveSegments[0].translated_text, "편집 B");
-
-  // 늦은 A 응답이 나중에 도착해도 B를 덮어쓰지 않아야 함
+  // A 응답 도착 -> B가 자동으로 후속 전송됨
   pendingResponses[0].resolve({
     ok: true,
     json: async () => ({
       ok: true,
       segments: [{ index: 1, source_text: "Hello", translated_text: "편집 A", tier: "final" }],
+    }),
+  });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+
+  assert.equal(pendingResponses.length, 2);
+  assert.equal(pendingResponses[1].body.edits[0].translated_text, "편집 B");
+  assert.equal(pendingResponses[1].body.edits[0].rev, 2);
+  // A 응답이 도착했어도 로컬에 이미 더 최신 B(rev=2)가 있었으므로 B를 덮어쓰지 않아야 함
+  assert.equal(state.liveSegments[0].translated_text, "편집 B");
+
+  pendingResponses[1].resolve({
+    ok: true,
+    json: async () => ({
+      ok: true,
+      segments: [{ index: 1, source_text: "Hello", translated_text: "편집 B", tier: "final" }],
     }),
   });
   await new Promise(setImmediate);
@@ -225,8 +232,14 @@ test("flushLiveSegmentEdits ignores out-of-order stale response A after B settle
   assert.match(state.liveSaveError, /DB 쓰기 오류/);
 });
 
-test("Space on focused button does not toggle video playback, Escape closes only topmost modal, and focus returns to trigger", () => {
+test("Space on focused button/checkbox does not toggle video playback, Tab stays trapped in modal, Escape closes topmost only", () => {
   let toggleCalls = 0;
+  let focusTarget = null;
+  const modalFirstBtn = makeEl("modalFirstBtn", "BUTTON");
+  const modalLastBtn = makeEl("modalLastBtn", "BUTTON");
+  modalFirstBtn.focus = () => { focusTarget = modalFirstBtn; };
+  modalLastBtn.focus = () => { focusTarget = modalLastBtn; };
+
   const { ctx, state, docListeners, getEl } = bootApp({
     onDocumentQuerySelector: (sel) => {
       if (sel === ".modal-backdrop:not(.hidden)") {
@@ -243,26 +256,29 @@ test("Space on focused button does not toggle video playback, Escape closes only
   video.setAttribute("src", "/stream.mp4");
   ctx.window.__toggleLivePlayWithBurst = () => { toggleCalls += 1; };
 
-  // 1) '교정 저장' 버튼에 초점을 둔 채 Space 입력 시 재생 전환이 호출되지 않아야 함
-  const saveBtn = getEl("liveSaveEditsBtn");
-  ctx.document.activeElement = saveBtn;
-  let prevented = false;
-  for (const fn of docListeners.get("keydown") || []) {
-    fn({
-      key: " ",
-      code: "Space",
-      ctrlKey: false,
-      metaKey: false,
-      altKey: false,
-      shiftKey: false,
-      preventDefault() { prevented = true; },
-      stopPropagation() {},
-    });
+  // 1) '교정 저장' 버튼과 체크박스에 초점을 둔 채 Space 입력 시 재생 전환이 호출되지 않아야 함
+  const chk = makeEl("chkTest", "INPUT");
+  chk.type = "checkbox";
+  for (const focusedCtrl of [getEl("liveSaveEditsBtn"), chk]) {
+    ctx.document.activeElement = focusedCtrl;
+    let prevented = false;
+    for (const fn of docListeners.get("keydown") || []) {
+      fn({
+        key: " ",
+        code: "Space",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        preventDefault() { prevented = true; },
+        stopPropagation() {},
+      });
+    }
+    assert.equal(toggleCalls, 0);
+    assert.equal(prevented, false);
   }
-  assert.equal(toggleCalls, 0);
-  assert.equal(prevented, false);
 
-  // 2) 설정 모달을 열고 위에 모델 관리 모달을 연 뒤 Escape 1회 입력 -> 모델 관리만 닫혀야 함
+  // 2) 설정 모달을 열고 위에 모델 관리 모달을 연 뒤 Tab 트랩 및 Escape 1회 입력 검증
   const triggerBtn = getEl("tabSettingsBtn");
   let triggerFocused = 0;
   triggerBtn.focus = () => { triggerFocused += 1; };
@@ -271,9 +287,31 @@ test("Space on focused button does not toggle video playback, Escape closes only
   ctx.openSettingsModal();
   assert.equal(getEl("settingsModal").classList.contains("hidden"), false);
 
+  const modelModal = getEl("modelManagerModal");
+  modelModal.contains = (node) => node === modalFirstBtn || node === modalLastBtn;
+  modelModal.querySelectorAll = () => [modalFirstBtn, modalLastBtn];
   ctx.openModelManagerModal();
-  assert.equal(getEl("modelManagerModal").classList.contains("hidden"), false);
+  assert.equal(modelModal.classList.contains("hidden"), false);
 
+  // 마지막 요소에서 Tab -> 첫 요소로 순환
+  ctx.document.activeElement = modalLastBtn;
+  let tabPrevented = false;
+  for (const fn of docListeners.get("keydown") || []) {
+    fn({
+      key: "Tab",
+      code: "Tab",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault() { tabPrevented = true; },
+      stopPropagation() {},
+    });
+  }
+  assert.equal(tabPrevented, true);
+  assert.equal(focusTarget, modalFirstBtn);
+
+  // 첫 번째 Escape -> 모델 관리만 닫혀야 함
   for (const fn of docListeners.get("keydown") || []) {
     fn({
       key: "Escape",
@@ -286,7 +324,7 @@ test("Space on focused button does not toggle video playback, Escape closes only
       stopPropagation() {},
     });
   }
-  assert.equal(getEl("modelManagerModal").classList.contains("hidden"), true);
+  assert.equal(modelModal.classList.contains("hidden"), true);
   assert.equal(getEl("settingsModal").classList.contains("hidden"), false);
 
   // 두 번째 Escape -> 설정 모달 닫히고 호출 버튼으로 포커스 복귀
@@ -306,13 +344,14 @@ test("Space on focused button does not toggle video playback, Escape closes only
   assert.ok(triggerFocused >= 1);
 });
 
-test("clipboard YouTube detector makes zero remote requests when remotePreference is off", async () => {
+test("clipboard YouTube detector makes zero remote requests and strips videoId from notice when remotePreference is off", async () => {
   const file = path.join(__dirname, "..", "ui", "modules", "clipboard-youtube.js");
   const nodes = Object.fromEntries(
     ["panel", "title", "detail", "progress", "thumbnail", "openButton", "dismissButton", "preference", "remotePreference"]
       .map((key) => [key, makeEl(key, "INPUT")])
   );
   const requests = [];
+  const notices = [];
   const timers = [];
   let clipText = "";
   const sandbox = {
@@ -337,6 +376,7 @@ test("clipboard YouTube detector makes zero remote requests when remotePreferenc
     canRead: () => true,
     canShow: () => true,
     currentPath: () => "",
+    updateNotice: (notice) => notices.push(notice),
     open: () => {},
   });
 
@@ -346,11 +386,14 @@ test("clipboard YouTube detector makes zero remote requests when remotePreferenc
   clipText = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   await preview.scan();
   while (timers.length) await timers.shift()();
+  await new Promise(setImmediate);
 
-  // 원격 요청과 외부 썸네일 src 설정이 전혀 발생하지 않아야 함
+  // 원격 요청, 외부 썸네일 src 설정, 데스크톱 알림의 원격 videoId 전달이 모두 차단되어야 함
   assert.equal(requests.length, 0);
   assert.equal(nodes.thumbnail.getAttribute("src"), "");
   assert.equal(nodes.panel.classList.contains("hidden"), false);
+  assert.equal(notices.at(-1)?.remotePrepare, false);
+  assert.equal(notices.at(-1)?.videoId, "");
 
   // 사용자가 원격 준비를 켜면 그때만 요청이 발생해야 함
   nodes.remotePreference.checked = true;

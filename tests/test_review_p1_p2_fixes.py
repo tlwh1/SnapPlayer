@@ -110,7 +110,9 @@ def test_recent_delete_preserves_saved_edits_and_active_persistence(tmp_path: Pa
     saved_shorts = repo.load("yt_shorts_key")
     assert saved_watch is not None and saved_watch.segments[0].translated_text == "직접 교정한 Watch"
     assert saved_shorts is not None and saved_shorts.segments[0].translated_text == "직접 교정한 Shorts"
-    assert len(client.get("/api/system/saved-videos").json()["items"]) == 2
+    saved_items = client.get("/api/system/saved-videos").json()["items"]
+    assert len(saved_items) == 1
+    assert saved_items[0]["state_count"] == 2
 
     # 영상을 다시 열면 교정본이 복원되고 최근 목록에도 다시 노출되어야 함
     reopened = mgr.create_session(
@@ -444,3 +446,124 @@ def test_batch_queue_append_at_completion_boundary_never_stalls() -> None:
     assert final_snap["status"] == "completed"
     assert final_snap["completed"] == 2
     assert processed == ["first.mp4", "second.mp4"]
+
+
+def test_patch_segments_ignores_stale_revision_and_protects_external_sidecars(tmp_path: Path) -> None:
+    video = tmp_path / "drama.mp4"
+    video.write_bytes(b"video")
+    ext_srt = tmp_path / "drama.srt"
+    ext_srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nORIGINAL EXT SRT\n", encoding="utf-8")
+    ext_hash = _sha256(ext_srt)
+
+    settings = AppSettings(
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    mgr = LivePlayerManager(settings)
+    sess = mgr.create_session(LivePlayerOptions(video_path=video), auto_start=False)
+    sess.duration_sec = 10.0
+    sess._intervals.add(0.0, 10.0)
+    sess._segments = [SubtitleSegment(1, 0.5, 2.0, "Hello", "초기")]
+
+    # rev=2 먼저 도착 후 rev=1이 뒤늦게 도착해도 rev=2가 유지되어야 하며, 외부 drama.srt는 덮어쓰이지 않아야 함
+    res_new = sess.patch_segments([{"index": 1, "rev": 2, "translated_text": "최신 B"}], sync_sidecars=True)
+    assert res_new["ok"] is True
+    assert sess._segments[0].translated_text == "최신 B"
+
+    sess.patch_segments([{"index": 1, "rev": 1, "translated_text": "오래된 A"}], sync_sidecars=True)
+    assert sess._segments[0].translated_text == "최신 B"
+    assert _sha256(ext_srt) == ext_hash
+
+
+def test_korean_to_english_player_export_preserves_target_lang_and_portable_fallback_tier(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import server
+    from core.infra.subtitle.portable_backup import load_substream_backup, save_substream_backup
+
+    video = tmp_path / "kor_talk.mp4"
+    video.write_bytes(b"video")
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    mgr = LivePlayerManager(settings)
+    monkeypatch.setattr(server, "player_manager", mgr)
+
+    opts = LivePlayerOptions(
+        video_path=video,
+        source_lang="ko",
+        target_lang="ko",
+        korean_target_lang="en",
+    )
+    sess = mgr.create_session(opts, auto_start=False)
+    sess.detected_language = "ko"
+    sess.duration_sec = 10.0
+    sess._intervals.add(0.0, 10.0)
+    sess._segments = [
+        SubtitleSegment(
+            index=1,
+            start_sec=0.5,
+            end_sec=2.5,
+            source_text="한국어 원문입니다.",
+            translated_text="This is English translation.",
+            source_lang="ko",
+            target_lang="en",
+            tier="final",
+        ),
+        SubtitleSegment(
+            index=2,
+            start_sec=3.0,
+            end_sec=4.5,
+            source_text="누락된 문장입니다.",
+            translated_text="누락된 문장입니다.",
+            source_lang="ko",
+            target_lang="en",
+            tier="fallback",
+        ),
+    ]
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    resp = client.post(
+        f"/api/player/sessions/{sess.session_id}/export",
+        json={
+            "segments": [
+                {
+                    "index": 1,
+                    "start_sec": 0.5,
+                    "end_sec": 2.5,
+                    "source_text": "한국어 원문입니다.",
+                    "translated_text": "This is English translation.",
+                    "tier": "final",
+                },
+                {
+                    "index": 2,
+                    "start_sec": 3.0,
+                    "end_sec": 4.5,
+                    "source_text": "누락된 문장입니다.",
+                    "translated_text": "누락된 문장입니다.",
+                    "tier": "fallback",
+                },
+            ],
+            "formats": ["smi"],
+            "bilingual": False,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback_count"] == 1
+    smi_text = Path(body["saved"]["smi"]).read_text(encoding="utf-8-sig")
+    assert "<P Class=ENCC>This is English translation." in smi_text
+    assert "<P Class=KRCC>한국어 원문입니다." in smi_text
+
+    # 포터블 백업 저장/복원 시에도 fallback tier 유지 확인
+    loaded = load_substream_backup(video)
+    assert loaded is not None
+    restored_state, _ = loaded
+    assert [s.tier for s in restored_state.segments] == ["final", "fallback"]
+

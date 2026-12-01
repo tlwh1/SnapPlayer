@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -40,18 +41,36 @@ WEBVIEW_PROFILE_DIR = BASE_DIR / "data" / "webview_profile"
 WINDOW_STATE_PATH = WEBVIEW_PROFILE_DIR / "window_state.json"
 DEFAULT_WIN_WIDTH = 1360
 DEFAULT_WIN_HEIGHT = 860
+MIN_WINDOW_SIZE = (1000, 660)
 
 
 def _sanitize_normal_bounds(bounds: Any) -> Optional[tuple[int, int, int, int]]:
     if not isinstance(bounds, (list, tuple)) or len(bounds) != 4:
         return None
-    try:
-        x, y, w, h = (int(bounds[0]), int(bounds[1]), int(bounds[2]), int(bounds[3]))
-    except (TypeError, ValueError):
+    if any(type(part) is not int for part in bounds):
         return None
+    x, y, w, h = bounds
     if w < 640 or h < 420:
         return None
     return (x, y, w, h)
+
+
+def _rect_bounds(rect: Any) -> tuple[int, int, int, int]:
+    return int(rect.X), int(rect.Y), int(rect.Width), int(rect.Height)
+
+
+def _fits_workarea(bounds: tuple[int, int, int, int], workarea: tuple[int, int, int, int]) -> bool:
+    x, y, width, height = bounds
+    left, top, area_width, area_height = workarea
+    return left <= x and top <= y and x + width <= left + area_width and y + height <= top + area_height
+
+
+def _centered_window_bounds(
+    workarea: tuple[int, int, int, int], width: int, height: int
+) -> tuple[int, int, int, int]:
+    left, top, area_width, area_height = workarea
+    width, height = min(width, area_width), min(height, area_height)
+    return left + (area_width - width) // 2, top + (area_height - height) // 2, width, height
 
 
 def load_window_state(state_path: Path = WINDOW_STATE_PATH) -> dict[str, Any]:
@@ -64,7 +83,7 @@ def load_window_state(state_path: Path = WINDOW_STATE_PATH) -> dict[str, Any]:
         if not isinstance(raw, dict):
             return default_state
         return {
-            "maximized": bool(raw.get("maximized", False)),
+            "maximized": raw.get("maximized") is True,
             "normal_bounds": _sanitize_normal_bounds(raw.get("normal_bounds")),
         }
     except Exception:
@@ -76,7 +95,7 @@ def save_window_state(
     maximized: bool,
     normal_bounds: Any = None,
     state_path: Path = WINDOW_STATE_PATH,
-) -> None:
+) -> bool:
     """창 최대화 여부 및 일반 크기 좌표를 원자적으로 저장합니다."""
     try:
         state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -86,8 +105,9 @@ def save_window_state(
             "normal_bounds": list(clean_bounds) if clean_bounds is not None else None,
         }
         _write_json_atomic(state_path, payload)
+        return True
     except Exception:
-        pass
+        return False
 
 
 def _apply_dwm_win11_frame(hwnd: int, *, maximized: bool) -> None:
@@ -160,6 +180,35 @@ def _wait_pid_exit(pid: int | None, timeout: float = 5.0) -> bool:
 
 def _takeover_flag_path(state_root: Path, launcher_pid: int) -> Path:
     return state_root / f"desktop_takeover_{int(launcher_pid)}.flag"
+
+
+def _reload_flag_path(state_root: Path, launcher_pid: int) -> Path:
+    return state_root / f"desktop_reload_{launcher_pid}.flag"
+
+
+def _code_revision() -> tuple[tuple, tuple, tuple]:
+    """Track UI, server and launcher files independently without importing changed code."""
+    def revision(paths: Any, suffixes: set[str]) -> tuple:
+        result = []
+        for path in paths:
+            if path.suffix.lower() not in suffixes:
+                continue
+            try:
+                stat = path.stat()
+                result.append((str(path.relative_to(BASE_DIR)), stat.st_mtime_ns, stat.st_size))
+            except OSError:
+                continue
+        return tuple(sorted(result))
+
+    return (
+        revision((BASE_DIR / "ui").rglob("*"), {".html", ".css", ".js", ".svg", ".json"}),
+        revision(
+            [BASE_DIR / name for name in ("server.py", "config.py")] +
+            [path for folder in ("api", "core") for path in (BASE_DIR / folder).rglob("*.py")],
+            {".py"},
+        ),
+        revision((BASE_DIR / name for name in ("desktop_app.py", "console_launcher.py")), {".py"}),
+    )
 
 
 def _write_takeover_flag(state_root: Path, launcher_pid: int | None) -> None:
@@ -377,13 +426,21 @@ class DesktopAppSession:
         self.window: Optional[webview.Window] = None
         self.allow_destroy = False
         self._closing_lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
+        self._loaded_code = _code_revision()
+        self._reload_server_failed = False
+        self._skip_next_loaded_focus = False
         self._closing_started = False
         self.window_state_path = Path(window_state_path) if window_state_path else WINDOW_STATE_PATH
+        self._reload_window_state()
+        self._state_saved_on_close = False
+        self._split_save_ok = True
+
+    def _reload_window_state(self) -> None:
         saved_window_state = load_window_state(self.window_state_path)
         self._normal_bounds: Optional[tuple[int, int, int, int]] = saved_window_state.get("normal_bounds")
         self._manual_maximized = bool(saved_window_state.get("maximized", False))
-        self._centered_once = False
-        self._state_saved_on_close = False
+        self._window_transition = None
 
     def _run_on_ui_thread(self, fn: Any) -> Any:
         native = getattr(self.window, "native", None) if self.window else None
@@ -408,6 +465,47 @@ class DesktopAppSession:
             return fn(native)
         except Exception:
             return None
+
+    def _restore_normal_window(self, native: Any) -> tuple[Any, bool]:
+        """저장된 WinForms 좌표를 현재 모니터 작업영역에 맞춰 복원합니다."""
+        import System.Drawing as Drawing  # type: ignore
+        import System.Windows.Forms as WinForms  # type: ignore
+
+        def _prepare(workarea: Any, bounds: tuple[int, int, int, int]) -> tuple[float, int, int]:
+            # 이전 모니터의 DPI나 최소 크기가 새 모니터 선택에 영향을 주지 않도록 먼저 배치합니다.
+            native.MinimumSize = Drawing.Size(1, 1)
+            native.SetBounds(*bounds)
+            scale = max(1, int(getattr(native, "DeviceDpi", 96)) / 96)
+            min_w = min(int(workarea.Width), round(MIN_WINDOW_SIZE[0] * scale))
+            min_h = min(int(workarea.Height), round(MIN_WINDOW_SIZE[1] * scale))
+            native.MinimumSize = Drawing.Size(min_w, min_h)
+            return scale, min_w, min_h
+
+        native.StartPosition = WinForms.FormStartPosition.Manual
+        bounds = _sanitize_normal_bounds(self._normal_bounds)
+        if bounds is not None:
+            for screen in WinForms.Screen.AllScreens:
+                wa = screen.WorkingArea
+                if not _fits_workarea(bounds, _rect_bounds(wa)):
+                    continue
+                _, _, width, height = bounds
+                _, min_w, min_h = _prepare(wa, bounds)
+                if width >= min_w and height >= min_h:
+                    native.SetBounds(*bounds)
+                    native.MaximizedBounds = wa
+                    return wa, True
+                break
+
+        wa = WinForms.Screen.PrimaryScreen.WorkingArea
+        area = _rect_bounds(wa)
+        scale, _, _ = _prepare(wa, _centered_window_bounds(area, DEFAULT_WIN_WIDTH, DEFAULT_WIN_HEIGHT))
+        bounds = _centered_window_bounds(
+            area, round(DEFAULT_WIN_WIDTH * scale), round(DEFAULT_WIN_HEIGHT * scale)
+        )
+        native.SetBounds(*bounds)
+        native.MaximizedBounds = wa
+        self._normal_bounds = bounds
+        return wa, False
 
     def _apply_win32_window_polish(self) -> None:
         """Windows 프레임리스 창에 아이콘·둥근 모서리·작업영역 기준 최대화 보정을 적용합니다."""
@@ -445,38 +543,14 @@ class DesktopAppSession:
                 except Exception:
                     pass
 
-            # Windows 11 DWM 프레임·둥근 모서리·미세 외곽 테두리 적용
-            _apply_dwm_win11_frame(hwnd, maximized=self._manual_maximized)
-            # 작업표시줄을 침범하지 않도록 최대화 경계 설정 및 저장된 상태/정중앙 배치
             try:
-                import System.Drawing as Drawing  # type: ignore
-                import System.Windows.Forms as WinForms  # type: ignore
-
-                wa = WinForms.Screen.FromControl(native).WorkingArea
-                native.MaximizedBounds = wa
-                if self._manual_maximized and not getattr(native, "is_fullscreen", False):
-                    native.Location = Drawing.Point(int(wa.X), int(wa.Y))
-                    native.Size = Drawing.Size(int(wa.Width), int(wa.Height))
-                    if self._normal_bounds is None:
-                        fb_w = min(DEFAULT_WIN_WIDTH, int(wa.Width))
-                        fb_h = min(DEFAULT_WIN_HEIGHT, int(wa.Height))
-                        fb_x = int(wa.X + max(0, (int(wa.Width) - fb_w) // 2))
-                        fb_y = int(wa.Y + max(0, (int(wa.Height) - fb_h) // 2))
-                        self._normal_bounds = (fb_x, fb_y, fb_w, fb_h)
-                    self._centered_once = True
-                elif (
-                    not self._centered_once
-                    and not self._manual_maximized
-                    and not getattr(native, "is_fullscreen", False)
-                    and str(native.WindowState) == "Normal"
-                ):
-                    sz = native.Size
-                    cx = int(wa.X + max(0, (int(wa.Width) - int(sz.Width)) // 2))
-                    cy = int(wa.Y + max(0, (int(wa.Height) - int(sz.Height)) // 2))
-                    native.Location = Drawing.Point(cx, cy)
-                    self._centered_once = True
+                wa, restored = self._restore_normal_window(native)
+                self._manual_maximized = self._manual_maximized and restored
+                if self._manual_maximized:
+                    native.SetBounds(*_rect_bounds(wa))
             except Exception:
                 pass
+            _apply_dwm_win11_frame(hwnd, maximized=self._manual_maximized)
 
         self._run_on_ui_thread(_apply)
 
@@ -541,12 +615,27 @@ class DesktopAppSession:
     def _watch_takeover_or_server_exit(self) -> None:
         """새 인스턴스 인계 신호 또는 서버 외부 종료 감지 시 현재 창을 안전하게 자동 닫습니다."""
         self_pid = os.getpid()
+        reload_flag = _reload_flag_path(self.state_root, self_pid)
+        reload_requested = False
         while not self.allow_destroy and not self._closing_started:
             if _consume_takeover_flag(self.state_root, self_pid):
                 self.execute_graceful_shutdown()
                 return
+            if reload_flag.is_file():
+                try:
+                    reload_flag.unlink()
+                    reload_requested = True
+                except OSError:
+                    pass
+            if reload_requested and self.window is not None:
+                with self._refresh_lock:
+                    if not self._closing_started:
+                        try:
+                            reload_requested = not self._apply_development_reload()
+                        except Exception:
+                            reload_requested = True
             proc = self.server_proc
-            if proc is not None and proc.poll() is not None:
+            if proc is not None and proc.poll() is not None and not self._reload_server_failed:
                 self.cleanup_owner_resources()
                 self.allow_destroy = True
                 if self.window is not None:
@@ -555,7 +644,58 @@ class DesktopAppSession:
                     except Exception:
                         pass
                 return
-            time.sleep(0.12)
+            time.sleep(0.75 if reload_requested else 0.12)
+
+    def _apply_development_reload(self) -> bool:
+        """Return False while the player should defer an in-place update."""
+        window = self.window
+        if window is None:
+            return False
+        updated = _code_revision()
+        needs_server = updated[1] != self._loaded_code[1] or self._reload_server_failed
+        needs_launcher = updated[2] != self._loaded_code[2]
+        if needs_server and self.server_proc is None and not self._reload_server_failed:
+            window.evaluate_js('window.__snapDevReloadNotice?.("서버 코드 적용은 --restart로 다시 실행해 주세요.")')
+            return True
+        if window.evaluate_js(f"window.__snapPrepareDevReload?.({str(needs_server).lower()})") is not True:
+            return False
+        try:
+            if needs_server:
+                previous = self.server_proc
+                if previous is not None:
+                    if previous.poll() is None:
+                        shutdown = self._api_post_shutdown(development=True)
+                        if not shutdown:
+                            raise RuntimeError("서버 안전 종료 요청 실패")
+                        if shutdown.get("deferred"):
+                            window.evaluate_js('window.__snapDeferDevReload?.()')
+                            return False
+                        window.evaluate_js('window.__snapDevReloadNotice?.("기존 창에서 서버를 다시 시작합니다.")')
+                        previous.wait(timeout=12.0)
+                    if hasattr(previous, "close"):
+                        previous.close()
+                self.server_proc = None
+                if self.state_dir_obj is not None:
+                    self.state_dir_obj.cleanup()
+                    self.state_dir_obj = None
+                self._spawn_owned_server(self.port)
+                self._reload_server_failed = False
+            self._loaded_code = (updated[0], updated[1], self._loaded_code[2])
+            self._skip_next_loaded_focus = True
+            notice = ("화면을 초기화했습니다. 창 실행 코드 변경은 --restart가 필요합니다."
+                      if needs_launcher else "화면을 초기화하고 최신 코드를 불러왔습니다.")
+            window.evaluate_js(
+                f"try {{ sessionStorage.setItem('snapplayer.devReload', {json.dumps(notice, ensure_ascii=False)}); }} "
+                "finally { location.reload(); }"
+            )
+        except Exception:
+            if needs_server:
+                self._reload_server_failed = True
+            try:
+                window.evaluate_js('window.__snapCancelDevReload?.("코드를 적용하지 못했습니다. 다시 실행해 주세요.")')
+            except Exception:
+                pass
+        return True
 
     def _send_win32_nclbutton(self, hit_code: int) -> None:
         if sys.platform != "win32":
@@ -591,34 +731,64 @@ class DesktopAppSession:
         except Exception:
             return False
 
-    def persist_window_state(self) -> None:
+    def persist_window_state(self) -> bool:
         """현재 창의 최대화 여부 및 일반 크기 좌표를 디스크에 기록합니다."""
         maximized = bool(self._manual_maximized)
         normal_bounds = self._normal_bounds
         if sys.platform == "win32" and self.window is not None:
             def _capture(native: Any) -> tuple[bool, Optional[tuple[int, int, int, int]]]:
-                if getattr(native, "is_fullscreen", False):
+                if getattr(native, "is_fullscreen", False) or self._window_transition is not None:
                     return (bool(self._manual_maximized), self._normal_bounds)
                 ws = str(getattr(native, "WindowState", "Normal"))
-                if self._manual_maximized or ws == "Maximized":
+                if self._manual_maximized:
                     return (True, self._normal_bounds)
-                if ws == "Normal":
-                    loc = native.Location
-                    size = native.Size
-                    bounds = _sanitize_normal_bounds((int(loc.X), int(loc.Y), int(size.Width), int(size.Height)))
-                    return (False, bounds or self._normal_bounds)
-                return (bool(self._manual_maximized), self._normal_bounds)
+                rect = native.Bounds if ws == "Normal" else native.RestoreBounds
+                return (ws == "Maximized", _sanitize_normal_bounds(_rect_bounds(rect)) or self._normal_bounds)
 
             captured = self._run_on_ui_thread(_capture)
-            if isinstance(captured, tuple) and len(captured) == 2:
-                maximized, normal_bounds = bool(captured[0]), captured[1]
-                self._normal_bounds = normal_bounds
+            if not isinstance(captured, tuple) or len(captured) != 2:
+                return False
+            maximized, normal_bounds = bool(captured[0]), captured[1]
+            self._normal_bounds = normal_bounds
 
-        save_window_state(
+        return save_window_state(
             maximized=maximized,
             normal_bounds=normal_bounds,
             state_path=self.window_state_path,
         )
+
+    def _animate_window_bounds(self, native: Any, target: tuple[int, int, int, int], finish: Any) -> None:
+        import ctypes
+        import System.Windows.Forms as WinForms  # type: ignore
+
+        # ANIMATIONINFO: the Windows minimize/restore animation preference.
+        animation_info = (ctypes.c_uint * 2)(8, 0)
+        enabled = ctypes.windll.user32.SystemParametersInfoW(0x0048, 8, ctypes.byref(animation_info), 0)
+        start = _rect_bounds(native.Bounds)
+        if not enabled or not animation_info[1] or start == target:
+            native.SetBounds(*target)
+            finish()
+            return
+
+        timer = WinForms.Timer()
+        timer.Interval = 15
+        started = time.monotonic()
+
+        def _tick(_sender: Any, _event: Any) -> None:
+            progress = min(1.0, (time.monotonic() - started) / 0.16)
+            eased = 1 - (1 - progress) ** 3
+            if not native.IsDisposed:
+                native.SetBounds(*(round(a + (b - a) * eased) for a, b in zip(start, target)))
+            if progress >= 1 or native.IsDisposed:
+                timer.Stop()
+                timer.Dispose()
+                self._window_transition = None
+                if not native.IsDisposed:
+                    finish()
+
+        timer.Tick += _tick
+        self._window_transition = timer
+        timer.Start()
 
     def _toggle_workarea_maximize(self) -> bool:
         """프레임리스 창에서 작업표시줄을 가리지 않는 작업영역 기준 최대화/복원을 수행합니다."""
@@ -636,41 +806,33 @@ class DesktopAppSession:
             return self._manual_maximized
 
         def _toggle(native: Any) -> bool:
-            import System.Drawing as Drawing  # type: ignore
             import System.Windows.Forms as WinForms  # type: ignore
 
             if getattr(native, "is_fullscreen", False):
                 return True
+            if self._window_transition is not None:
+                return self._manual_maximized
 
             wa = WinForms.Screen.FromControl(native).WorkingArea
             if not self._manual_maximized and str(native.WindowState) != "Maximized":
                 loc = native.Location
                 size = native.Size
                 self._normal_bounds = _sanitize_normal_bounds((int(loc.X), int(loc.Y), int(size.Width), int(size.Height))) or self._normal_bounds
-                native.Location = Drawing.Point(int(wa.X), int(wa.Y))
-                native.Size = Drawing.Size(int(wa.Width), int(wa.Height))
                 self._manual_maximized = True
                 _apply_dwm_win11_frame(native.Handle.ToInt32(), maximized=True)
+                self._animate_window_bounds(native, _rect_bounds(wa), lambda: None)
                 return True
 
             if str(native.WindowState) == "Maximized":
+                self._normal_bounds = _sanitize_normal_bounds(_rect_bounds(native.RestoreBounds)) or self._normal_bounds
                 native.WindowState = WinForms.FormWindowState.Normal
-            bounds = _sanitize_normal_bounds(self._normal_bounds)
-            if bounds is None:
-                fb_w = min(DEFAULT_WIN_WIDTH, int(wa.Width))
-                fb_h = min(DEFAULT_WIN_HEIGHT, int(wa.Height))
-                bounds = (
-                    int(wa.X + max(0, (int(wa.Width) - fb_w) // 2)),
-                    int(wa.Y + max(0, (int(wa.Height) - fb_h) // 2)),
-                    fb_w,
-                    fb_h,
-                )
-            nx, ny, nw, nh = bounds
-            native.Location = Drawing.Point(nx, ny)
-            native.Size = Drawing.Size(nw, nh)
             self._manual_maximized = False
-            self._normal_bounds = bounds
             _apply_dwm_win11_frame(native.Handle.ToInt32(), maximized=False)
+            bounds = _sanitize_normal_bounds(self._normal_bounds)
+            if bounds is not None and _fits_workarea(bounds, _rect_bounds(wa)):
+                self._animate_window_bounds(native, bounds, lambda: self._restore_normal_window(native))
+            else:
+                self._restore_normal_window(native)
             return False
 
         res = self._run_on_ui_thread(_toggle)
@@ -742,6 +904,7 @@ class DesktopAppSession:
             "port": port,
             "url": f"http://{self.host}:{port}",
             "token": self.token,
+            "desktop_reload": True,
         }
         _write_json_atomic(self.owner_path, owner)
 
@@ -803,9 +966,10 @@ class DesktopAppSession:
         except Exception:
             pass
 
-    def _api_post_shutdown(self) -> Optional[dict[str, Any]]:
+    def _api_post_shutdown(self, *, development: bool = False) -> Optional[dict[str, Any]]:
+        query = "?development=true" if development else ""
         req = urllib.request.Request(
-            f"http://{self.host}:{self.port}/api/admin/shutdown",
+            f"http://{self.host}:{self.port}/api/admin/shutdown{query}",
             data=b"{}",
             headers={"Content-Type": "application/json", "X-Substream-Restart-Token": self.token},
             method="POST",
@@ -828,28 +992,41 @@ class DesktopAppSession:
         except Exception:
             return None
 
-    def execute_graceful_shutdown(self) -> None:
+    def execute_graceful_shutdown(self, *, split_saved: bool = True) -> None:
         """서버 안전 종료 단계를 UI 오버레이에 실시간 표시한 뒤 창과 프로세스를 정리합니다."""
         with self._closing_lock:
             if self._closing_started:
                 return
             self._closing_started = True
 
-        self.persist_window_state()
-        self._state_saved_on_close = True
-
+        environment_step = {
+            "id": "environment",
+            "label": "환경 저장",
+            "status": "running",
+            "detail": "창 위치·크기와 가로 분할 비율을 저장하는 중…",
+        }
         initial_steps = [
-            {"id": "saving", "label": "재생 세션 · 작업 상태 저장", "status": "running", "detail": "서버에 안전 종료 요청 중…"},
+            {"id": "saving", "label": "재생 세션 · 작업 상태 저장", "status": "pending", "detail": ""},
             {"id": "stopping_workers", "label": "실행 중인 AI · FFmpeg 작업 정리", "status": "pending", "detail": ""},
             {"id": "releasing_models", "label": "AI 모델 메모리 · 스트림 해제", "status": "pending", "detail": ""},
             {"id": "closing_server", "label": "로컬 서버 안전 종료", "status": "pending", "detail": ""},
         ]
-        self._push_shutdown_ui({"active": True, "done": False, "phase": "saving", "steps": initial_steps})
+
+        def publish(payload: dict[str, Any]) -> None:
+            self._push_shutdown_ui({**payload, "steps": [environment_step, *payload.get("steps", [])]})
+
+        publish({"active": True, "done": False, "phase": "environment", "steps": initial_steps})
+        self._state_saved_on_close = self.persist_window_state()
+        environment_saved = self._state_saved_on_close and split_saved and self._split_save_ok
+        environment_step["status"] = "done" if environment_saved else "error"
+        environment_step["detail"] = "창 위치·크기와 가로 분할 비율 저장 완료" if environment_saved else "일부 창 환경을 저장하지 못했습니다."
+        initial_steps[0].update(status="running", detail="서버에 안전 종료 요청 중…")
+        publish({"active": True, "done": False, "phase": "saving", "steps": initial_steps})
 
         if self.server_proc is not None and self.server_proc.poll() is None:
             started_resp = self._api_post_shutdown()
             if started_resp and started_resp.get("steps"):
-                self._push_shutdown_ui(started_resp)
+                publish(started_resp)
 
             latest_steps = (started_resp or {}).get("steps") or initial_steps
             deadline = time.monotonic() + 5.5
@@ -859,7 +1036,7 @@ class DesktopAppSession:
                 status = self._api_get_shutdown_status()
                 if status and status.get("steps"):
                     latest_steps = status["steps"]
-                    self._push_shutdown_ui(status)
+                    publish(status)
                 time.sleep(0.09)
 
             proc_exited = self.server_proc.poll() is not None
@@ -870,7 +1047,7 @@ class DesktopAppSession:
                         step["status"] = "done"
                         if step["id"] == "closing_server":
                             step["detail"] = "잔여 프로세스 강제 정리 완료"
-                self._push_shutdown_ui({"active": True, "done": True, "phase": "done", "steps": latest_steps})
+                publish({"active": True, "done": True, "phase": "done", "steps": latest_steps})
                 close_process_job()
             else:
                 for step in latest_steps:
@@ -878,14 +1055,14 @@ class DesktopAppSession:
                     if step["id"] == "closing_server":
                         pid_str = f"PID {self.server_pid}" if self.server_pid else "로컬 서버"
                         step["detail"] = f"{pid_str} 안전 종료 확인 완료"
-                self._push_shutdown_ui({"active": True, "done": True, "phase": "done", "steps": latest_steps})
+                publish({"active": True, "done": True, "phase": "done", "steps": latest_steps})
         else:
             for step in initial_steps:
                 step["status"] = "done"
                 step["detail"] = "완료"
-            self._push_shutdown_ui({"active": True, "done": True, "phase": "done", "steps": initial_steps})
+            publish({"active": True, "done": True, "phase": "done", "steps": initial_steps})
 
-        time.sleep(0.32)
+        time.sleep(0.32 if environment_saved else 1.1)
         self.cleanup_owner_resources()
         self.allow_destroy = True
         if self.window is not None:
@@ -929,6 +1106,21 @@ class WindowBridge:
     def __init__(self, session: DesktopAppSession) -> None:
         self._session = session
 
+    def open_export_folder(self, file_path: str) -> bool:
+        if sys.platform != "win32" or not isinstance(file_path, str):
+            return False
+        try:
+            path = Path(file_path)
+            if not path.is_absolute() or path.suffix.lower() not in {".smi", ".srt", ".mp4", ".mkv"}:
+                return False
+            path = path.resolve(strict=True)
+            if not path.is_file():
+                return False
+            os.startfile(str(path.parent), "explore")
+            return True
+        except (OSError, ValueError):
+            return False
+
     def get_window_state(self) -> dict[str, Any]:
         return {
             "desktop": True,
@@ -937,6 +1129,28 @@ class WindowBridge:
             "server_pid": self._session.server_pid,
             "port": self._session.port,
         }
+
+    def get_player_split(self) -> dict[str, Any]:
+        path = self._session.window_state_path.with_name("player_layout.json")
+        try:
+            percent = json.loads(path.read_text(encoding="utf-8"))["transcript_width_percent"]
+            if percent is None or type(percent) in (int, float) and 0 < percent <= 100:
+                return {"saved": True, "percent": percent}
+        except (OSError, TypeError, ValueError, KeyError):
+            pass
+        return {"saved": False}
+
+    def save_player_split(self, percent: Optional[float]) -> bool:
+        if percent is not None and not (type(percent) in (int, float) and 0 < percent <= 100):
+            return False
+        path = self._session.window_state_path.with_name("player_layout.json")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _write_json_atomic(path, {"transcript_width_percent": percent})
+            self._session._split_save_ok = True
+        except OSError:
+            self._session._split_save_ok = False
+        return self._session._split_save_ok
 
     def start_drag(self) -> None:
         if not self._session._is_native_fullscreen():
@@ -961,16 +1175,181 @@ class WindowBridge:
         target = bool(enabled)
         current = self._session._is_native_fullscreen()
         if target != current:
+            if target:
+                self._session.persist_window_state()
             self._session.window.toggle_fullscreen()
             time.sleep(0.03)
         return {"fullscreen": self._session._is_native_fullscreen()}
 
     def toggle_fullscreen(self) -> dict[str, Any]:
-        if self._session.window is None:
-            return {"fullscreen": False}
-        self._session.window.toggle_fullscreen()
-        time.sleep(0.03)
-        return {"fullscreen": self._session._is_native_fullscreen()}
+        return self.set_fullscreen(not self._session._is_native_fullscreen())
+
+    def update_clipboard_notice(self, notice: Optional[dict[str, Any]]) -> None:
+        if sys.platform != "win32":
+            return
+
+        def update(native: Any) -> None:
+            import ctypes
+            import System.Drawing as Drawing  # type: ignore
+            import System.Windows.Forms as Forms  # type: ignore
+
+            form = getattr(self, "_clipboard_notice", None)
+            if not notice:
+                self._clipboard_notice_active_token = None
+                if form is not None:
+                    self._notice_timer.Stop()
+                    form.Hide()
+                return
+
+            def show_notice() -> None:
+                if form.Visible or getattr(self, "_clipboard_notice_active_token", None) != token:
+                    return
+                area = Forms.Screen.FromControl(native).WorkingArea
+                form.Location = Drawing.Point(area.Right - form.Width - 16, area.Bottom - form.Height - 16)
+                hwnd = ctypes.c_void_p(form.Handle.ToInt64())
+                user32 = ctypes.windll.user32
+                user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x08000000)
+                form.Show()
+                _apply_dwm_win11_frame(form.Handle.ToInt64(), maximized=False)
+                self._notice_timer.Interval = 8000
+                self._notice_timer.Start()
+
+            if form is None or form.IsDisposed:
+                form = Forms.Form()
+                form.FormBorderStyle = getattr(Forms.FormBorderStyle, "None")
+                form.StartPosition = Forms.FormStartPosition.Manual
+                form.ShowInTaskbar = False
+                form.TopMost = True
+                form.BackColor = Drawing.Color.FromArgb(23, 25, 31)
+                form.ClientSize = Drawing.Size(418, 146)
+
+                timer = Forms.Timer()
+                timer.Interval = 8000
+                self._notice_timer = timer
+
+                def hide_notice() -> None:
+                    timer.Stop()
+                    self._clipboard_notice_hidden_token = str(form.Tag)
+                    self._clipboard_notice_active_token = None
+                    form.Hide()
+
+                def expire(_sender: Any, _event: Any) -> None:
+                    if form.Bounds.Contains(Forms.Cursor.Position):
+                        timer.Interval = 900
+                        return
+                    hide_notice()
+
+                timer.Tick += expire
+
+                def label(x: int, y: int, w: int, h: int, size: float, bold: bool = False) -> Any:
+                    item = Forms.Label()
+                    item.SetBounds(x, y, w, h)
+                    item.ForeColor = Drawing.Color.WhiteSmoke
+                    item.Font = Drawing.Font("Segoe UI", size, Drawing.FontStyle.Bold if bold else Drawing.FontStyle.Regular)
+                    item.AutoEllipsis = True
+                    form.Controls.Add(item)
+                    return item
+
+                heading = label(150, 12, 226, 22, 9.0, True)
+                heading.Text = "SnapPlayer  ·  복사한 영상"
+                heading.ForeColor = Drawing.Color.FromArgb(165, 197, 255)
+                self._notice_title = label(150, 35, 253, 40, 10.0, True)
+                self._notice_status = label(150, 75, 253, 23, 8.5)
+                self._notice_status.ForeColor = Drawing.Color.FromArgb(179, 188, 208)
+
+                def action(name: str) -> None:
+                    self._clipboard_notice_action = {"token": str(form.Tag), "name": name}
+                    timer.Stop()
+                    form.Hide()
+                    if name == "play":
+                        if native.WindowState == Forms.FormWindowState.Minimized:
+                            native.WindowState = Forms.FormWindowState.Normal
+                        native.Activate()
+
+                for x, y, width, caption, name in [
+                    (244, 104, 74, "취소", "cancel"),
+                    (327, 104, 76, "재생", "play"),
+                    (378, 8, 26, "×", "hide"),
+                ]:
+                    button = Forms.Button()
+                    button.Text = caption
+                    button.SetBounds(x, y, width, 28 if name == "hide" else 30)
+                    button.FlatStyle = Forms.FlatStyle.Flat
+                    button.FlatAppearance.BorderSize = 0
+                    button.ForeColor = Drawing.Color.WhiteSmoke
+                    button.BackColor = Drawing.Color.FromArgb(41, 45, 56)
+                    if name == "play":
+                        button.BackColor = Drawing.Color.FromArgb(49, 104, 208)
+                        self._notice_play = button
+                    if name == "hide":
+                        button.AccessibleName = "알림만 닫기"
+                        button.Click += lambda _sender, _event: hide_notice()
+                    else:
+                        button.Click += lambda _sender, _event, name=name: action(name)
+                    form.Controls.Add(button)
+                self._clipboard_notice = form
+
+            token = str(notice.get("token", ""))[:64]
+            clicked = getattr(self, "_clipboard_notice_clicked", None)
+            waiting = notice.get("waiting") is True
+            if token == getattr(self, "_clipboard_notice_hidden_token", None):
+                return
+            if not token or (clicked == (token, "cancel")) or (clicked == (token, "play") and not waiting):
+                return
+            pending = getattr(self, "_clipboard_notice_action", None)
+            if pending and pending["token"] == token:
+                return
+            self._clipboard_notice_active_token = token
+            self._notice_play.Enabled = not waiting
+            self._notice_title.Text = str(notice.get("title", ""))[:160]
+            self._notice_status.Text = str(notice.get("status", ""))[:120]
+            if str(form.Tag) != token:
+                self._notice_timer.Stop()
+                form.Hide()
+                previous = getattr(self, "_notice_thumbnail", None)
+                if previous is not None:
+                    previous.CancelAsync()
+                    image = previous.Image
+                    previous.Image = None
+                    previous.Dispose()
+                    if image is not None:
+                        image.Dispose()
+                picture = Forms.PictureBox()
+                picture.SetBounds(14, 16, 122, 69)
+                picture.BackColor = Drawing.Color.FromArgb(38, 43, 55)
+                picture.SizeMode = Forms.PictureBoxSizeMode.Zoom
+                picture.InitialImage = None
+                picture.ErrorImage = None
+                form.Controls.Add(picture)
+                self._notice_thumbnail = picture
+                form.Tag = token
+                video_id = str(notice.get("videoId", ""))
+                allow_remote = bool(notice.get("remotePrepare", True))
+
+                def thumbnail_loaded(_sender: Any, event: Any) -> None:
+                    if event.Cancelled or event.Error is not None or picture.IsDisposed or picture.Image is None:
+                        return
+                    show_notice()
+
+                if allow_remote and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+                    picture.LoadCompleted += thumbnail_loaded
+                    picture.LoadAsync(f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")
+                else:
+                    show_notice()
+            elif not bool(notice.get("remotePrepare", True)) or self._notice_thumbnail.Image is not None:
+                show_notice()
+
+        self._session._run_on_ui_thread(update)
+
+    def take_clipboard_notice_action(self) -> Optional[dict[str, str]]:
+        def take(_native: Any) -> Optional[dict[str, str]]:
+            action = getattr(self, "_clipboard_notice_action", None)
+            self._clipboard_notice_action = None
+            if action:
+                self._clipboard_notice_clicked = (action["token"], action["name"])
+            return action
+
+        return self._session._run_on_ui_thread(take)
 
     def read_clipboard(self) -> dict[str, Any]:
         """브라우저 권한 팝업 없이 네이티브 OS 클립보드 텍스트를 직접 읽습니다."""
@@ -995,9 +1374,13 @@ class WindowBridge:
         except Exception:
             return {"ok": False, "text": ""}
 
-    def request_app_close(self) -> dict[str, Any]:
+    def request_app_close(self, split_saved: bool = True) -> dict[str, Any]:
+        def close() -> None:
+            with self._session._refresh_lock:
+                self._session.execute_graceful_shutdown(split_saved=split_saved)
+
         threading.Thread(
-            target=self._session.execute_graceful_shutdown,
+            target=close,
             daemon=True,
             name="desktop-close-runner",
         ).start()
@@ -1005,29 +1388,16 @@ class WindowBridge:
 
 
 def _compute_primary_workarea_rect() -> Optional[tuple[int, int, int, int]]:
-    """작업표시줄을 제외한 주 모니터 작업영역 (x, y, width, height)을 계산합니다."""
+    """WinForms 이외의 백엔드에서 사용하는 화면 기준 초기 좌표입니다."""
+    if sys.platform == "win32":
+        # webview.screens initializes and caches WinForms screen data before pywebview
+        # applies DPI awareness. Windows placement is computed in before_show instead.
+        return None
     try:
         screens = webview.screens
         if not screens:
             return None
         scr = screens[0]
-        if sys.platform == "win32":
-            import ctypes
-
-            class RECT(ctypes.Structure):
-                _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
-
-            wa = RECT()
-            user32 = ctypes.WinDLL("user32", use_last_error=False)
-            mon_w = int(user32.GetSystemMetrics(0) or 0)
-            mon_h = int(user32.GetSystemMetrics(1) or 0)
-            ok = bool(user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(wa), 0))  # SPI_GETWORKAREA
-            if ok and mon_w > 0 and mon_h > 0:
-                wa_x = int(scr.x + (wa.left / mon_w) * scr.width)
-                wa_y = int(scr.y + (wa.top / mon_h) * scr.height)
-                wa_w = int(((wa.right - wa.left) / mon_w) * scr.width)
-                wa_h = int(((wa.bottom - wa.top) / mon_h) * scr.height)
-                return (wa_x, wa_y, max(640, wa_w), max(420, wa_h))
         return (int(scr.x), int(scr.y), int(scr.width), int(scr.height))
     except Exception:
         return None
@@ -1045,26 +1415,29 @@ def _compute_initial_centered_origin(win_width: int, win_height: int) -> tuple[O
     )
 
 
-def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = None) -> int:
+def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = None, refresh: bool = False) -> int:
     _set_windows_app_user_model_id()
+    session = DesktopAppSession(restart=restart, preferred_port=preferred_port)
+    if refresh:
+        owner = _read_owner_manifest(session.owner_path, preferred_port)
+        pid = (owner or {}).get("launcher_pid")
+        if owner and owner.get("desktop_reload") and pid and _is_pid_running(pid):
+            try:
+                _reload_flag_path(session.state_root, int(pid)).touch()
+                return 0
+            except OSError:
+                return 1
     icon_path = ensure_app_icon()
     WEBVIEW_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    session = DesktopAppSession(restart=restart, preferred_port=preferred_port)
     bridge = WindowBridge(session)
 
     # 창을 열기 전에 기존 창·서버 인계 및 새 서버 준비를 완료해
     # WebView2 UserDataFolder 경합 및 _LOADING_HTML->load_url 전환 검은 화면을 원천 방지
     target_url = session._start_or_takeover_server()
 
+    session._reload_window_state()
     win_width, win_height = DEFAULT_WIN_WIDTH, DEFAULT_WIN_HEIGHT
-    if session._manual_maximized:
-        wa_rect = _compute_primary_workarea_rect()
-        if wa_rect is not None:
-            init_x, init_y, win_width, win_height = wa_rect
-        else:
-            init_x, init_y = _compute_initial_centered_origin(win_width, win_height)
-    else:
-        init_x, init_y = _compute_initial_centered_origin(win_width, win_height)
+    init_x, init_y = _compute_initial_centered_origin(win_width, win_height)
 
     window = webview.create_window(
         "SnapPlayer — 실시간 AI 자막 플레이어",
@@ -1074,7 +1447,7 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
         height=win_height,
         x=init_x,
         y=init_y,
-        min_size=(1000, 660),
+        min_size=MIN_WINDOW_SIZE,
         resizable=True,
         frameless=True,
         easy_drag=False,
@@ -1089,15 +1462,19 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
         bridge.request_app_close()
         return False
 
-    def _on_shown() -> None:
+    def _on_before_show() -> None:
         session._apply_win32_window_polish()
 
     def _on_loaded() -> None:
         session._attach_webview_recovery_guard(target_url)
-        session._focus_webview()
+        if session._skip_next_loaded_focus:
+            session._skip_next_loaded_focus = False
+        else:
+            session._focus_webview()
 
     window.events.closing += _on_closing
-    window.events.shown += _on_shown
+    placement_event = getattr(window.events, "before_show", window.events.shown)
+    placement_event += _on_before_show
     window.events.loaded += _on_loaded
 
     def _bootstrap_worker() -> None:
@@ -1127,7 +1504,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="SnapPlayer 독립 데스크톱 앱")
     parser.add_argument("--restart", dest="restart", action="store_true", help="기존 서버를 안전 재시작 후 앱 창 실행")
     parser.add_argument("--no-restart", dest="restart", action="store_false", help="이미 실행 중이면 재시작 없이 연결")
+    parser.add_argument("--refresh", action="store_true", help="실행 중인 데스크톱 창에 변경 코드 적용 요청")
     parser.add_argument("--port", type=int, default=None, help="우선 사용할 로컬 포트")
     parser.set_defaults(restart=True)
     args = parser.parse_args()
-    raise SystemExit(run_desktop_app(restart=args.restart, preferred_port=args.port))
+    force_mode = "--restart" in sys.argv or "--no-restart" in sys.argv
+    raise SystemExit(run_desktop_app(restart=args.restart, preferred_port=args.port, refresh=args.refresh and not force_mode))

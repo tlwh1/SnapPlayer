@@ -173,6 +173,9 @@ def save_substream_backup(
             seg_payload["speaker_gender"] = gender
         if voice:
             seg_payload["voice_id"] = voice
+        seg_tier = str(getattr(seg, "tier", "") or "").strip()
+        if seg_tier and seg_tier != "final":
+            seg_payload["tier"] = seg_tier
         if int(seg.index) in edited_set:
             seg_payload["user_edited"] = True
         seg_items.append(seg_payload)
@@ -315,6 +318,7 @@ def load_substream_backup(
             except (TypeError, ValueError):
                 onset_sec = None
 
+        seg_tier = str(item.get("tier") or "final").strip() or "final"
         segments.append(
             SubtitleSegment(
                 index=idx_val,
@@ -324,7 +328,7 @@ def load_substream_backup(
                 translated_text=str(item.get("translated_text") or ""),
                 source_lang=src_lang,
                 target_lang=tgt_lang,
-                tier="final",
+                tier=seg_tier,
                 speaker=spk,
                 speaker_gender=gender,
                 voice_id=voice,

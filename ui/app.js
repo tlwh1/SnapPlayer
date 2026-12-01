@@ -6821,6 +6821,12 @@ function queueLiveSegmentPatch(segIndex, fields, { immediate = false, syncSideca
 async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = false } = {}) {
   const exportSid = state.liveSessionId || state.liveExportSessionId;
   if (!exportSid) return null;
+  if (state.liveSavingFlightCount > 0 && state.liveFlushPromise) {
+    state.liveFlushQueued = true;
+    state.liveQueuedSyncSidecars = Boolean(state.liveQueuedSyncSidecars || syncSidecars);
+    state.liveQueuedInvalidateTts = Boolean(state.liveQueuedInvalidateTts || invalidateTts);
+    return state.liveFlushPromise;
+  }
   const segments = state.liveSegments;
   const stillCurrent = () => segments === state.liveSegments
     && exportSid === (state.liveSessionId || state.liveExportSessionId);
@@ -6834,83 +6840,117 @@ async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = fal
   const sentRevs = new Map(
     pendingList.map((e) => [e.index, state.liveSegmentEditRevs?.get(e.index) || 0])
   );
+  const payloadEdits = pendingList.map((e) => ({
+    ...e,
+    rev: sentRevs.get(e.index) || 0,
+  }));
   state.livePendingEdits.clear();
   state.liveSavingFlightCount = (state.liveSavingFlightCount || 0) + 1;
   state.liveSavingEdits = true;
   state.liveSaveError = "";
   syncLiveSaveButtonUI();
-  try {
-    const res = await fetch(`/api/player/sessions/${exportSid}/segments`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        edits: pendingList,
-        sync_sidecars: Boolean(syncSidecars),
-      }),
-    });
-    const data = await res.json();
-    if (!stillCurrent()) return null;
-    if (!res.ok || data?.ok === false) {
-      throw new Error(data?.detail || data?.error || "자막 교정 저장에 실패했습니다.");
-    }
-    if (!(state.liveSegmentAckedRevs instanceof Map)) state.liveSegmentAckedRevs = new Map();
-    sentRevs.forEach((sentRev, idx) => {
-      const prevAck = state.liveSegmentAckedRevs.get(idx) || 0;
-      if (sentRev > prevAck) state.liveSegmentAckedRevs.set(idx, sentRev);
-    });
-    const updatedIdx = [];
-    if (Array.isArray(data.segments)) {
-      data.segments.forEach((srvSeg) => {
-        const idx = Number(srvSeg.index);
-        const sentRev = sentRevs.get(idx) || 0;
-        const latestRev = state.liveSegmentEditRevs?.get(idx) || 0;
-        const localSeg = state.liveSegments.find((s) => s.index === srvSeg.index);
-        // 요청 시점보다 더 최신 편집이 로컬에 있으면 늦은 서버 응답으로 덮어쓰지 않음
-        if (localSeg && !state.livePendingEdits.has(idx) && latestRev <= sentRev) {
-          localSeg.speaker = srvSeg.speaker || "";
-          localSeg.speaker_gender = srvSeg.speaker_gender || "";
-          localSeg.voice_id = srvSeg.voice_id || "";
-          localSeg.source_text = srvSeg.source_text;
-          localSeg.translated_text = srvSeg.translated_text;
-          localSeg.tier = srvSeg.tier || "final";
-          updatedIdx.push(srvSeg.index);
+
+  const runFlush = (async () => {
+    let flushSucceeded = false;
+    try {
+      const res = await fetch(`/api/player/sessions/${exportSid}/segments`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          edits: payloadEdits,
+          sync_sidecars: Boolean(syncSidecars),
+        }),
+      });
+      const data = await res.json();
+      if (!stillCurrent()) return null;
+      if (!res.ok || data?.ok === false) {
+        throw new Error(data?.detail || data?.error || "자막 교정 저장에 실패했습니다.");
+      }
+      flushSucceeded = true;
+      if (!(state.liveSegmentAckedRevs instanceof Map)) state.liveSegmentAckedRevs = new Map();
+      sentRevs.forEach((sentRev, idx) => {
+        const prevAck = state.liveSegmentAckedRevs.get(idx) || 0;
+        if (sentRev > prevAck) state.liveSegmentAckedRevs.set(idx, sentRev);
+      });
+      const updatedIdx = [];
+      const wrap = el("liveTranscriptWrap");
+      if (Array.isArray(data.segments)) {
+        data.segments.forEach((srvSeg) => {
+          const idx = Number(srvSeg.index);
+          const sentRev = sentRevs.get(idx) || 0;
+          const latestRev = state.liveSegmentEditRevs?.get(idx) || 0;
+          const localSeg = state.liveSegments.find((s) => s.index === srvSeg.index);
+          // 요청 시점보다 더 최신 편집이 로컬에 있으면 늦은 서버 응답으로 덮어쓰지 않음
+          if (localSeg && !state.livePendingEdits.has(idx) && latestRev <= sentRev) {
+            localSeg.speaker = srvSeg.speaker || "";
+            localSeg.speaker_gender = srvSeg.speaker_gender || "";
+            localSeg.voice_id = srvSeg.voice_id || "";
+            localSeg.source_text = srvSeg.source_text;
+            localSeg.translated_text = srvSeg.translated_text;
+            localSeg.tier = srvSeg.tier || "final";
+            const card = wrap?.querySelector?.(`.transcript-card[data-index="${idx}"]`);
+            if (card) {
+              const koEl = card.querySelector(".transcript-ko");
+              if (koEl && !koEl.classList.contains("hidden")) {
+                koEl.textContent = formatTranscriptCardDisplayText(localSeg.translated_text || "");
+              }
+            }
+            updatedIdx.push(srvSeg.index);
+          }
+        });
+      }
+      state.liveHasSavedState = areAllLiveEditsAcked();
+      if (updatedIdx.length) {
+        syncLiveSpeakerBadges();
+        liveOverlayCtrl.sync();
+        if (invalidateTts && liveTtsDubber?.invalidateSegments) {
+          liveTtsDubber.invalidateSegments(updatedIdx);
+        }
+      }
+      return data;
+    } catch (err) {
+      if (!stillCurrent()) return null;
+      // 이미 더 최신 리비전이 저장 성공했거나 대기 중인 항목은 건드리지 않고, 미확인 실패 항목만 복구
+      let restoredAny = false;
+      snapshotMap.forEach((val, k) => {
+        const sentRev = sentRevs.get(k) || 0;
+        const latestRev = state.liveSegmentEditRevs?.get(k) || 0;
+        const ackedRev = state.liveSegmentAckedRevs?.get(k) || 0;
+        if (!state.livePendingEdits.has(k) && ackedRev < sentRev && latestRev <= sentRev) {
+          state.livePendingEdits.set(k, val);
+          restoredAny = true;
         }
       });
-    }
-    state.liveHasSavedState = areAllLiveEditsAcked();
-    if (updatedIdx.length) {
-      syncLiveSpeakerBadges();
-      liveOverlayCtrl.sync();
-      if (invalidateTts && liveTtsDubber?.invalidateSegments) {
-        liveTtsDubber.invalidateSegments(updatedIdx);
+      if (restoredAny || !areAllLiveEditsAcked() || pendingList.length === 0) {
+        state.liveHasSavedState = false;
+        state.liveSaveError = err?.message || "저장 중 오류가 발생했습니다.";
+      }
+      return null;
+    } finally {
+      if (stillCurrent()) {
+        state.liveSavingFlightCount = Math.max(0, (state.liveSavingFlightCount || 1) - 1);
+        state.liveSavingEdits = state.liveSavingFlightCount > 0;
+        if (state.liveFlushPromise === runFlush) state.liveFlushPromise = null;
+        const shouldFollowUp =
+          state.liveFlushQueued && (flushSucceeded || state.livePendingEdits.size > 0);
+        const followSync = Boolean(state.liveQueuedSyncSidecars);
+        const followTts = Boolean(state.liveQueuedInvalidateTts);
+        state.liveFlushQueued = false;
+        state.liveQueuedSyncSidecars = false;
+        state.liveQueuedInvalidateTts = false;
+        syncLiveSaveButtonUI();
+        if (shouldFollowUp && (state.livePendingEdits.size > 0 || followSync)) {
+          return await flushLiveSegmentEdits({
+            syncSidecars: followSync,
+            invalidateTts: followTts,
+          });
+        }
       }
     }
-    return data;
-  } catch (err) {
-    if (!stillCurrent()) return null;
-    // 이미 더 최신 리비전이 저장 성공했거나 대기 중인 항목은 건드리지 않고, 미확인 실패 항목만 복구
-    let restoredAny = false;
-    snapshotMap.forEach((val, k) => {
-      const sentRev = sentRevs.get(k) || 0;
-      const latestRev = state.liveSegmentEditRevs?.get(k) || 0;
-      const ackedRev = state.liveSegmentAckedRevs?.get(k) || 0;
-      if (!state.livePendingEdits.has(k) && ackedRev < sentRev && latestRev <= sentRev) {
-        state.livePendingEdits.set(k, val);
-        restoredAny = true;
-      }
-    });
-    if (restoredAny || !areAllLiveEditsAcked() || pendingList.length === 0) {
-      state.liveHasSavedState = false;
-      state.liveSaveError = err?.message || "저장 중 오류가 발생했습니다.";
-    }
-    return null;
-  } finally {
-    if (stillCurrent()) {
-      state.liveSavingFlightCount = Math.max(0, (state.liveSavingFlightCount || 1) - 1);
-      state.liveSavingEdits = state.liveSavingFlightCount > 0;
-      syncLiveSaveButtonUI();
-    }
-  }
+  })();
+
+  state.liveFlushPromise = runFlush;
+  return runFlush;
 }
 
 function pushLiveUndoEntry(entry) {
@@ -7904,6 +7944,10 @@ function rebuildLiveTranscript(segments) {
   state.liveSegmentEditRevs?.clear();
   state.liveSegmentAckedRevs?.clear();
   state.liveSavingFlightCount = 0;
+  state.liveFlushQueued = false;
+  state.liveQueuedSyncSidecars = false;
+  state.liveQueuedInvalidateTts = false;
+  state.liveFlushPromise = null;
   state.liveHasSavedState = false;
   state.liveSavingEdits = false;
   state.liveSaveError = "";

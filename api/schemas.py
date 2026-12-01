@@ -18,6 +18,8 @@ class SegmentEditItem(BaseModel):
     end_sec: float
     source_text: str
     translated_text: str
+    source_lang: Optional[str] = None
+    target_lang: Optional[str] = None
     tier: str = "final"
     speaker: str = ""
     speaker_gender: str = ""
@@ -31,6 +33,7 @@ class RetranslateSegmentsRequest(BaseModel):
 
 class SegmentFieldPatch(BaseModel):
     index: int
+    rev: Optional[int] = Field(default=None, ge=0)
     speaker: Optional[str] = Field(default=None, max_length=24)
     speaker_gender: Optional[str] = Field(default=None, max_length=16)
     voice_id: Optional[str] = Field(default=None, max_length=24)

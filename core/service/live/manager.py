@@ -676,11 +676,33 @@ class LivePlayerManager:
             if session.options.media_title
             else video_path.stem
         )
-        out_dir = (
-            video_path.parent
-            if (save_next_to_video and not is_remote_source)
-            else (self._settings.resolve_path(self._settings.output_dir) / stem)
-        )
+        if save_next_to_video and not is_remote_source:
+            out_dir = video_path.parent
+        else:
+            import hashlib as _hashlib
+            import json as _json
+
+            base_out_dir = self._settings.resolve_path(self._settings.output_dir)
+            source_identity = session.options.source_url or str(video_path)
+            source_hash_16 = _hashlib.sha256(source_identity.strip().lower().encode("utf-8")).hexdigest()[:16]
+            candidate_dir = base_out_dir / stem
+            conflicts = False
+            if candidate_dir.is_dir():
+                backup_candidate = candidate_dir / f"{stem}.substream.json"
+                if backup_candidate.is_file():
+                    try:
+                        meta = _json.loads(backup_candidate.read_text(encoding="utf-8"))
+                        prev_hash = str((meta.get("media") or {}).get("source_hash") or "").strip()
+                        if not prev_hash or prev_hash != source_hash_16:
+                            conflicts = True
+                    except Exception:
+                        conflicts = True
+                else:
+                    for fmt in formats:
+                        if (candidate_dir / f"{stem}.{fmt.lower().strip()}").exists():
+                            conflicts = True
+                            break
+            out_dir = (base_out_dir / f"{stem}_{source_hash_16[:8]}") if conflicts else candidate_dir
         out_dir.mkdir(parents=True, exist_ok=True)
 
         saved: dict[str, Path] = {}

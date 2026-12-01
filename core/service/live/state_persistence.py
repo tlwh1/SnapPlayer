@@ -411,7 +411,11 @@ class LiveStatePersistence:
             else resolved_video.stem
         )
         parent = resolved_video.parent
+        auto_saved = {
+            p.resolve() for p in (getattr(s, "_auto_saved_sidecar_paths", None) or ())
+        }
         candidates = [
+            (parent / f"{stem}.snapplayer.smi", "smi", True),
             (parent / f"{stem}.smi", "smi", True),
             (parent / f"{stem}.ko.smi", "smi", False),
             (parent / f"{stem}.srt", "srt", False),
@@ -420,6 +424,11 @@ class LiveStatePersistence:
         synced: list[str] = []
         for target_path, fmt, bilingual in candidates:
             if not target_path.is_file():
+                continue
+            resolved_target = target_path.resolve()
+            is_snapplayer_sidecar = target_path.name.startswith(f"{stem}.snapplayer")
+            if not is_snapplayer_sidecar and resolved_target not in auto_saved:
+                # 사용자가 직접 내보내기로 지정하지 않은 기존 외부 자막 원본은 덮어쓰지 않음
                 continue
             try:
                 writer = get_subtitle_writer(fmt)

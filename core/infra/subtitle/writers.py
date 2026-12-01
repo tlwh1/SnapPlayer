@@ -245,7 +245,9 @@ class SmiSubtitleWriter(SubtitleWriterInterface):
                 if m_up:
                     orig_stem = m_up.group(1).strip()
                     if orig_stem and orig_stem != raw_stem:
-                        (output_path.parent / f"{orig_stem}.smi").write_text(smi_doc, encoding="utf-8-sig")
+                        orig_path = output_path.parent / f"{orig_stem}.smi"
+                        if not orig_path.exists():
+                            orig_path.write_text(smi_doc, encoding="utf-8-sig")
         except Exception:
             pass
 

@@ -663,7 +663,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             raw_path = str(video_path or "").strip()
             if not raw_path:
                 continue
-            norm_key = raw_path.lower()
+            norm_key = recent_media_key(raw_path)
 
             playback_sec = 0.0
             media_title = ""

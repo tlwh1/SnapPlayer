@@ -362,6 +362,7 @@ class LivePlayerSession:
         self._last_persist_monotonic: float = 0.0
         self.backup_file_path: Optional[Path] = None
         self._auto_saved_sidecar_paths: set[Path] = set()
+        self._last_edit_revs: dict[int, int] = {}
         if preloaded_restore_state is not None:
             self._apply_restored_snapshot_in_memory(preloaded_restore_state)
         else:
@@ -1106,6 +1107,18 @@ class LivePlayerSession:
                         target = None
                 if target is None:
                     continue
+
+                raw_rev = item.get("rev")
+                if raw_rev is not None:
+                    try:
+                        req_rev = int(raw_rev)
+                    except (TypeError, ValueError):
+                        req_rev = None
+                    if req_rev is not None:
+                        prev_rev = self._last_edit_revs.get(int(target.index), -1)
+                        if req_rev < prev_rev:
+                            continue
+                        self._last_edit_revs[int(target.index)] = req_rev
 
                 old_spk = str(getattr(target, "speaker", "") or "").strip().upper()
                 old_gender = str(getattr(target, "speaker_gender", "") or "").strip().lower()

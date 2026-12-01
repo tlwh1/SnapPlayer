@@ -48,8 +48,8 @@ def _edit_items_to_segments(
             end_sec=item.end_sec,
             source_text=item.source_text,
             translated_text=item.translated_text,
-            source_lang=source_lang,
-            target_lang=target_lang,
+            source_lang=(item.source_lang or source_lang),
+            target_lang=(item.target_lang or target_lang),
             tier=item.tier or "final",
             speaker=item.speaker,
             speaker_gender=item.speaker_gender,
@@ -393,11 +393,14 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
     if session is None:
         raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
 
+    eff_source = getattr(session, "detected_language", None) or session.options.source_lang
+    eff_target_fn = getattr(session, "_effective_target_lang", None)
+    eff_target = eff_target_fn(eff_source) if callable(eff_target_fn) else session.options.target_lang
     edited = (
         _edit_items_to_segments(
             req.segments,
-            source_lang=session.options.source_lang,
-            target_lang=session.options.target_lang,
+            source_lang=eff_source,
+            target_lang=eff_target,
         )
         if req.segments is not None
         else None
@@ -469,11 +472,14 @@ async def mux_player_video_endpoint(session_id: str, req: PlayerMuxRequest) -> d
     if session is None:
         raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
 
+    eff_source = getattr(session, "detected_language", None) or session.options.source_lang
+    eff_target_fn = getattr(session, "_effective_target_lang", None)
+    eff_target = eff_target_fn(eff_source) if callable(eff_target_fn) else session.options.target_lang
     edited = (
         _edit_items_to_segments(
             req.segments,
-            source_lang=session.options.source_lang,
-            target_lang=session.options.target_lang,
+            source_lang=eff_source,
+            target_lang=eff_target,
         )
         if req.segments is not None
         else None
