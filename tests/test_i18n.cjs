@@ -65,4 +65,6 @@ test("SnapI18n switches UI language, applies DOM translations, and toggles YouTu
   assert.equal(h.i18n.getPreferredYoutubeTitleLang(), "");
   h.i18n.setYoutubeTitleMode("localized");
   assert.equal(h.i18n.getPreferredYoutubeTitleLang(), "en");
+  assert.equal(h.i18n.t("about.missionTitle"), "What SnapPlayer Aims For");
+  assert.equal(h.i18n.t("about.rev.latest"), "Up to date");
 });

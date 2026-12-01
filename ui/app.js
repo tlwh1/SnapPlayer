@@ -3959,17 +3959,24 @@ async function checkFfmpegFor(action, { notify = true } = {}) {
 
 function formatRuntimeCodeRevisionText(runtime) {
   if (!runtime || typeof runtime !== "object") return "—";
+  const tr = (key, fallback) => (window?.SnapI18n?.t ? window.SnapI18n.t(key) : fallback);
   const uiRev = String(runtime.ui_rev || "").slice(0, 6) || "—";
   const srvRev = String(runtime.server_rev || "").slice(0, 6) || "—";
   const flags = [];
-  if (runtime.launcher_restart_needed) flags.push("런처 --restart 필요");
-  if (runtime.server_restart_needed) flags.push("서버 재시작 필요");
-  if (runtime.ui_reload_needed) flags.push("화면 새로고침 필요");
-  const statusTag = flags.length ? flags.join(" · ") : "최신 일치";
+  if (runtime.launcher_restart_needed) flags.push(tr("about.rev.launcher", "런처 --restart 필요"));
+  if (runtime.server_restart_needed) flags.push(tr("about.rev.server", "서버 재시작 필요"));
+  if (runtime.ui_reload_needed) flags.push(tr("about.rev.ui", "화면 새로고침 필요"));
+  const statusTag = flags.length ? flags.join(" · ") : tr("about.rev.latest", "최신 일치");
   return `UI ${uiRev} · Server ${srvRev} (${statusTag})`;
 }
 
+let _lastRuntimeAboutInfo = null;
 function updateAboutRuntimeInfo(runtime) {
+  if (runtime && typeof runtime === "object") {
+    _lastRuntimeAboutInfo = runtime;
+  } else {
+    runtime = _lastRuntimeAboutInfo;
+  }
   if (!runtime || typeof runtime !== "object") return;
   const pidEl = el("settingsRuntimePid");
   if (pidEl) {
@@ -3979,8 +3986,9 @@ function updateAboutRuntimeInfo(runtime) {
   if (startedEl) {
     if (runtime.started_at) {
       const parsed = Date.parse(runtime.started_at);
+      const localeTag = window?.SnapI18n?.getUiLang?.() === "en" ? "en-US" : "ko-KR";
       startedEl.textContent = Number.isFinite(parsed)
-        ? new Date(parsed).toLocaleString("ko-KR")
+        ? new Date(parsed).toLocaleString(localeTag)
         : String(runtime.started_at);
     } else {
       startedEl.textContent = "—";
@@ -12091,6 +12099,7 @@ function setupLanguagePreferences() {
       output.value = resolveDefaultTargetLang();
     }
     syncSettingsControlMirrors();
+    updateAboutRuntimeInfo();
     updatePlayerSettingSummary();
     const activeTabTitle = document.querySelector("[data-settings-tab].is-active")?.textContent?.trim();
     if (activeTabTitle && el("settingsPageTitle")) {
