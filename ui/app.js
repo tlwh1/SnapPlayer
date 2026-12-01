@@ -2862,7 +2862,15 @@ function setSettingsModalTab(tabId = "subtitles") {
 function syncSettingsControlMirrors() {
   const srcLang = el("playerSourceLang")?.value || "auto";
   const output = el("settingsPlayerTargetLang");
-  if (output) output.value = el("playerTargetLang")?.value || "ko";
+  if (output) output.value = el("playerTargetLang")?.value || resolveDefaultTargetLang();
+  const uiLangSel = el("settingsUiLang");
+  if (uiLangSel && window.SnapI18n) {
+    uiLangSel.value = window.SnapI18n.getUiLangPreference();
+  }
+  const ytTitleSel = el("settingsYoutubeTitleMode");
+  if (ytTitleSel && window.SnapI18n) {
+    ytTitleSel.value = window.SnapI18n.getYoutubeTitleMode();
+  }
   const quickSource = el("quickPlayerSourceLang");
   if (quickSource && quickSource.options) {
     if (!quickSource.options.length && el("playerSourceLang")?.options) {
@@ -3553,6 +3561,10 @@ function normalizeComparableSubtitleText(text) {
   return String(text || "").replace(/\s+/g, " ").trim();
 }
 
+function resolveDefaultTargetLang() {
+  return window.SnapI18n?.getDefaultOutputLang?.() || "ko";
+}
+
 function getEffectiveKoreanTargetLang() {
   if (el("playerTargetLang")?.dataset.explicit === "true") return "ko";
   const enabled = Boolean(el("playerKoreanForeignEnabled")?.checked);
@@ -3562,12 +3574,12 @@ function getEffectiveKoreanTargetLang() {
 
 function resolvePlayerTargetLangForSource(srcLang) {
   const output = el("playerTargetLang");
-  if (output?.dataset.explicit === "true") return output.value || "ko";
+  if (output?.dataset.explicit === "true") return output.value || resolveDefaultTargetLang();
   const baseSrc = String(srcLang || "").split("-")[0].trim().toLowerCase();
   if (baseSrc === "ko") {
     return getEffectiveKoreanTargetLang();
   }
-  return "ko";
+  return resolveDefaultTargetLang();
 }
 
 function syncKoreanForeignUiDisabledState() {
@@ -3812,6 +3824,8 @@ function loadSavedPlayerSettings() {
     if (output && output.options && [...output.options].some(option => option.value === saved.outputLang)) {
       output.value = saved.outputLang;
       output.dataset.explicit = "true";
+    } else if (output && output.dataset.explicit !== "true") {
+      output.value = resolveDefaultTargetLang();
     }
     const legacyPreset = saved.asrPreset;
     const shouldMigrateToAuto =
@@ -11620,7 +11634,7 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   }
   if (el("playerSourceLang")) el("playerSourceLang").value = "auto";
   if (el("playerTargetLang")) {
-    el("playerTargetLang").value = "ko";
+    el("playerTargetLang").value = resolveDefaultTargetLang();
     delete el("playerTargetLang").dataset.explicit;
   }
   if (el("playerAutoLangPreset")) el("playerAutoLangPreset").checked = true;
@@ -11673,7 +11687,7 @@ el("playerPreferredRegister")?.addEventListener("change", () => onPlayerSettingC
 el("playerKoreanForeignEnabled")?.addEventListener("change", () => {
   if (el("playerTargetLang")) {
     delete el("playerTargetLang").dataset.explicit;
-    el("playerTargetLang").value = "ko";
+    el("playerTargetLang").value = resolveDefaultTargetLang();
   }
   syncKoreanForeignUiDisabledState();
   const dubber = ensureTtsDubber();
@@ -12054,6 +12068,44 @@ function setupYouTubeClipboardPreview() {
   });
 }
 
+function setupLanguagePreferences() {
+  const i18n = window.SnapI18n;
+  if (!i18n) return;
+  const uiLangSel = el("settingsUiLang");
+  const ytTitleSel = el("settingsYoutubeTitleMode");
+  if (uiLangSel) {
+    uiLangSel.value = i18n.getUiLangPreference();
+    uiLangSel.addEventListener("change", () => {
+      i18n.setUiLang(uiLangSel.value);
+    });
+  }
+  if (ytTitleSel) {
+    ytTitleSel.value = i18n.getYoutubeTitleMode();
+    ytTitleSel.addEventListener("change", () => {
+      i18n.setYoutubeTitleMode(ytTitleSel.value);
+    });
+  }
+  window.addEventListener("snapplayer:langchange", () => {
+    const output = el("playerTargetLang");
+    if (output && output.dataset.explicit !== "true") {
+      output.value = resolveDefaultTargetLang();
+    }
+    syncSettingsControlMirrors();
+    updatePlayerSettingSummary();
+    const activeTabTitle = document.querySelector("[data-settings-tab].is-active")?.textContent?.trim();
+    if (activeTabTitle && el("settingsPageTitle")) {
+      el("settingsPageTitle").textContent = activeTabTitle;
+    }
+  });
+  i18n.apply(document);
+  const output = el("playerTargetLang");
+  if (output && output.dataset.explicit !== "true") {
+    output.value = resolveDefaultTargetLang();
+  }
+  syncSettingsControlMirrors();
+}
+
+setupLanguagePreferences();
 setupYouTubeClipboardPreview();
 
 function triggerLocalVideoBrowse(triggerBtn = null) {
@@ -13965,7 +14017,7 @@ window.SubstreamLexicon?.initLexiconManager?.({
     const raw = String(state.liveDetectedLanguage || el("playerSourceLang")?.value || "en").trim().toLowerCase();
     return raw && raw !== "auto" ? raw : "en";
   },
-  getDefaultTargetLang: () => String(el("playerTargetLang")?.value || "ko").trim().toLowerCase() || "ko",
+  getDefaultTargetLang: () => String(el("playerTargetLang")?.value || resolveDefaultTargetLang()).trim().toLowerCase() || "ko",
   getActiveTranslatorModel: () => String(el("playerLlmModel")?.value || "").trim(),
   getTtsOptions: () => ({
     engine: String(el("liveTtsEngine")?.value || el("settingsTtsEngine")?.value || "supertonic"),

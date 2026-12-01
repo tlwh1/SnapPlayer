@@ -245,6 +245,7 @@ class SubscriptionFeedRequest(BaseModel):
 
     channel_ids: list[str] = Field(default_factory=list, max_length=50)
     refresh: bool = False
+    preferred_lang: str = Field(default="", max_length=16)
 
 
 def _clear_expired_token() -> None:
@@ -343,6 +344,7 @@ async def subscription_feed(req: SubscriptionFeedRequest) -> dict:
                 req.channel_ids,
                 access_token=access_token,
                 refresh=req.refresh,
+                preferred_lang=req.preferred_lang,
             )
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, "구독 영상을 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.") from exc

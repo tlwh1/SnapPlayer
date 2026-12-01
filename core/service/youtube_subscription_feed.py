@@ -58,6 +58,28 @@ def parse_iso8601_duration(value: str | None) -> int | None:
     return total if total > 0 else None
 
 
+def pick_localized_title(localizations: dict[str, Any] | None, preferred_lang: str | None) -> str | None:
+    """YouTube `localizations` 맵에서 선호 언어(`ko`, `en` 등)에 맞는 공식 번역 제목을 선택한다."""
+    if not isinstance(localizations, dict) or not preferred_lang:
+        return None
+    target = str(preferred_lang).strip().lower()
+    if not target:
+        return None
+    base = target.split("-")[0]
+    normalized_map = {
+        str(k).strip().lower(): v
+        for k, v in localizations.items()
+        if isinstance(v, dict) and str(v.get("title") or "").strip()
+    }
+    for candidate in (target, base):
+        if candidate in normalized_map:
+            return str(normalized_map[candidate]["title"]).strip()
+    for key, val in normalized_map.items():
+        if key.split("-")[0] == base:
+            return str(val["title"]).strip()
+    return None
+
+
 def _parse_published_ts(value: str | None) -> float:
     """ISO-8601 게시 시각을 정렬용 Unix 타임스탬프로 변환한다."""
     if not value:
@@ -127,8 +149,9 @@ async def _enrich_videos_metadata(
     client: httpx.AsyncClient,
     video_ids: list[str],
     access_token: str,
+    preferred_lang: str = "",
 ) -> dict[str, dict[str, Any]]:
-    """YouTube Data API `videos.list` 배치 호출(최대 50개/회)로 길이·조회수를 일괄 보강한다."""
+    """YouTube Data API `videos.list` 배치 호출(최대 50개/회)로 길이·조회수·다국어 제목을 일괄 보강한다."""
     enriched: dict[str, dict[str, Any]] = {}
     headers = {"Authorization": f"Bearer {access_token}"}
     targets = video_ids[:MAX_ENRICHED_VIDEOS]
@@ -140,7 +163,7 @@ async def _enrich_videos_metadata(
             response = await client.get(
                 YOUTUBE_VIDEOS_API_URL,
                 params={
-                    "part": "contentDetails,statistics,snippet",
+                    "part": "contentDetails,statistics,snippet,localizations",
                     "id": ",".join(chunk),
                 },
                 headers=headers,
@@ -166,6 +189,7 @@ async def _enrich_videos_metadata(
                 "duration": parse_iso8601_duration(content_details.get("duration")),
                 "view_count": view_count,
                 "published_at": snippet.get("publishedAt"),
+                "localized_title": pick_localized_title(item.get("localizations"), preferred_lang),
             }
     return enriched
 
@@ -174,7 +198,7 @@ class YoutubeSubscriptionFeedService:
     """구독 채널 피드 일괄 조회 및 TTL 인메모리 캐시 관리 서비스."""
 
     def __init__(self) -> None:
-        self._cache: dict[tuple[str, ...], tuple[float, dict[str, Any]]] = {}
+        self._cache: dict[tuple[tuple[str, ...], str], tuple[float, dict[str, Any]]] = {}
 
     def clear_cache(self) -> None:
         """계정 연결/해제 시 구독 피드 캐시를 비운다."""
@@ -186,6 +210,7 @@ class YoutubeSubscriptionFeedService:
         channel_ids: list[str],
         access_token: str | None = None,
         refresh: bool = False,
+        preferred_lang: str = "",
     ) -> dict[str, Any]:
         """여러 구독 채널의 최신 업로드를 병렬 RSS + 배치 API로 한 번에 조회한다."""
         normalized: list[str] = []
@@ -207,7 +232,8 @@ class YoutubeSubscriptionFeedService:
                 "cached": False,
             }
 
-        cache_key = tuple(sorted(normalized))
+        pref_lang = str(preferred_lang or "").strip().lower()
+        cache_key = (tuple(sorted(normalized)), pref_lang)
         cached = self._cache.get(cache_key)
         ttl = FEED_REFRESH_COOLDOWN_SEC if refresh else FEED_CACHE_TTL_SEC
         if cached and time.monotonic() - cached[0] < ttl:
@@ -230,7 +256,7 @@ class YoutubeSubscriptionFeedService:
 
         if access_token and entries:
             unique_ids = list(dict.fromkeys(item["id"] for item in entries))
-            metadata_map = await _enrich_videos_metadata(client, unique_ids, access_token)
+            metadata_map = await _enrich_videos_metadata(client, unique_ids, access_token, preferred_lang=pref_lang)
             for item in entries:
                 extra = metadata_map.get(item["id"])
                 if not extra:
@@ -241,6 +267,9 @@ class YoutubeSubscriptionFeedService:
                     item["view_count"] = extra["view_count"]
                 if extra.get("published_at"):
                     item["published_at"] = extra["published_at"]
+                if extra.get("localized_title"):
+                    item["original_title"] = item["title"]
+                    item["title"] = extra["localized_title"]
 
         result = {
             "entries": entries,

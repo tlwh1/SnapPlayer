@@ -236,11 +236,13 @@ def test_youtube_channel_uploads_and_search_validation_and_bounds(monkeypatch) -
 
 def test_youtube_subscription_feed_batch_rss_enrichment_and_cache(tmp_path: Path, monkeypatch) -> None:
     from api.routers import youtube_account as ya
-    from core.service.youtube_subscription_feed import parse_iso8601_duration
+    from core.service.youtube_subscription_feed import parse_iso8601_duration, pick_localized_title
 
     assert parse_iso8601_duration("PT13M39S") == 819
     assert parse_iso8601_duration("PT1H2M3S") == 3723
     assert parse_iso8601_duration("invalid") is None
+    assert pick_localized_title({"ko": {"title": "한국어 제목"}, "en": {"title": "English"}}, "ko-KR") == "한국어 제목"
+    assert pick_localized_title({"en": {"title": "English"}}, "ko") is None
 
     cfg = {"client_id": "demo-client.apps.googleusercontent.com", "client_secret": "demo-secret"}
     _reset_yt_account_state(monkeypatch, tmp_path, client_config=cfg)
@@ -339,6 +341,7 @@ def test_youtube_subscription_feed_batch_rss_enrichment_and_cache(tmp_path: Path
                                 "contentDetails": {"duration": "PT19M01S"},
                                 "statistics": {"viewCount": "5400"},
                                 "snippet": {"publishedAt": "2026-12-01T06:00:00Z"},
+                                "localizations": {"ko": {"title": "심층 분석"}, "en": {"title": "Deep Dive"}},
                             },
                         ]
                     },
@@ -376,3 +379,14 @@ def test_youtube_subscription_feed_batch_rss_enrichment_and_cache(tmp_path: Path
     assert cached_resp.json()["cached"] is True
     assert len(rss_calls) == prev_rss_count
     assert len(videos_api_calls) == prev_api_count
+
+    # 선호 언어(ko) 지정 시 공식 다국어 제목 적용 및 별도 캐시 키 사용
+    ko_resp = client.post(
+        "/api/youtube-account/subscription-feed",
+        json={"channel_ids": channels[:3], "refresh": False, "preferred_lang": "ko"},
+    )
+    assert ko_resp.status_code == 200
+    ko_entries = ko_resp.json()["entries"]
+    assert ko_entries[1]["title"] == "심층 분석"
+    assert ko_entries[1]["original_title"] == "Deep Dive"
+    assert ko_entries[0]["title"] == "Quick Short"
