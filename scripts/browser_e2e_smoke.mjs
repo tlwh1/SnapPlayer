@@ -1,0 +1,297 @@
+/**
+ * 실제 Chromium(Chrome/Edge) CDP 기반 SnapPlayer Core Player UI E2E 및 3,000행 자막 피드 성능 스모크 스크립트.
+ * 외부 npm 패키지(Playwright 등) 없이 Node 22 내장 WebSocket + fetch로 동작합니다.
+ *
+ * 사용법:
+ *   node scripts/browser_e2e_smoke.mjs --url http://127.0.0.1:4999 --media C:/path/to/sample.mp4
+ */
+
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+function parseArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i].startsWith("--") && i + 1 < argv.length) {
+      out[argv[i].slice(2)] = argv[i + 1];
+      i += 1;
+    }
+  }
+  return out;
+}
+
+export function findLocalBrowserBinary() {
+  const candidates = process.platform === "win32"
+    ? [
+        path.join(process.env.ProgramFiles || "C:\\Program Files", "Microsoft", "Edge", "Application", "msedge.exe"),
+        path.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
+        path.join(process.env.ProgramFiles || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
+        path.join(process.env.LOCALAPPDATA || "", "Google", "Chrome", "Application", "chrome.exe"),
+      ]
+    : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"];
+  return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.listeners = new Map();
+  }
+
+  async connect() {
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener("open", resolve, { once: true });
+      this.ws.addEventListener("error", (err) => reject(err?.error || new Error("CDP WebSocket error")), { once: true });
+    });
+    this.ws.addEventListener("message", (evt) => {
+      const msg = JSON.parse(String(evt.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else resolve(msg.result);
+      } else if (msg.method) {
+        const handlers = this.listeners.get(msg.method) || [];
+        for (const fn of handlers) fn(msg.params || {});
+      }
+    });
+  }
+
+  on(method, fn) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(fn);
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async eval(expression) {
+    const res = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      const desc = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "Eval error";
+      throw new Error(desc);
+    }
+    return res.result?.value;
+  }
+
+  close() {
+    try { this.ws.close(); } catch {}
+  }
+}
+
+async function waitFor(fn, { timeoutMs = 15000, intervalMs = 100, label = "condition" } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let lastVal = null;
+  while (Date.now() < deadline) {
+    lastVal = await fn();
+    if (lastVal) return lastVal;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error(`Timeout waiting for ${label} (last=${JSON.stringify(lastVal)})`);
+}
+
+async function run() {
+  const args = parseArgs(process.argv.slice(2));
+  const baseUrl = args.url;
+  const mediaPath = args.media;
+  const profileDir = args.profile || path.join(path.dirname(mediaPath || "."), "chrome_profile");
+  if (!baseUrl || !mediaPath) {
+    throw new Error("Usage: node scripts/browser_e2e_smoke.mjs --url <http://127.0.0.1:PORT> --media <path>");
+  }
+  const browserBin = args.browser || findLocalBrowserBinary();
+  if (!browserBin) {
+    throw new Error("No local Edge/Chrome binary found");
+  }
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  const chromeProc = spawn(
+    browserBin,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--autoplay-policy=no-user-gesture-required",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profileDir}`,
+      "--window-size=1360,860",
+      "about:blank",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+
+  let stderrBuf = "";
+  chromeProc.stderr.on("data", (chunk) => { stderrBuf += chunk.toString(); });
+
+  let cdp = null;
+  try {
+    const devToolsLine = await waitFor(
+      () => stderrBuf.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[^\s]+)/)?.[1] || null,
+      { timeoutMs: 10000, intervalMs: 50, label: "DevTools WebSocket URL" },
+    );
+    const portMatch = devToolsLine.match(/127\.0\.0\.1:(\d+)/);
+    const cdpPort = portMatch[1];
+
+    const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+    const pageTarget = targets.find((t) => t.type === "page") || targets[0];
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      throw new Error("No CDP page target found");
+    }
+
+    cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);
+    await cdp.connect();
+    await cdp.send("Page.enable");
+    await cdp.send("Runtime.enable");
+    await cdp.send("Network.enable");
+
+    const pageExceptions = [];
+    const serverErrors = [];
+    cdp.on("Runtime.exceptionThrown", (params) => {
+      pageExceptions.push(params.exceptionDetails?.text || "exception");
+    });
+    cdp.on("Network.responseReceived", (params) => {
+      if (params.response?.status >= 500 && params.response.url.startsWith(baseUrl)) {
+        serverErrors.push(`${params.response.status} ${params.response.url}`);
+      }
+    });
+
+    await cdp.send("Page.navigate", { url: baseUrl });
+    await waitFor(
+      () => cdp.eval(`document.readyState === "complete" && typeof loadAndStartLiveVideo === "function" && Boolean(document.getElementById("openYoutubeExplore"))`),
+      { timeoutMs: 12000, label: "app bootstrap" },
+    );
+
+    // 1) CSS 디자인 토큰 적용 및 초기 빈 화면 확인
+    const initialCheck = await cdp.eval(`(() => ({
+      emptyVisible: !document.getElementById("liveEmptyState")?.classList.contains("hidden"),
+      bg: getComputedStyle(document.body).backgroundColor,
+    }))()`);
+    if (!initialCheck.emptyVisible) throw new Error("Expected initial #liveEmptyState visible");
+
+    // 2) 로컬 합성 영상 + sidecar .ko.srt 열기 및 실제 자막 오버레이 표시 확인
+    const srtPath = args.srt || "";
+    const openResult = await cdp.eval(`(async () => {
+      const trSel = document.getElementById("playerTranslatorBackend");
+      if (trSel) {
+        if (![...trSel.options].some((o) => o.value === "passthrough")) {
+          trSel.add(new Option("Passthrough", "passthrough"));
+        }
+        trSel.value = "passthrough";
+      }
+      if (state && typeof state === "object" && ${JSON.stringify(srtPath)}) {
+        state.liveCustomSubtitlePath = ${JSON.stringify(srtPath)};
+      }
+      await loadAndStartLiveVideo(${JSON.stringify(mediaPath)}, { forceReplace: true });
+      return { sessionId: state.liveSessionId };
+    })()`);
+
+    const subtitleLoaded = await waitFor(
+      () => cdp.eval(`(() => {
+        const video = document.getElementById("liveVideo");
+        const src = video?.getAttribute("src") || "";
+        const segCount = (state.liveSegments || []).length;
+        if (!video || !src || segCount < 2 || video.readyState < 1) return false;
+        return { sessionId: state.liveSessionId, src, segCount, duration: video.duration, readyState: video.readyState };
+      })()`),
+      { timeoutMs: 15000, label: "video preview & subtitle segments loaded" },
+    );
+
+    // 1.5초 지점으로 이동 -> 첫 번째 자막 오버레이 확인 후 ArrowRight 키보드 탐색(+5초) 검증
+    await cdp.eval(`(() => {
+      const video = document.getElementById("liveVideo");
+      video.currentTime = 1.5;
+      if (typeof syncSubtitleOverlay === "function") syncSubtitleOverlay();
+    })()`);
+    const firstOverlay = await waitFor(
+      () => cdp.eval(`(() => {
+        const txt = document.getElementById("liveSubtitleOverlay")?.innerText || "";
+        return txt.includes("안녕하세요") ? txt : null;
+      })()`),
+      { timeoutMs: 5000, label: "first subtitle overlay" },
+    );
+
+    await cdp.eval(`(() => {
+      document.activeElement?.blur?.();
+      document.getElementById("liveVideo")?.focus();
+    })()`);
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+    const seekedTime = await waitFor(
+      () => cdp.eval(`(() => {
+        const t = document.getElementById("liveVideo")?.currentTime || 0;
+        return t >= 5.0 ? t : null;
+      })()`),
+      { timeoutMs: 4000, label: "ArrowRight keyboard seek (+5s)" },
+    );
+
+    // 3) YouTube 탐색 모달 열기 및 Escape 닫기 키보드 접근성 확인
+    await cdp.eval(`document.getElementById("openYoutubeExplore")?.click()`);
+    const exploreOpened = await waitFor(
+      () => cdp.eval(`Boolean(document.querySelector("dialog.channel-library")?.open)`),
+      { timeoutMs: 3000, label: "YouTube explore dialog open" },
+    );
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    const exploreClosed = await waitFor(
+      () => cdp.eval(`document.querySelector("dialog.channel-library")?.open === false`),
+      { timeoutMs: 3000, label: "YouTube explore dialog Escape close" },
+    );
+
+    // 4) 3,000행 대용량 자막 피드 실렌더링 지연 측정
+    const benchMs = await cdp.eval(`(() => {
+      const bulk = Array.from({ length: 3000 }, (_, idx) => ({
+        index: idx + 1,
+        start_sec: idx * 2.0,
+        end_sec: idx * 2.0 + 1.8,
+        source_text: "Sample source line number " + (idx + 1),
+        translated_text: "테스트 번역 자막 문장 " + (idx + 1),
+        speaker: idx % 2 === 0 ? "S1" : "S2",
+      }));
+      const t0 = performance.now();
+      rebuildLiveTranscript(bulk);
+      const count = document.getElementById("liveTranscriptWrap")?.children.length || 0;
+      const elapsed = performance.now() - t0;
+      return { count, elapsedMs: Math.round(elapsed * 100) / 100 };
+    })()`);
+
+    if (benchMs.count < 3000) {
+      throw new Error(`Expected 3000 feed items, got ${benchMs.count}`);
+    }
+    if (pageExceptions.length || serverErrors.length) {
+      throw new Error(`Runtime errors: exceptions=${JSON.stringify(pageExceptions)} server=${JSON.stringify(serverErrors)}`);
+    }
+
+    console.log(JSON.stringify({
+      ok: true,
+      browser: path.basename(browserBin),
+      initialBg: initialCheck.bg,
+      subtitleSegmentsLoaded: subtitleLoaded.segCount,
+      firstOverlaySample: firstOverlay.trim(),
+      seekedTimeSec: Math.round(seekedTime * 100) / 100,
+      exploreKeyboardVerified: Boolean(exploreOpened && exploreClosed),
+      transcript3000Rows: benchMs,
+    }));
+  } finally {
+    if (cdp) cdp.close();
+    try { chromeProc.kill(); } catch {}
+  }
+}
+
+if (import.meta.url === new URL(`file:///${process.argv[1].replace(/\\/g, "/")}`).href) {
+  run().catch((err) => {
+    console.error(err?.stack || String(err));
+    process.exit(1);
+  });
+}

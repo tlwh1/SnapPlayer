@@ -1,0 +1,70 @@
+name: SnapPlayer CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-ui:
+    name: Frontend JS Syntax & Node UI Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JS syntax
+        run: |
+          node --check ui/app.js
+          for f in ui/*.js ui/modules/*.js; do
+            node --check "$f"
+          done
+
+      - name: Run Node UI tests
+        run: node --test tests/*.cjs
+
+  backend-windows:
+    name: Windows Python, Wheel Packaging & Browser E2E
+    runs-on: windows-latest
+    env:
+      HF_HUB_OFFLINE: "1"
+      SNAPPLAYER_NO_BROWSER: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install FFmpeg
+        shell: pwsh
+        run: choco install ffmpeg -y --no-progress
+
+      - name: Install package and test dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip setuptools
+          python -m pip install -e .[dev]
+
+      - name: Run full pytest suite (offline)
+        shell: pwsh
+        run: python -m pytest -q --tb=short
