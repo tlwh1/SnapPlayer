@@ -6,8 +6,11 @@
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/tlwh1/SnapPlayer/releases/latest)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6)
 ![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB)
+![Status](https://img.shields.io/badge/Status-Active%20Development%20(Pre--1.0)-f59e0b)
 
 > **영어·일본어 등 해외 영상을 한국어 이중 자막으로 보다가, 같은 화면에서 문장을 클릭해 이동·교정하고 필요할 때 배경음을 살린 한국어 AI 더빙까지 바로 켜는 Windows 로컬 미디어 스튜디오입니다.**
+>
+> *개발 진행 중 (`v0.3.x` Pre-1.0): 정식 `1.0.0` 출시 전까지 기능과 기본 설정이 빠르게 개선·변경될 수 있습니다.*
 
 **[Windows 최신 ZIP 다운로드](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1분 설치 · 첫 실행 가이드](docs/SETUP.md)** · **[제품 소개 페이지](https://tlwh1.github.io/SnapPlayer/)**
 

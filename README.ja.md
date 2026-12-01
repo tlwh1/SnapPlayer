@@ -5,8 +5,11 @@
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20Download)](https://github.com/tlwh1/SnapPlayer/releases/latest)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6)
+![Status](https://img.shields.io/badge/Status-Active%20Development%20(Pre--1.0)-f59e0b)
 
 > **海外動画をローカル AI による対訳字幕付きで視聴しながら、同じ画面でセリフをクリックして移動・修正でき、必要に応じて BGM 保持付きの韓国語 AI 吹き替えや 30fps ハードサブ OCR まで実行できる Windows デスクトッププレーヤーです。**
+>
+> *プレビュー開発中（`v0.3.x` Pre-1.0）: 正式リリースに向けて機能・設定・既定プリセットは継続的に改善されています。*
 
 **[最新の Windows ZIP をダウンロード](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[セットアップガイド](docs/SETUP.md)** · **[公式サイト](https://tlwh1.github.io/SnapPlayer/)**
 

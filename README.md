@@ -7,8 +7,11 @@
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6)
 ![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB)
 ![UI](https://img.shields.io/badge/UI-English%20%7C%20%ED%95%9C%EA%B5%AD%EC%96%B4-555)
+![Status](https://img.shields.io/badge/Status-Active%20Development%20(Pre--1.0)-f59e0b)
 
 > **Watch English, Japanese, and multilingual videos with dual AI subtitles, click any line in the feed to jump or edit translations live, and turn on Korean AI dubbing with background-music preservation — running locally on your Windows PC.**
+>
+> *Active Preview (`v0.3.x`): SnapPlayer is under active pre-1.0 development. Features, defaults, and model presets continue to evolve.*
 
 **[Download Windows ZIP (Latest Release)](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1-Minute Setup Guide](docs/SETUP.md)** · **[Product Page](https://tlwh1.github.io/SnapPlayer/)**
 
