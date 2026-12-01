@@ -108,7 +108,9 @@ def test_dev_dashboard_server_serves_html_snapshot_and_blocks_foreign_origin(tmp
 
     # 정적 HTML 렌더링 확인
     html_text = dd.render_dashboard_html(fake_snap)
-    assert "SnapPlayer Developer Control Center" in html_text
+    assert "SnapPlayer 내 앱 한눈에" in html_text
+    assert "Developer Control Center" in html_text
+    assert '<details class="acc">' in html_text
     assert "5b1b7f2" in html_text
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), dd.make_handler(root_dir=tmp_path))
