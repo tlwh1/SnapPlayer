@@ -33,11 +33,13 @@ def test_build_distribution_excludes_runtime_caches_and_includes_launchers(tmp_p
     ):
         assert (target / required).exists(), f"Missing in dist: {required}"
 
-    # 모델·가상환경·테스트·로컬 캐시·내부 에이전트 규약은 배포본에 포함되지 않아야 함
+    # 모델·가상환경·테스트·로컬 캐시·내부 에이전트 규약·개발자 대시보드는 배포본에 포함되지 않아야 함
     assert not (target / ".venv").exists()
     assert not (target / "tests").exists()
     assert not (target / "AGENTS.md").exists()
     assert not (target / ".agents").exists()
+    assert not (target / "open_dev_dashboard.bat").exists()
+    assert not (target / "scripts" / "dev_dashboard.py").exists()
     assert not (target / "data" / "youtube_cache").exists()
     assert list((target / "data" / "models").iterdir()) == []
     assert (target / "data" / "runtime" / "bin").is_dir()
