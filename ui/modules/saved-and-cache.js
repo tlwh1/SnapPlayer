@@ -584,8 +584,8 @@ async function deleteSavedVideoPaths(paths, singleTitle = "") {
   if (!targets.length) return;
   const msg =
     targets.length === 1
-      ? `'${singleTitle || targets[0]}'\n이 영상의 저장된 자막·시청 기록을 삭제할까요?\n(원본 영상 파일은 삭제되지 않습니다)`
-      : `선택한 ${targets.length}개 영상의 저장된 자막·시청 기록을 삭제할까요?\n(원본 영상 파일은 삭제되지 않습니다)`;
+      ? `'${singleTitle || targets[0]}'\n이 영상의 저장된 자막·교정본·포터블 백업(.substream.json)·시청 기록을 영구 삭제할까요?\n(원본 영상과 기존 외부 .srt/.smi 파일은 삭제되지 않으며, 현재 열린 동일 세션의 자동 저장도 중지됩니다)`
+      : `선택한 ${targets.length}개 영상의 저장된 자막·교정본·포터블 백업(.substream.json)·시청 기록을 영구 삭제할까요?\n(원본 영상과 기존 외부 .srt/.smi 파일은 삭제되지 않습니다)`;
   const ok = await showAppConfirm(msg, {
     title: "저장된 영상 기록 삭제",
     confirmText: "삭제",

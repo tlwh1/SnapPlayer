@@ -211,7 +211,7 @@ class SmiSubtitleWriter(SubtitleWriterInterface):
                 body_html = (
                     f"{spk_prefix}[미번역] {fb_text}" if fb_text else f"{spk_prefix}[미번역]"
                 )
-            elif bilingual and src_clean and src_clean != ko_clean:
+            elif bilingual and not emit_dual_tracks and src_clean and src_clean != ko_clean:
                 main_html = f"{spk_prefix}{ko_html}" if ko_html else ""
                 body_html = f'{main_html}<br><font color="#CFCFCF" size="3">{src_only_html}</font>' if main_html else f'<font color="#CFCFCF" size="3">{spk_prefix}{src_only_html}</font>'
             else:

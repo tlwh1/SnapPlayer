@@ -27,7 +27,7 @@ from core.infra.repository.session_state_repo import SqliteSessionStateRepositor
 from core.infra.repository.sqlite_cache import SqliteTranslationCache
 from core.infra.subtitle.extractor import ExtractedSubtitles
 from core.infra.subtitle.muxer import mux_segments_into_video
-from core.infra.subtitle.portable_backup import load_substream_backup
+from core.infra.subtitle.portable_backup import delete_substream_backup, load_substream_backup
 from core.infra.subtitle.writers import get_subtitle_writer
 from core.infra.translation.registry import TranslatorRegistry
 from core.logger import get_logger
@@ -622,7 +622,8 @@ class LivePlayerManager:
         video_path: Optional[str] = None,
         clear_all: bool = False,
     ) -> int:
-        """저장된 작업 상태(자막·교정본)와 활성 세션 자동 저장을 명시적으로 영구 삭제합니다."""
+        """저장된 작업 상태(자막·교정본·포터블 백업)를 영구 삭제하고 활성 세션 자동 저장을 비활성화합니다."""
+        backup_targets: list[tuple[Path, Optional[str]]] = []
         if clear_all or video_path:
             key = recent_media_key(video_path) if video_path else ""
             with self._lock:
@@ -630,13 +631,32 @@ class LivePlayerManager:
             for session in sessions:
                 session_path = session.options.source_url or str(session.options.video_path)
                 if clear_all or recent_media_key(session_path) == key:
-                    session.disable_persistence()
+                    session.disable_persistence(reason="deleted")
+                    if not session.options.source_url:
+                        backup_targets.append((session.options.video_path, session.options.media_title))
         if clear_all:
+            list_fn = getattr(self._state_repo, "list_saved_videos", None)
+            if callable(list_fn):
+                for item in list_fn(limit=500):
+                    raw_vp = str(item.get("video_path") or "").strip()
+                    if raw_vp and not raw_vp.startswith(("http://", "https://")):
+                        backup_targets.append((Path(raw_vp), item.get("media_title")))
+            removed_backups = 0
+            for vp, title in backup_targets:
+                removed_backups += delete_substream_backup(vp, media_title=title)
             clear_fn = getattr(self._state_repo, "clear_all", None)
-            return int(clear_fn()) if callable(clear_fn) else 0
+            db_removed = int(clear_fn()) if callable(clear_fn) else 0
+            return db_removed or removed_backups
         if video_path:
+            raw_vp = str(video_path).strip()
+            removed_backups = 0
+            if raw_vp and not raw_vp.startswith(("http://", "https://")):
+                backup_targets.append((Path(raw_vp), None))
+            for vp, title in backup_targets:
+                removed_backups += delete_substream_backup(vp, media_title=title)
             del_fn = getattr(self._state_repo, "delete_by_video_path", None)
-            return int(del_fn(video_path)) if callable(del_fn) else 0
+            db_removed = int(del_fn(video_path)) if callable(del_fn) else 0
+            return db_removed or removed_backups
         return 0
 
     def delete_recent_session(
@@ -665,9 +685,13 @@ class LivePlayerManager:
         if session is None:
             raise KeyError(f"플레이어 세션을 찾을 수 없습니다: {session_id}")
 
-        if edited_segments is not None:
-            session.update_edited_segments(edited_segments)
-        segments = shift_segments_by_offset(session.get_segments_sorted(), offset_sec)
+        # 내보내기는 세션/DB 상태를 덮어쓰지 않고(읽기 전용) 출력 파일만 생성
+        source_segs = (
+            sorted(edited_segments, key=lambda s: (s.start_sec, s.end_sec))
+            if edited_segments is not None
+            else session.get_segments_sorted()
+        )
+        segments = shift_segments_by_offset(source_segs, offset_sec)
 
         video_path = session.options.video_path.resolve()
         is_remote_source = bool(session.options.source_url)
@@ -710,7 +734,21 @@ class LivePlayerManager:
             clean_fmt = fmt.lower().strip()
             writer = get_subtitle_writer(clean_fmt)
             target = out_dir / f"{stem}.{clean_fmt}"
+            if (
+                save_next_to_video
+                and not is_remote_source
+                and target.exists()
+                and target.resolve() not in session._auto_saved_sidecar_paths
+            ):
+                # 기존 외부 원본 자막 파일이 있으면 덮어쓰지 않고 SnapPlayer 전용 파일명으로 분리 저장
+                candidate = out_dir / f"{stem}.snapplayer.{clean_fmt}"
+                suffix_idx = 2
+                while candidate.exists() and candidate.resolve() not in session._auto_saved_sidecar_paths:
+                    candidate = out_dir / f"{stem}.snapplayer-{suffix_idx}.{clean_fmt}"
+                    suffix_idx += 1
+                target = candidate
             writer.write(segments, target, bilingual=bilingual, title=stem)
+            session._auto_saved_sidecar_paths.add(target.resolve())
             saved[clean_fmt] = target
         backup_out = (
             out_dir / f"{video_path.stem}.substream.json"

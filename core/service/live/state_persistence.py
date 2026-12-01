@@ -349,6 +349,7 @@ class LiveStatePersistence:
                 subtitle_input_profile=build_subtitle_input_profile(s.options),
                 user_edited_indices=edited_copy,
                 video_filename=s.options.video_path.name if not s.options.source_url else None,
+                backup_revision=rev,
             )
             s._last_saved_backup_sig = sig
             s.backup_file_path = saved_path

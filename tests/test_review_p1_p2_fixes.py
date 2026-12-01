@@ -567,3 +567,242 @@ def test_korean_to_english_player_export_preserves_target_lang_and_portable_fall
     restored_state, _ = loaded
     assert [s.tier for s in restored_state.segments] == ["final", "fallback"]
 
+
+def test_export_session_subtitles_does_not_overwrite_db_or_external_sidecar(tmp_path: Path) -> None:
+    video = tmp_path / "show.mp4"
+    video.write_bytes(b"mp4")
+    ext_srt = tmp_path / "show.srt"
+    ext_srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nEXTERNAL ORIGINAL\n", encoding="utf-8")
+    ext_hash = _sha256(ext_srt)
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    mgr = LivePlayerManager(settings)
+    sess = mgr.create_session(LivePlayerOptions(video_path=video, source_lang="en", target_lang="ko"), auto_start=False)
+    sess.duration_sec = 10.0
+    sess._intervals.add(0.0, 10.0)
+    sess._segments = [
+        SubtitleSegment(1, 0.5, 2.0, "Line 1", "첫 줄 최신", tier="final"),
+        SubtitleSegment(2, 2.5, 4.0, "Line 2", "둘째 줄 최신", tier="final"),
+    ]
+    sess._persist_state(is_completed=True)
+
+    # 예전 1행 스냅샷으로 내보내도 기존 show.srt와 2행 DB/세션 상태는 보호되어야 함
+    stale_snapshot = [SubtitleSegment(1, 0.5, 2.0, "Line 1", "과거 1행")]
+    saved = mgr.export_session_subtitles(
+        sess.session_id,
+        formats=["srt"],
+        save_next_to_video=True,
+        edited_segments=stale_snapshot,
+    )
+    assert _sha256(ext_srt) == ext_hash
+    assert saved["srt"].name == "show.snapplayer.srt"
+    assert len(sess.get_segments_sorted()) == 2
+    reloaded = mgr._state_repo.load(sess._state_key)
+    assert reloaded is not None and len(reloaded.segments) == 2
+
+
+def test_retranslate_segments_skips_concurrent_manual_edit_and_stale_session(tmp_path: Path) -> None:
+    vid = tmp_path / "clip.mp4"
+    vid.write_bytes(b"v")
+    settings = AppSettings(
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    mgr = LivePlayerManager(settings)
+    sess = mgr.create_session(LivePlayerOptions(video_path=vid, source_lang="en", target_lang="ko"), auto_start=False)
+    sess.duration_sec = 10.0
+    sess._segments = [SubtitleSegment(1, 0.5, 2.0, "Hello", "Hello", tier="fallback")]
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    class _SlowTranslator:
+        translator_id = "slow"
+
+        def translate_batch(self, texts, **kwargs):
+            entered.set()
+            release.wait(timeout=2.0)
+            return ["늦은 기계번역"]
+
+    sess._translator_registry = Mock()
+    sess._translator_registry.get_translator.return_value = _SlowTranslator()
+
+    result_box: dict = {}
+
+    def _run():
+        result_box.update(sess.retranslate_segments([1]))
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    assert entered.wait(timeout=2.0)
+
+    # 재번역 진행 중 사용자가 동일 행을 수동 교정
+    patch_res = sess.patch_segments([{"index": 1, "translated_text": "사용자 확정 교정"}])
+    assert patch_res["ok"] is True
+    release.set()
+    t.join(timeout=2.0)
+
+    assert result_box["ok"] is True
+    assert result_box["updated_count"] == 0
+    assert sess._segments[0].translated_text == "사용자 확정 교정"
+
+
+def test_delete_saved_session_removes_portable_backup_and_blocks_fake_patch_persist(tmp_path: Path) -> None:
+    from core.infra.subtitle.portable_backup import load_substream_backup
+
+    video = tmp_path / "clean_del.mp4"
+    video.write_bytes(b"mp4")
+    settings = AppSettings(
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    mgr = LivePlayerManager(settings)
+    sess = mgr.create_session(LivePlayerOptions(video_path=video, source_lang="en", target_lang="ko"), auto_start=False)
+    sess.duration_sec = 10.0
+    sess._intervals.add(0.0, 10.0)
+    sess._segments = [SubtitleSegment(1, 0.5, 2.0, "Hello", "초기 교정")]
+    assert sess.patch_segments([{"index": 1, "translated_text": "저장 교정"}])["ok"] is True
+    assert load_substream_backup(video) is not None
+
+    deleted = mgr.delete_saved_session(video_path=str(video))
+    assert deleted >= 1
+    assert load_substream_backup(video) is None
+    assert mgr._state_repo.load(sess._state_key) is None
+
+    # 삭제된 활성 세션에서 교정 시 persisted=True 거짓 성공을 반환하면 안 됨
+    after_res = sess.patch_segments([{"index": 1, "translated_text": "삭제 후 교정"}])
+    assert after_res["ok"] is False
+    assert after_res["persisted"] is False
+    assert after_res["persistence_disabled"] is True
+
+
+def test_korean_to_english_sidecar_detection_and_bilingual_smi_roundtrip(tmp_path: Path) -> None:
+    from core.infra.subtitle.extractor import extract_sidecar_subtitle_segments
+
+    for ext_code in ("ko", "kor", "kr"):
+        v_dir = tmp_path / f"case_{ext_code}"
+        v_dir.mkdir()
+        vid = v_dir / "talk.mp4"
+        vid.write_bytes(b"mp4")
+        srt = v_dir / f"talk.{ext_code}.srt"
+        srt.write_text("1\n00:00:00,500 --> 00:00:02,000\n안녕하세요.\n", encoding="utf-8")
+
+        ext_res = extract_sidecar_subtitle_segments(vid, source_lang="ko", target_lang="en")
+        assert ext_res is not None, f".{ext_code}.srt 누락"
+        assert ext_res.already_translated is False
+        assert ext_res.language == "ko"
+
+    # bilingual=True 이중 트랙 SMI 재파싱 시 KRCC/ENCC가 서로 섞이지 않아야 함
+    smi_path = tmp_path / "dual_ko_en.smi"
+    segs = [
+        SubtitleSegment(
+            index=1,
+            start_sec=0.5,
+            end_sec=2.5,
+            source_text="Hello everyone.",
+            translated_text="여러분 안녕하세요.",
+            source_lang="en",
+            target_lang="ko",
+        )
+    ]
+    SmiSubtitleWriter().write(segs, smi_path, bilingual=True, title="DualTrack")
+    parsed = parse_smi_subtitles(smi_path.read_text(encoding="utf-8-sig"), source_lang="en", target_lang="ko")
+    assert parsed is not None and parsed.pretranslated_segments
+    assert parsed.pretranslated_segments[0].source_text == "Hello everyone."
+    assert parsed.pretranslated_segments[0].translated_text == "여러분 안녕하세요."
+
+
+def test_portable_backup_concurrent_writes_preserve_latest_revision(tmp_path: Path) -> None:
+    from core.infra.subtitle.portable_backup import save_substream_backup
+
+    backup_path = tmp_path / "race.substream.json"
+    errors: list[Exception] = []
+
+    def _writer(rev: int) -> None:
+        try:
+            st = SavedSessionState(
+                state_key="race_k",
+                video_path=str(tmp_path / "race.mp4"),
+                duration_sec=10.0,
+                playback_sec=0.0,
+                detected_language="en",
+                source_lang="en",
+                target_lang="ko",
+                intervals=[(0.0, 10.0)],
+                segments=[SubtitleSegment(1, 0.5, 2.0, "Hello", f"rev-{rev}")],
+                is_completed=True,
+                has_user_edits=True,
+            )
+            save_substream_backup(backup_path, st, backup_revision=rev)
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_writer, args=(r,)) for r in (1, 2, 3, 4, 5)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=3.0)
+
+    assert not errors
+    import json
+
+    doc = json.loads(backup_path.read_text(encoding="utf-8"))
+    assert int(doc["backup_revision"]) == 5
+
+
+def test_batch_queue_restarted_worker_keeps_new_sse_subscribers_open() -> None:
+    mgr = BatchQueueManager()
+    first_ready = threading.Event()
+    proceed_first = threading.Event()
+    second_started = threading.Event()
+    proceed_second = threading.Event()
+
+    def runner(qstate, item, _tpl):
+        if item.source == "a.mp4":
+            first_ready.set()
+            proceed_first.wait(timeout=2.0)
+        elif item.source == "b.mp4":
+            second_started.set()
+            proceed_second.wait(timeout=2.0)
+        with qstate.lock:
+            item.status = "completed"
+            item.stage = "completed"
+            item.percent = 100.0
+
+    q = mgr.create_queue([{"source": "a.mp4", "title": "a"}], payload_template={}, runner_fn=runner)
+    assert first_ready.wait(timeout=2.0)
+    sub_q = q.add_subscriber()
+
+    # 첫 항목 끝난 직후 재추가 -> 새 구독 스트림이 조기 None으로 닫히지 않고 두 번째 작업까지 완료되어야 함
+    mgr.append_items(q.queue_id, [{"source": "b.mp4", "title": "b"}], runner_fn=runner)
+    proceed_first.set()
+    assert second_started.wait(timeout=2.0)
+    proceed_second.set()
+
+    deadline = time.monotonic() + 3.0
+    events = []
+    closed = False
+    while time.monotonic() < deadline and not closed:
+        try:
+            ev = sub_q.get(timeout=0.1)
+            if ev is None:
+                closed = True
+            else:
+                events.append(ev)
+        except Exception:
+            pass
+    assert closed is True
+    assert events[-1]["status"] == "completed"
+    assert events[-1]["completed"] == 2
+
+

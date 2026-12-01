@@ -344,7 +344,9 @@ class LivePlayerSession:
         self._visual_context_summary: str = ""
         self._visual_context_started: bool = False
         self._persistence_enabled: bool = True
+        self._persistence_disabled_reason: str = ""
         self._user_edited_indices: set[int] = set()
+        self._segment_edit_seq: dict[int, int] = {}
         self._has_user_edits: bool = False
         self._register_tracker = SpeakerRegisterTracker(
             preferred_register=getattr(options, "preferred_register", "auto") or "auto"
@@ -582,10 +584,12 @@ class LivePlayerSession:
         """저장된 DB 작업 상태 또는 영상 폴더의 `.substream.json` 백업을 자동 복원합니다."""
         self._persistence.restore_saved_state()
 
-    def disable_persistence(self) -> None:
+    def disable_persistence(self, *, reason: str = "") -> None:
         """작업 상태 초기화 후 세션 종료 시 이전 상태가 다시 저장되지 않도록 잠급니다."""
         with self._cond:
             self._persistence_enabled = False
+            if reason:
+                self._persistence_disabled_reason = str(reason)
 
     def _tts_ref_dir(self) -> Path:
         return self._speaker_coord.tts_ref_dir()
@@ -1059,7 +1063,10 @@ class LivePlayerSession:
         with self._cond:
             self._segments = sorted(segments, key=lambda s: (s.start_sec, s.end_sec))
             self._has_user_edits = True
-            self._user_edited_indices.update(int(s.index) for s in self._segments)
+            for s in self._segments:
+                idx = int(s.index)
+                self._user_edited_indices.add(idx)
+                self._segment_edit_seq[idx] = self._segment_edit_seq.get(idx, 0) + 1
             self._backup_revision += 1
         self._persist_state()
 
@@ -1187,7 +1194,9 @@ class LivePlayerSession:
                         seg_changed = True
 
                 target.tier = "final"
-                self._user_edited_indices.add(int(target.index))
+                t_idx = int(target.index)
+                self._user_edited_indices.add(t_idx)
+                self._segment_edit_seq[t_idx] = self._segment_edit_seq.get(t_idx, 0) + 1
                 self._has_user_edits = True
                 if seg_changed or int(target.index) not in seen_indices:
                     seen_indices.add(int(target.index))
@@ -1237,6 +1246,18 @@ class LivePlayerSession:
             self._backup_revision += 1
 
         self._invalidate_speaker_cluster_ranges(inval_ranges)
+        if not self._persistence_enabled:
+            return {
+                "ok": False,
+                "persisted": False,
+                "persistence_disabled": True,
+                "error": "저장 기록이 삭제되어 현재 세션에 교정을 저장할 수 없습니다. 영상을 다시 열어 새 세션을 시작해 주세요.",
+                "updated_count": len(updated_segments),
+                "segments": [s.to_dict() for s in updated_segments],
+                "saved_bytes": 0,
+                "synced_files": [],
+                "backup_file": None,
+            }
         persisted = self._persist_state()
         backup_path = self.backup_file_path
         if backup_path is None and sync_sidecars:
@@ -1277,11 +1298,16 @@ class LivePlayerSession:
             return {"ok": False, "error": "번역 엔진 레지스트리를 사용할 수 없습니다."}
 
         with self._cond:
+            req_gen = self.generation_id
             sorted_segs = sorted(self._segments, key=lambda x: (x.start_sec, x.end_sec))
             target_set = set(clean_indices)
             targets = [s for s in sorted_segs if int(s.index) in target_set]
             if not targets:
                 return {"ok": True, "updated_count": 0, "segments": [], "fallback_count": 0}
+            edit_seq_before = {
+                int(s.index): self._segment_edit_seq.get(int(s.index), 0)
+                for s in targets
+            }
             first_pos = sorted_segs.index(targets[0])
             ctx_before = [
                 s.translated_text
@@ -1332,9 +1358,15 @@ class LivePlayerSession:
         by_idx = {int(s.index): s for s in translated}
         updated_segments: list[SubtitleSegment] = []
         with self._cond:
+            if self.stop_flag or self.generation_id != req_gen:
+                return {"ok": False, "stale": True, "error": "세션이 종료되거나 교체되어 재번역 결과를 반영하지 않았습니다."}
             for seg in self._segments:
-                new_seg = by_idx.get(int(seg.index))
+                s_idx = int(seg.index)
+                new_seg = by_idx.get(s_idx)
                 if new_seg is None:
+                    continue
+                # 번역 대기 중 사용자가 해당 행을 수동 교정했다면 기계 번역으로 덮어쓰지 않음
+                if self._segment_edit_seq.get(s_idx, 0) != edit_seq_before.get(s_idx, 0):
                     continue
                 seg.translated_text = new_seg.translated_text
                 seg.tier = "final"
@@ -1346,9 +1378,11 @@ class LivePlayerSession:
                         "segment": seg.to_dict(),
                     }
                 )
-            self._backup_revision += 1
+            if updated_segments:
+                self._backup_revision += 1
             fallback_count = sum(1 for s in self._segments if getattr(s, "tier", "") == "fallback")
-        self._persist_state()
+        if updated_segments:
+            self._persist_state()
         return {
             "ok": True,
             "updated_count": len(updated_segments),

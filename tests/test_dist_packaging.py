@@ -74,3 +74,36 @@ def test_build_distribution_bundles_local_oauth_client_without_user_token(tmp_pa
     assert summary["oauth_bundled"] is True
     assert (target / "resources" / "youtube-oauth-client.json").is_file()
     assert not (target / "data" / "webview_profile" / "youtube-account.dpapi").exists()
+
+
+def test_build_distribution_clean_rejects_source_and_unsafe_dirs(tmp_path: Path) -> None:
+    import pytest
+
+    unsafe = tmp_path / "unsafe_checkout"
+    unsafe.mkdir()
+    (unsafe / "pyproject.toml").write_text('[project]\nname="snapplayer"\nversion="0.3.0"\n', encoding="utf-8")
+    (unsafe / "desktop_app.py").write_text("# stub\n", encoding="utf-8")
+    (unsafe / ".git").mkdir()
+
+    # 빌더 표식(.snapplayer-dist)이 없고 .git 등이 있는 폴더는 --clean 거부
+    with pytest.raises(RuntimeError):
+        build_distribution(unsafe, clean=True, include_oauth=False)
+
+    # 정상 빌드된 폴더는 센티넬 표식이 생성되어 이후 --clean 재빌드 허용
+    safe_stage = tmp_path / "safe_stage"
+    build_distribution(safe_stage, clean=False, include_oauth=False)
+    assert (safe_stage / ".snapplayer-dist").is_file()
+    res2 = build_distribution(safe_stage, clean=True, include_oauth=False)
+    assert res2["file_count"] > 10
+
+
+def test_windows_install_and_start_scripts_guard_py_cmd_and_partial_venv() -> None:
+    root = Path(__file__).resolve().parent.parent
+    install_bat = (root / "install_snapplayer.bat").read_text(encoding="utf-8")
+    start_bat = (root / "start_snapplayer.bat").read_text(encoding="utf-8")
+
+    assert "EnableDelayedExpansion" in install_bat
+    assert "!PY_CMD! -m venv .venv" in install_bat
+    assert ".snapplayer_installed" in install_bat
+    assert ".snapplayer_installed" in start_bat
+

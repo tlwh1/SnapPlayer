@@ -54,6 +54,8 @@ const appStore = window.SubstreamStore.createStore({
   liveEditRevision: 0,
   liveSegmentEditRevs: new Map(),
   liveSegmentAckedRevs: new Map(),
+  liveSegmentFieldRevs: new Map(),
+  liveSegmentAckedFieldRevs: new Map(),
   liveSavingFlightCount: 0,
   liveFlushQueued: false,
   liveQueuedSyncSidecars: false,

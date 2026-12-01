@@ -38,6 +38,7 @@ EMPTY_DATA_DIRS: tuple[str, ...] = ("data/models", "data/output", "data/runtime/
 
 IGNORED_DIR_NAMES = frozenset({"__pycache__", ".pytest_cache", ".venv", ".git", "node_modules"})
 IGNORED_SUFFIXES = frozenset({".pyc", ".pyo"})
+DIST_SENTINEL_NAME = ".snapplayer-dist"
 
 
 def _ignore_filter(_dir: str, names: list[str]) -> set[str]:
@@ -48,15 +49,33 @@ def _ignore_filter(_dir: str, names: list[str]) -> set[str]:
     return ignored
 
 
+def _is_unsafe_clean_target(target: Path) -> str | None:
+    resolved = target.expanduser().resolve()
+    root_resolved = ROOT_DIR.expanduser().resolve()
+    if resolved == root_resolved or resolved in root_resolved.parents or root_resolved in resolved.parents:
+        return f"소스 체크아웃 루트 또는 상위·하위 경로는 --clean으로 초기화할 수 없습니다: {target}"
+    for marker in (".git", "tests", ".venv"):
+        if (resolved / marker).exists():
+            return f"개발/가상환경 디렉터리({marker})가 포함된 폴더는 --clean으로 초기화할 수 없습니다: {target}"
+    data_dir = resolved / "data"
+    if data_dir.is_dir():
+        has_user_files = any(p.is_file() for p in data_dir.rglob("*"))
+        if has_user_files:
+            return f"사용자 데이터/모델이 들어 있는 data 폴더는 --clean으로 초기화할 수 없습니다: {target}"
+    if not (resolved / DIST_SENTINEL_NAME).is_file():
+        return f"빌더가 생성한 배포 표식({DIST_SENTINEL_NAME})이 없는 폴더는 --clean으로 초기화할 수 없습니다: {target}"
+    return None
+
+
 def _prepare_target_dir(target: Path, *, clean: bool) -> None:
     if target.exists():
         entries = list(target.iterdir())
         if entries:
             if not clean:
                 raise FileExistsError(f"대상 폴더가 비어 있지 않습니다: {target} (--clean 사용 가능)")
-            is_snap_dist = (target / "pyproject.toml").is_file() and (target / "desktop_app.py").is_file()
-            if not is_snap_dist:
-                raise RuntimeError(f"안전상 SnapPlayer 배포 폴더가 아닌 기존 폴더는 초기화하지 않습니다: {target}")
+            reason = _is_unsafe_clean_target(target)
+            if reason:
+                raise RuntimeError(reason)
             for item in entries:
                 if item.is_dir():
                     shutil.rmtree(item)
@@ -109,6 +128,10 @@ def build_distribution(
 
     for rel_empty in EMPTY_DATA_DIRS:
         (resolved_target / rel_empty).mkdir(parents=True, exist_ok=True)
+
+    (resolved_target / DIST_SENTINEL_NAME).write_text(
+        "snapplayer-clean-distribution\n", encoding="utf-8"
+    )
 
     file_count = 0
     total_bytes = 0

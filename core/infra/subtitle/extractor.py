@@ -886,16 +886,33 @@ def _read_subtitle_file_text(path: Path) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+_LANG_EXT_ALIASES: dict[str, tuple[str, ...]] = {
+    "ko": ("ko", "kor", "kr"),
+    "en": ("en", "eng"),
+    "ja": ("ja", "jpn", "jp"),
+    "zh": ("zh", "chs", "cht", "zho"),
+}
+
+
+def _lang_ext_aliases(lang_base: str) -> tuple[str, ...]:
+    norm = normalize_lang_base(lang_base) or str(lang_base or "").strip().lower()
+    if not norm:
+        return ()
+    return _LANG_EXT_ALIASES.get(norm, (norm,))
+
+
 def _find_foreign_sidecars(parent: Path, stem: str, ext: str, target_base: str, expected_src: str) -> list[tuple[Path, str]]:
-    """같은 폴더에서 <stem>.<lang>.<ext> 형식의 모든 외국어 자막 후보를 우선순위 순으로 반환합니다."""
+    """같은 폴더에서 <stem>.<lang>.<ext> 형식의 모든 원어 자막 후보를 우선순위 순으로 반환합니다."""
     results: list[tuple[Path, str]] = []
     seen: set[Path] = set()
-    target_aliases = {target_base, "ko", "kor", "kr"}
+    target_aliases = set(_lang_ext_aliases(target_base))
 
-    priority_codes = []
+    priority_codes: list[str] = []
     if expected_src and expected_src not in target_aliases:
-        priority_codes.append(expected_src)
-    for code in ("en", "eng", "ja", "jpn", "zh", "chs", "cht", "fr", "es", "de", "ru", "it", "pt", "vi", "th", "id"):
+        for alias in _lang_ext_aliases(expected_src):
+            if alias not in target_aliases and alias not in priority_codes:
+                priority_codes.append(alias)
+    for code in ("en", "eng", "ja", "jpn", "ko", "kor", "kr", "zh", "chs", "cht", "fr", "es", "de", "ru", "it", "pt", "vi", "th", "id"):
         if code not in priority_codes and code not in target_aliases:
             priority_codes.append(code)
 
@@ -971,9 +988,7 @@ def extract_sidecar_subtitle_segments(
         for st in stems:
             base_smi = sdir / f"{st}.smi"
             ko_smi_candidates = [
-                sdir / f"{st}.{target_base}.smi",
-                sdir / f"{st}.kor.smi",
-                sdir / f"{st}.kr.smi",
+                sdir / f"{st}.{alias}.smi" for alias in _lang_ext_aliases(target_base)
             ]
             ko_smi = next((p for p in ko_smi_candidates if p.is_file()), None)
             foreign_smis = _find_foreign_sidecars(sdir, st, "smi", target_base, expected_src)
@@ -1107,13 +1122,9 @@ def extract_sidecar_subtitle_segments(
             for ext in ("srt", "vtt"):
                 ko_file = next(
                     (
-                        p
-                        for p in (
-                            sdir / f"{st}.{target_base}.{ext}",
-                            sdir / f"{st}.kor.{ext}",
-                            sdir / f"{st}.kr.{ext}",
-                        )
-                        if p.is_file()
+                        sdir / f"{st}.{alias}.{ext}"
+                        for alias in _lang_ext_aliases(target_base)
+                        if (sdir / f"{st}.{alias}.{ext}").is_file()
                     ),
                     None,
                 )

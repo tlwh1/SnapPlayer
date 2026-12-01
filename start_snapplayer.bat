@@ -5,9 +5,21 @@ set "PYTHONIOENCODING=utf-8"
 set "PYTHONUTF8=1"
 cd /d "%~dp0"
 
+set "NEED_SETUP=0"
 if not exist ".venv\Scripts\python.exe" (
+    set "NEED_SETUP=1"
+) else if not exist ".venv\.snapplayer_installed" (
+    ".venv\Scripts\python.exe" -c "import desktop_app, fastapi, webview" >nul 2>&1
+    if errorlevel 1 (
+        set "NEED_SETUP=1"
+    ) else (
+        echo ok>".venv\.snapplayer_installed"
+    )
+)
+
+if "%NEED_SETUP%"=="1" (
     if exist "%~dp0install_snapplayer.bat" (
-        echo [SnapPlayer] First run detected. Running automatic environment setup...
+        echo [SnapPlayer] First run or incomplete setup detected. Running environment setup...
         call "%~dp0install_snapplayer.bat" --no-pause
         if errorlevel 1 (
             echo.
@@ -16,7 +28,7 @@ if not exist ".venv\Scripts\python.exe" (
             exit /b 1
         )
     ) else (
-        echo [ERROR] .venv\Scripts\python.exe was not found.
+        echo [ERROR] SnapPlayer environment is missing or incomplete.
         echo Run install_snapplayer.bat first.
         echo.
         pause

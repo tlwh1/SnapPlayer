@@ -182,16 +182,16 @@
               </button>
             <div id="playerQuickProfilePopover" class="toolbar-dropdown-menu quick-profile-popover hidden" role="dialog" aria-label="언어 · 말투 · 더빙 빠른 설정">
               <div class="quick-pop-stage quick-language-pair">
-                <label>입력 언어
+                <label><span data-i18n="player.quick.sourceLang">입력 언어</span>
                   <select id="quickPlayerSourceLang"></select>
                 </label>
                 <span aria-hidden="true">→</span>
-                <label>출력 언어
+                <label><span data-i18n="player.quick.targetLang">출력 언어</span>
                   <select id="playerTargetLang">
-                    <option value="ko" selected>한국어</option>
-                    <option value="en">영어</option>
-                    <option value="ja">일본어</option>
-                    <option value="zh">중국어</option>
+                    <option value="ko" selected data-i18n="lang.ko">한국어</option>
+                    <option value="en" data-i18n="lang.en">영어</option>
+                    <option value="ja" data-i18n="lang.ja">일본어</option>
+                    <option value="zh" data-i18n="lang.zh">중국어</option>
                   </select>
                 </label>
               </div>
@@ -358,6 +358,7 @@
                 class="video-empty-state"
                 role="button"
                 tabindex="0"
+                data-i18n-aria-label="player.empty.aria"
                 aria-label="영상이 선택되지 않았습니다. 클릭하여 최근 재생 목록 열기"
               >
                 <div class="video-empty-frame">
@@ -366,22 +367,22 @@
                       <polygon points="8,5 19,12 8,19" />
                     </svg>
                   </div>
-                  <div class="video-empty-title">재생할 영상을 열어보세요</div>
-                  <div class="video-empty-desc">
+                  <div class="video-empty-title" data-i18n="player.empty.title">재생할 영상을 열어보세요</div>
+                  <div class="video-empty-desc" data-i18n="player.empty.desc">
                     파일을 끌어다 놓거나 유튜브 링크를 붙여넣으면 실시간 AI 자막이 바로 생성됩니다.
                   </div>
                   <div class="video-empty-actions">
                     <button id="emptyBrowseBtn" type="button" class="btn btn-primary btn-sm">
                       <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                      <span>파일 열기</span>
+                      <span data-i18n="player.empty.openFile">파일 열기</span>
                     </button>
                     <button id="emptyPasteBtn" type="button" class="btn btn-secondary btn-sm">
                       <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
-                      <span>링크 붙여넣기</span>
+                      <span data-i18n="player.empty.pasteLink">링크 붙여넣기</span>
                     </button>
                   </div>
-                  <div class="video-empty-hint">
-                    빈 화면을 클릭하면 최근 본 영상 목록이 열립니다 · 단축키 <kbd>Ctrl+V</kbd>
+                  <div class="video-empty-hint" data-i18n="player.empty.hint">
+                    빈 화면을 클릭하면 최근 본 영상 목록이 열립니다 · 단축키 Ctrl+V
                   </div>
                 </div>
               </div>
@@ -1148,22 +1149,22 @@
                   </div>
                   <label class="settings-switch-row compact-switch-row" id="settingsClipboardYoutubeRow">
                     <div class="switch-copy">
-                      <span class="switch-title">로컬 클립보드 YouTube 링크 감지</span>
-                      <span class="switch-sub">복사한 텍스트에서 YouTube 링크 형식만 로컬로 감지해 열기 배너를 표시합니다.</span>
+                      <span class="switch-title" data-i18n="settings.general.ytClipLocal">로컬 클립보드 YouTube 링크 감지</span>
+                      <span class="switch-sub" data-i18n="settings.general.ytClipLocalSub">복사한 텍스트에서 YouTube 링크 형식만 로컬로 감지해 열기 배너를 표시합니다.</span>
                     </div>
                     <input id="settingsClipboardYoutubePreview" type="checkbox" checked>
                   </label>
                   <label class="settings-switch-row compact-switch-row" id="settingsClipboardRemotePrepareRow">
                     <div class="switch-copy">
-                      <span class="switch-title">감지 시 원격 메타데이터·재생 미리 준비</span>
-                      <span class="switch-sub">허용 시 복사한 링크의 제목·썸네일·재생 경로를 미리 YouTube에 조회합니다. 끄면 '영상 열기'를 누를 때만 요청합니다.</span>
+                      <span class="switch-title" data-i18n="settings.general.ytClipRemote">감지 시 원격 메타데이터·재생 미리 준비</span>
+                      <span class="switch-sub" data-i18n="settings.general.ytClipRemoteSub">허용 시 복사한 링크의 제목·썸네일·재생 경로를 미리 YouTube에 조회합니다. 끄면 '영상 열기'를 누를 때만 요청합니다.</span>
                     </div>
                     <input id="settingsClipboardRemotePrepare" type="checkbox">
                   </label>
                   <label class="settings-switch-row compact-switch-row" id="settingsClipboardDesktopNoticeRow">
                     <div class="switch-copy">
-                      <span class="switch-title">Windows 우하단 링크 알림</span>
-                      <span class="switch-sub">알림을 꺼도 앱에서 감지한 링크를 열 수 있습니다.</span>
+                      <span class="switch-title" data-i18n="settings.general.ytClipDesktop">Windows 우하단 링크 알림</span>
+                      <span class="switch-sub" data-i18n="settings.general.ytClipDesktopSub">알림을 꺼도 앱에서 감지한 링크를 열 수 있습니다.</span>
                     </div>
                     <input id="settingsClipboardDesktopNotice" type="checkbox" checked>
                   </label>
@@ -1180,20 +1181,20 @@
                   <div class="field-group">
                     <label for="playerSourceLang" data-i18n="settings.subtitles.sourceLang">영상 원본 언어</label>
                     <select id="playerSourceLang">
-                      <option value="auto" selected>자동 감지 (추천)</option>
-                      <option value="ja">일본어</option>
-                      <option value="en">영어</option>
-                      <option value="zh">중국어</option>
-                      <option value="ko">한국어</option>
+                      <option value="auto" selected data-i18n="lang.autoRec">자동 감지 (추천)</option>
+                      <option value="ja" data-i18n="lang.ja">일본어</option>
+                      <option value="en" data-i18n="lang.en">영어</option>
+                      <option value="zh" data-i18n="lang.zh">중국어</option>
+                      <option value="ko" data-i18n="lang.ko">한국어</option>
                     </select>
                   </div>
                   <div class="field-group">
                     <label for="settingsPlayerTargetLang" data-i18n="settings.subtitles.targetLang">번역 출력 언어</label>
                     <select id="settingsPlayerTargetLang">
-                      <option value="ko">한국어</option>
-                      <option value="en">영어</option>
-                      <option value="ja">일본어</option>
-                      <option value="zh">중국어</option>
+                      <option value="ko" data-i18n="lang.ko">한국어</option>
+                      <option value="en" data-i18n="lang.en">영어</option>
+                      <option value="ja" data-i18n="lang.ja">일본어</option>
+                      <option value="zh" data-i18n="lang.zh">중국어</option>
                     </select>
                   </div>
                   </div>

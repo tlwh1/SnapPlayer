@@ -90,6 +90,14 @@ function renderLocalModelOptions() {
     state.localLlmModel = state.defaultLocalLlmModel;
     savePlayerSettings();
   }
+  const activeEntry = entries.find((m) => m.model_id === state.localLlmModel);
+  if (activeEntry && activeEntry.installed === false) {
+    const installedFallback = entries.find((m) => m.installed === true);
+    if (installedFallback) {
+      state.localLlmModel = installedFallback.model_id;
+      savePlayerSettings();
+    }
+  }
   ["playerLocalLlmModel", "batchLocalLlmModel"].forEach((id) => {
     const select = el(id);
     if (!select) return;

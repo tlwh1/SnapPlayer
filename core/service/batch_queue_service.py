@@ -190,6 +190,7 @@ class BatchQueueState:
     cancel_requested: bool = False
     active_item_id: Optional[str] = None
     worker: Optional[threading.Thread] = None
+    worker_gen: int = 0
     subscribers: list[thread_queue.Queue[Optional[dict[str, Any]]]] = field(default_factory=list)
     lock: threading.RLock = field(default_factory=threading.RLock)
 
@@ -425,9 +426,11 @@ class BatchQueueManager:
         with qstate.lock:
             if qstate.worker is not None and qstate.worker.is_alive():
                 return
+            qstate.worker_gen += 1
+            worker_gen = qstate.worker_gen
             t = threading.Thread(
                 target=self._run_queue_loop,
-                args=(qstate, runner_fn),
+                args=(qstate, runner_fn, worker_gen),
                 daemon=True,
                 name=f"batch-queue-{qstate.queue_id}",
             )
@@ -438,6 +441,7 @@ class BatchQueueManager:
         self,
         qstate: BatchQueueState,
         runner_fn: Callable[[BatchQueueState, BatchQueueItem, dict[str, Any]], None],
+        worker_gen: int = 0,
     ) -> None:
         cur_thread = threading.current_thread()
         try:
@@ -504,8 +508,19 @@ class BatchQueueManager:
                                 qstate.active_item_id = None
                         qstate.publish()
 
-                qstate.publish()
-                qstate.close_subscribers()
+                should_close = False
+                with qstate.lock:
+                    has_pending = any(it.status in {"queued", "running"} for it in qstate.items)
+                    if (
+                        qstate.worker is None
+                        and qstate.worker_gen == worker_gen
+                        and not has_pending
+                        and qstate.status in {"completed", "partial_failed", "cancelled"}
+                    ):
+                        should_close = True
+                if should_close:
+                    qstate.publish()
+                    qstate.close_subscribers()
         finally:
             with qstate.lock:
                 if qstate.worker is cur_thread:

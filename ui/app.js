@@ -2873,9 +2873,23 @@ function syncSettingsControlMirrors() {
   }
   const quickSource = el("quickPlayerSourceLang");
   if (quickSource && quickSource.options) {
-    if (!quickSource.options.length && el("playerSourceLang")?.options) {
-      for (const option of el("playerSourceLang").options) {
-        quickSource.add(new Option(option.value === "auto" ? "자동 감지" : option.text, option.value));
+    const srcOpts = el("playerSourceLang")?.options;
+    if (srcOpts) {
+      if (!quickSource.options.length) {
+        for (const option of srcOpts) {
+          const label = option.value === "auto"
+            ? (window.SnapI18n?.t?.("lang.autoShort") || "자동 감지")
+            : option.text;
+          quickSource.add(new Option(label, option.value));
+        }
+      } else {
+        for (let i = 0; i < Math.min(quickSource.options.length, srcOpts.length); i += 1) {
+          const qOpt = quickSource.options[i];
+          const sOpt = srcOpts[i];
+          qOpt.text = sOpt.value === "auto"
+            ? (window.SnapI18n?.t?.("lang.autoShort") || "자동 감지")
+            : sOpt.text;
+        }
       }
     }
     quickSource.value = srcLang;
@@ -6784,6 +6798,9 @@ function syncLiveCountPill(matchedCount = null) {
 async function retranslateLiveSegments(indices) {
   const exportSid = state.liveSessionId || state.liveExportSessionId;
   if (!exportSid || !Array.isArray(indices) || !indices.length) return null;
+  const segments = state.liveSegments;
+  const stillCurrent = () => segments === state.liveSegments
+    && exportSid === (state.liveSessionId || state.liveExportSessionId);
   try {
     const res = await fetch(`/api/player/sessions/${exportSid}/retranslate`, {
       method: "POST",
@@ -6791,12 +6808,16 @@ async function retranslateLiveSegments(indices) {
       body: JSON.stringify({ indices }),
     });
     const data = await res.json();
+    if (!stillCurrent()) return null;
     if (!res.ok || data?.ok === false) {
       throw new Error(data?.detail || data?.error || "재번역에 실패했습니다.");
     }
     if (Array.isArray(data.segments)) {
       data.segments.forEach((srvSeg) => {
-        upsertLiveTranscriptCard(srvSeg);
+        const idx = Number(srvSeg.index);
+        const unacked = state.livePendingEdits?.has(idx)
+          || ((state.liveSegmentEditRevs?.get(idx) || 0) > (state.liveSegmentAckedRevs?.get(idx) || 0));
+        if (!unacked) upsertLiveTranscriptCard(srvSeg);
       });
     }
     liveOverlayCtrl.sync();
@@ -6804,6 +6825,7 @@ async function retranslateLiveSegments(indices) {
     showToast("문장 재번역 완료", `${data.updated_count || indices.length}개 문장을 다시 번역했습니다.`);
     return data;
   } catch (err) {
+    if (!stillCurrent()) return null;
     showToast("문장 재번역 실패", err?.message || "다시 시도해 주세요.", true);
     return null;
   }
@@ -6850,10 +6872,19 @@ function syncLiveSpeakerBadges() {
 
 function areAllLiveEditsAcked() {
   if (state.livePendingEdits && state.livePendingEdits.size > 0) return false;
-  if (!(state.liveSegmentEditRevs instanceof Map)) return true;
-  for (const [idx, rev] of state.liveSegmentEditRevs.entries()) {
-    const acked = state.liveSegmentAckedRevs?.get(idx) || 0;
-    if (rev > acked) return false;
+  if (state.liveSegmentEditRevs instanceof Map) {
+    for (const [idx, rev] of state.liveSegmentEditRevs.entries()) {
+      const acked = state.liveSegmentAckedRevs?.get(idx) || 0;
+      if (rev > acked) return false;
+    }
+  }
+  if (state.liveSegmentFieldRevs instanceof Map) {
+    for (const [idx, fieldMap] of state.liveSegmentFieldRevs.entries()) {
+      const ackMap = state.liveSegmentAckedFieldRevs?.get(idx) || {};
+      for (const [field, rev] of Object.entries(fieldMap || {})) {
+        if ((rev || 0) > (ackMap[field] || 0)) return false;
+      }
+    }
   }
   return true;
 }
@@ -6865,7 +6896,13 @@ function queueLiveSegmentPatch(segIndex, fields, { immediate = false, syncSideca
   const nextRev = (state.liveEditRevision || 0) + 1;
   state.liveEditRevision = nextRev;
   if (!(state.liveSegmentEditRevs instanceof Map)) state.liveSegmentEditRevs = new Map();
+  if (!(state.liveSegmentFieldRevs instanceof Map)) state.liveSegmentFieldRevs = new Map();
   state.liveSegmentEditRevs.set(key, nextRev);
+  const curFieldRevs = { ...(state.liveSegmentFieldRevs.get(key) || {}) };
+  for (const fieldName of Object.keys(fields || {})) {
+    if (fieldName !== "index") curFieldRevs[fieldName] = nextRev;
+  }
+  state.liveSegmentFieldRevs.set(key, curFieldRevs);
   state.livePendingEdits.set(key, { ...prev, ...fields, index: key });
   state.liveHasSavedState = false;
   syncLiveSaveButtonUI();
@@ -6897,9 +6934,20 @@ async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = fal
     syncLiveSaveButtonUI();
     return null;
   }
-  const snapshotMap = new Map(pendingList.map((e) => [e.index, e]));
+  const snapshotMap = new Map(pendingList.map((e) => [e.index, { ...e }]));
   const sentRevs = new Map(
     pendingList.map((e) => [e.index, state.liveSegmentEditRevs?.get(e.index) || 0])
+  );
+  const sentFieldRevs = new Map(
+    pendingList.map((e) => {
+      const fallbackRev = sentRevs.get(e.index) || 0;
+      const latestMap = state.liveSegmentFieldRevs?.get(e.index) || {};
+      const fieldRevs = {};
+      for (const f of Object.keys(e)) {
+        if (f !== "index") fieldRevs[f] = latestMap[f] || fallbackRev;
+      }
+      return [e.index, fieldRevs];
+    })
   );
   const payloadEdits = pendingList.map((e) => ({
     ...e,
@@ -6929,9 +6977,17 @@ async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = fal
       }
       flushSucceeded = true;
       if (!(state.liveSegmentAckedRevs instanceof Map)) state.liveSegmentAckedRevs = new Map();
+      if (!(state.liveSegmentAckedFieldRevs instanceof Map)) state.liveSegmentAckedFieldRevs = new Map();
       sentRevs.forEach((sentRev, idx) => {
         const prevAck = state.liveSegmentAckedRevs.get(idx) || 0;
         if (sentRev > prevAck) state.liveSegmentAckedRevs.set(idx, sentRev);
+      });
+      sentFieldRevs.forEach((fMap, idx) => {
+        const ackMap = { ...(state.liveSegmentAckedFieldRevs.get(idx) || {}) };
+        for (const [f, rev] of Object.entries(fMap)) {
+          if (rev > (ackMap[f] || 0)) ackMap[f] = rev;
+        }
+        state.liveSegmentAckedFieldRevs.set(idx, ackMap);
       });
       const updatedIdx = [];
       const wrap = el("liveTranscriptWrap");
@@ -6971,14 +7027,28 @@ async function flushLiveSegmentEdits({ syncSidecars = false, invalidateTts = fal
       return data;
     } catch (err) {
       if (!stillCurrent()) return null;
-      // 이미 더 최신 리비전이 저장 성공했거나 대기 중인 항목은 건드리지 않고, 미확인 실패 항목만 복구
+      // 같은 문장의 다른 필드가 후속 대기 중이어도 실패한 필드는 유실 없이 병합 복구
       let restoredAny = false;
       snapshotMap.forEach((val, k) => {
-        const sentRev = sentRevs.get(k) || 0;
-        const latestRev = state.liveSegmentEditRevs?.get(k) || 0;
-        const ackedRev = state.liveSegmentAckedRevs?.get(k) || 0;
-        if (!state.livePendingEdits.has(k) && ackedRev < sentRev && latestRev <= sentRev) {
-          state.livePendingEdits.set(k, val);
+        const curPending = state.livePendingEdits.get(k);
+        const fSent = sentFieldRevs.get(k) || {};
+        const fLatest = state.liveSegmentFieldRevs?.get(k) || {};
+        const fAcked = state.liveSegmentAckedFieldRevs?.get(k) || {};
+        const merged = curPending ? { ...curPending } : { index: k };
+        let itemRestored = false;
+        for (const [field, fieldVal] of Object.entries(val)) {
+          if (field === "index") continue;
+          if (curPending && Object.hasOwn(curPending, field)) continue;
+          const sentFRev = fSent[field] || sentRevs.get(k) || 0;
+          const latestFRev = fLatest[field] || 0;
+          const ackedFRev = fAcked[field] || 0;
+          if (ackedFRev < sentFRev && latestFRev <= sentFRev) {
+            merged[field] = fieldVal;
+            itemRestored = true;
+          }
+        }
+        if (itemRestored) {
+          state.livePendingEdits.set(k, merged);
           restoredAny = true;
         }
       });
@@ -8014,6 +8084,8 @@ function rebuildLiveTranscript(segments) {
   state.liveEditRevision = 0;
   state.liveSegmentEditRevs?.clear();
   state.liveSegmentAckedRevs?.clear();
+  state.liveSegmentFieldRevs?.clear();
+  state.liveSegmentAckedFieldRevs?.clear();
   state.liveSavingFlightCount = 0;
   state.liveFlushQueued = false;
   state.liveQueuedSyncSidecars = false;
@@ -9101,18 +9173,7 @@ async function exportLiveSubtitles(fmt) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "저장 중 오류가 발생했습니다.");
     if (!data.saved?.[fmt]) throw new Error("저장된 파일을 찾을 수 없습니다.");
-    if (segments === state.liveSegments && exportSid === (state.liveSessionId || state.liveExportSessionId)) {
-      for (const [index, edit] of pendingEdits) {
-        if (state.livePendingEdits.get(index) === edit) {
-          state.livePendingEdits.delete(index);
-          const curRev = state.liveSegmentEditRevs?.get(index) || 0;
-          const prevAck = state.liveSegmentAckedRevs?.get(index) || 0;
-          if (curRev > prevAck) state.liveSegmentAckedRevs?.set(index, curRev);
-        }
-      }
-      state.liveHasSavedState = areAllLiveEditsAcked();
-      syncLiveSaveButtonUI();
-    }
+    // 내보내기는 파일 출력 전용이며, 미저장 DB 교정 상태를 완료 처리로 바꾸지 않음
     const fbCount = Number(data.fallback_count || 0);
     const fbNote = fbCount > 0 ? ` (미번역 ${fbCount}문장 포함)` : "";
     if (isYouTube) {
@@ -13287,7 +13348,7 @@ el("playerExportLocationBtn")?.addEventListener("click", async () => {
   }
 });
 el("liveSaveEditsBtn")?.addEventListener("click", () => {
-  void flushLiveSegmentEdits({ syncSidecars: true, invalidateTts: true });
+  void flushLiveSegmentEdits({ syncSidecars: false, invalidateTts: true });
 });
 el("liveUndoEditBtn")?.addEventListener("click", () => {
   void undoLastLiveEdit();
@@ -13299,7 +13360,7 @@ document.addEventListener("keydown", (evt) => {
   const key = String(evt.key || "").toLowerCase();
   if ((evt.ctrlKey || evt.metaKey) && key === "s" && state.mode === "player" && state.liveSegments.length) {
     evt.preventDefault();
-    void flushLiveSegmentEdits({ syncSidecars: true, invalidateTts: true });
+    void flushLiveSegmentEdits({ syncSidecars: false, invalidateTts: true });
     return;
   }
   if ((evt.ctrlKey || evt.metaKey) && !evt.shiftKey && key === "z" && state.mode === "player" && state.liveUndoStack?.length) {

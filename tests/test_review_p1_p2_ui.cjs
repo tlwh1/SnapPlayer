@@ -232,6 +232,81 @@ test("flushLiveSegmentEdits serializes in-flight patches, ignores stale response
   assert.match(state.liveSaveError, /DB 쓰기 오류/);
 });
 
+test("failed field patch merges without dropping newer edit on another field, Ctrl+S keeps sync_sidecars false, and stale retranslate is ignored", async () => {
+  const sentBodies = [];
+  const pendingReqs = [];
+  const { ctx, state, docListeners, getEl } = bootApp({
+    fetchImpl: (url, opts) => new Promise((resolve) => {
+      sentBodies.push({ url, body: JSON.parse(opts.body) });
+      pendingReqs.push({ url, resolve });
+    }),
+  });
+
+  state.mode = "player";
+  state.liveSessionId = "sess-field-1";
+  state.liveSegments = [
+    { index: 1, start_sec: 0.5, end_sec: 2.0, source_text: "Orig", translated_text: "원래 번역", tier: "final" },
+  ];
+
+  // 1) source_text 전송 실패 동안 같은 행의 translated_text 편집이 들어오면 두 필드 모두 병합 유지되어야 함
+  ctx.queueLiveSegmentPatch(1, { source_text: "Edited Source" }, { immediate: true });
+  ctx.queueLiveSegmentPatch(1, { translated_text: "새 번역" }, { immediate: false });
+  assert.equal(pendingReqs.length, 1);
+  pendingReqs[0].resolve({
+    ok: false,
+    json: async () => ({ ok: false, detail: "일시 실패" }),
+  });
+  await new Promise(setImmediate);
+  assert.equal(state.livePendingEdits.get(1)?.source_text, "Edited Source");
+  assert.equal(state.livePendingEdits.get(1)?.translated_text, "새 번역");
+
+  // 2) Ctrl+S(교정 저장)는 기존 외부 자막을 덮어쓰지 않도록 sync_sidecars: false로 전송되어야 함
+  let ctrlSPrevented = false;
+  for (const fn of docListeners.get("keydown") || []) {
+    fn({
+      key: "s",
+      code: "KeyS",
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault() { ctrlSPrevented = true; },
+      stopPropagation() {},
+    });
+  }
+  assert.equal(ctrlSPrevented, true);
+  await new Promise(setImmediate);
+  const patchCall = sentBodies.at(-1);
+  assert.equal(patchCall.body.sync_sidecars, false);
+  assert.equal(patchCall.body.edits[0].source_text, "Edited Source");
+  assert.equal(patchCall.body.edits[0].translated_text, "새 번역");
+  pendingReqs.at(-1).resolve({
+    ok: true,
+    json: async () => ({
+      ok: true,
+      segments: [{ index: 1, source_text: "Edited Source", translated_text: "새 번역", tier: "final" }],
+    }),
+  });
+  await new Promise(setImmediate);
+
+  // 3) 다른 영상(세션 전환) 뒤 도착한 늦은 retranslate 응답은 새 영상의 1번 행을 덮어쓰지 않아야 함
+  const rePromise = ctx.retranslateLiveSegments([1]);
+  state.liveSessionId = "sess-other-video";
+  state.liveSegments = [
+    { index: 1, start_sec: 0.5, end_sec: 2.0, source_text: "New Video", translated_text: "새 영상 번역", tier: "final" },
+  ];
+  pendingReqs.at(-1).resolve({
+    ok: true,
+    json: async () => ({
+      ok: true,
+      updated_count: 1,
+      segments: [{ index: 1, source_text: "Edited Source", translated_text: "옛 영상 재번역", tier: "final" }],
+    }),
+  });
+  await rePromise;
+  assert.equal(state.liveSegments[0].translated_text, "새 영상 번역");
+});
+
 test("Space on focused button/checkbox does not toggle video playback, Tab stays trapped in modal, Escape closes topmost only", () => {
   let toggleCalls = 0;
   let focusTarget = null;
@@ -395,9 +470,37 @@ test("clipboard YouTube detector makes zero remote requests and strips videoId f
   assert.equal(notices.at(-1)?.remotePrepare, false);
   assert.equal(notices.at(-1)?.videoId, "");
 
-  // 사용자가 원격 준비를 켜면 그때만 요청이 발생해야 함
+  // 사용자를 위한 원격 준비를 켜면 그때만 요청이 발생해야 함
   nodes.remotePreference.checked = true;
   for (const fn of nodes.remotePreference.listeners.get("change") || []) fn();
   while (timers.length) await timers.shift()();
   assert.ok(requests.some((u) => u.includes("/api/media/youtube/metadata-preview")));
+});
+
+test("SnapI18n translates empty stage, clipboard rows, and language selects in English, and renderLocalModelOptions selects installed lite E2B model", () => {
+  const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
+  const sandbox = {
+    navigator: { language: "en-US", languages: ["en-US"] },
+    document: { documentElement: { lang: "ko" }, querySelectorAll: () => [] },
+    localStorage: { getItem: () => null, setItem() {} },
+    dispatchEvent() {},
+    CustomEvent: function (n, o) { return { name: n, detail: o?.detail }; },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), sandbox);
+  assert.equal(sandbox.SnapI18n.t("player.empty.title"), "Open a video to get started");
+  assert.equal(sandbox.SnapI18n.t("settings.general.ytClipLocal"), "Detect YouTube Links from Clipboard Locally");
+  assert.equal(sandbox.SnapI18n.t("lang.autoRec"), "Auto Detect (Recommended)");
+
+  const { ctx, state } = bootApp();
+  state.defaultLocalLlmModel = "IndexTeam/Index-Translate-9B-GGUF";
+  state.localLlmModel = "IndexTeam/Index-Translate-9B-GGUF";
+  state.modelsData = {
+    models: [
+      { category: "llm", model_id: "IndexTeam/Index-Translate-9B-GGUF", title: "Index 9B", installed: false },
+      { category: "llm", model_id: "17slever17/translate-gemma-4-sub-e2b-GGUF", title: "E2B", installed: true },
+    ],
+  };
+  ctx.renderLocalModelOptions();
+  assert.equal(state.localLlmModel, "17slever17/translate-gemma-4-sub-e2b-GGUF");
 });

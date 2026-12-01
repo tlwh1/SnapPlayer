@@ -13,6 +13,8 @@ import json
 import logging
 import os
 import re
+import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -29,6 +31,62 @@ logger = logging.getLogger(__name__)
 BACKUP_FILE_SUFFIX = ".substream.json"
 BACKUP_SCHEMA_VERSION = 1
 _UPLOAD_PREFIX_RE = re.compile(r"^[0-9a-f]{8}_(.+)$", re.IGNORECASE)
+_BACKUP_LOCKS_GUARD = threading.Lock()
+_BACKUP_WRITE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _backup_write_lock(path: Path) -> threading.Lock:
+    try:
+        key = str(path.resolve()).lower()
+    except OSError:
+        key = str(path).lower()
+    with _BACKUP_LOCKS_GUARD:
+        lock = _BACKUP_WRITE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _BACKUP_WRITE_LOCKS[key] = lock
+        return lock
+
+
+def delete_substream_backup(
+    video_path: Path | str,
+    *,
+    media_title: Optional[str] = None,
+) -> int:
+    """로컬 영상 폴더의 `.substream.json` 및 아카이브 백업 파일을 삭제합니다."""
+    vpath = Path(video_path)
+    targets: set[Path] = set()
+    primary = find_backup_json_path(vpath, media_title=media_title)
+    if primary is not None:
+        targets.add(primary)
+    try:
+        resolved = vpath.resolve()
+    except OSError:
+        resolved = vpath
+    if resolved.parent.is_dir():
+        stems = {resolved.stem, _strip_upload_prefix(resolved.stem)}
+        if media_title:
+            safe_t = sanitize_media_title(media_title, fallback="")
+            if safe_t:
+                stems.add(safe_t)
+        for st in [s for s in stems if s]:
+            cand = resolved.parent / f"{st}{BACKUP_FILE_SUFFIX}"
+            if cand.is_file():
+                targets.add(cand)
+            for archived in resolved.parent.glob(f"{st}.saved-*.json"):
+                if archived.is_file():
+                    targets.add(archived)
+
+    removed = 0
+    for p in targets:
+        with _backup_write_lock(p):
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 def build_portable_quality_signature(
@@ -140,6 +198,7 @@ def save_substream_backup(
     user_edited_indices: Optional[Iterable[int]] = None,
     video_filename: Optional[str] = None,
     subtitle_input_profile: Optional[dict[str, bool]] = None,
+    backup_revision: Optional[int] = None,
 ) -> Path:
     """세션의 자막·화자·성별·성우·발화 타이밍 메타데이터를 `.substream.json`으로 원자 저장합니다."""
     edited_set = {int(idx) for idx in (user_edited_indices or ())}
@@ -182,6 +241,7 @@ def save_substream_backup(
 
     doc: dict[str, Any] = {
         "schema_version": BACKUP_SCHEMA_VERSION,
+        "backup_revision": int(backup_revision) if backup_revision is not None else 0,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "media": {
             "filename": video_filename or Path(str(state.video_path or "")).name,
@@ -217,34 +277,58 @@ def save_substream_backup(
     }
 
     backup_path.parent.mkdir(parents=True, exist_ok=True)
-    if subtitle_input_profile is not None and backup_path.is_file():
-        # Keep an edited backup available when replacing it with a different input policy.
-        previous_bytes = backup_path.read_bytes()
-        try:
-            previous = json.loads(previous_bytes)
-        except (ValueError, UnicodeDecodeError):
-            previous = {}
-        if isinstance(previous, dict) and (
-            previous.get("has_user_edits")
-            or any(isinstance(row, dict) and row.get("user_edited") for row in previous.get("segments", []))
-        ):
-            previous_options = previous.get("options")
-            previous_options = previous_options if isinstance(previous_options, dict) else {}
-            previous_profile = previous_options.get("subtitle_input") or {
-                "prefer_existing_subtitles": False, "prefer_hardsub_ocr": False,
-            }
-            if previous_profile != subtitle_input_profile:
-                digest = hashlib.sha256(previous_bytes).hexdigest()[:12]
-                archived = backup_path.with_name(f"{backup_path.stem}.saved-{digest}.json")
+    with _backup_write_lock(backup_path):
+        if backup_path.is_file():
+            previous_bytes = backup_path.read_bytes()
+            try:
+                previous = json.loads(previous_bytes)
+            except (ValueError, UnicodeDecodeError):
+                previous = {}
+            if (
+                backup_revision is not None
+                and isinstance(previous, dict)
+                and str((previous.get("media") or {}).get("state_key") or "") == str(state.state_key or "")
+            ):
                 try:
-                    with archived.open("xb") as handle:
-                        handle.write(previous_bytes)
-                except FileExistsError:
+                    prev_rev = int(previous.get("backup_revision") or 0)
+                except (TypeError, ValueError):
+                    prev_rev = 0
+                if int(backup_revision) < prev_rev:
+                    return backup_path
+            if (
+                subtitle_input_profile is not None
+                and isinstance(previous, dict)
+                and (
+                    previous.get("has_user_edits")
+                    or any(isinstance(row, dict) and row.get("user_edited") for row in previous.get("segments", []))
+                )
+            ):
+                previous_options = previous.get("options")
+                previous_options = previous_options if isinstance(previous_options, dict) else {}
+                previous_profile = previous_options.get("subtitle_input") or {
+                    "prefer_existing_subtitles": False, "prefer_hardsub_ocr": False,
+                }
+                if previous_profile != subtitle_input_profile:
+                    digest = hashlib.sha256(previous_bytes).hexdigest()[:12]
+                    archived = backup_path.with_name(f"{backup_path.stem}.saved-{digest}.json")
+                    try:
+                        with archived.open("xb") as handle:
+                            handle.write(previous_bytes)
+                    except FileExistsError:
+                        pass
+        tmp_path = backup_path.with_name(
+            f".{backup_path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+        )
+        text = json.dumps(doc, ensure_ascii=False, indent=2)
+        try:
+            tmp_path.write_text(text, encoding="utf-8")
+            os.replace(tmp_path, backup_path)
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
                     pass
-    tmp_path = backup_path.with_name(f".{backup_path.name}.{os.getpid()}.tmp")
-    text = json.dumps(doc, ensure_ascii=False, indent=2)
-    tmp_path.write_text(text, encoding="utf-8")
-    os.replace(tmp_path, backup_path)
     return backup_path
 
 
