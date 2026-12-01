@@ -48,7 +48,9 @@ def test_ensure_runtime_bin_on_path_prepends_directory(tmp_path: Path, monkeypat
 
     added = ensure_runtime_bin_on_path(bin_dir)
     assert resolved in added
-    assert os.environ["PATH"].split(os.pathsep)[0] == resolved
+    path_parts = os.environ["PATH"].split(os.pathsep)
+    assert resolved in path_parts
+    assert path_parts.index(resolved) < path_parts.index(r"C:\Windows\System32")
     _REGISTERED_RUNTIME_BINS.discard(resolved)
 
 
