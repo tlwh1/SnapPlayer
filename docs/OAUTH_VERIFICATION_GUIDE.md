@@ -23,6 +23,8 @@ Google OAuth 심사 시 `tlwh1.github.io` 소유권 확인이 필요합니다.
 2. 확인 방법 중 **HTML 태그** 선택 후 `<meta name="google-site-verification" content="..." />` 복사
 3. `docs/index.html` 상단 주석 자리에 해당 `<meta>` 태그를 붙여넣고 commit & push → Search Console에서 **확인** 클릭
 
+> 참고: Google Cloud Console **브랜딩 → 사용자 지원 이메일**에 개인 Gmail 대신 공개 문의용 메일을 쓰고 싶다면 [Google Groups](https://groups.google.com)에서 지원 그룹 이메일(예: `snapplayer-support@googlegroups.com`)을 만들어 지정하는 것을 권장합니다.
+
 ## 3. 인증 센터(Verification Center) 스코프 사유 영문 템플릿
 
 Google 인증 센터에서 `https://www.googleapis.com/auth/youtube.readonly` 요청 사유를 물을 때 아래 문구를 그대로 복사해 입력할 수 있습니다:
