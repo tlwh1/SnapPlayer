@@ -4,6 +4,18 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+import sys
+
+
+def ensure_utf8_stdio() -> None:
+    """영문 Windows 콘솔(cp1252 등)에서 한글 출력 시 UnicodeEncodeError가 발생하지 않도록 UTF-8로 재설정합니다."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
 
 
 def get_logger(name: str = "substream", log_file: Path | None = None) -> logging.Logger:

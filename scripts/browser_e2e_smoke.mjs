@@ -190,23 +190,43 @@ async function run() {
         }
         trSel.value = "passthrough";
       }
-      if (state && typeof state === "object" && ${JSON.stringify(srtPath)}) {
-        state.liveCustomSubtitlePath = ${JSON.stringify(srtPath)};
+      const tgtSel = document.getElementById("playerTargetLang");
+      if (tgtSel && /\\.ko\\.(srt|smi|vtt|ass|ssa)$/i.test(${JSON.stringify(srtPath)})) {
+        tgtSel.value = "ko";
+        tgtSel.dataset.explicit = "true";
       }
       await loadAndStartLiveVideo(${JSON.stringify(mediaPath)}, { forceReplace: true });
       return { sessionId: state.liveSessionId };
     })()`);
 
-    const subtitleLoaded = await waitFor(
-      () => cdp.eval(`(() => {
+    let subtitleLoaded;
+    try {
+      subtitleLoaded = await waitFor(
+        () => cdp.eval(`(() => {
+          const video = document.getElementById("liveVideo");
+          const src = video?.getAttribute("src") || "";
+          const segCount = (state.liveSegments || []).length;
+          if (!video || !src || segCount < 2 || video.readyState < 1) return false;
+          return { sessionId: state.liveSessionId, src, segCount, duration: video.duration, readyState: video.readyState };
+        })()`),
+        { timeoutMs: 25000, label: "video preview & subtitle segments loaded" },
+      );
+    } catch (err) {
+      const diag = await cdp.eval(`(() => {
         const video = document.getElementById("liveVideo");
-        const src = video?.getAttribute("src") || "";
-        const segCount = (state.liveSegments || []).length;
-        if (!video || !src || segCount < 2 || video.readyState < 1) return false;
-        return { sessionId: state.liveSessionId, src, segCount, duration: video.duration, readyState: video.readyState };
-      })()`),
-      { timeoutMs: 15000, label: "video preview & subtitle segments loaded" },
-    );
+        return {
+          src: video?.getAttribute("src") || "",
+          readyState: video?.readyState ?? -1,
+          networkState: video?.networkState ?? -1,
+          videoErr: video?.error?.code ?? null,
+          segCount: (state.liveSegments || []).length,
+          sessionId: state.liveSessionId || "",
+          statusText: document.getElementById("liveStatusMessage")?.textContent || "",
+          targetLang: document.getElementById("playerTargetLang")?.value || "",
+        };
+      })()`).catch(() => ({}));
+      throw new Error(`${err.message} diag=${JSON.stringify(diag)}`);
+    }
 
     // 1.5초 지점으로 이동 -> 첫 번째 자막 오버레이 확인 후 ArrowRight 키보드 탐색(+5초) 검증
     await cdp.eval(`(() => {

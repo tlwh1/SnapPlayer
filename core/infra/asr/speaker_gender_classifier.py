@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import shutil
 import tempfile
 import threading
@@ -32,6 +33,14 @@ DEFAULT_GENDER_MODEL_REPO = "Alice-Sabrina-Ivy/voice-gender-classifier-onnx-q8"
 DEFAULT_GENDER_MODEL_FILE = "onnx/model_quantized.onnx"
 DEFAULT_EMBED_MODEL_REPO = "Wespeaker/wespeaker-voxceleb-campplus-LM"
 DEFAULT_EMBED_MODEL_FILE = "voxceleb_CAM++_LM.onnx"
+
+
+def _is_offline_env() -> bool:
+    """HF_HUB_OFFLINE/TRANSFORMERS_OFFLINE 설정 시 원격 모델 다운로드를 차단합니다."""
+    for env_name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
+        if os.environ.get(env_name, "").strip().lower() in {"1", "true", "yes", "on"}:
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -290,7 +299,7 @@ def _resolve_w2v2_gender_model_file(
         if local_model.is_file() and local_model.stat().st_size > 1_000_000:
             return local_model
 
-    if not auto_download or not candidate_roots:
+    if not auto_download or _is_offline_env() or not candidate_roots:
         return None
 
     target_root = candidate_roots[0]
@@ -336,12 +345,13 @@ def _resolve_onnx_model_file(
     auto_download: bool,
 ) -> Optional[Path]:
     """로컬 모델 캐시에서 ONNX 파일을 찾고 필요 시 Hugging Face Hub에서 안전하게 다운로드합니다."""
+    effective_auto_download = bool(auto_download) and not _is_offline_env()
     if models_cache_dir is not None:
         local_root = Path(models_cache_dir) / subdir_name
         local_candidate = local_root / filename
         if local_candidate.is_file() and local_candidate.stat().st_size > 1024:
             return local_candidate
-        if not auto_download:
+        if not effective_auto_download:
             return None
         try:
             from huggingface_hub import hf_hub_download
@@ -364,12 +374,12 @@ def _resolve_onnx_model_file(
         downloaded = hf_hub_download(
             repo_id=repo_id,
             filename=filename,
-            local_files_only=not auto_download,
+            local_files_only=not effective_auto_download,
         )
         p = Path(downloaded)
         return p if p.is_file() else None
     except Exception as exc:
-        if auto_download:
+        if effective_auto_download:
             logger.warning("ONNX 모델 로드/다운로드 실패 (%s/%s): %s", repo_id, filename, exc)
         return None
 

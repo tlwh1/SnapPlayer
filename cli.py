@@ -14,6 +14,7 @@ from pathlib import Path
 
 from config import ASR_PRESETS, load_settings, resolve_asr_backend
 from core.domain.models import PipelineOptions, ProgressEvent
+from core.logger import ensure_utf8_stdio
 from core.runtime_env import get_gpu_status
 from core.service.pipeline_service import PipelineService
 
@@ -116,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    ensure_utf8_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
 

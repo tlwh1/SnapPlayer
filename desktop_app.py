@@ -31,6 +31,7 @@ from console_launcher import (
     _write_restart_sentinel,
 )
 from core.infra.code_revision import collect_code_revision, summarize_code_revision
+from core.logger import ensure_utf8_stdio
 from core.infra.managed_process import close_process_job, start_owned_process
 from core.infra.port_helper import probe_app_health, resolve_server_port
 
@@ -1507,6 +1508,7 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
 def main(argv: Optional[list[str]] = None) -> int:
     import argparse
 
+    ensure_utf8_stdio()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description="SnapPlayer 독립 데스크톱 앱")
     parser.add_argument("--restart", dest="restart", action="store_true", help="기존 서버를 안전 재시작 후 앱 창 실행")
