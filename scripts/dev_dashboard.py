@@ -413,23 +413,23 @@ def run_quick_local_checks(root_dir: Path = ROOT_DIR) -> dict[str, Any]:
 
 
 def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
-    """초기 스냅샷(선택)을 내장한 개발자 전용 로컬 관제 대시보드 HTML을 생성합니다."""
+    """초기 스냅샷(선택)을 내장한 바이브코더 맞춤형 무스크롤 로컬 관제 대시보드 HTML을 생성합니다."""
     initial_json = json.dumps(snapshot, ensure_ascii=False).replace("</", "<\\/") if snapshot else "null"
     return f"""<!doctype html>
 <html lang="ko">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SnapPlayer Developer Control Center · Local Only</title>
+  <title>SnapPlayer 내 앱 한눈에 · Developer Control Center</title>
   <style>
     :root {{
       color-scheme: dark;
-      --bg: #090d14;
-      --panel: #111824;
-      --panel-2: #172030;
-      --border: #253147;
-      --text: #edf2f9;
-      --muted: #93a4be;
+      --bg: #0b1019;
+      --panel: #131b29;
+      --panel-2: #192436;
+      --border: #26344d;
+      --text: #eff4fb;
+      --muted: #97a8c2;
       --blue: #3b82f6;
       --green: #10b981;
       --amber: #f59e0b;
@@ -441,87 +441,111 @@ def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
       margin: 0;
       background: var(--bg);
       color: var(--text);
-      font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
+      font: 13.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
     }}
     a {{ color: #93c5fd; text-decoration: none; }}
     a:hover {{ text-decoration: underline; }}
-    code {{ font: 12.5px var(--mono); color: #cbd5e1; }}
-    .wrap {{ max-width: 1320px; margin: 0 auto; padding: 20px 22px 56px; }}
+    code {{ font: 12px var(--mono); color: #cbd5e1; }}
+    .wrap {{ max-width: 1280px; margin: 0 auto; padding: 14px 18px 24px; }}
     .topbar {{
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
-      padding: 14px 18px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 10px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
     }}
-    .brand {{ display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }}
-    .brand h1 {{ margin: 0; font-size: 19px; letter-spacing: -0.02em; }}
+    .brand {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
+    .brand h1 {{ margin: 0; font-size: 17px; letter-spacing: -0.02em; }}
     .lock-pill {{
-      padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
       background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35);
     }}
     .actions {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }}
-    .stamp {{ color: var(--muted); font: 12px var(--mono); }}
+    .stamp {{ color: var(--muted); font: 11.5px var(--mono); }}
     .btn {{
       cursor: pointer; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
-      padding: 8px 13px; border-radius: 9px; font-size: 13px; font-weight: 600;
+      padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
     }}
-    .btn:hover {{ background: #1e2a3f; }}
+    .btn:hover {{ background: #1e2c42; }}
     .btn-primary {{ background: var(--blue); border-color: var(--blue); color: #fff; }}
     .btn-primary:hover {{ background: #2563eb; }}
     .btn:disabled {{ opacity: 0.55; cursor: wait; }}
     .kpi-grid {{
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 16px;
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 10px;
     }}
     .card {{
-      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
     }}
     .card-head {{
-      display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;
     }}
-    .card h2 {{ margin: 0; font-size: 14.5px; color: #cbd5e1; font-weight: 700; }}
-    .big-num {{ font-size: 26px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.2; }}
-    .sub {{ color: var(--muted); font-size: 12.5px; margin-top: 6px; }}
+    .card h2 {{ margin: 0; font-size: 13px; color: #cbd5e1; font-weight: 700; }}
+    .big-num {{ font-size: 21px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }}
+    .sub {{ color: var(--muted); font-size: 12px; margin-top: 4px; }}
     .pill {{
-      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
     }}
     .ok {{ background: rgba(16,185,129,0.16); color: #6ee7b7; }}
     .warn {{ background: rgba(245,158,11,0.16); color: #fcd34d; }}
     .bad {{ background: rgba(239,68,68,0.16); color: #fca5a5; }}
     .neutral {{ background: rgba(148,163,184,0.15); color: #cbd5e1; }}
-    .two-col {{
-      display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 14px; margin-top: 14px;
+    .main-board {{
+      display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 10px; margin-top: 10px;
     }}
-    .eq-col {{
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px;
-    }}
-    table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
-    th, td {{ text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }}
-    th {{ color: var(--muted); font-weight: 600; font-size: 11.5px; }}
-    .chart {{
-      display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 6px; align-items: end;
-      height: 108px; padding-top: 14px;
-    }}
-    .bar-col {{ display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }}
-    .bar {{
-      width: 100%; min-height: 4px; border-radius: 5px 5px 2px 2px; background: linear-gradient(180deg, #60a5fa, #2563eb);
-    }}
-    .bar-val {{ font: 10.5px var(--mono); color: #cbd5e1; }}
-    .bar-date {{ font: 10px var(--mono); color: var(--muted); }}
     .shortcut-grid {{
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-top: 10px;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px;
     }}
     .shortcut {{
-      display: block; padding: 11px 12px; border-radius: 10px; background: var(--panel-2);
+      display: block; padding: 9px 10px; border-radius: 9px; background: var(--panel-2);
       border: 1px solid var(--border); color: var(--text);
     }}
-    .shortcut:hover {{ border-color: var(--blue); text-decoration: none; background: #1c283c; }}
-    .shortcut b {{ display: block; font-size: 13px; }}
-    .shortcut span {{ display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }}
-    .cmd-list {{ display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }}
+    .shortcut:hover {{ border-color: var(--blue); text-decoration: none; background: #1d2b40; }}
+    .shortcut b {{ display: block; font-size: 12.5px; }}
+    .shortcut span {{ display: block; font-size: 11px; color: var(--muted); margin-top: 1px; }}
+    .live-strip {{
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      margin-top: 8px; padding: 7px 10px; border-radius: 8px; background: #0e1420; border: 1px solid var(--border);
+      font-size: 12px;
+    }}
+    .chart {{
+      display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 5px; align-items: end;
+      height: 74px; padding-top: 8px;
+    }}
+    .bar-col {{ display: flex; flex-direction: column; align-items: center; gap: 2px; height: 100%; justify-content: flex-end; }}
+    .bar {{
+      width: 100%; min-height: 3px; border-radius: 4px 4px 2px 2px; background: linear-gradient(180deg, #60a5fa, #2563eb);
+    }}
+    .bar-val {{ font: 10px var(--mono); color: #cbd5e1; }}
+    .bar-date {{ font: 9.5px var(--mono); color: var(--muted); }}
+    .recent-notes {{
+      list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px;
+    }}
+    .recent-notes li {{
+      display: flex; justify-content: space-between; gap: 10px; font-size: 12px;
+      padding: 4px 8px; border-radius: 6px; background: #0e1420;
+    }}
+    .recent-notes .txt {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dbe5f3; }}
+    .recent-notes .dt {{ flex-shrink: 0; font: 11px var(--mono); color: var(--muted); }}
+    .accordions {{ display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }}
+    details.acc {{
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    }}
+    details.acc summary {{
+      cursor: pointer; list-style: none; padding: 9px 14px; font-weight: 700; font-size: 13px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; user-select: none;
+    }}
+    details.acc summary::-webkit-details-marker {{ display: none; }}
+    details.acc summary:hover {{ background: var(--panel-2); }}
+    .acc-meta {{ font-size: 11.5px; font-weight: 500; color: var(--muted); }}
+    .acc-body {{ padding: 0 14px 14px; border-top: 1px solid var(--border); }}
+    .eq-col {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 12px; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
+    th, td {{ text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }}
+    th {{ color: var(--muted); font-weight: 600; font-size: 11px; }}
+    .cmd-list {{ display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }}
     .cmd-row {{
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      padding: 8px 10px; border-radius: 8px; background: #0c111b; border: 1px solid var(--border);
+      padding: 7px 10px; border-radius: 8px; background: #0c111b; border: 1px solid var(--border);
     }}
     .cmd-row pre {{
-      margin: 0; font: 12px/1.4 var(--mono); overflow-x: auto; white-space: pre-wrap; word-break: break-all; color: #e2e8f0;
+      margin: 0; font: 11.5px/1.4 var(--mono); overflow-x: auto; white-space: pre-wrap; word-break: break-all; color: #e2e8f0;
     }}
     .copy-btn {{
       flex-shrink: 0; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
@@ -534,10 +558,11 @@ def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
     .hidden {{ display: none; }}
     @media (max-width: 980px) {{
       .kpi-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
-      .two-col, .eq-col {{ grid-template-columns: 1fr; }}
+      .main-board, .eq-col {{ grid-template-columns: 1fr; }}
+      .shortcut-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
     }}
     @media (max-width: 580px) {{
-      .kpi-grid {{ grid-template-columns: 1fr; }}
+      .kpi-grid, .shortcut-grid {{ grid-template-columns: 1fr; }}
     }}
   </style>
 </head>
@@ -545,144 +570,175 @@ def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
   <div class="wrap">
     <header class="topbar">
       <div class="brand">
-        <h1>SnapPlayer Developer Control Center</h1>
-        <span class="lock-pill">🔒 나만 보는 로컬 전용 (127.0.0.1)</span>
+        <h1>SnapPlayer 내 앱 한눈에</h1>
+        <span class="lock-pill">🔒 나만 보는 화면</span>
         <span id="repoVisPill" class="pill neutral">확인 중...</span>
       </div>
       <div class="actions">
-        <span id="updatedStamp" class="stamp">로딩 중...</span>
-        <button id="runChecksBtn" class="btn" type="button">⚡ 빠른 테스트 점검</button>
-        <button id="refreshBtn" class="btn btn-primary" type="button">↻ 실시간 새로고침</button>
+        <span id="updatedStamp" class="stamp">불러오는 중...</span>
+        <button id="runChecksBtn" class="btn" type="button">⚡ 작동 검사하기</button>
+        <button id="refreshBtn" class="btn btn-primary" type="button">↻ 새로고침</button>
       </div>
     </header>
 
     <div id="checkResultBox" class="check-box hidden"></div>
 
-    <section class="kpi-grid" aria-label="핵심 상태 요약">
+    <!-- 첫 화면 1단: 한눈에 보는 핵심 요약 카드 4개 -->
+    <section class="kpi-grid" aria-label="한눈에 보는 요약">
       <article class="card">
-        <div class="card-head"><h2>버전 · Git 상태</h2><span id="tagMatchPill" class="pill neutral">-</span></div>
-        <div id="kpiVersion" class="big-num">-</div>
-        <div id="kpiGitSub" class="sub">-</div>
+        <div class="card-head"><h2>전체 건강 상태</h2><span id="ciStatusPill" class="pill neutral">-</span></div>
+        <div id="kpiHealth" class="big-num">-</div>
+        <div id="kpiHealthSub" class="sub">-</div>
       </article>
       <article class="card">
-        <div class="card-head"><h2>CI · 홈페이지</h2><span id="ciStatusPill" class="pill neutral">-</span></div>
-        <div id="kpiPages" class="big-num">-</div>
-        <div id="kpiCiSub" class="sub">-</div>
-      </article>
-      <article class="card">
-        <div class="card-head"><h2>14일 트래픽 · 다운로드</h2><span id="starsPill" class="pill neutral">★ 0</span></div>
+        <div class="card-head"><h2>방문자 · 다운로드</h2><span id="starsPill" class="pill neutral">★ 0</span></div>
         <div id="kpiTraffic" class="big-num">-</div>
         <div id="kpiTrafficSub" class="sub">-</div>
       </article>
       <article class="card">
-        <div class="card-head"><h2>피드백 · 로컬 운영본</h2><span id="liveAppPill" class="pill neutral">-</span></div>
+        <div class="card-head"><h2>사용자 문의 · 피드백</h2><span id="tagMatchPill" class="pill neutral">-</span></div>
         <div id="kpiIssues" class="big-num">-</div>
+        <div id="kpiIssuesSub" class="sub">-</div>
+      </article>
+      <article class="card">
+        <div class="card-head"><h2>내 PC 앱 준비 상태</h2><span id="liveAppPill" class="pill neutral">-</span></div>
+        <div id="kpiLocal" class="big-num">-</div>
         <div id="kpiLocalSub" class="sub">-</div>
       </article>
     </section>
 
-    <section class="two-col">
+    <!-- 첫 화면 2단: 자주 쓰는 바로가기 + 최근 흐름 요약 -->
+    <section class="main-board" aria-label="주요 관리 도구 및 최근 흐름">
       <article class="card">
         <div class="card-head">
-          <h2>14일 일별 방문 추이 (오너 전용 Traffic API)</h2>
-          <a href="https://github.com/tlwh1/SnapPlayer/graphs/traffic" target="_blank" rel="noopener noreferrer">GitHub Traffic 열기 ↗</a>
+          <h2>자주 여는 곳 바로가기</h2>
+          <span class="sub" style="margin:0;">클릭하면 새 탭에서 열립니다</span>
         </div>
-        <div id="trafficChart" class="chart"></div>
-        <div id="referrersLine" class="sub">유입 출처 확인 중...</div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <h2>릴리스별 다운로드 현황</h2>
-          <a href="https://github.com/tlwh1/SnapPlayer/releases" target="_blank" rel="noopener noreferrer">Releases ↗</a>
-        </div>
-        <table>
-          <thead><tr><th>버전</th><th>배포일</th><th>ZIP 크기</th><th>다운로드</th></tr></thead>
-          <tbody id="releasesBody"><tr><td colspan="4">불러오는 중...</td></tr></tbody>
-        </table>
-      </article>
-    </section>
-
-    <section class="eq-col">
-      <article class="card">
-        <div class="card-head">
-          <h2>최근 GitHub Actions 실행 내역</h2>
-          <a href="https://github.com/tlwh1/SnapPlayer/actions" target="_blank" rel="noopener noreferrer">Actions ↗</a>
-        </div>
-        <table>
-          <thead><tr><th>워크플로우</th><th>상태</th><th>커밋</th><th>시각 (UTC)</th></tr></thead>
-          <tbody id="runsBody"><tr><td colspan="4">불러오는 중...</td></tr></tbody>
-        </table>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <h2>GitHub Issues &amp; 최근 커밋</h2>
-          <a href="https://github.com/tlwh1/SnapPlayer/issues" target="_blank" rel="noopener noreferrer">Issues ↗</a>
-        </div>
-        <div id="issuesBox" class="sub" style="margin-bottom: 12px;">불러오는 중...</div>
-        <table>
-          <thead><tr><th>커밋</th><th>날짜</th><th>요약</th></tr></thead>
-          <tbody id="commitsBody"><tr><td colspan="3">불러오는 중...</td></tr></tbody>
-        </table>
-      </article>
-    </section>
-
-    <section class="eq-col">
-      <article class="card">
-        <div class="card-head"><h2>관리 화면 원클릭 바로가기</h2></div>
         <div class="shortcut-grid">
           <a class="shortcut" href="https://github.com/tlwh1/SnapPlayer/actions" target="_blank" rel="noopener noreferrer">
-            <b>GitHub Actions</b><span>CI 테스트 통과·실패 로그 확인</span>
+            <b>🧪 자동 검사실</b><span>코드 올릴 때마다 통과 여부 확인</span>
           </a>
           <a class="shortcut" href="https://github.com/tlwh1/SnapPlayer/graphs/traffic" target="_blank" rel="noopener noreferrer">
-            <b>Insights · Traffic</b><span>방문자·클론·유입 경로 통계</span>
+            <b>📊 방문자 통계</b><span>몇 명이 들어와서 봤는지</span>
           </a>
           <a class="shortcut" href="https://github.com/tlwh1/SnapPlayer/issues" target="_blank" rel="noopener noreferrer">
-            <b>GitHub Issues</b><span>버그 제보·기능 요청 확인</span>
+            <b>💬 문의 · 버그함</b><span>사용자가 남긴 글 확인</span>
           </a>
           <a class="shortcut" href="https://github.com/tlwh1/SnapPlayer/releases" target="_blank" rel="noopener noreferrer">
-            <b>Releases</b><span>배포 ZIP 버전·다운로드 수</span>
-          </a>
-          <a class="shortcut" href="https://github.com/notifications" target="_blank" rel="noopener noreferrer">
-            <b>GitHub 알림함</b><span>이슈·댓글·CI 알림 모음</span>
+            <b>📦 배포 ZIP 목록</b><span>올려둔 설치 파일과 받은 수</span>
           </a>
           <a class="shortcut" href="https://tlwh1.github.io/SnapPlayer/" target="_blank" rel="noopener noreferrer">
-            <b>공식 홈페이지 (Pages)</b><span>소개·개인정보·약관 실서비스</span>
+            <b>🌐 공개 홈페이지</b><span>외부에 보이는 소개 화면</span>
           </a>
-          <a class="shortcut" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">
-            <b>Google Cloud OAuth</b><span>YouTube OAuth 심사/클라이언트</span>
+          <a class="shortcut" href="https://github.com/notifications" target="_blank" rel="noopener noreferrer">
+            <b>🔔 내 알림함</b><span>새 문의·경고 알림 모아보기</span>
           </a>
-          <a id="liveAppShortcut" class="shortcut" href="http://127.0.0.1:4900/" target="_blank" rel="noopener noreferrer">
-            <b>실행 중 SnapPlayer</b><span id="liveAppShortcutDesc">로컬 포트 탐지 중...</span>
-          </a>
+        </div>
+        <div class="live-strip">
+          <span id="liveAppSummary">내 PC 플레이어 상태 확인 중...</span>
+          <a id="liveAppShortcut" href="http://127.0.0.1:4900/" target="_blank" rel="noopener noreferrer">플레이어 열기 ↗</a>
         </div>
       </article>
 
       <article class="card">
         <div class="card-head">
-          <h2>자주 쓰는 개발·배포 명령어 (1클릭 복사)</h2>
-          <span class="pill neutral">AGENTS.md 기준</span>
+          <h2>최근 2주 방문 흐름 · 요즘 바뀐 것</h2>
+          <a href="https://github.com/tlwh1/SnapPlayer/graphs/traffic" target="_blank" rel="noopener noreferrer">자세히 ↗</a>
         </div>
-        <div class="cmd-list" id="cmdList"></div>
-        <div class="sub" style="margin-top: 10px;">
-          버전 승격 기준: 내부 정리/테스트=유지 · 버그/안정화 묶음=<code>+0.0.1</code>(PATCH) · 신규 기능군=<code>+0.1.0</code>(MINOR) · 공개 ZIP 해시 변경 시 새 태그 게시
-        </div>
+        <div id="trafficChart" class="chart"></div>
+        <ul id="recentSummaryList" class="recent-notes">
+          <li><span class="txt">최근 변경 사항 불러오는 중...</span></li>
+        </ul>
       </article>
     </section>
+
+    <!-- 하단 펼치기: 평소엔 접혀 있어 스크롤 없이 한눈에 보이고, 필요할 때만 펼쳐 상세 확인 -->
+    <div class="accordions">
+      <details class="acc">
+        <summary>
+          <span>▸ 📦 배포 버전별 다운로드 &amp; 자동 검사 상세 기록 보기</span>
+          <span id="accReleaseSummary" class="acc-meta">클릭해서 펼치기</span>
+        </summary>
+        <div class="acc-body">
+          <div class="eq-col">
+            <div>
+              <div class="card-head" style="margin-top:10px;"><h2>배포 버전별 ZIP 다운로드</h2><a href="https://github.com/tlwh1/SnapPlayer/releases" target="_blank" rel="noopener noreferrer">Releases ↗</a></div>
+              <table>
+                <thead><tr><th>버전</th><th>배포일</th><th>ZIP 크기</th><th>다운로드</th></tr></thead>
+                <tbody id="releasesBody"><tr><td colspan="4">불러오는 중...</td></tr></tbody>
+              </table>
+            </div>
+            <div>
+              <div class="card-head" style="margin-top:10px;"><h2>최근 자동 검사(GitHub Actions) 기록</h2><a href="https://github.com/tlwh1/SnapPlayer/actions" target="_blank" rel="noopener noreferrer">Actions ↗</a></div>
+              <table>
+                <thead><tr><th>작업</th><th>결과</th><th>커밋</th><th>시각 (UTC)</th></tr></thead>
+                <tbody id="runsBody"><tr><td colspan="4">불러오는 중...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="acc">
+        <summary>
+          <span>▸ 💬 사용자 문의 목록 &amp; 전체 수정 이력(커밋) 보기</span>
+          <span id="accIssueSummary" class="acc-meta">클릭해서 펼치기</span>
+        </summary>
+        <div class="acc-body">
+          <div class="eq-col">
+            <div>
+              <div class="card-head" style="margin-top:10px;"><h2>GitHub Issues · 유입 출처</h2><a href="https://github.com/tlwh1/SnapPlayer/issues" target="_blank" rel="noopener noreferrer">Issues ↗</a></div>
+              <div id="issuesBox" class="sub" style="margin-bottom:8px;">불러오는 중...</div>
+              <div id="referrersLine" class="sub">-</div>
+            </div>
+            <div>
+              <div class="card-head" style="margin-top:10px;"><h2>최근 수정 커밋 기록</h2></div>
+              <table>
+                <thead><tr><th>커밋</th><th>날짜</th><th>내용</th></tr></thead>
+                <tbody id="commitsBody"><tr><td colspan="3">불러오는 중...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="acc">
+        <summary>
+          <span>▸ 🛠️ 개발자 세부 수치 · 복사용 명령어 · Google OAuth 링크</span>
+          <span id="accDevSummary" class="acc-meta">클릭해서 펼치기</span>
+        </summary>
+        <div class="acc-body">
+          <div class="eq-col">
+            <div>
+              <div class="card-head" style="margin-top:10px;"><h2>로컬 환경 · Git 세부 정보</h2></div>
+              <div id="devDetailBox" class="sub">-</div>
+              <div class="sub" style="margin-top:8px;">
+                버전 자동 승격 규칙(<code>AGENTS.md</code>): 문서/테스트만 정리=유지 · 버그/안정화 묶음=<code>+0.0.1</code>(PATCH) · 큰 신기능=<code>+0.1.0</code>(MINOR) ·
+                <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloud OAuth 콘솔 ↗</a>
+              </div>
+            </div>
+            <div>
+              <div class="card-head" style="margin-top:10px;"><h2>자주 쓰는 터미널 명령어 (1클릭 복사)</h2></div>
+              <div class="cmd-list" id="cmdList"></div>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
   </div>
 
   <script>
     const INITIAL_SNAPSHOT = {initial_json};
     const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }}[c]));
+    const cleanSubject = (s) => String(s ?? "").replace(/^\\uFEFF/, "").replace(/^\\[[^\\]]+\\]\\s*/, "").trim();
 
     function buildCommands(ver) {{
       return [
-        ["로컬 오프라인 Python 전수 테스트", String.raw`$env:HF_HUB_OFFLINE='1'; D:\\SnapPlayer\\.venv\\Scripts\\python.exe -m pytest -q --tb=short`],
-        ["JS 문법 및 Node UI 테스트", String.raw`node --test tests\\*.cjs`],
-        ["클린 배포 ZIP 빌드 (v" + ver + ")", String.raw`D:\\SnapPlayer\\.venv\\Scripts\\python.exe scripts\\build_dist.py --target build\\SnapPlayer-v` + ver + String.raw`-stage --clean --zip build\\SnapPlayer-v` + ver + String.raw`-win64-src.zip --no-oauth`],
-        ["D:\\SnapPlayer 운영본 미러링", String.raw`robocopy "build\\SnapPlayer-v` + ver + String.raw`-stage" "D:\\SnapPlayer" /MIR /XD .venv data __pycache__ /XF youtube-account.dpapi youtube-oauth-client.json`],
-        ["런타임·GPU 환경 진단", String.raw`D:\\SnapPlayer\\.venv\\Scripts\\python.exe cli.py --diagnose`],
+        ["전체 Python 테스트 실행", String.raw`$env:HF_HUB_OFFLINE='1'; D:\\SnapPlayer\\.venv\\Scripts\\python.exe -m pytest -q --tb=short`],
+        ["UI 테스트 실행 (Node)", String.raw`node --test tests\\*.cjs`],
+        ["새 배포 ZIP 만들기 (v" + ver + ")", String.raw`D:\\SnapPlayer\\.venv\\Scripts\\python.exe scripts\\build_dist.py --target build\\SnapPlayer-v` + ver + String.raw`-stage --clean --zip build\\SnapPlayer-v` + ver + String.raw`-win64-src.zip --no-oauth`],
+        ["내 PC(D:\\SnapPlayer) 최신 반영", String.raw`robocopy "build\\SnapPlayer-v` + ver + String.raw`-stage" "D:\\SnapPlayer" /MIR /XD .venv data __pycache__ /XF youtube-account.dpapi youtube-oauth-client.json`],
+        ["PC 그래픽카드·도구 진단", String.raw`D:\\SnapPlayer\\.venv\\Scripts\\python.exe cli.py --diagnose`],
       ];
     }}
 
@@ -697,76 +753,92 @@ def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
       document.getElementById("updatedStamp").textContent = "갱신: " + (data.generated_at || "-");
 
       const visPill = document.getElementById("repoVisPill");
-      visPill.textContent = gh.is_private ? "PRIVATE" : (gh.visibility || "PUBLIC");
+      visPill.textContent = gh.is_private ? "비공개 (Private)" : ("공개 중 · v" + (g.version || "-"));
       visPill.className = "pill " + (gh.is_private ? "warn" : "ok");
 
-      const ver = g.version || "-";
-      document.getElementById("kpiVersion").textContent = "v" + ver;
-      const tagPill = document.getElementById("tagMatchPill");
-      tagPill.textContent = g.version_matches_tag ? ("태그 일치 · " + g.latest_tag) : ("직전 태그 " + (g.latest_tag || "-"));
-      tagPill.className = "pill " + (g.version_matches_tag ? "ok" : "warn");
-      document.getElementById("kpiGitSub").textContent =
-        `브랜치 ${{g.branch}} · HEAD ${{g.head_sha}} · 수정 ${{g.modified_count}} / 미추적 ${{g.untracked_count}}`;
-
       const latestCi = (gh.runs || []).find((r) => String(r.workflowName || "").includes("SnapPlayer CI"));
+      const ciOk = Boolean(latestCi && latestCi.conclusion === "success");
       const ciPill = document.getElementById("ciStatusPill");
-      const ciOk = latestCi && latestCi.conclusion === "success";
-      ciPill.textContent = latestCi ? (ciOk ? "CI 통과" : (latestCi.conclusion || latestCi.status)) : "미확인";
+      ciPill.textContent = latestCi ? (ciOk ? "자동검사 통과 ✓" : "점검 필요 !") : "확인 전";
       ciPill.className = "pill " + (ciOk ? "ok" : "bad");
-      document.getElementById("kpiPages").textContent = pg.ok ? `Pages HTTP ${{pg.status}}` : `Pages 오류 (${{pg.status || 0}})`;
-      document.getElementById("kpiCiSub").textContent =
-        `응답 ${{pg.latency_ms || 0}}ms · 최근 CI ${{latestCi ? String(latestCi.createdAt || "").slice(0, 16).replace("T", " ") : "-"}}`;
 
-      document.getElementById("starsPill").textContent = `★ ${{gh.stars ?? 0}} · 포크 ${{gh.forks ?? 0}}`;
-      document.getElementById("kpiTraffic").textContent = `${{tr.views_count ?? 0}}뷰 / ${{gh.total_release_downloads ?? 0}}다운`;
+      document.getElementById("kpiHealth").textContent = (ciOk && pg.ok) ? "모두 정상 ✓" : "확인 필요 !";
+      document.getElementById("kpiHealthSub").textContent =
+        `코드 자동검사 ${{ciOk ? "통과" : "미통과"}} · 소개 홈페이지 ${{pg.ok ? "정상(" + (pg.latency_ms || 0) + "ms)" : "오류"}}`;
+
+      document.getElementById("starsPill").textContent = `★ ${{gh.stars ?? 0}}`;
+      document.getElementById("kpiTraffic").textContent = `방문 ${{tr.views_count ?? 0}} · 받은 수 ${{gh.total_release_downloads ?? 0}}`;
       document.getElementById("kpiTrafficSub").textContent =
-        `14일 순방문 ${{tr.views_uniques ?? 0}}명 · 클론 ${{tr.clones_count ?? 0}}회 · 토픽 ${{(gh.topics || []).length}}개`;
+        `2주간 순방문 ${{tr.views_uniques ?? 0}}명 · 클론 ${{tr.clones_count ?? 0}}회 · 포크 ${{gh.forks ?? 0}}개`;
+
+      const ver = g.version || "-";
+      const tagPill = document.getElementById("tagMatchPill");
+      tagPill.textContent = g.version_matches_tag ? `최신 v${{ver}}` : `작업 중 (v${{ver}})`;
+      tagPill.className = "pill " + (g.version_matches_tag ? "ok" : "warn");
+      const openCount = Number(gh.open_issue_count ?? 0);
+      document.getElementById("kpiIssues").textContent = openCount === 0 ? "새 문의 0건" : `새 문의 ${{openCount}}건`;
+      document.getElementById("kpiIssuesSub").textContent =
+        openCount === 0 ? "접수된 불편 신고 없음 · 메일 창구 열림" : "문의 · 버그함에서 내용을 확인해 주세요";
 
       const active = loc.active_app || {{}};
       const appPill = document.getElementById("liveAppPill");
-      appPill.textContent = active.running ? `앱 실행 중 (:${{active.port}})` : "앱 종료됨";
+      appPill.textContent = active.running ? "지금 켜져 있음 🟢" : "현재 꺼져 있음";
       appPill.className = "pill " + (active.running ? "ok" : "neutral");
-      document.getElementById("kpiIssues").textContent = `이슈 ${{gh.open_issue_count ?? 0}}건`;
+      document.getElementById("kpiLocal").textContent = loc.ops_exists ? "설치 정상 ✓" : "설치 폴더 없음";
       document.getElementById("kpiLocalSub").textContent =
-        `운영폴더: ${{loc.ops_exists ? "준비" : "없음"}} · 모델 ${{loc.ops_models_gb ?? 0}}GB · FFmpeg ${{loc.ops_ffmpeg_ready ? "O" : "X"}}`;
+        `AI 모델 ${{loc.ops_models_gb ?? 0}}GB · 영상도구(FFmpeg) ${{loc.ops_ffmpeg_ready ? "준비됨" : "없음"}}`;
 
       const liveLink = document.getElementById("liveAppShortcut");
-      const liveDesc = document.getElementById("liveAppShortcutDesc");
+      const liveSum = document.getElementById("liveAppSummary");
       if (active.running && active.url) {{
         liveLink.href = active.url;
-        liveDesc.textContent = `v${{active.version}} · PID ${{active.pid}} · ${{active.gpu_name}}`;
+        liveLink.textContent = "열린 앱 바로 보기 ↗";
+        liveSum.textContent = `지금 내 PC에서 SnapPlayer(v${{active.version}})가 실행 중입니다`;
       }} else {{
         liveLink.href = "http://127.0.0.1:4900/";
-        liveDesc.textContent = "현재 미실행 (start_snapplayer.bat로 실행)";
+        liveLink.textContent = "포트 :4900 확인 ↗";
+        liveSum.textContent = "지금 내 PC에서 플레이어는 꺼져 있습니다 (필요 시 start_snapplayer.bat 실행)";
       }}
 
-      // 14일 트래픽 바 차트
+      // 14일 트래픽 컴팩트 차트
       const chart = document.getElementById("trafficChart");
       const daily = Array.isArray(tr.daily_views) ? tr.daily_views.slice(-14) : [];
       const maxViews = Math.max(1, ...daily.map((d) => Number(d.count || 0)));
       if (!daily.length) {{
-        chart.innerHTML = `<div class="sub">집계된 일별 트래픽 데이터가 아직 없습니다.</div>`;
+        chart.innerHTML = `<div class="sub">집계된 일별 방문 기록이 아직 없습니다.</div>`;
       }} else {{
         chart.innerHTML = daily.map((d) => {{
           const cnt = Number(d.count || 0);
-          const pct = cnt > 0 ? Math.max(10, Math.round((cnt / maxViews) * 100)) : 4;
+          const pct = cnt > 0 ? Math.max(12, Math.round((cnt / maxViews) * 100)) : 5;
           const label = String(d.timestamp || "").slice(5, 10);
-          return `<div class="bar-col" title="${{esc(label)}}: ${{cnt}}회 (순방문 ${{Number(d.uniques || 0)}}명)">
+          return `<div class="bar-col" title="${{esc(label)}}: ${{cnt}}회 (${{Number(d.uniques || 0)}}명)">
             <span class="bar-val">${{cnt || ""}}</span>
             <div class="bar" style="height:${{pct}}%"></div>
             <span class="bar-date">${{esc(label)}}</span>
           </div>`;
         }}).join("");
       }}
-      const refs = Array.isArray(tr.referrers) ? tr.referrers : [];
-      document.getElementById("referrersLine").textContent = refs.length
-        ? "유입 출처: " + refs.map((r) => `${{r.referrer}} (${{r.count}})`).join(" · ")
-        : "아직 외부 유입 출처(Referrer) 데이터가 집계되지 않았습니다.";
 
-      // 릴리스 테이블
-      const relBody = document.getElementById("releasesBody");
+      const commits = g.commits || [];
+      const notesList = document.getElementById("recentSummaryList");
+      notesList.innerHTML = commits.slice(0, 3).map((c) => `
+        <li>
+          <span class="txt" title="${{esc(c.subject)}}">• ${{esc(cleanSubject(c.subject))}}</span>
+          <span class="dt">${{esc(String(c.date || "").slice(5))}}</span>
+        </li>`).join("") || `<li><span class="txt">최근 수정 내역 없음</span></li>`;
+
+      // 아코디언 요약 텍스트 갱신
       const rels = gh.releases || [];
-      relBody.innerHTML = rels.length
+      const runs = gh.runs || [];
+      document.getElementById("accReleaseSummary").textContent =
+        `버전 ${{rels.length}}개 · 총 ${{gh.total_release_downloads ?? 0}}회 다운로드 · 최근 검사 ${{runs.length}}건`;
+      document.getElementById("accIssueSummary").textContent =
+        `문의 ${{openCount}}건 · 최근 커밋 ${{commits.length}}건`;
+      document.getElementById("accDevSummary").textContent =
+        `브랜치 ${{g.branch}} (${{g.head_sha}}) · 수정 ${{g.modified_count}}개`;
+
+      // 상세 테이블 채우기 (아코디언 내부)
+      document.getElementById("releasesBody").innerHTML = rels.length
         ? rels.map((r) => {{
             const a = (r.assets || [])[0];
             return `<tr>
@@ -778,10 +850,7 @@ def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
           }}).join("")
         : `<tr><td colspan="4">게시된 릴리스가 없습니다.</td></tr>`;
 
-      // CI 실행 테이블
-      const runsBody = document.getElementById("runsBody");
-      const runs = gh.runs || [];
-      runsBody.innerHTML = runs.length
+      document.getElementById("runsBody").innerHTML = runs.length
         ? runs.map((r) => {{
             const ok = r.conclusion === "success";
             const cls = r.conclusion ? (ok ? "ok" : "bad") : "warn";
@@ -795,26 +864,33 @@ def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
           }}).join("")
         : `<tr><td colspan="4">실행 기록을 불러올 수 없습니다.</td></tr>`;
 
-      // Issues & Commits
-      const issuesBox = document.getElementById("issuesBox");
       const issues = gh.issues || [];
-      issuesBox.innerHTML = issues.length
-        ? issues.slice(0, 4).map((it) => `<div>#${{it.number}} <a href="${{esc(it.url)}}" target="_blank" rel="noopener noreferrer">${{esc(it.title)}}</a> <span class="pill ${{it.state === "OPEN" ? "warn" : "neutral"}}">${{esc(it.state)}}</span></div>`).join("")
-        : `현재 열리거나 최근 등록된 GitHub Issue가 없습니다. (메일 창구: <code>tlwh11@gmail.com</code>)`;
+      document.getElementById("issuesBox").innerHTML = issues.length
+        ? issues.slice(0, 6).map((it) => `<div>#${{it.number}} <a href="${{esc(it.url)}}" target="_blank" rel="noopener noreferrer">${{esc(it.title)}}</a> <span class="pill ${{it.state === "OPEN" ? "warn" : "neutral"}}">${{esc(it.state)}}</span></div>`).join("")
+        : `현재 등록된 GitHub Issue가 없습니다. (이메일 문의: <code>tlwh11@gmail.com</code>)`;
 
-      const commitsBody = document.getElementById("commitsBody");
-      const commits = g.commits || [];
-      commitsBody.innerHTML = commits.map((c) => `<tr>
+      const refs = Array.isArray(tr.referrers) ? tr.referrers : [];
+      document.getElementById("referrersLine").textContent = refs.length
+        ? "유입 출처: " + refs.map((r) => `${{r.referrer}} (${{r.count}})`).join(" · ")
+        : "아직 외부 유입 출처(Referrer) 데이터가 집계되지 않았습니다.";
+
+      document.getElementById("commitsBody").innerHTML = commits.map((c) => `<tr>
         <td><code>${{esc(c.sha)}}</code></td>
         <td>${{esc(c.date)}}</td>
         <td>${{esc(c.subject)}}</td>
       </tr>`).join("");
 
-      // 명령어 목록
+      document.getElementById("devDetailBox").innerHTML = `
+        <div>• 저장소 브랜치: <code>${{esc(g.branch)}}</code> · 최신 커밋 <code>${{esc(g.head_sha)}}</code> · 태그 <code>${{esc(g.latest_tag)}}</code></div>
+        <div>• 작업 폴더 변경: 수정 ${{g.modified_count ?? 0}}건 / 미추적 ${{g.untracked_count ?? 0}}건</div>
+        <div>• 운영 폴더(<code>${{esc(loc.ops_dir || "-")}}</code>): 가상환경 ${{loc.ops_venv_ready ? "O" : "X"}} · OAuth ${{loc.ops_oauth_ready ? "O" : "X"}} · YouTube 캐시 ${{loc.ops_cache_mb ?? 0}}MB</div>
+        <div>• 검색 토픽: ${{(gh.topics || []).length ? gh.topics.map((t) => `<code>${{esc(t)}}</code>`).join(" ") : "없음"}}</div>
+      `;
+
       const cmdList = document.getElementById("cmdList");
       cmdList.innerHTML = buildCommands(ver).map(([title, cmd], idx) => `
         <div class="cmd-row">
-          <div><div style="font-size:11.5px;color:var(--muted);margin-bottom:2px;">${{esc(title)}}</div><pre id="cmd-${{idx}}">${{esc(cmd)}}</pre></div>
+          <div><div style="font-size:11px;color:var(--muted);margin-bottom:2px;">${{esc(title)}}</div><pre id="cmd-${{idx}}">${{esc(cmd)}}</pre></div>
           <button class="copy-btn" type="button" data-idx="${{idx}}">복사</button>
         </div>`).join("");
       cmdList.querySelectorAll(".copy-btn").forEach((btn) => {{
@@ -846,11 +922,11 @@ def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
       const box = document.getElementById("checkResultBox");
       btn.disabled = true;
       box.classList.remove("hidden");
-      box.textContent = "빠른 오프라인 점검(Node UI 142건 + 패키징/대시보드 테스트) 실행 중...";
+      box.textContent = "전체 기능(UI 142건 + 패키징/대시보드 테스트) 작동 검사 중...";
       try {{
         const res = await fetch("/api/run-checks", {{ method: "POST" }});
         const data = await res.json();
-        box.textContent = `[${{data.checked_at || "-"}}] 전체 결과: ${{data.ok ? "PASS" : "FAIL"}}\n\n[Node UI]\n${{data.node_summary || "-"}}\n\n[Python Packaging & Dev]\n${{data.python_summary || "-"}}`;
+        box.textContent = `[${{data.checked_at || "-"}}] 작동 검사 결과: ${{data.ok ? "모두 통과 ✓" : "일부 실패 !"}}\n\n[UI 검사]\n${{data.node_summary || "-"}}\n\n[패키징·대시보드 검사]\n${{data.python_summary || "-"}}`;
       }} catch (err) {{
         box.textContent = "점검 실행 오류: " + (err?.message || err);
       }} finally {{
