@@ -117,7 +117,8 @@ def test_index_serves_html() -> None:
     assert 'data-sub-size-preset="115"' in resp.text
     assert 'data-translation-profile="e2b_fast"' in resp.text
     assert 'id="playerQuickProfileBtn"' in resp.text
-    assert 'data-quick-lang="auto"' in resp.text
+    assert 'id="quickPlayerSourceLang"' in resp.text
+    assert 'id="playerTargetLang"' in resp.text
     assert 'id="quickTtsEnabledChk"' in resp.text
     assert 'id="quickTtsPreserveBgmChk"' in resp.text
     assert 'id="liveHudTtsPreserveBgmChk"' in resp.text
@@ -762,27 +763,33 @@ def test_player_path_rich_display_ui_contract() -> None:
 
 
 def test_player_wide_mode_and_transcript_sidebar_ui_contract() -> None:
-    """유튜브 와이드 모드처럼 영상 오버레이 HUD 버튼으로 와이드/기본 전환이 동작하는지 검증."""
+    """하단 공용 조작줄의 버튼으로 자막 패널을 열고 닫을 수 있는지 검증."""
     ui_dir = Path(__file__).resolve().parent.parent / "ui"
     html = (ui_dir / "index.html").read_text(encoding="utf-8")
     css = (ui_dir / "style.css").read_text(encoding="utf-8")
     js = (ui_dir / "app.js").read_text(encoding="utf-8")
 
-    for elem_id in ("playerGrid", "playerTranscriptPanel", "liveHudWideBtn"):
+    for elem_id in ("playerGrid", "playerTranscriptPanel", "playerTranscriptToggleBtn"):
         assert f'id="{elem_id}"' in html
     assert 'id="liveWideModeBtn"' not in html
     assert 'id="liveFullscreenBtn"' not in html
     assert 'id="liveTranscriptCloseBtn"' not in html
     assert 'id="liveTranscriptOpenHandle"' not in html
 
-    wide_snippet = html.split('id="liveHudWideBtn"', 1)[1].split("</button>", 1)[0]
-    assert "ico-wide-enter" in wide_snippet
-    assert "ico-wide-exit" in wide_snippet
+    assert 'id="liveHudWideBtn"' not in html
+    assert 'id="wideExitBtn"' not in html
+    assert html.index('id="playerBottomToolbar"') < html.index('id="playerTranscriptToggleBtn"') < html.index('id="playerSplitHandle"')
+    toggle_snippet = html.split('id="playerTranscriptToggleBtn"', 1)[1].split("</button>", 1)[0]
+    assert 'aria-controls="playerTranscriptPanel"' in toggle_snippet
+    assert 'aria-expanded="true"' in toggle_snippet
+    assert "<span>" not in toggle_snippet
+    hud_controls = html.split('id="liveInlineFullscreenBtn"', 1)[1].split('id="liveHudCaptionPopover"', 1)[0]
+    assert hud_controls.index("fullscreen-transcript-separator") < hud_controls.index('id="fullscreenTranscriptToggleBtn"')
 
     assert ".player-grid.is-wide-mode" in css
-    assert ".player-grid.is-wide-mode .player-transcript-panel" in css
+    assert ".player-grid.is-wide-mode > .player-transcript-panel" in css
     assert ".player-grid.is-wide-mode .live-video-stage" in css
-    assert ".cp-wide-btn.is-active" in css
+    assert '.player-transcript-toggle[aria-expanded="true"]' in css
 
     assert "PLAYER_WIDE_MODE_STORAGE_KEY" in js
     assert "function setPlayerWideMode(" in js
@@ -818,12 +825,13 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
         "liveHudSpeedResetBtn",
         "liveHudSpeedCloseBtn",
         "livePipBtn",
-        "liveHudWideBtn",
+        "playerTranscriptToggleBtn",
+        "fullscreenTranscriptToggleBtn",
+        "fullscreenTranscriptDock",
         "liveStagePlayBurst",
         "liveInlineFullscreenBtn",
         "appShell",
         "wideBrandBtn",
-        "wideExitBtn",
         "lexiconModalBtn",
         "lexiconModal",
         "lexTtsTestBtn",

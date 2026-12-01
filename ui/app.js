@@ -2864,8 +2864,8 @@ function syncSettingsControlMirrors() {
   const output = el("settingsPlayerTargetLang");
   if (output) output.value = el("playerTargetLang")?.value || "ko";
   const quickSource = el("quickPlayerSourceLang");
-  if (quickSource) {
-    if (!quickSource.options.length) {
+  if (quickSource && quickSource.options) {
+    if (!quickSource.options.length && el("playerSourceLang")?.options) {
       for (const option of el("playerSourceLang").options) {
         quickSource.add(new Option(option.value === "auto" ? "자동 감지" : option.text, option.value));
       }
@@ -3809,7 +3809,7 @@ function loadSavedPlayerSettings() {
     }
     // 기존 수동 '영·유럽어 고속(en + english_fast)' 포함 중복 옵션을 통합 '자동 스마트(auto)'로 일원화
     const output = el("playerTargetLang");
-    if (output && [...output.options].some(option => option.value === saved.outputLang)) {
+    if (output && output.options && [...output.options].some(option => option.value === saved.outputLang)) {
       output.value = saved.outputLang;
       output.dataset.explicit = "true";
     }

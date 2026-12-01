@@ -262,6 +262,11 @@
   --text-2: var(--gray-300);
   --text-3: var(--gray-400);
   --focus-ring: 0 0 0 2px rgb(var(--accent-400-rgb) / 0.55);
+  --accent-soft-text: var(--accent-200);
+  --badge-video-bg: rgb(var(--accent-500-rgb) / 0.15);
+  --badge-video-text: var(--accent-200);
+  --badge-shorts-bg: rgb(var(--red-500-rgb) / 0.17);
+  --badge-shorts-text: var(--pink-200);
   --shadow-pop: 0 12px 32px rgb(var(--gray-1000-rgb) / 0.5), 0 0 0 1px var(--line-1);
   --shadow-modal: 0 24px 64px rgb(var(--gray-1000-rgb) / 0.6), 0 0 0 1px var(--line-1);
 

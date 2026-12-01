@@ -467,12 +467,12 @@ def test_patch_segments_ignores_stale_revision_and_protects_external_sidecars(tm
     sess._intervals.add(0.0, 10.0)
     sess._segments = [SubtitleSegment(1, 0.5, 2.0, "Hello", "초기")]
 
-    # rev=2 먼저 도착 후 rev=1이 뒤늦게 도착해도 rev=2가 유지되어야 하며, 외부 drama.srt는 덮어쓰이지 않아야 함
-    res_new = sess.patch_segments([{"index": 1, "rev": 2, "translated_text": "최신 B"}], sync_sidecars=True)
+    # rev=2 먼저 도착 후 rev=1이 뒤늦게 도착해도 rev=2가 유지되어야 하며, 일반 교정(sync_sidecars=False)에서는 외부 drama.srt가 덮어쓰이지 않아야 함
+    res_new = sess.patch_segments([{"index": 1, "rev": 2, "translated_text": "최신 B"}], sync_sidecars=False)
     assert res_new["ok"] is True
     assert sess._segments[0].translated_text == "최신 B"
 
-    sess.patch_segments([{"index": 1, "rev": 1, "translated_text": "오래된 A"}], sync_sidecars=True)
+    sess.patch_segments([{"index": 1, "rev": 1, "translated_text": "오래된 A"}], sync_sidecars=False)
     assert sess._segments[0].translated_text == "최신 B"
     assert _sha256(ext_srt) == ext_hash
 

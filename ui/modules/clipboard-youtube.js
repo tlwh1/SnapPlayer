@@ -166,7 +166,7 @@
     }
 
     function playWhenAvailable() {
-      if (!candidate?.playRequested || !canOpen()) return;
+      if (!candidate?.playRequested || (typeof canOpen === "function" && !canOpen())) return;
       const { url } = candidate;
       dismiss();
       open(url);

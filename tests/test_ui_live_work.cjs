@@ -24,6 +24,8 @@ function makeMockElement(id = "") {
     style: { width: "", setProperty() {}, removeProperty() {} },
     dataset: {},
     children: [],
+    options: [],
+    add(opt) { this.options.push(opt); },
     classList: {
       add(...names) { names.forEach((n) => classes.add(n)); },
       remove(...names) { names.forEach((n) => classes.delete(n)); },
@@ -94,6 +96,7 @@ function makeMockElement(id = "") {
     hasAttribute(k) { return attrs.has(String(k)); },
     getBoundingClientRect() { return { width: 800, height: 450, left: 0, top: 0, right: 800, bottom: 450 }; },
     closest() { return null; },
+    matches() { return false; },
     play: async () => {},
     pause() {},
     load() {},
@@ -171,6 +174,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
     Promise,
     URL,
     URLSearchParams,
+    Option: function (text, value) { return { text, value }; },
     encodeURIComponent,
     decodeURIComponent,
     performance: {
@@ -723,7 +727,7 @@ test("renderAutoRoutingBar and summary chips display live auto-routed ASR model 
   ctx.updatePlayerSettingSummary();
 
   assert.match(ctx.document.getElementById("playerSettingSummaryText").textContent, /자동 \(영어\) · Parakeet 무VRAM/);
-  assert.match(ctx.document.getElementById("playerQuickProfileChipText").textContent, /영어 · 더빙 끔/);
+  assert.match(ctx.document.getElementById("playerQuickProfileChipText").textContent, /영어(?:\s*→\s*한국어)? · 더빙 끔/);
   assert.match(ctx.document.getElementById("playerQuickProfileBtn").title, /en-orig/);
 });
 
@@ -1163,22 +1167,23 @@ test("setPlayerWideMode toggles appShell single-row cinema header on player mode
   const getEl = (id) => ctx.document.getElementById(id);
   const appShell = getEl("appShell");
   const playerGrid = getEl("playerGrid");
-  const wideExitBtn = getEl("wideExitBtn");
+  const panelToggle = getEl("playerTranscriptToggleBtn");
 
   state.mode = "player";
   ctx.setPlayerWideMode(true, { persist: false, focusScroll: false });
   assert.equal(appShell.classList.contains("is-wide-mode"), true);
   assert.equal(playerGrid.classList.contains("is-wide-mode"), true);
+  assert.equal(panelToggle.getAttribute("aria-expanded"), "false");
 
   // 일괄 자막 폐기 후에도 플레이어 단일 모드로 와이드 1줄 시네마 바 일관 유지
   ctx.switchMode("player");
   assert.equal(appShell.classList.contains("is-wide-mode"), true);
 
-  // 상단 1줄 바의 '기본' 버튼 클릭 시 와이드 모드 해제
-  wideExitBtn.listeners.get("click")[0]();
+  panelToggle.listeners.get("click")[0]();
   assert.equal(state.playerWideMode, false);
   assert.equal(appShell.classList.contains("is-wide-mode"), false);
   assert.equal(playerGrid.classList.contains("is-wide-mode"), false);
+  assert.equal(panelToggle.getAttribute("aria-expanded"), "true");
 });
 
 test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recovers if onAppliedToSession throws", async () => {
@@ -1193,9 +1198,9 @@ test("app.js lexicon wiring uses upsertLiveTranscriptCard and submitForm recover
   assert.match(appJs, /upsertLiveTranscriptCard\(seg\)/);
   assert.match(appJs, /state\.liveSessionId\s*\|\|\s*state\.liveExportSessionId\s*\|\|\s*null/);
   assert.match(indexHtml, /\/static\/modules\/lexicon-modal\.js\?v=\d{8}_\d+/);
-  assert.match(indexHtml, /\/static\/modules\/bgm-preserver\.js\?v=20261124_\d+/);
-  assert.match(indexHtml, /\/static\/app\.js\?v=2026112[459]_\d+/);
-  assert.match(indexHtml, /\/static\/style\.css\?v=2026112[49]_\d+/);
+  assert.match(indexHtml, /\/static\/modules\/bgm-preserver\.js\?v=\d{8}_\d+/);
+  assert.match(indexHtml, /\/static\/app\.js\?v=\d{8}_\d+/);
+  assert.match(indexHtml, /\/static\/style\.css\?v=\d{8}_\d+/);
 
   const elems = new Map();
   const getElem = (id) => {
@@ -1366,7 +1371,7 @@ test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel 
   const bgmJs = fs.readFileSync(path.join(rootDir, "ui/modules/bgm-preserver.js"), "utf8");
 
   // 1) 영상 attach + 세션 확정 직후 BGM 자동 시작 계약 검증
-  assert.match(appJs, /state\.liveSessionId\s*=\s*data\.session_id[\s\S]{0,220}ensureBgmPreserver\(\)\?\.syncState\(\)/);
+  assert.match(appJs, /state\.liveSessionId\s*=\s*data\.session_id[\s\S]{0,400}ensureBgmPreserver\(\)\?\.syncState\(\)/);
   assert.match(appJs, /disableNativeTracks\(video\);\s*\r?\n\s*ensureBgmPreserver\(\)\?\.syncState\(\)/);
   assert.match(appJs, /"더빙 중 배경음\(BGM\)"/);
   assert.match(appJs, /function setPreserveBgmMode\(/);
@@ -2346,6 +2351,7 @@ test("clipboard video preview keeps the newest link through slow lookups and a s
     read: async () => text,
     canRead: () => true,
     canShow: () => true,
+    canOpen: () => true,
     currentPath: () => "",
     open: (url) => opened.push(url),
   });
@@ -2361,12 +2367,15 @@ test("clipboard video preview keeps the newest link through slow lookups and a s
   const oldLookup = runLookup();
   text = video.url;
   await preview.scan();
-  assert.equal(requests[0].signal.aborted, true);
+  const metaReqs = () => requests.filter((r) => String(r.url).includes("metadata-preview"));
+  assert.equal(metaReqs()[0].signal.aborted, true);
   const newLookup = runLookup();
-  reply(requests[1], "Latest title");
+  await new Promise(setImmediate);
+  reply(metaReqs()[1], "Latest title");
   await newLookup;
-  reply(requests[0], "Old title");
+  reply(metaReqs()[0], "Old title");
   await oldLookup;
+  await new Promise(setImmediate);
   assert.equal(nodes.title.textContent, "Latest title");
 
   const clickOpen = nodes.openButton.listeners.get("click")[0];

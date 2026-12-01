@@ -276,6 +276,13 @@ test('overlay controller keeps tracking active segment for feed auto-scroll even
           this.textContent += child.textContent;
         }
       },
+      replaceChildren(...nodes) {
+        this.children = [];
+        this.textContent = '';
+        for (const node of nodes) {
+          this.appendChild(node);
+        }
+      },
     };
   }
 

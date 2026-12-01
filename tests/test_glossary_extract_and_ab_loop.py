@@ -130,9 +130,7 @@ def test_ui_exposes_ab_loop_auto_glossary_and_prefer_subtitles() -> None:
     js = (ROOT_DIR / "ui" / "app.js").read_text(encoding="utf-8")
 
     for elem_id in (
-        "batchPreferSubtitles",
         "playerPreferSubtitles",
-        "batchExtractGlossaryBtn",
         "playerExtractGlossaryBtn",
         "liveLoopABtn",
         "liveLoopBBtn",
@@ -165,8 +163,6 @@ def test_subtitle_size_slider_fullscreen_split_and_sync_ui_removed() -> None:
         "liveSubSizeSlider",
         "liveSubSizePctBtn",
         "liveSubSizeUpBtn",
-        "batchSubSizeCtrl",
-        "batchSubSizeSlider",
     ):
         assert elem_id in html, f"UI HTML에 {elem_id} 누락"
 

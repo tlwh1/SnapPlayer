@@ -270,8 +270,7 @@ def test_summary_api_endpoints_and_ui_elements(tmp_path: Path, monkeypatch) -> N
     assert index_resp.status_code == 200
     assert 'id="liveTabSummaryBtn"' in index_resp.text
     assert 'id="liveSummaryWrap"' in index_resp.text
-    assert 'id="batchTabSummaryBtn"' in index_resp.text
-    assert 'id="batchSummaryWrap"' in index_resp.text
+    assert 'id="tabBatchBtn"' not in index_resp.text
 
     # 범용 /api/summary/generate 엔드포인트 검증 (passthrough + 구조화 폴백)
     gen_resp = client.post(

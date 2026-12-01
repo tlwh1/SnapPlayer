@@ -55,17 +55,18 @@ def test_ui_has_no_slop_emojis_and_keeps_empty_stage_actions() -> None:
 
 def test_dynamic_hud_buttons_lock_width_to_prevent_layout_shift() -> None:
     style_css = (UI_DIR / "style.css").read_text(encoding="utf-8")
+    index_html = (UI_DIR / "index.html").read_text(encoding="utf-8")
     tts_dubber_js = (UI_DIR / "tts-dubber.js").read_text(encoding="utf-8")
 
     # 동적 라벨 변경 시 좌우 흔들림 방지를 위한 고정폭 선언 검증
     for selector in (
         r"\.cp-cc-toggle-btn\s*\{[^}]*\bwidth\s*:",
         r"#liveHudSpeedBtn\s*\{[^}]*\bwidth\s*:",
-        r"\.cp-tts-toggle-btn\s*\{[^}]*\bwidth\s*:",
-        r"#liveHudTtsLabel\s*\{[^}]*\bwidth\s*:[^}]*text-overflow\s*:\s*ellipsis",
+        r"\.cp-tts-switch\s*\{[^}]*\bmin-width\s*:",
         r"\.quick-profile-btn\s*\{[^}]*\bwidth\s*:",
     ):
         assert re.search(selector, style_css, flags=re.S), f"고정폭 레이아웃 시프트 방지 규칙이 누락되었습니다: {selector}"
+    assert 'id="liveHudTtsLabel">한국어 더빙<' in index_html
 
     # HUD 더빙 상태 라벨은 5자 이하의 균일한 짧은 문자열을 유지해야 함
     _, _, tail = tts_dubber_js.partition("function resolveMinimalDubHudState")
@@ -87,13 +88,14 @@ def test_player_only_ui_and_simplified_settings_structure() -> None:
     assert "/static/modules/media-io.js" in index_html, "공용 media-io.js 모듈이 index.html에 로드되어야 합니다."
     assert (UI_DIR / "modules" / "media-io.js").is_file(), "ui/modules/media-io.js 파일이 존재해야 합니다."
 
-    # 설정 모달 4개 탭 구조(일반·자막 / AI 더빙 / 고급 / 단축키) 확인
-    for tab_id in ("general", "dubbing", "advanced", "shortcuts"):
+    # 설정 탭과 연결된 패널 확인
+    for tab_id in ("general", "dubbing", "advanced", "shortcuts", "about"):
         assert f'data-settings-tab="{tab_id}"' in index_html, f"설정 탭 {tab_id} 가 index.html에 있어야 합니다."
         assert f'data-settings-panel="{tab_id}"' in index_html, f"설정 패널 {tab_id} 가 index.html에 있어야 합니다."
 
-    # 간편 설정 팝오버 간소화 및 고급 탭 이동 버튼 확인
-    assert "data-quick-lang=" in index_html, "간편 팝오버에 언어 선택 버튼이 있어야 합니다."
+    # 간편 설정 팝오버 언어 선택 및 고급 탭 이동 버튼 확인
+    assert 'id="quickPlayerSourceLang"' in index_html, "간편 팝오버에 입력 언어 선택이 있어야 합니다."
+    assert 'id="playerTargetLang"' in index_html, "간편 팝오버에 출력 언어 선택이 있어야 합니다."
     assert 'id="quickOpenAdvancedSettingsBtn"' in index_html, "고급·모델 설정 바로가기 버튼이 있어야 합니다."
     assert "quickOpenAdvancedSettingsBtn" in app_js, "고급·모델 설정 버튼 이벤트 바인딩이 app.js에 있어야 합니다."
 

@@ -154,12 +154,6 @@ test("buildBatchJobPayload supports forcePassthrough without mutating translator
   elems.batchShowSpeakerCheck.checked = true;
   const withSpeakerPayload = ctx.buildBatchJobPayload("demo.mp4", ["smi"], { forcePassthrough: false });
   assert.equal(withSpeakerPayload.include_speaker_labels, true);
-
-  const indexHtml = fs.readFileSync(
-    path.resolve(__dirname, "..", "ui", "index.html"),
-    "utf8"
-  );
-  assert.match(indexHtml, /<input id="batchShowSpeakerCheck" type="checkbox">/);
 });
 
 test("resolveOrUploadDroppedFiles resolves direct local path without uploading and blocks unconfirmed upload on localhost", async () => {
