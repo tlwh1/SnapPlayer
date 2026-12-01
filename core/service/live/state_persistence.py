@@ -303,6 +303,8 @@ class LiveStatePersistence:
         self,
         *,
         snapshot: Optional[SavedSessionState] = None,
+        backup_revision: Optional[int] = None,
+        user_edited_indices: Optional[Iterable[int]] = None,
         force: bool = False,
         target_path: Optional[Path] = None,
     ) -> Optional[Path]:
@@ -319,14 +321,25 @@ class LiveStatePersistence:
             except OSError:
                 return None
 
-        with s._cond:
-            snap = snapshot or self.build_saved_state_locked()
-            if not snap.segments:
-                return None
-            edited_copy = set(s._user_edited_indices)
-            rev = int(s._backup_revision)
-            spk_count = sum(1 for seg in snap.segments if getattr(seg, "speaker", ""))
-            sig = (len(snap.segments), bool(snap.is_completed), len(edited_copy), rev, spk_count)
+        if snapshot is not None and backup_revision is not None:
+            # 호출자가 동일 락 구간에서 캡처한 스냅샷과 리비전을 그대로 사용해
+            # 락 해제 후 최신 리비전 번호가 예전 자막에 잘못 붙는 역전을 방지합니다.
+            snap = snapshot
+            rev = int(backup_revision)
+            edited_copy = {int(idx) for idx in (user_edited_indices or ())}
+        else:
+            with s._cond:
+                snap = snapshot or self.build_saved_state_locked()
+                edited_copy = (
+                    {int(idx) for idx in user_edited_indices}
+                    if user_edited_indices is not None
+                    else set(s._user_edited_indices)
+                )
+                rev = int(backup_revision) if backup_revision is not None else int(s._backup_revision)
+        if not snap.segments:
+            return None
+        spk_count = sum(1 for seg in snap.segments if getattr(seg, "speaker", ""))
+        sig = (len(snap.segments), bool(snap.is_completed), len(edited_copy), rev, spk_count)
 
         out_path = target_path
         if out_path is None:
@@ -335,7 +348,9 @@ class LiveStatePersistence:
                 return None
             out_path = existing or target_backup_json_path(s.options.video_path)
 
-        if not force and s._last_saved_backup_sig == sig and out_path.is_file():
+        with s._cond:
+            is_cached = not force and s._last_saved_backup_sig == sig
+        if is_cached and out_path.is_file():
             return out_path
 
         try:
@@ -352,8 +367,12 @@ class LiveStatePersistence:
                 backup_revision=rev,
                 writer_session_id=s.session_id,
             )
-            s._last_saved_backup_sig = sig
-            s.backup_file_path = saved_path
+            with s._cond:
+                if rev >= int(s._backup_revision):
+                    s._last_saved_backup_sig = sig
+                    s.backup_file_path = saved_path
+                elif s.backup_file_path is None:
+                    s.backup_file_path = saved_path
             return saved_path
         except Exception as exc:
             logger.warning("포터블 백업(.substream.json) 저장 실패 (%s): %s", s.session_id, exc)
@@ -370,6 +389,31 @@ class LiveStatePersistence:
             snapshot = self.build_saved_state_locked(is_completed=is_completed)
             if snapshot.duration_sec <= 0 or (not snapshot.intervals and not snapshot.segments):
                 return False
+            content_sig = (
+                bool(snapshot.is_completed),
+                bool(snapshot.has_user_edits),
+                len(s._user_edited_indices),
+                tuple(
+                    (
+                        int(seg.index),
+                        round(float(seg.start_sec), 3),
+                        round(float(seg.end_sec), 3),
+                        seg.source_text,
+                        seg.translated_text,
+                        getattr(seg, "tier", "final"),
+                        getattr(seg, "speaker", ""),
+                        getattr(seg, "speaker_gender", ""),
+                        getattr(seg, "voice_id", ""),
+                    )
+                    for seg in snapshot.segments
+                ),
+                tuple((round(float(a), 3), round(float(b), 3)) for a, b in snapshot.intervals),
+            )
+            if content_sig != getattr(s, "_last_persisted_content_sig", None):
+                s._backup_revision += 1
+                s._last_persisted_content_sig = content_sig
+            snap_rev = int(s._backup_revision)
+            snap_edited = set(s._user_edited_indices)
             if s._state_repo is not None and s._state_key:
                 db_attempted = True
                 try:
@@ -381,7 +425,11 @@ class LiveStatePersistence:
                     logger.warning("작업 상태 자동 저장 실패 (%s): %s", s.session_id, exc)
                     if raise_on_error:
                         raise
-        backup_path = self.export_portable_backup(snapshot=snapshot)
+        backup_path = self.export_portable_backup(
+            snapshot=snapshot,
+            backup_revision=snap_rev,
+            user_edited_indices=snap_edited,
+        )
         if db_attempted:
             return db_saved
         return backup_path is not None

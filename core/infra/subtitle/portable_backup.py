@@ -75,18 +75,21 @@ def delete_substream_backup(
             if BACKUP_FILE_SUFFIX.endswith(".json")
             else BACKUP_FILE_SUFFIX
         )
+        archive_prefixes = tuple(
+            prefix
+            for st in [s for s in stems if s]
+            for prefix in (f"{st}{backup_stem_suffix}.saved-", f"{st}.saved-")
+        )
         for st in [s for s in stems if s]:
             cand = resolved.parent / f"{st}{BACKUP_FILE_SUFFIX}"
             if cand.is_file():
                 targets.add(cand)
-            # save_substream_backup는 backup_path.stem(= {stem}.substream) 기준으로 아카이브를 생성함
-            for pattern in (
-                f"{st}{backup_stem_suffix}.saved-*.json",
-                f"{st}.saved-*.json",
-            ):
-                for archived in resolved.parent.glob(pattern):
-                    if archived.is_file():
-                        targets.add(archived)
+        if archive_prefixes:
+            # 파일명에 `[1080p]` 등 glob 특수문자가 포함돼도 리터럴로 비교되도록 iterdir() + startswith 사용
+            for entry in resolved.parent.iterdir():
+                name = entry.name
+                if name.endswith(".json") and name.startswith(archive_prefixes) and entry.is_file():
+                    targets.add(entry)
 
     removed = 0
     for p in targets:

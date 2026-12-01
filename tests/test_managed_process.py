@@ -62,7 +62,10 @@ def test_console_owner_reclaims_entire_process_tree_but_not_unrelated_processes(
         "from core.infra.managed_process import assign_to_process_job",
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], creationflags=subprocess.CREATE_NO_WINDOW)",
         "assign_to_process_job(child)",
-        f"Path({str(state_file)!r}).write_text(json.dumps([os.getpid(), child.pid]))",
+        f"p = Path({str(state_file)!r})",
+        "tmp = p.with_suffix('.tmp')",
+        "tmp.write_text(json.dumps([os.getpid(), child.pid]), encoding='utf-8')",
+        "os.replace(tmp, p)",
         "time.sleep(120)",
     ])
     owner_script = "\n".join([
@@ -96,14 +99,23 @@ def test_console_owner_reclaims_entire_process_tree_but_not_unrelated_processes(
     try:
         line = owner.stdout.readline().strip()
         assert line.isdigit(), owner.stderr.read()
-        deadline = time.monotonic() + 8
-        while not state_file.exists() and time.monotonic() < deadline:
+        deadline = time.monotonic() + 12
+        loaded_pids = None
+        while time.monotonic() < deadline:
+            if state_file.exists():
+                try:
+                    raw = state_file.read_text(encoding="utf-8")
+                    if raw.strip():
+                        loaded_pids = json.loads(raw)
+                        break
+                except (OSError, ValueError):
+                    pass
             time.sleep(0.02)
-        if not state_file.exists():
+        if loaded_pids is None:
             stop_file.write_text('stop')
             owner.wait(timeout=8)
             pytest.fail(owner.stderr.read())
-        pids = [int(line), *json.loads(state_file.read_text())]
+        pids = [int(line), *loaded_pids]
         for pid in pids:
             handle = kernel.OpenProcess(0x100001, False, pid)
             assert handle

@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.3.0 · 作者: SnapSketch**
+**v0.3.1 · 作者: SnapSketch**
 
 **リアルタイム AI 字幕生成・文脈翻訳・韓国語 AI 音声吹き替え・ハードサブ OCR 抽出に対応した Windows ローカル AI メディアスタジオです。**
 

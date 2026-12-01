@@ -1040,3 +1040,117 @@ def test_batch_queue_atomic_worker_finish_checks_lock_before_closing_subscribers
     assert q.snapshot()["completed"] == 1
 
 
+def test_persist_state_stale_backup_cannot_use_newer_revision_after_concurrent_update(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+    import core.service.live.state_persistence as sp_mod
+    from core.service.live.manager import LivePlayerManager
+
+    video_path = tmp_path / "concurrent.mp4"
+    video_path.write_bytes(b"video")
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    mgr = LivePlayerManager(settings)
+    session = mgr.create_session(
+        LivePlayerOptions(video_path=video_path, source_lang="en", target_lang="ko"),
+        auto_start=False,
+    )
+    session.duration_sec = 10.0
+    session._intervals.add(0.0, 5.0)
+    session._segments = [SubtitleSegment(1, 0.5, 2.0, "One", "첫 행")]
+    session._has_user_edits = True
+    session._user_edited_indices = {1}
+
+    real_save = sp_mod.save_substream_backup
+    first_entered = threading.Event()
+    allow_first_resume = threading.Event()
+    call_count = 0
+
+    def _delayed_save(backup_path, state, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            first_entered.set()
+            assert allow_first_resume.wait(timeout=3.0)
+        return real_save(backup_path, state, **kwargs)
+
+    monkeypatch.setattr(sp_mod, "save_substream_backup", _delayed_save)
+
+    # 스레드 1: 1행 DB 저장 후 포터블 백업 직전에서 대기
+    t1 = threading.Thread(target=lambda: session._persist_state(is_completed=False))
+    t1.start()
+    assert first_entered.wait(timeout=3.0)
+
+    # 스레드 2: 2행 추가·교정 후 DB와 백업을 최신 리비전으로 저장 완료
+    session.update_edited_segments(
+        [
+            SubtitleSegment(1, 0.5, 2.0, "One", "첫 행 수정"),
+            SubtitleSegment(2, 2.5, 4.5, "Two", "둘째 행"),
+        ]
+    )
+
+    # 스레드 1 재개: 뒤늦게 도착한 1행 스냅샷이 최신 리비전을 달고 2행을 덮어쓰면 안 됨
+    allow_first_resume.set()
+    t1.join(timeout=3.0)
+
+    backup_path = tmp_path / "concurrent.substream.json"
+    doc = json.loads(backup_path.read_text(encoding="utf-8"))
+    assert len(doc["segments"]) == 2
+    assert [s["translated_text"] for s in doc["segments"]] == ["첫 행 수정", "둘째 행"]
+    reloaded = mgr._state_repo.load(session._state_key or "")
+    assert reloaded is not None
+    assert len(reloaded.segments) == 2
+
+
+def test_delete_substream_backup_handles_brackets_in_filename_literally(tmp_path: Path) -> None:
+    from core.infra.subtitle.portable_backup import delete_substream_backup, save_substream_backup
+
+    video_path = tmp_path / "clip [1080p].mp4"
+    video_path.write_bytes(b"video")
+    backup_path = tmp_path / "clip [1080p].substream.json"
+
+    st = SavedSessionState(
+        state_key="bracket-key",
+        video_path=str(video_path),
+        duration_sec=10.0,
+        playback_sec=0.0,
+        detected_language="en",
+        source_lang="en",
+        target_lang="ko",
+        intervals=[(0.0, 10.0)],
+        segments=[SubtitleSegment(1, 0.5, 2.0, "Hello", "안녕")],
+        is_completed=True,
+        has_user_edits=True,
+    )
+    save_substream_backup(
+        backup_path,
+        st,
+        user_edited_indices=[1],
+        subtitle_input_profile={"prefer_existing_subtitles": False, "prefer_hardsub_ocr": False},
+        backup_revision=1,
+    )
+    save_substream_backup(
+        backup_path,
+        st,
+        user_edited_indices=[1],
+        subtitle_input_profile={"prefer_existing_subtitles": True, "prefer_hardsub_ocr": False},
+        backup_revision=2,
+    )
+    # 같은 폴더의 다른 영상 아카이브는 건드리지 않아야 함
+    unrelated_archive = tmp_path / "clip 1.substream.saved-deadbeef1234.json"
+    unrelated_archive.write_text('{"keep": true}', encoding="utf-8")
+
+    assert len(list(tmp_path.iterdir())) >= 4
+    removed = delete_substream_backup(video_path)
+    assert removed == 2
+    assert not backup_path.exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("clip [1080p].substream.saved-")]
+    assert unrelated_archive.is_file()
+
+

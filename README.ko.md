@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.3.0** · 언어 선택: [English](README.md) · **한국어** · [日本語](README.ja.md)
+**v0.3.1** · 언어 선택: [English](README.md) · **한국어** · [日本語](README.ja.md)
 
 **작성자: SnapSketch**
 
@@ -39,7 +39,7 @@
    - **스마트 통합 열기 (파란 Split 버튼)**: 클릭 시 클립보드에 유튜브 링크가 있으면 자동 붙여넣기·즉시 재생하고, 없으면 로컬 파일 열기 창을 띄웁니다(우측 드롭다운으로 `붙여넣기` / `로컬 파일 열기` 직접 선택 가능 · 드래그 앤 드롭 지원).
    - **유튜브 탐색 & 내 구독 (`YouTube 탐색 → 내 구독`)**: URL 또는 재생목록(`playlist?list=...`) 붙여넣기 시 원어 오디오 고정 + `hls.js` 적응형 스트리밍 + 공식 다국어 제목(`localizations`) + 32px 채널 아바타를 표시하며, 선택적으로 Google OAuth(`youtube.readonly` · Windows DPAPI 로컬 암호화)를 연결하면 Atom RSS + Data API v3 1회 일괄 배치 조회로 구독 채널 최신 업로드를 불러옵니다.
    - **재작업 모달**: 자막 소스(AI인식/기존자막/하드섭 OCR)·번역 모델·말투·AI 더빙·보컬 제거·요약 옵션까지 최신 파이프라인에 맞춰 1클릭 재실행합니다.
-6. **UI 언어 및 지역 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반 → 언어 및 지역**에서 시스템 자동 감지(`auto` → 한국어/English) 또는 수동 UI 언어를 전환할 수 있으며, **프로그램 정보** 탭에서 앱 버전(`v0.3.0`)·런타임 상태를 다국어로 확인할 수 있습니다.
+6. **UI 언어 및 지역 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반 → 언어 및 지역**에서 시스템 자동 감지(`auto` → 한국어/English) 또는 수동 UI 언어를 전환할 수 있으며, **프로그램 정보** 탭에서 앱 버전(`v0.3.1`)·런타임 상태를 다국어로 확인할 수 있습니다.
 7. 기본 보기에서 플레이어와 자막 목록 사이의 구분선을 드래그해 너비를 조절합니다. 비율은 자동 저장되며, 구분선을 더블클릭하면 기본 너비로 돌아갑니다.
 
 ---
@@ -166,7 +166,7 @@ SnapPlayer/
 ├── server.py                        # FastAPI 앱 진입점 및 런타임 싱글턴/스트림 브릿지
 ├── cli.py                           # 일괄 자막 생성 및 GPU 환경 진단 CLI
 ├── config.py                        # AppSettings(.env), APP_VERSION SSOT, 쓰기 가능 데이터 루트 해석
-├── pyproject.toml                   # 독립 패키지 명세 (snapplayer v0.3.0)
+├── pyproject.toml                   # 독립 패키지 명세 (snapplayer v0.3.1)
 ├── api/
 │   ├── schemas.py                   # Pydantic 요청/응답 스키마
 │   └── routers/                     # audio, jobs, lexicon, media, player, summary_vocab, system, tts, youtube_account
@@ -217,7 +217,7 @@ Get-ChildItem ui\*.js, ui\modules\*.js | ForEach-Object { node --check $_.FullNa
 node --test tests\*.cjs
 
 # 4. 최소 용량 클린 배포본 및 ZIP 아카이브 빌드
-.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.3.0.zip --no-oauth
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.3.1.zip --no-oauth
 ```
 
 ---

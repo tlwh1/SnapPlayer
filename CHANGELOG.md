@@ -5,6 +5,20 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## [0.3.1] - 2026-12-01
+
+### 수정 (Fixed)
+- **동시 저장·포터블 백업 리비전 역전 차단** ([`core/service/live/state_persistence.py`](core/service/live/state_persistence.py), [`core/infra/subtitle/portable_backup.py`](core/infra/subtitle/portable_backup.py)):
+  - `persist_state()`가 단일 `_cond` 락 구간 안에서 스냅샷과 모노토닉 `_backup_revision`·교정 인덱스를 함께 캡처해 `export_portable_backup()`에 전달하도록 수정해, 락 해제 후 뒤늦게 완료된 구형 저장이 최신 리비전 번호를 달고 `.substream.json`을 덮어쓰는 경합을 차단했습니다.
+  - `save_substream_backup()`이 `media.state_key`와 `writer_session_id`를 함께 기록해 동일 세션 내 역순 리비전 쓰기는 차단하고 앱 재시작 이후 신규 세션의 첫 교정은 정상 허용합니다.
+- **특수문자(`[...]`) 포함 파일명 백업 아카이브 정리 & 삭제 실패 알림** ([`core/infra/subtitle/portable_backup.py`](core/infra/subtitle/portable_backup.py), [`api/routers/system.py`](api/routers/system.py), [`ui/modules/saved-and-cache.js`](ui/modules/saved-and-cache.js)):
+  - `delete_substream_backup()`이 `Path.glob()` 대신 디렉터리 순회 리터럴 접두사 비교로 전환해 `clip [1080p].substream.saved-*.json` 같은 대괄호 포함 아카이브까지 빠짐없이 정리하고, 삭제 실패 파일 목록(`failed_files`)을 UI 경고 토스트까지 전달합니다.
+- **영상 병합 비파괴 분리 · 배치 큐 SSE 원자 종료 · 런처/배포 가드 보완** ([`core/service/live/manager.py`](core/service/live/manager.py), [`core/service/batch_queue_service.py`](core/service/batch_queue_service.py), [`start_snapplayer.bat`](start_snapplayer.bat), [`scripts/build_dist.py`](scripts/build_dist.py)):
+  - `mux_session_video()`가 임시 오프셋/편집본으로 세션·DB를 덮어쓰지 않도록 읽기 전용으로 전환했고, 배치 큐 워커 종료 시 스냅샷 발행과 구독자 종료를 동일 락으로 원자화했습니다.
+  - `start_snapplayer.bat`가 `.snapplayer_installed` 복원 전 `scripts/setup_runtime.py --check`를 검증하며, `scripts/build_dist.py --clean`이 `build/`/`dist/`/`tmp/` 스테이징 경로의 반복 클린 빌드를 지원합니다.
+
+---
+
 ## [0.3.0] - 2026-12-01
 
 ### 추가 (Added)

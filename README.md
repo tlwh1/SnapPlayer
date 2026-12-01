@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.3.0 · Created by SnapSketch**
+**v0.3.1 · Created by SnapSketch**
 
 **A local-first AI media studio for live subtitles, translation, voice dubbing, and hard-subtitle OCR.**
 
@@ -60,7 +60,7 @@ Model weights, SQLite caches, and runtime tools live under `data/` and are exclu
 | [Architecture Guide](docs/ARCHITECTURE.md) | Contributors · Architects | 5-layer architecture, End-to-End AI pipeline, ABC extension contracts (OCP), VRAM budget matrix |
 | [Maintenance Handbook](docs/MAINTENANCE.md) | Maintainers | Quality rule cheatsheet, option checklist, cross-locale/offline CI guards, DB cache & troubleshooting |
 | [Release & Deployment Guide](docs/DEPLOYMENT.md) | Release Maintainers | Clean distribution builder (`build_dist.py`), versioning SSOT, CI gates, GitHub Release & Pages workflow |
-| [Changelog](CHANGELOG.md) | All | Version history and notable changes (`v0.3.0`) |
+| [Changelog](CHANGELOG.md) | All | Version history and notable changes (`v0.3.1`) |
 | [Benchmarks & Reports](docs/reports/README.md) | Researchers | Technical reviews, TTS/LLM benchmarks, and E2E verification reports |
 | [Third-Party Notices](THIRD_PARTY_NOTICES.md) | Legal · Distribution | Licenses for bundled assets in `ui/vendor/` and upstream runtime components |
 
