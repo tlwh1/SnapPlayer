@@ -20,12 +20,12 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
-from config import BASE_DIR
+from config import BASE_DIR, DATA_DIR
 
 router = APIRouter(prefix="/api/youtube-account")
 SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-TOKEN_PATH = BASE_DIR / "data" / "webview_profile" / "youtube-account.dpapi"
+TOKEN_PATH = DATA_DIR / "webview_profile" / "youtube-account.dpapi"
 _lock = asyncio.Lock()
 _pending: dict | None = None
 _token: dict | None = None
@@ -46,7 +46,7 @@ logging.getLogger("uvicorn.access").addFilter(OAuthCallbackAccessFilter())
 
 def _client() -> dict | None:
     override = os.getenv("SNAPPLAYER_YOUTUBE_OAUTH_CLIENT_FILE")
-    local_config = BASE_DIR / "data" / "youtube-oauth-client.json"
+    local_config = DATA_DIR / "youtube-oauth-client.json"
     bundled_config = BASE_DIR / "resources" / "youtube-oauth-client.json"
     path = local_config if local_config.is_file() else bundled_config
     if override:

@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 import webview
 
-from config import load_settings
+from config import DATA_DIR, load_settings
 from console_launcher import (
     ConsoleOwnerLock,
     _consume_restart_sentinel,
@@ -37,7 +37,7 @@ from core.infra.port_helper import probe_app_health, resolve_server_port
 BASE_DIR = Path(__file__).resolve().parent
 APP_USER_MODEL_ID = "SnapPlayer.Desktop.App.1"
 APP_ICON_PATH = BASE_DIR / "ui" / "app_icon.ico"
-WEBVIEW_PROFILE_DIR = BASE_DIR / "data" / "webview_profile"
+WEBVIEW_PROFILE_DIR = DATA_DIR / "webview_profile"
 WINDOW_STATE_PATH = WEBVIEW_PROFILE_DIR / "window_state.json"
 DEFAULT_WIN_WIDTH = 1360
 DEFAULT_WIN_HEIGHT = 860
@@ -416,7 +416,7 @@ class DesktopAppSession:
         self.host = self.settings.substream_host
         self.port = int(preferred_port or self.settings.substream_port)
         self.token = secrets.token_urlsafe(32)
-        self.state_root = BASE_DIR / "data" / "tmp"
+        self.state_root = DATA_DIR / "tmp"
         self.state_root.mkdir(parents=True, exist_ok=True)
         self.owner_lock = ConsoleOwnerLock(self.state_root / "console_owner.lock")
         self.owner_path = self.state_root / "console_owner.json"

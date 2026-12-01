@@ -89,12 +89,16 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 unpack = Path(sys.argv[1])
+expected_data_root = Path(sys.argv[2]).resolve()
 os.chdir(unpack)
 sys.path.insert(0, str(unpack))
 
 import cli, config, console_launcher, desktop_app, server, api
 assert Path(server.__file__).resolve().parent == unpack.resolve()
 assert server.UI_DIR.is_dir()
+assert config.IS_SOURCE_CHECKOUT is False
+assert config.APP_DATA_ROOT == expected_data_root
+assert desktop_app.WEBVIEW_PROFILE_DIR == config.DATA_DIR / "webview_profile"
 
 try:
     desktop_app.main(["--help"])
@@ -102,18 +106,28 @@ except SystemExit as exc:
     assert exc.code == 0
 
 with TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
-    for path in ("/", "/static/app.js", "/static/tokens.css", "/static/modules/channel-library.js", "/api/health"):
+    for path in ("/", "/static/app.js", "/static/tokens.css", "/static/modules/channel-library.js", "/static/channel-library.css", "/api/health"):
         resp = client.get(path)
         assert resp.status_code == 200, f"{path} -> {resp.status_code}"
     health = client.get("/api/health").json()
     assert health["ok"] is True
     assert health["app"] == "snapplayer"
+
+assert (expected_data_root / "data").is_dir()
+assert not (unpack / "data").exists()
+assert not (unpack / "output").exists()
 """
+    local_appdata = tmp_path / "local_appdata"
+    expected_data_root = local_appdata / "SnapPlayer"
     env = os.environ.copy()
     env["HF_HUB_OFFLINE"] = "1"
+    env["LOCALAPPDATA"] = str(local_appdata)
+    env["XDG_DATA_HOME"] = str(local_appdata)
+    env.pop("SNAPPLAYER_DATA_DIR", None)
+    env.pop("SUBSTREAM_DATA_DIR", None)
     env.pop("PYTHONPATH", None)
     proc = subprocess.run(
-        [sys.executable, "-c", probe_code, str(unpack_dir)],
+        [sys.executable, "-c", probe_code, str(unpack_dir), str(expected_data_root)],
         cwd=str(unpack_dir),
         env=env,
         capture_output=True,
@@ -122,6 +136,27 @@ with TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50
         check=False,
     )
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+
+
+def test_resolve_app_data_root_handles_checkout_wheel_and_env_override(tmp_path: Path, monkeypatch) -> None:
+    """소스 체크아웃, 일반 wheel 설치 경로, SNAPPLAYER_DATA_DIR 환경변수를 정확히 구분한다."""
+    import config
+
+    monkeypatch.delenv("SNAPPLAYER_DATA_DIR", raising=False)
+    monkeypatch.delenv("SUBSTREAM_DATA_DIR", raising=False)
+
+    assert config.resolve_app_data_root(ROOT_DIR) == ROOT_DIR.resolve()
+
+    site_pkg = tmp_path / "site_pkg"
+    site_pkg.mkdir()
+    local_base = tmp_path / "local_app"
+    monkeypatch.setenv("LOCALAPPDATA", str(local_base))
+    monkeypatch.setenv("XDG_DATA_HOME", str(local_base))
+    assert config.resolve_app_data_root(site_pkg) == (local_base / "SnapPlayer").resolve()
+
+    explicit_dir = tmp_path / "custom_snap_data"
+    monkeypatch.setenv("SNAPPLAYER_DATA_DIR", str(explicit_dir))
+    assert config.resolve_app_data_root(site_pkg) == explicit_dir.resolve()
 
 
 def test_core_player_subtitle_load_edit_persist_and_export_e2e(tmp_path: Path, monkeypatch) -> None:

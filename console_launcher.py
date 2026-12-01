@@ -13,13 +13,22 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from config import load_settings
+from typing import Optional
+
+from config import BASE_DIR as _CONFIG_BASE_DIR, DATA_DIR, load_settings
 from core.infra.managed_process import close_process_job, start_owned_process
 from core.infra.port_helper import open_dashboard_url, probe_app_health, resolve_server_port
 
 
 BASE_DIR = Path(__file__).resolve().parent
 _CONSOLE_CTRL_HANDLER = None
+
+
+def _default_state_root() -> Path:
+    """테스트의 BASE_DIR 모의 치환을 유지하면서 wheel 설치 시 쓰기 가능한 상태 디렉터리를 반환합니다."""
+    if BASE_DIR != _CONFIG_BASE_DIR:
+        return BASE_DIR / "data" / "tmp"
+    return DATA_DIR / "tmp"
 
 
 def _configure_console_utf8() -> None:
@@ -243,7 +252,7 @@ def _request_restart(host: str, port: int, token: str) -> bool:
 
 
 def _run_owned_server(host: str, port: int, owner_lock: ConsoleOwnerLock) -> int:
-    state_root = BASE_DIR / "data" / "tmp"
+    state_root = _default_state_root()
     state_root.mkdir(parents=True, exist_ok=True)
     owner_path = state_root / "console_owner.json"
     launcher_pid = os.getpid()
@@ -336,7 +345,7 @@ def _wait_for_restart_owner(
     force_after = time.monotonic() + max(0.0, float(grace_sec))
     last_force_at = -1e9
     url = f"http://{host}:{port}"
-    eff_state_root = state_root or (BASE_DIR / "data" / "tmp")
+    eff_state_root = state_root or _default_state_root()
     owner_path = eff_state_root / "console_owner.json"
     print("[안내] 기존 콘솔·서버 종료를 기다린 후 현재 창에서 새로 시작합니다...", flush=True)
 
@@ -404,7 +413,7 @@ def run_console(*, restart: bool = False) -> int:
     settings = load_settings()
     host = settings.substream_host
     preferred_port = settings.substream_port
-    state_root = BASE_DIR / "data" / "tmp"
+    state_root = _default_state_root()
     state_root.mkdir(parents=True, exist_ok=True)
     owner_lock = ConsoleOwnerLock(state_root / "console_owner.lock")
     owner_path = state_root / "console_owner.json"

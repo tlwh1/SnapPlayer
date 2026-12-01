@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tomllib
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -22,7 +23,8 @@ BASE_DIR = Path(__file__).resolve().parent
 _DEFAULT_PORT = int(load_app_port_spec("snapplayer", 4900)["port"])
 
 _PROJECT_MANIFEST = BASE_DIR / "pyproject.toml"
-if _PROJECT_MANIFEST.is_file():
+IS_SOURCE_CHECKOUT = _PROJECT_MANIFEST.is_file()
+if IS_SOURCE_CHECKOUT:
     with _PROJECT_MANIFEST.open("rb") as manifest:
         APP_VERSION = tomllib.load(manifest)["project"]["version"]
 else:
@@ -32,11 +34,34 @@ else:
         APP_VERSION = "0+unknown"
 
 
+def resolve_app_data_root(base_dir: Optional[Path] = None) -> Path:
+    """소스 체크아웃·wheel 설치 여부에 따라 쓰기 가능한 데이터 루트를 결정합니다."""
+    override = (os.environ.get("SNAPPLAYER_DATA_DIR") or os.environ.get("SUBSTREAM_DATA_DIR") or "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    root = BASE_DIR if base_dir is None else Path(base_dir).resolve()
+    if (root / "pyproject.toml").is_file():
+        return root
+    if sys.platform == "win32":
+        local_base = (os.environ.get("LOCALAPPDATA") or "").strip()
+        base = Path(local_base).expanduser() if local_base else (Path.home() / "AppData" / "Local")
+        return (base / "SnapPlayer").resolve()
+    xdg_base = (os.environ.get("XDG_DATA_HOME") or "").strip()
+    base = Path(xdg_base).expanduser() if xdg_base else (Path.home() / ".local" / "share")
+    return (base / "SnapPlayer").resolve()
+
+
+APP_DATA_ROOT = resolve_app_data_root(BASE_DIR)
+DATA_DIR = APP_DATA_ROOT / "data"
+OUTPUT_DIR = APP_DATA_ROOT / "output"
+_ENV_FILE_PATH = (APP_DATA_ROOT / ".env") if (APP_DATA_ROOT / ".env").is_file() else (BASE_DIR / ".env")
+
+
 class AppSettings(BaseSettings):
     """애플리케이션 전역 설정 모델."""
 
     model_config = SettingsConfigDict(
-        env_file=str(BASE_DIR / ".env"),
+        env_file=str(_ENV_FILE_PATH),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -56,7 +81,7 @@ class AppSettings(BaseSettings):
     ffprobe_bin: str = Field(default="ffprobe")
     whisperjav_bin: str = Field(default="whisperjav")
     yt_dlp_bin: Optional[str] = Field(default=None)
-    llama_cpp_dir: Path = Field(default=BASE_DIR / "data" / "runtime" / "llama_cpp")
+    llama_cpp_dir: Path = Field(default=DATA_DIR / "runtime" / "llama_cpp")
 
     # ASR 기본 설정 (RTX 4080 실측 검증 완료 기본값: large-v3 + 저잡음 VAD + word_timestamps)
     default_asr_backend: str = Field(default="faster_whisper")
@@ -118,7 +143,7 @@ class AppSettings(BaseSettings):
     youtube_cache_max_mb: int = Field(default=1024, ge=0, le=102400)  # 기본 1GB (0=무제한)
     youtube_cookie_mode: str = Field(default="auto")  # auto | file | browser | none
     youtube_cookie_browser: str = Field(default="firefox")  # firefox | chrome | edge | brave | whale | opera
-    youtube_cookies_path: Path = Field(default=BASE_DIR / "data" / "youtube_cookies.txt")
+    youtube_cookies_path: Path = Field(default=DATA_DIR / "youtube_cookies.txt")
 
     # 실시간 AI 더빙(TTS) 및 화자 성별/음색 자동 매칭 설정
     default_tts_engine: str = Field(default="supertonic")
@@ -130,7 +155,7 @@ class AppSettings(BaseSettings):
     edge_tts_fallback_engine: str = Field(default="supertonic")
     tts_cache_max_bytes: int = Field(default=96 * 1024 * 1024, ge=8 * 1024 * 1024, le=512 * 1024 * 1024)
     qwen_tts_python: Path = Field(
-        default=BASE_DIR / "data" / "runtime" / "qwen_tts_venv" / "Scripts" / "python.exe"
+        default=DATA_DIR / "runtime" / "qwen_tts_venv" / "Scripts" / "python.exe"
     )
     qwen_tts_custom_model: str = Field(default="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
     qwen_tts_clone_model: str = Field(default="Qwen/Qwen3-TTS-12Hz-0.6B-Base")
@@ -170,23 +195,23 @@ class AppSettings(BaseSettings):
     vlm_api_key: str = Field(default="")
     vlm_timeout_sec: float = Field(default=30.0, ge=5.0, le=120.0)
 
-    # 디렉터리 및 데이터 저장소 경로
-    output_dir: Path = Field(default=BASE_DIR / "output")
-    cache_db_path: Path = Field(default=BASE_DIR / "data" / "translation_cache.db")
-    session_state_db_path: Path = Field(default=BASE_DIR / "data" / "session_states.db")
-    summary_db_path: Path = Field(default=BASE_DIR / "data" / "summary_cache.db")
-    chapter_db_path: Path = Field(default=BASE_DIR / "data" / "chapter_cache.db")
-    runtime_prefs_path: Path = Field(default=BASE_DIR / "data" / "runtime_prefs.json")
-    jobs_dir: Path = Field(default=BASE_DIR / "data" / "jobs")
-    temp_dir: Path = Field(default=BASE_DIR / "data" / "tmp")
-    youtube_cache_dir: Path = Field(default=BASE_DIR / "data" / "youtube_cache")
-    models_cache_dir: Path = Field(default=BASE_DIR / "data" / "models")
+    # 디렉터리 및 데이터 저장소 경로 (wheel 설치 시 쓰기 가능한 사용자 데이터 루트 사용)
+    output_dir: Path = Field(default=OUTPUT_DIR)
+    cache_db_path: Path = Field(default=DATA_DIR / "translation_cache.db")
+    session_state_db_path: Path = Field(default=DATA_DIR / "session_states.db")
+    summary_db_path: Path = Field(default=DATA_DIR / "summary_cache.db")
+    chapter_db_path: Path = Field(default=DATA_DIR / "chapter_cache.db")
+    runtime_prefs_path: Path = Field(default=DATA_DIR / "runtime_prefs.json")
+    jobs_dir: Path = Field(default=DATA_DIR / "jobs")
+    temp_dir: Path = Field(default=DATA_DIR / "tmp")
+    youtube_cache_dir: Path = Field(default=DATA_DIR / "youtube_cache")
+    models_cache_dir: Path = Field(default=DATA_DIR / "models")
 
     def resolve_path(self, path_value: Path) -> Path:
-        """상대 경로를 앱 기준 절대 경로로 변환합니다."""
+        """상대 경로를 쓰기 가능한 데이터 루트 기준 절대 경로로 변환합니다."""
         if path_value.is_absolute():
             return path_value
-        return (BASE_DIR / path_value).resolve()
+        return (APP_DATA_ROOT / path_value).resolve()
 
     def ensure_directories(self) -> None:
         """필수 런타임 디렉터리를 사전에 생성합니다."""
