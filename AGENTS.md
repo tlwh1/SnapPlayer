@@ -27,3 +27,11 @@
 1. **SSOT 갱신**: `pyproject.toml`의 `[project] version` 변경 (`config.APP_VERSION` → API/UI 자동 반영, 코드 내 버전 하드코딩 금지).
 2. **릴리스 문서 동기화**: `CHANGELOG.md` 상단 새 버전 섹션 추가, `README.md` / `README.ko.md` / `README.ja.md` / `docs/SETUP.md` 버전 배지 및 `docs/DEPLOYMENT.md` 예시 최신화.
 3. **검증 및 게시**: 로컬 JS/Python 오프라인 전수 테스트 및 `SnapPlayer CI` 통과 확인 → `scripts/build_dist.py --target build\SnapPlayer-v<VER>-stage --clean --zip build\SnapPlayer-v<VER>-win64-src.zip --no-oauth` 빌드 → `D:\SnapPlayer` 미러링(기존 `.venv`, `data/`, OAuth 파일 보존) → 새 태그 `v<VER>` 푸시 및 `gh release create v<VER>` 게시.
+
+---
+
+## 개발자 전용 로컬 관제 대시보드 (배포본 미포함)
+
+- **원클릭 실행**: [`open_dev_dashboard.bat`](open_dev_dashboard.bat) (`http://127.0.0.1:4988/`, 외부 `Origin` 차단, 1화면 무스크롤 요약 + 아코디언 상세 펼치기)
+- **정적 스냅샷 갱신**: `D:\SnapPlayer\.venv\Scripts\python.exe scripts\dev_dashboard.py --snapshot build\dev-dashboard\index.html`
+- **포함 범위**: CI 통과 내역, 14일 오너 전용 Traffic(조회/클론/유입), 릴리스 다운로드, GitHub Issues, Pages 헬스, `D:\SnapPlayer` 및 실행 중 앱(`:4900`) 상태, 빠른 작동 검사 버튼(`POST /api/run-checks`). [`scripts/build_dist.py`](scripts/build_dist.py) 배포 패키지에는 포함되지 않습니다.

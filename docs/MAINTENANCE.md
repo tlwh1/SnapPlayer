@@ -124,6 +124,7 @@ flowchart LR
   - HTTP/HF Hub에서 보조 모델을 내려받는 모든 모듈은 [`_is_offline_env()`](../core/infra/asr/speaker_gender_classifier.py)처럼 `HF_HUB_OFFLINE`·`TRANSFORMERS_OFFLINE` 환경변수를 존중해 오프라인/CI 실행 시 즉시 내장 폴백으로 전환해야 합니다.
   - 브라우저 E2E 스모크([`scripts/browser_e2e_smoke.mjs`](../scripts/browser_e2e_smoke.mjs))는 `en-US` 등 비한국어 OS 로케일에서도 `.ko.srt` 픽스처가 동일하게 동작하도록 `#playerTargetLang`을 명시 고정합니다.
 - **버전 관리 SSOT**: 앱 버전은 [`pyproject.toml`](../pyproject.toml)의 `project.version`만 단일 수정하면 [`config.py`](../config.py) `APP_VERSION`, [`server.py`](../server.py), `/api/system/info`, 프로그램 정보 탭에 자동 반영됩니다.
+- **개발자 전용 로컬 관제 대시보드 (배포본 미포함)**: 루트의 [`open_dev_dashboard.bat`](../open_dev_dashboard.bat) 또는 `python scripts/dev_dashboard.py`를 실행하면 `127.0.0.1:4988` 루프백 전용 페이지에서 CI 통과, GitHub Traffic, 릴리스 다운로드, Issues, Pages 헬스, `D:\SnapPlayer` 상태를 한눈에 확인하고 빠른 테스트를 실행할 수 있습니다(`--snapshot build/dev-dashboard/index.html` 정적 스냅샷 지원).
 
 ---
 
