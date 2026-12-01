@@ -23,6 +23,32 @@ _RETIRED_MODEL_IDS = frozenset({
     "Systran/faster-distil-whisper-large-v3",
 })
 
+MODEL_BUNDLES: dict[str, dict[str, Any]] = {
+    "standard": {
+        "title": "표준 AI 패키지 (작성자 권장 기본 세팅)",
+        "description": "다국어 음성인식(Whisper v3), 영어 초고속(Parakeet), 문맥 번역(Index-Translate 9B), 영상 요약(Qwen3-4B), 언어 판별(VoxLingua107)을 한 번에 설치합니다.",
+        "min_vram_gb": 10,
+        "models": [
+            "christopherthompson81/voxlingua107-lid-onnx",
+            "istupakov/parakeet-tdt-0.6b-v3-onnx",
+            "Systran/faster-whisper-large-v3",
+            "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+            "IndexTeam/Index-Translate-9B-GGUF",
+        ],
+    },
+    "lite": {
+        "title": "경량 AI 패키지 (8GB 이하 GPU 권장)",
+        "description": "8GB 이하 GPU 환경에 맞춰 경량 번역 모델(TranslateGemma E2B)과 핵심 음성인식 모델만 설치합니다.",
+        "min_vram_gb": 4,
+        "models": [
+            "christopherthompson81/voxlingua107-lid-onnx",
+            "istupakov/parakeet-tdt-0.6b-v3-onnx",
+            "Systran/faster-whisper-large-v3",
+            "17slever17/translate-gemma-4-sub-e2b-GGUF",
+        ],
+    },
+}
+
 
 class ModelBusyError(RuntimeError):
     """활성 작업/세션이 실행 중이라 모델을 삭제할 수 없을 때 발생하는 예외."""
@@ -350,6 +376,15 @@ class ModelStorageService:
         self._downloader_fn = downloader_fn or self._default_download
         self._lock = threading.Lock()
         self._download_states: dict[str, dict[str, str]] = {}
+        self._bundle_state: dict[str, Any] = {
+            "state": "idle",
+            "bundle_id": "",
+            "current_model": "",
+            "completed": 0,
+            "total": 0,
+            "failed_models": [],
+            "message": "",
+        }
 
     @staticmethod
     def _validate_model_id(model_id: str) -> str:
@@ -422,8 +457,11 @@ class ModelStorageService:
 
         with self._lock:
             dl_snapshot = {k: dict(v) for k, v in self._download_states.items()}
+            bundle_snapshot = dict(self._bundle_state)
+            bundle_snapshot["failed_models"] = list(bundle_snapshot.get("failed_models") or [])
 
         total_used_bytes = 0
+        installed_map: dict[str, bool] = {}
         for spec in ordered_specs:
             if spec.model_id in seen_ids:
                 continue
@@ -432,6 +470,7 @@ class ModelStorageService:
             used_bytes = _dir_size_bytes(cache_dir) if cache_dir.is_dir() else 0
             total_used_bytes += used_bytes
             installed = cache_dir.is_dir() and _has_snapshot_files(cache_dir)
+            installed_map[spec.model_id] = installed
             runtime_ready = True
             if spec.category == "tts" and spec.preset_id in ("qwen3", "qwen3_clone"):
                 runtime_ready = self._settings.resolve_path(self._settings.qwen_tts_python).is_file()
@@ -457,6 +496,32 @@ class ModelStorageService:
                 }
             )
 
+        bundles: list[dict[str, Any]] = []
+        for bundle_id, bundle_spec in MODEL_BUNDLES.items():
+            model_ids = list(bundle_spec["models"])
+            installed_count = sum(1 for mid in model_ids if installed_map.get(mid))
+            missing_gb = round(
+                sum(
+                    spec_map[mid].approx_gb
+                    for mid in model_ids
+                    if not installed_map.get(mid) and mid in spec_map
+                ),
+                2,
+            )
+            bundles.append(
+                {
+                    "bundle_id": bundle_id,
+                    "title": bundle_spec["title"],
+                    "description": bundle_spec["description"],
+                    "min_vram_gb": bundle_spec["min_vram_gb"],
+                    "models": model_ids,
+                    "total_models": len(model_ids),
+                    "installed_count": installed_count,
+                    "approx_missing_gb": missing_gb,
+                    "all_installed": installed_count == len(model_ids),
+                }
+            )
+
         usage = shutil.disk_usage(self._models_dir)
         return {
             "models_dir": str(self._models_dir),
@@ -465,6 +530,8 @@ class ModelStorageService:
             "disk_free_bytes": usage.free,
             "disk_free_gb": round(usage.free / (1024**3), 1),
             "models": items,
+            "bundles": bundles,
+            "bundle_state": bundle_snapshot,
         }
 
     def start_download(self, model_id: str) -> dict[str, Any]:
@@ -508,6 +575,106 @@ class ModelStorageService:
             daemon=True,
         ).start()
         return {"model_id": clean_id, "state": "downloading", "started": True}
+
+    def start_bundle_download(self, bundle_id: str = "standard") -> dict[str, Any]:
+        """선택한 AI 모델 번들의 미설치 모델들을 순차 백그라운드 작업으로 일괄 다운로드합니다."""
+        clean_bundle = str(bundle_id or "standard").strip().lower()
+        bundle_spec = MODEL_BUNDLES.get(clean_bundle)
+        if bundle_spec is None:
+            raise ValueError(f"알 수 없는 모델 번들입니다: {bundle_id}")
+
+        with self._lock:
+            if self._bundle_state.get("state") == "downloading":
+                return dict(self._bundle_state, started=False)
+
+        missing: list[str] = []
+        for mid in bundle_spec["models"]:
+            cache_dir = self._models_dir / _repo_id_to_cache_dirname(mid)
+            if not (cache_dir.is_dir() and _has_snapshot_files(cache_dir)):
+                missing.append(mid)
+
+        if not missing:
+            with self._lock:
+                self._bundle_state = {
+                    "state": "completed",
+                    "bundle_id": clean_bundle,
+                    "current_model": "",
+                    "completed": len(bundle_spec["models"]),
+                    "total": len(bundle_spec["models"]),
+                    "failed_models": [],
+                    "message": "모든 기본 모델이 이미 설치되어 있습니다.",
+                }
+                return dict(self._bundle_state, started=False)
+
+        spec_map = self._spec_map()
+        total = len(missing)
+        with self._lock:
+            self._bundle_state = {
+                "state": "downloading",
+                "bundle_id": clean_bundle,
+                "current_model": missing[0],
+                "completed": 0,
+                "total": total,
+                "failed_models": [],
+                "message": f"일괄 설치 준비 중 (0/{total})",
+            }
+
+        def _bundle_worker() -> None:
+            failed: list[str] = []
+            completed = 0
+            for idx, mid in enumerate(missing, start=1):
+                spec = spec_map.get(mid)
+                category = spec.category if spec else "asr"
+                with self._lock:
+                    self._bundle_state.update(
+                        {
+                            "current_model": mid,
+                            "completed": completed,
+                            "message": f"({idx}/{total}) {mid} 다운로드 중...",
+                        }
+                    )
+                    self._download_states[mid] = {
+                        "state": "downloading",
+                        "message": f"패키지 일괄 설치 중 ({idx}/{total})",
+                    }
+                try:
+                    self._downloader_fn(mid, category, self._models_dir)
+                    completed += 1
+                    with self._lock:
+                        self._download_states[mid] = {
+                            "state": "completed",
+                            "message": "다운로드 완료",
+                        }
+                except Exception as exc:
+                    logger.exception("번들 모델 다운로드 실패 (%s): %s", mid, exc)
+                    failed.append(mid)
+                    with self._lock:
+                        self._download_states[mid] = {
+                            "state": "failed",
+                            "message": f"다운로드 실패: {exc}",
+                        }
+
+            with self._lock:
+                self._bundle_state = {
+                    "state": "failed" if failed else "completed",
+                    "bundle_id": clean_bundle,
+                    "current_model": "",
+                    "completed": completed,
+                    "total": total,
+                    "failed_models": failed,
+                    "message": (
+                        f"일부 모델({len(failed)}개) 다운로드에 실패했습니다."
+                        if failed
+                        else f"기본 AI 패키지 {total}종 설치를 완료했습니다."
+                    ),
+                }
+
+        threading.Thread(
+            target=_bundle_worker,
+            name=f"model-bundle-{clean_bundle}",
+            daemon=True,
+        ).start()
+        return {**self._bundle_state, "started": True}
 
     def delete_model(self, model_id: str) -> dict[str, Any]:
         """지정 모델 캐시 디렉터리를 안전하게 삭제해 디스크 공간을 확보합니다."""

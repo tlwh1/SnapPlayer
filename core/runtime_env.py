@@ -19,6 +19,7 @@ from typing import Iterator, Optional
 
 _DLL_HANDLES: list[object] = []
 _INITIALIZED = False
+_REGISTERED_RUNTIME_BINS: set[str] = set()
 _GPU_STATUS_LOCK = threading.Lock()
 _GPU_STATUS_CACHE: Optional[tuple[float, "GpuStatus"]] = None
 
@@ -42,9 +43,46 @@ class GpuStatus:
     ctranslate2_cuda_count: int
 
 
+def ensure_runtime_bin_on_path(bin_dir: Optional[Path] = None) -> list[str]:
+    """로컬 `data/runtime/bin` 경로를 PATH 및 Windows DLL 검색 경로에 선행 등록합니다."""
+    added: list[str] = []
+    candidates: list[Path] = []
+    if bin_dir is not None:
+        candidates.append(Path(bin_dir))
+    env_data = (os.environ.get("SNAPPLAYER_DATA_DIR") or os.environ.get("SUBSTREAM_DATA_DIR") or "").strip()
+    if env_data:
+        candidates.append(Path(env_data).expanduser() / "data" / "runtime" / "bin")
+    candidates.append(Path(__file__).resolve().parent.parent / "data" / "runtime" / "bin")
+
+    current_path = os.environ.get("PATH", "")
+    path_parts = [p for p in current_path.split(os.pathsep) if p]
+    changed = False
+    for cand in candidates:
+        if not cand.is_dir():
+            continue
+        resolved = str(cand.resolve())
+        if resolved in _REGISTERED_RUNTIME_BINS:
+            continue
+        _REGISTERED_RUNTIME_BINS.add(resolved)
+        if sys.platform == "win32":
+            try:
+                handle = os.add_dll_directory(resolved)
+                _DLL_HANDLES.append(handle)
+            except OSError:
+                pass
+        if resolved not in path_parts:
+            path_parts.insert(0, resolved)
+            changed = True
+        added.append(resolved)
+    if changed:
+        os.environ["PATH"] = os.pathsep.join(path_parts)
+    return added
+
+
 def bootstrap_cuda_dlls() -> list[str]:
     """site-packages 내부의 torch/lib 및 nvidia/*/bin 경로를 DLL 탐색 경로에 등록합니다."""
     global _INITIALIZED
+    ensure_runtime_bin_on_path()
     registered: list[str] = []
     if _INITIALIZED or sys.platform != "win32":
         _INITIALIZED = True

@@ -251,3 +251,46 @@ def test_list_models_reports_qwen3_tts_runtime_readiness(tmp_path: Path) -> None
     by_id_rt = {m["model_id"]: m for m in svc_no_rt.list_models()["models"]}
     assert by_id_rt["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"]["runtime_ready"] is True
 
+
+def test_model_bundle_download_installs_missing_and_reports_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """기본 AI 패키지 일괄 설치가 미설치 모델만 순차 다운로드하고 완료 상태를 보고하는지 검증합니다."""
+    import server
+
+    models_dir = tmp_path / "models"
+    _create_fake_hf_cache(models_dir, "christopherthompson81/voxlingua107-lid-onnx", b"lid" * 32)
+    downloaded: list[str] = []
+
+    def fake_downloader(model_id: str, category: str, cache_dir: Path) -> None:
+        downloaded.append(model_id)
+        _create_fake_hf_cache(cache_dir, model_id, b"w" * 128)
+
+    svc = ModelStorageService(
+        AppSettings(models_cache_dir=str(models_dir)),
+        downloader_fn=fake_downloader,
+    )
+    monkeypatch.setattr(server, "model_manager", svc)
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+
+    bad = client.post("/api/models/download-bundle", json={"bundle_id": "unknown"})
+    assert bad.status_code == 400
+
+    res = client.post("/api/models/download-bundle", json={"bundle_id": "lite"})
+    assert res.status_code == 200
+    assert res.json()["started"] is True
+
+    deadline = time.monotonic() + 5.0
+    listing = client.get("/api/models").json()
+    while listing["bundle_state"]["state"] == "downloading" and time.monotonic() < deadline:
+        time.sleep(0.05)
+        listing = client.get("/api/models").json()
+
+    assert listing["bundle_state"]["state"] == "completed"
+    # voxlingua107은 이미 설치되어 있었으므로 나머지 3개만 다운로드됨
+    assert len(downloaded) == 3
+    assert "christopherthompson81/voxlingua107-lid-onnx" not in downloaded
+    lite_bundle = next(b for b in listing["bundles"] if b["bundle_id"] == "lite")
+    assert lite_bundle["all_installed"] is True
+    assert lite_bundle["installed_count"] == lite_bundle["total_models"]
+

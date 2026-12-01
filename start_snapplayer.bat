@@ -6,11 +6,22 @@ set "PYTHONUTF8=1"
 cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (
-    echo [ERROR] .venv\Scripts\python.exe was not found.
-    echo Run "uv venv" and install dependencies first.
-    echo.
-    pause
-    exit /b 1
+    if exist "%~dp0install_snapplayer.bat" (
+        echo [SnapPlayer] First run detected. Running automatic environment setup...
+        call "%~dp0install_snapplayer.bat" --no-pause
+        if errorlevel 1 (
+            echo.
+            echo [ERROR] Automatic setup failed. Please run install_snapplayer.bat directly.
+            pause
+            exit /b 1
+        )
+    ) else (
+        echo [ERROR] .venv\Scripts\python.exe was not found.
+        echo Run install_snapplayer.bat first.
+        echo.
+        pause
+        exit /b 1
+    )
 )
 
 if /I "%~1"=="--console" (

@@ -69,7 +69,8 @@ function scheduleModelPolling() {
   }
   const models = state.modelsData?.models;
   if (!Array.isArray(models)) return;
-  const hasDownloading = models.some((m) => m.download_state === "downloading");
+  const hasDownloading = models.some((m) => m.download_state === "downloading")
+    || state.modelsData?.bundle_state?.state === "downloading";
   const waitingForRuntime = models.some((m) => m.installed && m.runtime_ready === false)
     && ["modelManagerModal", "settingsModal", "playerQuickProfilePopover", "liveHudTtsPopover"]
       .some((id) => el(id)?.classList.contains("hidden") === false);
@@ -89,6 +90,7 @@ async function refreshModelsState(renderModal = false) {
     renderLocalModelOptions();
 
     renderPresetOptions();
+    renderModelBundlePanels(data);
     if (typeof renderTtsEngineOptions === "function") {
       renderTtsEngineOptions();
     }
@@ -130,6 +132,138 @@ function _syncModelTabUI(counts) {
       countEl.textContent = String(counts[tabKey] ?? 0);
     }
   });
+}
+
+function renderModelBundlePanels(data) {
+  const bundles = Array.isArray(data?.bundles) ? data.bundles : [];
+  const std = bundles.find((b) => b.bundle_id === "standard");
+  const lite = bundles.find((b) => b.bundle_id === "lite");
+  const bundleState = data?.bundle_state || {};
+  const isDownloading = bundleState.state === "downloading";
+  const isEn = window.SnapI18n?.getUiLang?.() === "en";
+  const vramMb = Number(state.gpu?.total_vram_mb || 0);
+  const preferLite = vramMb > 0 && vramMb <= 8700;
+  const recommended = preferLite && lite ? lite : (std || lite);
+
+  const buildContent = (container, isBanner) => {
+    if (!container) return;
+    if (!bundles.length || (!isDownloading && std?.all_installed && isBanner)) {
+      container.classList.add("hidden");
+      container.innerHTML = "";
+      return;
+    }
+    if (isBanner) {
+      let dismissed = false;
+      try { dismissed = sessionStorage.getItem("snapplayer.dismissModelBanner") === "1"; } catch {}
+      if (dismissed && !isDownloading) {
+        container.classList.add("hidden");
+        return;
+      }
+      if (lite?.all_installed && !isDownloading && preferLite) {
+        container.classList.add("hidden");
+        return;
+      }
+    }
+
+    container.classList.remove("hidden");
+    const stdMissing = std?.approx_missing_gb ?? 0;
+    const liteMissing = lite?.approx_missing_gb ?? 0;
+    const titleText = isDownloading
+      ? (isEn ? "Installing Recommended AI Models..." : "기본 AI 모델 일괄 설치 진행 중")
+      : std?.all_installed
+        ? (isEn ? "Default AI Bundle Installed" : "작성자 권장 기본 AI 세팅 설치 완료")
+        : (isEn ? "First-Run Setup: Install Default AI Models" : "처음 실행 안내 · 권장 기본 AI 세팅 일괄 설치");
+    const vramBadge = vramMb > 0 ? `<span class="pill">GPU ${(vramMb / 1024).toFixed(1)} GB</span>` : "";
+    const diskBadge = data?.disk_free_gb != null
+      ? `<span class="pill">${isEn ? "Free" : "여유"} ${data.disk_free_gb} GB</span>`
+      : "";
+    const descText = isDownloading
+      ? escapeHtml(bundleState.message || "")
+      : std?.all_installed
+        ? (isEn
+          ? "All 5 core ASR, translation, summary, and language-ID models are ready."
+          : "음성인식(Whisper·Parakeet), 번역(Index-9B), 요약(Qwen3-4B), 언어판별 모델이 모두 준비되었습니다.")
+        : (isEn
+          ? `Recommended: ${recommended?.title || "Standard"} (${recommended?.installed_count || 0}/${recommended?.total_models || 0} installed, ~${recommended?.approx_missing_gb || 0} GB to download).`
+          : `초기 사용을 위해 작성자 기본 모델 묶음을 한 번에 설치할 수 있습니다. (표준 ${std?.installed_count || 0}/${std?.total_models || 5}개 설치됨 · 추가 약 ${stdMissing} GB)`);
+
+    container.innerHTML = `
+      <div class="model-bundle-copy">
+        <div class="model-bundle-title-row">
+          <span>${escapeHtml(titleText)}</span>
+          ${vramBadge}
+          ${diskBadge}
+        </div>
+        <div class="model-bundle-desc">${descText}</div>
+      </div>
+      <div class="model-bundle-actions"></div>
+    `;
+    const actions = container.querySelector(".model-bundle-actions");
+    if (std && !std.all_installed) {
+      const stdBtn = document.createElement("button");
+      stdBtn.type = "button";
+      stdBtn.className = `btn ${preferLite ? "btn-secondary" : "btn-primary"} btn-xs`;
+      stdBtn.disabled = isDownloading;
+      stdBtn.textContent = isDownloading && bundleState.bundle_id === "standard"
+        ? (isEn ? "Installing..." : "설치 중...")
+        : (isEn ? `Install Full Bundle (~${stdMissing} GB)` : `표준 풀세팅 일괄 설치 (~${stdMissing} GB)`);
+      stdBtn.addEventListener("click", () => void triggerBundleDownload("standard"));
+      actions.appendChild(stdBtn);
+    }
+    if (lite && !lite.all_installed) {
+      const liteBtn = document.createElement("button");
+      liteBtn.type = "button";
+      liteBtn.className = `btn ${preferLite ? "btn-primary" : "btn-secondary"} btn-xs`;
+      liteBtn.disabled = isDownloading;
+      liteBtn.textContent = isDownloading && bundleState.bundle_id === "lite"
+        ? (isEn ? "Installing..." : "설치 중...")
+        : (isEn ? `Lite 8GB Bundle (~${liteMissing} GB)` : `8GB 이하 경량 설치 (~${liteMissing} GB)`);
+      liteBtn.addEventListener("click", () => void triggerBundleDownload("lite"));
+      actions.appendChild(liteBtn);
+    }
+    if (isBanner) {
+      const openMgrBtn = document.createElement("button");
+      openMgrBtn.type = "button";
+      openMgrBtn.className = "btn btn-secondary btn-xs";
+      openMgrBtn.textContent = isEn ? "Model Manager" : "모델 관리";
+      openMgrBtn.addEventListener("click", openModelManagerModal);
+      actions.appendChild(openMgrBtn);
+      if (!isDownloading) {
+        const laterBtn = document.createElement("button");
+        laterBtn.type = "button";
+        laterBtn.className = "btn btn-secondary btn-xs";
+        laterBtn.textContent = isEn ? "Later" : "나중에";
+        laterBtn.addEventListener("click", () => {
+          try { sessionStorage.setItem("snapplayer.dismissModelBanner", "1"); } catch {}
+          container.classList.add("hidden");
+        });
+        actions.appendChild(laterBtn);
+      }
+    }
+  };
+
+  buildContent(el("firstRunModelBanner"), true);
+  buildContent(el("modelBundlePanel"), false);
+}
+
+async function triggerBundleDownload(bundleId = "standard") {
+  setModelNotice("기본 AI 모델 일괄 설치를 시작합니다...", false);
+  try {
+    const res = await fetch("/api/models/download-bundle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bundle_id: bundleId }),
+    });
+    const body = await res.json();
+    if (!res.ok) {
+      setModelNotice(body.detail || "모델 일괄 설치 요청 실패", true);
+      return;
+    }
+    setModelNotice(body.message || "기본 AI 모델 일괄 설치를 진행 중입니다.", false);
+    await refreshModelsState(false);
+  } catch (err) {
+    setModelNotice(`일괄 설치 요청 오류: ${err.message}`, true);
+  }
 }
 
 function renderModelManager(data) {
@@ -375,4 +509,9 @@ el("modelManagerModal")?.addEventListener("keydown", (event) => {
   const first = buttons[0], last = buttons[buttons.length - 1];
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+});
+window.addEventListener("snapplayer:langchange", () => {
+  if (state.modelsData) {
+    renderModelBundlePanels(state.modelsData);
+  }
 });

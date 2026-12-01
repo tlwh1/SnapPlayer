@@ -325,6 +325,10 @@ class ModelActionRequest(BaseModel):
     model_id: str
 
 
+class ModelBundleActionRequest(BaseModel):
+    bundle_id: str = "standard"
+
+
 class ResolveLocalMediaItem(BaseModel):
     filename: str
     size: int = Field(ge=0)

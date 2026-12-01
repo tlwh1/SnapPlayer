@@ -17,6 +17,7 @@ from api.schemas import (
     DictionaryUserEntryRequest,
     GlossaryExtractRequest,
     ModelActionRequest,
+    ModelBundleActionRequest,
     SegmentEditItem,
     VideoSummaryRequest,
     VocabularySaveRequest,
@@ -750,6 +751,16 @@ def download_model_endpoint(req: ModelActionRequest) -> dict[str, Any]:
 
     try:
         return srv.model_manager.start_download(req.model_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/models/download-bundle")
+def download_model_bundle_endpoint(req: ModelBundleActionRequest) -> dict[str, Any]:
+    import server as srv
+
+    try:
+        return srv.model_manager.start_bundle_download(req.bundle_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

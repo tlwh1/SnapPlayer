@@ -56,6 +56,13 @@ DATA_DIR = APP_DATA_ROOT / "data"
 OUTPUT_DIR = APP_DATA_ROOT / "output"
 _ENV_FILE_PATH = (APP_DATA_ROOT / ".env") if (APP_DATA_ROOT / ".env").is_file() else (BASE_DIR / ".env")
 
+try:
+    from core.runtime_env import ensure_runtime_bin_on_path
+
+    ensure_runtime_bin_on_path(DATA_DIR / "runtime" / "bin")
+except Exception:
+    pass
+
 
 class AppSettings(BaseSettings):
     """애플리케이션 전역 설정 모델."""
