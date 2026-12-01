@@ -7325,74 +7325,13 @@ const inlineSpeakerToggleCtrl = (() => {
   return { toggleGender };
 })();
 
-function upsertLiveTranscriptCard(seg) {
-  liveDubbingRevision++;
-  const wrap = el("liveTranscriptWrap");
-  const placeholder = wrap.querySelector(".empty-transcript, .live-waiting-card");
-  if (placeholder) placeholder.remove();
-
-  const hadMultiSpeaker = hasMultipleSpeakers(state.liveSegments);
-  const existingIdx = state.liveSegments.findIndex((s) => s.index === seg.index);
-  if (existingIdx >= 0) {
-    const prevSeg = state.liveSegments[existingIdx];
-    const existingCard = wrap.querySelector(`.transcript-card[data-index="${seg.index}"]`);
-    const prevText = String(prevSeg.translated_text || "").trim();
-    const nextText = String(seg.translated_text || "").trim();
-    const mergedCorrections = mergeSegCorrections(prevSeg.corrections, seg.corrections);
-    const hasUnackedLocalEdit =
-      state.livePendingEdits?.has(seg.index) ||
-      (state.liveSegmentEditRevs?.get(seg.index) || 0) > (state.liveSegmentAckedRevs?.get(seg.index) || 0);
-    if (existingCard?.dataset.userEdited === "1" || hasUnackedLocalEdit) {
-      // 사용자가 실시간 교정한 카드는 서버 비동기 업데이트가 번역·원문·화자를 덮어쓰지 않도록 유지
-      state.liveSegments[existingIdx] = {
-        ...seg,
-        speaker: prevSeg.speaker,
-        speaker_gender: prevSeg.speaker_gender,
-        voice_id: prevSeg.voice_id,
-        source_text: prevSeg.source_text,
-        translated_text: prevSeg.translated_text,
-        tier: "final",
-        corrections: mergedCorrections,
-      };
-    } else {
-      state.liveSegments[existingIdx] = {
-        ...seg,
-        corrections: mergedCorrections,
-      };
-      if (
-        prevText &&
-        nextText &&
-        prevText !== nextText &&
-        (!Array.isArray(seg.corrections) || !seg.corrections.length)
-      ) {
-        recordSegCorrection(state.liveSegments[existingIdx], {
-          kind: seg.tier === "refined" ? "refined" : "auto",
-          label: seg.tier === "refined" ? "AI 문맥 검수" : "번역 교정",
-          before: prevText,
-          after: nextText,
-        });
-      }
-    }
-  } else {
-    state.liveSegments.push({
-      ...seg,
-      corrections: Array.isArray(seg.corrections) ? [...seg.corrections] : [],
-    });
-    state.liveSegments.sort((a, b) => a.start_sec - b.start_sec);
-  }
-  const hasMultiSpeakerNow = hasMultipleSpeakers(state.liveSegments);
-
-  let card = wrap.querySelector(`.transcript-card[data-index="${seg.index}"]`);
-  const off = state.liveSubtitleOffsetSec || 0;
-  const dispStart = Math.max(0, Number(seg.start_sec || 0) + off);
-  const dispEnd = Math.max(dispStart + 0.2, Number(seg.end_sec || 0) + off);
-  if (!card) {
-    card = document.createElement("div");
-    card.className = "transcript-card";
-    card.dataset.index = String(seg.index);
-    card.dataset.startSec = String(seg.start_sec);
-    card.dataset.endSec = String(seg.end_sec);
-    card.innerHTML = `
+function buildLiveTranscriptCard(seg, dispStart, dispEnd) {
+  const card = document.createElement("div");
+  card.className = "transcript-card";
+  card.dataset.index = String(seg.index);
+  card.dataset.startSec = String(seg.start_sec);
+  card.dataset.endSec = String(seg.end_sec);
+  card.innerHTML = `
       <div class="transcript-card-head">
         <div class="transcript-card-meta">
           <button type="button" class="time-btn" title="${formatClock(dispStart)} → ${formatClock(dispEnd)}">
@@ -7422,251 +7361,228 @@ function upsertLiveTranscriptCard(seg) {
       <textarea class="ko-editor hidden" rows="1" aria-label="번역 자막 수정"></textarea>
     `;
 
-    const jumpToCard = () => {
-      const targetStart = Math.max(0, Number(card.dataset.startSec || 0) + (state.liveSubtitleOffsetSec || 0));
-      jumpLiveVideoTo(targetStart, true);
-    };
-    const retranslateBtn = card.querySelector(".card-retranslate-btn");
-    retranslateBtn?.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      if (retranslateBtn.disabled) return;
-      retranslateBtn.disabled = true;
-      try {
-        await retranslateLiveSegments([seg.index]);
-      } finally {
-        retranslateBtn.disabled = false;
-      }
+  const jumpToCard = () => {
+    const targetStart = Math.max(0, Number(card.dataset.startSec || 0) + (state.liveSubtitleOffsetSec || 0));
+    jumpLiveVideoTo(targetStart, true);
+  };
+  const retranslateBtn = card.querySelector(".card-retranslate-btn");
+  retranslateBtn?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (retranslateBtn.disabled) return;
+    retranslateBtn.disabled = true;
+    try {
+      await retranslateLiveSegments([seg.index]);
+    } finally {
+      retranslateBtn.disabled = false;
+    }
+  });
+  card.querySelector(".time-btn").addEventListener("click", jumpToCard);
+  card.addEventListener("click", (event) => {
+    if (event.target.closest?.("button, textarea, a, .src-word, .speaker-badge")) return;
+    const selection = window.getSelection?.();
+    if (selection?.anchorNode && card.contains(selection.anchorNode) && !selection.isCollapsed) return;
+    jumpToCard();
+  });
+  card.querySelector(".transcript-card-meta")?.addEventListener("click", (metaEvt) => {
+    const badgeOrGender = metaEvt.target.closest?.(".speaker-badge, .speaker-gender-btn");
+    if (badgeOrGender) {
+      metaEvt.stopPropagation();
+      inlineSpeakerToggleCtrl.toggleGender(card);
+    }
+  });
+  card.querySelector(".card-lexicon-btn")?.addEventListener("click", (btnEvt) => {
+    btnEvt.stopPropagation();
+    const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+    window.SubstreamLexicon?.openQuickAddForSegment?.(target);
+  });
+  card.querySelector(".live-star-btn")?.addEventListener("click", (btnEvt) => {
+    btnEvt.stopPropagation();
+    const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+    scrapSegmentToVocabulary(target, {
+      mediaPath: state.liveVideoPath || "",
+      mediaTitle: state.liveMediaTitle || "",
+      buttonEl: btnEvt.currentTarget,
     });
-    card.querySelector(".time-btn").addEventListener("click", jumpToCard);
-    card.addEventListener("click", (event) => {
-      if (event.target.closest?.("button, textarea, a, .src-word, .speaker-badge")) return;
-      const selection = window.getSelection?.();
-      if (selection?.anchorNode && card.contains(selection.anchorNode) && !selection.isCollapsed) return;
-      jumpToCard();
-    });
-    card.querySelector(".transcript-card-meta")?.addEventListener("click", (metaEvt) => {
-      const badgeOrGender = metaEvt.target.closest?.(".speaker-badge, .speaker-gender-btn");
-      if (badgeOrGender) {
-        metaEvt.stopPropagation();
-        inlineSpeakerToggleCtrl.toggleGender(card);
-      }
-    });
-    card.querySelector(".card-lexicon-btn")?.addEventListener("click", (btnEvt) => {
-      btnEvt.stopPropagation();
-      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-      window.SubstreamLexicon?.openQuickAddForSegment?.(target);
-    });
-    card.querySelector(".live-star-btn")?.addEventListener("click", (btnEvt) => {
-      btnEvt.stopPropagation();
-      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-      scrapSegmentToVocabulary(target, {
-        mediaPath: state.liveVideoPath || "",
-        mediaTitle: state.liveMediaTitle || "",
-        buttonEl: btnEvt.currentTarget,
-      });
-    });
-    const statusBadge = card.querySelector(".transcript-card-head .hint-text");
-    statusBadge?.addEventListener("mouseenter", () => showCorrectionHoverPopover(statusBadge, card.dataset.index));
-    statusBadge?.addEventListener("mouseleave", hideCorrectionHoverPopover);
-    statusBadge?.addEventListener("focus", () => showCorrectionHoverPopover(statusBadge, card.dataset.index));
-    statusBadge?.addEventListener("blur", hideCorrectionHoverPopover);
-    statusBadge?.addEventListener("click", (event) => {
-      if (!statusBadge.classList.contains("has-correction-info")) return;
-      event.stopPropagation();
-      showCorrectionHoverPopover(statusBadge, card.dataset.index);
-    });
+  });
+  const statusBadge = card.querySelector(".transcript-card-head .hint-text");
+  statusBadge?.addEventListener("mouseenter", () => showCorrectionHoverPopover(statusBadge, card.dataset.index));
+  statusBadge?.addEventListener("mouseleave", hideCorrectionHoverPopover);
+  statusBadge?.addEventListener("focus", () => showCorrectionHoverPopover(statusBadge, card.dataset.index));
+  statusBadge?.addEventListener("blur", hideCorrectionHoverPopover);
+  statusBadge?.addEventListener("click", (event) => {
+    if (!statusBadge.classList.contains("has-correction-info")) return;
+    event.stopPropagation();
+    showCorrectionHoverPopover(statusBadge, card.dataset.index);
+  });
 
-    const srcBox = card.querySelector(".transcript-src");
-    const srcEditor = card.querySelector(".src-editor");
-    const srcEditBtn = card.querySelector(".card-edit-src-btn");
-    const commitSrcEdit = () => {
-      if (!srcEditor || srcEditor.classList.contains("hidden")) return;
-      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-      const prevSrc = String(target.source_text || "");
-      const nextSrc = srcEditor.value;
-      srcEditor.classList.remove("is-edit-pending");
-      srcEditor.classList.add("hidden");
-      srcBox?.classList.remove("hidden");
-      srcEditBtn?.classList.remove("is-active");
-      if (nextSrc !== prevSrc) {
-        const prevUserEdited = card.dataset.userEdited === "1";
-        pushLiveUndoEntry({
-          kind: "text",
-          index: target.index,
-          field: "source_text",
-          prevValue: prevSrc,
-          nextValue: nextSrc,
-          prevUserEdited,
-        });
-        target.source_text = nextSrc;
-        target.tier = "final";
-        recordSegCorrection(target, {
-          kind: "user",
-          label: "직접 교정 (원문)",
-          before: prevSrc,
-          after: nextSrc,
-        });
-        setLiveCardEditedMark(card, seg.index, true, "final");
-        renderSourceTextTokens(
-          srcBox,
-          nextSrc,
-          target.source_lang || target.language || el("playerSourceLang")?.value || ""
-        );
-        liveOverlayCtrl.sync();
-        queueLiveSegmentPatch(seg.index, { source_text: nextSrc }, { immediate: true, syncSidecars: false, invalidateTts: false });
-      }
-    };
-    srcEditBtn?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (!srcEditor || !srcBox) return;
-      const opening = srcEditor.classList.contains("hidden");
-      if (opening) {
-        const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-        srcEditor.value = target.source_text || "";
-        srcEditor.classList.remove("is-edit-pending");
-        srcBox.classList.add("hidden");
-        srcEditor.classList.remove("hidden");
-        srcEditBtn.classList.add("is-active");
-        autoResizeKoEditor(srcEditor);
-        srcEditor.focus();
-        srcEditor.setSelectionRange(srcEditor.value.length, srcEditor.value.length);
-      } else {
-        commitSrcEdit();
-      }
-    });
-    srcEditor?.addEventListener("input", () => {
-      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-      const changed = srcEditor.value !== String(target.source_text || "");
-      srcEditor.classList.toggle("is-edit-pending", changed);
-      autoResizeKoEditor(srcEditor);
-    });
-    srcEditor?.addEventListener("blur", () => {
-      if (srcEditor.dataset.cancelRevert === "1") {
-        delete srcEditor.dataset.cancelRevert;
-        return;
-      }
-      commitSrcEdit();
-    });
-    srcEditor?.addEventListener("keydown", (evt) => {
-      if (evt.key === "Enter" && !evt.shiftKey && !evt.isComposing) {
-        evt.preventDefault();
-        commitSrcEdit();
-      } else if (evt.key === "Escape") {
-        evt.preventDefault();
-        const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-        srcEditor.value = String(target.source_text || "");
-        srcEditor.classList.remove("is-edit-pending");
-        srcEditor.dataset.cancelRevert = "1";
-        srcEditor.classList.add("hidden");
-        srcBox?.classList.remove("hidden");
-        srcEditBtn?.classList.remove("is-active");
-      }
-    });
-
-    const editor = card.querySelector(".ko-editor");
-    const koText = card.querySelector(".transcript-ko");
-    const koEditBtn = card.querySelector(".card-edit-ko-btn");
-    koEditBtn?.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-      editor.value = String(target.translated_text || "");
-      koText?.classList.add("hidden");
-      editor.classList.remove("hidden");
-      autoResizeKoEditor(editor);
-      editor.focus();
-    });
-    const commitKoEdit = () => {
-      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-      const prevVal = String(target.translated_text || "");
-      const nextVal = editor.value;
-      editor.classList.remove("is-edit-pending");
-      if (nextVal === prevVal) return false;
+  const srcBox = card.querySelector(".transcript-src");
+  const srcEditor = card.querySelector(".src-editor");
+  const srcEditBtn = card.querySelector(".card-edit-src-btn");
+  const commitSrcEdit = () => {
+    if (!srcEditor || srcEditor.classList.contains("hidden")) return;
+    const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+    const prevSrc = String(target.source_text || "");
+    const nextSrc = srcEditor.value;
+    srcEditor.classList.remove("is-edit-pending");
+    srcEditor.classList.add("hidden");
+    srcBox?.classList.remove("hidden");
+    srcEditBtn?.classList.remove("is-active");
+    if (nextSrc !== prevSrc) {
       const prevUserEdited = card.dataset.userEdited === "1";
       pushLiveUndoEntry({
         kind: "text",
         index: target.index,
-        field: "translated_text",
-        prevValue: prevVal,
-        nextValue: nextVal,
+        field: "source_text",
+        prevValue: prevSrc,
+        nextValue: nextSrc,
         prevUserEdited,
       });
-      target.translated_text = nextVal;
+      target.source_text = nextSrc;
       target.tier = "final";
       recordSegCorrection(target, {
         kind: "user",
-        label: "직접 교정 (번역)",
-        before: prevVal,
-        after: nextVal,
+        label: "직접 교정 (원문)",
+        before: prevSrc,
+        after: nextSrc,
       });
       setLiveCardEditedMark(card, seg.index, true, "final");
-      liveOverlayCtrl.sync();
-      queueLiveSegmentPatch(seg.index, { translated_text: nextVal }, { immediate: true, syncSidecars: false, invalidateTts: true });
-      window.SubstreamLexicon?.maybeSuggestFromInlineEdit?.(card, target, prevVal, nextVal);
-      return true;
-    };
-    editor.title = "수정 후 Enter 또는 포커스 해제 시 자동 반영";
-    editor.addEventListener("focus", () => {
-      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-      editor.dataset.preEditValue = String(target.translated_text || editor.value || "");
-    });
-    editor.addEventListener("input", () => {
-      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-      const dirty = editor.value !== String(target.translated_text || "");
-      editor.classList.toggle("is-edit-pending", dirty);
-      autoResizeKoEditor(editor);
-    });
-    editor.addEventListener("keydown", (evt) => {
-      if (evt.key === "Enter" && !evt.shiftKey && !evt.isComposing) {
-        evt.preventDefault();
-        editor.blur();
-      } else if (evt.key === "Escape") {
-        evt.preventDefault();
-        const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
-        editor.value = String(target.translated_text || "");
-        editor.classList.remove("is-edit-pending");
-        editor.dataset.cancelRevert = "1";
-        editor.blur();
-      }
-    });
-    editor.addEventListener("blur", () => {
-      if (editor.dataset.cancelRevert === "1") {
-        delete editor.dataset.cancelRevert;
-      } else {
-        commitKoEdit();
-      }
-      editor.classList.add("hidden");
-      if (koText) {
-        koText.textContent = formatTranscriptCardDisplayText(editor.value);
-        koText.classList.remove("hidden");
-      }
-    });
-
-    // 정방향 추가 시 O(1) 빠른 append 우선 체크 후 필요 시만 정렬 삽입
-    const lastCard = wrap.lastElementChild;
-    if (!lastCard || Number(lastCard.dataset.startSec || 0) <= seg.start_sec) {
-      wrap.appendChild(card);
-    } else {
-      const nextCard = Array.from(wrap.querySelectorAll(".transcript-card")).find(
-        (node) => Number(node.dataset.startSec || 0) > seg.start_sec
+      renderSourceTextTokens(
+        srcBox,
+        nextSrc,
+        target.source_lang || target.language || el("playerSourceLang")?.value || ""
       );
-      if (nextCard) wrap.insertBefore(card, nextCard);
-      else wrap.appendChild(card);
+      liveOverlayCtrl.sync();
+      queueLiveSegmentPatch(seg.index, { source_text: nextSrc }, { immediate: true, syncSidecars: false, invalidateTts: false });
     }
-  } else {
-    card.dataset.startSec = String(seg.start_sec);
-    card.dataset.endSec = String(seg.end_sec);
-    const timeButton = card.querySelector(".time-btn");
-    if (timeButton) {
-      const startLabel = formatClock(dispStart);
-      const endLabel = formatClock(dispEnd);
-      timeButton.querySelector(".card-time-start").textContent = startLabel;
-      timeButton.querySelector(".card-time-end").textContent = `→ ${endLabel}`;
-      timeButton.title = `${startLabel} → ${endLabel}`;
+  };
+  srcEditBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!srcEditor || !srcBox) return;
+    const opening = srcEditor.classList.contains("hidden");
+    if (opening) {
+      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+      srcEditor.value = target.source_text || "";
+      srcEditor.classList.remove("is-edit-pending");
+      srcBox.classList.add("hidden");
+      srcEditor.classList.remove("hidden");
+      srcEditBtn.classList.add("is-active");
+      autoResizeKoEditor(srcEditor);
+      srcEditor.focus();
+      srcEditor.setSelectionRange(srcEditor.value.length, srcEditor.value.length);
+    } else {
+      commitSrcEdit();
     }
-  }
+  });
+  srcEditor?.addEventListener("input", () => {
+    const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+    const changed = srcEditor.value !== String(target.source_text || "");
+    srcEditor.classList.toggle("is-edit-pending", changed);
+    autoResizeKoEditor(srcEditor);
+  });
+  srcEditor?.addEventListener("blur", () => {
+    if (srcEditor.dataset.cancelRevert === "1") {
+      delete srcEditor.dataset.cancelRevert;
+      return;
+    }
+    commitSrcEdit();
+  });
+  srcEditor?.addEventListener("keydown", (evt) => {
+    if (evt.key === "Enter" && !evt.shiftKey && !evt.isComposing) {
+      evt.preventDefault();
+      commitSrcEdit();
+    } else if (evt.key === "Escape") {
+      evt.preventDefault();
+      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+      srcEditor.value = String(target.source_text || "");
+      srcEditor.classList.remove("is-edit-pending");
+      srcEditor.dataset.cancelRevert = "1";
+      srcEditor.classList.add("hidden");
+      srcBox?.classList.remove("hidden");
+      srcEditBtn?.classList.remove("is-active");
+    }
+  });
 
-  const effectiveSeg = state.liveSegments.find((s) => s.index === seg.index) || seg;
-  const badgeEnabled = isLiveSpeakerBadgeEnabled();
+  const editor = card.querySelector(".ko-editor");
+  const koText = card.querySelector(".transcript-ko");
+  const koEditBtn = card.querySelector(".card-edit-ko-btn");
+  koEditBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+    editor.value = String(target.translated_text || "");
+    koText?.classList.add("hidden");
+    editor.classList.remove("hidden");
+    autoResizeKoEditor(editor);
+    editor.focus();
+  });
+  const commitKoEdit = () => {
+    const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+    const prevVal = String(target.translated_text || "");
+    const nextVal = editor.value;
+    editor.classList.remove("is-edit-pending");
+    if (nextVal === prevVal) return false;
+    const prevUserEdited = card.dataset.userEdited === "1";
+    pushLiveUndoEntry({
+      kind: "text",
+      index: target.index,
+      field: "translated_text",
+      prevValue: prevVal,
+      nextValue: nextVal,
+      prevUserEdited,
+    });
+    target.translated_text = nextVal;
+    target.tier = "final";
+    recordSegCorrection(target, {
+      kind: "user",
+      label: "직접 교정 (번역)",
+      before: prevVal,
+      after: nextVal,
+    });
+    setLiveCardEditedMark(card, seg.index, true, "final");
+    liveOverlayCtrl.sync();
+    queueLiveSegmentPatch(seg.index, { translated_text: nextVal }, { immediate: true, syncSidecars: false, invalidateTts: true });
+    window.SubstreamLexicon?.maybeSuggestFromInlineEdit?.(card, target, prevVal, nextVal);
+    return true;
+  };
+  editor.title = "수정 후 Enter 또는 포커스 해제 시 자동 반영";
+  editor.addEventListener("focus", () => {
+    const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+    editor.dataset.preEditValue = String(target.translated_text || editor.value || "");
+  });
+  editor.addEventListener("input", () => {
+    const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+    const dirty = editor.value !== String(target.translated_text || "");
+    editor.classList.toggle("is-edit-pending", dirty);
+    autoResizeKoEditor(editor);
+  });
+  editor.addEventListener("keydown", (evt) => {
+    if (evt.key === "Enter" && !evt.shiftKey && !evt.isComposing) {
+      evt.preventDefault();
+      editor.blur();
+    } else if (evt.key === "Escape") {
+      evt.preventDefault();
+      const target = state.liveSegments.find((s) => s.index === seg.index) || seg;
+      editor.value = String(target.translated_text || "");
+      editor.classList.remove("is-edit-pending");
+      editor.dataset.cancelRevert = "1";
+      editor.blur();
+    }
+  });
+  editor.addEventListener("blur", () => {
+    if (editor.dataset.cancelRevert === "1") {
+      delete editor.dataset.cancelRevert;
+    } else {
+      commitKoEdit();
+    }
+    editor.classList.add("hidden");
+    if (koText) {
+      koText.textContent = formatTranscriptCardDisplayText(editor.value);
+      koText.classList.remove("hidden");
+    }
+  });
+  return card;
+}
+
+function syncTranscriptCardContent(card, effectiveSeg, { badgeEnabled, searchQuery = "" }) {
   applySpeakerBadge(
     card.querySelector(".transcript-card-meta"),
     badgeEnabled ? effectiveSeg.speaker : "",
@@ -7675,28 +7591,6 @@ function upsertLiveTranscriptCard(seg) {
     badgeEnabled ? effectiveSeg.voice_id : "",
     badgeEnabled
   );
-  if (effectiveSeg.speaker && (effectiveSeg.voice_id || effectiveSeg.speaker_gender)) {
-    let spkMetaChanged = false;
-    state.liveSegments.forEach((item) => {
-      if (item.speaker === effectiveSeg.speaker) {
-        if (
-          (effectiveSeg.voice_id && !item.voice_id)
-          || (effectiveSeg.speaker_gender && !item.speaker_gender)
-        ) {
-          if (effectiveSeg.voice_id && !item.voice_id) item.voice_id = effectiveSeg.voice_id;
-          if (effectiveSeg.speaker_gender && !item.speaker_gender) item.speaker_gender = effectiveSeg.speaker_gender;
-          spkMetaChanged = true;
-        }
-      }
-    });
-    if (spkMetaChanged) {
-      syncLiveSpeakerBadges();
-    }
-  }
-  if (hasMultiSpeakerNow && !hadMultiSpeaker) {
-    syncLiveSpeakerBadges();
-  }
-
   if (card.dataset.userEdited !== "1") {
     const srcEl = card.querySelector(".transcript-src");
     const rawSrc = String(effectiveSeg.source_text || "").trim();
@@ -7717,10 +7611,8 @@ function upsertLiveTranscriptCard(seg) {
   }
   const editor = card.querySelector(".ko-editor");
   if (card.dataset.userEdited === "1") {
-    // 사용자가 직접 수정한 자막 카드는 Tier-2 비동기 검수 업데이트가 덮어쓰지 않음
     if (document.activeElement !== editor && !editor.classList.contains("is-edit-pending")) {
-      const target = state.liveSegments.find((s) => s.index === seg.index);
-      if (target) target.translated_text = editor.value;
+      effectiveSeg.translated_text = editor.value;
     }
   } else if (document.activeElement !== editor && !editor.classList.contains("is-edit-pending")) {
     editor.value = formatTranscriptCardDisplayText(effectiveSeg.translated_text || "");
@@ -7753,20 +7645,138 @@ function upsertLiveTranscriptCard(seg) {
     }
     syncCardCorrectionTag(card, effectiveSeg);
   }
-
-  const q = (state.liveSearchQuery || "").trim().toLowerCase();
-  if (q) {
-    card.classList.toggle("is-search-hidden", !_cardMatchesSearchQuery(card, q));
-    const matchedCount = wrap.querySelectorAll(".transcript-card:not(.is-search-hidden)").length;
-    syncLiveCountPill(matchedCount);
-  } else {
-    card.classList.remove("is-search-hidden");
-    syncLiveCountPill(null);
-  }
+  const isSearchMatch = !searchQuery || _cardMatchesSearchQuery(card, searchQuery);
+  card.classList.toggle("is-search-hidden", !isSearchMatch);
   const isActiveCard = state.liveActiveSegIndex === effectiveSeg.index;
   const isRecentCard = !isActiveCard && state.liveRecentSegIndex === effectiveSeg.index;
   card.classList.toggle("active-seg", isActiveCard);
   card.classList.toggle("recent-seg", isRecentCard);
+  return { tier, isSearchMatch };
+}
+
+function upsertLiveTranscriptCard(seg) {
+  liveDubbingRevision++;
+  const wrap = el("liveTranscriptWrap");
+  const placeholder = wrap.querySelector(".empty-transcript, .live-waiting-card");
+  if (placeholder) placeholder.remove();
+
+  const hadMultiSpeaker = hasMultipleSpeakers(state.liveSegments);
+  const existingIdx = state.liveSegments.findIndex((s) => s.index === seg.index);
+  let effectiveSeg;
+  if (existingIdx >= 0) {
+    const prevSeg = state.liveSegments[existingIdx];
+    const existingCard = wrap.querySelector(`.transcript-card[data-index="${seg.index}"]`);
+    const prevText = String(prevSeg.translated_text || "").trim();
+    const nextText = String(seg.translated_text || "").trim();
+    const mergedCorrections = mergeSegCorrections(prevSeg.corrections, seg.corrections);
+    const hasUnackedLocalEdit =
+      state.livePendingEdits?.has(seg.index) ||
+      (state.liveSegmentEditRevs?.get(seg.index) || 0) > (state.liveSegmentAckedRevs?.get(seg.index) || 0);
+    if (existingCard?.dataset.userEdited === "1" || hasUnackedLocalEdit) {
+      // 사용자가 실시간 교정한 카드는 서버 비동기 업데이트가 번역·원문·화자를 덮어쓰지 않도록 유지
+      effectiveSeg = {
+        ...seg,
+        speaker: prevSeg.speaker,
+        speaker_gender: prevSeg.speaker_gender,
+        voice_id: prevSeg.voice_id,
+        source_text: prevSeg.source_text,
+        translated_text: prevSeg.translated_text,
+        tier: "final",
+        corrections: mergedCorrections,
+      };
+      state.liveSegments[existingIdx] = effectiveSeg;
+    } else {
+      effectiveSeg = {
+        ...seg,
+        corrections: mergedCorrections,
+      };
+      state.liveSegments[existingIdx] = effectiveSeg;
+      if (
+        prevText &&
+        nextText &&
+        prevText !== nextText &&
+        (!Array.isArray(seg.corrections) || !seg.corrections.length)
+      ) {
+        recordSegCorrection(effectiveSeg, {
+          kind: seg.tier === "refined" ? "refined" : "auto",
+          label: seg.tier === "refined" ? "AI 문맥 검수" : "번역 교정",
+          before: prevText,
+          after: nextText,
+        });
+      }
+    }
+  } else {
+    effectiveSeg = {
+      ...seg,
+      corrections: Array.isArray(seg.corrections) ? [...seg.corrections] : [],
+    };
+    state.liveSegments.push(effectiveSeg);
+    state.liveSegments.sort((a, b) => a.start_sec - b.start_sec);
+  }
+  const hasMultiSpeakerNow = hasMultipleSpeakers(state.liveSegments);
+
+  let card = wrap.querySelector(`.transcript-card[data-index="${seg.index}"]`);
+  const off = state.liveSubtitleOffsetSec || 0;
+  const dispStart = Math.max(0, Number(seg.start_sec || 0) + off);
+  const dispEnd = Math.max(dispStart + 0.2, Number(seg.end_sec || 0) + off);
+  if (!card) {
+    card = buildLiveTranscriptCard(seg, dispStart, dispEnd);
+    // 정방향 추가 시 O(1) 빠른 append 우선 체크 후 필요 시만 정렬 삽입
+    const lastCard = wrap.lastElementChild;
+    if (!lastCard || Number(lastCard.dataset.startSec || 0) <= seg.start_sec) {
+      wrap.appendChild(card);
+    } else {
+      const nextCard = Array.from(wrap.querySelectorAll(".transcript-card")).find(
+        (node) => Number(node.dataset.startSec || 0) > seg.start_sec
+      );
+      if (nextCard) wrap.insertBefore(card, nextCard);
+      else wrap.appendChild(card);
+    }
+  } else {
+    card.dataset.startSec = String(seg.start_sec);
+    card.dataset.endSec = String(seg.end_sec);
+    const timeButton = card.querySelector(".time-btn");
+    if (timeButton) {
+      const startLabel = formatClock(dispStart);
+      const endLabel = formatClock(dispEnd);
+      timeButton.querySelector(".card-time-start").textContent = startLabel;
+      timeButton.querySelector(".card-time-end").textContent = `→ ${endLabel}`;
+      timeButton.title = `${startLabel} → ${endLabel}`;
+    }
+  }
+
+  const badgeEnabled = isLiveSpeakerBadgeEnabled();
+  if (effectiveSeg.speaker && (effectiveSeg.voice_id || effectiveSeg.speaker_gender)) {
+    let spkMetaChanged = false;
+    state.liveSegments.forEach((item) => {
+      if (item.speaker === effectiveSeg.speaker) {
+        if (
+          (effectiveSeg.voice_id && !item.voice_id)
+          || (effectiveSeg.speaker_gender && !item.speaker_gender)
+        ) {
+          if (effectiveSeg.voice_id && !item.voice_id) item.voice_id = effectiveSeg.voice_id;
+          if (effectiveSeg.speaker_gender && !item.speaker_gender) item.speaker_gender = effectiveSeg.speaker_gender;
+          spkMetaChanged = true;
+        }
+      }
+    });
+    if (spkMetaChanged) {
+      syncLiveSpeakerBadges();
+    }
+  }
+  if (hasMultiSpeakerNow && !hadMultiSpeaker) {
+    syncLiveSpeakerBadges();
+  }
+
+  const searchQuery = (state.liveSearchQuery || "").trim().toLowerCase();
+  const { tier } = syncTranscriptCardContent(card, effectiveSeg, { badgeEnabled, searchQuery });
+
+  if (searchQuery) {
+    const matchedCount = wrap.querySelectorAll(".transcript-card:not(.is-search-hidden)").length;
+    syncLiveCountPill(matchedCount);
+  } else {
+    syncLiveCountPill(null);
+  }
   if (typeof appStore !== "undefined" && appStore) {
     appStore.emit("segments", { segIndex: effectiveSeg.index, tier });
   } else {
@@ -7965,7 +7975,56 @@ function rebuildLiveTranscript(segments) {
       liveSummaryCtrl.reset();
     }
   } else {
-    segments.forEach(upsertLiveTranscriptCard);
+    liveDubbingRevision++;
+    const byIndex = new Map();
+    const speakerMeta = new Map();
+    for (const seg of segments) {
+      const normalized = {
+        ...seg,
+        corrections: Array.isArray(seg.corrections) ? [...seg.corrections] : [],
+      };
+      byIndex.set(normalized.index, normalized);
+      if (normalized.speaker && (normalized.voice_id || normalized.speaker_gender)) {
+        const cur = speakerMeta.get(normalized.speaker) || {};
+        speakerMeta.set(normalized.speaker, {
+          voice_id: cur.voice_id || normalized.voice_id || "",
+          speaker_gender: cur.speaker_gender || normalized.speaker_gender || "",
+        });
+      }
+    }
+    const ordered = Array.from(byIndex.values()).sort((a, b) => a.start_sec - b.start_sec);
+    for (const item of ordered) {
+      const spk = item.speaker && speakerMeta.get(item.speaker);
+      if (spk) {
+        if (!item.voice_id && spk.voice_id) item.voice_id = spk.voice_id;
+        if (!item.speaker_gender && spk.speaker_gender) item.speaker_gender = spk.speaker_gender;
+      }
+    }
+    state.liveSegments = ordered;
+
+    const badgeEnabled = isLiveSpeakerBadgeEnabled();
+    const searchQuery = (state.liveSearchQuery || "").trim().toLowerCase();
+    const off = state.liveSubtitleOffsetSec || 0;
+    const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : null;
+    const targetParent = frag || wrap;
+    let matchedCount = 0;
+
+    for (const effectiveSeg of ordered) {
+      const dispStart = Math.max(0, Number(effectiveSeg.start_sec || 0) + off);
+      const dispEnd = Math.max(dispStart + 0.2, Number(effectiveSeg.end_sec || 0) + off);
+      const card = buildLiveTranscriptCard(effectiveSeg, dispStart, dispEnd);
+      const { isSearchMatch } = syncTranscriptCardContent(card, effectiveSeg, { badgeEnabled, searchQuery });
+      if (isSearchMatch) matchedCount++;
+      targetParent.appendChild(card);
+    }
+    if (frag) wrap.appendChild(frag);
+
+    syncLiveCountPill(searchQuery ? matchedCount : null);
+    if (typeof appStore !== "undefined" && appStore) {
+      appStore.emit("segments", { segIndex: null, tier: "bulk" });
+    } else {
+      syncPlayerExportButtons({ disabled: ordered.length === 0 });
+    }
     syncLiveSaveButtonUI();
     if (typeof liveSummaryCtrl?.refreshEmptyState === "function") {
       liveSummaryCtrl.refreshEmptyState();
