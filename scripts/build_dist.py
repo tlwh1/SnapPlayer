@@ -70,6 +70,7 @@ def build_distribution(
     *,
     clean: bool = False,
     zip_output: Path | None = None,
+    include_oauth: bool = True,
 ) -> dict[str, Any]:
     """대상 경로에 최소 용량 SnapPlayer 배포본을 구성합니다."""
     resolved_target = target.expanduser().resolve()
@@ -96,6 +97,15 @@ def build_distribution(
     if res_dir.is_dir():
         shutil.copytree(res_dir, resolved_target / "resources", ignore=_ignore_filter, dirs_exist_ok=True)
 
+    bundled_oauth = resolved_target / "resources" / "youtube-oauth-client.json"
+    if include_oauth and not bundled_oauth.is_file():
+        local_oauth = ROOT_DIR / "data" / "youtube-oauth-client.json"
+        if local_oauth.is_file():
+            bundled_oauth.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(local_oauth, bundled_oauth)
+    elif not include_oauth and bundled_oauth.is_file():
+        bundled_oauth.unlink()
+
     for rel_empty in EMPTY_DATA_DIRS:
         (resolved_target / rel_empty).mkdir(parents=True, exist_ok=True)
 
@@ -121,6 +131,7 @@ def build_distribution(
         "file_count": file_count,
         "total_bytes": total_bytes,
         "total_mb": round(total_bytes / (1024 * 1024), 2),
+        "oauth_bundled": bundled_oauth.is_file(),
         "zip_path": str(zip_output.expanduser().resolve()) if zip_output is not None else "",
         "zip_mb": round(zip_bytes / (1024 * 1024), 2) if zip_bytes else 0.0,
     }
@@ -131,9 +142,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", type=Path, required=True, help="배포본을 생성할 대상 폴더 경로")
     parser.add_argument("--clean", action="store_true", help="기존 SnapPlayer 배포 폴더를 비우고 새로 생성")
     parser.add_argument("--zip", type=Path, default=None, help="함께 생성할 ZIP 아카이브 경로")
+    parser.add_argument("--no-oauth", action="store_true", help="로컬 YouTube OAuth 클라이언트 JSON 동봉 제외")
     args = parser.parse_args(argv)
 
-    summary = build_distribution(args.target, clean=args.clean, zip_output=args.zip)
+    summary = build_distribution(
+        args.target,
+        clean=args.clean,
+        zip_output=args.zip,
+        include_oauth=not args.no_oauth,
+    )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 

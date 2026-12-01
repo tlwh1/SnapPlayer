@@ -11,10 +11,12 @@ from scripts.build_dist import build_distribution
 
 def test_build_distribution_excludes_runtime_caches_and_includes_launchers(tmp_path: Path) -> None:
     target = tmp_path / "dist_snap"
-    summary = build_distribution(target)
+    summary = build_distribution(target, include_oauth=False)
 
     assert summary["file_count"] > 10
     assert summary["total_mb"] < 50.0  # 모델/가상환경 제외 순수 배포판 경량 검증
+    assert summary["oauth_bundled"] is False
+    assert not (target / "resources" / "youtube-oauth-client.json").exists()
 
     for required in (
         "install_snapplayer.bat",
@@ -48,3 +50,25 @@ def test_ensure_runtime_bin_on_path_prepends_directory(tmp_path: Path, monkeypat
     assert resolved in added
     assert os.environ["PATH"].split(os.pathsep)[0] == resolved
     _REGISTERED_RUNTIME_BINS.discard(resolved)
+
+
+def test_build_distribution_bundles_local_oauth_client_without_user_token(tmp_path: Path, monkeypatch) -> None:
+    import scripts.build_dist as bd
+
+    fake_root = tmp_path / "repo"
+    (fake_root / "api").mkdir(parents=True)
+    (fake_root / "core").mkdir(parents=True)
+    (fake_root / "ui").mkdir(parents=True)
+    (fake_root / "data" / "webview_profile").mkdir(parents=True)
+    (fake_root / "data" / "youtube-oauth-client.json").write_text('{"installed":{"client_id":"demo.apps.googleusercontent.com","client_secret":"sec"}}', encoding="utf-8")
+    (fake_root / "data" / "webview_profile" / "youtube-account.dpapi").write_bytes(b"secret-user-token")
+    (fake_root / "pyproject.toml").write_text('[project]\nname="snapplayer"\nversion="0.3.0"\n', encoding="utf-8")
+    (fake_root / "desktop_app.py").write_text("# stub\n", encoding="utf-8")
+
+    monkeypatch.setattr(bd, "ROOT_DIR", fake_root)
+    target = tmp_path / "dist_with_oauth"
+    summary = bd.build_distribution(target, include_oauth=True)
+
+    assert summary["oauth_bundled"] is True
+    assert (target / "resources" / "youtube-oauth-client.json").is_file()
+    assert not (target / "data" / "webview_profile" / "youtube-account.dpapi").exists()
