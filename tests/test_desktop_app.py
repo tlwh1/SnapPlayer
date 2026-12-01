@@ -265,3 +265,64 @@ def test_window_shutdown_records_environment_before_server_steps(monkeypatch, tm
     assert reloaded.get_player_split() == {"saved": True, "percent": 36.25}
     assert reloaded.save_player_split(None) is True
     assert reloaded.get_player_split() == {"saved": True, "percent": None}
+
+
+def test_system_runtime_revision_and_dev_reload_payload(monkeypatch, tmp_path: Path) -> None:
+    import json
+    import re
+    import server
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    health = client.get("/api/health").json()
+    assert health["started_at"] == server.SERVER_STARTED_AT
+    assert health["ui_rev"] == server.BOOT_CODE_REVISION["ui_rev"]
+    assert health["server_rev"] == server.BOOT_CODE_REVISION["server_rev"]
+
+    status = client.get("/api/system/status").json()
+    rt = status["runtime"]
+    assert rt["pid"] > 0
+    assert rt["server_rev"] == server.BOOT_CODE_REVISION["server_rev"]
+    assert rt["server_restart_needed"] is False
+    assert rt["ui_reload_needed"] is False
+
+    # 디스크 상 서버 파일이 변경된 경우 server_restart_needed가 True로 보고되어야 함
+    fake_boot = {**server.BOOT_CODE_REVISION, "server_rev": "deadbeef"}
+    monkeypatch.setattr(server, "BOOT_CODE_REVISION", fake_boot)
+    mismatch = client.get("/api/system/status").json()["runtime"]
+    assert mismatch["server_restart_needed"] is True
+
+    # DesktopAppSession._apply_development_reload()가 구조화된 JSON 지문을 sessionStorage에 기록하는지 검증
+    session = desktop_app.DesktopAppSession(window_state_path=tmp_path / "window_state.json")
+    session.server_pid = 1001
+    old_ui = (("ui/app.js", 1, 10),)
+    old_srv = (("server.py", 1, 10),)
+    old_launcher = (("desktop_app.py", 1, 10),)
+    new_ui = (("ui/app.js", 2, 12),)
+    session._loaded_code = (old_ui, old_srv, old_launcher)
+    monkeypatch.setattr(desktop_app, "_code_revision", lambda: (new_ui, old_srv, old_launcher))
+
+    evaluated_scripts: list[str] = []
+
+    class DummyWindow:
+        def evaluate_js(self, script: str):
+            evaluated_scripts.append(script)
+            if script.startswith("window.__snapPrepareDevReload"):
+                return True
+            return None
+
+    session.window = DummyWindow()
+    assert session._apply_development_reload() is True
+    reload_call = next(s for s in evaluated_scripts if "snapplayer.devReload" in s)
+    match = re.search(r"sessionStorage\.setItem\('snapplayer\.devReload',\s*(.+?)\);\s*\}", reload_call)
+    assert match is not None
+    payload = json.loads(json.loads(match.group(1)))
+    assert payload["uiChanged"] is True
+    assert payload["serverChanged"] is False
+    assert payload["launcherChanged"] is False
+    assert payload["prevPid"] == 1001
+    assert payload["nextUiRev"] and payload["nextUiRev"] != payload["prevUiRev"]
+
+    root_dir = Path(__file__).resolve().parent.parent
+    html = (root_dir / "ui" / "index.html").read_text(encoding="utf-8")
+    for elem_id in ("settingsRuntimePid", "settingsServerStartedAt", "settingsCodeRevision"):
+        assert f'id="{elem_id}"' in html

@@ -17,6 +17,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -122,6 +123,7 @@ from core.domain.models import (
 )
 from core.infra.asr.registry import AsrEngineRegistry
 from core.infra.asyncio_win_guard import install_proactor_connection_reset_filter
+from core.infra.code_revision import collect_code_revision, summarize_code_revision
 from core.infra.dictionary.lookup_service import DictionaryLookupService
 from core.infra.dictionary.vocabulary_repo import SqliteVocabularyRepository
 from core.infra.local_access import LocalAccessMiddleware
@@ -727,6 +729,8 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="SnapPlayer", version=APP_VERSION, lifespan=lifespan)
 app.add_middleware(LocalAccessMiddleware)
 ACTIVE_PORT = settings.substream_port
+SERVER_STARTED_AT = datetime.now(timezone.utc).isoformat(timespec="seconds")
+BOOT_CODE_REVISION = summarize_code_revision(collect_code_revision(BASE_DIR))
 UI_DIR = BASE_DIR / "ui"
 if UI_DIR.is_dir():
     app.mount("/static", NoCacheStaticFiles(directory=str(UI_DIR)), name="static")

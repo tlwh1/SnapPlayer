@@ -23,6 +23,7 @@ from api.schemas import (
 from config import save_runtime_prefs
 from config import APP_VERSION, ASR_PRESETS, BASE_DIR, LANGUAGE_MAP, RECOMMENDED_ASR_PRESET_BY_LANG
 from core.infra.asr.language_detector import build_auto_routing_summary
+from core.infra.code_revision import collect_code_revision, summarize_code_revision
 from core.runtime_env import get_gpu_status
 
 
@@ -113,11 +114,15 @@ def health_check() -> dict[str, Any]:
     """포트 충돌 방지 및 중복 실행 감지용 헬스체크 엔드포인트."""
     import server as srv
 
+    boot_rev = getattr(srv, "BOOT_CODE_REVISION", {})
     return {
         "ok": True,
         "app": "snapplayer",
         "port": srv.ACTIVE_PORT,
         "pid": os.getpid(),
+        "started_at": getattr(srv, "SERVER_STARTED_AT", ""),
+        "ui_rev": boot_rev.get("ui_rev", ""),
+        "server_rev": boot_rev.get("server_rev", ""),
     }
 
 
@@ -195,8 +200,23 @@ def system_status() -> dict[str, Any]:
     settings = srv.settings
     gpu = get_gpu_status()
     sample_file = BASE_DIR / "data" / "samples" / "test_200GANA_3min.mp4"
+    boot_rev = getattr(srv, "BOOT_CODE_REVISION", {})
+    disk_rev = summarize_code_revision(collect_code_revision(BASE_DIR))
     return {
         "app_version": APP_VERSION,
+        "runtime": {
+            "pid": os.getpid(),
+            "started_at": getattr(srv, "SERVER_STARTED_AT", ""),
+            "ui_rev": boot_rev.get("ui_rev", ""),
+            "disk_ui_rev": disk_rev["ui_rev"],
+            "server_rev": boot_rev.get("server_rev", ""),
+            "disk_server_rev": disk_rev["server_rev"],
+            "launcher_rev": boot_rev.get("launcher_rev", ""),
+            "disk_launcher_rev": disk_rev["launcher_rev"],
+            "ui_reload_needed": bool(boot_rev) and disk_rev["ui_rev"] != boot_rev.get("ui_rev", ""),
+            "server_restart_needed": bool(boot_rev) and disk_rev["server_rev"] != boot_rev.get("server_rev", ""),
+            "launcher_restart_needed": bool(boot_rev) and disk_rev["launcher_rev"] != boot_rev.get("launcher_rev", ""),
+        },
         "gpu": {
             "cuda_available": gpu.cuda_available,
             "device_name": gpu.device_name,

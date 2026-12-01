@@ -30,6 +30,7 @@ from console_launcher import (
     _write_json_atomic,
     _write_restart_sentinel,
 )
+from core.infra.code_revision import collect_code_revision, summarize_code_revision
 from core.infra.managed_process import close_process_job, start_owned_process
 from core.infra.port_helper import probe_app_health, resolve_server_port
 
@@ -187,28 +188,8 @@ def _reload_flag_path(state_root: Path, launcher_pid: int) -> Path:
 
 
 def _code_revision() -> tuple[tuple, tuple, tuple]:
-    """Track UI, server and launcher files independently without importing changed code."""
-    def revision(paths: Any, suffixes: set[str]) -> tuple:
-        result = []
-        for path in paths:
-            if path.suffix.lower() not in suffixes:
-                continue
-            try:
-                stat = path.stat()
-                result.append((str(path.relative_to(BASE_DIR)), stat.st_mtime_ns, stat.st_size))
-            except OSError:
-                continue
-        return tuple(sorted(result))
-
-    return (
-        revision((BASE_DIR / "ui").rglob("*"), {".html", ".css", ".js", ".svg", ".json"}),
-        revision(
-            [BASE_DIR / name for name in ("server.py", "config.py")] +
-            [path for folder in ("api", "core") for path in (BASE_DIR / folder).rglob("*.py")],
-            {".py"},
-        ),
-        revision((BASE_DIR / name for name in ("desktop_app.py", "console_launcher.py")), {".py"}),
-    )
+    """UI, 서버(api/core/config/server), 데스크톱 런처 파일 상태를 각각 수집합니다."""
+    return collect_code_revision(BASE_DIR)
 
 
 def _write_takeover_flag(state_root: Path, launcher_pid: int | None) -> None:
@@ -652,10 +633,14 @@ class DesktopAppSession:
         if window is None:
             return False
         updated = _code_revision()
+        ui_changed = updated[0] != self._loaded_code[0]
         needs_server = updated[1] != self._loaded_code[1] or self._reload_server_failed
         needs_launcher = updated[2] != self._loaded_code[2]
+        prev_pid = self.server_pid
+        prev_summary = summarize_code_revision(self._loaded_code)
+        next_summary = summarize_code_revision(updated)
         if needs_server and self.server_proc is None and not self._reload_server_failed:
-            window.evaluate_js('window.__snapDevReloadNotice?.("서버 코드 적용은 --restart로 다시 실행해 주세요.")')
+            window.evaluate_js('window.__snapDevReloadNotice?.("서버 코드 적용은 --restart로 다시 실행해 주세요.", { isError: true })')
             return True
         if window.evaluate_js(f"window.__snapPrepareDevReload?.({str(needs_server).lower()})") is not True:
             return False
@@ -682,10 +667,31 @@ class DesktopAppSession:
                 self._reload_server_failed = False
             self._loaded_code = (updated[0], updated[1], self._loaded_code[2])
             self._skip_next_loaded_focus = True
-            notice = ("화면을 초기화했습니다. 창 실행 코드 변경은 --restart가 필요합니다."
-                      if needs_launcher else "화면을 초기화하고 최신 코드를 불러왔습니다.")
+            if needs_launcher:
+                notice = "화면을 초기화했습니다. 창 실행 코드 변경은 --restart가 필요합니다."
+            elif needs_server and ui_changed:
+                notice = "서버 재시작과 화면 새로고침으로 최신 코드를 적용했습니다."
+            elif needs_server:
+                notice = "서버를 재시작해 백엔드 최신 코드를 적용했습니다."
+            elif ui_changed:
+                notice = "화면 코드를 새로 불러와 UI 변경을 적용했습니다."
+            else:
+                notice = "변경된 파일이 없어 현재 화면만 초기화했습니다."
+            reload_payload = {
+                "message": notice,
+                "uiChanged": bool(ui_changed),
+                "serverChanged": bool(needs_server),
+                "launcherChanged": bool(needs_launcher),
+                "prevPid": prev_pid,
+                "nextPid": self.server_pid,
+                "prevUiRev": prev_summary["ui_rev"],
+                "nextUiRev": next_summary["ui_rev"],
+                "prevServerRev": prev_summary["server_rev"],
+                "nextServerRev": next_summary["server_rev"],
+                "refreshedAt": time.time(),
+            }
             window.evaluate_js(
-                f"try {{ sessionStorage.setItem('snapplayer.devReload', {json.dumps(notice, ensure_ascii=False)}); }} "
+                f"try {{ sessionStorage.setItem('snapplayer.devReload', {json.dumps(json.dumps(reload_payload, ensure_ascii=False), ensure_ascii=False)}); }} "
                 "finally { location.reload(); }"
             )
         except Exception:

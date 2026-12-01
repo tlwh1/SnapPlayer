@@ -3943,12 +3943,51 @@ async function checkFfmpegFor(action, { notify = true } = {}) {
   return false;
 }
 
+function formatRuntimeCodeRevisionText(runtime) {
+  if (!runtime || typeof runtime !== "object") return "—";
+  const uiRev = String(runtime.ui_rev || "").slice(0, 6) || "—";
+  const srvRev = String(runtime.server_rev || "").slice(0, 6) || "—";
+  const flags = [];
+  if (runtime.launcher_restart_needed) flags.push("런처 --restart 필요");
+  if (runtime.server_restart_needed) flags.push("서버 재시작 필요");
+  if (runtime.ui_reload_needed) flags.push("화면 새로고침 필요");
+  const statusTag = flags.length ? flags.join(" · ") : "최신 일치";
+  return `UI ${uiRev} · Server ${srvRev} (${statusTag})`;
+}
+
+function updateAboutRuntimeInfo(runtime) {
+  if (!runtime || typeof runtime !== "object") return;
+  const pidEl = el("settingsRuntimePid");
+  if (pidEl) {
+    pidEl.textContent = runtime.pid ? String(runtime.pid) : "—";
+  }
+  const startedEl = el("settingsServerStartedAt");
+  if (startedEl) {
+    if (runtime.started_at) {
+      const parsed = Date.parse(runtime.started_at);
+      startedEl.textContent = Number.isFinite(parsed)
+        ? new Date(parsed).toLocaleString("ko-KR")
+        : String(runtime.started_at);
+    } else {
+      startedEl.textContent = "—";
+    }
+  }
+  const revEl = el("settingsCodeRevision");
+  if (revEl) {
+    revEl.textContent = formatRuntimeCodeRevisionText(runtime);
+  }
+}
+
 async function loadSystemStatus() {
   try {
     const res = await fetch("/api/system/status");
     const data = await res.json();
 
     updateSystemInfo(data);
+    updateAboutRuntimeInfo(data.runtime);
+    if (typeof window.__snapFinalizeDevReloadCheck === "function") {
+      window.__snapFinalizeDevReloadCheck(data.runtime);
+    }
     const versionLabel = el("settingsAppVersion");
     if (versionLabel && data.app_version) versionLabel.textContent = `v${data.app_version}`;
 
@@ -13960,7 +13999,15 @@ window.SubstreamLexicon?.initLexiconManager?.({
 // ============================================================================
 let devReloadWaiting = false;
 let devReloadReady = false;
-window.__snapDevReloadNotice = message => console.info("코드 새로고침", message);
+let pendingDevReloadPayload = null;
+window.__snapDevReloadNotice = (message, opts = {}) => {
+  const text = String(message || "").trim();
+  if (!text) return;
+  console.info("코드 새로고침", text);
+  if (typeof showToast === "function") {
+    showToast(opts.title || "코드 새로고침", text, Boolean(opts.isError));
+  }
+};
 window.__snapPrepareDevReload = needsServer => {
   if (devReloadReady) return true;
   const settings = el("settingsModal");
@@ -14003,12 +14050,66 @@ window.__snapDeferDevReload = () => {
 window.__snapCancelDevReload = message => {
   devReloadWaiting = devReloadReady = false;
   document.body.inert = false;
-  window.__snapDevReloadNotice(message);
+  window.__snapDevReloadNotice(message, { title: "코드 새로고침 실패", isError: true });
+};
+window.__snapVerifyDevReloadPayload = (payload, runtime) => {
+  if (!payload) return null;
+  if (typeof payload === "string") {
+    return { title: "코드 새로고침", body: payload, isError: false };
+  }
+  const serverMismatch = Boolean(
+    runtime && (runtime.server_restart_needed || (payload.nextServerRev && runtime.server_rev && runtime.server_rev !== payload.nextServerRev))
+  );
+  const pidText = payload.serverChanged && payload.prevPid && runtime?.pid
+    ? `PID ${payload.prevPid}→${runtime.pid}`
+    : runtime?.pid ? `PID ${runtime.pid}` : "";
+  const uiTag = (runtime?.ui_rev || payload.nextUiRev || "").slice(0, 6);
+  const srvTag = (runtime?.server_rev || payload.nextServerRev || "").slice(0, 6);
+  const revParts = [uiTag ? `UI ${uiTag}` : "", srvTag ? `Server ${srvTag}` : "", pidText].filter(Boolean);
+  const detailLine = revParts.length ? ` (${revParts.join(" · ")})` : "";
+  if (serverMismatch) {
+    return {
+      title: "서버 코드 불일치 감지",
+      body: `서버가 이전 리비전(${srvTag || "unknown"})으로 응답했습니다. start_snapplayer.bat --restart로 다시 시작해 주세요.`,
+      isError: true,
+    };
+  }
+  if (payload.launcherChanged) {
+    return {
+      title: "화면 갱신 · 런처 재시작 필요",
+      body: `${payload.message}${detailLine}`,
+      isError: true,
+    };
+  }
+  return {
+    title: "코드 갱신 확인됨",
+    body: `${payload.message}${detailLine}`,
+    isError: false,
+  };
+};
+window.__snapFinalizeDevReloadCheck = runtime => {
+  if (!pendingDevReloadPayload) return;
+  const payload = pendingDevReloadPayload;
+  pendingDevReloadPayload = null;
+  const verdict = window.__snapVerifyDevReloadPayload(payload, runtime);
+  if (verdict) {
+    window.__snapDevReloadNotice(verdict.body, { title: verdict.title, isError: verdict.isError });
+  }
 };
 try {
-  const reloadMessage = sessionStorage.getItem("snapplayer.devReload");
+  const rawReload = sessionStorage.getItem("snapplayer.devReload");
   sessionStorage.removeItem("snapplayer.devReload");
-  if (reloadMessage) window.__snapDevReloadNotice(reloadMessage);
+  if (rawReload) {
+    try {
+      const parsed = JSON.parse(rawReload);
+      pendingDevReloadPayload = parsed && typeof parsed === "object" ? parsed : rawReload;
+    } catch {
+      pendingDevReloadPayload = rawReload;
+    }
+    setTimeout(() => {
+      if (pendingDevReloadPayload) window.__snapFinalizeDevReloadCheck(null);
+    }, 2500);
+  }
 } catch {}
 
 window.__snapDesktopUpdateShutdown = function __snapDesktopUpdateShutdown(payload) {
