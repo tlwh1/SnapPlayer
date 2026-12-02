@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.3.2 · Created by SnapSketch** · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
+**v0.4.0 · Created by SnapSketch** · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Download%20ZIP)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -11,7 +11,7 @@
 
 > **Watch English, Japanese, and multilingual videos with dual AI subtitles, click any line in the feed to jump or edit translations live, and turn on Korean AI dubbing with background-music preservation — running locally on your Windows PC.**
 >
-> *Active Preview (`v0.3.x`): SnapPlayer is under active pre-1.0 development. Features, defaults, and model presets continue to evolve.*
+> *Active Preview (`v0.4.x`): SnapPlayer is under active pre-1.0 development. Features, defaults, and model presets continue to evolve.*
 
 **[Download Windows ZIP (Latest Release)](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1-Minute Setup Guide](docs/SETUP.md)** · **[Product Page](https://tlwh1.github.io/SnapPlayer/)**
 
@@ -103,7 +103,7 @@ Model weights, SQLite caches, and runtime tools stay inside `data/` and are excl
 | Document | Audience | Summary |
 | :--- | :--- | :--- |
 | [Windows Setup Guide](docs/SETUP.md) | Users · Developers | Prerequisites, ZIP & manual install, first-run model bundles, YouTube OAuth, `--refresh` workflow |
-| [Changelog](CHANGELOG.md) | All | Version history and release notes (`v0.3.2`) |
+| [Changelog](CHANGELOG.md) | All | Version history and release notes (`v0.4.0`) |
 | [Third-Party Notices](THIRD_PARTY_NOTICES.md) | Legal · Distribution | Licenses for bundled assets in `ui/vendor/` and upstream runtime components |
 | [Architecture Guide](https://github.com/tlwh1/SnapPlayer/blob/main/docs/ARCHITECTURE.md) | Contributors · Architects | 5-layer architecture, End-to-End AI pipeline, ABC extension contracts, VRAM budget matrix |
 | [Maintenance Handbook](https://github.com/tlwh1/SnapPlayer/blob/main/docs/MAINTENANCE.md) | Maintainers | Quality rules, option checklist, cross-locale/offline CI guards, troubleshooting |

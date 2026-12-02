@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.3.2 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
+**v0.4.0 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -10,7 +10,7 @@
 
 > **영어·일본어 등 해외 영상을 한국어 이중 자막으로 보다가, 같은 화면에서 문장을 클릭해 이동·교정하고 필요할 때 배경음을 살린 한국어 AI 더빙까지 바로 켜는 Windows 로컬 미디어 스튜디오입니다.**
 >
-> *개발 진행 중 (`v0.3.x` Pre-1.0): 정식 `1.0.0` 출시 전까지 기능과 기본 설정이 빠르게 개선·변경될 수 있습니다.*
+> *개발 진행 중 (`v0.4.x` Pre-1.0): 정식 `1.0.0` 출시 전까지 기능과 기본 설정이 빠르게 개선·변경될 수 있습니다.*
 
 **[Windows 최신 ZIP 다운로드](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1분 설치 · 첫 실행 가이드](docs/SETUP.md)** · **[제품 소개 페이지](https://tlwh1.github.io/SnapPlayer/)**
 
@@ -45,7 +45,7 @@ cd SnapPlayer
 - **로컬 AI 모델 번들 (`더보기 → 모델 관리`)**:
   - **`경량 AI 패키지 (Lite · ~6.82 GB, 4GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`
   - **`표준 AI 패키지 (Standard · ~11.75 GB, 10GB+ VRAM)`**: 위 구성 + `Qwen3-4B-Instruct` 요약 사이드카 + `Index-Translate 9B`
-- **UI 언어 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반 → 언어 및 지역**에서 `auto`·한국어·English를 전환하고, **프로그램 정보** 탭에서 앱 버전(`v0.3.2`)과 GPU/런타임 상태를 다국어로 확인합니다.
+- **UI 언어 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반 → 언어 및 지역**에서 `auto`·한국어·English를 전환하고, **프로그램 정보** 탭에서 앱 버전(`v0.4.0`)과 GPU/런타임 상태를 다국어로 확인합니다.
 
 ---
 
@@ -139,7 +139,7 @@ cd SnapPlayer
 $env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 Get-ChildItem -Path ui -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
-.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.3.2-win64-src.zip --no-oauth
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.4.0-win64-src.zip --no-oauth
 ```
 
 ## 라이선스 및 상용 이용

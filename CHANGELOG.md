@@ -5,6 +5,27 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## [0.4.0] - 2026-12-02
+
+### 추가 (Added)
+- **다국어 혼용(`mixed`) 모드 및 Windows 시스템 언어 연동 자동 출력** ([`core/service/live_player_service.py`](core/service/live_player_service.py), [`core/service/pipeline_service.py`](core/service/pipeline_service.py), [`core/service/translation_helper.py`](core/service/translation_helper.py), [`core/infra/translation/pipeline_variants.py`](core/infra/translation/pipeline_variants.py)):
+  - 다국어 혼용 영상에서 세그먼트별 언어를 판별해 목표 언어와 동일한 구간은 번역기를 거치지 않고 선택적으로 패스스루하며, Windows 시스템 로케일과 연동된 자동 출력 언어 선택 및 일본어·중국어·프랑스어 등 다국어 공통/언어별 파이프라인 분리를 구현했습니다.
+- **영·일 단문 `O(1)` 번역 바이패스 & 유휴 GPU VRAM 자동 회수 (`gpu_idle_reclaimer`)** ([`core/infra/translation/short_utterance_bypass.py`](core/infra/translation/short_utterance_bypass.py), [`core/service/gpu_idle_reclaimer.py`](core/service/gpu_idle_reclaimer.py)):
+  - 고빈도 감탄사/단문(전각 부호 `？/！/～`·존대/반말·용어집 가드 포함)을 LLM 큐 없이 `0ms` 즉시 치환하고, 동일 언어·무발화 구간에서는 `llama-server` 기동을 지연하며 유휴 GPU 모델(보조 `60s` / 주력 `180s`)을 자동 회수합니다.
+- **개발자 전용 로컬 관제 대시보드 (`open_dev_dashboard.bat`)** ([`scripts/dev_dashboard.py`](scripts/dev_dashboard.py), 배포본 미포함).
+
+### 개선 (Improved)
+- **번역·더빙 효율화 & Supertonic-3 발화 길이 정밀 보정** ([`core/infra/translation/prompt_utils.py`](core/infra/translation/prompt_utils.py), [`core/infra/tts/supertonic_adapter.py`](core/infra/tts/supertonic_adapter.py)):
+  - 더빙 ON 시 후속 무음 공백(최대 `0.65s`)을 반영한 1-Pass 길이 힌트(`spoken_budget`)와 Supertonic-3 초단음절·단문 2구간 길이 예측 모델로 영어 5장르(10분) 기준 총 번역 시간 `-19.1%`, 고배속(1.5x+) `-57.1%`, 예측 MAE `-55.0%`(`0.151s -> 0.068s`), 일본어 MAE `-64.8%`(`0.227s -> 0.080s`)를 달성했습니다.
+- **`FireRedVAD` 희소 보컬 분리 & 중간 무손실 PCM WAV 직결** ([`core/service/vocal_separation_service.py`](core/service/vocal_separation_service.py), [`core/infra/media/vocal_separator.py`](core/infra/media/vocal_separator.py)):
+  - 활성 발화 구간만 패킹해 `HTDemucs`를 실행하고 중간 부분 청크는 무손실 WAV + 메모리 NumPy PCM 크로스페이드(`_crossfade_wav_files`)로 병합해 GPU 분리 소요 시간을 최대 `-64.9%` 단축했습니다.
+
+### 수정 (Fixed)
+- **보이스제거 영상 전환 선점·실시간 재생 우선순위 스케줄링 & 프론트 이중 시작 차단** ([`core/runtime_env.py`](core/runtime_env.py), [`core/service/vocal_separation_service.py`](core/service/vocal_separation_service.py), [`core/service/summary_service.py`](core/service/summary_service.py), [`core/service/batch_queue_service.py`](core/service/batch_queue_service.py), [`api/routers/audio.py`](api/routers/audio.py), [`ui/modules/bgm-preserver.js`](ui/modules/bgm-preserver.js)):
+  - 영상 전환 시 기존 음원 분리·FFmpeg 작업을 즉시 선점 취소(`preempt_other_active`, `~0.9ms`), 긴급 BGM(`bgm_ahead < 28s`) 2차 롤링 청크 `20s` 분할, 선행 자막(`15s`)·배경 요약/배치 큐 간 `wait_for_live_gpu_priority()` 상호 양보, 프론트 `startingInFlightKey` 중복 시작 차단 및 종료 6초 전 `350ms` 고속 폴링을 적용해 18초 프리뷰 이후 원음 재노출 병목을 해소했습니다.
+
+---
+
 ## [0.3.2] - 2026-12-01
 
 ### 개선 (Improved)
