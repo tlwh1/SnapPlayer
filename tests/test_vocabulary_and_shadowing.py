@@ -212,18 +212,19 @@ def test_fullscreen_shadowing_and_vocab_ui_wiring() -> None:
     assert "function showAppAlert(" in js
     assert re.search(r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(", js) is None
 
-    # 좌상단 브랜드 초기화 및 HUD 내장(자막·AI 더빙·화질) + 시크바 상단 챕터 + 하단 단일 1줄(영상 정보 좌 ↔ 쉐도잉·A/B 우) 구조 검증
+    # 좌상단 브랜드 초기화 및 단일 통합 플레이어 도킹 바(시크/버퍼 레일 + AI 챕터 + 상태 + CC/더빙/보컬/화질) + 하단 단일 1줄 구조 검증
     assert 'id="brandResetBtn"' in html
     assert "async function resetWorkspaceToInitial()" in js
     assert "preview-row-single" in html
-    assert html.index("liveHudCaptionPopover") < html.index("liveHudTtsPopover") < html.index("liveWorkProgressWrap")
-    assert html.index("liveWorkProgressWrap") < html.index("liveStatusMessage") < html.index("liveChapterWrap") < html.index("bufferTimeline")
-    assert html.index("bufferTimeline") < html.index("preview-row-view-start") < html.index("liveMediaMetaBar")
+    assert html.index("liveStageViewport") < html.index("liveHudCaptionPopover") < html.index("liveHudTtsPopover") < html.index("livePlayerHud")
+    assert html.index("livePlayerHud") < html.index("liveHudSeekBar") < html.index("bufferTimeline") < html.index("liveWorkProgressWrap")
+    assert html.index("liveWorkProgressWrap") < html.index("liveChapterWrap") < html.index("liveStatusMessage") < html.index("liveBgmStatusChip")
+    assert html.index("liveBgmStatusChip") < html.index("preview-row-view-start") < html.index("liveMediaMetaBar")
     assert html.index("liveMediaMetaBar") < html.index("preview-row-view-end") < html.index("study-ctrl-bar")
     assert html.index("study-ctrl-bar") < html.index("shadowing-ctrl-group") < html.index("ab-loop-group")
     assert "margin-left: auto;\n  justify-content: flex-end;" in css
-    chapter_css_block = css.split(".live-head-main .chapter-control-wrap {", 1)[1].split("}", 1)[0]
-    assert "margin-left: auto;" in chapter_css_block
+    center_chapter_css_block = css.split(".cp-controls-center .chapter-control-wrap {", 1)[1].split("}", 1)[0]
+    assert "flex: 0 1 260px;" in center_chapter_css_block
 
     # AI 더빙 서브컨트롤 비활성화(dim) 유지 계약: 언체크 시 숨김이 아닌 is-disabled 스타일 적용
     assert 'id="liveTtsSubControls"' in html

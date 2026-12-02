@@ -2643,3 +2643,73 @@ test("bgm-preserver deduplicates concurrent start calls, sends playback_sec quer
     ctrl.destroy();
   }
 });
+
+test("unified HUD stays visible while docked and reveals only on bottom-hotzone hover in fullscreen", async () => {
+  const { ctx, elements } = bootUiRuntime();
+  const getEl = (id) => ctx.document.getElementById(id);
+  const stage = getEl("liveVideoStage");
+  const hud = getEl("livePlayerHud");
+  const liveVideo = getEl("liveVideo");
+  const chapterMenu = getEl("liveChapterMenu");
+  const mixerPop = getEl("liveTtsMixerPopover");
+  const captionPop = getEl("liveHudCaptionPopover");
+  const ttsPop = getEl("liveHudTtsPopover");
+  const speedPop = getEl("liveHudSpeedPopover");
+  mixerPop.classList.add("hidden");
+  captionPop.classList.add("hidden");
+  ttsPop.classList.add("hidden");
+  speedPop.classList.add("hidden");
+  chapterMenu.classList.add("hidden");
+  stage.classList.remove("is-empty", "is-pseudo-fullscreen", "is-stage-fullscreen", "is-hud-hidden");
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 720, right: 1280, bottom: 720 });
+  hud.contains = () => false;
+
+  liveVideo.paused = false;
+  liveVideo.ended = false;
+  liveVideo.duration = 120;
+  liveVideo.currentTime = 10;
+
+  const scheduled = [];
+  ctx.setTimeout = (fn, delay) => {
+    const id = scheduled.length + 1;
+    scheduled.push({ id, fn, delay, cleared: false });
+    return id;
+  };
+  ctx.clearTimeout = (id) => {
+    const found = scheduled.find((t) => t.id === id);
+    if (found) found.cleared = true;
+  };
+
+  ctx.setupCustomPlayerHud(liveVideo);
+
+  // 1) 비풀화면(도킹 바): 재생 중 mouseleave/mousemove에도 is-hud-hidden 이 붙지 않음
+  stage.listeners.get("mouseleave")[0]({});
+  stage.listeners.get("mousemove")[0]({ clientY: 200, target: stage });
+  assert.equal(stage.classList.contains("is-hud-hidden"), false);
+
+  // 2) 풀화면 전환 후 타이머 만료 시 자동 숨김, 중앙 마우스 이동(clientY=200)으로는 재노출되지 않음
+  stage.classList.add("is-pseudo-fullscreen", "is-stage-fullscreen");
+  ctx.__syncHudModeForFullscreen();
+  const fsTimer = scheduled.filter((t) => !t.cleared).at(-1);
+  assert.ok(fsTimer);
+  fsTimer.fn();
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
+
+  stage.listeners.get("mousemove")[0]({ clientY: 200, target: stage });
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
+
+  // 3) 풀화면 하단 136px 핫존(clientY=660) 마우스 호버 시 즉시 표시
+  stage.listeners.get("mousemove")[0]({ clientY: 660, target: stage });
+  assert.equal(stage.classList.contains("is-hud-hidden"), false);
+
+  // 4) 챕터 메뉴 오픈 중에는 자동 숨김이 잠기고, 닫고 풀화면 해제 시 항상 도킹 표시로 복귀
+  scheduled.length = 0;
+  chapterMenu.classList.remove("hidden");
+  ctx.__scheduleCustomHudHide();
+  assert.equal(scheduled.filter((t) => !t.cleared).length, 0);
+  chapterMenu.classList.add("hidden");
+  stage.classList.remove("is-pseudo-fullscreen", "is-stage-fullscreen");
+  stage.classList.add("is-hud-hidden");
+  ctx.__syncHudModeForFullscreen();
+  assert.equal(stage.classList.contains("is-hud-hidden"), false);
+});

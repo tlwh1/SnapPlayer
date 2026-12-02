@@ -144,19 +144,26 @@ def test_index_serves_html() -> None:
     assert 'id="liveHudCaptionPopover"' in resp.text
     assert 'id="liveHudTtsGroup"' in resp.text
     assert 'id="liveHudTtsPopover"' in resp.text
-    hud_block = resp.text.split('id="livePlayerHud"', 1)[1].split('id="liveSubtitleOverlay"', 1)[0]
+    viewport_block = resp.text.split('id="liveStageViewport"', 1)[1].split('id="livePlayerHud"', 1)[0]
+    assert 'id="liveSubtitleOverlay"' in viewport_block
+    assert 'id="liveHudCaptionPopover"' in viewport_block
+    assert 'id="liveHudTtsPopover"' in viewport_block
+    hud_block = resp.text.split('id="livePlayerHud"', 1)[1].split('id="playerBottomToolbar"', 1)[0]
+    assert 'id="bufferTimeline"' in hud_block
+    assert 'id="liveWorkProgressWrap"' in hud_block
+    assert 'id="liveHeaderTitle"' in hud_block
+    assert 'id="liveStatusMessage"' in hud_block
+    assert 'id="liveChapterWrap"' in hud_block
+    assert 'id="liveBgmStatusChip"' in hud_block
     assert 'id="liveQualityWrap"' in hud_block
     assert 'id="liveHudCaptionGroup"' in hud_block
     assert 'id="liveHudTtsGroup"' in hud_block
-    progress_block = resp.text.split('id="liveWorkProgressWrap"', 1)[1].split('id="bufferTimeline"', 1)[0]
-    assert 'id="liveHeaderTitle"' in progress_block
-    assert 'id="liveStatusMessage"' in progress_block
-    assert 'id="liveChapterWrap"' in progress_block
     toolbar_block = resp.text.split('preview-toolbar-live', 1)[1].split('playerTranscriptPanel', 1)[0]
     assert "preview-row-single" in toolbar_block
     assert 'id="liveMediaMetaBar"' in toolbar_block
     assert 'class="study-ctrl-bar"' in toolbar_block
     assert 'id="liveChapterWrap"' not in toolbar_block
+    assert 'id="liveBgmStatusChip"' not in toolbar_block
     assert 'id="liveQualityWrap"' not in toolbar_block
     assert 'id="liveOverlayMode"' not in toolbar_block
     assert 'id="liveTtsGroup"' not in toolbar_block
@@ -846,7 +853,8 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
 
     assert ".app-shell.is-wide-mode .topbar" in css
     assert ".cp-hud" in css
-    assert ".live-video-stage.is-empty:hover .cp-hud" in css
+    assert ".live-video-stage:fullscreen.is-empty:hover .cp-hud" in css
+    assert ".cp-seek-buffer-overlay" in css
     assert ".buffer-panel.is-completed .live-work-head" in css
     assert "liveBufferedPill" not in html
     assert "liveWorkElapsed" not in html

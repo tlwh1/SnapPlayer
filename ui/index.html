@@ -6,7 +6,7 @@
   <title>SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
-  <link rel="stylesheet" href="/static/style.css?v=20261201_9">
+  <link rel="stylesheet" href="/static/style.css?v=20261202_2">
   <link rel="stylesheet" href="/static/channel-library.css?v=11">
 </head>
 <body>
@@ -351,7 +351,8 @@
         <div class="panel player-stage-panel">
           <div id="liveDropZone" class="live-drop-stage-wrap">
             <div id="liveVideoStage" class="video-stage live-video-stage is-empty">
-              <video id="liveVideo" preload="metadata" playsinline></video>
+              <div id="liveStageViewport" class="live-stage-viewport">
+                <video id="liveVideo" preload="metadata" playsinline></video>
               <canvas id="liveSwapSnapshotCanvas" class="video-swap-snapshot hidden" aria-hidden="true"></canvas>
               <audio id="livePairedAudio" preload="auto"></audio>
               <div
@@ -419,143 +420,6 @@
               </div>
               <div id="liveStageVolumeOsd" class="cp-volume-osd hidden" aria-live="polite" aria-hidden="true">
                 <span id="liveStageVolumeOsdText">음량 100%</span>
-              </div>
-              <div id="livePlayerHud" class="cp-hud">
-                <div id="liveHudSeekBar" class="cp-seek-bar" role="slider" tabindex="0" aria-label="영상 재생 위치 탐색" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                  <div class="cp-seek-track">
-                    <div id="liveHudSeekBuffered" class="cp-seek-buffered"></div>
-                    <div id="liveHudSeekFill" class="cp-seek-fill"></div>
-                    <div id="liveHudSeekChapterHover" class="cp-seek-chapter-hover hidden" aria-hidden="true"></div>
-                  </div>
-                  <div id="liveHudSeekChapters" class="cp-seek-chapters" aria-hidden="true"></div>
-                  <div id="liveHudSeekThumb" class="cp-seek-thumb"></div>
-                  <div id="liveHudSeekTooltip" class="cp-seek-tooltip hidden" aria-hidden="true">
-                    <span id="liveHudSeekTooltipTime">00:00</span>
-                    <span id="liveHudSeekTooltipSource" class="cp-seek-tooltip-source"></span>
-                    <span id="liveHudSeekTooltipChapter" class="cp-seek-tooltip-chapter"></span>
-                  </div>
-                </div>
-                <div id="liveStageActions" class="cp-controls-row">
-                  <div class="cp-controls-left">
-                    <button id="liveHudPlayBtn" type="button" class="cp-btn cp-play-btn" title="재생 / 일시정지 (Space, K)" aria-label="재생 / 일시정지">
-                      <svg class="ui-ico ico-play" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                      <svg class="ui-ico ico-pause hidden" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
-                    </button>
-                    <div id="liveStageAudioCtrl" class="stage-inline-audio cp-audio-ctrl" title="볼륨 및 음소거 · 휠 또는 ↑/↓ 키로 조절 (유튜브 HD 분리 음성에서도 항상 동작)">
-                      <button
-                        id="liveStageMuteBtn"
-                        type="button"
-                        class="stage-inline-btn cp-btn"
-                        title="음소거 토글 (단축키 M)"
-                        aria-label="음소거 토글"
-                      >
-                        <svg class="ui-ico ico-vol-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-                        <svg class="ui-ico ico-vol-off hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-                      </button>
-                      <input
-                        id="liveStageVolume"
-                        type="range"
-                        class="stage-inline-vol-range cp-vol-range"
-                        min="0"
-                        max="100"
-                        step="1"
-                        value="100"
-                        aria-label="음량 조절"
-                      />
-                      <span id="liveStageVolumePct" class="cp-vol-pct">100%</span>
-                    </div>
-                    <span id="liveHudTime" class="cp-time">00:00 / 00:00</span>
-                  </div>
-                  <div class="cp-controls-right">
-                    <div id="liveHudCaptionGroup" class="cp-caption-split">
-                      <button
-                        id="liveHudCaptionBtn"
-                        type="button"
-                        class="cp-btn cp-pill-btn cp-cc-toggle-btn is-active"
-                        title="영상 자막 켜기/끄기 (단축키 C · 우클릭 시 모드 전환 B)"
-                        aria-pressed="true"
-                      >CC · 번역</button>
-                      <button
-                        id="liveHudCaptionModeBtn"
-                        type="button"
-                        class="cp-btn cp-pill-btn cp-cc-menu-btn"
-                        title="자막 모드·크기 메뉴 열기 (우클릭·휠·단축키 B: 번역/원문/원+번 순환)"
-                        aria-label="자막 모드 및 크기 메뉴"
-                        aria-haspopup="dialog"
-                        aria-expanded="false"
-                      >▾</button>
-                    </div>
-                    <div id="liveHudTtsGroup" class="cp-caption-split cp-tts-split">
-                      <button
-                        id="liveHudTtsBtn"
-                        type="button"
-                        class="cp-btn cp-pill-btn cp-cc-toggle-btn cp-tts-toggle-btn"
-                        title="실시간 한국어 AI 더빙 켜기/끄기 (우클릭 시 설정 메뉴)"
-                        aria-pressed="false"
-                      >
-                        <span
-                          id="liveTtsStatusBadge"
-                          class="tts-status-indicator"
-                          data-phase="idle"
-                          role="status"
-                          aria-live="polite"
-                          aria-label="더빙 대기"
-                          title="더빙 대기"
-                        >
-                          <span class="tts-status-dot" aria-hidden="true"></span>
-                          <span class="tts-status-eq" aria-hidden="true"><i></i><i></i><i></i></span>
-                          <span class="tts-status-spinner" aria-hidden="true"></span>
-                          <span class="tts-status-err-mark" aria-hidden="true">!</span>
-                        </span>
-                        <span id="liveHudTtsLabel">한국어 더빙</span>
-                        <span id="liveHudTtsSwitch" class="cp-tts-switch" aria-hidden="true">끔</span>
-                      </button>
-                      <button
-                        id="liveHudTtsMenuBtn"
-                        type="button"
-                        class="cp-btn cp-pill-btn cp-cc-menu-btn"
-                        title="AI 더빙 엔진·성우·속도·믹서 설정 열기"
-                        aria-label="AI 더빙 설정 메뉴"
-                        aria-haspopup="dialog"
-                        aria-expanded="false"
-                      >▾</button>
-                      <span id="liveHudTtsPreparing" class="cp-tts-preparing hidden" aria-label="음성 준비 중">음성 준비 중</span>
-                    </div>
-                    <label id="liveQualityWrap" class="cp-quality-wrap hidden" title="유튜브 화질 설정 (자동 전환 또는 수동 고정)">
-                      <select id="liveQualitySelect" class="cp-pill-select" aria-label="유튜브 재생 화질">
-                        <option value="auto" selected>자동 · 최적</option>
-                      </select>
-                      <span id="liveQualityBadge" class="quality-badge cp-quality-badge hidden">360p</span>
-                    </label>
-                    <button id="liveHudSpeedBtn" type="button" class="cp-btn cp-pill-btn" aria-haspopup="dialog" aria-expanded="false" title="재생 배속 세부 조절 (클릭: 배속 패널 · 휠: 0.05x 미세 조절 · 우클릭: 1.0x)">1.0x</button>
-                    <span class="cp-hud-sep" aria-hidden="true"></span>
-                    <button id="livePipBtn" type="button" class="cp-btn cp-view-btn hidden" title="작은 창(PiP) 모드 (단축키 P)" aria-label="작은 창 모드">
-                      <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="10" width="8" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
-                    </button>
-                    <div class="cp-fullscreen-actions">
-                      <button
-                        id="liveInlineFullscreenBtn"
-                        type="button"
-                        class="stage-inline-fs-btn cp-btn cp-fs-btn"
-                        title="자막 포함 전체화면 (단축키 F)"
-                        aria-label="자막 포함 전체화면 전환"
-                        aria-pressed="false"
-                      >
-                        <svg class="ui-ico ico-fs-enter" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-                        <svg class="ui-ico ico-fs-exit hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="10" y1="14" x2="3" y2="21"/></svg>
-                      </button>
-                      <span class="cp-hud-sep fullscreen-transcript-separator" aria-hidden="true"></span>
-                      <button id="fullscreenTranscriptToggleBtn" type="button" class="cp-btn player-transcript-toggle fullscreen-transcript-control"
-                              title="자막 패널 열기 (단축키 T)" aria-label="자막 패널" aria-controls="playerTranscriptPanel" aria-expanded="false">
-                        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M14 4v16"/>
-                          <path class="transcript-toggle-open" d="m9.5 9-3 3 3 3"/>
-                          <path class="transcript-toggle-close" d="M6.5 9l3 3-3 3M17 9h2m-2 3h2m-2 3h2"/>
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-                </div>
               </div>
               <div id="liveHudCaptionPopover" class="cp-caption-popover hidden" role="dialog" aria-label="플레이어 자막 빠른 설정">
                 <div class="cp-caption-pop-row cp-pop-head-row">
@@ -686,81 +550,213 @@
               </div>
               <div id="fullscreenTranscriptDock" class="fullscreen-transcript-dock" hidden></div>
               <div class="drop-overlay-hint">여기에 영상 파일을 놓으면 바로 재생됩니다</div>
-            </div>
-          </div>
-
-          <div id="liveWorkProgressWrap" class="buffer-panel is-idle">
-            <div class="live-work-head">
-              <div class="live-head-main">
-                <span id="liveStatusPill" class="stage-badge status-badge">
-                  <span class="status-signal-dot" aria-hidden="true"></span>
-                  <span id="liveStatusText">대기 중</span>
-                </span>
-                <span id="liveCudaNotice" class="live-cuda-notice hidden" role="status"
-                      title="이 PC에서 CUDA를 감지하지 못했습니다. 설정 → 고급 → 시스템 정보에서 확인하세요.">CUDA 미감지</span>
-                <a id="liveHeaderTitle" class="live-header-title" target="_blank" rel="noopener noreferrer" title=""></a>
-                <div id="liveWorkSteps" class="live-steps" aria-label="자막 생성 단계">
-                  <span class="live-step" data-step="extract">
-                    <span class="step-label">오디오 추출</span>
-                    <span class="step-state-icon" aria-hidden="true"></span>
-                  </span>
-                  <span class="live-step" data-step="asr">
-                    <span class="step-label">음성인식</span>
-                    <span class="step-state-icon" aria-hidden="true"></span>
-                  </span>
-                  <span class="live-step" data-step="translate">
-                    <span class="step-label">번역</span>
-                    <span class="step-state-icon" aria-hidden="true"></span>
-                  </span>
+              </div>
+              <div id="livePlayerHud" class="cp-hud">
+                <div id="liveHudSeekBar" class="cp-seek-bar" role="slider" tabindex="0" aria-label="영상 재생 위치 탐색" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div class="cp-seek-track">
+                    <div id="liveHudSeekBuffered" class="cp-seek-buffered"></div>
+                    <div id="bufferTimeline" class="buffer-timeline cp-seek-buffer-overlay" title="클릭한 위치로 즉시 스킵 및 자막 우선 분석">
+                      <div class="buffer-track-clip">
+                        <div id="bufferHorizonBand" class="buffer-horizon-band" style="left: 0%; width: 0%;"></div>
+                        <div id="bufferActiveLayer" class="buffer-active-layer"></div>
+                        <div id="bufferFallbackFill" class="buffer-fallback-fill" style="width: 0%;"></div>
+                        <div id="bufferCoveredLayer" class="buffer-covered-layer"></div>
+                        <div id="bufferBgmLayer" class="buffer-bgm-layer hidden" style="left: 0%; width: 0%;"></div>
+                      </div>
+                      <div id="bufferChapterLayer" class="buffer-chapter-layer"></div>
+                      <div id="bufferPlayhead" class="buffer-playhead" style="left: 0%;">
+                        <span class="playhead-knob" aria-hidden="true"></span>
+                      </div>
+                    </div>
+                    <div id="liveHudSeekFill" class="cp-seek-fill"></div>
+                    <div id="liveHudSeekChapterHover" class="cp-seek-chapter-hover hidden" aria-hidden="true"></div>
+                  </div>
+                  <div id="liveHudSeekChapters" class="cp-seek-chapters" aria-hidden="true"></div>
+                  <div id="liveHudSeekThumb" class="cp-seek-thumb"></div>
+                  <div id="liveHudSeekTooltip" class="cp-seek-tooltip hidden" aria-hidden="true">
+                    <span id="liveHudSeekTooltipTime">00:00</span>
+                    <span id="liveHudSeekTooltipSource" class="cp-seek-tooltip-source"></span>
+                    <span id="liveHudSeekTooltipChapter" class="cp-seek-tooltip-chapter"></span>
+                  </div>
                 </div>
-                <span id="liveStatusMessage" class="progress-msg" title="영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.">영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.</span>
-                <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
-                  <span id="liveChapterLabel">챕터</span>
-                  <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브·AI 챕터 빠른 이동">
-                    <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
-                    <span class="chapter-btn-caret" aria-hidden="true">▾</span>
-                  </button>
+                <div id="liveStageActions" class="cp-controls-row">
+                  <div class="cp-controls-left">
+                    <button id="liveHudPlayBtn" type="button" class="cp-btn cp-play-btn" title="재생 / 일시정지 (Space, K)" aria-label="재생 / 일시정지">
+                      <svg class="ui-ico ico-play" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <svg class="ui-ico ico-pause hidden" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                    </button>
+                    <div id="liveStageAudioCtrl" class="stage-inline-audio cp-audio-ctrl" title="볼륨 및 음소거 · 휠 또는 ↑/↓ 키로 조절 (유튜브 HD 분리 음성에서도 항상 동작)">
+                      <button
+                        id="liveStageMuteBtn"
+                        type="button"
+                        class="stage-inline-btn cp-btn"
+                        title="음소거 토글 (단축키 M)"
+                        aria-label="음소거 토글"
+                      >
+                        <svg class="ui-ico ico-vol-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                        <svg class="ui-ico ico-vol-off hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                      </button>
+                      <input
+                        id="liveStageVolume"
+                        type="range"
+                        class="stage-inline-vol-range cp-vol-range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value="100"
+                        aria-label="음량 조절"
+                      />
+                      <span id="liveStageVolumePct" class="cp-vol-pct">100%</span>
+                    </div>
+                    <span id="liveHudTime" class="cp-time">00:00 / 00:00</span>
+                  </div>
+                  <div id="liveWorkProgressWrap" class="buffer-panel cp-controls-center is-idle">
+                    <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
+                      <span id="liveChapterLabel">챕터</span>
+                      <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브·AI 챕터 빠른 이동">
+                        <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
+                        <span class="chapter-btn-caret" aria-hidden="true">▾</span>
+                      </button>
+                    </div>
+                    <div class="live-work-head cp-work-status-wrap">
+                      <div class="live-head-main">
+                        <span id="liveStatusPill" class="stage-badge status-badge" role="button" tabindex="0" aria-expanded="false" title="클릭/호버 시 자막 처리 단계 · 영상 제목 상세 표시">
+                          <span class="status-signal-dot" aria-hidden="true"></span>
+                          <span id="liveStatusText">대기 중</span>
+                        </span>
+                        <div id="liveWorkMetaBox" class="live-work-meta hidden" title="진행 상태 (호버 시 경과 · 선행 버퍼 상세 표시)">
+                          <span id="liveWorkPercent" class="percent-num">0%</span>
+                        </div>
+                        <span id="liveCudaNotice" class="live-cuda-notice hidden" role="status"
+                              title="이 PC에서 CUDA를 감지하지 못했습니다. 설정 → 고급 → 시스템 정보에서 확인하세요.">CUDA 미감지</span>
+                      </div>
+                      <div id="liveWorkDetailPopover" class="cp-work-detail-popover" role="region" aria-label="자막 생성 상세 상태">
+                        <a id="liveHeaderTitle" class="live-header-title" target="_blank" rel="noopener noreferrer" title=""></a>
+                        <div id="liveWorkSteps" class="live-steps" aria-label="자막 생성 단계">
+                          <span class="live-step" data-step="extract">
+                            <span class="step-label">오디오 추출</span>
+                            <span class="step-state-icon" aria-hidden="true"></span>
+                          </span>
+                          <span class="live-step" data-step="asr">
+                            <span class="step-label">음성인식</span>
+                            <span class="step-state-icon" aria-hidden="true"></span>
+                          </span>
+                          <span class="live-step" data-step="translate">
+                            <span class="step-label">번역</span>
+                            <span class="step-state-icon" aria-hidden="true"></span>
+                          </span>
+                        </div>
+                        <span id="liveStatusMessage" class="progress-msg" title="영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.">영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.</span>
+                      </div>
+                    </div>
+                    <div class="buffer-legend sr-only" aria-hidden="true">
+                      <span id="bufferHorizonLegendText">미처리 · 스마트 전체 목표</span>
+                      <span id="liveTimeLabel" class="time-readout">00:00 / 00:00</span>
+                    </div>
+                  </div>
+                  <div class="cp-controls-right">
+                    <div id="liveHudCaptionGroup" class="cp-caption-split">
+                      <button
+                        id="liveHudCaptionBtn"
+                        type="button"
+                        class="cp-btn cp-pill-btn cp-cc-toggle-btn is-active"
+                        title="영상 자막 켜기/끄기 (단축키 C · 우클릭 시 모드 전환 B)"
+                        aria-pressed="true"
+                      >CC · 번역</button>
+                      <button
+                        id="liveHudCaptionModeBtn"
+                        type="button"
+                        class="cp-btn cp-pill-btn cp-cc-menu-btn"
+                        title="자막 모드·크기 메뉴 열기 (우클릭·휠·단축키 B: 번역/원문/원+번 순환)"
+                        aria-label="자막 모드 및 크기 메뉴"
+                        aria-haspopup="dialog"
+                        aria-expanded="false"
+                      >▾</button>
+                    </div>
+                    <div id="liveHudTtsGroup" class="cp-caption-split cp-tts-split">
+                      <button
+                        id="liveHudTtsBtn"
+                        type="button"
+                        class="cp-btn cp-pill-btn cp-cc-toggle-btn cp-tts-toggle-btn"
+                        title="실시간 한국어 AI 더빙 켜기/끄기 (우클릭 시 설정 메뉴)"
+                        aria-pressed="false"
+                      >
+                        <span
+                          id="liveTtsStatusBadge"
+                          class="tts-status-indicator"
+                          data-phase="idle"
+                          role="status"
+                          aria-live="polite"
+                          aria-label="더빙 대기"
+                          title="더빙 대기"
+                        >
+                          <span class="tts-status-dot" aria-hidden="true"></span>
+                          <span class="tts-status-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+                          <span class="tts-status-spinner" aria-hidden="true"></span>
+                          <span class="tts-status-err-mark" aria-hidden="true">!</span>
+                        </span>
+                        <span id="liveHudTtsLabel">한국어 더빙</span>
+                        <span id="liveHudTtsSwitch" class="cp-tts-switch" aria-hidden="true">끔</span>
+                      </button>
+                      <button
+                        id="liveHudTtsMenuBtn"
+                        type="button"
+                        class="cp-btn cp-pill-btn cp-cc-menu-btn"
+                        title="AI 더빙 엔진·성우·속도·믹서 설정 열기"
+                        aria-label="AI 더빙 설정 메뉴"
+                        aria-haspopup="dialog"
+                        aria-expanded="false"
+                      >▾</button>
+                      <span id="liveHudTtsPreparing" class="cp-tts-preparing hidden" aria-label="음성 준비 중">음성 준비 중</span>
+                    </div>
+                    <button
+                      type="button"
+                      id="liveBgmStatusChip"
+                      class="live-bgm-chip hidden"
+                      disabled
+                      aria-pressed="false"
+                      title="한국어 더빙을 켜면 원음 보컬 제거를 사용할 수 있어요."
+                    >
+                      <span class="bgm-chip-fill" aria-hidden="true"></span>
+                      <span class="bgm-chip-dot" aria-hidden="true"></span>
+                      <span class="bgm-chip-text">보컬 제거</span>
+                    </button>
+                    <label id="liveQualityWrap" class="cp-quality-wrap hidden" title="유튜브 화질 설정 (자동 전환 또는 수동 고정)">
+                      <select id="liveQualitySelect" class="cp-pill-select" aria-label="유튜브 재생 화질">
+                        <option value="auto" selected>자동 · 최적</option>
+                      </select>
+                      <span id="liveQualityBadge" class="quality-badge cp-quality-badge hidden">360p</span>
+                    </label>
+                    <button id="liveHudSpeedBtn" type="button" class="cp-btn cp-pill-btn" aria-haspopup="dialog" aria-expanded="false" title="재생 배속 세부 조절 (클릭: 배속 패널 · 휠: 0.05x 미세 조절 · 우클릭: 1.0x)">1.0x</button>
+                    <span class="cp-hud-sep" aria-hidden="true"></span>
+                    <button id="livePipBtn" type="button" class="cp-btn cp-view-btn hidden" title="작은 창(PiP) 모드 (단축키 P)" aria-label="작은 창 모드">
+                      <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="10" width="8" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
+                    </button>
+                    <div class="cp-fullscreen-actions">
+                      <button
+                        id="liveInlineFullscreenBtn"
+                        type="button"
+                        class="stage-inline-fs-btn cp-btn cp-fs-btn"
+                        title="자막 포함 전체화면 (단축키 F)"
+                        aria-label="자막 포함 전체화면 전환"
+                        aria-pressed="false"
+                      >
+                        <svg class="ui-ico ico-fs-enter" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                        <svg class="ui-ico ico-fs-exit hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="10" y1="14" x2="3" y2="21"/></svg>
+                      </button>
+                      <span class="cp-hud-sep fullscreen-transcript-separator" aria-hidden="true"></span>
+                      <button id="fullscreenTranscriptToggleBtn" type="button" class="cp-btn player-transcript-toggle fullscreen-transcript-control"
+                              title="자막 패널 열기 (단축키 T)" aria-label="자막 패널" aria-controls="playerTranscriptPanel" aria-expanded="false">
+                        <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M14 4v16"/>
+                          <path class="transcript-toggle-open" d="m9.5 9-3 3 3 3"/>
+                          <path class="transcript-toggle-close" d="M6.5 9l3 3-3 3M17 9h2m-2 3h2m-2 3h2"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
-              <button
-                type="button"
-                id="liveBgmStatusChip"
-                class="live-bgm-chip hidden"
-                disabled
-                aria-pressed="false"
-                title="한국어 더빙을 켜면 원음 보컬 제거를 사용할 수 있어요."
-              >
-                <span class="bgm-chip-fill" aria-hidden="true"></span>
-                <span class="bgm-chip-dot" aria-hidden="true"></span>
-                <span class="bgm-chip-text">보컬 제거</span>
-              </button>
-              <div id="liveWorkMetaBox" class="live-work-meta hidden" title="진행 상태 (호버 시 경과 · 선행 버퍼 상세 표시)">
-                <span id="liveWorkPercent" class="percent-num">0%</span>
-              </div>
-            </div>
-
-            <div id="bufferTimeline" class="buffer-timeline" title="클릭한 위치로 즉시 스킵 및 자막 우선 분석">
-              <div class="buffer-track-clip">
-                <div id="bufferHorizonBand" class="buffer-horizon-band" style="left: 0%; width: 0%;"></div>
-                <div id="bufferActiveLayer" class="buffer-active-layer"></div>
-                <div id="bufferFallbackFill" class="buffer-fallback-fill" style="width: 0%;"></div>
-                <div id="bufferCoveredLayer" class="buffer-covered-layer"></div>
-                <div id="bufferBgmLayer" class="buffer-bgm-layer hidden" style="left: 0%; width: 0%;"></div>
-              </div>
-              <div id="bufferChapterLayer" class="buffer-chapter-layer"></div>
-              <div id="bufferPlayhead" class="buffer-playhead" style="left: 0%;">
-                <span class="playhead-knob" aria-hidden="true"></span>
-              </div>
-            </div>
-
-            <div class="buffer-legend">
-              <span><i class="swatch covered"></i>자막 완료</span>
-              <span><i class="swatch active"></i>자막 처리 중</span>
-              <span><i class="swatch horizon"></i><span id="bufferHorizonLegendText">미처리 · 스마트 전체 목표</span></span>
-              <span class="buffer-legend-bgm"><i class="swatch bgm"></i>보컬 제거 준비 구간</span>
-              <span class="buffer-legend-chapter"><i class="swatch chapter"></i>챕터</span>
-              <span><i class="swatch playhead"></i>현재 재생 위치</span>
-              <span id="liveTimeLabel" class="time-readout">00:00 / 00:00</span>
             </div>
           </div>
 
@@ -2380,7 +2376,7 @@
   <script src="/static/modules/bgm-preserver.js?v=20261202_1"></script>
   <script src="/static/modules/clipboard-youtube.js?v=20261130_3"></script>
   <img id="recentThumbnailPreview" class="media-thumbnail-preview hidden" alt="" aria-hidden="true">
-  <script src="/static/app.js?v=20261201_6"></script>
+  <script src="/static/app.js?v=20261202_2"></script>
   <script src="/static/modules/channel-library.js?v=11"></script>
 </body>
 </html>
