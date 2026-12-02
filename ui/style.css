@@ -820,7 +820,7 @@ select:focus {
 
 .cp-hud {
   position: static;
-  z-index: 12;
+  z-index: 40;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -857,7 +857,7 @@ select:focus {
   right: 0;
   bottom: 0;
   padding: 22px 16px 8px;
-  z-index: 2147483646;
+  z-index: 2147483635;
   border-top: none;
   background: linear-gradient(
     to top,
@@ -1042,6 +1042,7 @@ select:focus {
   bottom: calc(100% + 6px);
   left: clamp(var(--seek-tooltip-inset), var(--seek-pointer, 0%), calc(100% - var(--seek-tooltip-inset)));
   transform: translateX(-50%);
+  z-index: 60;
   padding: 2px 7px;
   border-radius: var(--r-sm);
   background: var(--tooltip-bg);
@@ -1181,10 +1182,10 @@ select:focus {
 
 .cp-work-detail-popover {
   display: none;
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 10px);
-  z-index: 46;
+  position: fixed;
+  left: 12px;
+  bottom: 84px;
+  z-index: 2147483647;
   min-width: 280px;
   max-width: min(440px, 72vw);
   padding: 10px 12px;
@@ -1439,10 +1440,10 @@ select:focus {
 }
 
 .cp-caption-popover {
-  position: absolute;
-  right: 12px;
-  bottom: 10px;
-  z-index: 42;
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  z-index: 2147483647;
   min-width: 256px;
   padding: 10px 11px;
   border-radius: var(--r-lg);
@@ -1453,12 +1454,6 @@ select:focus {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.live-video-stage:fullscreen .cp-caption-popover,
-.live-video-stage.is-pseudo-fullscreen .cp-caption-popover,
-.live-video-stage.is-stage-fullscreen .cp-caption-popover {
-  bottom: 102px;
 }
 
 .cp-caption-pop-row {
@@ -1931,7 +1926,7 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
   cursor: pointer;
   user-select: none;
   touch-action: none;
-  z-index: 6;
+  z-index: 20;
   text-align: center;
   transition: bottom 0.2s ease;
 }
@@ -1956,13 +1951,14 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
 .video-stage:fullscreen .subtitle-overlay,
 .live-video-stage:fullscreen .subtitle-overlay,
 .video-stage.is-pseudo-fullscreen .subtitle-overlay,
-.live-video-stage.is-pseudo-fullscreen .subtitle-overlay {
+.live-video-stage.is-pseudo-fullscreen .subtitle-overlay,
+.live-video-stage.is-stage-fullscreen .subtitle-overlay {
   position: fixed;
   left: 50%;
   bottom: calc(var(--sub-bottom, 6%) + var(--cp-hud-lift, 0px));
   transform: translateX(-50%);
   max-width: 86vw;
-  z-index: 2147483647;
+  z-index: 2147483610;
 }
 
 .subtitle-adjust-hud {
@@ -1970,7 +1966,7 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 2147483647;
+  z-index: 2147483615;
   pointer-events: none;
   padding: 6px 14px;
   border-radius: var(--r-pill);
@@ -2370,32 +2366,65 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   --fullscreen-transcript-height: 0px;
 }
 
-.live-video-stage.has-fullscreen-transcript > .live-stage-viewport {
+.live-video-stage:is(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen).has-fullscreen-transcript > .live-stage-viewport {
   position: absolute;
   inset: 0 auto auto 0;
   width: calc(100% - var(--fullscreen-transcript-width));
   height: calc(100% - var(--fullscreen-transcript-height));
+  max-width: calc(100% - var(--fullscreen-transcript-width));
 }
 
-.live-video-stage.has-fullscreen-transcript .cp-hud {
+.live-video-stage:is(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen).has-fullscreen-transcript > .cp-hud {
   position: fixed;
+  left: 0;
   right: var(--fullscreen-transcript-width);
+  width: auto;
+  max-width: calc(100% - var(--fullscreen-transcript-width));
   bottom: var(--fullscreen-transcript-height);
 }
 
 .live-video-stage.has-fullscreen-transcript .subtitle-overlay {
-  position: absolute;
+  position: fixed;
   left: calc((100% - var(--fullscreen-transcript-width)) / 2);
   bottom: calc(var(--fullscreen-transcript-height) + var(--sub-bottom, 6%) + var(--cp-hud-lift, 0px));
   max-width: calc(90% - var(--fullscreen-transcript-width));
 }
 
 .fullscreen-transcript-dock {
-  position: absolute;
+  position: fixed;
   inset: 0 0 0 auto;
   width: var(--fullscreen-transcript-width);
-  z-index: 14;
+  z-index: 2147483625;
   cursor: auto;
+}
+
+.fullscreen-transcript-resize-handle {
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.fullscreen-transcript-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.14s ease;
+}
+
+.fullscreen-transcript-resize-handle:hover::after,
+.fullscreen-transcript-resize-handle:focus-visible::after,
+.live-video-stage.is-resizing-fs-transcript .fullscreen-transcript-resize-handle::after {
+  background: var(--accent-400);
+}
+
+.live-video-stage.is-resizing-fs-transcript {
+  user-select: none;
+  cursor: col-resize;
 }
 
 #fullscreenTranscriptDock > .player-transcript-panel {
@@ -4073,6 +4102,7 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 
 .live-stage-viewport {
   position: relative;
+  z-index: 1;
   width: 100%;
   aspect-ratio: 16 / 9;
   max-height: clamp(320px, calc(100vh - 280px), 710px);
@@ -4090,13 +4120,16 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   overflow: hidden;
 }
 
-.live-video-stage:fullscreen .live-stage-viewport,
-.live-video-stage.is-pseudo-fullscreen .live-stage-viewport,
-.live-video-stage.is-stage-fullscreen .live-stage-viewport {
+.live-video-stage:is(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen):not(.has-fullscreen-transcript) > .live-stage-viewport {
   width: 100%;
   height: 100%;
   max-height: none;
   aspect-ratio: auto;
+}
+
+.live-video-stage.has-fullscreen-transcript > .live-stage-viewport {
+  aspect-ratio: auto;
+  max-height: none;
 }
 
 .live-video-stage video {
@@ -7045,7 +7078,7 @@ button.speaker-badge:hover,
 
 .chapter-popover {
   position: fixed;
-  z-index: 1250;
+  z-index: 2147483647;
   min-width: 340px;
   max-width: min(500px, calc(100vw - 24px));
   background: rgb(var(--gray-900-rgb) / 0.98);
@@ -10373,7 +10406,7 @@ body:not(.desktop-app) .player-grid.is-stacked .live-summary-wrap {
 
 .tts-mixer-popover {
   position: fixed;
-  z-index: 1260;
+  z-index: 2147483647;
   width: min(334px, calc(100vw - 24px));
   max-height: calc(100vh - 24px);
   overflow-y: auto;
@@ -10573,6 +10606,30 @@ body:not(.desktop-app) .player-grid.is-stacked .live-summary-wrap {
   overflow: hidden;
   cursor: pointer;
   transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.cp-tts-split .live-bgm-chip {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-left: 1px solid rgb(var(--gray-300-rgb) / 0.14);
+  border-radius: 0;
+  background: transparent;
+  font-size: 11.5px;
+}
+
+.cp-tts-split .live-bgm-chip:disabled {
+  display: none;
+}
+
+.cp-tts-split .live-bgm-chip:not(:disabled):hover {
+  background: rgb(var(--gray-0-rgb) / 0.08);
+  color: var(--gray-0);
+}
+
+.cp-tts-split .live-bgm-chip[aria-pressed="true"] {
+  background: rgb(var(--violet-500-rgb) / 0.22);
+  color: var(--violet-100);
 }
 
 .live-bgm-chip:not(:disabled):hover {

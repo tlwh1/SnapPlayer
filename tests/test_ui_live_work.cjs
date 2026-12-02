@@ -2719,3 +2719,100 @@ test("unified HUD stays visible while docked and reveals only on bottom-hotzone 
   ctx.__syncHudModeForFullscreen();
   assert.equal(stage.classList.contains("is-hud-hidden"), false);
 });
+
+test("fullscreen chapter menu migrates host to stage, HUD popovers anchor above triggers, and fullscreen sidebar width resizes with bounds", () => {
+  const lsStore = new Map();
+  const { ctx } = bootUiRuntime();
+  ctx.window.localStorage = {
+    getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+    setItem: (k, v) => lsStore.set(k, String(v)),
+    removeItem: (k) => lsStore.delete(k),
+  };
+  ctx.window.innerWidth = 1280;
+  ctx.window.innerHeight = 720;
+
+  const getEl = (id) => ctx.document.getElementById(id);
+  const stage = getEl("liveVideoStage");
+  const liveVideo = getEl("liveVideo");
+  const captionPop = getEl("liveHudCaptionPopover");
+  const ttsPop = getEl("liveHudTtsPopover");
+  const speedPop = getEl("liveHudSpeedPopover");
+  const chapterMenu = getEl("liveChapterMenu");
+  const mixerPop = getEl("liveTtsMixerPopover");
+  const captionModeBtn = getEl("liveHudCaptionModeBtn");
+  const ttsMenuBtn = getEl("liveHudTtsMenuBtn");
+  const speedBtn = getEl("liveHudSpeedBtn");
+  const chapterBtn = getEl("liveChapterBtn");
+  const fsDock = getEl("fullscreenTranscriptDock");
+  const fsHandle = getEl("fullscreenTranscriptResizeHandle");
+
+  for (const p of [captionPop, ttsPop, speedPop, chapterMenu, mixerPop]) {
+    p.classList.add("hidden");
+  }
+  stage.appendChild = (node) => {
+    node.parentElement = stage;
+    return node;
+  };
+  ctx.document.body = ctx.document.body || {};
+  ctx.document.body.appendChild = (node) => {
+    node.parentElement = ctx.document.body;
+    return node;
+  };
+
+  // 사이드바가 열려 우측 경계가 x=900 인 풀화면 환경 시뮬레이션
+  stage.classList.add("is-pseudo-fullscreen", "is-stage-fullscreen", "has-fullscreen-transcript");
+  fsDock.hidden = false;
+  fsDock.getBoundingClientRect = () => ({ left: 900, right: 1280, top: 0, bottom: 720, width: 380, height: 720 });
+
+  captionModeBtn.getBoundingClientRect = () => ({ left: 680, right: 704, top: 650, bottom: 678, width: 24, height: 28 });
+  ttsMenuBtn.getBoundingClientRect = () => ({ left: 780, right: 804, top: 650, bottom: 678, width: 24, height: 28 });
+  speedBtn.getBoundingClientRect = () => ({ left: 840, right: 886, top: 650, bottom: 678, width: 46, height: 28 });
+  chapterBtn.getBoundingClientRect = () => ({ left: 420, right: 620, top: 684, bottom: 710, width: 200, height: 26 });
+
+  captionPop.getBoundingClientRect = () => ({ width: 260, height: 220 });
+  ttsPop.getBoundingClientRect = () => ({ width: 288, height: 240 });
+  speedPop.getBoundingClientRect = () => ({ width: 304, height: 200 });
+  chapterMenu.getBoundingClientRect = () => ({ width: 340, height: 260 });
+
+  ctx.setupCustomPlayerHud(liveVideo);
+  const clickEvt = () => ({ stopPropagation() {}, preventDefault() {}, detail: 1 });
+
+  // 1) CC / 더빙 / 배속 팝오버가 각각 트리거 버튼 직상단 & 사이드바 좌측(<=900px) 안에 앵커 배치
+  captionModeBtn.listeners.get("click")[0](clickEvt());
+  assert.equal(captionPop.classList.contains("hidden"), false);
+  assert.equal(captionPop.style.top, `${650 - 220 - 8}px`);
+  assert.ok(parseInt(captionPop.style.left, 10) + 260 <= 900);
+
+  ttsMenuBtn.listeners.get("click")[0](clickEvt());
+  assert.equal(ttsPop.classList.contains("hidden"), false);
+  assert.equal(captionPop.classList.contains("hidden"), true);
+  assert.equal(ttsPop.style.top, `${650 - 240 - 8}px`);
+  assert.ok(parseInt(ttsPop.style.left, 10) + 288 <= 900);
+
+  speedBtn.listeners.get("click")[0](clickEvt());
+  assert.equal(speedPop.classList.contains("hidden"), false);
+  assert.equal(speedPop.style.top, `${650 - 200 - 8}px`);
+  assert.equal(speedPop.style.left, `${900 - 304 - 10}px`);
+
+  // 2) pseudo-fullscreen에서도 챕터 메뉴 열기 시 stage 내부로 호스트 이동되어 최상단 노출
+  chapterBtn.listeners.get("click")[0](clickEvt());
+  assert.equal(chapterMenu.classList.contains("hidden"), false);
+  assert.equal(chapterMenu.parentElement, stage);
+  assert.equal(chapterMenu.style.top, `${684 - 260 - 6}px`);
+
+  // 3) 풀화면 사이드바 리사이즈 허용 범위(280px ~ min(640, 52vw)=640px) 및 드래그·더블클릭 초기화
+  assert.equal(ctx.clampFullscreenTranscriptWidth(180), 280);
+  assert.equal(ctx.clampFullscreenTranscriptWidth(900), 640);
+  const cssVars = new Map();
+  stage.style.setProperty = (k, v) => cssVars.set(k, v);
+  stage.style.removeProperty = (k) => cssVars.delete(k);
+
+  ctx.bindFullscreenTranscriptResize();
+  fsHandle.listeners.get("pointerdown")[0]({ button: 0, pointerId: 1, clientX: 900, preventDefault() {}, stopPropagation() {} });
+  fsHandle.listeners.get("pointermove")[0]({ pointerId: 1, clientX: 820 }); // +80px -> 460px
+  assert.equal(cssVars.get("--fullscreen-transcript-width"), "460px");
+  assert.equal(lsStore.get("substream.fullscreenTranscriptWidth.v1"), "460");
+  fsHandle.listeners.get("pointerup")[0]({ pointerId: 1 });
+  fsHandle.listeners.get("dblclick")[0]({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(cssVars.has("--fullscreen-transcript-width"), false);
+});

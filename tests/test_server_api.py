@@ -148,6 +148,8 @@ def test_index_serves_html() -> None:
     assert 'id="liveSubtitleOverlay"' in viewport_block
     assert 'id="liveHudCaptionPopover"' in viewport_block
     assert 'id="liveHudTtsPopover"' in viewport_block
+    assert 'id="fullscreenTranscriptDock"' in viewport_block
+    assert 'id="fullscreenTranscriptResizeHandle"' in viewport_block
     hud_block = resp.text.split('id="livePlayerHud"', 1)[1].split('id="playerSplitHandle"', 1)[0]
     assert 'id="liveHudSeekBar"' in hud_block
     assert 'id="bufferTimeline"' in hud_block
@@ -160,6 +162,8 @@ def test_index_serves_html() -> None:
     assert 'id="liveHudTtsGroup"' in hud_block
     assert 'id="playerBottomToolbar"' in hud_block
     row1_block = hud_block.split('id="liveStageActions"', 1)[1].split('id="playerBottomToolbar"', 1)[0]
+    tts_capsule = row1_block.split('id="liveHudTtsGroup"', 1)[1].split('id="liveQualityWrap"', 1)[0]
+    assert 'id="liveBgmStatusChip"' in tts_capsule
     assert 'id="liveChapterWrap"' not in row1_block
     assert 'id="fullscreenTranscriptToggleBtn"' not in row1_block
     toolbar_block = hud_block.split('id="playerBottomToolbar"', 1)[1]
@@ -864,6 +868,11 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
     assert ".cp-hud" in css
     assert ".live-video-stage:fullscreen.is-empty:hover .cp-hud" in css
     assert ".cp-seek-buffer-overlay" in css
+    assert ".cp-tts-split .live-bgm-chip" in css
+    assert ".fullscreen-transcript-resize-handle" in css
+    assert "z-index: 2147483610;" in css
+    assert "z-index: 2147483635;" in css
+    assert "z-index: 2147483647;" in css
     assert ".buffer-panel.is-completed .live-work-head" in css
     assert "liveBufferedPill" not in html
     assert "liveWorkElapsed" not in html

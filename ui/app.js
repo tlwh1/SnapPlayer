@@ -377,6 +377,127 @@ function togglePlayerWideMode() {
   setPlayerWideMode(!state.playerWideMode, { persist: true, focusScroll: true });
 }
 
+const FULLSCREEN_TRANSCRIPT_WIDTH_STORAGE_KEY = "substream.fullscreenTranscriptWidth.v1";
+
+function getFullscreenTranscriptBounds() {
+  const vw = Math.max(window.innerWidth || 0, 640);
+  const minW = 280;
+  const maxW = Math.max(320, Math.min(640, Math.round(vw * 0.52)));
+  return { minW, maxW };
+}
+
+function clampFullscreenTranscriptWidth(widthPx) {
+  const { minW, maxW } = getFullscreenTranscriptBounds();
+  const parsed = Math.round(Number(widthPx));
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.max(minW, Math.min(maxW, parsed));
+}
+
+function loadSavedFullscreenTranscriptWidth() {
+  try {
+    return clampFullscreenTranscriptWidth(window.localStorage.getItem(FULLSCREEN_TRANSCRIPT_WIDTH_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function applySavedFullscreenTranscriptWidth(stage) {
+  if (!stage) return;
+  const saved = loadSavedFullscreenTranscriptWidth();
+  if (saved) {
+    stage.style.setProperty("--fullscreen-transcript-width", `${saved}px`);
+  } else {
+    stage.style.removeProperty("--fullscreen-transcript-width");
+  }
+}
+
+function bindFullscreenTranscriptResize() {
+  const stage = el("liveVideoStage");
+  const dock = el("fullscreenTranscriptDock");
+  const handle = el("fullscreenTranscriptResizeHandle");
+  if (!stage || !dock || !handle || handle.dataset.resizeBound === "1") return;
+  handle.dataset.resizeBound = "1";
+
+  let dragState = null;
+
+  const commitWidth = (nextPx) => {
+    const clamped = clampFullscreenTranscriptWidth(nextPx);
+    if (!clamped) return;
+    stage.style.setProperty("--fullscreen-transcript-width", `${clamped}px`);
+    try {
+      window.localStorage.setItem(FULLSCREEN_TRANSCRIPT_WIDTH_STORAGE_KEY, String(clamped));
+    } catch {
+      // ignore storage failure
+    }
+    window.__repositionOpenHudPopovers?.();
+  };
+
+  const resetWidth = () => {
+    stage.style.removeProperty("--fullscreen-transcript-width");
+    try {
+      window.localStorage.removeItem(FULLSCREEN_TRANSCRIPT_WIDTH_STORAGE_KEY);
+    } catch {
+      // ignore storage failure
+    }
+    window.__repositionOpenHudPopovers?.();
+  };
+
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || dock.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const curRect = dock.getBoundingClientRect();
+    dragState = {
+      pointerId: event.pointerId,
+      startX: Number(event.clientX || 0),
+      startWidth: curRect?.width || loadSavedFullscreenTranscriptWidth() || 360,
+    };
+    stage.classList.add("is-resizing-fs-transcript");
+    handle.setPointerCapture?.(event.pointerId);
+  });
+
+  handle.addEventListener("pointermove", (event) => {
+    if (!dragState || event.pointerId !== dragState.pointerId) return;
+    const dx = dragState.startX - Number(event.clientX || 0);
+    commitWidth(dragState.startWidth + dx);
+  });
+
+  const finishDrag = (event) => {
+    if (!dragState || (event.pointerId !== undefined && event.pointerId !== dragState.pointerId)) return;
+    if (handle.hasPointerCapture?.(dragState.pointerId)) {
+      handle.releasePointerCapture(dragState.pointerId);
+    }
+    dragState = null;
+    stage.classList.remove("is-resizing-fs-transcript");
+    window.__repositionOpenHudPopovers?.();
+  };
+
+  handle.addEventListener("pointerup", finishDrag);
+  handle.addEventListener("pointercancel", finishDrag);
+  handle.addEventListener("lostpointercapture", finishDrag);
+  handle.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    resetWidth();
+  });
+  handle.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const curW = dock.getBoundingClientRect?.().width || loadSavedFullscreenTranscriptWidth() || 360;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      commitWidth(curW + 24);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      commitWidth(curW - 24);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      resetWidth();
+    }
+  });
+}
+
+bindFullscreenTranscriptResize();
+
 function setFullscreenTranscriptOpen(open) {
   const stage = el("liveVideoStage");
   const dock = el("fullscreenTranscriptDock");
@@ -384,7 +505,7 @@ function setFullscreenTranscriptOpen(open) {
   const grid = el("playerGrid");
   const toggle = el("fullscreenTranscriptToggleBtn");
   if (!stage || !dock || !panel || !grid || !toggle || (panel.parentElement === dock) === open) return;
-  if (open && !stage.classList.contains("is-stage-fullscreen")) return;
+  if (open && !stage.classList.contains("is-stage-fullscreen") && !stage.classList.contains("is-pseudo-fullscreen")) return;
 
   const hadPanelFocus = panel.contains(document.activeElement);
   const scrollPositions = ["liveTranscriptWrap", "liveSummaryWrap"].map((id) => {
@@ -399,6 +520,10 @@ function setFullscreenTranscriptOpen(open) {
     const popover = el(id);
     if (popover) (open ? stage : document.body).appendChild(popover);
   }
+  if (open) {
+    applySavedFullscreenTranscriptWidth(stage);
+    bindFullscreenTranscriptResize();
+  }
   dock.hidden = !open;
   stage.classList.toggle("has-fullscreen-transcript", open);
   toggle.setAttribute("aria-expanded", String(open));
@@ -406,6 +531,7 @@ function setFullscreenTranscriptOpen(open) {
   for (const [scroller, scrollTop] of scrollPositions) {
     if (scroller) scroller.scrollTop = scrollTop;
   }
+  window.__repositionOpenHudPopovers?.();
   if (!open && hadPanelFocus) {
     const focusTarget = stage.classList.contains("is-stage-fullscreen") ? toggle : el("playerTranscriptToggleBtn");
     focusTarget?.focus({ preventScroll: true });
@@ -4456,11 +4582,61 @@ function syncChapterPopoverControls() {
   }
 }
 
+function getAvailableStageViewportRight() {
+  const vw = Math.max(window.innerWidth || 0, 320);
+  const stage = el("liveVideoStage");
+  if (stage?.classList?.contains("has-fullscreen-transcript")) {
+    const dock = el("fullscreenTranscriptDock");
+    const dockLeft = dock?.getBoundingClientRect?.().left;
+    if (Number.isFinite(dockLeft) && dockLeft > 200) {
+      return Math.min(vw, dockLeft);
+    }
+  }
+  return vw;
+}
+
+function positionAnchoredHudPopover(pop, anchor, { align = "center" } = {}) {
+  if (!pop || !anchor || pop.classList.contains("hidden")) return;
+  const anchorRect = anchor.getBoundingClientRect?.();
+  if (!anchorRect || (anchorRect.width === 0 && anchorRect.height === 0)) return;
+  const popRect = pop.getBoundingClientRect?.() || { width: 280, height: 220 };
+  const popW = popRect.width > 0 ? popRect.width : Number(pop.offsetWidth || 280);
+  const popH = popRect.height > 0 ? popRect.height : Number(pop.offsetHeight || 220);
+  const maxRight = getAvailableStageViewportRight();
+  const vh = Math.max(window.innerHeight || 0, 320);
+
+  let left =
+    align === "left"
+      ? anchorRect.left
+      : anchorRect.left + anchorRect.width / 2 - popW / 2;
+  left = Math.max(10, Math.min(maxRight - popW - 10, left));
+
+  let top = anchorRect.top - popH - 8;
+  if (top < 10) {
+    const belowTop = anchorRect.bottom + 8;
+    if (belowTop + popH <= vh - 10) {
+      top = belowTop;
+    } else {
+      top = Math.max(10, vh - popH - 10);
+    }
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.style.right = "auto";
+  pop.style.bottom = "auto";
+}
+
 function syncFloatingPopoverHostParent(pop) {
   if (!pop) return;
   const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
   const stage = el("liveVideoStage");
-  const targetParent = fsEl && (fsEl === stage || fsEl === el("liveVideo")) ? stage : document.body;
+  const isStageFs = Boolean(
+    stage &&
+      ((fsEl && (fsEl === stage || fsEl === el("liveVideo"))) ||
+        stage.classList.contains("is-pseudo-fullscreen") ||
+        stage.classList.contains("is-stage-fullscreen"))
+  );
+  const targetParent = isStageFs ? stage : document.body;
   if (targetParent && pop.parentElement !== targetParent) {
     targetParent.appendChild(pop);
   }
@@ -4482,18 +4658,19 @@ function positionChapterMenu() {
   syncFloatingPopoverHostParent(menu);
   const rect = btn.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
-  const vw = window.innerWidth;
+  const maxRight = getAvailableStageViewportRight();
   const vh = window.innerHeight;
   let left = rect.left;
-  if (left + menuRect.width > vw - 12) {
-    left = Math.max(12, vw - menuRect.width - 12);
+  if (left + menuRect.width > maxRight - 12) {
+    left = Math.max(12, maxRight - menuRect.width - 12);
   }
   const spaceAbove = rect.top - 12;
   const spaceBelow = vh - rect.bottom - 12;
-  let top = rect.bottom + 6;
-  if (spaceBelow < Math.min(240, menuRect.height + 12) && spaceAbove > spaceBelow) {
-    top = Math.max(12, rect.top - menuRect.height - 6);
+  let top = rect.top - menuRect.height - 6;
+  if (top < 12 && spaceBelow > spaceAbove) {
+    top = Math.min(vh - menuRect.height - 12, rect.bottom + 6);
   }
+  top = Math.max(12, top);
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
 }
@@ -9486,7 +9663,7 @@ function setupCustomPlayerHud(video) {
   const seekTooltipChapter = el("liveHudSeekTooltipChapter");
   const seekChapterHover = el("liveHudSeekChapterHover");
   const fullscreenTranscriptInteraction = (target) => target.closest?.(
-    "#fullscreenTranscriptDock, #dictPopover, #correctionHoverPopover, #lexiconModal",
+    "#fullscreenTranscriptDock, #fullscreenTranscriptResizeHandle, #dictPopover, #correctionHoverPopover, #lexiconModal",
   );
   const captionGroup = el("liveHudCaptionGroup");
   const captionBtn = el("liveHudCaptionBtn");
@@ -9790,16 +9967,43 @@ function setupCustomPlayerHud(video) {
     scheduleHudHide();
   };
 
+  const repositionOpenHudPopovers = () => {
+    if (isCaptionPopoverOpen()) {
+      positionAnchoredHudPopover(captionPopover, captionModeBtn || captionBtn || captionGroup);
+    }
+    if (isTtsPopoverOpen()) {
+      positionAnchoredHudPopover(ttsPopover, ttsHudMenuBtn || ttsHudBtn || ttsGroup);
+    }
+    if (isSpeedPopoverOpen()) {
+      positionAnchoredHudPopover(speedPopover, speedBtn);
+    }
+    if (isWorkDetailOpen()) {
+      positionAnchoredHudPopover(el("liveWorkDetailPopover"), el("liveStatusPill"), { align: "left" });
+    }
+    if (isChapterMenuOpen()) {
+      positionChapterMenu();
+    }
+  };
+
   window.__wakeCustomPlayerHud = wakeHud;
   window.__scheduleCustomHudHide = scheduleHudHide;
+  window.__repositionOpenHudPopovers = repositionOpenHudPopovers;
+  window.__closeHudPopovers = () => {
+    closeCaptionPopover();
+    closeTtsPopover();
+    closeSpeedPopover();
+    closeWorkDetailPopover();
+  };
   window.__syncHudModeForFullscreen = () => {
     if (!isFullscreenStage()) {
       clearTimeout(hudIdleTimer);
       stage.classList.remove("is-hud-hidden");
-      return;
+    } else {
+      scheduleHudHide(1600);
     }
-    scheduleHudHide(1600);
+    repositionOpenHudPopovers();
   };
+  window.addEventListener("resize", repositionOpenHudPopovers);
   const fullscreenPanelToggle = el("fullscreenTranscriptToggleBtn");
   fullscreenPanelToggle?.addEventListener("focus", wakeHud);
   fullscreenPanelToggle?.addEventListener("blur", () => requestAnimationFrame(scheduleHudHide));
@@ -9815,17 +10019,53 @@ function setupCustomPlayerHud(video) {
     const wrapEl = el("liveWorkProgressWrap");
     if (!wrapEl) return;
     const nextOpen = !wrapEl.classList.contains("is-detail-open");
+    if (nextOpen) {
+      closeChapterMenu();
+      closeCaptionPopover();
+      closeTtsPopover();
+      closeSpeedPopover();
+    }
     wrapEl.classList.toggle("is-detail-open", nextOpen);
     e.currentTarget.setAttribute("aria-expanded", String(nextOpen));
+    if (nextOpen) {
+      positionAnchoredHudPopover(el("liveWorkDetailPopover"), e.currentTarget, { align: "left" });
+    }
     wakeHud();
+  });
+  el("liveWorkProgressWrap")?.addEventListener("mouseenter", () => {
+    positionAnchoredHudPopover(el("liveWorkDetailPopover"), el("liveStatusPill"), { align: "left" });
   });
   document.addEventListener("click", (e) => {
     if (el("liveWorkProgressWrap")?.contains?.(e.target)) return;
     closeWorkDetailPopover();
   });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeChapterMenu();
+      closeWorkDetailPopover();
+    }
+  });
 
   hud.addEventListener("pointerdown", (e) => e.stopPropagation());
-  hud.addEventListener("click", (e) => e.stopPropagation());
+  hud.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const target = e.target;
+    if (target && !captionGroup?.contains?.(target) && !captionPopover?.contains?.(target)) {
+      closeCaptionPopover();
+    }
+    if (target && !ttsGroup?.contains?.(target) && !ttsPopover?.contains?.(target) && !el("liveTtsMixerPopover")?.contains?.(target)) {
+      closeTtsPopover();
+    }
+    if (target && target !== speedBtn && !speedBtn?.contains?.(target) && !speedPopover?.contains?.(target)) {
+      closeSpeedPopover();
+    }
+    if (target && !el("liveChapterWrap")?.contains?.(target) && !el("liveChapterMenu")?.contains?.(target)) {
+      closeChapterMenu();
+    }
+    if (target && !el("liveWorkProgressWrap")?.contains?.(target)) {
+      closeWorkDetailPopover();
+    }
+  });
   hud.addEventListener("dblclick", (e) => e.stopPropagation());
   hud.addEventListener("mouseenter", () => {
     isHoveringHud = true;
@@ -9988,8 +10228,10 @@ function setupCustomPlayerHud(video) {
       closeChapterMenu();
       closeTtsPopover();
       closeSpeedPopover();
+      closeWorkDetailPopover();
       captionPopover.classList.remove("hidden");
       syncExtraControls();
+      positionAnchoredHudPopover(captionPopover, captionModeBtn || captionBtn || captionGroup);
     } else {
       closeCaptionPopover();
     }
@@ -10043,8 +10285,10 @@ function setupCustomPlayerHud(video) {
       closeChapterMenu();
       closeCaptionPopover();
       closeSpeedPopover();
+      closeWorkDetailPopover();
       ttsPopover.classList.remove("hidden");
       syncExtraControls();
+      positionAnchoredHudPopover(ttsPopover, ttsHudMenuBtn || ttsHudBtn || ttsGroup);
       void refreshModelsState();
     } else {
       closeTtsPopover();
@@ -10118,8 +10362,10 @@ function setupCustomPlayerHud(video) {
       closeChapterMenu();
       closeCaptionPopover();
       closeTtsPopover();
+      closeWorkDetailPopover();
       speedPopover.classList.remove("hidden");
       syncExtraControls();
+      positionAnchoredHudPopover(speedPopover, speedBtn);
     } else {
       closeSpeedPopover();
     }
@@ -10546,6 +10792,8 @@ function setupLivePlayerControls() {
       closeChapterMenu();
       return;
     }
+    window.__closeHudPopovers?.();
+    window.__wakeCustomPlayerHud?.();
     const activeIdx = Number(btn.dataset.activeIdx || 0);
     renderChapterMenuList(activeIdx);
     menu.classList.remove("hidden");
