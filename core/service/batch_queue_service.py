@@ -19,6 +19,7 @@ from core.infra.media.youtube_resolver import (
     normalize_youtube_url,
 )
 from core.logger import get_logger
+from core.runtime_env import wait_for_live_gpu_priority
 
 
 logger = get_logger("substream.service.batch_queue")
@@ -492,6 +493,10 @@ class BatchQueueManager:
                             break
 
                     qstate.publish()
+                    wait_for_live_gpu_priority(
+                        max_wait_sec=1.5,
+                        cancel_check=lambda: qstate.cancel_requested,
+                    )
                     try:
                         runner_fn(qstate, next_item, dict(qstate.payload_template))
                     except Exception as exc:

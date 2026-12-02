@@ -1361,5 +1361,55 @@ def test_enumerated_topic_count_and_adaptive_bounds() -> None:
     assert compute_target_section_bounds(1066.0, 294, enumerated_count=None) == (5, 10)
 
 
+def test_summary_call_chat_safe_yields_for_urgent_live_gpu(tmp_path: Path) -> None:
+    """배경 요약 LLM 호출(BACKGROUND)은 긴급 실시간 보컬 분리 중 짧게 양보하고, LIVE 호출은 즉시 진입해야 합니다."""
+    import threading
+    import time
+
+    from config import AppSettings
+    from core.infra.translation.scheduling import BACKGROUND, LIVE
+    from core.runtime_env import reset_urgent_vocal_sep_activity_for_tests, urgent_vocal_sep_activity
+    from core.service.summary_service import VideoSummaryService
+
+    class _DummyTranslator:
+        def __init__(self) -> None:
+            self.call_times: list[float] = []
+
+        def complete_chat(self, _sys: str, _user: str, **_kw) -> str:
+            self.call_times.append(time.monotonic())
+            return '{"ok": true}'
+
+    svc = VideoSummaryService.__new__(VideoSummaryService)
+    svc._settings = AppSettings(data_dir=tmp_path)
+
+    tr = _DummyTranslator()
+    reset_urgent_vocal_sep_activity_for_tests()
+    try:
+        released = threading.Event()
+
+        def _hold() -> None:
+            with urgent_vocal_sep_activity():
+                time.sleep(0.14)
+            released.set()
+
+        th = threading.Thread(target=_hold, daemon=True)
+        th.start()
+        time.sleep(0.02)
+
+        # LIVE 우선순위는 양보 없이 즉시 실행
+        t_live0 = time.monotonic()
+        svc._call_chat_safe(tr, "sys", "usr", max_tokens=64, work_priority=LIVE)
+        assert (tr.call_times[-1] - t_live0) < 0.06
+
+        # BACKGROUND 요약 호출은 긴급 보컬 분리 해제 후 실행
+        t_bg0 = time.monotonic()
+        svc._call_chat_safe(tr, "sys", "usr", max_tokens=64, work_priority=BACKGROUND)
+        th.join(timeout=2.0)
+        assert released.is_set()
+        assert (tr.call_times[-1] - t_bg0) >= 0.08
+    finally:
+        reset_urgent_vocal_sep_activity_for_tests()
+
+
 
 

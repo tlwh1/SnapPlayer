@@ -31,8 +31,9 @@ from core.infra.translation.prompt_utils import (
     resolve_llm_language_name,
 )
 from core.infra.translation.registry import TranslatorRegistry
-from core.infra.translation.scheduling import BACKGROUND, LIVE
+from core.infra.translation.scheduling import BACKGROUND, BATCH, LIVE
 from core.logger import get_logger
+from core.runtime_env import wait_for_live_gpu_priority
 from core.service.summary_helpers import (
     _MAX_MAP_CHUNKS,
     _REDUCE_NOTES_TOKEN_BUDGET,
@@ -331,6 +332,9 @@ class VideoSummaryService:
         ]
         last_exc: Optional[Exception] = None
         for idx, (prompt_body, tok_budget) in enumerate(attempts):
+            if int(work_priority) >= BATCH:
+                # 실시간 재생(긴급 보컬 분리·GPU TTS)이 우선 확보되도록 배경 요약 LLM 호출 직전 짧게 양보
+                wait_for_live_gpu_priority(max_wait_sec=1.5)
             try:
                 if response_format is not None:
                     try:

@@ -14,7 +14,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 
 _DLL_HANDLES: list[object] = []
@@ -333,3 +333,27 @@ def reset_urgent_vocal_sep_activity_for_tests() -> None:
     with _URGENT_VOCAL_SEP_LOCK:
         _URGENT_VOCAL_SEP_COUNT = 0
         _URGENT_VOCAL_SEP_IDLE_EVENT.set()
+
+
+def wait_for_live_gpu_priority(
+    max_wait_sec: float = 1.5,
+    *,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> None:
+    """배경 작업(요약·일괄 큐)이 실행 중 긴급 실시간 GPU TTS·보컬 분리 완료까지 짧게 양보합니다."""
+    if not (is_gpu_tts_busy() or is_urgent_vocal_sep_busy()):
+        return
+    deadline = time.monotonic() + max(0.05, float(max_wait_sec))
+    while True:
+        if cancel_check is not None and cancel_check():
+            return
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            return
+        if is_gpu_tts_busy():
+            wait_while_gpu_tts_busy(min(0.25, rem))
+            continue
+        if is_urgent_vocal_sep_busy():
+            wait_while_urgent_vocal_sep_busy(min(0.25, rem))
+            continue
+        return

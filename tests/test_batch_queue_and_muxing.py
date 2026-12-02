@@ -360,3 +360,48 @@ def test_shift_segments_by_offset_and_player_export_offset(tmp_path: Path, monke
     dl_resp = client.get("/api/player/sessions/sync01/download/srt", params={"offset_sec": -0.5})
     assert dl_resp.status_code == 200
     assert captured["offset_sec"] == -0.5
+
+
+def test_batch_queue_yields_item_start_during_urgent_live_gpu() -> None:
+    """일괄 배치 큐 다음 항목 시작 전 긴급 실시간 보컬 분리/GPU TTS 중이면 짧게 양보해야 합니다."""
+    import threading
+
+    from core.runtime_env import reset_urgent_vocal_sep_activity_for_tests, urgent_vocal_sep_activity
+    from core.service.batch_queue_service import BatchQueueManager
+
+    mgr = BatchQueueManager()
+    started_at: list[float] = []
+    done = threading.Event()
+
+    def _runner(qstate, item, _tpl) -> None:
+        started_at.append(time.monotonic())
+        with qstate.lock:
+            item.status = "completed"
+            item.percent = 100.0
+        done.set()
+
+    reset_urgent_vocal_sep_activity_for_tests()
+    try:
+        released_at: list[float] = []
+
+        def _hold_urgent() -> None:
+            with urgent_vocal_sep_activity():
+                time.sleep(0.16)
+            released_at.append(time.monotonic())
+
+        th = threading.Thread(target=_hold_urgent, daemon=True)
+        th.start()
+        time.sleep(0.02)
+
+        t0 = time.monotonic()
+        mgr.create_queue(
+            [{"source": "demo.mp4", "title": "demo", "kind": "file"}],
+            payload_template={},
+            runner_fn=_runner,
+        )
+        assert done.wait(timeout=3.0)
+        th.join(timeout=2.0)
+        assert started_at and released_at
+        assert (started_at[0] - t0) >= 0.09
+    finally:
+        reset_urgent_vocal_sep_activity_for_tests()
