@@ -406,3 +406,46 @@ def test_fetch_youtube_thumbnail_bytes_and_clipboard_ignore_caption(monkeypatch)
 
     src = (Path(__file__).resolve().parent.parent / "desktop_app.py").read_text(encoding="utf-8")
     assert '(244, 104, 74, "무시", "cancel")' in src
+
+
+def test_launcher_changed_for_refresh_detection(monkeypatch) -> None:
+    """실행 중 런처와 디스크 desktop_app.py 리비전이 다르면 --refresh 시 자동 인계 재시작을 선택합니다."""
+    import json
+    import desktop_app
+
+    monkeypatch.setattr(desktop_app, "_code_revision", lambda: ((), (), (("desktop_app.py", 1, 10),)))
+    disk_rev = desktop_app.summarize_code_revision(desktop_app._code_revision())["launcher_rev"]
+
+    # 1) owner.launcher_rev 가 현재 디스크와 같으면 인플레이스 새로고침 유지 (False)
+    assert desktop_app._launcher_changed_for_refresh({"launcher_rev": disk_rev, "port": 4900}) is False
+
+    # 2) owner.launcher_rev 가 다르면 자동 인계 필요 (True)
+    assert desktop_app._launcher_changed_for_refresh({"launcher_rev": "old_rev_1234", "port": 4900}) is True
+
+    # 3) 구버전 owner(launcher_rev 미포함)면 /api/system/status runtime.launcher_restart_needed 로 판별
+    class _StatusResp:
+        def __init__(self, body: str):
+            self._body = body.encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return self._body
+
+    monkeypatch.setattr(
+        desktop_app.urllib.request,
+        "urlopen",
+        lambda req, timeout=0.45: _StatusResp(json.dumps({"runtime": {"launcher_restart_needed": True}})),
+    )
+    assert desktop_app._launcher_changed_for_refresh({"port": 4900}) is True
+
+    monkeypatch.setattr(
+        desktop_app.urllib.request,
+        "urlopen",
+        lambda req, timeout=0.45: _StatusResp(json.dumps({"runtime": {"launcher_restart_needed": False}})),
+    )
+    assert desktop_app._launcher_changed_for_refresh({"port": 4900}) is False

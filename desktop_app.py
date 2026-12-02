@@ -1010,6 +1010,7 @@ class DesktopAppSession:
             "url": f"http://{self.host}:{port}",
             "token": self.token,
             "desktop_reload": True,
+            "launcher_rev": summarize_code_revision(self._loaded_code).get("launcher_rev", ""),
         }
         _write_json_atomic(self.owner_path, owner)
 
@@ -1549,6 +1550,31 @@ def _compute_initial_centered_origin(win_width: int, win_height: int) -> tuple[O
     )
 
 
+def _launcher_changed_for_refresh(owner: dict[str, Any], *, host: str = "127.0.0.1") -> bool:
+    """실행 중인 런처와 디스크의 desktop_app.py 리비전이 다르면 인플레이스 새로고침 대신 안전 인계 재시작합니다."""
+    disk_rev = summarize_code_revision(_code_revision()).get("launcher_rev", "")
+    owner_rev = str(owner.get("launcher_rev") or "").strip()
+    if owner_rev:
+        return bool(disk_rev and owner_rev != disk_rev)
+    port = owner.get("port")
+    if not port:
+        return False
+    try:
+        req = urllib.request.Request(f"http://{host}:{int(port)}/api/system/status")
+        with urllib.request.urlopen(req, timeout=0.45) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        rt = payload.get("runtime") if isinstance(payload, dict) else None
+        if isinstance(rt, dict):
+            if "launcher_restart_needed" in rt:
+                return bool(rt.get("launcher_restart_needed"))
+            boot_rev = str(rt.get("launcher_rev") or "").strip()
+            if boot_rev and disk_rev:
+                return boot_rev != disk_rev
+    except (OSError, ValueError, urllib.error.URLError):
+        pass
+    return False
+
+
 def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = None, refresh: bool = False) -> int:
     _set_windows_app_user_model_id()
     session = DesktopAppSession(restart=restart, preferred_port=preferred_port)
@@ -1556,11 +1582,12 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
         owner = _read_owner_manifest(session.owner_path, preferred_port)
         pid = (owner or {}).get("launcher_pid")
         if owner and owner.get("desktop_reload") and pid and _is_pid_running(pid):
-            try:
-                _reload_flag_path(session.state_root, int(pid)).touch()
-                return 0
-            except OSError:
-                return 1
+            if not _launcher_changed_for_refresh(owner, host=session.host):
+                try:
+                    _reload_flag_path(session.state_root, int(pid)).touch()
+                    return 0
+                except OSError:
+                    return 1
     icon_path = ensure_app_icon()
     WEBVIEW_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     bridge = WindowBridge(session)
