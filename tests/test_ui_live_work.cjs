@@ -3122,6 +3122,7 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
       const urlStr = String(parsedUrl.searchParams.get("url") || "");
       const hasDub = urlStr.includes("vidDub") || urlStr.includes("vidBoth");
       const hasOfficialSub = urlStr.includes("vidSub") || urlStr.includes("vidBoth");
+      const hasSaved = urlStr.includes("vidSaved");
       return {
         ok: true,
         status: 200,
@@ -3143,6 +3144,9 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
             auto_langs: ["ko"],
             summary_ready: true,
           },
+          saved_state: hasSaved
+            ? { has_saved: true, segment_count: 5, edited_count: 2, has_user_edits: true }
+            : { has_saved: false, segment_count: 0, edited_count: 0, has_user_edits: false },
           qualities: [{ id: "720p", label: "720p", height: 720, has_audio: true }],
         }),
       };
@@ -3218,10 +3222,12 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
   assert.equal(sessionCalls[0].prefer_target_subtitle, true);
   assert.equal(sessionCalls[0].allow_auto_captions, false);
 
-  // 4) 유튜버 공식 자막만 있는데 사용자가 "앱에서 직접 생성" 선택 시 ASR 경로로 생성
+  // 4) 유튜버 공식 자막만 있는데 사용자가 "앱에서 직접 생성" 선택 시 ASR 경로로 생성(저장 DB 삭제 안 함)
   await clickWhenModalOpen(cancelBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
   assert.equal(sessionCalls.length, 2);
   assert.equal(sessionCalls[1].prefer_existing_subtitles, false);
+  assert.equal(sessionCalls[1].ignore_saved_state, false);
+  assert.equal(sessionCalls[1].skip_saved_restore, true);
 
   // 5) 유튜브 공식 더빙 + 유튜버 공식 자막 모두 있는 경우 -> "유튜브 공식 그대로 (미처리)" 선택 시 더빙 + 공식자막 미처리 동시 동작
   await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidBoth1234"));
@@ -3231,6 +3237,90 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
   assert.equal(sessionCalls[2].prefer_existing_subtitles, true);
   assert.equal(sessionCalls[2].prefer_target_subtitle, true);
   assert.equal(sessionCalls[2].allow_auto_captions, false);
+  assert.equal(sessionCalls[2].ignore_saved_state, false);
+  assert.equal(sessionCalls[2].skip_saved_restore, true);
   assert.ok(String(pairedAudio.src || "").includes("audio_lang=ko"));
+
+  // 6) 닫기(X) 클릭 시 아무 세션 요청도 시작하지 않고 취소되어야 함
+  const closeBtn = getEl("appDialogCloseBtn");
+  const prevCallCount = sessionCalls.length;
+  await clickWhenModalOpen(closeBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
+  assert.equal(sessionCalls.length, prevCallCount);
+
+  // 7) 로컬 번역 모델 미설치 상태에서도 공식 목표언어 자막 경로(유튜버 자막 사용)는 모델 관리 창에 막히지 않아야 함
+  state.modelsData = { models: [{ model_id: "translate_gemma4_sub-E2B-Q4_K_XL.gguf", installed: false }] };
+  await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
+  assert.equal(sessionCalls.length, prevCallCount + 1);
+  assert.equal(sessionCalls.at(-1).prefer_target_subtitle, true);
+
+  // 8) 기존 저장 교정본이 있는 영상(vidSubSaved)을 다시 열면 "이전 작업 이어보기"(ignore=false, skip=false) 및 전환 시 보존
+  state.modelsData = { models: [{ model_id: "translate_gemma4_sub-E2B-Q4_K_XL.gguf", installed: true }] };
+  const altBtn = getEl("appDialogAltBtn");
+  await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSubvidSaved1"));
+  assert.match(confirmBtn.textContent, /이전 작업 이어보기/);
+  assert.equal(sessionCalls.at(-1).ignore_saved_state, false);
+  assert.equal(sessionCalls.at(-1).skip_saved_restore, false);
+  await clickWhenModalOpen(altBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSubvidSaved1"));
+  assert.equal(sessionCalls.at(-1).ignore_saved_state, false);
+  assert.equal(sessionCalls.at(-1).skip_saved_restore, true);
+  assert.equal(sessionCalls.at(-1).prefer_target_subtitle, true);
+});
+
+test("전체화면 HUD 내 키보드 초점(Tab/:focus-visible) 유지 시 숨김 타이머가 HUD를 숨기지 않는다", () => {
+  const scheduled = [];
+  const { ctx, docListeners } = bootUiRuntime();
+  const getEl = (id) => ctx.document.getElementById(id);
+
+  ctx.setTimeout = (fn, delay) => {
+    const id = scheduled.length + 1;
+    const entry = { id, fn, delay, cleared: false };
+    scheduled.push(entry);
+    return id;
+  };
+  ctx.clearTimeout = (id) => {
+    const found = scheduled.find((t) => t.id === id);
+    if (found) found.cleared = true;
+  };
+
+  for (const popId of [
+    "liveChapterMenu",
+    "liveHudCaptionPopover",
+    "liveHudTtsPopover",
+    "liveHudSpeedPopover",
+    "liveTtsMixerPopover",
+  ]) {
+    getEl(popId).classList.add("hidden");
+  }
+
+  const stage = getEl("liveVideoStage");
+  const hud = getEl("livePlayerHud");
+  const playBtn = getEl("livePlayPauseBtn");
+  const video = getEl("liveVideo");
+  video.paused = false;
+  video.ended = false;
+  stage.classList.remove("is-empty");
+  stage.classList.add("is-pseudo-fullscreen", "is-stage-fullscreen");
+  hud.contains = (node) => Boolean(node && (node === hud || node === playBtn));
+  playBtn.matches = (sel) => sel === ":focus-visible";
+
+  // Tab 키로 HUD 재생 버튼에 포커스 이동 시 유휴 타이머가 돌아도 숨기지 않음
+  for (const fn of docListeners.get("keydown") || []) {
+    fn({ key: "Tab", code: "Tab", preventDefault() {}, stopPropagation() {} });
+  }
+  ctx.document.activeElement = playBtn;
+  scheduled.length = 0;
+  ctx.__scheduleCustomHudHide(100);
+  assert.equal(stage.classList.contains("is-hud-hidden"), false);
+  assert.equal(scheduled.filter((t) => !t.cleared).length, 0);
+
+  // 포커스가 벗어난 뒤 포인터 클릭 후에는 유휴 타이머로 정상 숨김
+  ctx.document.activeElement = null;
+  playBtn.matches = () => false;
+  for (const fn of hud.listeners.get("pointerdown") || []) fn({ stopPropagation() {} });
+  ctx.__scheduleCustomHudHide(100);
+  const t = scheduled.filter((x) => !x.cleared).at(-1);
+  assert.ok(t);
+  t.fn();
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
 });
 

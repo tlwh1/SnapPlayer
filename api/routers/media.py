@@ -616,6 +616,32 @@ def resolve_youtube_media(
         or default_quality
         or (str(qualities[-1]["id"]) if qualities else "")
     )
+    saved_state_meta: dict[str, Any] = {
+        "has_saved": False,
+        "segment_count": 0,
+        "playback_sec": 0.0,
+        "has_user_edits": False,
+        "subtitle_source_label": "",
+        "subtitle_source_kind": "",
+    }
+    try:
+        state_repo = getattr(getattr(srv, "player_manager", None), "_state_repo", None)
+        load_latest = getattr(state_repo, "load_latest_by_video", None)
+        if callable(load_latest):
+            saved_latest = load_latest(info.webpage_url)
+            if saved_latest is None and url != info.webpage_url:
+                saved_latest = load_latest(url)
+            if saved_latest is not None and getattr(saved_latest, "segments", None):
+                saved_state_meta = {
+                    "has_saved": True,
+                    "segment_count": len(saved_latest.segments),
+                    "playback_sec": round(float(getattr(saved_latest, "playback_sec", 0.0) or 0.0), 1),
+                    "has_user_edits": bool(getattr(saved_latest, "has_user_edits", False)),
+                    "subtitle_source_label": str(getattr(saved_latest, "subtitle_source_label", "") or ""),
+                    "subtitle_source_kind": str(getattr(saved_latest, "subtitle_source_kind", "") or ""),
+                }
+    except Exception:
+        pass
 
     return {
         "video_id": info.video_id,
@@ -647,6 +673,7 @@ def resolve_youtube_media(
             else []
         ),
         "subtitle_info": srv.youtube_resolver.inspect_subtitle_tracks(info),
+        "saved_state": saved_state_meta,
     }
 
 

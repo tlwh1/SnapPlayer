@@ -175,6 +175,7 @@ class CreatePlayerSessionRequest(BaseModel):
     batch_schedule: list[int] = [2, 4, 8]
     use_saved_state: bool = True
     ignore_saved_state: bool = False
+    skip_saved_restore: bool = False
     rerun_mode: str = "none"
     source_session_id: Optional[str] = None
     ignore_sidecar_subtitles: bool = False

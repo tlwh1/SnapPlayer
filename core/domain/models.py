@@ -296,6 +296,7 @@ class LivePlayerOptions:
     batch_schedule: list[int] = field(default_factory=lambda: [2, 4, 8])
     use_saved_state: bool = True
     ignore_saved_state: bool = False
+    skip_saved_restore: bool = False
     rerun_mode: str = "none"  # none | retranslate_only | full_asr
     source_session_id: Optional[str] = None
     ignore_sidecar_subtitles: bool = False
@@ -310,6 +311,7 @@ class LivePlayerOptions:
     enable_closed_loop_dubbing: Optional[bool] = None
     enable_isochronous_dubbing: Optional[bool] = None
     prefer_existing_subtitles: bool = False
+    prefer_target_subtitle: bool = False
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"
     custom_subtitle_path: Optional[Path] = None

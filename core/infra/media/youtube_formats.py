@@ -123,6 +123,7 @@ class YouTubeStreamInfo:
                     "lang": lang or lang_base,
                     "lang_base": lang_base,
                     "label": str(item.get("label") or lang or lang_base).strip(),
+                    "role": str(item.get("role") or "dubbed").strip(),
                     "format_id": str(item.get("format_id") or "").strip(),
                     "format_note": str(item.get("format_note") or "").strip(),
                     "ext": str(item.get("ext") or "").strip(),
@@ -663,6 +664,16 @@ _DUBBED_LANG_LABELS: Dict[str, str] = {
 }
 
 
+_NON_DUB_NOTE_KEYWORDS: tuple[str, ...] = (
+    "original",
+    "descriptive",
+    "audio description",
+    "commentary",
+    "화면 해설",
+    "음성 해설",
+)
+
+
 def _extract_dubbed_audio_tracks(
     formats: list[Dict[str, Any]],
     *,
@@ -692,7 +703,7 @@ def _extract_dubbed_audio_tracks(
 
         note = str(fmt.get("format_note") or "").strip()
         note_lower = note.lower()
-        if "original" in note_lower:
+        if any(kw in note_lower for kw in _NON_DUB_NOTE_KEYWORDS):
             continue
         is_explicit_dubbed = ("dubbed" in note_lower) or ("더빙" in note_lower)
         is_foreign_audio = bool(vid_lang and lang_base != vid_lang)
@@ -712,6 +723,7 @@ def _extract_dubbed_audio_tracks(
                     "lang": raw_lang or lang_base,
                     "lang_base": lang_base,
                     "label": label,
+                    "role": "dubbed",
                     "format_id": str(fmt.get("format_id") or "").strip(),
                     "format_note": note,
                     "ext": ext,

@@ -66,6 +66,8 @@ class LiveStatePersistence:
     def restore_saved_state(self) -> None:
         """저장된 DB 작업 상태 또는 영상 폴더의 `.substream.json` 백업을 자동 복원합니다."""
         s = self._s
+        if getattr(s.options, "skip_saved_restore", False):
+            return
         rerun_mode = str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
         if s.options.ignore_saved_state or rerun_mode in ("retranslate_only", "full_asr"):
             if s.options.ignore_saved_state and s._state_repo is not None and s._state_key:

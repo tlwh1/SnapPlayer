@@ -192,6 +192,25 @@ def test_universal_quality_gate_and_quantity_check_work_for_non_korean_targets()
         "es",
         "ko",
     ) is False
+    # 유럽권 소수점 쉼표(1,5 kilogramme)와 번역문 내 수량 누락(20 minutos -> 생략) 검출 확인
+    assert has_quantity_mismatch(
+        "Ajoutez 1,5 kilogramme de farine.",
+        "Add 15 kg of flour.",
+        "fr",
+        "en",
+    ) is True
+    assert has_quantity_mismatch(
+        "Ajoutez 1,5 kilogramme de farine.",
+        "Add 1.5 kg of flour.",
+        "fr",
+        "en",
+    ) is False
+    assert has_quantity_mismatch(
+        "La reunión dura 20 minutos.",
+        "The meeting begins shortly.",
+        "es",
+        "en",
+    ) is True
 
 
 def test_japanese_style_tracker_and_selective_gate_prevent_watashi_boku_drift(tmp_path: Path) -> None:
@@ -502,6 +521,11 @@ def test_mixed_language_routing_guards_and_script_inference() -> None:
     assert infer_segment_source_lang("大家好欢迎收看。", segment_lang="en", chunk_source_lang="mixed") == "zh"
     assert infer_segment_source_lang("Welcome back everyone.", segment_lang="en", chunk_source_lang="mixed") == "en"
     assert infer_segment_source_lang("Hola amigos.", segment_lang="es", chunk_source_lang="mixed") == "es"
+    # Whisper가 mixed 청크 대표 언어로 "en"을 넘기더라도 라틴 계열 고유 철자/어휘 단서로 스페인어·프랑스어·독일어 분리
+    assert infer_segment_source_lang("Hola, ¿cómo estás hoy?", segment_lang="en", chunk_source_lang="mixed") == "es"
+    assert infer_segment_source_lang("La reunión dura 20 minutos, muchas gracias pero ahora vamos.", segment_lang="en", chunk_source_lang="mixed") == "es"
+    assert infer_segment_source_lang("Bonjour, c'est très bien aujourd'hui.", segment_lang="en", chunk_source_lang="mixed") == "fr"
+    assert infer_segment_source_lang("Guten Tag, vielen Dank für alles.", segment_lang="en", chunk_source_lang="mixed") == "de"
 
 
 def test_mixed_chunk_selective_passthrough_and_clause_boundary(tmp_path) -> None:
@@ -888,6 +912,50 @@ def test_sparse_gating_wav_passthrough_and_dense_skip_decode(tmp_path: Path) -> 
     )
     assert res_sparse["status"] == "completed"
     assert seen_formats[-1] == "WAV"
+
+
+def test_sparse_gating_skips_adapter_for_no_speech_chunk(tmp_path: Path) -> None:
+    """알려진 발화가 현재 청크와 전혀 겹치지 않으면 보컬 분리 어댑터를 호출하지 않고 원음을 통과시킨다."""
+    import numpy as np
+    from core.infra.media.vocal_separator import VocalSeparatorRegistry
+    from core.service.vocal_separation_service import VocalSeparationService
+
+    adapter_calls = 0
+
+    class _NoCallAdapter:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, output_format=None):
+            nonlocal adapter_calls
+            adapter_calls += 1
+            raise AssertionError("무발화 청크에서 어댑터가 호출되면 안 됩니다")
+
+    sr2 = 44100
+    silence_wav = tmp_path / "bgm_only_12s.wav"
+    VocalSeparationService._write_stereo_wav_s16(
+        silence_wav,
+        np.full((int(sr2 * 12.0), 2), 0.05, dtype=np.float32),
+        sr2,
+    )
+    reg2 = VocalSeparatorRegistry(model_dir=tmp_path / "models_nospeech")
+    reg2.get = lambda _b="auto": _NoCallAdapter()  # type: ignore[method-assign]
+    svc2 = VocalSeparationService(reg2, cache_dir=tmp_path / "stems_nospeech", progressive_min_duration_sec=999.0)
+    res_nospeech = svc2.start_separation(
+        silence_wav,
+        media_identity="nospeech_chunk_test",
+        backend="htdemucs",
+        run_async=False,
+        speech_intervals=[(30.0, 35.0)],
+        sparse_speech_only=True,
+    )
+    assert res_nospeech["status"] == "completed"
+    assert adapter_calls == 0
+    inst_ns = svc2.get_stem_path(res_nospeech["stem_id"], "instrumental")
+    assert inst_ns is not None and inst_ns.is_file()
+
 
 
 

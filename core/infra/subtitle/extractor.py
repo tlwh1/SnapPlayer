@@ -508,11 +508,25 @@ def _infer_smi_class_lang(cls_name: str, style_map: dict[str, str], sample_text:
 def _pair_source_and_target_segments(
     target_segs: Sequence[AsrSegment],
     source_segs: Optional[Sequence[AsrSegment]] = None,
+    *,
+    source_lang: str = "",
+    target_lang: str = "",
 ) -> tuple[list[AsrSegment], list[SubtitleSegment]]:
     """목표 언어(예: 한국어) 세그먼트와 원문(예: 영어) 세그먼트를 시간축으로 정렬·결합합니다."""
     src_list = list(source_segs or [])
     asr_out: list[AsrSegment] = []
     sub_out: list[SubtitleSegment] = []
+    inferred_src_lang = (
+        normalize_lang_base(source_lang)
+        or (normalize_lang_base(src_list[0].language) if src_list and getattr(src_list[0], "language", "") else "")
+        or normalize_lang_base(target_lang)
+        or "ja"
+    )
+    inferred_tgt_lang = (
+        normalize_lang_base(target_lang)
+        or (normalize_lang_base(target_segs[0].language) if target_segs and getattr(target_segs[0], "language", "") else "")
+        or "ko"
+    )
 
     for idx, t_seg in enumerate(target_segs, start=1):
         ko_text = t_seg.text.strip()
@@ -541,7 +555,7 @@ def _pair_source_and_target_segments(
                 start_sec=t_seg.start_sec,
                 end_sec=t_seg.end_sec,
                 text=src_text,
-                language=t_seg.language,
+                language=inferred_src_lang,
             )
         )
         sub_out.append(
@@ -551,6 +565,8 @@ def _pair_source_and_target_segments(
                 end_sec=t_seg.end_sec,
                 source_text=src_text,
                 translated_text=ko_text,
+                source_lang=inferred_src_lang,
+                target_lang=inferred_tgt_lang,
             )
         )
     return asr_out, sub_out
@@ -672,7 +688,12 @@ def parse_smi_subtitles(
                     companion_src_cues = lcues
                     companion_lang = lk
                     break
-        asr_segs, pre_subs = _pair_source_and_target_segments(target_cues, companion_src_cues)
+        asr_segs, pre_subs = _pair_source_and_target_segments(
+            target_cues,
+            companion_src_cues,
+            source_lang=companion_lang,
+            target_lang=target_base,
+        )
         lang_desc = "+".join(avail_langs)
         return ExtractedSubtitles(
             segments=asr_segs,
@@ -1486,7 +1507,12 @@ def extract_youtube_subtitle_segments(
                         companion_lang = companion_chosen[0]
                 except Exception:
                     companion_segs = None
-        asr_segs, pre_subs = _pair_source_and_target_segments(segments, companion_segs)
+        asr_segs, pre_subs = _pair_source_and_target_segments(
+            segments,
+            companion_segs,
+            source_lang=companion_lang,
+            target_lang=target_base,
+        )
         return ExtractedSubtitles(
             segments=asr_segs,
             language=companion_lang,
@@ -1541,7 +1567,12 @@ def parse_subtitle_file_to_extracted(
     if not segs:
         return None
     if detected == target_base:
-        asr_segs, pre_subs = _pair_source_and_target_segments(segs, None)
+        asr_segs, pre_subs = _pair_source_and_target_segments(
+            segs,
+            None,
+            source_lang=target_base,
+            target_lang=target_base,
+        )
         return ExtractedSubtitles(
             segments=asr_segs,
             language=target_base,

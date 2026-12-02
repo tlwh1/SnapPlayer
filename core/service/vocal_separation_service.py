@@ -422,16 +422,21 @@ class VocalSeparationService:
         seg_offset_sec: float,
         explicit_intervals: Optional[Sequence[tuple[float, float]]] = None,
         max_coverage_ratio: float = 0.78,
-    ) -> list[tuple[float, float]]:
-        if chunk_dur < 8.0:
-            return []
+    ) -> tuple[str, list[tuple[float, float]]]:
         if explicit_intervals is not None:
             local_raw = [
                 (max(0.0, float(s) - seg_offset_sec), min(chunk_dur, float(e) - seg_offset_sec))
                 for s, e in explicit_intervals
                 if float(e) > seg_offset_sec and float(s) < seg_offset_sec + chunk_dur
             ]
+            merged = merge_active_speech_intervals(local_raw, total_dur=chunk_dur)
+            if not merged:
+                return ("no_speech", [])
+            if chunk_dur < 8.0:
+                return ("full_required", [])
         else:
+            if chunk_dur < 8.0:
+                return ("full_required", [])
             from core.infra.asr.speech_profile import detect_speech_windows
 
             mono_16k = self._downsample_stereo_to_16k_mono(stereo_f32, sr)
@@ -443,13 +448,15 @@ class VocalSeparationService:
                 merge_gap_sec=0.25,
             )
             local_raw = [(float(w.start_sec), float(w.end_sec)) for w in wins]
-        merged = merge_active_speech_intervals(local_raw, total_dur=chunk_dur)
-        if not merged:
-            return []
+            merged = merge_active_speech_intervals(local_raw, total_dur=chunk_dur)
+            if not merged:
+                return ("full_required", [])
         covered = sum(e - s for s, e in merged)
-        if covered <= 0.0 or (covered / max(0.1, chunk_dur)) > float(max_coverage_ratio):
-            return []
-        return merged
+        if covered <= 0.0:
+            return ("no_speech", [])
+        if (covered / max(0.1, chunk_dur)) > float(max_coverage_ratio):
+            return ("full_required", [])
+        return ("sparse", merged)
 
     def _separate_with_sparse_gating(
         self,
@@ -466,35 +473,56 @@ class VocalSeparationService:
         if backend_id == "ffmpeg_center_cancel":
             return invoke_adapter(inp_path, out_dir, sub_stem_id)
         try:
-            sparse_ivs: Optional[list[tuple[float, float]]] = None
+            sparse_mode: Optional[str] = None
+            sparse_ivs: list[tuple[float, float]] = []
+            stereo: Optional[np.ndarray] = None
+            sr = 44100
+            chunk_dur = 0.0
             if explicit_intervals is not None:
                 peek_dur = self._peek_wav_duration_sec(inp_path)
                 if peek_dur is not None and peek_dur > 0:
-                    sparse_ivs = self._detect_chunk_sparse_intervals(
+                    chunk_dur = float(peek_dur)
+                    sparse_mode, sparse_ivs = self._detect_chunk_sparse_intervals(
                         np.empty((0, 2), dtype=np.float32),
                         44100,
-                        chunk_dur=peek_dur,
+                        chunk_dur=chunk_dur,
                         seg_offset_sec=seg_offset_sec,
                         explicit_intervals=explicit_intervals,
                     )
-                    if not sparse_ivs:
+                    if sparse_mode == "full_required":
                         return invoke_adapter(inp_path, out_dir, sub_stem_id)
-            stereo, sr = self._decode_audio_stereo_f32(inp_path, target_sr=44100)
-            total_frames = len(stereo)
-            chunk_dur = float(total_frames) / float(max(1, sr))
-            if sparse_ivs is None:
-                sparse_ivs = self._detect_chunk_sparse_intervals(
-                    stereo,
-                    sr,
-                    chunk_dur=chunk_dur,
-                    seg_offset_sec=seg_offset_sec,
-                    explicit_intervals=explicit_intervals,
-                )
+            if sparse_mode is None or sparse_mode in {"no_speech", "sparse"}:
+                stereo, sr = self._decode_audio_stereo_f32(inp_path, target_sr=44100)
+                total_frames = len(stereo)
+                chunk_dur = float(total_frames) / float(max(1, sr))
+                if sparse_mode is None:
+                    sparse_mode, sparse_ivs = self._detect_chunk_sparse_intervals(
+                        stereo,
+                        sr,
+                        chunk_dur=chunk_dur,
+                        seg_offset_sec=seg_offset_sec,
+                        explicit_intervals=explicit_intervals,
+                    )
         except Exception as pre_exc:
             logger.debug("희소 보컬 분리 사전 감지 생략(전체 분리 진행): %s", pre_exc)
             return invoke_adapter(inp_path, out_dir, sub_stem_id)
-        if not sparse_ivs:
+        if sparse_mode == "no_speech" and stereo is not None:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            final_wav = out_dir / "instrumental.wav"
+            self._write_stereo_wav_s16(final_wav, stereo, sr)
+            logger.info("무발화 구간(%s): 발화 없음으로 AI 보컬 분리 생략 · 원음 무손실 통과", sub_stem_id)
+            return VocalSeparationResult(
+                stem_id=sub_stem_id,
+                instrumental_path=final_wav,
+                vocals_path=None,
+                backend_id=backend_id,
+                model_name="passthrough_no_speech",
+                duration_sec=round(chunk_dur, 3),
+                cached=False,
+            )
+        if sparse_mode != "sparse" or not sparse_ivs or stereo is None:
             return invoke_adapter(inp_path, out_dir, sub_stem_id)
+        total_frames = len(stereo)
 
         cushion_frames = int(round(0.25 * sr))
         fade_frames = max(1, int(round(0.045 * sr)))

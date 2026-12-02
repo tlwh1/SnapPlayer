@@ -793,6 +793,13 @@ class LivePlayerManager:
             else (out_dir / f"{stem}.substream.json")
         )
         session._export_portable_backup(force=True, target_path=backup_out)
+        export_cache = getattr(session, "_last_exported_files", None)
+        if not isinstance(export_cache, dict):
+            export_cache = {}
+            session._last_exported_files = export_cache
+        offset_key = round(float(offset_sec), 3)
+        for fmt_key, saved_path in saved.items():
+            export_cache[(fmt_key, bool(bilingual), offset_key)] = saved_path
         return saved
 
     def mux_session_video(

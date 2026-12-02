@@ -1263,6 +1263,11 @@ function showAppDialog({
   mode = "alert",
   confirmText = "확인",
   cancelText = "취소",
+  altText = "",
+  confirmValue = true,
+  cancelValue = false,
+  altValue = "alt",
+  dismissValue = undefined,
   tone = "primary",
 } = {}) {
   const modal = el("appDialogModal");
@@ -1270,16 +1275,18 @@ function showAppDialog({
   const msgEl = el("appDialogMessage");
   const confirmBtn = el("appDialogConfirmBtn");
   const cancelBtn = el("appDialogCancelBtn");
+  const altBtn = el("appDialogAltBtn");
   const closeBtn = el("appDialogCloseBtn");
+  const isConfirm = mode === "confirm";
+  const resolvedDismiss = dismissValue !== undefined ? dismissValue : (isConfirm ? cancelValue : confirmValue);
   if (!modal || !confirmBtn) {
-    return Promise.resolve(mode === "alert");
+    return Promise.resolve(isConfirm ? resolvedDismiss : confirmValue);
   }
 
   if (typeof activeAppDialogCleanup === "function") {
-    activeAppDialogCleanup(false);
+    activeAppDialogCleanup(resolvedDismiss);
   }
 
-  const isConfirm = mode === "confirm";
   if (titleEl) titleEl.textContent = title || (isConfirm ? "확인" : "안내");
   if (msgEl) msgEl.textContent = String(message || "");
   confirmBtn.textContent = confirmText || "확인";
@@ -1287,6 +1294,10 @@ function showAppDialog({
   if (cancelBtn) {
     cancelBtn.textContent = cancelText || "취소";
     cancelBtn.classList.toggle("hidden", !isConfirm);
+  }
+  if (altBtn) {
+    altBtn.textContent = String(altText || "");
+    altBtn.classList.toggle("hidden", !isConfirm || !altText);
   }
 
   modal.classList.remove("hidden");
@@ -1302,35 +1313,40 @@ function showAppDialog({
       if (settled) return;
       settled = true;
       modal.classList.add("hidden");
+      if (altBtn) altBtn.classList.add("hidden");
       confirmBtn.removeEventListener("click", onConfirm);
       cancelBtn?.removeEventListener("click", onCancel);
-      closeBtn?.removeEventListener("click", onCancel);
+      altBtn?.removeEventListener("click", onAlt);
+      closeBtn?.removeEventListener("click", onDismiss);
       modal.removeEventListener("click", onBackdrop);
       document.removeEventListener("keydown", onKeyDown, true);
       if (activeAppDialogCleanup === finish) activeAppDialogCleanup = null;
       if (prevFocus && typeof prevFocus.focus === "function") {
         prevFocus.focus();
       }
-      resolve(Boolean(result));
+      resolve(result);
     };
 
-    const onConfirm = () => finish(true);
-    const onCancel = () => finish(isConfirm ? false : true);
+    const onConfirm = () => finish(confirmValue);
+    const onCancel = () => finish(isConfirm ? cancelValue : confirmValue);
+    const onAlt = () => finish(altValue);
+    const onDismiss = () => finish(resolvedDismiss);
     const onBackdrop = (e) => {
-      if (e.target === modal) onCancel();
+      if (e.target === modal) onDismiss();
     };
     const onKeyDown = (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onCancel();
+        onDismiss();
       }
     };
 
     activeAppDialogCleanup = finish;
     confirmBtn.addEventListener("click", onConfirm);
     cancelBtn?.addEventListener("click", onCancel);
-    closeBtn?.addEventListener("click", onCancel);
+    if (altText) altBtn?.addEventListener("click", onAlt);
+    closeBtn?.addEventListener("click", onDismiss);
     modal.addEventListener("click", onBackdrop);
     document.addEventListener("keydown", onKeyDown, true);
 
@@ -7184,40 +7200,70 @@ function inspectYoutubeCreatorChoices(mediaMeta, opts = {}) {
   };
 }
 
-async function promptYoutubeCreatorMediaChoice({
-  matchedDub,
-  matchedOfficialSub,
-  ttsOn,
-  langLabel,
-}) {
+async function promptYoutubeCreatorMediaChoice(
+  {
+    matchedDub,
+    matchedOfficialSub,
+    ttsOn,
+    langLabel,
+  },
+  mediaMeta = null
+) {
+  const saved = mediaMeta?.saved_state;
+  const hasSaved = Boolean(saved?.has_saved && Number(saved?.segment_count || 0) > 0);
+  const savedDesc = hasSaved
+    ? `${saved.segment_count}문장${saved?.has_user_edits ? " · 교정본 포함" : ""}`
+    : "";
+  const creatorLabel = matchedDub && matchedOfficialSub
+    ? "유튜브 공식 그대로 (미처리)"
+    : matchedDub
+    ? "유튜브 더빙 바로 재생 (미처리)"
+    : ttsOn
+    ? "유튜버 자막 사용 · 더빙"
+    : "유튜버 자막 사용 (미처리)";
+  const aiLabel = (!matchedDub && matchedOfficialSub && ttsOn)
+    ? "앱에서 처음부터 생성"
+    : (!matchedDub && matchedOfficialSub)
+    ? "앱에서 직접 자막 생성"
+    : "앱에서 직접 자막·더빙 생성";
+
+  let title = `유튜버 공식 자막 감지 (${langLabel})`;
+  let baseMsg = ttsOn
+    ? `유튜브 공식 더빙은 없지만, 자동 생성이 아닌 유튜버가 직접 제작한 ${langLabel} 공식 자막이 있습니다.\n\n유튜버 공식 자막(번역 미처리)을 그대로 표시하고 이 자막으로 AI 더빙을 생성할지, 앱에서 처음부터 새로 생성할지 선택해 주세요.`
+    : `이 영상에는 자동 생성 자막이 아닌 유튜버가 직접 제작한 ${langLabel} 공식 자막이 있습니다.\n\n번역·음성인식 없이 유튜버 공식 자막을 그대로 표시할지, 앱에서 직접 AI 자막을 새로 생성할지 선택해 주세요.`;
   if (matchedDub && matchedOfficialSub) {
+    title = `유튜브 공식 더빙·자막 감지 (${langLabel})`;
+    baseMsg = `이 영상에는 유튜브에서 제공하는 ${langLabel} 공식 더빙 오디오와 유튜버가 직접 제작한 ${langLabel} 공식 자막이 모두 있습니다.\n\n앱에서 AI 자막·더빙을 새로 생성할지, 유튜브 공식 더빙·자막을 미처리 상태로 바로 사용할지 선택해 주세요.`;
+  } else if (matchedDub) {
+    title = `유튜브 공식 더빙 감지 (${langLabel})`;
+    baseMsg = `이 영상에는 유튜브에서 제공하는 ${langLabel} 공식 더빙 오디오가 이미 포함되어 있습니다.\n\n앱에서 자막·AI 더빙을 새로 생성할지, 유튜브 공식 더빙을 미처리 상태로 바로 재생할지 선택해 주세요.`;
+  }
+
+  if (hasSaved) {
     return showAppDialog({
-      title: `유튜브 공식 더빙·자막 감지 (${langLabel})`,
-      message: `이 영상에는 유튜브에서 제공하는 ${langLabel} 공식 더빙 오디오와 유튜버가 직접 제작한 ${langLabel} 공식 자막이 모두 있습니다.\n\n앱에서 AI 자막·더빙을 새로 생성할지, 유튜브 공식 더빙·자막을 미처리 상태로 바로 사용할지 선택해 주세요.`,
+      title,
+      message: `이전에 저장된 자막(${savedDesc})이 있습니다. 저장된 교정본과 진행 위치를 이어보거나, 유튜브 공식 트랙·직접 생성으로 전환할 수 있습니다.\n(닫기/ESC 시 아무 작업 없이 취소됩니다)`,
       mode: "confirm",
-      confirmText: "유튜브 공식 그대로 (미처리)",
-      cancelText: "앱에서 직접 자막·더빙 생성",
+      confirmText: `이전 작업 이어보기 (${savedDesc})`,
+      altText: creatorLabel,
+      cancelText: aiLabel,
+      confirmValue: "resume",
+      altValue: "creator",
+      cancelValue: "ai",
+      dismissValue: null,
       tone: "primary",
     });
   }
-  if (matchedDub) {
-    return showAppDialog({
-      title: `유튜브 공식 더빙 감지 (${langLabel})`,
-      message: `이 영상에는 유튜브에서 제공하는 ${langLabel} 공식 더빙 오디오가 이미 포함되어 있습니다.\n\n앱에서 자막·AI 더빙을 새로 생성할지, 유튜브 공식 더빙을 미처리 상태로 바로 재생할지 선택해 주세요.`,
-      mode: "confirm",
-      confirmText: "유튜브 더빙 바로 재생 (미처리)",
-      cancelText: "앱에서 직접 자막·더빙 생성",
-      tone: "primary",
-    });
-  }
+
   return showAppDialog({
-    title: `유튜버 공식 자막 감지 (${langLabel})`,
-    message: ttsOn
-      ? `유튜브 공식 더빙은 없지만, 자동 생성이 아닌 유튜버가 직접 제작한 ${langLabel} 공식 자막이 있습니다.\n\n유튜버 공식 자막(번역 미처리)을 그대로 표시하고 이 자막으로 AI 더빙을 생성할지, 앱에서 처음부터 새로 생성할지 선택해 주세요.`
-      : `이 영상에는 자동 생성 자막이 아닌 유튜버가 직접 제작한 ${langLabel} 공식 자막이 있습니다.\n\n번역·음성인식 없이 유튜버 공식 자막을 그대로 표시할지, 앱에서 직접 AI 자막을 새로 생성할지 선택해 주세요.`,
+    title,
+    message: baseMsg,
     mode: "confirm",
-    confirmText: ttsOn ? "유튜버 자막 사용 · 더빙" : "유튜버 자막 사용 (미처리)",
-    cancelText: ttsOn ? "앱에서 처음부터 생성" : "앱에서 직접 자막 생성",
+    confirmText: creatorLabel,
+    cancelText: aiLabel,
+    confirmValue: "creator",
+    cancelValue: "ai",
+    dismissValue: null,
     tone: "primary",
   });
 }
@@ -7239,6 +7285,25 @@ function activateYoutubeNativeDubPlayback(videoPath, mediaMeta, track, { skipPla
     syncTtsTickTimer();
   }
   attachLiveVideo(videoPath, nativeMeta);
+  const pairedAudio = el("livePairedAudio");
+  const video = el("liveVideo");
+  if (pairedAudio) {
+    const onNativeDubError = () => {
+      if (!state.ytNativeDubActive) return;
+      state.ytNativeDubActive = false;
+      attachPairedAudioMeta(video, pairedAudio, mediaMeta?.paired_audio ? mediaMeta : null);
+      const restoredDubber = ensureTtsDubber();
+      if (restoredDubber && el("liveTtsEnabled")) {
+        restoredDubber.setEnabled(Boolean(el("liveTtsEnabled").checked));
+        syncTtsTickTimer();
+      }
+      if (el("liveStatusMessage")) {
+        el("liveStatusMessage").textContent = "유튜브 더빙 트랙을 열지 못해 원어 오디오로 복귀했습니다.";
+      }
+      showToast("유튜브 더빙 트랙 재생 실패", "원어 오디오로 자동 복귀했습니다.", true);
+    };
+    pairedAudio.addEventListener("error", onNativeDubError, { once: true });
+  }
   hideYouTubeBootOverlay();
   setLiveWorkProgress({ active: false, phase: "idle", percent: 0, chunkPercent: 0, message: "" });
   setLiveStatusBadge("ready");
@@ -7360,12 +7425,22 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
     }
     const creatorChoices = isYtTarget && mediaMeta ? inspectYoutubeCreatorChoices(mediaMeta, opts) : null;
     if (creatorChoices) {
-      const useCreatorMedia = await promptYoutubeCreatorMediaChoice(creatorChoices);
-      if (loadToken !== state.liveLoadToken) {
+      const choiceAction = await promptYoutubeCreatorMediaChoice(creatorChoices, mediaMeta);
+      if (loadToken !== state.liveLoadToken || choiceAction === null) {
         hideYouTubeBootOverlay();
+        setLiveWorkProgress({ active: false, phase: "idle", percent: 0, chunkPercent: 0, message: "" });
+        setLiveStatusBadge(state.liveSessionId ? (state.liveCompleted ? "completed" : "ready") : "idle");
         return;
       }
-      if (useCreatorMedia) {
+      if (choiceAction === "resume") {
+        attachLiveVideo(resolvedPath, mediaMeta);
+        startSessionOpts = {
+          mediaMeta,
+          loadToken,
+          ignoreSavedState: false,
+          skipSavedRestore: false,
+        };
+      } else if (choiceAction === "creator") {
         if (creatorChoices.matchedDub && creatorChoices.matchedOfficialSub) {
           const nativeMeta = activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub, {
             skipPlay: true,
@@ -7378,7 +7453,8 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
             sourceOverride: "sidecar",
             preferTargetSubtitle: true,
             allowAutoCaptions: false,
-            ignoreSavedState: true,
+            ignoreSavedState: false,
+            skipSavedRestore: true,
           };
         } else if (creatorChoices.matchedDub) {
           activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub);
@@ -7391,7 +7467,8 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
             sourceOverride: "sidecar",
             preferTargetSubtitle: true,
             allowAutoCaptions: false,
-            ignoreSavedState: true,
+            ignoreSavedState: false,
+            skipSavedRestore: true,
           };
         }
       } else {
@@ -7400,7 +7477,8 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
           mediaMeta,
           loadToken,
           sourceOverride: creatorChoices.matchedOfficialSub ? "asr" : "",
-          ignoreSavedState: Boolean(creatorChoices.matchedOfficialSub),
+          ignoreSavedState: false,
+          skipSavedRestore: Boolean(creatorChoices.matchedOfficialSub),
         };
       }
     } else {
@@ -9275,8 +9353,10 @@ async function startLiveSession(opts = {}) {
   const ignoreSavedState = Boolean(
     opts.ignoreSavedState ||
       rerunMode === "full_asr" ||
-      rerunMode === "retranslate_only" ||
-      Boolean(sourceOverride)
+      rerunMode === "retranslate_only"
+  );
+  const skipSavedRestore = Boolean(
+    opts.skipSavedRestore || (!ignoreSavedState && Boolean(sourceOverride))
   );
   const forceHardsubOcr = Boolean(opts.forceHardsubOcr || sourceOverride === "hardsub_ocr");
   const ignoreSidecarSubtitles = Boolean(
@@ -9285,7 +9365,8 @@ async function startLiveSession(opts = {}) {
   const useTranslationCache =
     typeof opts.useTranslationCache === "boolean" ? opts.useTranslationCache : true;
   if (state.liveStarting || state.liveResolving) return;
-  if (!localTranslationModelReady(el("playerTranslatorBackend").value)) return;
+  const skipModelReadyCheck = Boolean(opts.preferTargetSubtitle);
+  if (!skipModelReadyCheck && !localTranslationModelReady(el("playerTranslatorBackend").value)) return;
   let videoPath = (opts.videoPath || el("playerVideoPath").value).trim();
   if (!videoPath) {
     await showAppAlert("재생할 영상 파일이나 유튜브 주소를 입력해 주세요.", { title: "입력 확인" });
@@ -9468,6 +9549,7 @@ async function startLiveSession(opts = {}) {
         lookahead_sec: 0,
         use_saved_state: useSavedState,
         ignore_saved_state: ignoreSavedState,
+        skip_saved_restore: skipSavedRestore,
         rerun_mode: rerunMode,
         source_session_id: prevSessionId,
         ignore_sidecar_subtitles: ignoreSidecarSubtitles,
@@ -10470,6 +10552,20 @@ function setupCustomPlayerHud(video) {
         (stage.classList.contains("is-fs-transcript-visible") || stage.classList.contains("is-resizing-fs-transcript"))
     );
 
+  let lastKeyboardFocusNavAt = 0;
+  const isHudKeyboardFocused = () => {
+    const active = document.activeElement;
+    if (!active || !hud?.contains?.(active)) return false;
+    try {
+      if (typeof active.matches === "function" && active.matches(":focus-visible")) {
+        return true;
+      }
+    } catch {
+      // 가상 DOM 등 :focus-visible 미지원 환경 폴백
+    }
+    return performance.now() - lastKeyboardFocusNavAt < 8000;
+  };
+
   const scheduleHudHide = (delayMs = 2200) => {
     clearTimeout(hudIdleTimer);
     if (!isFullscreenStage()) {
@@ -10486,6 +10582,7 @@ function setupCustomPlayerHud(video) {
       video.ended ||
       isHoveringHud ||
       document.activeElement?.id === "fullscreenTranscriptToggleBtn" ||
+      isHudKeyboardFocused() ||
       scrubbing ||
       isAnyHudPopoverOpen() ||
       stage.classList.contains("is-empty")
@@ -10502,7 +10599,8 @@ function setupCustomPlayerHud(video) {
         !isHoveringHud &&
         !scrubbing &&
         !isAnyHudPopoverOpen() &&
-        document.activeElement?.id !== "fullscreenTranscriptToggleBtn"
+        document.activeElement?.id !== "fullscreenTranscriptToggleBtn" &&
+        !isHudKeyboardFocused()
       ) {
         stage.classList.add("is-hud-hidden");
       }
@@ -10607,7 +10705,37 @@ function setupCustomPlayerHud(video) {
     }
   });
 
-  hud.addEventListener("pointerdown", (e) => e.stopPropagation());
+  hud.addEventListener("pointerdown", (e) => {
+    lastKeyboardFocusNavAt = 0;
+    e.stopPropagation();
+  });
+  hud.addEventListener("focusin", () => {
+    if (isFullscreenStage() && isHudKeyboardFocused()) {
+      wakeHud();
+    }
+  });
+  hud.addEventListener("focusout", () => {
+    if (isFullscreenStage()) {
+      requestAnimationFrame(() => scheduleHudHide());
+    }
+  });
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Tab" || e.key === "Enter" || e.key === " ") {
+        lastKeyboardFocusNavAt = performance.now();
+        if (
+          e.key === "Tab" &&
+          isFullscreenStage() &&
+          stage.classList.contains("is-hud-hidden") &&
+          !isFullscreenTranscriptShown()
+        ) {
+          wakeHud();
+        }
+      }
+    },
+    true
+  );
   hud.addEventListener("click", (e) => {
     e.stopPropagation();
     const target = e.target;

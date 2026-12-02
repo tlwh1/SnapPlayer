@@ -1407,3 +1407,146 @@ def test_youtube_official_target_subtitle_passthrough_excludes_auto_captions(
     )
     assert no_auto is None
 
+
+def test_youtube_dubbed_tracks_exclude_descriptive_and_resolve_exposes_saved_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """화면해설/음성해설 트랙 제외, saved_state 노출 및 공식 자막의 언어(ENCC/JPCC) 전파를 검증한다."""
+    import json as _json
+    from core.domain.models import SavedSessionState
+    from core.infra.media.youtube_formats import _extract_dubbed_audio_tracks
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+    from core.infra.subtitle import extractor
+    from core.infra.subtitle.writers import SmiSubtitleWriter
+    from core.infra.media.youtube_resolver import YouTubeResolver
+
+    # 1) descriptive / commentary / 음성 해설 트랙은 dubbed_audio_tracks에서 제외되어야 함
+    fmts = [
+        {
+            "format_id": "140-ad",
+            "ext": "m4a",
+            "vcodec": "none",
+            "acodec": "mp4a",
+            "protocol": "https",
+            "language": "ko",
+            "format_note": "Korean, descriptive audio",
+            "abr": 128,
+            "url": "https://cdn.example/ad_ko.m4a",
+        },
+        {
+            "format_id": "140-commentary",
+            "ext": "m4a",
+            "vcodec": "none",
+            "acodec": "mp4a",
+            "protocol": "https",
+            "language": "ja",
+            "format_note": "Japanese, commentary",
+            "abr": 128,
+            "url": "https://cdn.example/comm_ja.m4a",
+        },
+        {
+            "format_id": "140-ko",
+            "ext": "m4a",
+            "vcodec": "none",
+            "acodec": "mp4a",
+            "protocol": "https",
+            "language": "ko",
+            "format_note": "Korean, dubbed",
+            "abr": 128,
+            "url": "https://cdn.example/dub_ko.m4a",
+        },
+    ]
+    tracks = _extract_dubbed_audio_tracks(fmts, video_lang="en")
+    assert len(tracks) == 1
+    assert tracks[0]["format_id"] == "140-ko"
+    assert tracks[0]["role"] == "dubbed"
+
+    # 2) en -> ja 공식 자막 추출 시 SubtitleSegment.source_lang="en", target_lang="ja"가 보존되어 SMI에서 ENCC/JPCC 출력
+    info_path = tmp_path / "en_ja.info.json"
+    info_path.write_text(
+        _json.dumps(
+            {
+                "id": "xyz98765432",
+                "language": "en",
+                "subtitles": {
+                    "en-orig": [{"ext": "srt", "url": "https://sub.example/en.srt"}],
+                    "ja": [{"ext": "srt", "url": "https://sub.example/ja.srt"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fake_dl(url: str, headers: Any = None, timeout: float = 15.0) -> str:
+        if "ja.srt" in url:
+            return "1\n00:00:00,000 --> 00:00:02,000\nこんにちは\n"
+        return "1\n00:00:00,000 --> 00:00:02,000\nHello world\n"
+
+    monkeypatch.setattr(extractor, "_download_subtitle_text", fake_dl)
+    ext_res = extractor.extract_youtube_subtitle_segments(
+        info_path,
+        source_lang="auto",
+        target_lang="ja",
+        allow_auto_captions=False,
+        prefer_target_lang=True,
+    )
+    assert ext_res is not None
+    assert ext_res.pretranslated_segments is not None
+    seg0 = ext_res.pretranslated_segments[0]
+    assert seg0.source_lang == "en"
+    assert seg0.target_lang == "ja"
+
+    smi_path = tmp_path / "out.smi"
+    SmiSubtitleWriter().write(ext_res.pretranslated_segments, smi_path, bilingual=True, title="Test")
+    smi_text = smi_path.read_text(encoding="utf-8")
+    assert ".ENCC" in smi_text and ".JPCC" in smi_text
+    assert ".KRCC" not in smi_text
+
+    # 3) /api/media/youtube/resolve가 saved_state 보유 여부와 교정 건수를 함께 반환해야 함
+    settings = AppSettings(youtube_cache_dir=tmp_path / "yt_c2", session_state_db_path=tmp_path / "states.db")
+    resolver = YouTubeResolver(settings)
+    vid = "xyz98765432"
+    canon_url = f"https://www.youtube.com/watch?v={vid}"
+    monkeypatch.setattr(
+        resolver,
+        "_run_yt_dlp_json",
+        lambda u: {
+            "id": vid,
+            "webpage_url": canon_url,
+            "title": "Saved Check",
+            "duration": 60,
+            "language": "en",
+            "formats": [
+                {"format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a", "protocol": "https", "height": 360, "url": "https://cdn.example/v.mp4"},
+            ],
+        },
+    )
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+    repo.save(
+        SavedSessionState(
+            state_key="k_saved_yt",
+            video_path=canon_url,
+            duration_sec=60.0,
+            playback_sec=12.0,
+            detected_language="en",
+            source_lang="en",
+            target_lang="ko",
+            intervals=[(0.0, 60.0)],
+            segments=[SubtitleSegment(1, 0.0, 2.0, "Hello", "수정된 번역")],
+            has_user_edits=True,
+            is_completed=True,
+        )
+    )
+    monkeypatch.setattr(server, "youtube_resolver", resolver)
+    monkeypatch.setattr(server.player_manager, "_state_repo", repo)
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    resp = client.get("/api/media/youtube/resolve", params={"url": canon_url})
+    assert resp.status_code == 200
+    saved_meta = resp.json()["saved_state"]
+    assert saved_meta["has_saved"] is True
+    assert saved_meta["segment_count"] == 1
+    assert saved_meta["has_user_edits"] is True
+
+

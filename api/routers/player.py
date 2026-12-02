@@ -197,6 +197,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         batch_schedule=req.batch_schedule or settings.live_adaptive_batch_schedule,
         use_saved_state=req.use_saved_state,
         ignore_saved_state=req.ignore_saved_state,
+        skip_saved_restore=req.skip_saved_restore,
         rerun_mode=(req.rerun_mode or "none").strip().lower(),
         source_session_id=req.source_session_id or None,
         ignore_sidecar_subtitles=req.ignore_sidecar_subtitles,
@@ -210,6 +211,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         enable_closed_loop_dubbing=req.enable_closed_loop_dubbing,
         enable_isochronous_dubbing=req.enable_isochronous_dubbing,
         prefer_existing_subtitles=req.prefer_existing_subtitles,
+        prefer_target_subtitle=req.prefer_target_subtitle,
         prefer_hardsub_ocr=req.prefer_hardsub_ocr,
         hardsub_band=req.hardsub_band,
         custom_subtitle_path=custom_sub_path,
@@ -449,17 +451,23 @@ def download_player_subtitle(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        saved = srv.player_manager.export_session_subtitles(
-            session_id,
-            formats=[clean_fmt],
-            bilingual=bilingual,
-            save_next_to_video=True,
-            offset_sec=offset_sec,
-        )
+        cache_key = (clean_fmt, bool(bilingual), round(float(offset_sec), 3))
+        session = srv.player_manager.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail=f"플레이어 세션을 찾을 수 없습니다: {session_id}")
+        cached_exports = getattr(session, "_last_exported_files", None)
+        target = cached_exports.get(cache_key) if isinstance(cached_exports, dict) else None
+        if target is None or not Path(target).is_file():
+            saved = srv.player_manager.export_session_subtitles(
+                session_id,
+                formats=[clean_fmt],
+                bilingual=bilingual,
+                save_next_to_video=True,
+                offset_sec=offset_sec,
+            )
+            target = saved.get(clean_fmt)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    target = saved.get(clean_fmt)
     if target is None or not target.exists():
         raise HTTPException(status_code=404, detail=f"{clean_fmt} 파일을 생성할 수 없습니다.")
 

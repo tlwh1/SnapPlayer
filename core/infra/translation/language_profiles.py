@@ -259,6 +259,44 @@ _STAGE_CUE_ONLY_RE = re.compile(r"^\[[^\]]{1,24}\]$")
 _LATIN_LANG_CODES: frozenset[str] = frozenset(
     {"en", "es", "fr", "de", "it", "pt", "nl", "pl", "sv", "fi", "da", "cs", "ro", "hu", "tr", "vi", "id"}
 )
+_ES_DIACRITICS_RE = re.compile(r"[ñÑ¿¡]")
+_FR_DIACRITICS_RE = re.compile(r"[çÇœŒæÆàÀèÈêÊîÎôÔûÛùÙ]")
+_DE_DIACRITICS_RE = re.compile(r"[ßäÄöÖüÜ]")
+_ES_MARKER_WORDS: frozenset[str] = frozenset(
+    {"hola", "gracias", "buenos", "buenas", "mañana", "ahora", "aquí", "porque", "dónde", "donde", "cuando", "cuándo", "qué", "cómo", "también", "pero", "muy", "tengo", "quiero", "necesito", "está", "están", "minutos", "segundos"}
+)
+_FR_MARKER_WORDS: frozenset[str] = frozenset(
+    {"bonjour", "merci", "oui", "pourquoi", "comment", "avec", "dans", "pour", "très", "maintenant", "toujours", "aujourd'hui", "vous", "nous", "mais", "parce", "est", "sont"}
+)
+_DE_MARKER_WORDS: frozenset[str] = frozenset(
+    {"danke", "bitte", "guten", "nicht", "warum", "aber", "und", "sehr", "jetzt", "heute", "morgen", "mit", "für", "wir", "sind", "ich", "minuten", "sekunden"}
+)
+_LATIN_TOKEN_RE = re.compile(r"[a-zà-öø-ÿ']+")
+
+
+def _infer_non_english_latin_lang(text: str) -> str:
+    """라틴 문자권 문장에서 스페인어·프랑스어·독일어의 고유 철자·불용어 단서를 판별합니다."""
+    if _ES_DIACRITICS_RE.search(text):
+        return "es"
+    if _DE_DIACRITICS_RE.search(text):
+        return "de"
+    if _FR_DIACRITICS_RE.search(text):
+        return "fr"
+    tokens = _LATIN_TOKEN_RE.findall(text.lower())
+    if not tokens:
+        return ""
+    token_set = set(tokens)
+    es_hits = len(token_set & _ES_MARKER_WORDS)
+    fr_hits = len(token_set & _FR_MARKER_WORDS)
+    de_hits = len(token_set & _DE_MARKER_WORDS)
+    # 쉼표/공백 문장 내 고빈도 고유 단어 최소 2개 이상(또는 단독 짧은 인사말 1개 + 전어휘 일치) 시 안전 판별
+    best_lang, best_hits = max(
+        (("es", es_hits), ("fr", fr_hits), ("de", de_hits)),
+        key=lambda item: item[1],
+    )
+    if best_hits >= 2 or (best_hits == 1 and len(tokens) <= 3):
+        return best_lang
+    return ""
 
 
 def infer_segment_source_lang(
@@ -306,6 +344,9 @@ def infer_segment_source_lang(
     if has_cyrillic:
         return seg_fixed if seg_fixed in ("ru", "uk", "bg") else "ru"
     if has_latin:
+        latin_cue = _infer_non_english_latin_lang(clean) if not chunk_fixed else ""
+        if latin_cue:
+            return latin_cue
         if seg_fixed in _LATIN_LANG_CODES:
             return seg_fixed
         if chunk_fixed in _LATIN_LANG_CODES:

@@ -20,7 +20,7 @@ for tens, word in enumerate("twenty thirty forty fifty sixty seventy eighty nine
     _EN[word] = tens * 10
     _EN.update({f"{word} {one}": tens * 10 + n for n, one in enumerate(_EN_WORDS[1:10], 1)})
 _KO = {form(n): n for n in range(100) for form in (int_to_native_ko, int_to_sino_ko)}
-_DIGITS = r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_DIGITS = r"[+-]?(?:\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)"
 _EN_NUM = rf"(?:{_DIGITS}|{_choices(_EN).replace(re.escape(' '), '[ -]')})"
 _KO_NUM = rf"(?:{_DIGITS}|{_choices(_KO)})"
 # All aliases within a dimension share a base unit.
@@ -91,10 +91,28 @@ _PARSERS = {
 }
 
 
-def _number(raw: str, words: dict[str, int]) -> Decimal:
+def _number(raw: str, words: dict[str, int], *, lang: str = "") -> Decimal:
     if raw[0].isalpha():
         return Decimal(words[raw.replace("-", " ")])
-    return Decimal(raw.replace(",", ""))
+    cleaned = raw.strip()
+    if "," in cleaned and "." not in cleaned:
+        parts = cleaned.split(",")
+        # 유럽권(es/fr/de)에서 "1,5" 같은 쉼표 소수점 지원 (단, "1,000" 3자리 그룹만 있는 천단위는 구분)
+        if lang in {"es", "fr", "de"} and (len(parts) != 2 or len(parts[1]) != 3):
+            cleaned = cleaned.replace(",", ".")
+        elif len(parts) == 2 and len(parts[1]) != 3:
+            cleaned = cleaned.replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    elif "." in cleaned and "," in cleaned:
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    elif "." in cleaned and lang in {"es", "fr", "de"} and len(cleaned.split(".")) == 2 and len(cleaned.split(".")[1]) == 3 and cleaned.split(".")[0].lstrip("+-") != "0":
+        # 예: "1.500 kg" 같은 유럽권 천단위 마침표(필요 시)도 안전 처리; 단 소수점일 수 있는 경우는 유지
+        pass
+    return Decimal(cleaned)
 
 
 def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
@@ -130,7 +148,7 @@ def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
         if lang == "en" and _COMPLEX_PREFIX.search(text[:match.start()]):
             continue
         kind, factor = _UNITS[match[2]]
-        number = _number(match[1], words)
+        number = _number(match[1], words, lang=lang)
         if lang == "ko" and kind == "duration" and text[match.end():].lstrip().startswith("반"):
             number += Decimal("0.5")
         quantities[kind].append(number * factor)
@@ -159,7 +177,12 @@ def has_quantity_mismatch(source: str, translation: str, source_lang: str, targe
     target_units = physical.intersection(translated)
     if len(source_units) == len(target_units) == 1 and source_units != target_units:
         return True
-    return any(
-        len(values) == len(translated[kind]) and sorted(values) != sorted(translated[kind])
+    if any(
+        sorted(values) != sorted(translated.get(kind, ()))
         for kind, values in original.items()
+    ):
+        return True
+    return any(
+        bool(values) and kind not in original
+        for kind, values in translated.items()
     )

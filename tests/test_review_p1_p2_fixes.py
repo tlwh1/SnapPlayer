@@ -1154,3 +1154,105 @@ def test_delete_substream_backup_handles_brackets_in_filename_literally(tmp_path
     assert unrelated_archive.is_file()
 
 
+def test_skip_saved_restore_preserves_sqlite_edits_and_download_matches_post_export_hash(tmp_path: Path, monkeypatch) -> None:
+    """skip_saved_restore=True 시 SQLite 교정본이 삭제되지 않고, POST /export 후 GET /download/{fmt} 해시가 일치해야 한다."""
+    import hashlib
+    from fastapi.testclient import TestClient
+    import server
+    from core.infra.repository.session_state_repo import build_live_state_key
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "state.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+    yt_url = "https://www.youtube.com/watch?v=exportHash11"
+    orig_opts = LivePlayerOptions(
+        video_path=Path("dummy.mp4"),
+        source_url=yt_url,
+        media_key="yt:exporthash11",
+        media_title="Export Hash Video",
+        source_lang="en",
+        target_lang="ko",
+    )
+    orig_key = build_live_state_key(orig_opts, settings)
+    repo.save(
+        SavedSessionState(
+            state_key=orig_key,
+            video_path=yt_url,
+            duration_sec=30.0,
+            playback_sec=10.0,
+            detected_language="en",
+            source_lang="en",
+            target_lang="ko",
+            intervals=[(0.0, 30.0)],
+            segments=[SubtitleSegment(1, 0.5, 2.5, "Original", "사용자가 고친 번역")],
+            has_user_edits=True,
+            is_completed=True,
+        )
+    )
+
+    # 1) skip_saved_restore=True + prefer_target_subtitle=True는 다른 키이자 delete()를 호출하지 않아야 함
+    mgr = LivePlayerManager(settings, state_repo=repo)
+    switch_opts = LivePlayerOptions(
+        video_path=Path("dummy.mp4"),
+        source_url=yt_url,
+        media_key="yt:exporthash11",
+        media_title="Export Hash Video",
+        source_lang="en",
+        target_lang="ko",
+        ignore_saved_state=False,
+        skip_saved_restore=True,
+        prefer_existing_subtitles=True,
+        prefer_target_subtitle=True,
+    )
+    sess = mgr.create_session(switch_opts, auto_start=False)
+    sess._restore_saved_state()
+    preserved = repo.load(orig_key)
+    assert preserved is not None
+    assert preserved.has_user_edits is True
+    assert preserved.segments[0].translated_text == "사용자가 고친 번역"
+
+    # 2) 화면 교정값을 POST /export로 저장한 직후 GET /download/srt가 동일 파일 SHA-256 해시를 반환해야 함
+    sess._segments = [SubtitleSegment(1, 0.5, 2.5, "Original", "저장 전 원문")]
+    sess.duration_sec = 30.0
+    monkeypatch.setattr(server, "player_manager", mgr)
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    post_res = client.post(
+        f"/api/player/sessions/{sess.session_id}/export",
+        json={
+            "formats": ["srt"],
+            "bilingual": True,
+            "save_next_to_video": True,
+            "offset_sec": 0.5,
+            "segments": [
+                {
+                    "index": 1,
+                    "start_sec": 0.5,
+                    "end_sec": 2.5,
+                    "source_text": "Original",
+                    "translated_text": "화면에서 즉시 수정한 문장",
+                    "source_lang": "en",
+                    "target_lang": "ko",
+                }
+            ],
+        },
+    )
+    assert post_res.status_code == 200
+    exported_srt_path = Path(post_res.json()["saved"]["srt"])
+    post_bytes = exported_srt_path.read_bytes()
+    assert "화면에서 즉시 수정한 문장" in post_bytes.decode("utf-8-sig")
+
+    dl_res = client.get(
+        f"/api/player/sessions/{sess.session_id}/download/srt",
+        params={"bilingual": "true", "offset_sec": "0.5"},
+    )
+    assert dl_res.status_code == 200
+    assert hashlib.sha256(dl_res.content).hexdigest() == hashlib.sha256(post_bytes).hexdigest()
+
+
+
