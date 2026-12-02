@@ -285,8 +285,10 @@ async function run() {
             const row2 = document.getElementById("playerBottomToolbar");
             const stage = document.querySelector(".live-video-stage");
             if (!row1 || !row2 || !stage) return null;
+            const topBar = document.querySelector(".player-media-bar");
             const r1 = row1.getBoundingClientRect();
             const r2 = row2.getBoundingClientRect();
+            const tb = topBar ? topBar.getBoundingClientRect() : null;
             const sr = stage.getBoundingClientRect();
             const visibleBand = (els) => {
               const rects = Array.from(els)
@@ -300,6 +302,7 @@ async function run() {
             return {
               vw: window.innerWidth,
               stageW: Math.round(sr.width),
+              topBarH: tb ? Math.round(tb.height) : 0,
               row1H: Math.round(r1.height),
               row2H: Math.round(r2.height),
               row1Band: Math.round(row1Band),
@@ -313,6 +316,9 @@ async function run() {
           if (!m || m.vw !== vp.width) return null;
           return m;
         }, { timeoutMs: 3000, label: `Narrow viewport layout (${vp.width}x${vp.height})` });
+        if (vp.width >= 1000 && metrics.topBarH > 64) {
+          throw new Error(`Top media bar wrapped onto 2 lines at ${vp.width}px: ${JSON.stringify(metrics)}`);
+        }
         if (metrics.row1H > 44 || metrics.row2H > 44 || metrics.row1Band > 38 || metrics.row2Band > 38) {
           throw new Error(`Player deck wrapped beyond 2 rows at ${vp.width}px: ${JSON.stringify(metrics)}`);
         }
@@ -320,6 +326,40 @@ async function run() {
           throw new Error(`Player deck overflowed viewport right edge at ${vp.width}px: ${JSON.stringify(metrics)}`);
         }
         narrowDeckMetrics.push(metrics);
+      }
+      // 2줄차 유튜브 메타 우선순위 축소(조회수·닉네임 1순위, 중복 시간 미노출, 숫자 잘림 없음) 실측 검증
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 660, deviceScaleFactor: 1, mobile: false });
+      const metaCheck = await cdp.eval(`(() => {
+        const prevPath = state.liveVideoPath;
+        const prevMeta = state.liveMediaMeta;
+        state.liveVideoPath = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        state.liveMediaMeta = {
+          uploader: "Mads Peter Iversen",
+          view_count: 125000,
+          upload_date: "20260115",
+          active_quality: "1440p60",
+          duration_sec: 1118,
+        };
+        syncLiveMediaMetaBar();
+        const textEl = document.getElementById("liveMediaMetaText");
+        const ch = textEl?.querySelector('[data-meta-kind="channel"]');
+        const vw = textEl?.querySelector('[data-meta-kind="views"]');
+        const q = textEl?.querySelector('[data-meta-kind="quality"]');
+        const res = {
+          hasViews: Boolean(vw && vw.getAttribute("data-meta-hidden") !== "1"),
+          viewsText: vw ? vw.textContent : "",
+          viewsClipped: Boolean(vw && vw.scrollWidth > vw.clientWidth + 1),
+          qualityHidden: Boolean(q && q.getAttribute("data-meta-hidden") === "1"),
+          hasChannel: Boolean(ch && ch.getAttribute("data-meta-hidden") !== "1"),
+          noDurationText: !(textEl?.textContent || "").includes("18:38"),
+        };
+        state.liveVideoPath = prevPath;
+        state.liveMediaMeta = prevMeta;
+        syncLiveMediaMetaBar();
+        return res;
+      })()`);
+      if (!metaCheck?.hasViews || metaCheck.viewsClipped || !metaCheck.hasChannel || !metaCheck.noDurationText) {
+        throw new Error(`Meta priority check failed at 1000px: ${JSON.stringify(metaCheck)}`);
       }
     } finally {
       await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});

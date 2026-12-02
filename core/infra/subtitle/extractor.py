@@ -1295,8 +1295,10 @@ def _pick_youtube_track_entry(
     target_lang: str,
     video_language: str = "",
     prefer_target_lang: bool = False,
+    target_only: bool = False,
+    allow_tlang_target: bool = False,
 ) -> Optional[tuple[str, dict[str, Any]]]:
-    """유튜브 subtitles / automatic_captions 딕셔너리에서 원어 기반 최적 자막 트랙을 선택합니다."""
+    """유튜브 subtitles / automatic_captions 딕셔너리에서 원어 또는 목표 언어 최적 자막 트랙을 선택합니다."""
     if not isinstance(track_map, dict) or not track_map:
         return None
 
@@ -1306,16 +1308,20 @@ def _pick_youtube_track_entry(
     video_base = normalize_lang_base(video_language)
     target_base = "ko" if str(target_lang or "").strip().lower() in {"", "auto"} else normalize_lang_base(target_lang)
 
-    candidates: list[tuple[tuple[int, int, int, int, int], str, dict[str, Any]]] = []
+    candidates: list[tuple[tuple[int, int, int, int, int, int], str, dict[str, Any]]] = []
     for lang_key, fmt_list in track_map.items():
         if not isinstance(fmt_list, list) or not fmt_list:
             continue
         key_lower = str(lang_key).strip().lower()
         key_base = normalize_lang_base(key_lower)
         # "en-ko" 또는 URL에 tlang= 이 포함된 유튜브 자동번역 트랙 제외 ("*-orig" 포함 원어 트랙은 최우선)
+        # 단, 목표 언어 생성자막 폴백(target_only & allow_tlang_target) 시에는 네이티브 우선 후 차선으로 허용
         is_orig = 1 if ("orig" in key_lower) else 0
         is_target_match = 1 if (prefer_target_lang and target_base and key_base == target_base) else 0
-        if is_youtube_auto_translated_track(key_lower, fmt_list):
+        if target_only and not is_target_match:
+            continue
+        is_tlang = is_youtube_auto_translated_track(key_lower, fmt_list)
+        if is_tlang and not (allow_tlang_target and is_target_match):
             continue
         if target_base and key_base == target_base and expected_base != target_base:
             if not prefer_target_lang:
@@ -1335,6 +1341,7 @@ def _pick_youtube_track_entry(
             else:
                 lang_score = 1
 
+        native_score = 0 if is_tlang else 1
         for item in fmt_list:
             if not isinstance(item, dict) or not item.get("url"):
                 continue
@@ -1342,7 +1349,14 @@ def _pick_youtube_track_entry(
             if ext not in {"json3", "srt", "vtt"}:
                 continue
             ext_score = 3 if ext == "json3" else (2 if ext == "srt" else 1)
-            score = (is_target_match, is_orig, lang_score, ext_score, 1 if key_lower == expected_base else 0)
+            score = (
+                is_target_match,
+                native_score,
+                is_orig,
+                lang_score,
+                ext_score,
+                1 if key_lower == expected_base else 0,
+            )
             candidates.append((score, key_base or expected_base or "ja", item))
 
     if not candidates:
@@ -1369,6 +1383,7 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
         "has_auto": False,
         "official_langs": [],
         "auto_langs": [],
+        "auto_target_langs": [],
         "summary_ready": False,
     }
     if info_json_path is None or not info_json_path.is_file():
@@ -1378,7 +1393,7 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
     except Exception:
         return empty
 
-    def _collect_langs(track_map: Any) -> list[str]:
+    def _collect_langs(track_map: Any, *, include_tlang: bool = False) -> list[str]:
         if not isinstance(track_map, dict):
             return []
         from core.infra.asr.language_detector import is_youtube_auto_translated_track
@@ -1391,8 +1406,8 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
             key_low = str(k or "").strip().lower()
             if not key_low or key_low == "live_chat":
                 continue
-            # 자동 번역 트랙("en-ko" 또는 tlang= URL) 제외
-            if is_youtube_auto_translated_track(key_low, fmts):
+            # 자동 번역 트랙("en-ko" 또는 tlang= URL) 제외 (auto_target_langs 조회 시에만 선택 허용)
+            if not include_tlang and is_youtube_auto_translated_track(key_low, fmts):
                 continue
             base = normalize_lang_base(key_low) or key_low
             if base not in seen:
@@ -1402,11 +1417,18 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
 
     official = _collect_langs(payload.get("subtitles"))
     auto = _collect_langs(payload.get("automatic_captions"))
+    auto_all = _collect_langs(payload.get("automatic_captions"), include_tlang=True)
+    # 네이티브 자동 자막 언어를 앞에 두고, 자동번역 트랙 언어를 뒤에 합쳐 최대 24개까지 노출
+    auto_target_langs: list[str] = list(auto)
+    for lang_code in auto_all:
+        if lang_code not in auto_target_langs:
+            auto_target_langs.append(lang_code)
     return {
         "has_official": bool(official),
         "has_auto": bool(auto),
         "official_langs": official,
         "auto_langs": auto,
+        "auto_target_langs": auto_target_langs[:24],
         "summary_ready": bool(official or auto),
     }
 
@@ -1438,23 +1460,48 @@ def extract_youtube_subtitle_segments(
     subtitles = payload.get("subtitles") or {}
     auto_captions = payload.get("automatic_captions") or {}
 
-    chosen = _pick_youtube_track_entry(
-        subtitles,
-        source_lang=source_lang,
-        target_lang=target_lang,
-        video_language=video_lang,
-        prefer_target_lang=prefer_target_lang,
-    )
+    chosen = None
     is_auto = False
-    if chosen is None and allow_auto_captions:
+    if prefer_target_lang:
+        # 1순위: 유튜버/업로더 일반 자막 중 목표 언어 트랙
         chosen = _pick_youtube_track_entry(
-            auto_captions,
+            subtitles,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            video_language=video_lang,
+            prefer_target_lang=True,
+            target_only=True,
+        )
+        # 2순위: 목표 언어 일반 자막이 없으면 유튜브 자동 생성·번역 자막 폴백
+        if chosen is None and allow_auto_captions:
+            chosen = _pick_youtube_track_entry(
+                auto_captions,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                video_language=video_lang,
+                prefer_target_lang=True,
+                target_only=True,
+                allow_tlang_target=True,
+            )
+            is_auto = chosen is not None
+
+    if chosen is None:
+        chosen = _pick_youtube_track_entry(
+            subtitles,
             source_lang=source_lang,
             target_lang=target_lang,
             video_language=video_lang,
             prefer_target_lang=False,
         )
-        is_auto = chosen is not None
+        if chosen is None and allow_auto_captions:
+            chosen = _pick_youtube_track_entry(
+                auto_captions,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                video_language=video_lang,
+                prefer_target_lang=False,
+            )
+            is_auto = chosen is not None
 
     if chosen is None:
         return None
@@ -1481,7 +1528,7 @@ def extract_youtube_subtitle_segments(
     kind_label = "유튜브 자동 CC" if is_auto else "유튜브 공식 CC"
     target_base = "ko" if str(target_lang or "").strip().lower() in {"", "auto"} else (normalize_lang_base(target_lang) or "ko")
     detected_base = normalize_lang_base(detected_lang) or detected_lang
-    if not is_auto and target_base and detected_base == target_base:
+    if prefer_target_lang and target_base and detected_base == target_base:
         companion_segs: Optional[list[AsrSegment]] = None
         companion_lang = target_base
         companion_chosen = _pick_youtube_track_entry(
@@ -1491,6 +1538,14 @@ def extract_youtube_subtitle_segments(
             video_language=video_lang,
             prefer_target_lang=False,
         )
+        if companion_chosen is None and allow_auto_captions:
+            companion_chosen = _pick_youtube_track_entry(
+                auto_captions,
+                source_lang=source_lang,
+                target_lang=target_base,
+                video_language=video_lang,
+                prefer_target_lang=False,
+            )
         if companion_chosen is not None and companion_chosen[0] != detected_base:
             comp_url = str(companion_chosen[1].get("url") or "").strip()
             comp_ext = str(companion_chosen[1].get("ext") or "vtt").strip().lower()
@@ -1518,7 +1573,7 @@ def extract_youtube_subtitle_segments(
             language=companion_lang,
             target_language=target_base,
             source_label=f"{kind_label} ({detected_lang}/{ext})",
-            is_auto=False,
+            is_auto=is_auto,
             already_translated=True,
             pretranslated_segments=pre_subs,
             available_languages=tuple(dict.fromkeys(l for l in (companion_lang, detected_base) if l)),

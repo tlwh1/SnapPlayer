@@ -8,8 +8,11 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 ## [Unreleased]
 
 ### 개선 (Improved)
-- **최소 폭·좁은 화면 플레이어 하단 2단 컨트롤 데크 고정 및 우선순위 기반 축소** ([`ui/style.css`](ui/style.css), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`scripts/browser_e2e_smoke.mjs`](scripts/browser_e2e_smoke.mjs), [`tests/test_ui_live_work.cjs`](tests/test_ui_live_work.cjs)):
-  - `@container video-stage` 5단계(`940/780/680/540/430px`) 우선순위별 아이콘·캡슐 축소, 볼륨 슬라이더 상단 호버 팝오버 전환, 2단 데크(`#liveStageActions` · `#playerBottomToolbar`) `flex-wrap: nowrap` 고정으로 최소 창 폭(`1000×660`) 및 좁은 폭(`820×660`)·스플리터 축소 시에도 항상 2줄을 유지합니다.
+- **상단 툴바 1줄 고정 · 2단 데크 메타 우선순위 맞춤(`닉네임·조회수` 1순위, 중복 시간 제외)** ([`ui/style.css`](ui/style.css), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`scripts/browser_e2e_smoke.mjs`](scripts/browser_e2e_smoke.mjs), [`tests/test_ui_live_work.cjs`](tests/test_ui_live_work.cjs)):
+  - 최소 창 폭(`1000×660`)에서도 상단 `.player-media-bar`와 하단 2단 데크(`#liveStageActions` · `#playerBottomToolbar`)가 줄바꿈 없이 유지됩니다.
+  - 1줄차 idle 단독 상태 점을 제거하고 더빙 버튼의 중복 점/라벨(`한국어 더빙`→`더빙`→`🎤`)을 정리했으며, 2줄차는 `◀/↻/▶` 및 단일 토글형 `끝 정지` 버튼을 먼저 축소하고 중복 재생시간을 빼 **`닉네임`·`조회수`(1순위) → `업로드일` → `화질`** 순으로 숫자 잘림 없이 동적 피팅(`fitLiveMediaMetaItems()`)합니다.
+- **유튜브 공식 더빙(미처리) 선택 시 일반 자막 → 자동 생성 자막 우선 폴백 및 자막만 AI 생성 선택 지원** ([`core/infra/subtitle/extractor.py`](core/infra/subtitle/extractor.py), [`core/service/live_player_service.py`](core/service/live_player_service.py), [`ui/app.js`](ui/app.js), [`ui/index.html`](ui/index.html), [`tests/test_existing_subtitle_fastpath.py`](tests/test_existing_subtitle_fastpath.py)):
+  - 유튜브 공식 더빙 오디오가 있을 때 목표 언어 **일반(수동) 자막**을 우선 로드하고, 없으면 **유튜브 자동 생성·번역 자막**으로 즉시 폴백해 `0자막` 상태를 없앴습니다. 또한 사용자가 공식 더빙은 그대로 들으면서 **자막만 앱 AI로 따로 생성**하거나 `교체` 메뉴에서 자막 소스만 전환할 수 있습니다.
 
 ---
 

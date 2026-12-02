@@ -891,4 +891,89 @@ def test_youtube_track_selector_rejects_tlang_autotranslated_and_uses_orig_hint(
     assert fetched == ["https://example.com/ja.vtt"]
 
 
+def test_extract_youtube_subtitle_prefers_official_target_then_auto_target_fallback(tmp_path: Path) -> None:
+    """유튜브 공식 더빙 시 목표 언어 일반 자막을 최우선으로 고르고, 없으면 생성/자동번역 자막으로 폴백합니다."""
+    from core.infra.subtitle.extractor import extract_youtube_subtitle_segments, inspect_youtube_subtitle_tracks
+
+    both_info = tmp_path / "dub_both_subs.info.json"
+    both_info.write_text(
+        json.dumps(
+            {
+                "id": "dub1",
+                "language": "en",
+                "subtitles": {
+                    "en": [{"ext": "vtt", "url": "https://example.com/en.vtt"}],
+                    "ko": [{"ext": "vtt", "url": "https://example.com/ko_official.vtt"}],
+                },
+                "automatic_captions": {
+                    "en-orig": [{"ext": "vtt", "url": "https://example.com/en_auto.vtt"}],
+                    "ko": [{"ext": "vtt", "url": "https://www.youtube.com/api/timedtext?lang=en&tlang=ko"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def _dl_both(url: str, headers=None, timeout: float = 15.0) -> str:
+        if "ko_official" in url:
+            return "WEBVTT\n\n00:00.500 --> 00:02.000\n유튜버 일반 한국어 자막\n"
+        return "WEBVTT\n\n00:00.500 --> 00:02.000\nCreator English caption\n"
+
+    with patch("core.infra.subtitle.extractor._download_subtitle_text", side_effect=_dl_both):
+        res_official = extract_youtube_subtitle_segments(
+            both_info,
+            source_lang="en",
+            target_lang="ko",
+            allow_auto_captions=True,
+            prefer_target_lang=True,
+        )
+    assert res_official is not None
+    assert res_official.already_translated is True
+    assert res_official.is_auto is False
+    assert "유튜버 일반 한국어 자막" in res_official.pretranslated_segments[0].translated_text
+
+    # 일반 한국어 자막 없이 영어 일반 자막 + 한국어 자동 생성·번역 자막만 있는 경우 -> 한국어 생성 자막 우선 폴백 + 영어 원문 페어링
+    auto_only_info = tmp_path / "dub_auto_sub.info.json"
+    auto_only_info.write_text(
+        json.dumps(
+            {
+                "id": "dub2",
+                "language": "en",
+                "subtitles": {
+                    "en": [{"ext": "vtt", "url": "https://example.com/en.vtt"}],
+                },
+                "automatic_captions": {
+                    "en-orig": [{"ext": "vtt", "url": "https://example.com/en_auto.vtt"}],
+                    "ko": [{"ext": "vtt", "url": "https://www.youtube.com/api/timedtext?lang=en&tlang=ko"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    insp = inspect_youtube_subtitle_tracks(auto_only_info)
+    assert insp["auto_langs"] == ["en"]
+    assert "ko" in insp["auto_target_langs"]
+
+    def _dl_auto(url: str, headers=None, timeout: float = 15.0) -> str:
+        if "tlang=ko" in url:
+            return "WEBVTT\n\n00:00.500 --> 00:02.000\n자동 생성 한국어 자막\n"
+        return "WEBVTT\n\n00:00.500 --> 00:02.000\nOriginal English line\n"
+
+    with patch("core.infra.subtitle.extractor._download_subtitle_text", side_effect=_dl_auto):
+        res_auto = extract_youtube_subtitle_segments(
+            auto_only_info,
+            source_lang="en",
+            target_lang="ko",
+            allow_auto_captions=True,
+            prefer_target_lang=True,
+        )
+    assert res_auto is not None
+    assert res_auto.already_translated is True
+    assert res_auto.is_auto is True
+    assert res_auto.language == "en"
+    assert res_auto.pretranslated_segments[0].source_text == "Original English line"
+    assert res_auto.pretranslated_segments[0].translated_text == "자동 생성 한국어 자막"
+
+
+
 

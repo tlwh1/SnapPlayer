@@ -1232,6 +1232,7 @@ select:focus {
 }
 
 .cp-tts-toggle-btn .cp-tts-ico,
+.cp-tts-toggle-btn .cp-tts-short,
 .bgm-chip-ico,
 .pause-end-ico {
   display: none;
@@ -1281,6 +1282,11 @@ select:focus {
     display: none;
   }
 
+  /* 대기 상태(idle)일 때는 단독 점 노출을 숨기고, 실제 진행 중일 때만 점+진행률 캡슐을 표시 */
+  #liveWorkProgressWrap.is-idle {
+    display: none;
+  }
+
   .cp-work-status-wrap #liveStatusPill {
     padding: 0 6px;
     min-width: 22px;
@@ -1327,13 +1333,57 @@ select:focus {
     font-size: 11px;
   }
 
-  .live-media-meta-bar .meta-sep,
-  .live-media-meta-bar .meta-item:not(.is-channel) {
+  /* 2줄차는 버튼 텍스트를 먼저 아이콘화해 닉네임·조회수 등 미디어 정보 표시 공간을 우선 확보 */
+  #livePrevSegBtn .seg-label,
+  #liveNextSegBtn .seg-label {
     display: none;
   }
 
+  .shadowing-pause-toggle {
+    position: relative;
+    min-width: 26px;
+    height: 24px;
+    padding: 0 5px;
+    margin-left: 0;
+    justify-content: center;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+    color: var(--gray-200);
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+
+  .shadowing-pause-toggle:hover {
+    background: var(--surface-3);
+    border-color: var(--gray-500);
+    color: var(--gray-50);
+  }
+
+  .shadowing-pause-toggle:has(input:checked) {
+    background: rgb(var(--accent-500-rgb) / 0.24);
+    border-color: rgb(var(--accent-400-rgb) / 0.72);
+    color: var(--accent-200);
+  }
+
+  .shadowing-pause-toggle input[type="checkbox"] {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    pointer-events: none;
+  }
+
+  .shadowing-pause-toggle .pause-end-label {
+    display: none;
+  }
+
+  .shadowing-pause-toggle .pause-end-ico {
+    display: inline-flex;
+  }
+
   .preview-row-chapter {
-    flex: 0 1 124px;
+    flex: 0 1 132px;
   }
 
   .preview-toolbar-live.cp-deck-subrow .study-ctrl-bar {
@@ -1364,8 +1414,21 @@ select:focus {
     display: none;
   }
 
+  .cp-tts-toggle-btn .cp-tts-short {
+    display: inline;
+  }
+
   .cp-tts-toggle-btn .cp-tts-ico {
     display: inline-flex;
+  }
+
+  /* 더빙 버튼 내 idle 점 + 마이크 아이콘 중복 제거 (재생/준비/오류 상태일 때만 인디케이터 표시) */
+  #liveTtsStatusBadge[data-phase="idle"] {
+    display: none;
+  }
+
+  #liveHudTtsBtn:has(#liveTtsStatusBadge:not([data-phase="idle"])) .cp-tts-ico {
+    display: none;
   }
 
   .cp-tts-split .live-bgm-chip {
@@ -1386,19 +1449,6 @@ select:focus {
     font-size: 11px;
   }
 
-  #livePrevSegBtn .seg-label,
-  #liveNextSegBtn .seg-label {
-    display: none;
-  }
-
-  .shadowing-pause-toggle .pause-end-label {
-    display: none;
-  }
-
-  .shadowing-pause-toggle .pause-end-ico {
-    display: inline-flex;
-  }
-
   .shadowing-ctrl-group .shadowing-select {
     min-width: 42px;
     padding: 0 4px;
@@ -1406,11 +1456,7 @@ select:focus {
   }
 
   .preview-row-chapter {
-    flex: 0 1 92px;
-  }
-
-  .live-media-meta-bar.is-empty {
-    max-width: 82px;
+    flex: 0 1 96px;
   }
 }
 
@@ -1423,6 +1469,7 @@ select:focus {
     font-size: 11px;
   }
 
+  .cp-tts-toggle-btn .cp-tts-short,
   #liveHudTtsSwitch {
     display: none;
   }
@@ -1438,21 +1485,18 @@ select:focus {
   }
 
   .preview-row-chapter {
-    flex: 0 1 78px;
+    flex: 0 1 82px;
   }
 
   .preview-row-chapter .chapter-btn-text {
-    max-width: 54px;
+    max-width: 56px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .live-media-meta-bar.is-empty {
-    display: none;
-  }
-
-  .live-media-meta-bar.has-channel-avatar .live-media-meta-text {
-    display: none;
+    font-size: 11px;
+    max-width: 96px;
   }
 
   .meta-avatar-slot {
@@ -1481,6 +1525,14 @@ select:focus {
   .cp-cc-menu-btn {
     min-width: 17px !important;
     padding: 0 3px !important;
+  }
+
+  .live-media-meta-bar.is-empty {
+    display: none;
+  }
+
+  .live-media-meta-bar.has-channel-avatar .live-media-meta-text {
+    display: none;
   }
 
   #livePipBtn {
@@ -2808,16 +2860,23 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  flex-shrink: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.live-media-meta-bar .meta-item[data-meta-hidden="1"],
+.live-media-meta-bar .meta-sep[data-meta-hidden="1"] {
+  display: none !important;
+}
+
 .live-media-meta-bar .meta-item.is-channel {
+  flex: 0 1 auto;
+  min-width: 44px;
   color: var(--gray-100);
   font-weight: 600;
-  max-width: 190px;
+  max-width: 170px;
 }
 
 .live-media-meta-bar .meta-item.is-channel.is-link {
@@ -3428,6 +3487,48 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   border: 0;
   border-bottom: 1px solid var(--line-2);
   border-radius: 0;
+}
+
+@media (max-width: 1180px) {
+  .player-media-bar {
+    gap: 6px;
+    padding: 6px 10px;
+  }
+
+  .player-media-bar .player-path-group {
+    flex: 1 1 250px;
+    min-width: 210px;
+    gap: 5px;
+  }
+
+  .player-media-bar .youtube-explore-btn span,
+  .player-media-bar .toolbar-settings-btn span {
+    display: none;
+  }
+
+  .player-media-bar .youtube-explore-btn,
+  .player-media-bar .toolbar-settings-btn {
+    padding-inline: 8px;
+  }
+
+  .player-media-bar .player-toolbar-actions {
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  .player-media-bar .toolbar-group-sep {
+    margin: 0;
+  }
+
+  .player-media-bar .toolbar-work-action {
+    min-width: 0;
+    padding-inline: 7px;
+  }
+
+  .player-media-bar .quick-profile-btn {
+    width: auto;
+    max-width: 148px;
+  }
 }
 
 @media (max-width: 600px) {
@@ -7900,7 +8001,7 @@ button.speaker-badge:hover,
 }
 
 .modal-dialog-compact {
-  max-width: 420px;
+  max-width: min(460px, 92vw);
   gap: 14px;
 }
 
@@ -7913,8 +8014,27 @@ button.speaker-badge:hover,
   word-break: break-word;
 }
 
+.app-dialog-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--gray-100);
+  font-size: 12.5px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.app-dialog-option.hidden {
+  display: none !important;
+}
+
 .app-dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;

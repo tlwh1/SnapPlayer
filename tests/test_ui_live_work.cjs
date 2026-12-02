@@ -906,13 +906,13 @@ test("syncLiveMediaMetaBar formats YouTube/local metadata and syncLiveWorkUI swi
   assert.match(avatarEl.innerHTML, /src="https:\/\/yt3\.googleusercontent\.com\/nigel=s176-c"/);
   assert.match(avatarEl.innerHTML, /referrerpolicy="no-referrer"/);
 
-  assert.match(text.innerHTML, /<button type="button" class="meta-item is-channel is-link channel-profile-trigger" aria-controls="channelProfileMenu" aria-expanded="false">Nigel Danson <span aria-hidden="true">▴<\/span><\/button>/);
+  assert.match(text.innerHTML, /<button type="button" class="meta-item is-channel is-link channel-profile-trigger" data-meta-kind="channel" aria-controls="channelProfileMenu" aria-expanded="false">Nigel Danson <span aria-hidden="true">▴<\/span><\/button>/);
   assert.match(text.innerHTML, /조회수 48\.2만회/);
   assert.match(text.innerHTML, /2025\.03\.14/);
   assert.match(text.innerHTML, /1080p/);
-  assert.match(text.innerHTML, /11:10/);
+  assert.doesNotMatch(text.innerHTML, /11:10/);
 
-  // 3) 로컬 영상 파일 (해상도 · 확장자 · 길이) -> 아바타 슬롯 자동 숨김
+  // 3) 로컬 영상 파일 (해상도 · 확장자) -> 아바타 슬롯·중복 시간 자동 제외
   state.liveVideoPath = "C:\\videos\\sample_clip.mp4";
   state.liveMediaMeta = { duration_sec: 125 };
   elements.get("liveVideo").videoWidth = 1920;
@@ -922,7 +922,7 @@ test("syncLiveMediaMetaBar formats YouTube/local metadata and syncLiveWorkUI swi
   assert.equal(avatarEl.classList.contains("hidden"), true);
   assert.match(text.innerHTML, /1920×1080/);
   assert.match(text.innerHTML, /MP4/);
-  assert.match(text.innerHTML, /02:05/);
+  assert.doesNotMatch(text.innerHTML, /02:05/);
 
   // 4) 완료 상태 + 챕터 존재 시 has-chapters 토글 및 배지 툴팁 미러링
   msg.textContent = "저장된 자막 상태 불러옴 (154문장)";
@@ -3122,6 +3122,7 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
       const urlStr = String(parsedUrl.searchParams.get("url") || "");
       const hasDub = urlStr.includes("vidDub") || urlStr.includes("vidBoth");
       const hasOfficialSub = urlStr.includes("vidSub") || urlStr.includes("vidBoth");
+      const hasNoSub = urlStr.includes("vidDubNoSub");
       const hasSaved = urlStr.includes("vidSaved");
       return {
         ok: true,
@@ -3139,10 +3140,11 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
             : [],
           subtitle_info: {
             has_official: hasOfficialSub,
-            has_auto: true,
+            has_auto: !hasNoSub,
             official_langs: hasOfficialSub ? ["en", "ko"] : [],
-            auto_langs: ["ko"],
-            summary_ready: true,
+            auto_langs: hasNoSub ? [] : ["en"],
+            auto_target_langs: hasNoSub ? [] : ["en", "ko"],
+            summary_ready: !hasNoSub || hasOfficialSub,
           },
           saved_state: hasSaved
             ? { has_saved: true, segment_count: 5, edited_count: 2, has_user_edits: true }
@@ -3205,40 +3207,59 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
     return promise;
   };
 
-  // 2) 유튜브 공식 더빙만 있는 경우 -> "유튜브 더빙 바로 재생 (미처리)" 선택 시 AI 세션 미호출 + audio_lang=ko 페어링
+  const altBtn = getEl("appDialogAltBtn");
+  const optionChk = getEl("appDialogOptionChk");
+
+  // 2) 유튜브 공식 더빙만 있고 일반 자막은 없으나 생성 자막이 있는 경우 -> "유튜브 더빙·생성 자막 (미처리)" 선택 시 allow_auto_captions=true + audio_lang=ko
   await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidDub12345"));
-  assert.match(dialogTitle.textContent, /유튜브 공식 더빙 감지/);
-  assert.equal(sessionCalls.length, 0);
+  assert.match(dialogTitle.textContent, /유튜브 공식 더빙·생성 자막 감지/);
+  assert.equal(sessionCalls.length, 1);
   assert.equal(state.ytNativeDubActive, true);
   assert.equal(state.livePairedAudioActive, true);
+  assert.equal(sessionCalls[0].prefer_existing_subtitles, true);
+  assert.equal(sessionCalls[0].prefer_target_subtitle, true);
+  assert.equal(sessionCalls[0].allow_auto_captions, true);
   assert.ok(String(pairedAudio.src || "").includes("audio_lang=ko"));
+
+  // 2-1) 같은 영상에서 "자막만 앱 AI 생성 (더빙 유지)" 선택 시 공식 더빙 유지 + prefer_target_subtitle=false 로 자막만 AI 처리
+  await clickWhenModalOpen(altBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidDub12345"));
+  assert.equal(sessionCalls.length, 2);
+  assert.equal(state.ytNativeDubActive, true);
+  assert.equal(sessionCalls[1].prefer_target_subtitle, false);
+
+  // 2-2) 공식 더빙만 있고 일반/자동 자막 모두 없는 영상(vidDubNoSub) -> 공식 더빙 + 앱 AI 자막으로 즉시 진입 (0자막 방지)
+  await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidDubNoSub"));
+  assert.equal(sessionCalls.length, 3);
+  assert.equal(state.ytNativeDubActive, true);
+  assert.equal(sessionCalls[2].prefer_target_subtitle, false);
+  assert.equal(sessionCalls[2].prefer_existing_subtitles, false);
 
   // 3) 유튜버 공식 자막만 있는 경우 -> "유튜버 자막 사용" 선택 시 prefer_target_subtitle=true & allow_auto_captions=false
   await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
   assert.match(dialogTitle.textContent, /유튜버 공식 자막 감지/);
-  assert.equal(sessionCalls.length, 1);
+  assert.equal(sessionCalls.length, 4);
   assert.equal(state.ytNativeDubActive, false);
-  assert.equal(sessionCalls[0].prefer_existing_subtitles, true);
-  assert.equal(sessionCalls[0].prefer_target_subtitle, true);
-  assert.equal(sessionCalls[0].allow_auto_captions, false);
+  assert.equal(sessionCalls[3].prefer_existing_subtitles, true);
+  assert.equal(sessionCalls[3].prefer_target_subtitle, true);
+  assert.equal(sessionCalls[3].allow_auto_captions, false);
 
   // 4) 유튜버 공식 자막만 있는데 사용자가 "앱에서 직접 생성" 선택 시 ASR 경로로 생성(저장 DB 삭제 안 함)
   await clickWhenModalOpen(cancelBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
-  assert.equal(sessionCalls.length, 2);
-  assert.equal(sessionCalls[1].prefer_existing_subtitles, false);
-  assert.equal(sessionCalls[1].ignore_saved_state, false);
-  assert.equal(sessionCalls[1].skip_saved_restore, true);
+  assert.equal(sessionCalls.length, 5);
+  assert.equal(sessionCalls[4].prefer_existing_subtitles, false);
+  assert.equal(sessionCalls[4].ignore_saved_state, false);
+  assert.equal(sessionCalls[4].skip_saved_restore, true);
 
-  // 5) 유튜브 공식 더빙 + 유튜버 공식 자막 모두 있는 경우 -> "유튜브 공식 그대로 (미처리)" 선택 시 더빙 + 공식자막 미처리 동시 동작
+  // 5) 유튜브 공식 더빙 + 유튜버 일반 자막 모두 있는 경우 -> "유튜브 더빙·일반 자막 (미처리)" 선택 시 더빙 + 일반자막 동시 동작
   await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidBoth1234"));
   assert.match(dialogTitle.textContent, /유튜브 공식 더빙·자막 감지/);
-  assert.equal(sessionCalls.length, 3);
+  assert.equal(sessionCalls.length, 6);
   assert.equal(state.ytNativeDubActive, true);
-  assert.equal(sessionCalls[2].prefer_existing_subtitles, true);
-  assert.equal(sessionCalls[2].prefer_target_subtitle, true);
-  assert.equal(sessionCalls[2].allow_auto_captions, false);
-  assert.equal(sessionCalls[2].ignore_saved_state, false);
-  assert.equal(sessionCalls[2].skip_saved_restore, true);
+  assert.equal(sessionCalls[5].prefer_existing_subtitles, true);
+  assert.equal(sessionCalls[5].prefer_target_subtitle, true);
+  assert.equal(sessionCalls[5].allow_auto_captions, false);
+  assert.equal(sessionCalls[5].ignore_saved_state, false);
+  assert.equal(sessionCalls[5].skip_saved_restore, true);
   assert.ok(String(pairedAudio.src || "").includes("audio_lang=ko"));
 
   // 6) 닫기(X) 클릭 시 아무 세션 요청도 시작하지 않고 취소되어야 함
@@ -3255,7 +3276,6 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
 
   // 8) 기존 저장 교정본이 있는 영상(vidSubSaved)을 다시 열면 "이전 작업 이어보기"(ignore=false, skip=false) 및 전환 시 보존
   state.modelsData = { models: [{ model_id: "translate_gemma4_sub-E2B-Q4_K_XL.gguf", installed: true }] };
-  const altBtn = getEl("appDialogAltBtn");
   await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSubvidSaved1"));
   assert.match(confirmBtn.textContent, /이전 작업 이어보기/);
   assert.equal(sessionCalls.at(-1).ignore_saved_state, false);
@@ -3264,6 +3284,7 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
   assert.equal(sessionCalls.at(-1).ignore_saved_state, false);
   assert.equal(sessionCalls.at(-1).skip_saved_restore, true);
   assert.equal(sessionCalls.at(-1).prefer_target_subtitle, true);
+  assert.ok(optionChk);
 });
 
 test("전체화면 HUD 내 키보드 초점(Tab/:focus-visible) 유지 시 숨김 타이머가 HUD를 숨기지 않는다", () => {
@@ -3362,5 +3383,24 @@ test("좁은 폭 축소용 span(.cp-time-cur/.cp-cc-mode) 존재 시 JS 갱신�
   assert.ok(css.includes("@container video-stage (max-width: 680px)"));
   assert.ok(css.includes("@container video-stage (max-width: 540px)"));
   assert.equal(css.includes("order: -1;\n    flex: 1 0 100%;"), false);
+
+  // 3) 2줄차 메타바에는 중복 시간(18:38)을 빼고 닉네임·조회수 1순위 클래스를 부여해야 함
+  const { state: s2, ctx: ctx2 } = bootUiRuntime();
+  s2.liveVideoPath = "https://www.youtube.com/watch?v=abc12345678";
+  s2.liveMediaMeta = {
+    uploader: "Mads Peter Iversen",
+    view_count: 125000,
+    upload_date: "20260115",
+    active_quality: "1440p60",
+    duration_sec: 1118,
+  };
+  ctx2.syncLiveMediaMetaBar();
+  const metaHtml = ctx2.document.getElementById("liveMediaMetaText").innerHTML;
+  assert.ok(metaHtml.includes('data-meta-kind="channel"'));
+  assert.ok(metaHtml.includes('data-meta-kind="views"'));
+  assert.ok(metaHtml.includes("조회수 12.5만회"));
+  assert.ok(metaHtml.includes('data-meta-kind="date"'));
+  assert.ok(metaHtml.includes('data-meta-kind="quality"'));
+  assert.equal(metaHtml.includes("18:38"), false);
 });
 

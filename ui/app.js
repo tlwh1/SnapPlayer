@@ -1036,11 +1036,118 @@ async function translateLiveMediaTitleAsync(opts = {}) {
   }
 }
 
+function fitLiveMediaMetaItems() {
+  const barEl = el("liveMediaMetaBar");
+  const textEl = el("liveMediaMetaText");
+  if (!barEl || !textEl) return;
+  const hostEl = barEl.parentElement;
+  const available = Number(hostEl?.clientWidth || 0);
+
+  if (barEl.classList.contains("is-empty")) {
+    const fullEmpty = "영상 정보 대기 중";
+    if (textEl.dataset?.emptyBase === "1" || textEl.textContent === fullEmpty || textEl.textContent === "대기 중") {
+      textEl.textContent = fullEmpty;
+      if (available > 0 && barEl.scrollWidth > available + 1) {
+        textEl.textContent = "대기 중";
+      }
+      if (textEl.dataset) textEl.dataset.emptyBase = "1";
+    }
+    return;
+  }
+
+  textEl.removeAttribute?.("data-meta-hidden");
+  const items = typeof textEl.querySelectorAll === "function" ? Array.from(textEl.querySelectorAll(".meta-item")) : [];
+  const seps = typeof textEl.querySelectorAll === "function" ? Array.from(textEl.querySelectorAll(".meta-sep")) : [];
+  if (!items.length) return;
+
+  for (const item of items) {
+    item.removeAttribute?.("data-meta-hidden");
+    if (item.dataset?.fullText) {
+      item.textContent = item.dataset.fullText;
+    }
+  }
+  for (const sep of seps) {
+    sep.removeAttribute?.("data-meta-hidden");
+  }
+
+  const syncSeparators = () => {
+    const children = Array.from(textEl.children || []);
+    let sawVisibleItem = false;
+    let lastVisibleSep = null;
+    for (const child of children) {
+      const hidden = child.getAttribute?.("data-meta-hidden") === "1";
+      if (child.classList?.contains("meta-sep")) {
+        if (!sawVisibleItem) {
+          child.setAttribute?.("data-meta-hidden", "1");
+        } else {
+          child.removeAttribute?.("data-meta-hidden");
+          lastVisibleSep = child;
+        }
+      } else if (!hidden) {
+        sawVisibleItem = true;
+        lastVisibleSep = null;
+      }
+    }
+    if (lastVisibleSep) {
+      lastVisibleSep.setAttribute?.("data-meta-hidden", "1");
+    }
+  };
+
+  if (available <= 0 || barEl.scrollWidth <= available + 1) {
+    syncSeparators();
+    return;
+  }
+
+  // 차등 우선순위: 화질(P4) -> 날짜(P2)/확장자(P2) -> 조회수 축약(P1 보조) -> 조회수(P1) -> 닉네임(P1)
+  const dropSelectors = ['[data-meta-kind="quality"]', '[data-meta-kind="date"]', '[data-meta-kind="ext"]'];
+  for (const sel of dropSelectors) {
+    const target = textEl.querySelector?.(sel);
+    if (!target) continue;
+    target.setAttribute?.("data-meta-hidden", "1");
+    syncSeparators();
+    if (barEl.scrollWidth <= available + 1) return;
+  }
+
+  const viewsEl = textEl.querySelector?.('[data-meta-kind="views"]');
+  if (viewsEl && viewsEl.dataset?.compactText) {
+    viewsEl.textContent = viewsEl.dataset.compactText;
+    syncSeparators();
+    if (barEl.scrollWidth <= available + 1) return;
+  }
+
+  if (viewsEl) {
+    viewsEl.setAttribute?.("data-meta-hidden", "1");
+    syncSeparators();
+    if (barEl.scrollWidth <= available + 1) return;
+  }
+
+  if (barEl.classList.contains("has-channel-avatar")) {
+    textEl.setAttribute?.("data-meta-hidden", "1");
+  }
+}
+
+let _liveMediaMetaResizeObserver = null;
+
+function ensureLiveMediaMetaResizeObserver() {
+  if (_liveMediaMetaResizeObserver || typeof ResizeObserver !== "function") return;
+  const barEl = el("liveMediaMetaBar");
+  const rowEl = barEl?.closest?.(".preview-row-single") || barEl?.parentElement;
+  if (!rowEl) return;
+  _liveMediaMetaResizeObserver = new ResizeObserver(() => {
+    fitLiveMediaMetaItems();
+  });
+  _liveMediaMetaResizeObserver.observe(rowEl);
+  if (barEl.parentElement && barEl.parentElement !== rowEl) {
+    _liveMediaMetaResizeObserver.observe(barEl.parentElement);
+  }
+}
+
 function syncLiveMediaMetaBar() {
   const barEl = el("liveMediaMetaBar");
   const textEl = el("liveMediaMetaText");
   const avatarEl = el("liveMediaMetaAvatar");
   if (!barEl || !textEl) return;
+  ensureLiveMediaMetaResizeObserver();
 
   const resetAvatar = () => {
     barEl.classList.remove("has-channel-avatar");
@@ -1060,14 +1167,16 @@ function syncLiveMediaMetaBar() {
     barEl.classList.add("is-empty");
     resetAvatar();
     barEl.title = "영상을 열면 채널·조회수·업로드일·해상도 정보가 표시됩니다.";
+    textEl.removeAttribute?.("data-meta-hidden");
     textEl.textContent = "영상 정보 대기 중";
+    if (textEl.dataset) textEl.dataset.emptyBase = "1";
+    fitLiveMediaMetaItems();
     return;
   }
 
   const video = el("liveVideo");
   const meta = state.liveMediaMeta && typeof state.liveMediaMeta === "object" ? state.liveMediaMeta : {};
   const isYt = isYouTubeUrl(path);
-  const durSec = Number(meta.duration_sec || state.liveDurationSec || (video && Number.isFinite(video.duration) ? video.duration : 0) || 0);
   const items = [];
   let ytUploader = "";
   let ytChannelHref = "";
@@ -1077,57 +1186,56 @@ function syncLiveMediaMetaBar() {
     if (ytUploader) {
       ytChannelHref = resolveYoutubeChannelHref(meta, ytUploader);
       items.push({
+        kind: "channel",
         text: ytUploader,
         cls: ytChannelHref ? "is-channel is-link" : "is-channel",
         channelMenu: true,
       });
     }
     if (meta.is_live) {
-      items.push({ text: "실시간 스트림", cls: "" });
+      items.push({ kind: "views", text: "실시간 스트림", cls: "" });
     } else {
       const vcText = formatCompactViewCount(meta.view_count);
       if (vcText) {
-        items.push({ text: `조회수 ${vcText}`, cls: "" });
+        items.push({ kind: "views", text: `조회수 ${vcText}`, compactText: vcText, cls: "is-views" });
       }
     }
     const dateText = formatUploadDateDot(meta.upload_date);
     if (dateText) {
-      items.push({ text: dateText, cls: "" });
+      items.push({ kind: "date", text: dateText, cls: "is-date" });
     }
     const qRaw = String(state.ytActiveQuality || meta.active_quality || "").trim();
     const qMatch = qRaw.match(/(\d{3,4}p)/i);
     const qualityLabel = qMatch ? qMatch[1] : video && video.videoHeight > 0 ? `${video.videoHeight}p` : qRaw;
     if (qualityLabel) {
-      items.push({ text: qualityLabel, cls: "" });
-    }
-    if (durSec > 0 && !meta.is_live) {
-      items.push({ text: formatClock(durSec), cls: "" });
+      items.push({ kind: "quality", text: qualityLabel, cls: "is-quality" });
     }
   } else {
     const w = Number(video?.videoWidth || meta.width || 0);
     const h = Number(video?.videoHeight || meta.height || 0);
     if (w > 0 && h > 0) {
-      items.push({ text: `${w}×${h}`, cls: "is-channel" });
+      items.push({ kind: "resolution", text: `${w}×${h}`, cls: "is-channel is-resolution" });
     }
     const baseName = path.split(/[\\/]/).pop() || "";
     const extMatch = baseName.match(/\.([A-Za-z0-9]{2,5})$/);
     if (extMatch) {
-      items.push({ text: extMatch[1].toUpperCase(), cls: "" });
-    }
-    if (durSec > 0) {
-      items.push({ text: formatClock(durSec), cls: "" });
+      items.push({ kind: "ext", text: extMatch[1].toUpperCase(), cls: "is-ext" });
     }
   }
 
   if (!items.length) {
     barEl.classList.add("is-empty");
     resetAvatar();
+    textEl.removeAttribute?.("data-meta-hidden");
+    if (textEl.dataset) delete textEl.dataset.emptyBase;
     textEl.textContent = isYt ? "유튜브 정보 확인 중..." : (state.liveMediaTitle || path.split(/[\\/]/).pop() || "로컬 영상");
     barEl.title = textEl.textContent;
     return;
   }
 
   barEl.classList.remove("is-empty");
+  if (textEl.dataset) delete textEl.dataset.emptyBase;
+  textEl.removeAttribute?.("data-meta-hidden");
   if (isYt && ytUploader && avatarEl) {
     const avatarUrl = sanitizeExternalHttpUrl(meta.channel_avatar || meta.uploader_avatar);
     const initialChar = (Array.from(ytUploader.replace(/^@/, "").trim())[0] || "Y").toUpperCase();
@@ -1168,16 +1276,21 @@ function syncLiveMediaMetaBar() {
   textEl.innerHTML = items
     .map((it) => {
       const cls = it.cls ? ` ${it.cls}` : "";
+      const kindAttr = it.kind ? ` data-meta-kind="${escapeHtml(it.kind)}"` : "";
+      const compactAttr = it.compactText
+        ? ` data-full-text="${escapeHtml(it.text)}" data-compact-text="${escapeHtml(it.compactText)}"`
+        : "";
       if (it.channelMenu) {
-        return `<button type="button" class="meta-item${cls} channel-profile-trigger" aria-controls="channelProfileMenu" aria-expanded="${document.getElementById("channelProfileMenu")?.matches?.(":popover-open") || false}">${escapeHtml(it.text)} <span aria-hidden="true">▴</span></button>`;
+        return `<button type="button" class="meta-item${cls} channel-profile-trigger"${kindAttr} aria-controls="channelProfileMenu" aria-expanded="${document.getElementById("channelProfileMenu")?.matches?.(":popover-open") || false}">${escapeHtml(it.text)} <span aria-hidden="true">▴</span></button>`;
       }
       if (it.href) {
         const tipAttr = it.title ? ` title="${escapeHtml(it.title)}"` : "";
-        return `<a class="meta-item${cls}" href="${escapeHtml(it.href)}" target="_blank" rel="noopener noreferrer"${tipAttr}>${escapeHtml(it.text)}</a>`;
+        return `<a class="meta-item${cls}"${kindAttr} href="${escapeHtml(it.href)}" target="_blank" rel="noopener noreferrer"${tipAttr}${compactAttr}>${escapeHtml(it.text)}</a>`;
       }
-      return `<span class="meta-item${cls}">${escapeHtml(it.text)}</span>`;
+      return `<span class="meta-item${cls}"${kindAttr}${compactAttr}>${escapeHtml(it.text)}</span>`;
     })
     .join('<span class="meta-sep" aria-hidden="true">·</span>');
+  fitLiveMediaMetaItems();
 }
 
 function setLiveStatusBadge(rawStatus) {
@@ -1269,10 +1382,16 @@ function showAppDialog({
   altValue = "alt",
   dismissValue = undefined,
   tone = "primary",
+  optionLabel = "",
+  optionChecked = false,
+  transformResult = null,
 } = {}) {
   const modal = el("appDialogModal");
   const titleEl = el("appDialogTitle");
   const msgEl = el("appDialogMessage");
+  const optionWrap = el("appDialogOptionWrap");
+  const optionChk = el("appDialogOptionChk");
+  const optionLabelEl = el("appDialogOptionLabel");
   const confirmBtn = el("appDialogConfirmBtn");
   const cancelBtn = el("appDialogCancelBtn");
   const altBtn = el("appDialogAltBtn");
@@ -1289,6 +1408,12 @@ function showAppDialog({
 
   if (titleEl) titleEl.textContent = title || (isConfirm ? "확인" : "안내");
   if (msgEl) msgEl.textContent = String(message || "");
+  if (optionWrap) {
+    const showOpt = Boolean(optionLabel);
+    optionWrap.classList.toggle("hidden", !showOpt);
+    if (optionLabelEl) optionLabelEl.textContent = String(optionLabel || "");
+    if (optionChk) optionChk.checked = showOpt ? Boolean(optionChecked) : false;
+  }
   confirmBtn.textContent = confirmText || "확인";
   confirmBtn.className = `btn btn-sm ${tone === "danger" ? "btn-danger-solid" : "btn-primary"}`;
   if (cancelBtn) {
@@ -1312,8 +1437,10 @@ function showAppDialog({
     const finish = (result) => {
       if (settled) return;
       settled = true;
+      const isOptChecked = Boolean(optionLabel && optionChk?.checked);
       modal.classList.add("hidden");
       if (altBtn) altBtn.classList.add("hidden");
+      if (optionWrap) optionWrap.classList.add("hidden");
       confirmBtn.removeEventListener("click", onConfirm);
       cancelBtn?.removeEventListener("click", onCancel);
       altBtn?.removeEventListener("click", onAlt);
@@ -1324,7 +1451,7 @@ function showAppDialog({
       if (prevFocus && typeof prevFocus.focus === "function") {
         prevFocus.focus();
       }
-      resolve(result);
+      resolve(typeof transformResult === "function" ? transformResult(result, isOptChecked) : result);
     };
 
     const onConfirm = () => finish(confirmValue);
@@ -7173,6 +7300,28 @@ function findMatchingYoutubeOfficialSub(mediaMeta) {
     lang: String(matched).trim(),
     lang_base: normTarget,
     label: YOUTUBE_LANG_LABELS[normTarget] || String(matched).trim(),
+    is_auto: false,
+  };
+}
+
+function findMatchingYoutubeAutoTargetSub(mediaMeta) {
+  const subInfo = mediaMeta?.subtitle_info;
+  if (!subInfo || typeof subInfo !== "object") return null;
+  const normTarget = resolveYoutubeTargetLangBase(mediaMeta);
+  if (!normTarget) return null;
+  const pool = [
+    ...(Array.isArray(subInfo.auto_langs) ? subInfo.auto_langs : []),
+    ...(Array.isArray(subInfo.auto_target_langs) ? subInfo.auto_target_langs : []),
+  ];
+  const matched = pool.find(
+    (lang) => String(lang || "").split("-")[0].trim().toLowerCase() === normTarget
+  );
+  if (!matched) return null;
+  return {
+    lang: String(matched).trim(),
+    lang_base: normTarget,
+    label: YOUTUBE_LANG_LABELS[normTarget] || String(matched).trim(),
+    is_auto: true,
   };
 }
 
@@ -7186,15 +7335,24 @@ function inspectYoutubeCreatorChoices(mediaMeta, opts = {}) {
   const matchedDub = ttsOn ? findMatchingYoutubeDubTrack(mediaMeta) : null;
   const matchedOfficialSub = findMatchingYoutubeOfficialSub(mediaMeta);
   if (!matchedDub && !matchedOfficialSub) return null;
+  const matchedAutoTargetSub = matchedDub && !matchedOfficialSub
+    ? findMatchingYoutubeAutoTargetSub(mediaMeta)
+    : null;
+  const hasSourceCaptions = Boolean(
+    mediaMeta?.subtitle_info?.has_official || mediaMeta?.subtitle_info?.has_auto
+  );
   const normTarget = resolveYoutubeTargetLangBase(mediaMeta);
   return {
     matchedDub,
     matchedOfficialSub,
+    matchedAutoTargetSub,
+    hasSourceCaptions,
     ttsOn,
     langBase: normTarget,
     langLabel:
       matchedDub?.label ||
       matchedOfficialSub?.label ||
+      matchedAutoTargetSub?.label ||
       YOUTUBE_LANG_LABELS[normTarget] ||
       normTarget,
   };
@@ -7204,6 +7362,7 @@ async function promptYoutubeCreatorMediaChoice(
   {
     matchedDub,
     matchedOfficialSub,
+    matchedAutoTargetSub,
     ttsOn,
     langLabel,
   },
@@ -7214,10 +7373,13 @@ async function promptYoutubeCreatorMediaChoice(
   const savedDesc = hasSaved
     ? `${saved.segment_count}문장${saved?.has_user_edits ? " · 교정본 포함" : ""}`
     : "";
+  const hasAnyYoutubeTargetSub = Boolean(matchedOfficialSub || matchedAutoTargetSub);
   const creatorLabel = matchedDub && matchedOfficialSub
-    ? "유튜브 공식 그대로 (미처리)"
+    ? "유튜브 더빙·일반 자막 (미처리)"
+    : matchedDub && matchedAutoTargetSub
+    ? "유튜브 더빙·생성 자막 (미처리)"
     : matchedDub
-    ? "유튜브 더빙 바로 재생 (미처리)"
+    ? "유튜브 더빙 + 자막 AI 생성"
     : ttsOn
     ? "유튜버 자막 사용 · 더빙"
     : "유튜버 자막 사용 (미처리)";
@@ -7233,13 +7395,17 @@ async function promptYoutubeCreatorMediaChoice(
     : `이 영상에는 자동 생성 자막이 아닌 유튜버가 직접 제작한 ${langLabel} 공식 자막이 있습니다.\n\n번역·음성인식 없이 유튜버 공식 자막을 그대로 표시할지, 앱에서 직접 AI 자막을 새로 생성할지 선택해 주세요.`;
   if (matchedDub && matchedOfficialSub) {
     title = `유튜브 공식 더빙·자막 감지 (${langLabel})`;
-    baseMsg = `이 영상에는 유튜브에서 제공하는 ${langLabel} 공식 더빙 오디오와 유튜버가 직접 제작한 ${langLabel} 공식 자막이 모두 있습니다.\n\n앱에서 AI 자막·더빙을 새로 생성할지, 유튜브 공식 더빙·자막을 미처리 상태로 바로 사용할지 선택해 주세요.`;
+    baseMsg = `이 영상에는 유튜브 ${langLabel} 공식 더빙 오디오와 ${langLabel} 일반(공식) 자막이 모두 있습니다.\n\n공식 더빙·일반 자막을 미처리 상태로 바로 볼지, 더빙은 유지하고 자막만 앱 AI로 생성할지, 자막·더빙을 모두 새로 생성할지 선택해 주세요.`;
+  } else if (matchedDub && matchedAutoTargetSub) {
+    title = `유튜브 공식 더빙·생성 자막 감지 (${langLabel})`;
+    baseMsg = `이 영상에는 유튜브 ${langLabel} 공식 더빙 오디오가 있습니다. (${langLabel} 일반 자막은 없으나 유튜브 자동 생성 자막이 있어 우선 폴백 가능)\n\n공식 더빙과 유튜브 생성 자막(미처리)을 함께 볼지, 더빙은 유지하고 자막만 앱 AI로 생성할지, 자막·더빙 모두 새로 생성할지 선택해 주세요.`;
   } else if (matchedDub) {
     title = `유튜브 공식 더빙 감지 (${langLabel})`;
-    baseMsg = `이 영상에는 유튜브에서 제공하는 ${langLabel} 공식 더빙 오디오가 이미 포함되어 있습니다.\n\n앱에서 자막·AI 더빙을 새로 생성할지, 유튜브 공식 더빙을 미처리 상태로 바로 재생할지 선택해 주세요.`;
+    baseMsg = `이 영상에는 유튜브 ${langLabel} 공식 더빙 오디오가 있으나, ${langLabel} 일반·자동 자막이 제공되지 않습니다.\n\n유튜브 공식 더빙에 자막만 앱 AI로 붙여 재생할지, 자막·더빙을 모두 앱에서 직접 생성할지 선택해 주세요.`;
   }
 
   if (hasSaved) {
+    const altVal = matchedDub && !hasAnyYoutubeTargetSub ? "creator_dub_ai_sub" : "creator";
     return showAppDialog({
       title,
       message: `이전에 저장된 자막(${savedDesc})이 있습니다. 저장된 교정본과 진행 위치를 이어보거나, 유튜브 공식 트랙·직접 생성으로 전환할 수 있습니다.\n(닫기/ESC 시 아무 작업 없이 취소됩니다)`,
@@ -7248,7 +7414,28 @@ async function promptYoutubeCreatorMediaChoice(
       altText: creatorLabel,
       cancelText: aiLabel,
       confirmValue: "resume",
-      altValue: "creator",
+      altValue: altVal,
+      cancelValue: "ai",
+      dismissValue: null,
+      tone: "primary",
+      optionLabel: matchedDub && hasAnyYoutubeTargetSub
+        ? "유튜브 더빙 선택 시 자막만 앱 AI로 따로 생성"
+        : "",
+      transformResult: (val, checked) =>
+        val === "creator" && checked ? "creator_dub_ai_sub" : val,
+    });
+  }
+
+  if (matchedDub && hasAnyYoutubeTargetSub) {
+    return showAppDialog({
+      title,
+      message: baseMsg,
+      mode: "confirm",
+      confirmText: creatorLabel,
+      altText: "자막만 앱 AI 생성 (더빙 유지)",
+      cancelText: aiLabel,
+      confirmValue: "creator",
+      altValue: "creator_dub_ai_sub",
       cancelValue: "ai",
       dismissValue: null,
       tone: "primary",
@@ -7261,7 +7448,7 @@ async function promptYoutubeCreatorMediaChoice(
     mode: "confirm",
     confirmText: creatorLabel,
     cancelText: aiLabel,
-    confirmValue: "creator",
+    confirmValue: matchedDub ? "creator_dub_ai_sub" : "creator",
     cancelValue: "ai",
     dismissValue: null,
     tone: "primary",
@@ -7440,8 +7627,23 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
           ignoreSavedState: false,
           skipSavedRestore: false,
         };
+      } else if (choiceAction === "creator_dub_ai_sub" && creatorChoices.matchedDub) {
+        const nativeMeta = activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub, {
+          skipPlay: true,
+        });
+        shouldAutoPlayAfterNative = true;
+        startSessionOpts = {
+          mediaMeta: nativeMeta,
+          loadToken,
+          preserveNativeDubAudio: true,
+          sourceOverride: creatorChoices.hasSourceCaptions ? "sidecar" : "asr",
+          preferTargetSubtitle: false,
+          allowAutoCaptions: true,
+          ignoreSavedState: false,
+          skipSavedRestore: true,
+        };
       } else if (choiceAction === "creator") {
-        if (creatorChoices.matchedDub && creatorChoices.matchedOfficialSub) {
+        if (creatorChoices.matchedDub && (creatorChoices.matchedOfficialSub || creatorChoices.matchedAutoTargetSub)) {
           const nativeMeta = activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub, {
             skipPlay: true,
           });
@@ -7452,13 +7654,25 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
             preserveNativeDubAudio: true,
             sourceOverride: "sidecar",
             preferTargetSubtitle: true,
-            allowAutoCaptions: false,
+            allowAutoCaptions: !creatorChoices.matchedOfficialSub,
             ignoreSavedState: false,
             skipSavedRestore: true,
           };
         } else if (creatorChoices.matchedDub) {
-          activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub);
-          return;
+          const nativeMeta = activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub, {
+            skipPlay: true,
+          });
+          shouldAutoPlayAfterNative = true;
+          startSessionOpts = {
+            mediaMeta: nativeMeta,
+            loadToken,
+            preserveNativeDubAudio: true,
+            sourceOverride: creatorChoices.hasSourceCaptions ? "sidecar" : "asr",
+            preferTargetSubtitle: false,
+            allowAutoCaptions: true,
+            ignoreSavedState: false,
+            skipSavedRestore: true,
+          };
         } else if (creatorChoices.matchedOfficialSub) {
           attachLiveVideo(resolvedPath, mediaMeta);
           startSessionOpts = {
@@ -14377,6 +14591,7 @@ function renderLiveSourcePopoverCandidates(data) {
           sourceOverride: "restore_prev",
           restorePreviousSource: true,
           ignoreSavedState: true,
+          preserveNativeDubAudio: Boolean(state.ytNativeDubActive),
         });
       }
     );
@@ -14388,6 +14603,7 @@ function renderLiveSourcePopoverCandidates(data) {
       sourceOverride: "asr",
       ignoreSavedState: true,
       ignoreSidecarSubtitles: true,
+      preserveNativeDubAudio: Boolean(state.ytNativeDubActive),
     });
   });
 
@@ -14403,6 +14619,7 @@ function renderLiveSourcePopoverCandidates(data) {
           customSubtitlePath: sc.path,
           customSubtitleName: sc.filename,
           ignoreSavedState: true,
+          preserveNativeDubAudio: Boolean(state.ytNativeDubActive),
         });
       }
     );
@@ -14419,6 +14636,7 @@ function renderLiveSourcePopoverCandidates(data) {
           sourceOverride: "embedded",
           embeddedStreamIndex: tr.stream_index,
           ignoreSavedState: true,
+          preserveNativeDubAudio: Boolean(state.ytNativeDubActive),
         });
       }
     );
