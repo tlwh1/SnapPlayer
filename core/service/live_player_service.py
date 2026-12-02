@@ -246,9 +246,10 @@ class LivePlayerSession:
         self.is_paused: bool = False
         self.generation_id: int = 1
         self.stop_flag: bool = False
-        self.detected_language: str = options.source_lang if options.source_lang != "auto" else "auto"
+        _init_src_norm = str(options.source_lang or "auto").strip().lower()
+        self.detected_language: str = "auto" if _init_src_norm in ("", "auto") else _init_src_norm
         self._locked_source_lang: Optional[str] = (
-            None if options.source_lang in ("", "auto") else options.source_lang
+            None if _init_src_norm in ("", "auto", "mixed") else options.source_lang
         )
         self._lang_lock_tracker = ChunkLanguageLockTracker(locked_language=self._locked_source_lang)
         self._active_asr_backend: str = options.asr_backend
@@ -465,11 +466,15 @@ class LivePlayerSession:
         """소스 전환 전 보관해 둔 직전 작업본을 재추론 없이 즉시 복원합니다."""
         with self._cond:
             self.duration_sec = max(0.1, float(snap.duration_sec or self.duration_sec or 0.1))
+            _opt_src_norm = str(self.options.source_lang or "").strip().lower()
             if snap.detected_language:
-                self.detected_language = snap.detected_language
-                if self._locked_source_lang is None and snap.detected_language not in ("", "auto"):
-                    self._locked_source_lang = snap.detected_language
-                    self._lang_lock_tracker.force_lock(snap.detected_language)
+                if _opt_src_norm == "mixed":
+                    self.detected_language = "mixed"
+                else:
+                    self.detected_language = snap.detected_language
+                    if self._locked_source_lang is None and snap.detected_language not in ("", "auto", "mixed"):
+                        self._locked_source_lang = snap.detected_language
+                        self._lang_lock_tracker.force_lock(snap.detected_language)
             for iv_s, iv_e in snap.intervals or []:
                 self._intervals.add(iv_s, iv_e)
                 self._asr_intervals.add(iv_s, iv_e)
@@ -4112,17 +4117,20 @@ class LivePlayerSession:
             chunk_lang_committed = False
             chunk_emitted_count = 0
             chunk_speech_chars = 0
+            is_mixed_mode = str(self.options.source_lang or "").strip().lower() == "mixed"
 
             def on_lang(lang: str, prob: float) -> None:
                 nonlocal pending_chunk_lang
+                if is_mixed_mode:
+                    return
                 clean_lang = (lang or "").strip().lower()
-                if not clean_lang or clean_lang == "auto":
+                if not clean_lang or clean_lang in ("auto", "mixed"):
                     return
                 pending_chunk_lang = (clean_lang, float(prob or 0.0))
 
             def _commit_chunk_detected_language() -> None:
                 nonlocal chunk_lang_committed
-                if chunk_lang_committed or pending_chunk_lang is None:
+                if is_mixed_mode or chunk_lang_committed or pending_chunk_lang is None:
                     return
                 raw_lang, raw_prob = pending_chunk_lang
                 outcome = self._lang_lock_tracker.record_chunk_result(
@@ -4400,7 +4408,10 @@ class LivePlayerSession:
                     source_lang=self.detected_language,
                     sample_source="first_asr_chunk",
                 )
-                if self.detected_language == "ja":
+                if self.detected_language == "ja" or any(
+                    str(getattr(seg, "language", "") or "").lower().split("-")[0] == "ja"
+                    for seg in batch_segs
+                ):
                     if self._sato_references:
                         batch_segs = [resolve_sugar(seg, self._sato_references) for seg in batch_segs]
                     if self._application_references:

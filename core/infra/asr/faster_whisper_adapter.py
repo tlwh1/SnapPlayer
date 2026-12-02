@@ -27,6 +27,7 @@ from core.infra.asr.vad_segmenter import (
     tighten_segment_to_active_speech,
 )
 from core.infra.subtitle.postprocessor import is_hallucinated_text
+from core.infra.translation.language_profiles import infer_segment_source_lang
 from core.logger import get_logger
 from core.runtime_env import (
     bootstrap_cuda_dlls,
@@ -86,13 +87,13 @@ def _get_whisper_supported_languages() -> frozenset[str]:
 def resolve_whisper_language_code(lang: Optional[str]) -> Optional[str]:
     """외부/LID 언어 코드를 faster-whisper Tokenizer가 허용하는 코드로 변환합니다.
 
-    - `'auto'`, 빈 문자열 등 미지정 값은 `None`(자체 자동 감지)을 반환합니다.
+    - `'auto'`, `'mixed'`, 빈 문자열 등 미지정·혼용 값은 `None`(자체 자동 감지)을 반환합니다.
     - `'jv'` → `'jw'` 등 Whisper 전용 별칭을 변환합니다.
     - Whisper가 지원하지 않는 언어 코드(예: VoxLingua107 전용 `'ab'`, `'ceb'` 등)는
       Tokenizer ValueError 크래시를 막기 위해 경고 후 `None`(자동 감지)으로 폴백합니다.
     """
     raw = str(lang or "").strip().lower().replace("_", "-")
-    if not raw or raw in ("auto", "und", "unknown", "none", "null", "zxx", "mul"):
+    if not raw or raw in ("auto", "mixed", "und", "unknown", "none", "null", "zxx", "mul"):
         return None
     supported = _get_whisper_supported_languages()
     if raw in supported:
@@ -194,6 +195,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
 
             model = self._get_or_load_model(model_name, options.device, options.compute_type)
 
+            is_mixed_source = str(getattr(options, "source_lang", "") or "").strip().lower() == "mixed"
             requested_lang_norm = normalize_detected_lang_code(options.source_lang)
             lang_arg = resolve_whisper_language_code(options.source_lang)
             vad_params = dict(preset.get("vad_parameters", {}))
@@ -279,7 +281,10 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                 # 후속 대사 통째 누락을 방지할 수 있습니다.
                 effective_kwargs["without_timestamps"] = bool(use_batched)
                 if effective_kwargs.get("language") is None:
-                    if probed_lang:
+                    if is_mixed_source:
+                        # 다국어 혼용 모드에서는 단일 언어 VAD 잠금으로 타 언어 발화가 뭉개지지 않도록 None 유지
+                        effective_kwargs["language"] = None
+                    elif probed_lang:
                         effective_kwargs["language"] = resolve_whisper_language_code(probed_lang)
                     elif "distil" in model_name.lower():
                         effective_kwargs["language"] = "en"
@@ -316,12 +321,19 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
 
                 raw_info_lang = getattr(info, "language", None)
                 norm_info_lang = normalize_detected_lang_code(raw_info_lang) if raw_info_lang else ""
-                detected_lang = probed_lang or norm_info_lang or requested_lang_norm or "ja"
-                lang_prob = probed_prob if probed_lang else float(getattr(info, "language_probability", 0.0) or 0.0)
+                detected_lang = (
+                    "mixed"
+                    if is_mixed_source
+                    else (probed_lang or norm_info_lang or requested_lang_norm or "ja")
+                )
+                lang_prob = (
+                    1.0
+                    if is_mixed_source
+                    else (probed_prob if probed_lang else float(getattr(info, "language_probability", 0.0) or 0.0))
+                )
                 if on_detected_language is not None:
                     on_detected_language(detected_lang, lang_prob)
 
-                lang_max_chars = default_max_chars_for_lang(detected_lang)
                 idx = 1
                 for seg in segments_iter:
                     if cancel_check is not None and cancel_check():
@@ -333,11 +345,23 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                     if options.enable_hallucination_filter and is_hallucinated_text(text):
                         continue
 
+                    seg_lang = (
+                        infer_segment_source_lang(
+                            text,
+                            segment_lang=norm_info_lang,
+                            chunk_source_lang="mixed",
+                            default=norm_info_lang or "mixed",
+                        )
+                        if is_mixed_source
+                        else detected_lang
+                    )
+                    seg_max_chars = default_max_chars_for_lang(seg_lang)
+
                     sub_chunks = (
                         self._split_segment_by_words(
                             seg,
-                            max_chars=lang_max_chars,
-                            lang=detected_lang,
+                            max_chars=seg_max_chars,
+                            lang=seg_lang,
                         )
                         if use_word_ts
                         else None
@@ -355,7 +379,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                             start_sec=t_start,
                             end_sec=t_end,
                             text=text,
-                            language=detected_lang,
+                            language=seg_lang,
                             avg_logprob=getattr(seg, "avg_logprob", None),
                             no_speech_prob=getattr(seg, "no_speech_prob", None),
                             words=t_words,
@@ -371,12 +395,22 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                             sub_text,
                             sub_words,
                         )
+                        sub_seg_lang = (
+                            infer_segment_source_lang(
+                                sub_text,
+                                segment_lang=norm_info_lang,
+                                chunk_source_lang="mixed",
+                                default=seg_lang,
+                            )
+                            if is_mixed_source
+                            else detected_lang
+                        )
                         yield AsrSegment(
                             index=idx,
                             start_sec=t_start,
                             end_sec=t_end,
                             text=sub_text,
-                            language=detected_lang,
+                            language=sub_seg_lang,
                             avg_logprob=sub_lp,
                             no_speech_prob=getattr(seg, "no_speech_prob", None),
                             words=t_words,

@@ -81,7 +81,7 @@ _LANG_CODE_ALIASES: dict[str, str] = {
     "mlt": "mt",
 }
 
-_INVALID_LANG_TOKENS = frozenset({"", "auto", "und", "unknown", "none", "null", "zxx", "mul", "live_chat"})
+_INVALID_LANG_TOKENS = frozenset({"", "auto", "mixed", "und", "unknown", "none", "null", "zxx", "mul", "live_chat"})
 
 # 무음·BGM·비명 등에서 Whisper/LID가 흔히 환각으로 내놓는 희귀/소수 언어 코드 집합 (SSOT)
 RARE_HALLUCINATED_LANGS: frozenset[str] = frozenset({
@@ -561,7 +561,10 @@ def get_shared_language_detector(settings: Optional[AppSettings] = None) -> Opti
 
 
 def is_auto_asr_routing_eligible(options: Any) -> bool:
-    """자동 스마트(source_lang=auto + accurate_v3 + 명시 모델 미지정) 라우팅 대상인지 판정합니다."""
+    """자동 스마트(source_lang=auto + accurate_v3 + 명시 모델 미지정) 라우팅 대상인지 판정합니다.
+
+    다국어 혼용(`mixed`) 모드는 단일 언어 엔진(Parakeet 등) 잠금을 막기 위해 항상 False를 반환합니다.
+    """
     src = str(getattr(options, "source_lang", "auto") or "auto").strip().lower()
     preset = str(getattr(options, "asr_preset", "accurate_v3") or "accurate_v3").strip().lower()
     explicit_model = str(getattr(options, "asr_model", "") or "").strip()

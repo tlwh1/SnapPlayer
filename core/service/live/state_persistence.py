@@ -49,7 +49,7 @@ class LiveStatePersistence:
                 normalized.append(seg)
                 continue
             source_lang = seg.source_lang
-            if not source_lang or source_lang == "auto":
+            if not source_lang or source_lang in ("auto", "mixed"):
                 source_lang = saved.detected_language
             if (source_lang or "").lower().startswith("ko"):
                 normalized.append(seg)
@@ -161,8 +161,13 @@ class LiveStatePersistence:
             else:
                 s.playback_sec = min(saved_pb, max(0.0, s.duration_sec - 0.5)) if s.duration_sec > 0.0 else saved_pb
         if effective_saved.detected_language:
-            s.detected_language = effective_saved.detected_language
-            if s._locked_source_lang is None and effective_saved.detected_language not in ("", "auto"):
+            _opt_src = str(s.options.source_lang or "").strip().lower()
+            s.detected_language = "mixed" if _opt_src == "mixed" else effective_saved.detected_language
+            if (
+                s._locked_source_lang is None
+                and _opt_src != "mixed"
+                and effective_saved.detected_language not in ("", "auto", "mixed")
+            ):
                 s._locked_source_lang = effective_saved.detected_language
         for iv_s, iv_e in effective_saved.intervals:
             s._intervals.add(iv_s, iv_e)

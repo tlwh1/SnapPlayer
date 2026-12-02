@@ -248,3 +248,69 @@ def has_target_script_bleed(text: str, *, target_lang: str = "ko") -> bool:
     if profile.forbidden_script_re is None:
         return False
     return bool(profile.forbidden_script_re.search(clean))
+
+
+_UNFIXED_SOURCE_LANGS: frozenset[str] = frozenset(
+    {"", "auto", "mixed", "und", "unknown", "none", "null", "mul", "zxx"}
+)
+_CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
+_LATIN_ALPHA_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]")
+_STAGE_CUE_ONLY_RE = re.compile(r"^\[[^\]]{1,24}\]$")
+_LATIN_LANG_CODES: frozenset[str] = frozenset(
+    {"en", "es", "fr", "de", "it", "pt", "nl", "pl", "sv", "fi", "da", "cs", "ro", "hu", "tr", "vi", "id"}
+)
+
+
+def infer_segment_source_lang(
+    text: Optional[str],
+    *,
+    segment_lang: Optional[str] = None,
+    chunk_source_lang: Optional[str] = None,
+    default: str = "en",
+) -> str:
+    """세그먼트의 메타 언어 태그와 실제 문자계를 결합해 유효 원어 코드를 추론합니다.
+
+    다국어 혼용(`mixed`) 또는 자동 감지(`auto`) 청크에서 ASR `info.language`가
+    단일 언어로 일괄 찍히더라도, 한글·가나·한자·라틴 문자계 단서로 세그먼트별 실제 원어를 복원합니다.
+    """
+    seg_norm = normalize_lang_code(segment_lang, default="")
+    chunk_norm = normalize_lang_code(chunk_source_lang, default="")
+    seg_fixed = seg_norm if seg_norm not in _UNFIXED_SOURCE_LANGS else ""
+    chunk_fixed = chunk_norm if chunk_norm not in _UNFIXED_SOURCE_LANGS else ""
+
+    clean = str(text or "").strip()
+    if not clean or _STAGE_CUE_ONLY_RE.match(clean):
+        return seg_fixed or chunk_fixed or default
+
+    has_kana = bool(_KANA_RE.search(clean))
+    has_hangul = bool(_HANGUL_RE.search(clean))
+    has_hanzi = bool(_HANZI_RE.search(clean))
+    has_cyrillic = bool(_CYRILLIC_RE.search(clean))
+    has_latin = bool(_LATIN_ALPHA_RE.search(clean))
+
+    # 가나(일본어) 또는 한글(한국어)은 타 문자계와 혼동되지 않으므로 단일/혼용 모드 모두에서 우선 판별
+    if has_kana:
+        return "ja"
+    if has_hangul:
+        return "ko"
+
+    # 명시적 단일 언어 모드에서는 비한글/비가나(한자·라틴 계열 등)에 대해 메타 태그를 우선 신뢰
+    if chunk_fixed and (not seg_fixed or seg_fixed == chunk_fixed):
+        if seg_fixed:
+            return seg_fixed
+
+    if has_hanzi:
+        if seg_fixed == "ja" or chunk_fixed == "ja":
+            return "ja"
+        return "zh"
+    if has_cyrillic:
+        return seg_fixed if seg_fixed in ("ru", "uk", "bg") else "ru"
+    if has_latin:
+        if seg_fixed in _LATIN_LANG_CODES:
+            return seg_fixed
+        if chunk_fixed in _LATIN_LANG_CODES:
+            return chunk_fixed
+        return "en"
+
+    return seg_fixed or chunk_fixed or default
+

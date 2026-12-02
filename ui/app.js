@@ -3483,6 +3483,7 @@ function updatePlayerSettingSummary() {
     fr: "프랑스어",
     de: "독일어",
     auto: "자동 스마트",
+    mixed: "다국어 혼용",
   };
   const langCode = el("playerSourceLang")?.value || "auto";
   const detectedCode = String(state.liveDetectedLanguage || "").trim().toLowerCase();
@@ -3531,7 +3532,7 @@ function updateQuickProfileChipText() {
   // 1) 영상 언어 + 말투 (일반인이 한눈에 읽기 쉬운 표기)
   const langCode = el("playerSourceLang")?.value || "auto";
   const detectedCode = String(state.liveDetectedLanguage || "").trim().toLowerCase();
-  const langShortMap = { auto: "자동", ja: "일본어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
+  const langShortMap = { auto: "자동", mixed: "혼용", ja: "일본어", en: "영어", zh: "중국어", ko: "한국어", es: "스페인어", fr: "프랑스어", de: "독일어" };
   let langShort = langShortMap[langCode] || langCode;
   if (langCode === "auto" && detectedCode && detectedCode !== "auto") {
     langShort = langShortMap[detectedCode] || detectedCode.toUpperCase();

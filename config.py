@@ -483,6 +483,7 @@ LANGUAGE_MAP: dict[str, dict[str, Any]] = {
     "fr": {"name": "프랑스어", "llm_name": "French", "source_supported": True, "target_supported": False, "support_tier": "experimental"},
     "de": {"name": "독일어", "llm_name": "German", "source_supported": True, "target_supported": False, "support_tier": "experimental"},
     "auto": {"name": "자동 감지", "llm_name": "the source language", "source_supported": True, "target_supported": False, "support_tier": "core"},
+    "mixed": {"name": "다국어 혼용", "llm_name": "the source language", "source_supported": True, "target_supported": False, "support_tier": "core"},
 }
 
 

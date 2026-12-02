@@ -374,6 +374,7 @@ def test_supported_language_matrix_matches_ui_options() -> None:
     html = (root / "ui" / "index.html").read_text(encoding="utf-8")
     assert 'value="es" data-i18n="lang.es"' in html
     assert 'value="fr" data-i18n="lang.fr"' in html
+    assert 'value="mixed" data-i18n="lang.mixed"' in html
     assert 'value="auto" selected data-i18n="lang.systemAuto"' in html
     assert 'data-i18n="settings.subtitles.supportScope"' in html
 
@@ -468,3 +469,126 @@ def test_system_output_lang_auto_resolution_and_multilingual_glossary_and_ja_hin
     tr_unguarded = LlamaCppTranslator(runtime_dir=tmp_path)
     with pytest.raises(RuntimeError, match="llama-server"):
         tr_unguarded._start_server(tmp_path / "llama-server.exe", tmp_path / "m.gguf", "cuda")
+
+
+def test_mixed_language_routing_guards_and_script_inference() -> None:
+    """mixed 모드는 단일 ASR 라우팅/언어 잠금을 비활성화하고 세그먼트 문자계로 원어를 복원해야 한다."""
+    from pathlib import Path
+    from config import LANGUAGE_MAP
+    from core.domain.models import PipelineOptions
+    from core.infra.asr.faster_whisper_adapter import resolve_whisper_language_code
+    from core.infra.asr.language_detector import (
+        ChunkLanguageLockTracker,
+        is_auto_asr_routing_eligible,
+        normalize_detected_lang_code,
+    )
+    from core.infra.translation.language_profiles import infer_segment_source_lang
+
+    assert "mixed" in LANGUAGE_MAP
+    assert LANGUAGE_MAP["mixed"]["source_supported"] is True
+    assert resolve_whisper_language_code("mixed") is None
+    assert normalize_detected_lang_code("mixed") == ""
+
+    mixed_opts = PipelineOptions(video_path=Path("demo.mp4"), source_lang="mixed", asr_preset="accurate_v3")
+    assert is_auto_asr_routing_eligible(mixed_opts) is False
+
+    # ChunkLanguageLockTracker가 mixed를 단일 언어로 수용·잠금하지 않아야 함
+    tracker = ChunkLanguageLockTracker(locked_language="mixed")
+    assert tracker.is_locked is False
+
+    # Whisper가 info.language="en"으로 일괄 표기한 혼용 청크에서도 한글/가나/한자/라틴 세그먼트 언어 분리
+    assert infer_segment_source_lang("오늘 다국어 영상 시작합니다.", segment_lang="en", chunk_source_lang="mixed") == "ko"
+    assert infer_segment_source_lang("今日はよろしくお願いします。", segment_lang="en", chunk_source_lang="mixed") == "ja"
+    assert infer_segment_source_lang("大家好欢迎收看。", segment_lang="en", chunk_source_lang="mixed") == "zh"
+    assert infer_segment_source_lang("Welcome back everyone.", segment_lang="en", chunk_source_lang="mixed") == "en"
+    assert infer_segment_source_lang("Hola amigos.", segment_lang="es", chunk_source_lang="mixed") == "es"
+
+
+def test_mixed_chunk_selective_passthrough_and_clause_boundary(tmp_path) -> None:
+    """다국어 혼용 청크에서 목표 언어 세그먼트만 번역을 건너뛰고(tier=final), 이언어 절 병합을 차단해야 한다."""
+    from core.domain.models import AsrSegment
+    from core.service.translation_helper import is_same_language_passthrough, translate_chunk_with_cache
+
+    ko_only_segs = [
+        AsrSegment(1, 0.0, 1.8, "안녕하세요 여러분.", language="en"),
+        AsrSegment(2, 2.0, 3.8, "오늘 공지사항을 말씀드릴게요.", language="mixed"),
+    ]
+    assert is_same_language_passthrough("mixed", "ko", ko_only_segs) is True
+
+    mixed_segs = [
+        AsrSegment(1, 0.0, 1.8, "안녕하세요 오늘 발표를 시작할게요.", language="en"),
+        AsrSegment(2, 2.0, 3.8, "First let us review the agenda.", language="en"),
+        AsrSegment(3, 4.0, 5.8, "それでは始めましょう。", language="mixed"),
+    ]
+    assert is_same_language_passthrough("mixed", "ko", mixed_segs) is False
+
+    class MixedRecordingTranslator:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, list[str]]] = []
+
+        def translate_batch(self, texts, *, source_lang="en", target_lang="ko", **kwargs):
+            self.calls.append((source_lang, list(texts)))
+            out = []
+            for t in texts:
+                if "agenda" in t:
+                    out.append("먼저 오늘 안건을 살펴보겠습니다.")
+                else:
+                    out.append("그럼 시작해 봅시다.")
+            return out
+
+    rec = MixedRecordingTranslator()
+    cache = SqliteTranslationCache(tmp_path / "mixed_sel.db")
+    partial_subs = []
+
+    result = translate_chunk_with_cache(
+        mixed_segs,
+        rec,
+        cache,
+        source_lang="mixed",
+        target_lang="ko",
+        model_cache_key="mixed-test",
+        use_cache=False,
+        context_before=[],
+        merge_clause_pairs=True,
+        default_tier="draft",
+        on_partial_translated=lambda subs: partial_subs.extend(subs),
+    )
+
+    assert len(result) == 3
+    # 1) 한국어 세그먼트는 번역기 미호출 + 즉시 final 패스스루 + source_lang='ko'
+    assert result[0].translated_text == "안녕하세요 오늘 발표를 시작할게요."
+    assert result[0].source_lang == "ko"
+    assert result[0].tier == "final"
+
+    # 2) 영어·일본어만 번역기에 전달되었고, 서로 다른 언어가 절 병합으로 뭉치지 않았어야 함
+    assert len(rec.calls) == 1
+    assert rec.calls[0][1] == [
+        "First let us review the agenda.",
+        "それでは始めましょう。",
+    ]
+    assert result[1].source_lang == "en"
+    assert result[1].translated_text == "먼저 오늘 안건을 살펴보겠습니다."
+    assert result[2].source_lang == "ja"
+    assert result[2].translated_text == "그럼 시작해 봅시다."
+
+    # 3) 나머지 미번역 대상이 단일 언어('en')만 남았을 때는 프롬프트 source_lang을 'en'으로 좁혀 전달해야 함
+    ko_en_segs = [
+        AsrSegment(1, 0.0, 1.5, "네, 반갑습니다.", language="mixed"),
+        AsrSegment(2, 1.6, 3.2, "Thank you for joining.", language="mixed"),
+    ]
+    rec2 = MixedRecordingTranslator()
+    res2 = translate_chunk_with_cache(
+        ko_en_segs,
+        rec2,
+        cache,
+        source_lang="mixed",
+        target_lang="ko",
+        model_cache_key="mixed-test",
+        use_cache=False,
+        context_before=[],
+    )
+    assert rec2.calls == [("en", ["Thank you for joining."])]
+    assert res2[0].source_lang == "ko"
+    assert res2[0].tier == "final"
+    assert res2[1].source_lang == "en"
+

@@ -422,7 +422,8 @@ class PipelineService:
 
         translated_segments: list[SubtitleSegment] = []
         hallucination_dropped = 0
-        detected_lang_holder = [options.source_lang if options.source_lang != "auto" else "ja"]
+        _src_opt = str(options.source_lang or "auto").strip().lower()
+        detected_lang_holder = ["ja" if _src_opt in ("", "auto") else _src_opt]
         translator_model_key = translation_cache_identity(options, self._settings)
         context_history: list[str] = []
         asr_skipped = False
@@ -580,17 +581,19 @@ class PipelineService:
             )
 
             batch_lang_tracker = ChunkLanguageLockTracker(
-                locked_language=detected_lang_holder[0] if detected_lang_holder[0] not in ("", "auto") else None
+                locked_language=detected_lang_holder[0] if detected_lang_holder[0] not in ("", "auto", "mixed") else None
             )
             pending_asr_lang: Optional[tuple[str, float]] = None
-            batch_lang_committed = batch_lang_tracker.is_locked
+            batch_lang_committed = (_src_opt == "mixed") or batch_lang_tracker.is_locked
             emitted_seg_count = 0
             emitted_speech_chars = 0
 
             def handle_lang(lang: str, prob: float) -> None:
                 nonlocal pending_asr_lang
+                if _src_opt == "mixed":
+                    return
                 clean = (lang or "").strip().lower()
-                if not clean or clean == "auto":
+                if not clean or clean in ("auto", "mixed"):
                     return
                 pending_asr_lang = (clean, float(prob or 0.0))
 

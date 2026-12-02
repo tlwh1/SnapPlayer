@@ -19,6 +19,7 @@ _DEFAULT_LLM_LANGUAGE_NAMES: dict[str, str] = {
     "zh": "Chinese",
     "ko": "Korean",
     "auto": "the source language",
+    "mixed": "the source language",
 }
 
 
