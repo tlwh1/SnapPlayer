@@ -106,6 +106,30 @@ class YouTubeStreamInfo:
     hls_audio_url: str = ""
     language: str = ""
     description: str = ""
+    dubbed_audio_tracks: list[dict[str, Any]] = field(default_factory=list)
+
+    def public_dubbed_audio_tracks(self) -> list[dict[str, Any]]:
+        """업스트림 URL·헤더를 제거한 공개용 유튜브 공식 더빙 오디오 트랙 목록을 반환한다."""
+        tracks: list[dict[str, Any]] = []
+        for item in self.dubbed_audio_tracks or []:
+            if not isinstance(item, dict):
+                continue
+            lang = str(item.get("lang") or "").strip()
+            lang_base = str(item.get("lang_base") or "").strip()
+            if not lang_base:
+                continue
+            tracks.append(
+                {
+                    "lang": lang or lang_base,
+                    "lang_base": lang_base,
+                    "label": str(item.get("label") or lang or lang_base).strip(),
+                    "format_id": str(item.get("format_id") or "").strip(),
+                    "format_note": str(item.get("format_note") or "").strip(),
+                    "ext": str(item.get("ext") or "").strip(),
+                    "abr": float(item.get("abr") or 0.0),
+                }
+            )
+        return tracks
     tags: list[str] = field(default_factory=list)
     chapters: list[Dict[str, Any]] = field(default_factory=list)
     local_audio_path: Optional[Path] = None
@@ -619,5 +643,88 @@ def _score_audio_format(fmt: Dict[str, Any], *, video_lang: str = "") -> tuple[i
     else:
         band = 0
     return (orig_score, non_drc, is_m4a, band, abr)
+
+
+_DUBBED_LANG_LABELS: Dict[str, str] = {
+    "ko": "한국어",
+    "en": "영어",
+    "ja": "일본어",
+    "zh": "중국어",
+    "es": "스페인어",
+    "fr": "프랑스어",
+    "de": "독일어",
+    "pt": "포르투갈어",
+    "ru": "러시아어",
+    "vi": "베트남어",
+    "th": "태국어",
+    "id": "인도네시아어",
+    "hi": "힌디어",
+    "ar": "아랍어",
+}
+
+
+def _extract_dubbed_audio_tracks(
+    formats: list[Dict[str, Any]],
+    *,
+    payload: Optional[Dict[str, Any]] = None,
+    video_lang: str = "",
+) -> list[Dict[str, Any]]:
+    """유튜브 영상의 다국어 공식 더빙 오디오 트랙 목록을 언어별로 추출합니다."""
+    vid_lang = _lang_base(video_lang)
+    best_by_lang: Dict[str, tuple[tuple[int, int, int, float], Dict[str, Any]]] = {}
+    for fmt in formats or []:
+        if not isinstance(fmt, dict):
+            continue
+        vcodec = str(fmt.get("vcodec") or "none").lower()
+        acodec = str(fmt.get("acodec") or "none").lower()
+        proto = str(fmt.get("protocol") or "").lower()
+        ext = str(fmt.get("ext") or "m4a").lower()
+        url = str(fmt.get("url") or "")
+        if not url or vcodec != "none" or acodec == "none":
+            continue
+        if proto not in {"https", "http"}:
+            continue
+
+        raw_lang = str(fmt.get("language") or "").strip()
+        lang_base = _lang_base(raw_lang)
+        if not lang_base:
+            continue
+
+        note = str(fmt.get("format_note") or "").strip()
+        note_lower = note.lower()
+        if "original" in note_lower:
+            continue
+        is_explicit_dubbed = ("dubbed" in note_lower) or ("더빙" in note_lower)
+        is_foreign_audio = bool(vid_lang and lang_base != vid_lang)
+        if not (is_explicit_dubbed or is_foreign_audio):
+            continue
+
+        non_drc = 0 if "drc" in note_lower else 1
+        is_m4a = 1 if (ext == "m4a" or "mp4a" in acodec) else 0
+        abr = float(fmt.get("abr") or fmt.get("tbr") or 0.0)
+        score = (1 if is_explicit_dubbed else 0, non_drc, is_m4a, abr)
+        prev = best_by_lang.get(lang_base)
+        if prev is None or score > prev[0]:
+            label = _DUBBED_LANG_LABELS.get(lang_base) or raw_lang or lang_base
+            best_by_lang[lang_base] = (
+                score,
+                {
+                    "lang": raw_lang or lang_base,
+                    "lang_base": lang_base,
+                    "label": label,
+                    "format_id": str(fmt.get("format_id") or "").strip(),
+                    "format_note": note,
+                    "ext": ext,
+                    "abr": round(abr, 1),
+                    "url": url,
+                    "headers": _extract_fmt_headers(fmt, payload),
+                },
+            )
+
+    ordered = sorted(
+        (entry[1] for entry in best_by_lang.values()),
+        key=lambda item: (0 if item["lang_base"] == "ko" else 1, item["lang_base"]),
+    )
+    return ordered
 
 

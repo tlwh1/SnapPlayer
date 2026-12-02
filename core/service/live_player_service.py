@@ -2996,7 +2996,9 @@ class LivePlayerSession:
         with self._cond:
             self.subtitle_source_kind = _infer_subtitle_source_kind(extracted.source_label)
             self.subtitle_source_label = extracted.source_label
-        if extracted.already_translated and extracted.pretranslated_segments and self._effective_target_lang(extracted.language).split("-")[0] == "ko":
+        eff_tgt = self._effective_target_lang(extracted.language).split("-")[0]
+        pre_tgt = (getattr(extracted, "target_language", "") or "ko").split("-")[0]
+        if extracted.already_translated and extracted.pretranslated_segments and eff_tgt == pre_tgt:
             return extracted
         coalesced = coalesce_if_fragmented(extracted.segments, is_auto=bool(extracted.is_auto))
         if len(coalesced) != len(extracted.segments):
@@ -3052,7 +3054,9 @@ class LivePlayerSession:
             if self.duration_sec <= 0.1:
                 self.duration_sec = max(0.1, float(self.options.media_duration_sec or 0.0), last_cue_end)
 
-        if extracted.already_translated and extracted.pretranslated_segments and self._effective_target_lang(extracted.language).split("-")[0] == "ko":
+        eff_tgt = self._effective_target_lang(extracted.language).split("-")[0]
+        pre_tgt = (getattr(extracted, "target_language", "") or "ko").split("-")[0]
+        if extracted.already_translated and extracted.pretranslated_segments and eff_tgt == pre_tgt:
             pre_list = list(extracted.pretranslated_segments)
             total_pre = len(pre_list)
             self._emit_work_progress(

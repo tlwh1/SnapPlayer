@@ -80,6 +80,8 @@ class CreateJobRequest(BaseModel):
     selective_reflection: bool = True
     preferred_register: str = "auto"
     prefer_existing_subtitles: bool = False
+    prefer_target_subtitle: bool = False
+    allow_auto_captions: bool = True
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"
     mux_video: bool = False
@@ -186,6 +188,8 @@ class CreatePlayerSessionRequest(BaseModel):
     enable_closed_loop_dubbing: Optional[bool] = None
     enable_isochronous_dubbing: Optional[bool] = None
     prefer_existing_subtitles: bool = False
+    prefer_target_subtitle: bool = False
+    allow_auto_captions: bool = True
     prefer_hardsub_ocr: bool = False
     hardsub_band: str = "auto"
     custom_subtitle_path: Optional[str] = None

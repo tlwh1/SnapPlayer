@@ -27,6 +27,7 @@ from core.infra.media.youtube_formats import (
     _codec_preference_rank,
     _ensure_valid_or_unlink_audio,
     _extract_chapters,
+    _extract_dubbed_audio_tracks,
     _extract_fmt_headers,
     _is_valid_cached_audio_file,
     _lang_base,
@@ -582,6 +583,11 @@ class YouTubeResolver:
                 hls_variants=hls_variants,
                 hls_audio_url=hls_audio_url,
                 language=video_lang,
+                dubbed_audio_tracks=_extract_dubbed_audio_tracks(
+                    formats,
+                    payload=payload,
+                    video_lang=video_lang,
+                ),
                 description=str(payload.get("description") or "")[:3000],
                 tags=[
                     str(t).strip()
@@ -810,13 +816,39 @@ class YouTubeResolver:
         secs = rem - mins * 60
         return f"{hours:02d}:{mins:02d}:{secs:06.3f}"
 
-    def try_get_cached_audio(self, raw_url: str) -> Optional[Path]:
+    @staticmethod
+    def find_dubbed_audio_track(info: YouTubeStreamInfo, audio_lang: str) -> Optional[Dict[str, Any]]:
+        """요청한 언어 코드에 일치하는 유튜브 공식 더빙 오디오 트랙을 반환합니다."""
+        target = _lang_base(audio_lang)
+        if not target:
+            return None
+        for track in info.dubbed_audio_tracks or []:
+            if not isinstance(track, dict):
+                continue
+            if _lang_base(track.get("lang_base") or track.get("lang")) == target:
+                return track
+        return None
+
+    def try_get_cached_audio(self, raw_url: str, *, audio_lang: str = "") -> Optional[Path]:
         """블로킹 없이 로컬 캐시에 완성된 유튜브 오디오 파일이 있는지 반환합니다."""
         info = self.resolve(raw_url)
+        if info.is_live:
+            return None
+        if audio_lang:
+            track = self.find_dubbed_audio_track(info, audio_lang)
+            if not track:
+                return None
+            fmt_id = str(track.get("format_id") or "").strip()
+            ext = str(track.get("ext") or "m4a").lower()
+            if fmt_id:
+                candidate = self._build_cached_audio_path(info.video_id, fmt_id, ext)
+                if _ensure_valid_or_unlink_audio(candidate):
+                    return candidate
+            return None
         if _ensure_valid_or_unlink_audio(info.local_audio_path):
             return info.local_audio_path
         info.local_audio_path = None
-        if info.audio_format_id and not info.is_live:
+        if info.audio_format_id:
             candidate = self._build_cached_audio_path(info.video_id, info.audio_format_id, info.audio_ext)
             if _ensure_valid_or_unlink_audio(candidate):
                 info.local_audio_path = candidate
@@ -948,6 +980,40 @@ class YouTubeResolver:
             with self._guard:
                 self._prefetching_ids.discard(video_id)
 
+    def _download_cached_audio_format(
+        self,
+        info: YouTubeStreamInfo,
+        *,
+        fmt_id: str,
+        ext: str,
+    ) -> Path:
+        """지정한 포맷 ID의 유튜브 오디오 트랙을 로컬 캐시에 수신해 반환합니다."""
+        out_path = self._build_cached_audio_path(info.video_id, fmt_id, ext)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        if _ensure_valid_or_unlink_audio(out_path):
+            self._touch_cache_file(out_path)
+            return out_path
+
+        part_path = out_path.with_suffix(f".part{out_path.suffix}")
+        if part_path.exists():
+            part_path.unlink(missing_ok=True)
+
+        ok, proc = self._run_yt_dlp_audio_download(
+            info,
+            ["-f", fmt_id],
+            part_path,
+            timeout_sec=180,
+            swallow_errors=False,
+        )
+        if not ok:
+            err_detail = ((proc.stderr or proc.stdout or "") if proc is not None else "").strip()
+            raise YouTubeResolveError(f"유튜브 오디오 트랙 다운로드 실패: {err_detail[-300:]}")
+
+        os.replace(part_path, out_path)
+        self._touch_cache_file(out_path)
+        self.prune_disk_cache(keep_video_ids={info.video_id})
+        return out_path
+
     def ensure_local_audio(self, raw_url: str) -> Path:
         """유튜브 원어 오디오 트랙을 로컬 캐시에 고속 수신해 FFmpeg 0.03초 추출이 가능하도록 보장합니다."""
         info = self.resolve(raw_url)
@@ -967,33 +1033,28 @@ class YouTubeResolver:
             info.local_audio_path = None
 
             fmt_id = info.audio_format_id or "bestaudio[ext=m4a]/bestaudio"
-            out_path = self._build_cached_audio_path(info.video_id, fmt_id, info.audio_ext)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            if _ensure_valid_or_unlink_audio(out_path):
-                self._touch_cache_file(out_path)
-                info.local_audio_path = out_path
-                return out_path
-
-            part_path = out_path.with_suffix(f".part{out_path.suffix}")
-            if part_path.exists():
-                part_path.unlink(missing_ok=True)
-
-            ok, proc = self._run_yt_dlp_audio_download(
-                info,
-                ["-f", fmt_id],
-                part_path,
-                timeout_sec=180,
-                swallow_errors=False,
-            )
-            if not ok:
-                err_detail = ((proc.stderr or proc.stdout or "") if proc is not None else "").strip()
-                raise YouTubeResolveError(f"유튜브 오디오 트랙 다운로드 실패: {err_detail[-300:]}")
-
-            os.replace(part_path, out_path)
-            self._touch_cache_file(out_path)
+            out_path = self._download_cached_audio_format(info, fmt_id=fmt_id, ext=info.audio_ext)
             info.local_audio_path = out_path
-            self.prune_disk_cache(keep_video_ids={info.video_id})
             return out_path
+
+    def ensure_local_dubbed_audio(self, raw_url: str, audio_lang: str) -> Path:
+        """유튜브 특정 언어 더빙 오디오 트랙을 로컬 캐시에 수신해 반환합니다."""
+        info = self.resolve(raw_url)
+        if info.is_live:
+            raise YouTubeResolveError("실시간 생방송 스트림은 더빙 오디오 캐싱을 지원하지 않습니다.")
+        track = self.find_dubbed_audio_track(info, audio_lang)
+        if not track:
+            raise YouTubeResolveError(f"요청한 언어({audio_lang})의 유튜브 더빙 트랙을 찾지 못했습니다.")
+
+        audio_lock = self._get_audio_lock(info.video_id)
+        with audio_lock:
+            info = self.resolve(raw_url)
+            track = self.find_dubbed_audio_track(info, audio_lang)
+            if not track:
+                raise YouTubeResolveError(f"요청한 언어({audio_lang})의 유튜브 더빙 트랙을 찾지 못했습니다.")
+            fmt_id = str(track.get("format_id") or "").strip() or (info.audio_format_id or "bestaudio")
+            ext = str(track.get("ext") or "m4a").lower()
+            return self._download_cached_audio_format(info, fmt_id=fmt_id, ext=ext)
 
     def _exec_yt_dlp_json(self, extra_args: list[str], target_url: str, *, timeout_sec: int = 40) -> Dict[str, Any]:
         yt_dlp_bin = self.resolve_yt_dlp_bin()

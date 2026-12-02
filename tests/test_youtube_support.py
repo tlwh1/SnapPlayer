@@ -1252,3 +1252,158 @@ def test_youtube_channel_avatar_extraction_cache_and_endpoint(
     assert res2.status_code == 200
     assert res2.json()["cached"] is True
     assert len(fetch_calls) == 1
+
+
+def test_youtube_dubbed_audio_tracks_resolve_and_stream_endpoint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """유튜브 다국어 공식 더빙 트랙 메타 노출(내부 URL 은닉) 및 audio_lang 스트리밍을 검증한다."""
+    settings = AppSettings(youtube_cache_dir=tmp_path / "yt_cache")
+    resolver = YouTubeResolver(settings)
+    vid = "dQw4w9WgXcQ"
+    sample_payload = {
+        "id": vid,
+        "webpage_url": f"https://www.youtube.com/watch?v={vid}",
+        "title": "Multilingual Video",
+        "duration": 120,
+        "language": "en",
+        "formats": [
+            {
+                "format_id": "18",
+                "ext": "mp4",
+                "vcodec": "avc1",
+                "acodec": "mp4a",
+                "protocol": "https",
+                "height": 360,
+                "url": "https://cdn.example/prog.mp4",
+            },
+            {
+                "format_id": "139-en",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a",
+                "protocol": "https",
+                "language": "en",
+                "format_note": "English original",
+                "abr": 48,
+                "url": "https://cdn.example/orig_en.m4a",
+            },
+            {
+                "format_id": "140-ko",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a",
+                "protocol": "https",
+                "language": "ko",
+                "format_note": "Korean, dubbed",
+                "abr": 128,
+                "url": "https://cdn.example/dub_ko.m4a",
+            },
+            {
+                "format_id": "140-ko-drc",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a",
+                "protocol": "https",
+                "language": "ko-KR",
+                "format_note": "Korean, dubbed, DRC",
+                "abr": 128,
+                "url": "https://cdn.example/dub_ko_drc.m4a",
+            },
+        ],
+    }
+    monkeypatch.setattr(resolver, "_run_yt_dlp_json", lambda url: sample_payload)
+    monkeypatch.setattr(server, "youtube_resolver", resolver)
+
+    cached_ko = resolver._build_cached_audio_path(vid, "140-ko", "m4a")
+    cached_ko.parent.mkdir(parents=True, exist_ok=True)
+    cached_ko.write_bytes(b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x08moov" + b"\x11" * 2048)
+
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    res = client.get("/api/media/youtube/resolve", params={"url": f"https://www.youtube.com/watch?v={vid}"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["original_language"] == "en"
+    assert len(body["dubbed_audio_tracks"]) == 1
+    track = body["dubbed_audio_tracks"][0]
+    assert track["lang_base"] == "ko"
+    assert track["label"] == "한국어"
+    assert track["format_id"] == "140-ko"
+    assert "url" not in track and "headers" not in track
+
+    audio_ok = client.get(
+        "/api/media/youtube-audio",
+        params={"url": f"https://www.youtube.com/watch?v={vid}", "audio_lang": "ko"},
+    )
+    assert audio_ok.status_code == 200
+    assert audio_ok.content.startswith(b"\x00\x00\x00\x18ftypM4A ")
+
+    audio_missing = client.get(
+        "/api/media/youtube-audio",
+        params={"url": f"https://www.youtube.com/watch?v={vid}", "audio_lang": "ja"},
+    )
+    assert audio_missing.status_code == 404
+
+
+def test_youtube_official_target_subtitle_passthrough_excludes_auto_captions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """유튜버 공식 목표언어 자막이 자동 자막과 구분되고 prefer_target_lang 시 원문과 짝지어 미처리 통과하는지 검증한다."""
+    import json
+    from core.infra.subtitle import extractor
+
+    info_path = tmp_path / "sample.info.json"
+    info_path.write_text(
+        json.dumps(
+            {
+                "id": "abc12345678",
+                "language": "en",
+                "subtitles": {
+                    "en-orig": [{"ext": "srt", "url": "https://sub.example/en.srt"}],
+                    "ko": [{"ext": "srt", "url": "https://sub.example/ko.srt"}],
+                },
+                "automatic_captions": {
+                    "ja": [{"ext": "srt", "url": "https://sub.example/auto_ja.srt"}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fake_download(url: str, headers: Any = None, timeout: float = 15.0) -> str:
+        if "ko.srt" in url:
+            return "1\n00:00:00,000 --> 00:00:02,000\n안녕하세요\n"
+        if "en.srt" in url:
+            return "1\n00:00:00,000 --> 00:00:02,000\nHello there\n"
+        return ""
+
+    monkeypatch.setattr(extractor, "_download_subtitle_text", fake_download)
+
+    res = extractor.extract_youtube_subtitle_segments(
+        info_path,
+        source_lang="auto",
+        target_lang="ko",
+        allow_auto_captions=False,
+        prefer_target_lang=True,
+    )
+    assert res is not None
+    assert res.is_auto is False
+    assert res.already_translated is True
+    assert res.target_language == "ko"
+    assert res.language == "en"
+    assert res.pretranslated_segments is not None and len(res.pretranslated_segments) == 1
+    assert res.pretranslated_segments[0].source_text == "Hello there"
+    assert res.pretranslated_segments[0].translated_text == "안녕하세요"
+
+    # 자동 생성 자막만 있는 언어(ja)는 allow_auto_captions=False 시 선택되지 않아야 함
+    no_auto = extractor.extract_youtube_subtitle_segments(
+        info_path,
+        source_lang="ja",
+        target_lang="ko",
+        allow_auto_captions=False,
+        prefer_target_lang=False,
+    )
+    assert no_auto is None
+

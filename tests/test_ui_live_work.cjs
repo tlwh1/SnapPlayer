@@ -84,6 +84,11 @@ function makeMockElement(id = "") {
       const list = listeners.get(ev);
       if (list) listeners.set(ev, list.filter((x) => x !== fn));
     },
+    click() {
+      for (const fn of [...(listeners.get("click") || [])]) {
+        fn({ target: this, currentTarget: this, preventDefault() {}, stopPropagation() {} });
+      }
+    },
     appendChild(child) { this.children.push(child); },
     replaceChildren() { this.children = []; },
     insertBefore() {},
@@ -194,6 +199,10 @@ function bootUiRuntime({ fetchImpl } = {}) {
       addEventListener: (ev, fn) => {
         if (!docListeners.has(ev)) docListeners.set(ev, []);
         docListeners.get(ev).push(fn);
+      },
+      removeEventListener: (ev, fn) => {
+        const list = docListeners.get(ev);
+        if (list) docListeners.set(ev, list.filter((x) => x !== fn));
       },
       createElement: (tag) => makeMockElement(tag),
       createDocumentFragment: () => makeMockElement("fragment"),
@@ -3103,3 +3112,125 @@ test("middle-click toggles fullscreen, new shortcuts (D/V/Z/X/S///Shift+Arrows/N
   dispatchKey("n", "KeyN");
   assert.equal(repeatSel.value, "0");
 });
+
+test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 공식 더빙·자막 선택창 분기를 검증한다", async () => {
+  const sessionCalls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const rawUrl = String(url || "");
+    if (rawUrl.includes("/api/media/youtube/resolve")) {
+      const parsedUrl = new URL(rawUrl, "http://localhost");
+      const urlStr = String(parsedUrl.searchParams.get("url") || "");
+      const hasDub = urlStr.includes("vidDub") || urlStr.includes("vidBoth");
+      const hasOfficialSub = urlStr.includes("vidSub") || urlStr.includes("vidBoth");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          video_id: urlStr.split("v=")[1] || "vid12345678",
+          webpage_url: urlStr,
+          title: "Creator Track Video",
+          duration_sec: 90,
+          preview_url: "/api/media/youtube-stream?url=" + encodeURIComponent(urlStr),
+          paired_audio: false,
+          original_language: "en",
+          dubbed_audio_tracks: hasDub
+            ? [{ lang: "ko", lang_base: "ko", label: "한국어", format_id: "140-ko", format_note: "Korean, dubbed" }]
+            : [],
+          subtitle_info: {
+            has_official: hasOfficialSub,
+            has_auto: true,
+            official_langs: hasOfficialSub ? ["en", "ko"] : [],
+            auto_langs: ["ko"],
+            summary_ready: true,
+          },
+          qualities: [{ id: "720p", label: "720p", height: 720, has_audio: true }],
+        }),
+      };
+    }
+    if (rawUrl === "/api/player/sessions") {
+      sessionCalls.push(JSON.parse(init.body || "{}"));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          session_id: "sess_" + sessionCalls.length,
+          status: "loading",
+          duration_sec: 90,
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+    };
+  };
+
+  const { ctx, elements, state } = bootUiRuntime({ fetchImpl });
+  const getEl = (id) => ctx.document.getElementById(id);
+  state.localLlmModel = "translate_gemma4_sub-E2B-Q4_K_XL.gguf";
+  const overlayChk = getEl("liveOverlayEnabled");
+  const ttsChk = getEl("liveTtsEnabled");
+  const targetSel = getEl("playerTargetLang");
+  const sourceSel = getEl("playerSourceLang");
+  const pairedAudio = getEl("livePairedAudio");
+  const appDialogModal = getEl("appDialogModal");
+  appDialogModal.classList.add("hidden");
+  const confirmBtn = getEl("appDialogConfirmBtn");
+  const cancelBtn = getEl("appDialogCancelBtn");
+  const dialogTitle = getEl("appDialogTitle");
+
+  // 1) 초기값 확인: 더빙 중 배경음 15%, 보컬 제거 OFF
+  const defaultPrefs = ctx.loadTtsPrefs();
+  assert.equal(defaultPrefs.duckLevel, 0.15);
+  assert.equal(ctx.ensureBgmPreserver().isEnabled(), false);
+
+  overlayChk.checked = true;
+  ttsChk.checked = true;
+  sourceSel.value = "auto";
+  targetSel.value = "ko";
+
+  const clickWhenModalOpen = async (btn, promise) => {
+    for (let i = 0; i < 40; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+      if (!appDialogModal.classList.contains("hidden")) {
+        btn.click();
+        break;
+      }
+    }
+    return promise;
+  };
+
+  // 2) 유튜브 공식 더빙만 있는 경우 -> "유튜브 더빙 바로 재생 (미처리)" 선택 시 AI 세션 미호출 + audio_lang=ko 페어링
+  await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidDub12345"));
+  assert.match(dialogTitle.textContent, /유튜브 공식 더빙 감지/);
+  assert.equal(sessionCalls.length, 0);
+  assert.equal(state.ytNativeDubActive, true);
+  assert.equal(state.livePairedAudioActive, true);
+  assert.ok(String(pairedAudio.src || "").includes("audio_lang=ko"));
+
+  // 3) 유튜버 공식 자막만 있는 경우 -> "유튜버 자막 사용" 선택 시 prefer_target_subtitle=true & allow_auto_captions=false
+  await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
+  assert.match(dialogTitle.textContent, /유튜버 공식 자막 감지/);
+  assert.equal(sessionCalls.length, 1);
+  assert.equal(state.ytNativeDubActive, false);
+  assert.equal(sessionCalls[0].prefer_existing_subtitles, true);
+  assert.equal(sessionCalls[0].prefer_target_subtitle, true);
+  assert.equal(sessionCalls[0].allow_auto_captions, false);
+
+  // 4) 유튜버 공식 자막만 있는데 사용자가 "앱에서 직접 생성" 선택 시 ASR 경로로 생성
+  await clickWhenModalOpen(cancelBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
+  assert.equal(sessionCalls.length, 2);
+  assert.equal(sessionCalls[1].prefer_existing_subtitles, false);
+
+  // 5) 유튜브 공식 더빙 + 유튜버 공식 자막 모두 있는 경우 -> "유튜브 공식 그대로 (미처리)" 선택 시 더빙 + 공식자막 미처리 동시 동작
+  await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidBoth1234"));
+  assert.match(dialogTitle.textContent, /유튜브 공식 더빙·자막 감지/);
+  assert.equal(sessionCalls.length, 3);
+  assert.equal(state.ytNativeDubActive, true);
+  assert.equal(sessionCalls[2].prefer_existing_subtitles, true);
+  assert.equal(sessionCalls[2].prefer_target_subtitle, true);
+  assert.equal(sessionCalls[2].allow_auto_captions, false);
+  assert.ok(String(pairedAudio.src || "").includes("audio_lang=ko"));
+});
+

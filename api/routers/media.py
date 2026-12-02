@@ -640,6 +640,12 @@ def resolve_youtube_media(
         "recommended_hd_quality": recommended_hd_quality,
         "active_quality": active_quality,
         "chapters": list(getattr(info, "chapters", []) or []),
+        "original_language": str(getattr(info, "language", "") or ""),
+        "dubbed_audio_tracks": (
+            info.public_dubbed_audio_tracks()
+            if callable(getattr(info, "public_dubbed_audio_tracks", None))
+            else []
+        ),
         "subtitle_info": srv.youtube_resolver.inspect_subtitle_tracks(info),
     }
 
@@ -1015,8 +1021,12 @@ async def get_youtube_stream_stats(
 
 
 @router.get("/api/media/youtube-audio")
-async def stream_youtube_audio(request: Request, url: str = Query(...)) -> Response:
-    """원어 유튜브 오디오 트랙을 로컬 캐시 hit 시 즉시 서빙하고, 수신 중에는 Keep-Alive·Range 캐시 프록시합니다."""
+async def stream_youtube_audio(
+    request: Request,
+    url: str = Query(...),
+    audio_lang: str = Query(default=""),
+) -> Response:
+    """유튜브 원어 또는 지정 더빙 언어 오디오 트랙을 로컬 캐시·Keep-Alive·Range 프록시로 스트리밍합니다."""
     import server as srv
 
     if not is_youtube_url(url):
@@ -1025,6 +1035,32 @@ async def stream_youtube_audio(request: Request, url: str = Query(...)) -> Respo
         info = await asyncio.to_thread(srv.youtube_resolver.resolve, url)
     except YouTubeResolveError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    norm_lang = str(audio_lang or "").strip().lower().split("-")[0]
+    if norm_lang:
+        dubbed_track = srv.youtube_resolver.find_dubbed_audio_track(info, norm_lang)
+        if dubbed_track is None:
+            raise HTTPException(status_code=404, detail=f"요청한 언어({audio_lang})의 유튜브 더빙 트랙이 없습니다.")
+        cached_path = await asyncio.to_thread(
+            srv.youtube_resolver.try_get_cached_audio,
+            url,
+            audio_lang=norm_lang,
+        )
+        if cached_path is not None and cached_path.is_file():
+            media_type = "audio/mp4" if cached_path.suffix.lower() == ".m4a" else "audio/webm"
+            return FileResponse(path=str(cached_path), media_type=media_type)
+        dub_ext = str(dubbed_track.get("ext") or "m4a").lower()
+        dub_type = "audio/mp4" if dub_ext == "m4a" else "audio/webm"
+        return await _proxy_upstream_media(
+            request,
+            info=info,
+            url_for_refresh=url,
+            cache_tag=f"__audio_{norm_lang}__",
+            select_url=lambda si: str((srv.youtube_resolver.find_dubbed_audio_track(si, norm_lang) or {}).get("url") or ""),
+            select_headers=lambda si: (srv.youtube_resolver.find_dubbed_audio_track(si, norm_lang) or {}).get("headers") or si.http_headers,
+            fallback_media_type=dub_type,
+            local_fallback=lambda raw: srv.youtube_resolver.ensure_local_dubbed_audio(raw, norm_lang),
+        )
 
     cached_path = await asyncio.to_thread(srv.youtube_resolver.try_get_cached_audio, url)
     if cached_path is not None and cached_path.is_file():

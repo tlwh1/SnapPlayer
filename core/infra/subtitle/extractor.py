@@ -110,6 +110,7 @@ class ExtractedSubtitles:
     pretranslated_segments: Optional[list[SubtitleSegment]] = None
     available_languages: tuple[str, ...] = ()
     created_sidecar_paths: tuple[Path, ...] = ()
+    target_language: str = ""
 
 
 def normalize_lang_base(code: Optional[str]) -> str:
@@ -1280,11 +1281,11 @@ def _pick_youtube_track_entry(
 
     from core.infra.asr.language_detector import is_youtube_auto_translated_track
 
-    expected_base = normalize_lang_base(source_lang) if source_lang != "auto" else ""
+    expected_base = normalize_lang_base(source_lang) if source_lang not in {"", "auto"} else ""
     video_base = normalize_lang_base(video_language)
-    target_base = normalize_lang_base(target_lang)
+    target_base = "ko" if str(target_lang or "").strip().lower() in {"", "auto"} else normalize_lang_base(target_lang)
 
-    candidates: list[tuple[tuple[int, int, int, int], str, dict[str, Any]]] = []
+    candidates: list[tuple[tuple[int, int, int, int, int], str, dict[str, Any]]] = []
     for lang_key, fmt_list in track_map.items():
         if not isinstance(fmt_list, list) or not fmt_list:
             continue
@@ -1292,13 +1293,14 @@ def _pick_youtube_track_entry(
         key_base = normalize_lang_base(key_lower)
         # "en-ko" 또는 URL에 tlang= 이 포함된 유튜브 자동번역 트랙 제외 ("*-orig" 포함 원어 트랙은 최우선)
         is_orig = 1 if ("orig" in key_lower) else 0
+        is_target_match = 1 if (prefer_target_lang and target_base and key_base == target_base) else 0
         if is_youtube_auto_translated_track(key_lower, fmt_list):
             continue
         if target_base and key_base == target_base and expected_base != target_base:
             if not prefer_target_lang:
                 continue
 
-        if prefer_target_lang and target_base and key_base == target_base:
+        if is_target_match:
             lang_score = 4
         elif expected_base:
             if not _matches_lang(key_lower, expected_base):
@@ -1319,7 +1321,7 @@ def _pick_youtube_track_entry(
             if ext not in {"json3", "srt", "vtt"}:
                 continue
             ext_score = 3 if ext == "json3" else (2 if ext == "srt" else 1)
-            score = (is_orig, lang_score, ext_score, 1 if key_lower == expected_base else 0)
+            score = (is_target_match, is_orig, lang_score, ext_score, 1 if key_lower == expected_base else 0)
             candidates.append((score, key_base or expected_base or "ja", item))
 
     if not candidates:
@@ -1456,6 +1458,45 @@ def extract_youtube_subtitle_segments(
         return None
 
     kind_label = "유튜브 자동 CC" if is_auto else "유튜브 공식 CC"
+    target_base = "ko" if str(target_lang or "").strip().lower() in {"", "auto"} else (normalize_lang_base(target_lang) or "ko")
+    detected_base = normalize_lang_base(detected_lang) or detected_lang
+    if not is_auto and target_base and detected_base == target_base:
+        companion_segs: Optional[list[AsrSegment]] = None
+        companion_lang = target_base
+        companion_chosen = _pick_youtube_track_entry(
+            subtitles,
+            source_lang=source_lang,
+            target_lang=target_base,
+            video_language=video_lang,
+            prefer_target_lang=False,
+        )
+        if companion_chosen is not None and companion_chosen[0] != detected_base:
+            comp_url = str(companion_chosen[1].get("url") or "").strip()
+            comp_ext = str(companion_chosen[1].get("ext") or "vtt").strip().lower()
+            if comp_url:
+                try:
+                    comp_raw = _download_subtitle_text(comp_url, headers=companion_chosen[1].get("http_headers"))
+                    parsed_comp = (
+                        parse_youtube_json3_to_asr_segments(comp_raw, language=companion_chosen[0])
+                        if comp_ext == "json3"
+                        else parse_subtitle_text_to_asr_segments(comp_raw, language=companion_chosen[0])
+                    )
+                    if parsed_comp:
+                        companion_segs = parsed_comp
+                        companion_lang = companion_chosen[0]
+                except Exception:
+                    companion_segs = None
+        asr_segs, pre_subs = _pair_source_and_target_segments(segments, companion_segs)
+        return ExtractedSubtitles(
+            segments=asr_segs,
+            language=companion_lang,
+            target_language=target_base,
+            source_label=f"{kind_label} ({detected_lang}/{ext})",
+            is_auto=False,
+            already_translated=True,
+            pretranslated_segments=pre_subs,
+            available_languages=tuple(dict.fromkeys(l for l in (companion_lang, detected_base) if l)),
+        )
     return ExtractedSubtitles(
         segments=segments,
         language=detected_lang,

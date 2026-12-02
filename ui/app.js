@@ -1292,7 +1292,10 @@ function showAppDialog({
   modal.classList.remove("hidden");
 
   return new Promise((resolve) => {
-    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevFocus =
+      typeof HTMLElement !== "undefined" && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     let settled = false;
 
     const finish = (result) => {
@@ -6103,6 +6106,13 @@ function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
   if (typeof liveTtsDubber !== "undefined" && liveTtsDubber) {
     liveTtsDubber.updateConfig({ lang: effTarget });
   }
+  if (state.ytNativeDubActive) {
+    if (typeof liveTtsDubber !== "undefined" && liveTtsDubber) {
+      liveTtsDubber.setEnabled(false);
+      syncTtsTickTimer();
+    }
+    return;
+  }
   if (!ttsChk) return;
 
   if (baseLang === "ko" && effTarget === "ko") {
@@ -6938,8 +6948,13 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
         video.load();
       }
     }
-    attachPairedAudioMeta(video, pairedAudio, hlsAttached ? null : mediaMeta);
+    attachPairedAudioMeta(
+      video,
+      pairedAudio,
+      hlsAttached && !mediaMeta?.force_paired_audio ? null : mediaMeta
+    );
     setupYouTubeQualityForMedia(videoPath, mediaMeta);
+    state.ytNativeDubActive = Boolean(mediaMeta?.yt_native_dub_active);
     state.liveOfficialChapters = Array.isArray(mediaMeta?.chapters)
       ? mediaMeta.chapters.map((c) => ({ ...c, source: "official" }))
       : [];
@@ -6974,12 +6989,20 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
       state.liveYoutubeSubtitleInfo = mediaMeta.subtitle_info;
     }
     if (mediaMeta) {
-      state.liveMediaMeta = { ...(state.liveMediaMeta || {}), ...mediaMeta };
+      const mergedMeta = { ...(state.liveMediaMeta || {}), ...mediaMeta };
+      if (!mediaMeta.force_paired_audio) delete mergedMeta.force_paired_audio;
+      if (!mediaMeta.yt_native_dub_active) delete mergedMeta.yt_native_dub_active;
+      state.liveMediaMeta = mergedMeta;
+      state.ytNativeDubActive = Boolean(mediaMeta.yt_native_dub_active);
       const hlsUrl = String(mediaMeta?.hls_url || "").trim();
       const hlsAttached = Boolean(
         hlsUrl && (state.ytHlsSourceUrl === hlsUrl || attachLiveHlsStream(video, videoPath, hlsUrl, mediaMeta))
       );
-      attachPairedAudioMeta(video, pairedAudio, hlsAttached ? null : mediaMeta);
+      attachPairedAudioMeta(
+        video,
+        pairedAudio,
+        hlsAttached && !mediaMeta?.force_paired_audio ? null : mediaMeta
+      );
       if (!state.ytQualities.length && mediaMeta?.qualities?.length) {
         setupYouTubeQualityForMedia(videoPath, mediaMeta);
       }
@@ -7082,6 +7105,159 @@ function hideYouTubeBootOverlay() {
   overlay.setAttribute("aria-hidden", "true");
 }
 
+const YOUTUBE_LANG_LABELS = {
+  ko: "한국어",
+  en: "영어",
+  ja: "일본어",
+  zh: "중국어",
+  es: "스페인어",
+  fr: "프랑스어",
+  de: "독일어",
+  pt: "포르투갈어",
+  ru: "러시아어",
+  vi: "베트남어",
+  th: "태국어",
+  id: "인도네시아어",
+  hi: "힌디어",
+  ar: "아랍어",
+};
+
+function resolveYoutubeTargetLangBase(mediaMeta) {
+  const targetLang = resolvePlayerTargetLangForSource(
+    mediaMeta?.original_language || el("playerSourceLang")?.value || "auto"
+  );
+  return String(targetLang || "ko").split("-")[0].trim().toLowerCase() || "ko";
+}
+
+function findMatchingYoutubeDubTrack(mediaMeta) {
+  const tracks = Array.isArray(mediaMeta?.dubbed_audio_tracks) ? mediaMeta.dubbed_audio_tracks : [];
+  if (!tracks.length) return null;
+  const normTarget = resolveYoutubeTargetLangBase(mediaMeta);
+  if (!normTarget) return null;
+  return (
+    tracks.find(
+      (track) =>
+        String(track?.lang_base || track?.lang || "").split("-")[0].trim().toLowerCase() === normTarget
+    ) || null
+  );
+}
+
+function findMatchingYoutubeOfficialSub(mediaMeta) {
+  const official = Array.isArray(mediaMeta?.subtitle_info?.official_langs)
+    ? mediaMeta.subtitle_info.official_langs
+    : [];
+  if (!official.length) return null;
+  const normTarget = resolveYoutubeTargetLangBase(mediaMeta);
+  if (!normTarget) return null;
+  const matched = official.find(
+    (lang) => String(lang || "").split("-")[0].trim().toLowerCase() === normTarget
+  );
+  if (!matched) return null;
+  return {
+    lang: String(matched).trim(),
+    lang_base: normTarget,
+    label: YOUTUBE_LANG_LABELS[normTarget] || String(matched).trim(),
+  };
+}
+
+function inspectYoutubeCreatorChoices(mediaMeta, opts = {}) {
+  if (opts?.skipNativeDubPrompt || opts?.sourceOverride || opts?.rerunMode || opts?.forceHardsubOcr) {
+    return null;
+  }
+  const overlayOn = Boolean(el("liveOverlayEnabled")?.checked ?? true);
+  const ttsOn = Boolean(el("liveTtsEnabled")?.checked);
+  if (!overlayOn) return null;
+  const matchedDub = ttsOn ? findMatchingYoutubeDubTrack(mediaMeta) : null;
+  const matchedOfficialSub = findMatchingYoutubeOfficialSub(mediaMeta);
+  if (!matchedDub && !matchedOfficialSub) return null;
+  const normTarget = resolveYoutubeTargetLangBase(mediaMeta);
+  return {
+    matchedDub,
+    matchedOfficialSub,
+    ttsOn,
+    langBase: normTarget,
+    langLabel:
+      matchedDub?.label ||
+      matchedOfficialSub?.label ||
+      YOUTUBE_LANG_LABELS[normTarget] ||
+      normTarget,
+  };
+}
+
+async function promptYoutubeCreatorMediaChoice({
+  matchedDub,
+  matchedOfficialSub,
+  ttsOn,
+  langLabel,
+}) {
+  if (matchedDub && matchedOfficialSub) {
+    return showAppDialog({
+      title: `유튜브 공식 더빙·자막 감지 (${langLabel})`,
+      message: `이 영상에는 유튜브에서 제공하는 ${langLabel} 공식 더빙 오디오와 유튜버가 직접 제작한 ${langLabel} 공식 자막이 모두 있습니다.\n\n앱에서 AI 자막·더빙을 새로 생성할지, 유튜브 공식 더빙·자막을 미처리 상태로 바로 사용할지 선택해 주세요.`,
+      mode: "confirm",
+      confirmText: "유튜브 공식 그대로 (미처리)",
+      cancelText: "앱에서 직접 자막·더빙 생성",
+      tone: "primary",
+    });
+  }
+  if (matchedDub) {
+    return showAppDialog({
+      title: `유튜브 공식 더빙 감지 (${langLabel})`,
+      message: `이 영상에는 유튜브에서 제공하는 ${langLabel} 공식 더빙 오디오가 이미 포함되어 있습니다.\n\n앱에서 자막·AI 더빙을 새로 생성할지, 유튜브 공식 더빙을 미처리 상태로 바로 재생할지 선택해 주세요.`,
+      mode: "confirm",
+      confirmText: "유튜브 더빙 바로 재생 (미처리)",
+      cancelText: "앱에서 직접 자막·더빙 생성",
+      tone: "primary",
+    });
+  }
+  return showAppDialog({
+    title: `유튜버 공식 자막 감지 (${langLabel})`,
+    message: ttsOn
+      ? `유튜브 공식 더빙은 없지만, 자동 생성이 아닌 유튜버가 직접 제작한 ${langLabel} 공식 자막이 있습니다.\n\n유튜버 공식 자막(번역 미처리)을 그대로 표시하고 이 자막으로 AI 더빙을 생성할지, 앱에서 처음부터 새로 생성할지 선택해 주세요.`
+      : `이 영상에는 자동 생성 자막이 아닌 유튜버가 직접 제작한 ${langLabel} 공식 자막이 있습니다.\n\n번역·음성인식 없이 유튜버 공식 자막을 그대로 표시할지, 앱에서 직접 AI 자막을 새로 생성할지 선택해 주세요.`,
+    mode: "confirm",
+    confirmText: ttsOn ? "유튜버 자막 사용 · 더빙" : "유튜버 자막 사용 (미처리)",
+    cancelText: ttsOn ? "앱에서 처음부터 생성" : "앱에서 직접 자막 생성",
+    tone: "primary",
+  });
+}
+
+function activateYoutubeNativeDubPlayback(videoPath, mediaMeta, track, { skipPlay = false } = {}) {
+  const langBase = String(track?.lang_base || track?.lang || "ko").split("-")[0].trim().toLowerCase() || "ko";
+  const langLabel = String(track?.label || YOUTUBE_LANG_LABELS[langBase] || langBase).trim();
+  const nativeMeta = {
+    ...(mediaMeta || {}),
+    paired_audio: true,
+    force_paired_audio: true,
+    yt_native_dub_active: true,
+    audio_preview_url: `/api/media/youtube-audio?url=${encodeURIComponent(videoPath)}&audio_lang=${encodeURIComponent(langBase)}`,
+  };
+  state.ytNativeDubActive = true;
+  const dubber = ensureTtsDubber();
+  if (dubber) {
+    dubber.setEnabled(false);
+    syncTtsTickTimer();
+  }
+  attachLiveVideo(videoPath, nativeMeta);
+  hideYouTubeBootOverlay();
+  setLiveWorkProgress({ active: false, phase: "idle", percent: 0, chunkPercent: 0, message: "" });
+  setLiveStatusBadge("ready");
+  if (el("liveStatusMessage")) {
+    el("liveStatusMessage").textContent =
+      `유튜브 공식 더빙(${langLabel}) 재생 중 · AI 미처리 (재작업으로 자막·AI더빙 생성 가능)`;
+  }
+  updateLiveSubtitleSourceBar({
+    kind: "youtube_native_dub",
+    label: `유튜브 공식 더빙 · ${langLabel} (미처리)`,
+    restoredFromSave: false,
+  });
+  syncPlayerWorkAction();
+  if (!skipPlay) {
+    el("liveVideo")?.play().catch(() => {});
+  }
+  return nativeMeta;
+}
+
 async function loadAndStartLiveVideo(videoPath, opts = {}) {
   const cleanPath = (videoPath || "").trim();
   if (!cleanPath) return;
@@ -7122,6 +7298,8 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   syncPlayerWorkAction();
   let resolvedPath = cleanPath;
   let mediaMeta = null;
+  let startSessionOpts = null;
+  let shouldAutoPlayAfterNative = false;
   try {
     if (isYtTarget) {
       showYouTubeBootOverlay(cleanPath);
@@ -7180,16 +7358,67 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
       hideYouTubeBootOverlay();
       return;
     }
-    attachLiveVideo(resolvedPath, mediaMeta);
+    const creatorChoices = isYtTarget && mediaMeta ? inspectYoutubeCreatorChoices(mediaMeta, opts) : null;
+    if (creatorChoices) {
+      const useCreatorMedia = await promptYoutubeCreatorMediaChoice(creatorChoices);
+      if (loadToken !== state.liveLoadToken) {
+        hideYouTubeBootOverlay();
+        return;
+      }
+      if (useCreatorMedia) {
+        if (creatorChoices.matchedDub && creatorChoices.matchedOfficialSub) {
+          const nativeMeta = activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub, {
+            skipPlay: true,
+          });
+          shouldAutoPlayAfterNative = true;
+          startSessionOpts = {
+            mediaMeta: nativeMeta,
+            loadToken,
+            preserveNativeDubAudio: true,
+            sourceOverride: "sidecar",
+            preferTargetSubtitle: true,
+            allowAutoCaptions: false,
+            ignoreSavedState: true,
+          };
+        } else if (creatorChoices.matchedDub) {
+          activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub);
+          return;
+        } else if (creatorChoices.matchedOfficialSub) {
+          attachLiveVideo(resolvedPath, mediaMeta);
+          startSessionOpts = {
+            mediaMeta,
+            loadToken,
+            sourceOverride: "sidecar",
+            preferTargetSubtitle: true,
+            allowAutoCaptions: false,
+            ignoreSavedState: true,
+          };
+        }
+      } else {
+        attachLiveVideo(resolvedPath, mediaMeta);
+        startSessionOpts = {
+          mediaMeta,
+          loadToken,
+          sourceOverride: creatorChoices.matchedOfficialSub ? "asr" : "",
+          ignoreSavedState: Boolean(creatorChoices.matchedOfficialSub),
+        };
+      }
+    } else {
+      attachLiveVideo(resolvedPath, mediaMeta);
+      startSessionOpts = { mediaMeta, loadToken };
+    }
   } finally {
     if (loadToken === state.liveLoadToken) {
       state.liveResolving = false;
       syncPlayerWorkAction();
     }
   }
-  if (loadToken !== state.liveLoadToken) return;
+  if (loadToken !== state.liveLoadToken || !startSessionOpts) return;
 
-  await startLiveSession({ mediaMeta, loadToken });
+  await startLiveSession(startSessionOpts);
+  if (shouldAutoPlayAfterNative && loadToken === state.liveLoadToken) {
+    el("liveVideo")?.play().catch(() => {});
+  }
 }
 
 let _koEditorResizeRafId = null;
@@ -9125,6 +9354,9 @@ async function startLiveSession(opts = {}) {
     recordRecentVideo(videoPath);
     syncPlayerReprocessBtn();
     await stopLiveSession(true, { preserveBootUi: Boolean(state.liveBooting) });
+    if (!opts.preserveNativeDubAudio) {
+      state.ytNativeDubActive = false;
+    }
     if (forgottenCurrentMediaKey === recentMediaKey(videoPath)) forgottenCurrentMediaKey = "";
     const pathChanged = attachLiveVideo(videoPath, mediaMeta);
     rebuildLiveTranscript([]);
@@ -9165,6 +9397,11 @@ async function startLiveSession(opts = {}) {
       restoredFromSave: false,
     });
     syncLiveTtsForSourceLang(el("playerSourceLang")?.value || "auto");
+    const syncDubber = ensureTtsDubber();
+    if (syncDubber && el("liveTtsEnabled")) {
+      syncDubber.setEnabled(opts.preserveNativeDubAudio ? false : Boolean(el("liveTtsEnabled").checked));
+      syncTtsTickTimer();
+    }
     updatePlayerSettingSummary();
     el("playerStartBtn").disabled = true;
     setLiveStatusBadge("loading");
@@ -9245,6 +9482,8 @@ async function startLiveSession(opts = {}) {
         enable_closed_loop_dubbing: Boolean(liveTtsPrefs.closedLoopDubbing),
         enable_isochronous_dubbing: Boolean(liveTtsPrefs.isochronousDubbing),
         prefer_existing_subtitles: effPreferExisting,
+        prefer_target_subtitle: Boolean(opts.preferTargetSubtitle),
+        allow_auto_captions: typeof opts.allowAutoCaptions === "boolean" ? opts.allowAutoCaptions : true,
         prefer_hardsub_ocr: effPreferHardsub,
         hardsub_band: effHardsubBand,
         custom_subtitle_path: opts.customSubtitlePath || null,
@@ -10950,6 +11189,7 @@ function setupLivePlayerControls() {
     const currentPath = el("playerVideoPath").value.trim();
     if (
       !state.liveStarting &&
+      !state.ytNativeDubActive &&
       currentPath &&
       (!state.liveSessionId || state.liveVideoPath !== currentPath)
     ) {

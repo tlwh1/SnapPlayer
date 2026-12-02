@@ -143,10 +143,17 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
                 audio_filter=audio_filter,
             )
         )
+        eff_cc_target = (
+            req.korean_target_lang
+            if (str(req.source_lang or "").strip().lower().split("-")[0] == "ko" and str(req.target_lang or "").strip().lower() in {"", "auto"})
+            else ("ko" if str(req.target_lang or "").strip().lower() in {"", "auto"} else req.target_lang)
+        )
         ref_sub_extractor = lambda: yt.extract_existing_subtitles(
             src_url,
             source_lang=req.source_lang,
-            target_lang=req.target_lang,
+            target_lang=eff_cc_target,
+            allow_auto_captions=req.allow_auto_captions,
+            prefer_target_lang=req.prefer_target_subtitle,
         )
         if req.prefer_existing_subtitles:
             sub_extractor = ref_sub_extractor
