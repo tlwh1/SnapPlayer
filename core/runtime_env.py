@@ -29,6 +29,11 @@ _GPU_TTS_LAST_USED_AT = 0.0
 _GPU_TTS_IDLE_EVENT = threading.Event()
 _GPU_TTS_IDLE_EVENT.set()
 
+_URGENT_VOCAL_SEP_LOCK = threading.Lock()
+_URGENT_VOCAL_SEP_COUNT = 0
+_URGENT_VOCAL_SEP_IDLE_EVENT = threading.Event()
+_URGENT_VOCAL_SEP_IDLE_EVENT.set()
+
 
 @dataclass(frozen=True)
 class GpuStatus:
@@ -294,3 +299,37 @@ def reset_gpu_tts_activity_for_tests() -> None:
         _GPU_TTS_ACTIVE_COUNT = 0
         _GPU_TTS_LAST_USED_AT = 0.0
         _GPU_TTS_IDLE_EVENT.set()
+
+
+def is_urgent_vocal_sep_busy() -> bool:
+    """현재 재생 지점 직전(<26초)의 긴급 실시간 보컬 분리가 GPU를 사용 중인지 반환합니다."""
+    return not _URGENT_VOCAL_SEP_IDLE_EVENT.is_set()
+
+
+def wait_while_urgent_vocal_sep_busy(timeout_sec: float = 1.5) -> bool:
+    """긴급 실시간 보컬 분리가 선행 여유를 확보할 때까지 최대 timeout_sec 대기합니다."""
+    return _URGENT_VOCAL_SEP_IDLE_EVENT.wait(timeout=max(0.0, float(timeout_sec)))
+
+
+@contextmanager
+def urgent_vocal_sep_activity() -> Iterator[None]:
+    """재생 임박 구간(p1/초반 롤링)의 보컬 분리 실행 동안 배경 자막·번역 대량 배치가 GPU를 양보하도록 표시합니다."""
+    global _URGENT_VOCAL_SEP_COUNT
+    with _URGENT_VOCAL_SEP_LOCK:
+        _URGENT_VOCAL_SEP_COUNT += 1
+        _URGENT_VOCAL_SEP_IDLE_EVENT.clear()
+    try:
+        yield
+    finally:
+        with _URGENT_VOCAL_SEP_LOCK:
+            _URGENT_VOCAL_SEP_COUNT = max(0, _URGENT_VOCAL_SEP_COUNT - 1)
+            if _URGENT_VOCAL_SEP_COUNT == 0:
+                _URGENT_VOCAL_SEP_IDLE_EVENT.set()
+
+
+def reset_urgent_vocal_sep_activity_for_tests() -> None:
+    """단위 테스트용 긴급 보컬 분리 상태 초기화 헬퍼입니다."""
+    global _URGENT_VOCAL_SEP_COUNT
+    with _URGENT_VOCAL_SEP_LOCK:
+        _URGENT_VOCAL_SEP_COUNT = 0
+        _URGENT_VOCAL_SEP_IDLE_EVENT.set()

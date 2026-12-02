@@ -785,3 +785,213 @@ def test_htdemucs_auto_priority_and_versioned_rolling_without_windows_file_lock(
     assert any(c.endswith("_tail") for c in sep_calls)
     assert sep_calls[-1].endswith("_head")
     assert res["stem_id"] not in sep_calls
+
+
+def test_vocal_separation_preempt_and_wav_crossfade(tmp_path: Path) -> None:
+    """영상 전환 선점 취소(preempt_other_active)와 무손실 NumPy WAV 크로스페이드를 검증합니다."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not available")
+    import subprocess
+    import threading
+
+    wav_a = _write_synthetic_stereo_wav(tmp_path / "chunk_a.wav", duration_sec=1.0, sample_rate=44100)
+    wav_b = _write_synthetic_stereo_wav(tmp_path / "chunk_b.wav", duration_sec=1.0, sample_rate=44100)
+
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models_preempt")
+    svc = VocalSeparationService(
+        registry=reg,
+        cache_dir=tmp_path / "stems_preempt",
+        progressive_min_duration_sec=45.0,
+        progressive_preview_sec=18.0,
+    )
+
+    merged_wav = tmp_path / "merged.wav"
+    svc._crossfade_audio_files(wav_a, wav_b, merged_wav, overlap_sec=0.35)
+    assert merged_wav.is_file()
+    with wave.open(str(merged_wav), "rb") as wf:
+        assert wf.getnchannels() == 2
+        assert wf.getframerate() == 44100
+        dur = float(wf.getnframes()) / float(wf.getframerate())
+        assert 1.55 <= dur <= 1.75
+
+    vid_a = tmp_path / "vid_a.wav"
+    vid_b = tmp_path / "vid_b.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "2", str(vid_a)],
+        check=True,
+    )
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "2", str(vid_b)],
+        check=True,
+    )
+
+    a_entered = threading.Event()
+    a_cancelled = threading.Event()
+
+    class _PreemptTestAdapter:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, progress_callback=None) -> VocalSeparationResult:
+            if "vid_a" in stem_id or stem_id == svc.build_stem_id("vid_a_id", backend="htdemucs"):
+                a_entered.set()
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    if cancel_check and cancel_check():
+                        a_cancelled.set()
+                        raise RuntimeError("cancelled")
+                    time.sleep(0.02)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_m4a = out_dir / "instrumental.m4a"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(inp), "-c:a", "aac", "-b:a", "96k", str(out_m4a)],
+                check=True,
+            )
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_m4a,
+                vocals_path=None,
+                backend_id="htdemucs",
+                model_name="htdemucs",
+                duration_sec=2.0,
+                cached=False,
+            )
+
+    reg.get = lambda _backend="auto": _PreemptTestAdapter()  # type: ignore[method-assign]
+    res_a = svc.start_separation(
+        media_source=vid_a,
+        media_identity="vid_a_id",
+        backend="auto",
+        run_async=True,
+        preempt_other_active=True,
+    )
+    assert a_entered.wait(timeout=3.0), "기존 영상 A 분리 작업이 시작되어야 합니다"
+
+    res_b = svc.start_separation(
+        media_source=vid_b,
+        media_identity="vid_b_id",
+        backend="auto",
+        run_async=True,
+        preempt_other_active=True,
+    )
+    assert a_cancelled.wait(timeout=3.0), "새 영상 B 전환 시 기존 영상 A 분리 작업이 즉시 선점 취소되어야 합니다"
+    status_a = svc.get_status(res_a["stem_id"])
+    assert status_a is not None and status_a["status"] == "cancelled"
+
+    deadline = time.monotonic() + 5.0
+    status_b = None
+    while time.monotonic() < deadline:
+        status_b = svc.get_status(res_b["stem_id"])
+        if status_b and status_b["status"] == "completed":
+            break
+        time.sleep(0.05)
+    assert status_b is not None and status_b["status"] == "completed"
+
+
+def test_urgent_vocal_sep_priority_and_rolling_r2_clamping(tmp_path: Path) -> None:
+    """실시간 자막 버퍼 기준 양보 임계치(15s)와 긴급 BGM 2차 청크 20초 분할·위치 보고를 검증합니다."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not available")
+    import subprocess
+    import threading
+    from core.runtime_env import (
+        is_urgent_vocal_sep_busy,
+        reset_urgent_vocal_sep_activity_for_tests,
+        urgent_vocal_sep_activity,
+    )
+    from core.service.live_player_service import LivePlayerSession
+
+    reset_urgent_vocal_sep_activity_for_tests()
+    try:
+        sess = LivePlayerSession.__new__(LivePlayerSession)
+        sess.stop_flag = False
+
+        # 1) 선행 자막이 15초 미만(8초)이면 긴급 보컬 분리 중에도 자막 우선 (즉시 복귀)
+        with urgent_vocal_sep_activity():
+            assert is_urgent_vocal_sep_busy() is True
+            t0 = time.monotonic()
+            sess._yield_for_gpu_tts(None, 8.0, max_wait_sec=1.0)
+            assert (time.monotonic() - t0) < 0.08
+
+        # 2) 선행 자막이 15초 이상(18초)이면 긴급 보컬 분리 완료까지 양보
+        released = threading.Event()
+
+        def _hold_urgent() -> None:
+            with urgent_vocal_sep_activity():
+                time.sleep(0.16)
+            released.set()
+
+        th = threading.Thread(target=_hold_urgent, daemon=True)
+        th.start()
+        time.sleep(0.03)
+        t1 = time.monotonic()
+        sess._yield_for_gpu_tts(None, 18.0, max_wait_sec=1.0)
+        elapsed = time.monotonic() - t1
+        th.join(timeout=2.0)
+        assert released.is_set()
+        assert elapsed >= 0.08
+    finally:
+        reset_urgent_vocal_sep_activity_for_tests()
+
+    # 3) run_async=True + 긴급 BGM 상태(live_status_fn)에서 2차 청크(_r2)가 20초 폭으로 민첩 분할되는지 확인
+    long_wav = tmp_path / "long_100s.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "100", str(long_wav)],
+        check=True,
+    )
+    seen_calls: list[tuple[str, float]] = []
+
+    class _SpanCheckAdapter:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, progress_callback=None) -> VocalSeparationResult:
+            with wave.open(str(inp), "rb") as wf:
+                dur = float(wf.getnframes()) / float(max(1, wf.getframerate()))
+            seen_calls.append((stem_id, dur))
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_wav = out_dir / "instrumental.wav"
+            shutil.copyfile(inp, out_wav)
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_wav,
+                vocals_path=None,
+                backend_id="htdemucs",
+                model_name="htdemucs",
+                duration_sec=dur,
+                cached=False,
+            )
+
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models_r2")
+    reg.get = lambda _backend="auto": _SpanCheckAdapter()  # type: ignore[method-assign]
+    svc = VocalSeparationService(
+        registry=reg,
+        cache_dir=tmp_path / "stems_r2",
+        progressive_min_duration_sec=45.0,
+        progressive_preview_sec=18.0,
+    )
+    started = svc.start_separation(
+        media_source=long_wav,
+        media_identity="long_100s_urgent",
+        backend="auto",
+        run_async=True,
+        live_status_fn=lambda: (2.0, 25.0),
+    )
+    svc.report_playback_position(started["stem_id"], 5.5)
+
+    deadline = time.monotonic() + 8.0
+    final_st = None
+    while time.monotonic() < deadline:
+        final_st = svc.get_status(started["stem_id"])
+        if final_st and final_st["status"] == "completed":
+            break
+        time.sleep(0.05)
+    assert final_st is not None and final_st["status"] == "completed"
+    r2_items = [dur for sid, dur in seen_calls if sid.endswith("_r2")]
+    assert r2_items, f"_r2 청크가 호출되어야 합니다: {seen_calls}"
+    # 20s 청크 + 0.35s overlap ≈ 20.35s (기존 40.35s 대비 절반 분할)
+    assert r2_items[0] <= 21.5, f"긴급 BGM 시 _r2는 20초 상한이어야 합니다: {r2_items[0]}"

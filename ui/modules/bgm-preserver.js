@@ -63,6 +63,7 @@
     let syncTimer = null;
     let destroyed = false;
     let lastSeekAtMs = 0;
+    let startingInFlightKey = "";
 
     function buildStatusPayload(extra = {}) {
       return {
@@ -181,6 +182,7 @@
     }
 
     function cancelPendingSeparationIfAny() {
+      startingInFlightKey = "";
       const pendingId = activeStemId;
       const isIncomplete = Boolean(pendingId && (!readyUrl || readyIsPartial));
       if (isIncomplete) {
@@ -226,7 +228,7 @@
 
       const videoTime = Number(video.currentTime || 0);
       if (readyIsPartial) {
-        const endBound = readyEndSec > readyStartSec + 1.0 ? readyEndSec - 0.25 : readyEndSec;
+        const endBound = readyEndSec > readyStartSec + 1.0 ? readyEndSec - 0.08 : readyEndSec;
         const inWindow =
           videoTime >= readyStartSec - 0.15 && (readyEndSec <= readyStartSec || videoTime <= endBound);
         if (!inWindow) {
@@ -411,7 +413,9 @@
     async function pollJob(stemId, key) {
       if (destroyed || !enabled || !isTtsEnabled() || key !== activeKey) return;
       try {
-        const res = await fetch(`/api/audio/separation/${encodeURIComponent(stemId)}`);
+        const curPb = Number(getVideo()?.currentTime);
+        const pbQuery = Number.isFinite(curPb) && curPb >= 0 ? `?playback_sec=${curPb.toFixed(2)}` : "";
+        const res = await fetch(`/api/audio/separation/${encodeURIComponent(stemId)}${pbQuery}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (destroyed || key !== activeKey || !enabled || !isTtsEnabled()) {
@@ -438,7 +442,9 @@
             currentPhase = "partial";
             onStatus(buildStatusPayload());
           }
-          pollTimer = setTimeout(() => pollJob(stemId, key), POLL_INTERVAL_MS);
+          const nearEdge =
+            readyEndSec > 0 && Number.isFinite(curPb) && readyEndSec - curPb <= 6.0;
+          pollTimer = setTimeout(() => pollJob(stemId, key), nearEdge ? POLL_FAST_MS : POLL_INTERVAL_MS);
           return;
         }
         if (data.status === "completed" && data.instrumental_url) {
@@ -508,12 +514,13 @@
         }
         return;
       }
-      if (key === activeKey && activeStemId && pollTimer) {
+      if (key === activeKey && ((activeStemId && pollTimer) || startingInFlightKey === key)) {
         return;
       }
 
       activeKey = key;
       activeStemId = "";
+      startingInFlightKey = key;
       readyUrl = "";
       readyIsPartial = false;
       readyRevision = 0;
@@ -579,6 +586,10 @@
         lastError = err?.message || "음원 분리 요청 실패";
         onStatus(buildStatusPayload());
         releaseAudioAndMute();
+      } finally {
+        if (startingInFlightKey === key) {
+          startingInFlightKey = "";
+        }
       }
     }
 

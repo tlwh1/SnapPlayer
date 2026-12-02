@@ -91,6 +91,21 @@ def start_vocal_separation(req: VocalSeparationStartRequest) -> dict[str, Any]:
         except Exception:
             speech_intervals = None
 
+    def _live_status_fn() -> tuple[float, float]:
+        target_sess = srv.player_manager.get_session(req.session_id) if req.session_id else None
+        if target_sess is None:
+            active_fn = getattr(srv.player_manager, "get_active_session", None)
+            if callable(active_fn):
+                target_sess = active_fn()
+        if target_sess is None:
+            return 0.0, 999.0
+        snap = target_sess.get_status()
+        pb_val = float(snap.get("playback_sec") or snap.get("position_sec") or 0.0)
+        sub_ahead_val = float(snap.get("buffered_ahead_sec") or 0.0)
+        if str(snap.get("status") or "").lower() == "completed":
+            sub_ahead_val = 999.0
+        return pb_val, sub_ahead_val
+
     try:
         state = srv.vocal_separation_service.start_separation(
             raw_source,
@@ -102,6 +117,8 @@ def start_vocal_separation(req: VocalSeparationStartRequest) -> dict[str, Any]:
             run_async=True,
             source_resolver=source_resolver,
             speech_intervals=speech_intervals,
+            preempt_other_active=True,
+            live_status_fn=_live_status_fn,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -111,10 +128,14 @@ def start_vocal_separation(req: VocalSeparationStartRequest) -> dict[str, Any]:
 
 
 @router.get("/api/audio/separation/{stem_id}")
-def get_vocal_separation_status(stem_id: str) -> dict[str, Any]:
+def get_vocal_separation_status(stem_id: str, playback_sec: Optional[float] = None) -> dict[str, Any]:
     """음원 분리 작업의 진행 상태 및 BGM/보컬 스템 URL을 조회합니다."""
     import server as srv
 
+    if playback_sec is not None:
+        report_fn = getattr(srv.vocal_separation_service, "report_playback_position", None)
+        if callable(report_fn):
+            report_fn(stem_id, playback_sec)
     info = srv.vocal_separation_service.get_status(stem_id)
     if info is None:
         raise HTTPException(status_code=404, detail="음원 분리 작업을 찾을 수 없습니다.")

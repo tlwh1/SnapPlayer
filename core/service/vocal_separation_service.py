@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import wave
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence, Union
@@ -18,6 +19,7 @@ import numpy as np
 from core.domain.models import VocalSeparationResult
 from core.infra.media.vocal_separator import VocalSeparationCancelled, VocalSeparatorRegistry
 from core.logger import get_logger
+from core.runtime_env import urgent_vocal_sep_activity
 
 logger = get_logger("substream.service.vocal_separation")
 
@@ -74,6 +76,8 @@ class _SeparationJobState:
     eta_sec: Optional[float] = None
     stage_label: str = ""
     partial_path: Optional[Path] = None
+    live_playback_sec: Optional[float] = None
+    live_playback_updated_at: float = 0.0
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
     updated_at: float = field(default_factory=time.time)
 
@@ -164,6 +168,68 @@ class VocalSeparationService:
         """마지막으로 보컬 분리 작업이 수행·완료된 단조 시각(monotonic)을 반환합니다."""
         with self._lock:
             return float(self._last_activity_at)
+
+    def report_playback_position(self, stem_id: str, playback_sec: Optional[float]) -> None:
+        """프론트엔드 폴링에서 전달된 실시간 재생 위치(초)를 반영해 우선순위 청크 조율을 돕습니다."""
+        if playback_sec is None:
+            return
+        try:
+            pos = max(0.0, float(playback_sec))
+        except (TypeError, ValueError):
+            return
+        clean_id = (stem_id or "").strip()
+        if not clean_id:
+            return
+        with self._lock:
+            job = self._jobs.get(clean_id)
+            if job is not None:
+                job.live_playback_sec = pos
+                job.live_playback_updated_at = time.monotonic()
+
+    @staticmethod
+    def _run_cancellable_ffmpeg(
+        cmd: list[str],
+        *,
+        cancel_check: Optional[Callable[[], bool]] = None,
+        error_msg: str = "FFmpeg 오디오 처리 실패",
+    ) -> None:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                stderr_txt = (proc.stderr.read() if proc.stderr is not None else "").strip()
+                if proc.stderr is not None:
+                    try:
+                        proc.stderr.close()
+                    except OSError:
+                        pass
+                if rc != 0:
+                    raise RuntimeError(f"{error_msg}: {stderr_txt or rc}")
+                return
+            if cancel_check is not None and cancel_check():
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except Exception:
+                        pass
+                if proc.stderr is not None:
+                    try:
+                        proc.stderr.close()
+                    except OSError:
+                        pass
+                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+            time.sleep(0.06)
 
     @staticmethod
     def build_stem_id(
@@ -257,6 +323,7 @@ class VocalSeparationService:
         *,
         start_sec: Optional[float] = None,
         duration_sec: Optional[float] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Path:
         ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
         cmd = [ffmpeg_exec, "-y", "-hide_banner", "-loglevel", "error"]
@@ -266,10 +333,13 @@ class VocalSeparationService:
         if duration_sec is not None and float(duration_sec) > 0:
             cmd.extend(["-t", f"{float(duration_sec):.3f}"])
         cmd.extend(["-vn", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(out_wav)])
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0 or not out_wav.is_file():
-            err = (proc.stderr or "").strip()
-            raise RuntimeError(f"분리용 스테레오 오디오 추출 실패: {err or proc.returncode}")
+        self._run_cancellable_ffmpeg(
+            cmd,
+            cancel_check=cancel_check,
+            error_msg="분리용 스테레오 오디오 추출 실패",
+        )
+        if not out_wav.is_file():
+            raise RuntimeError("분리용 스테레오 오디오 추출 실패: 출력 파일 없음")
         return out_wav
 
     def _decode_audio_stereo_f32(
@@ -504,6 +574,31 @@ class VocalSeparationService:
             except OSError:
                 pass
 
+    def _crossfade_wav_files(
+        self,
+        prev_wav: Path,
+        next_wav: Path,
+        out_wav: Path,
+        *,
+        overlap_sec: float = 0.35,
+    ) -> Path:
+        """인접 WAV 청크를 FFmpeg 서브프로세스 없이 NumPy PCM으로 즉시 크로스페이드 병합합니다."""
+        prev_arr, sr1 = self._decode_audio_stereo_f32(prev_wav, target_sr=44100)
+        next_arr, _ = self._decode_audio_stereo_f32(next_wav, target_sr=44100)
+        ov_frames = min(
+            len(prev_arr) // 2,
+            len(next_arr) // 2,
+            max(1, int(round(max(0.05, float(overlap_sec)) * max(1, sr1)))),
+        )
+        if ov_frames <= 1:
+            merged = np.concatenate([prev_arr, next_arr], axis=0)
+        else:
+            fade_out = np.linspace(1.0, 0.0, ov_frames, dtype=np.float32)[:, None]
+            fade_in = 1.0 - fade_out
+            blended = prev_arr[-ov_frames:] * fade_out + next_arr[:ov_frames] * fade_in
+            merged = np.concatenate([prev_arr[:-ov_frames], blended, next_arr[ov_frames:]], axis=0)
+        return self._write_stereo_wav_s16(out_wav, merged, sr1)
+
     def _crossfade_audio_files(
         self,
         prev_audio: Path,
@@ -511,11 +606,18 @@ class VocalSeparationService:
         out_audio: Path,
         *,
         overlap_sec: float = 0.5,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Path:
         """인접 분리 청크를 오버랩 크로스페이드로 이음매 없이 이어 붙입니다."""
-        ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
         ov = max(0.05, float(overlap_sec))
         out_audio.parent.mkdir(parents=True, exist_ok=True)
+        if (
+            prev_audio.suffix.lower() == ".wav"
+            and next_audio.suffix.lower() == ".wav"
+            and out_audio.suffix.lower() == ".wav"
+        ):
+            return self._crossfade_wav_files(prev_audio, next_audio, out_audio, overlap_sec=ov)
+        ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
         cmd = [
             ffmpeg_exec,
             "-y",
@@ -537,10 +639,13 @@ class VocalSeparationService:
             cmd.extend(["-c:a", "pcm_s16le", str(out_audio)])
         else:
             cmd.extend(["-c:a", "aac", "-b:a", "192k", str(out_audio)])
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0 or not out_audio.is_file():
-            err = (proc.stderr or "").strip()
-            raise RuntimeError(f"점진적 오디오 청크 병합 실패: {err or proc.returncode}")
+        self._run_cancellable_ffmpeg(
+            cmd,
+            cancel_check=cancel_check,
+            error_msg="점진적 오디오 청크 병합 실패",
+        )
+        if not out_audio.is_file():
+            raise RuntimeError("점진적 오디오 청크 병합 실패: 출력 파일 없음")
         return out_audio
 
     def _prune_cache_if_needed(self, keep_stem_id: str = "") -> None:
@@ -580,6 +685,8 @@ class VocalSeparationService:
         source_resolver: Optional[Callable[[], Union[Path, str]]] = None,
         speech_intervals: Optional[Sequence[tuple[float, float]]] = None,
         sparse_speech_only: bool = True,
+        preempt_other_active: bool = False,
+        live_status_fn: Optional[Callable[[], tuple[float, float]]] = None,
     ) -> dict[str, Any]:
         adapter = self._registry.get(backend)
         resolved_backend = adapter.backend_id
@@ -591,7 +698,22 @@ class VocalSeparationService:
             duration_sec=duration_sec,
         )
 
+        stale_partials_to_unlink: list[Path] = []
         with self._lock:
+            if preempt_other_active:
+                for other_id, other_job in list(self._jobs.items()):
+                    if other_id == stem_id:
+                        continue
+                    if other_job.status in ("queued", "running", "partial"):
+                        other_job.cancel_event.set()
+                        other_job.status = "cancelled"
+                        other_job.is_partial = False
+                        if other_job.partial_path is not None:
+                            stale_partials_to_unlink.append(other_job.partial_path)
+                            other_job.partial_path = None
+                        other_job.error = ""
+                        other_job.updated_at = time.time()
+
             existing = self._jobs.get(stem_id)
             if existing is not None and existing.status in ("queued", "running", "partial", "completed"):
                 if existing.status == "completed" and existing.result and existing.result.instrumental_path.is_file():
@@ -621,8 +743,14 @@ class VocalSeparationService:
                 stem_id=stem_id,
                 status="queued",
                 backend_id=resolved_backend,
+                live_playback_sec=(max(0.0, float(initial_seek_sec)) if initial_seek_sec is not None else None),
             )
             self._jobs[stem_id] = job
+        for stale_p in stale_partials_to_unlink:
+            try:
+                stale_p.unlink(missing_ok=True)
+            except OSError:
+                pass
 
         def _promote_final_result(raw_res: VocalSeparationResult, stem_dir: Path) -> VocalSeparationResult:
             src_inst = Path(raw_res.instrumental_path)
@@ -681,6 +809,7 @@ class VocalSeparationService:
                 pct_end: float,
                 label: str,
                 seg_offset_sec: float = 0.0,
+                prefer_wav: bool = False,
             ) -> VocalSeparationResult:
                 with self._lock:
                     job.stage_label = label
@@ -705,7 +834,7 @@ class VocalSeparationService:
                     target_dir: Path,
                     sid: str,
                     *,
-                    prefer_wav: bool = False,
+                    prefer_wav: bool = prefer_wav,
                 ) -> VocalSeparationResult:
                     extra_kw: dict[str, Any] = {}
                     if supports_progress_cb:
@@ -730,7 +859,24 @@ class VocalSeparationService:
                         invoke_adapter=_invoke_one,
                         backend_id=resolved_backend,
                     )
-                return _invoke_one(inp_path, out_dir, sub_stem_id)
+                return _invoke_one(inp_path, out_dir, sub_stem_id, prefer_wav=prefer_wav)
+
+            def _read_live_playback_and_sub_ahead(fallback_pos: float) -> tuple[float, Optional[float]]:
+                pb_val = fallback_pos
+                sub_ahead_val: Optional[float] = None
+                with self._lock:
+                    if job.live_playback_sec is not None:
+                        pb_val = float(job.live_playback_sec)
+                if live_status_fn is not None:
+                    try:
+                        live_pb, live_sub_ahead = live_status_fn()
+                        if live_pb is not None and float(live_pb) >= 0.0:
+                            pb_val = max(pb_val, float(live_pb)) if job.live_playback_sec is None else float(live_pb)
+                        if live_sub_ahead is not None:
+                            sub_ahead_val = float(live_sub_ahead)
+                    except Exception:
+                        pass
+                return pb_val, sub_ahead_val
 
             stem_dir = self._cache_dir / stem_id
             stem_dir.mkdir(parents=True, exist_ok=True)
@@ -769,23 +915,26 @@ class VocalSeparationService:
                             preview_start = max(0.0, total_dur - self._progressive_preview_sec)
                         preview_dur = min(self._progressive_preview_sec, max(1.0, total_dur - preview_start))
                         preview_span_pct = min(22.0, max(6.0, (preview_dur / max(1.0, total_dur)) * 100.0))
-                        preview_in = self._extract_stereo_source(
-                            actual_src,
-                            preview_wav,
-                            start_sec=preview_start,
-                            duration_sec=preview_dur,
-                        )
-                        if _is_cancelled():
-                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                        preview_res = _run_adapter_with_progress(
-                            preview_in,
-                            preview_dir,
-                            sub_stem_id=f"{stem_id}_p1",
-                            pct_start=0.0,
-                            pct_end=preview_span_pct,
-                            label="선행 구간 AI 분리 중",
-                            seg_offset_sec=preview_start,
-                        )
+                        with (urgent_vocal_sep_activity() if run_async else nullcontext()):
+                            preview_in = self._extract_stereo_source(
+                                actual_src,
+                                preview_wav,
+                                start_sec=preview_start,
+                                duration_sec=preview_dur,
+                                cancel_check=_is_cancelled,
+                            )
+                            if _is_cancelled():
+                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                            preview_res = _run_adapter_with_progress(
+                                preview_in,
+                                preview_dir,
+                                sub_stem_id=f"{stem_id}_p1",
+                                pct_start=0.0,
+                                pct_end=preview_span_pct,
+                                label="선행 구간 AI 분리 중",
+                                seg_offset_sec=preview_start,
+                                prefer_wav=True,
+                            )
                         if _is_cancelled():
                             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                         p_ext = preview_res.instrumental_path.suffix or ".m4a"
@@ -836,8 +985,26 @@ class VocalSeparationService:
                     while rolling_end < total_dur - 0.5:
                         if _is_cancelled():
                             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        cur_pb, cur_sub_ahead = _read_live_playback_and_sub_ahead(rolling_anchor_start)
+                        bgm_ahead = rolling_end - cur_pb
+                        if run_async and bgm_ahead >= 32.0 and cur_sub_ahead is not None and cur_sub_ahead < 14.0:
+                            # 반주 여유(32초+)가 충분하고 실시간 자막 버퍼가 14초 미만이면 자막·번역에 GPU를 잠시 양보
+                            wait_deadline = time.monotonic() + 1.2
+                            while time.monotonic() < wait_deadline:
+                                if _is_cancelled():
+                                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                                cur_pb, cur_sub_ahead = _read_live_playback_and_sub_ahead(rolling_anchor_start)
+                                if (rolling_end - cur_pb) < 28.0 or cur_sub_ahead is None or cur_sub_ahead >= 14.0:
+                                    break
+                                time.sleep(0.15)
+                            bgm_ahead = rolling_end - cur_pb
+
                         chunk_span = span_schedule[min(step_idx - 2, len(span_schedule) - 1)]
+                        is_urgent_bgm = bool(run_async and bgm_ahead < 28.0)
                         remaining_after = total_dur - rolling_end
+                        if is_urgent_bgm and step_idx == 2 and remaining_after > 32.0:
+                            # 직전 18초 프리뷰 소진 전 2차 청크를 빠르게 이어 붙이기 위해 초기 롤링 폭을 20초로 민첩하게 분할
+                            chunk_span = min(chunk_span, 20.0)
                         # 남은 길이가 이번 청크 스팬 이하(또는 15초 이하)이면 마지막 꼬리 병합 단계로 넘겨 불필요한 2중 병합 방지
                         if remaining_after <= chunk_span + 12.0:
                             break
@@ -854,25 +1021,29 @@ class VocalSeparationService:
                         next_rev = job.revision + 1
                         merged_partial = stem_dir / f"instrumental_partial_r{next_rev}{partial_file.suffix or '.m4a'}"
                         try:
-                            # 실시간 ASR/LLM과 GPU 스케줄링 경합을 줄이기 위한 짧은 양보
-                            time.sleep(0.05)
-                            chunk_in = self._extract_stereo_source(
-                                actual_src,
-                                chunk_wav,
-                                start_sec=seg_start,
-                                duration_sec=seg_dur,
-                            )
-                            if _is_cancelled():
-                                raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                            chunk_res = _run_adapter_with_progress(
-                                chunk_in,
-                                chunk_dir,
-                                sub_stem_id=f"{stem_id}_r{step_idx}",
-                                pct_start=pct_cursor,
-                                pct_end=chunk_pct_end,
-                                label=f"AI 반주 {int(round(next_target_end))}초 구간 확장 중",
-                                seg_offset_sec=seg_start,
-                            )
+                            # 실시간 ASR/LLM과 GPU 스케줄링 경합을 줄이기 위한 짧은 양보 (긴급 BGM 구간 제외)
+                            if not is_urgent_bgm:
+                                time.sleep(0.05)
+                            with (urgent_vocal_sep_activity() if is_urgent_bgm else nullcontext()):
+                                chunk_in = self._extract_stereo_source(
+                                    actual_src,
+                                    chunk_wav,
+                                    start_sec=seg_start,
+                                    duration_sec=seg_dur,
+                                    cancel_check=_is_cancelled,
+                                )
+                                if _is_cancelled():
+                                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                                chunk_res = _run_adapter_with_progress(
+                                    chunk_in,
+                                    chunk_dir,
+                                    sub_stem_id=f"{stem_id}_r{step_idx}",
+                                    pct_start=pct_cursor,
+                                    pct_end=chunk_pct_end,
+                                    label=f"AI 반주 {int(round(next_target_end))}초 구간 확장 중",
+                                    seg_offset_sec=seg_start,
+                                    prefer_wav=True,
+                                )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                             self._crossfade_audio_files(
@@ -880,6 +1051,7 @@ class VocalSeparationService:
                                 chunk_res.instrumental_path,
                                 merged_partial,
                                 overlap_sec=ov,
+                                cancel_check=_is_cancelled,
                             )
                             prev_partial = partial_file
                             partial_file = merged_partial
@@ -926,7 +1098,7 @@ class VocalSeparationService:
                         tail_wav = stem_dir / "_chunk_tail.wav"
                         tail_dir = stem_dir / "_chunk_tail"
                         tail_target = (
-                            stem_dir / f"instrumental{partial_file.suffix or '.m4a'}"
+                            stem_dir / "instrumental.m4a"
                             if rolling_anchor_start <= 0.1
                             else stem_dir / f"instrumental_partial_r{job.revision + 1}{partial_file.suffix or '.m4a'}"
                         )
@@ -936,6 +1108,7 @@ class VocalSeparationService:
                                 tail_wav,
                                 start_sec=seg_start,
                                 duration_sec=seg_dur,
+                                cancel_check=_is_cancelled,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -948,6 +1121,7 @@ class VocalSeparationService:
                                 pct_end=tail_pct_end,
                                 label="나머지 전체 AI 반주 분리 중",
                                 seg_offset_sec=seg_start,
+                                prefer_wav=True,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -956,6 +1130,7 @@ class VocalSeparationService:
                                 tail_res.instrumental_path,
                                 tail_target,
                                 overlap_sec=ov,
+                                cancel_check=_is_cancelled,
                             )
                             if rolling_anchor_start <= 0.1:
                                 old_partials.append(partial_file)
@@ -1005,13 +1180,14 @@ class VocalSeparationService:
                         head_dur = min(total_dur, rolling_anchor_start + ov)
                         head_wav = stem_dir / "_chunk_head.wav"
                         head_dir = stem_dir / "_chunk_head"
-                        final_merged = stem_dir / f"instrumental{partial_file.suffix or '.m4a'}"
+                        final_merged = stem_dir / "instrumental.m4a"
                         try:
                             head_in = self._extract_stereo_source(
                                 actual_src,
                                 head_wav,
                                 start_sec=0.0,
                                 duration_sec=head_dur,
+                                cancel_check=_is_cancelled,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -1022,6 +1198,7 @@ class VocalSeparationService:
                                 pct_start=pct_cursor,
                                 pct_end=99.5,
                                 label="초반 미처리 구간 AI 반주 보완 중",
+                                prefer_wav=True,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -1030,6 +1207,7 @@ class VocalSeparationService:
                                 partial_file,
                                 final_merged,
                                 overlap_sec=ov,
+                                cancel_check=_is_cancelled,
                             )
                             old_partials.append(partial_file)
                             res = VocalSeparationResult(
@@ -1064,6 +1242,7 @@ class VocalSeparationService:
                             src_wav,
                             start_sec=start_sec,
                             duration_sec=duration_sec,
+                            cancel_check=_is_cancelled,
                         )
                     if _is_cancelled():
                         raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")

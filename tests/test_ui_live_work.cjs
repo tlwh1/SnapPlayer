@@ -2507,3 +2507,139 @@ test("subtitle sizing isolates normal and wide from fullscreen and restores each
   assert.equal(slider.value, "149");
   assert.ok(overlay);
 });
+
+test("bgm-preserver deduplicates concurrent start calls, sends playback_sec query, and accelerates polling near partial boundary", async () => {
+  const bgmPath = path.join(__dirname, "..", "ui", "modules", "bgm-preserver.js");
+  const bgmJs = fs.readFileSync(bgmPath, "utf-8");
+
+  let startCalls = 0;
+  const pollUrls = [];
+  const timerDelays = [];
+  const timerFns = [];
+  let releaseStart = null;
+  const startGate = new Promise((resolve) => {
+    releaseStart = resolve;
+  });
+
+  const storage = new Map([["snapplayer.tts.preserve_bgm", "1"]]);
+  const pollQueue = [
+    {
+      stem_id: "stem_dedup",
+      status: "partial",
+      backend_id: "htdemucs",
+      duration_sec: 120,
+      is_partial: true,
+      revision: 1,
+      ready_start_sec: 0,
+      ready_end_sec: 18,
+      progress_pct: 25,
+      eta_sec: 20,
+      stage_label: "Stage 1 선행 분리",
+      instrumental_url: "/api/audio/separation/stem_dedup/instrumental?rev=1",
+    },
+    {
+      stem_id: "stem_dedup",
+      status: "completed",
+      backend_id: "htdemucs",
+      duration_sec: 120,
+      is_partial: false,
+      revision: 2,
+      ready_start_sec: 0,
+      ready_end_sec: 120,
+      progress_pct: 100,
+      eta_sec: 0,
+      stage_label: "완료",
+      instrumental_url: "/api/audio/separation/stem_dedup/instrumental?rev=2",
+    },
+  ];
+
+  const sandbox = {
+    console,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+    },
+    document: {
+      getElementById: () => null,
+      createElement: () => ({
+        style: {},
+        dataset: {},
+        _attrs: new Map(),
+        setAttribute(k, v) { this._attrs.set(k, String(v)); },
+        getAttribute(k) { return this._attrs.get(k) ?? null; },
+        removeAttribute(k) { this._attrs.delete(k); },
+        addEventListener: () => {},
+        load: () => {},
+        play: () => Promise.resolve(),
+        pause: () => {},
+      }),
+      body: { appendChild: () => {} },
+    },
+    performance: { now: () => 5000 },
+    setTimeout: (fn, delay) => {
+      timerFns.push(fn);
+      timerDelays.push(delay);
+      return timerFns.length;
+    },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: async (url) => {
+      const sUrl = String(url);
+      if (sUrl.includes("/start")) {
+        startCalls += 1;
+        await startGate;
+        return {
+          ok: true,
+          json: async () => ({
+            stem_id: "stem_dedup",
+            status: "queued",
+            backend_id: "htdemucs",
+            duration_sec: 120,
+            progress_pct: 0,
+          }),
+        };
+      }
+      pollUrls.push(sUrl);
+      const next = pollQueue.shift() || { stem_id: "stem_dedup", status: "completed", progress_pct: 100 };
+      return { ok: true, json: async () => next };
+    },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(bgmJs, sandbox);
+
+  let videoTime = 14;
+  const ctrl = sandbox.SnapPlayerBgmPreserver.createBgmPreserver({
+    getVideo: () => ({ muted: false, volume: 1.0, playbackRate: 1.0, currentTime: videoTime, paused: false, readyState: 4 }),
+    getSessionId: () => "sess_dedup",
+    getVideoPath: () => "C:\\video\\demo.mp4",
+    isTtsEnabled: () => true,
+  });
+
+  try {
+    // /start 응답 대기 중 연속 syncState() 호출이 와도 중복 POST /start 를 보내지 않아야 함
+    ctrl.syncState();
+    ctrl.syncState();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(startCalls, 1);
+
+    releaseStart();
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 첫 번째 폴링은 partial(ready_end_sec=18), currentTime=14 => 경계 6초 이내이므로 350ms 고속 폴링 예약
+    assert.ok(timerFns.length >= 1);
+    const fn1 = timerFns.shift();
+    timerDelays.shift();
+    await fn1();
+
+    assert.ok(pollUrls.some((u) => u.includes("playback_sec=14.00")), `playback_sec 미포함: ${pollUrls.join(",")}`);
+    assert.equal(timerDelays[0], 350);
+
+    // 두 번째 폴링에서 completed 도달
+    const fn2 = timerFns.shift();
+    await fn2();
+    assert.equal(ctrl.getProgressInfo().phase, "ready");
+  } finally {
+    ctrl.destroy();
+  }
+});

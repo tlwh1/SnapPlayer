@@ -151,8 +151,10 @@ from core.runtime_env import (
     get_gpu_status,
     is_gpu_tts_busy,
     is_gpu_tts_preferred,
+    is_urgent_vocal_sep_busy,
     release_cuda_memory,
     wait_while_gpu_tts_busy,
+    wait_while_urgent_vocal_sep_busy,
 )
 from core.service.live.chunk_word_boundary import ChunkWordBoundaryCoordinator
 from core.service.live.manager import LivePlayerManager
@@ -3580,16 +3582,17 @@ class LivePlayerSession:
         check_epoch: Optional[int] = None,
         max_wait_sec: float = 2.4,
     ) -> None:
-        """선행 자막이 충분히 확보된 상태에서 Qwen3 GPU 합성 중이면 SM 경합 방지를 위해 잠시 양보합니다."""
+        """선행 자막이 충분히 확보된 상태에서 Qwen3 GPU 합성 또는 긴급 보컬 분리 중이면 SM 경합 방지를 위해 잠시 양보합니다."""
         if plan is not None and plan.is_backfill:
             return
-        if float(ahead_sec or 0.0) < 12.0:
-            return
-        if not is_gpu_tts_busy():
+        safe_ahead = float(ahead_sec or 0.0)
+        tts_wait = safe_ahead >= 12.0 and is_gpu_tts_busy()
+        bgm_wait = safe_ahead >= 15.0 and is_urgent_vocal_sep_busy()
+        if not tts_wait and not bgm_wait:
             return
         target_epoch = plan.epoch_gen if plan is not None else check_epoch
         deadline = time.monotonic() + max(0.2, float(max_wait_sec))
-        while is_gpu_tts_busy():
+        while True:
             if self.stop_flag:
                 return
             if target_epoch is not None and self._is_stale(target_epoch):
@@ -3597,8 +3600,13 @@ class LivePlayerSession:
             rem = deadline - time.monotonic()
             if rem <= 0:
                 return
-            if wait_while_gpu_tts_busy(min(0.25, rem)):
-                return
+            if safe_ahead >= 12.0 and is_gpu_tts_busy():
+                wait_while_gpu_tts_busy(min(0.25, rem))
+                continue
+            if safe_ahead >= 15.0 and is_urgent_vocal_sep_busy():
+                wait_while_urgent_vocal_sep_busy(min(0.25, rem))
+                continue
+            return
 
     def _worker_loop(self) -> None:
         try:
