@@ -889,15 +889,21 @@ select:focus {
 
 .live-video-stage:fullscreen.is-hud-hidden .cp-hud,
 .live-video-stage.is-pseudo-fullscreen.is-hud-hidden .cp-hud,
-.live-video-stage.is-stage-fullscreen.is-hud-hidden .cp-hud {
+.live-video-stage.is-stage-fullscreen.is-hud-hidden .cp-hud,
+.live-video-stage:fullscreen.is-fs-transcript-visible .cp-hud,
+.live-video-stage.is-pseudo-fullscreen.is-fs-transcript-visible .cp-hud,
+.live-video-stage.is-stage-fullscreen.is-fs-transcript-visible .cp-hud,
+.live-video-stage:fullscreen.is-resizing-fs-transcript .cp-hud,
+.live-video-stage.is-pseudo-fullscreen.is-resizing-fs-transcript .cp-hud,
+.live-video-stage.is-stage-fullscreen.is-resizing-fs-transcript .cp-hud {
   opacity: 0;
   transform: translateY(16px);
   pointer-events: none;
 }
 
-.live-video-stage:fullscreen.is-hud-hidden,
-.live-video-stage.is-pseudo-fullscreen.is-hud-hidden,
-.live-video-stage.is-stage-fullscreen.is-hud-hidden {
+.live-video-stage:fullscreen.is-hud-hidden:not(.is-fs-transcript-visible, .is-resizing-fs-transcript),
+.live-video-stage.is-pseudo-fullscreen.is-hud-hidden:not(.is-fs-transcript-visible, .is-resizing-fs-transcript),
+.live-video-stage.is-stage-fullscreen.is-hud-hidden:not(.is-fs-transcript-visible, .is-resizing-fs-transcript) {
   cursor: none;
 }
 

@@ -2845,7 +2845,16 @@ test("fullscreen transcript sidebar floats on right edge, auto-hides outside, an
   const toggleBtn = getEl("fullscreenTranscriptToggleBtn");
   const searchInput = getEl("liveSearchInput");
   searchInput.tagName = "INPUT";
-  for (const popId of ["dictPopover", "correctionHoverPopover", "lexiconModal"]) {
+  for (const popId of [
+    "dictPopover",
+    "correctionHoverPopover",
+    "lexiconModal",
+    "liveChapterMenu",
+    "liveHudCaptionPopover",
+    "liveHudTtsPopover",
+    "liveHudSpeedPopover",
+    "liveTtsMixerPopover",
+  ]) {
     getEl(popId).classList.add("hidden");
   }
 
@@ -2855,11 +2864,16 @@ test("fullscreen transcript sidebar floats on right edge, auto-hides outside, an
   ctx.document.body = ctx.document.body || {};
   ctx.document.body.appendChild = (node) => { node.parentElement = ctx.document.body; return node; };
 
+  const hud = getEl("livePlayerHud");
+  const liveVideo = getEl("liveVideo");
+  liveVideo.paused = true;
   panel.parentElement = grid;
   dock.hidden = true;
   stage.classList.add("is-pseudo-fullscreen", "is-stage-fullscreen");
   stage.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 720, width: 1280, height: 720 });
   dock.getBoundingClientRect = () => ({ left: 900, right: 1280, top: 0, bottom: 720, width: 380, height: 720 });
+  hud.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 628, bottom: 720, width: 1280, height: 92 });
+  hud.contains = () => false;
   dock.contains = (node) => Boolean(node && (node === dock || node === panel || node === searchInput));
   panel.contains = (node) => Boolean(node && (node === panel || node === searchInput));
 
@@ -2868,15 +2882,16 @@ test("fullscreen transcript sidebar floats on right edge, auto-hides outside, an
   };
 
   // 1) 사이드바 OFF 상태에서는 우측 벽(clientX=1272)을 터치해도 나타나지 않음
-  dispatchStage("mousemove", { clientX: 1272, target: stage });
+  dispatchStage("mousemove", { clientX: 1272, clientY: 300, target: stage });
   assert.equal(stage.classList.contains("has-fullscreen-transcript"), false);
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
   assert.equal(dock.hidden, true);
 
-  // 2) 사이드바 ON 토글 시 즉시 화면에 표시되고, 진입하지 않으면 초기 홀드 타이머 후 자동 숨김
+  // 2) 일시정지 상태에서도 사이드바 ON 토글 시 즉시 사이드바가 열리고 하단 HUD는 숨겨짐(양립 불가)
   ctx.toggleFullscreenTranscript();
   assert.equal(stage.classList.contains("has-fullscreen-transcript"), true);
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
   assert.equal(dock.hidden, false);
   assert.equal(toggleBtn.getAttribute("aria-expanded"), "true");
 
@@ -2886,25 +2901,46 @@ test("fullscreen transcript sidebar floats on right edge, auto-hides outside, an
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
   assert.equal(stage.classList.contains("has-fullscreen-transcript"), true);
 
-  // 3) ON 상태에서 우측 벽 핫존(1280 - 1265 = 15px <= 36px) 도달 시 즉시 재표시
-  dispatchStage("mousemove", { clientX: 1265, target: stage });
+  // 3) ON 상태에서 우측 벽 핫존(1280 - 1265 = 15px <= 36px) 도달 시 즉시 재표시되고 HUD는 숨김 유지
+  dispatchStage("mousemove", { clientX: 1265, clientY: 300, target: stage });
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
 
-  // 4) 사이드바 영역 호버 중에는 자동 숨김이 멈추고, 바깥으로 이탈 시 짧은 지연 후 닫힘
+  // 4) 사이드바 내부 하단(clientX=1100, clientY=700)으로 마우스를 내려도 하단 HUD가 열리지 않음
+  dispatchStage("mousemove", { clientX: 1100, clientY: 700, target: dock });
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
+
+  // 5) 사이드바 영역 호버 중에는 자동 숨김이 멈추고, 영상 중앙(clientX=400, clientY=200) 이탈 시 짧은 지연 후 닫힘
   scheduled.length = 0;
   dock.listeners.get("mouseenter")[0]({ target: dock });
   assert.equal(scheduled.filter((t) => !t.cleared).length, 0);
 
   dock.listeners.get("mouseleave")[0]({ relatedTarget: stage });
-  dispatchStage("mousemove", { clientX: 400, target: stage });
+  dispatchStage("mousemove", { clientX: 400, clientY: 200, target: stage });
   const leaveTimer = scheduled.filter((t) => !t.cleared).at(-1);
   assert.ok(leaveTimer && leaveTimer.delay <= 400);
   leaveTimer.fn();
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
 
-  // 5) 우측 벽으로 다시 연 뒤 검색 입력창 포커스 중에는 숨김이 잠김
-  dispatchStage("mousemove", { clientX: 1270, target: stage });
+  // 6) 우측 벽으로 다시 연 뒤, 사이드바 바깥 하단 핫존(clientX=400, clientY=660) 이동 시 HUD가 나타나고 사이드바는 즉시 닫힘
+  dispatchStage("mousemove", { clientX: 1270, clientY: 300, target: stage });
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
+
+  dispatchStage("mousemove", { clientX: 400, clientY: 660, target: stage });
+  assert.equal(stage.classList.contains("is-hud-hidden"), false);
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
+
+  // 7) 하단 HUD가 열린 상태에서 하단 바 우측 끝(clientX=1265, clientY=660) 버튼 영역으로 가도 사이드바가 끼어들지 않음
+  dispatchStage("mousemove", { clientX: 1265, clientY: 660, target: stage });
+  assert.equal(stage.classList.contains("is-hud-hidden"), false);
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
+
+  // 8) 다시 HUD 바 위쪽 우측 벽(clientX=1270, clientY=300)으로 가면 HUD가 숨고 사이드바가 열리며, 검색창 포커스 중엔 잠김
+  dispatchStage("mousemove", { clientX: 1270, clientY: 300, target: stage });
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
   scheduled.length = 0;
   ctx.document.activeElement = searchInput;
   ctx.__scheduleFullscreenTranscriptHide(100);
@@ -2912,13 +2948,13 @@ test("fullscreen transcript sidebar floats on right edge, auto-hides outside, an
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
   ctx.document.activeElement = null;
 
-  // 6) 사이드바 OFF 토글 시 즉시 닫히고, 이후 우측 벽 터치에도 반응 없음
+  // 9) 사이드바 OFF 토글 시 즉시 닫히고, 이후 우측 벽 터치에도 반응 없음
   ctx.toggleFullscreenTranscript();
   assert.equal(stage.classList.contains("has-fullscreen-transcript"), false);
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
   assert.equal(dock.hidden, true);
   assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
 
-  dispatchStage("mousemove", { clientX: 1275, target: stage });
+  dispatchStage("mousemove", { clientX: 1275, clientY: 300, target: stage });
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
 });
