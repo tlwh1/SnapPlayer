@@ -1,6 +1,6 @@
 # Install SnapPlayer on Windows
 
-This guide covers installing, running, updating, and configuring SnapPlayer (`v0.4.0`) on Windows 10/11.  
+This guide covers installing, running, updating, and configuring SnapPlayer (`v0.5.0`) on Windows 10/11.  
 Language: [English README](../README.md) · [한국어 README](../README.ko.md) · [日本語 README](../README.ja.md) · [Download Latest ZIP](https://github.com/tlwh1/SnapPlayer/releases/latest)
 
 ---
@@ -50,7 +50,7 @@ py -3.12 -m venv .venv
 - **First-Run AI Model Setup**: With empty `data/models/`, SnapPlayer offers a **Model Bundle Onboarding** dialog (also reachable anytime via **More → Model management** / **더보기 → 모델 관리**):
   - **`standard` (Recommended, 10GB+ VRAM, ~11.75 GB)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `Qwen3-4B-Instruct` (summary sidecar), `Index-Translate 9B`.
   - **`lite` (4GB+ VRAM / Low-Spec, ~6.82 GB)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`.
-- Open **Settings (`Ctrl+,`) → Advanced → System information** (or **Program Info** / **프로그램 정보**) to verify CUDA availability, VRAM, FFmpeg readiness, app version (`v0.4.0`), and live UI/Server code revision.
+- Open **Settings (`Ctrl+,`) → Advanced → System information** (or **Program Info** / **프로그램 정보**) to verify CUDA availability, VRAM, FFmpeg readiness, app version (`v0.5.0`), and live UI/Server code revision.
 - Model weights, SQLite caches, logs, and runtime binaries stay under `data/` (excluded from Git). Large local models can require several gigabytes of disk space.
 
 ---

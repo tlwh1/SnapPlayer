@@ -5,6 +5,23 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## [0.5.0] - 2026-12-02
+
+### 추가 (Added)
+- **유튜브 공식 더빙·유튜버 제작 자막 감지 및 미처리/직접 생성 선택 모달** ([`core/infra/media/youtube_formats.py`](core/infra/media/youtube_formats.py), [`core/infra/media/youtube_resolver.py`](core/infra/media/youtube_resolver.py), [`core/infra/subtitle/extractor.py`](core/infra/subtitle/extractor.py), [`api/routers/media.py`](api/routers/media.py), [`api/routers/player.py`](api/routers/player.py), [`ui/app.js`](ui/app.js)):
+  - 목표 언어의 유튜브 다국어 공식 더빙(`dubbed_audio_tracks`, `/api/media/youtube-audio?audio_lang=`) 및 자동 생성 자막을 제외한 유튜버 제작 공식 자막(`subtitles`, `prefer_target_subtitle`)이 감지되면 **유튜브 공식 그대로(미처리) 재생** 또는 **앱에서 직접 AI 생성**을 선택하는 모달을 제공합니다.
+- **플레이어 2단 슬림 통합 데크 & 풀화면 플로팅 사이드바·즉시 전환 HUD** ([`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`ui/styles/player.css`](ui/styles/player.css)):
+  - 기본/와이드/풀화면 공용 2단 컨트롤 데크(재생바·더빙·보컬제거 통합 캡슐·화질·배속·반복/쉐도잉·사이드바 토글)로 재구성하고, 초기화면(기본/와이드)에서도 하단 컨트롤 바가 상시 노출되어 설정 상태를 즉시 확인할 수 있습니다.
+  - 풀화면에서 우측 사이드바를 영상/자막 축소 없는 오버레이 플로팅으로 전환하고, 우측 벽 호버 호출과 하단 컨트롤 HUD 간 지연·슬라이드 없는 즉시(Instant) 상호 배타 전환을 구현했습니다.
+- **마우스 휠 클릭 풀화면 전환 & 실용 단축키 6종·단축키 허브 개편** ([`ui/app.js`](ui/app.js), [`ui/index.html`](ui/index.html)):
+  - 영상 스테이지/플레이어 영역 마우스 휠(중클릭)로 풀화면/기본화면 전환을 지원하고, `D`(AI 더빙), `V`(보컬 제거), `Z`/`X`/`S`(배속 조절·초기화), `/`(자막 피드 검색), `Shift+←/→`(챕터 이동), `N`(구간 반복 횟수) 단축키 및 설정 단축키 탭 검색·카테고리 필터를 추가했습니다.
+
+### 개선 (Improved)
+- **보컬 제거 상태 더빙 중 배경음 덕킹 비적용 & 초기 오디오 기본값 정비** ([`ui/tts-dubber.js`](ui/tts-dubber.js), [`ui/modules/bgm-preserver.js`](ui/modules/bgm-preserver.js), [`ui/app.js`](ui/app.js)):
+  - 보컬 제거가 켜진 상태에서는 원음 보컬 중복이 없으므로 AI 더빙 발화 중 추가 BGM 덕킹을 생략하고 믹서 UI/툴팁으로 현재 상태를 명확히 안내합니다. (최초 실행 기본값: 더빙 중 배경음 `15%`, 보컬 제거 `OFF`).
+
+---
+
 ## [0.4.0] - 2026-12-02
 
 ### 추가 (Added)

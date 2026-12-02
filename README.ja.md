@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.4.0 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
+**v0.5.0 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20Download)](https://github.com/tlwh1/SnapPlayer/releases/latest)
