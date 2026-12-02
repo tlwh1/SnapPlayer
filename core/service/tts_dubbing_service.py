@@ -242,6 +242,39 @@ class TtsDubbingService:
         self._cache_bytes = 0
         self._inflight_guard = threading.Lock()
         self._inflight_locks: dict[tuple[Any, ...], list[Any]] = {}
+        self._gpu_activity_lock = threading.Lock()
+        self._active_gpu_synths = 0
+        self._last_gpu_activity_at = time.monotonic()
+
+    @staticmethod
+    def _is_gpu_tts_engine(engine_id: str) -> bool:
+        return (engine_id or "").strip().lower() in {"qwen3", "qwen3_clone"}
+
+    @contextmanager
+    def _track_gpu_activity(self, engine_id: str) -> Iterator[None]:
+        is_gpu = self._is_gpu_tts_engine(engine_id)
+        if not is_gpu:
+            yield
+            return
+        with self._gpu_activity_lock:
+            self._active_gpu_synths += 1
+            self._last_gpu_activity_at = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._gpu_activity_lock:
+                self._active_gpu_synths = max(0, self._active_gpu_synths - 1)
+                self._last_gpu_activity_at = time.monotonic()
+
+    def has_active_gpu_work(self) -> bool:
+        """GPU TTS(Qwen3 등) 합성이 현재 실행 중인지 반환합니다."""
+        with self._gpu_activity_lock:
+            return self._active_gpu_synths > 0
+
+    def last_gpu_activity_monotonic(self) -> float:
+        """마지막 GPU TTS 합성·예열 완료 단조 시각(monotonic)을 반환합니다."""
+        with self._gpu_activity_lock:
+            return float(self._last_gpu_activity_at)
 
     @contextmanager
     def _acquire_key_lock(self, key: tuple[Any, ...]) -> Iterator[None]:
@@ -303,7 +336,8 @@ class TtsDubbingService:
         return self._registry.get(engine_id).list_voices()
 
     def warmup(self, engine_id: str = "supertonic") -> dict[str, Any]:
-        return self._registry.get(engine_id).warmup()
+        with self._track_gpu_activity(engine_id):
+            return self._registry.get(engine_id).warmup()
 
     def get_cache_stats(self) -> dict[str, int]:
         with self._cache_lock:
@@ -498,23 +532,24 @@ class TtsDubbingService:
                 supports_defer_stretch = False
             defer_stretch = bool(not has_native_speed and not supports_dur_ctrl and supports_defer_stretch)
             t_synth_start = time.perf_counter()
-            raw_wave, sr = self._invoke_synth(
-                engine,
-                clean_text,
-                voice_id=clean_voice,
-                lang=clean_lang,
-                speed=(1.0 if defer_stretch else base_speed),
-                steps=safe_steps,
-                ref_audio_path=ref_audio_path,
-                ref_text=ref_text,
-                ref_cache_key=ref_key,
-                speaker_gender=speaker_gender,
-                instruct=instruct,
-                target_duration_sec=(target_dur if target_dur >= 0.45 else None),
-                emotion_prompt=(clean_emo or None),
-                emotion_alpha=safe_emo_alpha,
-                defer_time_stretch=defer_stretch,
-            )
+            with self._track_gpu_activity(clean_engine):
+                raw_wave, sr = self._invoke_synth(
+                    engine,
+                    clean_text,
+                    voice_id=clean_voice,
+                    lang=clean_lang,
+                    speed=(1.0 if defer_stretch else base_speed),
+                    steps=safe_steps,
+                    ref_audio_path=ref_audio_path,
+                    ref_text=ref_text,
+                    ref_cache_key=ref_key,
+                    speaker_gender=speaker_gender,
+                    instruct=instruct,
+                    target_duration_sec=(target_dur if target_dur >= 0.45 else None),
+                    emotion_prompt=(clean_emo or None),
+                    emotion_alpha=safe_emo_alpha,
+                    defer_time_stretch=defer_stretch,
+                )
             trimmed = trim_silence(raw_wave, sr)
             if trimmed.size == 0:
                 return None

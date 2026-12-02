@@ -193,6 +193,11 @@ class AppSettings(BaseSettings):
     enable_speech_enhancer: bool = Field(default=False)
     speech_enhancer_model: str = Field(default="MossFormer2_SE_48K")
 
+    # GPU VRAM 유휴 자동 회수(Idle TTL) 설정 (0=비활성화)
+    gpu_idle_ttl_sec: float = Field(default=180.0, ge=0.0, le=3600.0)
+    gpu_aux_idle_ttl_sec: float = Field(default=60.0, ge=0.0, le=1800.0)
+    gpu_idle_check_interval_sec: float = Field(default=15.0, ge=1.0, le=120.0)
+
     # 키프레임 화면 텍스트 OCR / VLM 멀티모달 맥락 추출 → 자동 용어집·핫워드 주입 설정
     enable_visual_context_extraction: bool = Field(default=True)
     visual_context_backend: str = Field(default="auto")  # auto | rapidocr | vlm

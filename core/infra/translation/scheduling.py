@@ -30,6 +30,7 @@ class TranslationScheduler:
         self._sequence = 0
         self._completed = 0
         self._wait_ms = 0.0
+        self._last_activity_at = time.monotonic()
 
     @contextmanager
     def acquire(self, priority: int = BATCH, cancel_check: Optional[Callable[[], bool]] = None):
@@ -38,12 +39,14 @@ class TranslationScheduler:
             reentrant = bool(self._active and self._owner_tid == tid)
             if reentrant:
                 self._depth += 1
+                self._last_activity_at = time.monotonic()
         if reentrant:
             try:
                 yield
             finally:
                 with self._cond:
                     self._depth = max(1, self._depth - 1)
+                    self._last_activity_at = time.monotonic()
             return
 
         started = time.monotonic()
@@ -63,6 +66,7 @@ class TranslationScheduler:
                         self._active = True
                         self._owner_tid = tid
                         self._depth = 1
+                        self._last_activity_at = time.monotonic()
                         self._wait_ms += (time.monotonic() - started) * 1000
                         break
                     self._cond.wait(timeout=0.1)
@@ -77,6 +81,7 @@ class TranslationScheduler:
         finally:
             with self._cond:
                 self._depth -= 1
+                self._last_activity_at = time.monotonic()
                 if self._depth <= 0:
                     self._depth = 0
                     self._owner_tid = None
@@ -88,7 +93,8 @@ class TranslationScheduler:
         with self._cond:
             return {"active": self._active, "waiting": len(self._waiting),
                     "foreground_waiting": sum(p == LIVE for p, _ in self._waiting),
-                    "completed": self._completed, "queue_wait_ms": round(self._wait_ms, 1)}
+                    "completed": self._completed, "queue_wait_ms": round(self._wait_ms, 1),
+                    "last_activity_at": self._last_activity_at}
 
 
 class ScheduledTranslator(TranslatorInterface):

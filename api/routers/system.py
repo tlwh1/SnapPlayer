@@ -234,6 +234,7 @@ def system_status() -> dict[str, Any]:
         "languages": LANGUAGE_MAP,
         "auto_routing": build_auto_routing_summary(settings),
         "translation_resources": srv.shared_translator_registry.scheduler.snapshot(),
+        "gpu_idle_reclaimer": srv.gpu_idle_reclaimer.snapshot(),
         "defaults": {
             "asr_backend": settings.default_asr_backend,
             "asr_preset": settings.default_asr_preset,

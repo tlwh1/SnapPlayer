@@ -765,6 +765,15 @@ class VocalSeparatorRegistry:
             },
         ]
 
+    def has_loaded_models(self) -> bool:
+        """현재 GPU/메모리에 적재된 음원 분리 모델(HTDemucs/RoFormer)이 있는지 반환합니다."""
+        return (
+            getattr(self._htdemucs, "_model", None) is not None
+            or getattr(self._roformer, "_separator", None) is not None
+        )
+
     def unload_all(self) -> None:
-        self._htdemucs.unload()
-        self._roformer.unload()
+        if getattr(self._htdemucs, "_model", None) is not None:
+            self._htdemucs.unload()
+        if getattr(self._roformer, "_separator", None) is not None:
+            self._roformer.unload()

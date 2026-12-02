@@ -79,6 +79,7 @@ class LivePlayerManager:
         self._sessions: dict[str, "LivePlayerSession"] = {}
         self._previous_source_snapshots: dict[str, dict[str, Any]] = {}
         self._dub_duration_predictor: Optional[Callable[[str], Optional[float]]] = None
+        self._last_activity_at: float = time.monotonic()
 
     def set_dub_duration_predictor(
         self,
@@ -364,7 +365,7 @@ class LivePlayerManager:
         """현재 GPU 추론·스트리밍 작업을 수행 중인 플레이어 세션 여부를 반환합니다."""
         with self._lock:
             sessions = list(self._sessions.values())
-        return any(
+        active = any(
             not s.stop_flag
             and s.status
             in (
@@ -374,6 +375,33 @@ class LivePlayerManager:
             )
             for s in sessions
         )
+        if active:
+            self.touch_activity()
+        return active
+
+    def touch_activity(self) -> None:
+        """플레이어 GPU 파이프라인 마지막 활동 시각을 갱신합니다."""
+        with self._lock:
+            self._last_activity_at = time.monotonic()
+
+    def last_activity_monotonic(self) -> float:
+        """플레이어 파이프라인이 마지막으로 활동한 단조 시각(monotonic)을 반환합니다."""
+        with self._lock:
+            return float(self._last_activity_at)
+
+    def should_keep_gpu_warm(self) -> bool:
+        """활성 작업 중이거나 일시정지 없이 선행 버퍼를 소비 중인 세션이 있으면 True를 반환합니다."""
+        if self.has_active_work():
+            return True
+        with self._lock:
+            sessions = list(self._sessions.values())
+        for s in sessions:
+            if s.stop_flag:
+                continue
+            if s.status == LiveSessionStatus.PAUSED_LOOKAHEAD and not bool(getattr(s, "is_paused", False)):
+                self.touch_activity()
+                return True
+        return False
 
     def unload_models(self) -> None:
         """플레이어 레지스트리에 캐싱된 ASR/번역 GPU 모델을 해제합니다."""

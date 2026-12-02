@@ -146,6 +146,7 @@ from core.runtime_env import (
     release_cuda_memory,
 )
 from core.service.batch_queue_service import BatchQueueManager
+from core.service.gpu_idle_reclaimer import GpuIdleReclaimer
 from core.service.lexicon_service import LexiconService, set_default_lexicon_service
 from core.service.live_player_service import LivePlayerManager
 from core.service.model_manager_service import ModelStorageService
@@ -356,6 +357,19 @@ model_manager = ModelStorageService(
     settings,
     unload_hook=_unload_all_cached_models,
     busy_check=_is_processing_busy,
+)
+gpu_idle_reclaimer = GpuIdleReclaimer(
+    translator_registry=shared_translator_registry,
+    asr_registry=shared_asr_registry,
+    tts_registry=tts_registry,
+    tts_service=tts_dubbing_service,
+    vocal_separator_registry=vocal_separator_registry,
+    vocal_separation_service=vocal_separation_service,
+    player_manager=player_manager,
+    busy_check=_is_processing_busy,
+    primary_ttl_sec=settings.gpu_idle_ttl_sec,
+    aux_ttl_sec=settings.gpu_aux_idle_ttl_sec,
+    check_interval_sec=settings.gpu_idle_check_interval_sec,
 )
 summary_repo = SqliteSummaryRepository(settings.resolve_path(settings.summary_db_path))
 chapter_repo = SqliteChapterRepository(settings.resolve_path(settings.chapter_db_path))
@@ -584,6 +598,7 @@ def _shutdown_resources() -> None:
         if _RESOURCES_ALREADY_SHUTDOWN:
             return
         _RESOURCES_ALREADY_SHUTDOWN = True
+    gpu_idle_reclaimer.stop(timeout=1.5)
     batch_queue_manager.cancel_all(active_job_canceller=_cancel_job_by_id)
     with JOBS_LOCK:
         jobs = list(JOBS.values())
@@ -604,8 +619,9 @@ def _run_graceful_shutdown_sequence() -> None:
     """데스크톱 앱 종료 시 UI가 단계를 추적할 수 있도록 서버 리소스를 순서대로 정리합니다."""
     global _RESOURCES_ALREADY_SHUTDOWN
     try:
-        # 1단계: 활성 재생 세션·자막 상태 저장 및 SSE 스트림 종료 통지
+        # 1단계: 유휴 GPU 감시 중단·활성 재생 세션·자막 상태 저장 및 SSE 스트림 종료 통지
         _update_shutdown_step("saving", "running", "재생 위치 및 자막 작업 저장 중…")
+        gpu_idle_reclaimer.stop(timeout=1.5)
         active_sessions = len(player_manager.get_active_session_ids())
         _notify_all_sse_shutdown()
         player_stopped = player_manager.stop_all(timeout=3.0)
@@ -718,6 +734,7 @@ async def lifespan(_app: FastAPI):
             await asyncio.to_thread(_prune_startup_caches)
         except Exception as exc:
             logger.debug("시작 시 캐시 자동 정리 생략: %s", exc)
+        gpu_idle_reclaimer.start()
         yield
     finally:
         _notify_all_sse_shutdown()

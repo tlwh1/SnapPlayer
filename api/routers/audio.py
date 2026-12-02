@@ -40,21 +40,20 @@ def start_vocal_separation(req: VocalSeparationStartRequest) -> dict[str, Any]:
     raw_source: Optional[str] = (req.video_path or "").strip() or None
     media_identity = raw_source or ""
     source_resolver = None
+    sess = srv.player_manager.get_session(req.session_id) if req.session_id else None
 
-    if req.session_id:
-        sess = srv.player_manager.get_session(req.session_id)
-        if sess is not None:
-            media_identity = str(getattr(sess.options, "source_url", "") or getattr(sess.options, "video_path", "") or media_identity)
-            active_src_fn = getattr(sess, "_active_audio_source", None)
-            if callable(active_src_fn):
-                try:
-                    resolved = active_src_fn()
-                    if resolved:
-                        raw_source = str(resolved)
-                except Exception:
-                    pass
-            if not raw_source:
-                raw_source = str(getattr(sess.options, "audio_source_url", "") or getattr(sess.options, "video_path", "") or "")
+    if sess is not None:
+        media_identity = str(getattr(sess.options, "source_url", "") or getattr(sess.options, "video_path", "") or media_identity)
+        active_src_fn = getattr(sess, "_active_audio_source", None)
+        if callable(active_src_fn):
+            try:
+                resolved = active_src_fn()
+                if resolved:
+                    raw_source = str(resolved)
+            except Exception:
+                pass
+        if not raw_source:
+            raw_source = str(getattr(sess.options, "audio_source_url", "") or getattr(sess.options, "video_path", "") or "")
 
     if not raw_source:
         raise HTTPException(status_code=400, detail="음원 분리를 실행할 영상 경로 또는 활성 session_id가 필요합니다.")
@@ -78,21 +77,19 @@ def start_vocal_separation(req: VocalSeparationStartRequest) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail=f"영상/오디오 파일을 찾을 수 없습니다: {raw_source}")
 
     speech_intervals: Optional[list[tuple[float, float]]] = None
-    if req.session_id:
-        sess = srv.live_player_manager.get_session(req.session_id)
-        if sess is not None:
-            try:
-                snap = sess.get_status()
-                if str(snap.get("status") or "").lower() == "completed":
-                    segs = getattr(sess, "_segments", None) or []
-                    if segs:
-                        speech_intervals = [
-                            (float(s.start_sec), float(s.end_sec))
-                            for s in segs
-                            if float(getattr(s, "end_sec", 0.0)) > float(getattr(s, "start_sec", 0.0))
-                        ]
-            except Exception:
-                speech_intervals = None
+    if sess is not None:
+        try:
+            snap = sess.get_status()
+            if str(snap.get("status") or "").lower() == "completed":
+                segs = getattr(sess, "_segments", None) or []
+                if segs:
+                    speech_intervals = [
+                        (float(s.start_sec), float(s.end_sec))
+                        for s in segs
+                        if float(getattr(s, "end_sec", 0.0)) > float(getattr(s, "start_sec", 0.0))
+                    ]
+        except Exception:
+            speech_intervals = None
 
     try:
         state = srv.vocal_separation_service.start_separation(

@@ -149,10 +149,21 @@ class VocalSeparationService:
         self._progressive_preview_sec = max(1.0, float(progressive_preview_sec))
         self._lock = threading.RLock()
         self._jobs: dict[str, _SeparationJobState] = {}
+        self._last_activity_at: float = time.monotonic()
 
     @property
     def registry(self) -> VocalSeparatorRegistry:
         return self._registry
+
+    def has_active_jobs(self) -> bool:
+        """현재 실행 또는 대기 중인 보컬 분리 작업이 있는지 반환합니다."""
+        with self._lock:
+            return any(j.status in ("queued", "running", "partial") for j in self._jobs.values())
+
+    def last_activity_monotonic(self) -> float:
+        """마지막으로 보컬 분리 작업이 수행·완료된 단조 시각(monotonic)을 반환합니다."""
+        with self._lock:
+            return float(self._last_activity_at)
 
     @staticmethod
     def build_stem_id(
@@ -618,6 +629,7 @@ class VocalSeparationService:
         def _worker() -> None:
             worker_t0 = time.monotonic()
             with self._lock:
+                self._last_activity_at = worker_t0
                 if _is_cancelled():
                     job.status = "cancelled"
                     job.is_partial = False
@@ -1076,6 +1088,8 @@ class VocalSeparationService:
                     job.error = str(exc)
                     job.updated_at = time.time()
             finally:
+                with self._lock:
+                    self._last_activity_at = time.monotonic()
                 shutil.rmtree(full_dir, ignore_errors=True)
                 shutil.rmtree(preview_dir, ignore_errors=True)
                 for tmp_f in (src_wav, preview_wav):

@@ -135,6 +135,7 @@ from core.infra.translation.register_consistency import (
     format_bilingual_context_entry,
 )
 from core.infra.translation.register_policy import decide_auto_register_from_media
+from core.infra.translation.short_utterance_bypass import lookup_short_utterance_translation
 from core.infra.translation.terminology_ko import (
     correct_korean_translation_calques,
     extract_custom_glossary_keys,
@@ -331,6 +332,7 @@ class LivePlayerSession:
         ] = Queue(maxsize=8)
         self._tier2_worker: Optional[threading.Thread] = None
         self._warmup_thread: Optional[threading.Thread] = None
+        self._warmup_lock = threading.Lock()
         self._speaker_backfill_thread: Optional[threading.Thread] = None
         self._auto_glossary_thread: Optional[threading.Thread] = None
         self._auto_glossary_text: str = ""
@@ -1983,6 +1985,82 @@ class LivePlayerSession:
             )
             self._tier2_worker = worker
             worker.start()
+
+    def _maybe_start_lazy_warmup(
+        self,
+        translator: Any,
+        *,
+        source_lang_hint: Optional[str] = None,
+        sample_segments: Optional[list[AsrSegment]] = None,
+    ) -> bool:
+        """비동일언어·비바이패스 실제 발화가 확인됐을 때만 로컬 LLM을 백그라운드 지연 기동합니다."""
+        if self.stop_flag or translator is None:
+            return False
+        warmup_fn = getattr(translator, "warmup", None)
+        if not callable(warmup_fn):
+            return False
+        if getattr(translator, "translator_id", "") != "llm_local":
+            return False
+        if bool(getattr(translator, "is_loaded", True)):
+            return False
+
+        raw_src = (source_lang_hint or self.detected_language or self.options.source_lang or "").strip().lower()
+        eff_tgt = self._effective_target_lang(raw_src or self.detected_language)
+        if is_same_language_passthrough(raw_src, eff_tgt, sample_segments):
+            return False
+
+        if sample_segments:
+            allow_short_bypass = not bool(self.options.reflection_pass)
+            eff_glossary = self._effective_glossary(source_texts=[s.text for s in sample_segments])
+            reg_hint = getattr(self._register_tracker, "preferred_register", "auto")
+            needs_llm = False
+            for seg in sample_segments:
+                seg_src = (getattr(seg, "language", "") or raw_src or "").strip().lower()
+                seg_tgt = self._effective_target_lang(seg_src or self.detected_language)
+                if is_same_language_passthrough(seg_src, seg_tgt, [seg]):
+                    continue
+                if allow_short_bypass and lookup_short_utterance_translation(
+                    seg.text,
+                    source_lang=seg_src,
+                    target_lang=seg_tgt,
+                    register=reg_hint,
+                    glossary=eff_glossary,
+                ) is not None:
+                    continue
+                needs_llm = True
+                break
+            if not needs_llm:
+                return False
+
+        gpu_info = get_gpu_status(refresh=False)
+        if not (
+            gpu_info.total_vram_mb >= 12000
+            or self.options.device == "cpu"
+            or not gpu_info.cuda_available
+        ):
+            return False
+
+        with self._warmup_lock:
+            if self.stop_flag or bool(getattr(translator, "is_loaded", True)):
+                return False
+            if self._warmup_thread is not None and self._warmup_thread.is_alive():
+                return False
+
+            def _safe_warmup() -> None:
+                try:
+                    if not self.stop_flag:
+                        warmup_fn()
+                except Exception as w_exc:
+                    logger.debug("번역기 백그라운드 지연 기동 보류(청크 번역 시 재시도): %s", w_exc)
+
+            t_warm = threading.Thread(
+                target=_safe_warmup,
+                name=f"live-warmup-{self.session_id}",
+                daemon=True,
+            )
+            self._warmup_thread = t_warm
+            t_warm.start()
+            return True
 
     def _enqueue_tier2(
         self,
@@ -3640,37 +3718,8 @@ class LivePlayerSession:
                 )
             )
 
-            # 첫 청크 오디오 추출/ASR과 동시에 로컬 LLM(llama-server)을 백그라운드 사전 기동하여 초기 지연 단축
-            # 단, 명시적 동일 언어(예: 한국어 영상 → 한국어 자막)는 번역을 건너뛰므로 LLM 기동을 생략
-            warmup_fn = getattr(translator, "warmup", None)
-            eff_explicit_tgt = self._effective_target_lang(self.options.source_lang)
-            same_explicit_lang = is_same_language_passthrough(self.options.source_lang, eff_explicit_tgt)
-            if (
-                not same_explicit_lang
-                and callable(warmup_fn)
-                and getattr(translator, "translator_id", "") == "llm_local"
-                and not bool(getattr(translator, "is_loaded", True))
-            ):
-                gpu_info = get_gpu_status(refresh=False)
-                if (
-                    gpu_info.total_vram_mb >= 12000
-                    or self.options.device == "cpu"
-                    or not gpu_info.cuda_available
-                ):
-                    def _safe_warmup() -> None:
-                        try:
-                            if not self.stop_flag:
-                                warmup_fn()
-                        except Exception as w_exc:
-                            logger.debug("번역기 백그라운드 사전 기동 보류(청크 번역 시 재시도): %s", w_exc)
-
-                    t_warm = threading.Thread(
-                        target=_safe_warmup,
-                        name=f"live-warmup-{self.session_id}",
-                        daemon=True,
-                    )
-                    self._warmup_thread = t_warm
-                    t_warm.start()
+            # 로컬 LLM(llama-server)은 오디오 추출·언어 감지 전 무조건 기동하지 않고,
+            # 실제 비동일언어·비바이패스 발화 세그먼트가 처음 관측될 때 지연 기동(Lazy Spawn)한다.
 
             if nonblocking_yt_stream:
                 media_info = MediaInfo(
@@ -4632,6 +4681,11 @@ class LivePlayerSession:
                     chunk_emitted_count += 1
                     chunk_speech_chars += len(norm.text.strip())
                     _commit_chunk_detected_language()
+                    self._maybe_start_lazy_warmup(
+                        translator,
+                        source_lang_hint=norm.language or self.detected_language or effective_source_lang,
+                        sample_segments=[norm],
+                    )
                     asr_done_sec = max(asr_done_sec, min(float(plan.chunk_end), float(norm.end_sec)))
 
                     now_m = time.monotonic()
@@ -4743,6 +4797,11 @@ class LivePlayerSession:
                     chunk_emitted_count += 1
                     chunk_speech_chars += len(norm.text.strip())
                     _commit_chunk_detected_language()
+                    self._maybe_start_lazy_warmup(
+                        translator,
+                        source_lang_hint=norm.language or self.detected_language or effective_source_lang,
+                        sample_segments=[norm],
+                    )
                     asr_done_sec = max(asr_done_sec, min(float(plan.chunk_end), float(norm.end_sec)))
 
                     eff_ahead, paused, pb_pos = current_batch_context()
