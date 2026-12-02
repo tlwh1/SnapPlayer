@@ -1494,4 +1494,115 @@ def test_youtube_subtitle_fallback_and_full_language_summary(tmp_path: Path, mon
     assert extracted.segments[0].text == "こんにちは"
 
 
+def test_v052_review_p1_p2_bundle(tmp_path: Path, monkeypatch) -> None:
+    """P1(리비전 첫 수동 편집 보호·이어보기 target_lang 보존) 및 P2(ja/zh 무모델 데모·만료 artifact 410·프랑스어 소수점·2024 AI 독음·혼용 언어)를 일괄 검증한다."""
+    import server
+    from fastapi.testclient import TestClient
+    from config import AppSettings
+    from core.domain.models import SubtitleSegment
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+    from core.infra.translation.language_profiles import infer_segment_source_lang
+    from core.infra.translation.quantity_check import has_quantity_mismatch
+    from core.infra.tts.pronunciation_ko import normalize_ko_tts_pronunciation
+    from core.service.live.manager import LivePlayerManager
+    from core.service.live_player_service import LivePlayerOptions
+
+    # 1) P1: 재처리 세션에서 자동저장 전 첫 수동 편집도 base_key 원본 교정본을 덮어쓰지 않고, 이어보기 target_lang을 보존해야 함
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "state.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+    mgr = LivePlayerManager(settings, state_repo=repo)
+    vid = tmp_path / "sample.mp4"
+    vid.write_bytes(b"mp4")
+
+    orig_sess = mgr.create_session(LivePlayerOptions(video_path=vid, source_lang="en", target_lang="ko"), auto_start=False)
+    orig_sess.detected_language = "en"
+    orig_sess.duration_sec = 20.0
+    orig_sess._intervals.add(0.0, 20.0)
+    orig_sess._segments = [
+        SubtitleSegment(1, 0.5, 2.0, "Line one", "원래 교정 1", source_lang="en", target_lang="ko"),
+        SubtitleSegment(2, 2.5, 4.0, "Line two", "원래 교정 2", source_lang="en", target_lang="ko"),
+    ]
+    orig_sess._has_user_edits = True
+    orig_sess._persist_state(is_completed=True)
+    base_key = orig_sess._state_key
+
+    # 자동저장이 한 번도 도는 전 상태에서 바로 첫 수동 편집 실행
+    re_sess = mgr.create_session(
+        LivePlayerOptions(video_path=vid, source_lang="en", target_lang="ko", skip_saved_restore=True),
+        auto_start=False,
+    )
+    re_sess.detected_language = "en"
+    re_sess.duration_sec = 20.0
+    re_sess._intervals.add(0.0, 20.0)
+    re_sess._segments = [
+        SubtitleSegment(1, 0.5, 2.0, "Line one", "새 초벌 1", source_lang="en", target_lang="ko"),
+        SubtitleSegment(2, 2.5, 4.0, "Line two", "새 초벌 2", source_lang="en", target_lang="ko"),
+    ]
+    re_sess.patch_segments([{"index": 1, "translated_text": "새 리비전 교정 1"}])
+
+    preserved = repo.load(base_key)
+    assert preserved is not None
+    assert [s.translated_text for s in preserved.segments] == ["원래 교정 1", "원래 교정 2"]
+    rev_saved = repo.load(f"{base_key}::rev-{re_sess.session_id}")
+    assert rev_saved is not None
+    assert [s.translated_text for s in rev_saved.segments] == ["새 리비전 교정 1", "새 초벌 2"]
+
+    # 다른 출력 언어(ja) 설정으로 이전 한국어 교정본(base_key) 이어보기 후 재저장해도 target_lang == "ko" 유지
+    resume_sess = mgr.create_session(
+        LivePlayerOptions(video_path=vid, source_lang="en", target_lang="ja", resume_state_key=base_key),
+        auto_start=False,
+    )
+    resume_sess._restore_saved_state()
+    resume_sess._persist_state(is_completed=True)
+    reloaded = repo.load(base_key)
+    assert reloaded is not None and reloaded.target_lang == "ko"
+
+    # 2) P2 #1: ja 출력 설정 + prefer_target_subtitle=True로 한/영 데모 .smi 로드 시 번역기 호출 없이 5문장 즉시 로드
+    repo_root = Path(__file__).resolve().parent.parent
+    demo_smi = repo_root / "ui" / "samples" / "snapplayer-demo.smi"
+    demo_sess = mgr.create_session(
+        LivePlayerOptions(
+            video_path=vid,
+            source_lang="en",
+            target_lang="ja",
+            prefer_target_subtitle=True,
+            custom_subtitle_path=demo_smi,
+            custom_subtitle_name="snapplayer-demo.smi",
+        ),
+        auto_start=False,
+    )
+    # 번역기 없이도 _try_extract_existing_subtitles가 already_translated=True 반환해야 함
+    extracted_demo = demo_sess._try_extract_existing_subtitles(vid)
+    assert extracted_demo is not None
+    assert extracted_demo.already_translated is True
+    assert len(extracted_demo.pretranslated_segments) >= 5
+
+    # 3) P2 #2: 만료 또는 미존재 artifact_id 요청은 200 폴백 대신 HTTP 410 반환
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    monkeypatch.setattr(server.player_manager, "get_session", lambda sid: orig_sess if sid == "art-sess" else None)
+    monkeypatch.setattr(server.settings, "temp_dir", tmp_path / "srv_tmp")
+    r_sub_410 = client.get("/api/player/sessions/art-sess/download/srt?artifact_id=expired123")
+    assert r_sub_410.status_code == 410
+    r_mux_410 = client.get("/api/player/sessions/art-sess/download-muxed?container=mp4&artifact_id=expired123")
+    assert r_mux_410.status_code == 410
+
+    # 4) P2 #5 & 다국어·TTS 독음 정밀화
+    assert has_quantity_mismatch("0,125 kg", "0.125 kg", "fr", "en") is False
+    assert has_quantity_mismatch("0,125 kg", "125 kg", "fr", "en") is True
+    assert has_quantity_mismatch("1\u202f500 mètres", "1,500 meters", "fr", "en") is False
+    assert has_quantity_mismatch("1\u202f500 mètres", "500 meters", "fr", "en") is True
+    assert infer_segment_source_lang("Voy al cine.", chunk_source_lang="mixed") == "es"
+    assert infer_segment_source_lang("The annual meetup is in Zürich.", chunk_source_lang="auto") == "en"
+    assert normalize_ko_tts_pronunciation("2024 YR4") == "이영이사 와이알 사"
+    assert "와이알" not in normalize_ko_tts_pronunciation("2024 AI 산업")
+    assert "에이아이" in normalize_ko_tts_pronunciation("2024 AI 산업")
+
+
+
 

@@ -67,7 +67,7 @@ def test_dynamic_hud_buttons_lock_width_to_prevent_layout_shift() -> None:
         r"\.quick-profile-btn\s*\{[^}]*\bwidth\s*:",
     ):
         assert re.search(selector, style_css, flags=re.S), f"고정폭 레이아웃 시프트 방지 규칙이 누락되었습니다: {selector}"
-    assert 'id="liveHudTtsLabel">한국어 더빙<' in index_html
+    assert re.search(r'id="liveHudTtsLabel"[^>]*>한국어 더빙<', index_html)
 
     # HUD 더빙 상태 라벨은 5자 이하의 균일한 짧은 문자열을 유지해야 함
     _, _, tail = tts_dubber_js.partition("function resolveMinimalDubHudState")

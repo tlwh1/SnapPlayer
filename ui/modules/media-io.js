@@ -25,6 +25,20 @@ function updateTranslatorFields() {
   el("batchLocalModelBox")?.classList.toggle("hidden", mode !== "llm_local");
 }
 
+function _ioTr(key, fallback, vars = null) {
+  const fn = window.SnapI18n?.t;
+  if (typeof fn === "function") {
+    const out = fn(key, vars);
+    if (out && out !== key) return out;
+  }
+  if (vars && typeof vars === "object" && typeof fallback === "string") {
+    let txt = fallback;
+    for (const [k, v] of Object.entries(vars)) txt = txt.replaceAll(`{${k}}`, String(v ?? ""));
+    return txt;
+  }
+  return fallback;
+}
+
 function renderLocalModelOptions() {
   const models = (state.modelsData?.models || []).filter(
     (m) => m.category === "llm" && m.preset_id !== "summary_sidecar"
@@ -48,7 +62,13 @@ function renderLocalModelOptions() {
     entries.forEach((m) => {
       const option = document.createElement("option");
       option.value = m.model_id;
-      option.textContent = `${m.title} · ${m.installed == null ? "기본 설정" : m.installed ? "설치됨" : "다운로드 필요"}`;
+      const statusLabel =
+        m.installed == null
+          ? _ioTr("mediaIo.defaultConfig", "기본 설정")
+          : m.installed
+          ? _ioTr("mediaIo.installed", "설치됨")
+          : _ioTr("mediaIo.downloadNeeded", "다운로드 필요");
+      option.textContent = `${m.title} · ${statusLabel}`;
       option.disabled = m.installed === false && m.model_id !== state.localLlmModel;
       select.appendChild(option);
     });
@@ -56,7 +76,10 @@ function renderLocalModelOptions() {
   }
   const selected = models.find((m) => m.model_id === state.localLlmModel);
   const size = selected?.installed_gb || selected?.approx_gb;
-  const hint = `${size ? `모델 파일 약 ${size} GB. ` : ""}모델을 바꾸면 다음 자막 작업부터 적용합니다.${selected && !selected.installed ? " 먼저 모델을 다운로드하세요." : ""}`;
+  const sizePrefix = size ? _ioTr("mediaIo.modelSizePrefix", "모델 파일 약 {size} GB. ", { size }) : "";
+  const changeHint = _ioTr("mediaIo.modelChangeHint", "모델을 바꾸면 다음 자막 작업부터 적용합니다.");
+  const dlFirst = selected && !selected.installed ? _ioTr("mediaIo.downloadFirst", " 먼저 모델을 다운로드하세요.") : "";
+  const hint = `${sizePrefix}${changeHint}${dlFirst}`;
   if (el("playerLocalModelHint")) {
     el("playerLocalModelHint").textContent = hint;
   }
@@ -81,7 +104,7 @@ function localTranslationModelReady(backend) {
   const model = state.modelsData?.models?.find((m) => m.model_id === state.localLlmModel);
   if (backend !== "llm_local" || !model || model.installed !== false) return true;
   openModelManagerModal();
-  setModelNotice("선택한 번역 모델을 먼저 다운로드한 뒤 자막 생성을 시작하세요.", true);
+  setModelNotice(_ioTr("mediaIo.downloadBeforeStart", "선택한 번역 모델을 먼저 다운로드한 뒤 자막 생성을 시작하세요."), true);
   return false;
 }
 

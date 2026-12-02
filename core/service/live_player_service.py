@@ -2951,6 +2951,23 @@ class LivePlayerSession:
                 source_lang=self.options.source_lang,
                 target_lang=self._effective_target_lang(self.detected_language),
             )
+            if (
+                extracted_custom is not None
+                and not extracted_custom.already_translated
+                and bool(getattr(self.options, "prefer_target_subtitle", False))
+                and cpath.suffix.lower() in {".smi", ".sami"}
+                and len(getattr(extracted_custom, "available_languages", ()) or ()) >= 2
+            ):
+                avail = tuple(extracted_custom.available_languages)
+                fallback_tgt = "ko" if "ko" in avail else avail[-1]
+                re_extracted = parse_subtitle_file_to_extracted(
+                    cpath,
+                    display_name=cname,
+                    source_lang=self.options.source_lang,
+                    target_lang=fallback_tgt,
+                )
+                if re_extracted is not None and re_extracted.already_translated:
+                    extracted_custom = re_extracted
             if extracted_custom is None or not extracted_custom.segments:
                 raise RuntimeError(f"선택한 자막 파일({cname})에서 유효한 자막 문장을 읽지 못했습니다.")
             with self._cond:

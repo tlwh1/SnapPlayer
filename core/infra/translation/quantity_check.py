@@ -20,7 +20,7 @@ for tens, word in enumerate("twenty thirty forty fifty sixty seventy eighty nine
     _EN[word] = tens * 10
     _EN.update({f"{word} {one}": tens * 10 + n for n, one in enumerate(_EN_WORDS[1:10], 1)})
 _KO = {form(n): n for n in range(100) for form in (int_to_native_ko, int_to_sino_ko)}
-_DIGITS = r"[+-]?(?:\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)"
+_DIGITS = r"[+-]?(?:\d{1,3}(?:[.,\s]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
 _EN_NUM = rf"(?:{_DIGITS}|{_choices(_EN).replace(re.escape(' '), '[ -]')})"
 _KO_NUM = rf"(?:{_DIGITS}|{_choices(_KO)})"
 # All aliases within a dimension share a base unit.
@@ -94,16 +94,18 @@ _PARSERS = {
 def _number(raw: str, words: dict[str, int], *, lang: str = "") -> Decimal | None:
     if raw[0].isalpha():
         return Decimal(words[raw.replace("-", " ")])
-    cleaned = raw.strip()
+    cleaned = re.sub(r"\s+", "", raw.strip())
     is_eu = lang in {"es", "fr", "de"}
     if "," in cleaned and "." not in cleaned:
         parts = cleaned.split(",")
-        # 다중 쉼표("1,200,000")는 천단위 구분자로 제거; 단일 쉼표는 소수점/천단위 판별
+        # 다중 쉼표("1,200,000")는 천단위 구분자로 제거; 프랑스어 소수점·유럽권 0,xxx·비-3자리 소수는 '.'으로 정규화
         if len(parts) > 2 and all(len(p) == 3 for p in parts[1:]):
             cleaned = cleaned.replace(",", "")
-        elif is_eu and (len(parts) != 2 or len(parts[1]) != 3):
-            cleaned = cleaned.replace(",", ".")
-        elif len(parts) == 2 and len(parts[1]) != 3:
+        elif len(parts) == 2 and (
+            lang == "fr"
+            or (is_eu and (len(parts[1]) != 3 or parts[0].lstrip("+-") == "0"))
+            or len(parts[1]) != 3
+        ):
             cleaned = cleaned.replace(",", ".")
         else:
             cleaned = cleaned.replace(",", "")

@@ -140,7 +140,7 @@ function renderModelBundlePanels(data) {
   const lite = bundles.find((b) => b.bundle_id === "lite");
   const bundleState = data?.bundle_state || {};
   const isDownloading = bundleState.state === "downloading";
-  const isEn = window.SnapI18n?.getUiLang?.() === "en";
+  const isEn = (window.SnapI18n?.getUiLang?.() || "ko") !== "ko";
   const vramMb = Number(state.gpu?.total_vram_mb || 0);
   const preferLite = vramMb > 0 && vramMb <= 8700;
   const recommended = preferLite && lite ? lite : (std || lite);

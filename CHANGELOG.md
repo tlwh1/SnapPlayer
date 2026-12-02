@@ -8,9 +8,20 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 ## [Unreleased]
 
 ### 추가 (Added)
+- **확장형 다국어 로케일 레지스트리(`SnapI18n`) 및 영문 UI 전수 보완** ([`ui/modules/i18n.js`](ui/modules/i18n.js), [`ui/locales/ko.js`](ui/locales/ko.js), [`ui/locales/en.js`](ui/locales/en.js), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`ui/modules/media-io.js`](ui/modules/media-io.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/modules/model-manager.js`](ui/modules/model-manager.js), [`tests/test_i18n.cjs`](tests/test_i18n.cjs), [`tests/test_review_p1_p2_ui.cjs`](tests/test_review_p1_p2_ui.cjs), [`tests/test_dist_packaging.py`](tests/test_dist_packaging.py)):
+  - 단일 거대 `ui/modules/i18n.js` 내장 사전을 코어 레지스트리(`registerLocale`, `getSupportedLocales`, `onChange`, `[data-i18n-locale-select]` 자동 구성, 비한국어 로케일의 영어 우선 폴백)와 개별 로케일 팩(`ui/locales/ko.js`, `ui/locales/en.js`) 구조로 분리해 신규 언어 팩 추가 시 코어 수정 없이 확장할 수 있도록 개편했습니다.
+  - 설정 모달 전체 탭(`일반`, `자막·번역`, `자막 모양`, `AI 더빙`, `모델·저장 공간`, `단축키`), 상단 헤더/드롭다운, 하단 HUD·믹서·파일/세션 상태 문자열과 동적 요약·툴팁을 `ko`/`en` 전면 현지화하고 `snapplayer:langchange` 실시간 재동기화를 연결했습니다.
 - **무모델(`0 GB`) 원클릭 내장 인터랙티브 데모 & README/랜딩 워크플로우 GIF** ([`ui/samples/snapplayer-demo.mp4`](ui/samples/snapplayer-demo.mp4), [`ui/samples/snapplayer-demo.smi`](ui/samples/snapplayer-demo.smi), [`api/routers/media.py`](api/routers/media.py), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/modules/i18n.js`](ui/modules/i18n.js), [`docs/images/demo-workflow.gif`](docs/images/demo-workflow.gif), [`README.md`](README.md), [`README.ko.md`](README.ko.md), [`README.ja.md`](README.ja.md), [`docs/SETUP.md`](docs/SETUP.md), [`docs/index.html`](docs/index.html)):
   - AI 모델을 다운로드하지 않은 `0 GB` 초기 상태에서도 빈 화면의 **`샘플 체험 (0 GB)`**(`#emptyDemoBtn`) 클릭 또는 기존 한/영 `.smi`/`.srt` 사이드카 포함 로컬 영상 열기 시 모델 설치 모달에 막히지 않고 즉시 이중 자막 오버레이·문장 클릭 이동·인라인 번역 교정·`A-B` 쉐도잉을 체험할 수 있도록 `GET /api/media/demo-sample` 및 사이드카 프리체크 우회를 추가했습니다.
   - 개인정보·OS 크롬을 배제하고 순수 앱 영역만 담은 실제 워크플로우 GIF(`docs/images/demo-workflow.gif`)를 생성해 다국어 `README`와 GitHub Pages 히어로 섹션에 반영했습니다.
+
+### 수정 (Fixed)
+- **v0.5.2 리뷰 후속 P1·P2 및 다국어/런처 정밀 보완** ([`core/service/live/state_persistence.py`](core/service/live/state_persistence.py), [`core/service/live_player_service.py`](core/service/live_player_service.py), [`api/routers/player.py`](api/routers/player.py), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js), [`core/infra/translation/quantity_check.py`](core/infra/translation/quantity_check.py), [`core/infra/tts/pronunciation_ko.py`](core/infra/tts/pronunciation_ko.py), [`core/infra/translation/language_profiles.py`](core/infra/translation/language_profiles.py), [`start_snapplayer.bat`](start_snapplayer.bat)):
+  - **P1**: 재처리 세션에서 주기적 자동저장이 돌기 전 첫 수동 편집(`patch_segments`)에서도 기존 `base_key` 사용자 교정본을 덮어쓰지 않도록 리비전 키를 고정(`_pinned_revision_key`)하고, 다른 출력 언어 설정에서 과거 교정본을 이어볼 때 저장 `target_lang`(`_restored_target_lang`)이 변질되지 않도록 보존했습니다.
+  - **P2**: 일본어·중국어(`ja`/`zh`) 출력 환경에서도 로컬 번역 모델 없이 `0 GB` 한/영 `.smi` 데모가 즉시 동작하도록 세션 전용 `sourceLangOverride`/`targetLangOverride` 및 `.smi` 이중 자막 자동 재파싱을 적용했습니다.
+  - **P2**: 만료되었거나 존재하지 않는 `artifact_id` 다운로드/병합 요청 시 최신 산출물 `200` 폴백 대신 HTTP `410`을 엄격 반환하도록 수정했습니다.
+  - **P2**: 유튜브 공식 자막 선택 시 자동 자막 폴백(`allowAutoCaptions: true`)을 허용하고, `livePlaybackToken`·`hideYouTubeBootOverlay()` 소유권 가드를 분리해 다른 영상 모달 취소 후에도 기존 영상의 공식 더빙 원음 복구가 유지되며, `?t=78s`/`&start=`/`#t=` 시작 시점이 URL 정규화 후에도 `start_sec`과 초기 시크에 보존되도록 개선했습니다.
+  - 프랑스어 소수점(`0,125 kg`)·공백 천단위(`1 500 mètres`) 수량 검증, `2024 AI 산업` 연도 소행성 TTS 오독 방지, `Voy al cine.`(`es`) 및 `The annual meetup is in Zürich.`(`en`) 언어 판별 정확도, `start_snapplayer.bat --console --no-restart` 플래그 전달을 수정했습니다.
 
 ### 개선 (Improved)
 - **영문 UI(`SnapI18n`) HUD·팝오버·메뉴 전수 보완 & 미디어 세션 경계 모듈화** ([`ui/index.html`](ui/index.html), [`ui/modules/i18n.js`](ui/modules/i18n.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`tests/test_review_p1_p2_ui.cjs`](tests/test_review_p1_p2_ui.cjs)):

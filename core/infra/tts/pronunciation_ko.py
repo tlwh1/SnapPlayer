@@ -350,7 +350,7 @@ _CELESTIAL_CATALOG_PREFIX_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_RIGHT}"
 )
 _ASTEROID_PROVISIONAL_RE = re.compile(
-    rf"{_TOKEN_BOUNDARY_LEFT}((?:19|20)\d{{2}})\s+([A-Z]{{2}})(\d{{0,4}}){_TOKEN_BOUNDARY_RIGHT}"
+    rf"{_TOKEN_BOUNDARY_LEFT}((?:19|20)\d{{2}})\s+([A-Z]{{2}})(\d{{1,4}}){_TOKEN_BOUNDARY_RIGHT}"
 )
 _CELESTIAL_HD_STAR_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}(HD)\s*(\d{{4,6}})([b-h]){_TOKEN_BOUNDARY_RIGHT}"

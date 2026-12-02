@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import console_launcher as launcher
@@ -282,4 +283,14 @@ def test_restart_from_unlocked_orphan_server_takes_over_current_console(tmp_path
     assert rc == 0
     assert 9001 in killed
     assert started == [4900]
+
+
+def test_start_snapplayer_bat_console_no_restart_strips_console_flag():
+    bat_path = Path(__file__).resolve().parent.parent / "start_snapplayer.bat"
+    text = bat_path.read_text(encoding="utf-8")
+    assert 'set "CONSOLE_RESTART_FLAG=--restart"' in text
+    assert 'if /I "%~1"=="--console"' in text
+    assert 'if /I "%~1"=="--no-restart"' in text
+    assert "console_launcher.py %CONSOLE_RESTART_FLAG%%CONSOLE_EXTRA_ARGS%" in text
+
 

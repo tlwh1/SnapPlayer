@@ -3235,14 +3235,14 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
   assert.equal(sessionCalls[2].prefer_target_subtitle, false);
   assert.equal(sessionCalls[2].prefer_existing_subtitles, false);
 
-  // 3) 유튜버 공식 자막만 있는 경우 -> "유튜버 자막 사용" 선택 시 prefer_target_subtitle=true & allow_auto_captions=false
+  // 3) 유튜버 공식 자막만 있는 경우 -> "유튜버 자막 사용" 선택 시 prefer_target_subtitle=true & allow_auto_captions=true (공식 URL 실패 시 자동 자막 폴백 허용)
   await clickWhenModalOpen(confirmBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
   assert.match(dialogTitle.textContent, /유튜버 공식 자막 감지/);
   assert.equal(sessionCalls.length, 4);
   assert.equal(state.ytNativeDubActive, false);
   assert.equal(sessionCalls[3].prefer_existing_subtitles, true);
   assert.equal(sessionCalls[3].prefer_target_subtitle, true);
-  assert.equal(sessionCalls[3].allow_auto_captions, false);
+  assert.equal(sessionCalls[3].allow_auto_captions, true);
 
   // 4) 유튜버 공식 자막만 있는데 사용자가 "앱에서 직접 생성" 선택 시 ASR 경로로 생성(저장 DB 삭제 안 함)
   await clickWhenModalOpen(cancelBtn, ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSub12345"));
@@ -3258,7 +3258,7 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
   assert.equal(state.ytNativeDubActive, true);
   assert.equal(sessionCalls[5].prefer_existing_subtitles, true);
   assert.equal(sessionCalls[5].prefer_target_subtitle, true);
-  assert.equal(sessionCalls[5].allow_auto_captions, false);
+  assert.equal(sessionCalls[5].allow_auto_captions, true);
   assert.equal(sessionCalls[5].ignore_saved_state, false);
   assert.equal(sessionCalls[5].skip_saved_restore, true);
   assert.ok(String(pairedAudio.src || "").includes("audio_lang=ko"));

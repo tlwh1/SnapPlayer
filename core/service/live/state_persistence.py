@@ -42,6 +42,8 @@ class LiveStatePersistence:
         self._base_state_key: str = str(getattr(session, "_state_key", "") or "")
         self._protected_edit_base_checked: bool = False
         self._protected_edit_base_active: bool = False
+        self._pinned_revision_key: Optional[str] = None
+        self._restored_target_lang: Optional[str] = None
 
     def _same_media_target(self, saved_video_path: str) -> bool:
         s = self._s
@@ -65,8 +67,10 @@ class LiveStatePersistence:
 
     def _should_protect_existing_user_edits_locked(self) -> bool:
         s = self._s
-        if s._has_user_edits or s.options.ignore_saved_state:
+        if s.options.ignore_saved_state:
             return False
+        if self._pinned_revision_key:
+            return True
         rerun_mode = str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
         reprocess_mode = (
             bool(getattr(s.options, "skip_saved_restore", False))
@@ -83,6 +87,8 @@ class LiveStatePersistence:
             try:
                 existing = s._state_repo.load(base_key)
                 self._protected_edit_base_active = bool(existing and existing.has_user_edits)
+                if self._protected_edit_base_active:
+                    self._pinned_revision_key = f"{base_key}::rev-{s.session_id}"
             except Exception:
                 self._protected_edit_base_active = False
         return self._protected_edit_base_active
@@ -230,6 +236,9 @@ class LiveStatePersistence:
                 and effective_saved.detected_language not in ("", "auto", "mixed")
             ):
                 s._locked_source_lang = effective_saved.detected_language
+        restored_tgt = str(getattr(effective_saved, "target_lang", "") or "").strip()
+        if restored_tgt:
+            self._restored_target_lang = restored_tgt
         for iv_s, iv_e in effective_saved.intervals:
             s._intervals.add(iv_s, iv_e)
             if hasattr(s, "_asr_intervals"):
@@ -362,7 +371,7 @@ class LiveStatePersistence:
             playback_sec=float(s.playback_sec),
             detected_language=s.detected_language,
             source_lang=eff_saved_src,
-            target_lang=s._effective_target_lang(s.detected_language),
+            target_lang=self._restored_target_lang or s._effective_target_lang(s.detected_language),
             intervals=intervals,
             segments=segments,
             is_completed=comp_flag,
@@ -495,7 +504,8 @@ class LiveStatePersistence:
                 try:
                     if protect_edits:
                         base_k = self._base_state_key or s._state_key
-                        rev_key = f"{base_k}::rev-{s.session_id}"
+                        rev_key = self._pinned_revision_key or f"{base_k}::rev-{s.session_id}"
+                        self._pinned_revision_key = rev_key
                         rev_snapshot = replace(snapshot, state_key=rev_key)
                         comp_bytes = s._state_repo.save(rev_snapshot, recent_hidden=True)
                     else:
@@ -512,13 +522,16 @@ class LiveStatePersistence:
             backup_revision=snap_rev,
             user_edited_indices=snap_edited,
             preserve_existing_user_edits=bool(
-                not s._has_user_edits
-                and not s.options.ignore_saved_state
-                and (
-                    bool(getattr(s.options, "skip_saved_restore", False))
-                    or not bool(s.options.use_saved_state)
-                    or str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
-                    in ("retranslate_only", "full_asr")
+                protect_edits
+                or (
+                    not s._has_user_edits
+                    and not s.options.ignore_saved_state
+                    and (
+                        bool(getattr(s.options, "skip_saved_restore", False))
+                        or not bool(s.options.use_saved_state)
+                        or str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
+                        in ("retranslate_only", "full_asr")
+                    )
                 )
             ),
         )

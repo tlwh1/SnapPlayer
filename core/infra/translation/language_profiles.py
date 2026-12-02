@@ -269,6 +269,8 @@ _ES_MARKER_WORDS: frozenset[str] = frozenset(
         "está", "están", "minutos", "segundos", "puedo", "puede", "puedes", "podemos", "salir",
         "casa", "hacer", "hago", "tiene", "tienen", "para", "como", "esta", "este", "esto",
         "ese", "eso", "sin", "con", "todo", "todos", "nada", "algo", "solo", "siempre", "nunca",
+        "voy", "vas", "va", "vamos", "van", "al", "del", "cine", "estoy", "estás", "estamos",
+        "soy", "eres", "somos",
     }
 )
 _FR_MARKER_WORDS: frozenset[str] = frozenset(
@@ -289,24 +291,23 @@ _LATIN_TOKEN_RE = re.compile(r"[a-zà-öø-ÿ']+")
 
 def _infer_non_english_latin_lang(text: str) -> str:
     """라틴 문자권 문장에서 스페인어·프랑스어·독일어의 고유 철자·불용어 단서를 판별합니다."""
-    if _ES_DIACRITICS_RE.search(text):
-        return "es"
-    if _DE_DIACRITICS_RE.search(text):
-        return "de"
     tokens = _LATIN_TOKEN_RE.findall(text.lower())
-    if _FR_DIACRITICS_RE.search(text):
-        # 'What is déjà vu?'처럼 영어 문장 구조 속 프랑스어 외래 차용어는 영어로 유지
-        stripped_borrowed = _EN_BORROWED_DIACRITIC_RE.sub(" ", text)
-        en_hits = sum(1 for tok in tokens if tok in _EN_FUNCTION_WORDS)
-        if _FR_DIACRITICS_RE.search(stripped_borrowed) or en_hits == 0:
-            return "fr"
-    if not tokens:
-        return ""
     token_set = set(tokens)
     es_hits = len(token_set & _ES_MARKER_WORDS)
     fr_hits = len(token_set & _FR_MARKER_WORDS)
     de_hits = len(token_set & _DE_MARKER_WORDS)
     en_hits = len(token_set & _EN_FUNCTION_WORDS)
+    if _ES_DIACRITICS_RE.search(text) and not (en_hits >= 2 and es_hits == 0):
+        return "es"
+    if _DE_DIACRITICS_RE.search(text) and not (en_hits >= 2 and de_hits == 0):
+        return "de"
+    if _FR_DIACRITICS_RE.search(text):
+        # 'What is déjà vu?'처럼 영어 문장 구조 속 프랑스어 외래 차용어는 영어로 유지
+        stripped_borrowed = _EN_BORROWED_DIACRITIC_RE.sub(" ", text)
+        if _FR_DIACRITICS_RE.search(stripped_borrowed) or en_hits == 0:
+            return "fr"
+    if not tokens:
+        return ""
     if en_hits >= 2 and max(es_hits, fr_hits, de_hits) < en_hits:
         return ""
     # 쉼표/공백 문장 내 고빈도 고유 단어 최소 2개 이상(또는 단독 짧은 인사말 1개 + 전어휘 일치) 시 안전 판별

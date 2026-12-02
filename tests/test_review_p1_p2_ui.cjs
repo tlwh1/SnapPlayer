@@ -488,6 +488,8 @@ test("clipboard YouTube detector makes zero remote requests and strips videoId f
 });
 
 test("SnapI18n translates empty stage, clipboard rows, and language selects in English, and renderLocalModelOptions selects installed lite E2B model", () => {
+  const koLocaleFile = path.join(__dirname, "..", "ui", "locales", "ko.js");
+  const enLocaleFile = path.join(__dirname, "..", "ui", "locales", "en.js");
   const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
   const sandbox = {
     navigator: { language: "en-US", languages: ["en-US"] },
@@ -497,6 +499,9 @@ test("SnapI18n translates empty stage, clipboard rows, and language selects in E
     CustomEvent: function (n, o) { return { name: n, detail: o?.detail }; },
   };
   sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(koLocaleFile, "utf8"), sandbox);
+  vm.runInNewContext(fs.readFileSync(enLocaleFile, "utf8"), sandbox);
   vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), sandbox);
   assert.equal(sandbox.SnapI18n.t("player.empty.title"), "Open a video to get started");
   assert.equal(sandbox.SnapI18n.t("settings.general.ytClipLocal"), "Detect YouTube Links from Clipboard Locally");
@@ -601,6 +606,8 @@ test("canceling official YouTube modal keeps existing playback session, clipboar
   );
   assert.equal(parsed?.url, "https://www.youtube.com/watch?v=G16uT6hC2pw&t=78s");
 
+  const koLocaleFile = path.join(__dirname, "..", "ui", "locales", "ko.js");
+  const enLocaleFile = path.join(__dirname, "..", "ui", "locales", "en.js");
   const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
   const i18nSandbox = {
     navigator: { language: "en-US", languages: ["en-US"] },
@@ -610,6 +617,9 @@ test("canceling official YouTube modal keeps existing playback session, clipboar
     CustomEvent: function (n, o) { return { name: n, detail: o?.detail }; },
   };
   i18nSandbox.window = i18nSandbox;
+  i18nSandbox.globalThis = i18nSandbox;
+  vm.runInNewContext(fs.readFileSync(koLocaleFile, "utf8"), i18nSandbox);
+  vm.runInNewContext(fs.readFileSync(enLocaleFile, "utf8"), i18nSandbox);
   vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), i18nSandbox);
   assert.equal(i18nSandbox.SnapI18n.t("hud.tts.voiceSpeed"), "Voice · Speed");
   assert.equal(i18nSandbox.SnapI18n.t("hud.tts.closeLabel"), "Close AI dubbing settings");
@@ -617,6 +627,8 @@ test("canceling official YouTube modal keeps existing playback session, clipboar
 
 test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en dictionaries, and media-session guards stale audio error listeners", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "ui", "index.html"), "utf8");
+  const koLocaleFile = path.join(__dirname, "..", "ui", "locales", "ko.js");
+  const enLocaleFile = path.join(__dirname, "..", "ui", "locales", "en.js");
   const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
   const mediaSessionFile = path.join(__dirname, "..", "ui", "modules", "media-session.js");
 
@@ -629,6 +641,9 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
       CustomEvent: function (n, o) { return { name: n, detail: o?.detail }; },
     };
     sb.window = sb;
+    sb.globalThis = sb;
+    vm.runInNewContext(fs.readFileSync(koLocaleFile, "utf8"), sb);
+    vm.runInNewContext(fs.readFileSync(enLocaleFile, "utf8"), sb);
     vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), sb);
     return sb.SnapI18n;
   };
@@ -649,6 +664,63 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
   assert.equal(i18nEn.t("quick.registerLabel"), "Tone / Register");
   assert.equal(i18nEn.t("hud.caption.modeBoth"), "Bilingual");
   assert.equal(i18nEn.t("hud.speed.title"), "Playback Speed");
+
+  // #settingsModal 정적 HTML 텍스트 노드 중 동적/숨김/자칭 제외 전 영역에 data-i18n* 누락 한글이 없어야 함
+  const modalStart = html.indexOf('id="settingsModal"');
+  const modalEnd = html.indexOf('id="modelManagerModal"', modalStart);
+  assert.ok(modalStart > 0 && modalEnd > modalStart);
+  const modalHtml = html.slice(modalStart, modalEnd).replace(/<!--[\s\S]*?-->/g, "");
+  const skipModalIds = new Set([
+    "settingsActiveProfileBadge",
+    "settingsPageTitle",
+    "pipeSummaryAsr",
+    "pipeSummaryTrans",
+    "pipeSummaryTts",
+    "settingsSubColorPreview",
+    "settingsTtsEngine",
+  ]);
+  const tagStack = [];
+  const leakedModalHangul = [];
+  for (const tok of modalHtml.matchAll(/<(\/?)([a-zA-Z0-9-]+)([^>]*)>|([^<]+)/g)) {
+    if (tok[2]) {
+      const isClose = tok[1] === "/";
+      const tag = tok[2].toLowerCase();
+      const rawAttrs = tok[3] || "";
+      if (isClose) {
+        while (tagStack.length) {
+          if (tagStack.pop().tag === tag) break;
+        }
+      } else if (!/\/>$/.test(rawAttrs) && !["input", "br", "hr", "img", "meta", "link"].includes(tag)) {
+        const idMatch = rawAttrs.match(/\bid="([^"]+)"/);
+        const clsMatch = rawAttrs.match(/\bclass="([^"]+)"/);
+        const ariaHidden = /\baria-hidden="true"/.test(rawAttrs);
+        const hasI18n = /\bdata-i18n(?:-html)?=/.test(rawAttrs);
+        const valueMatch = rawAttrs.match(/\bvalue="([^"]+)"/);
+        tagStack.push({
+          tag,
+          id: idMatch ? idMatch[1] : "",
+          cls: clsMatch ? clsMatch[1] : "",
+          ariaHidden,
+          hasI18n,
+          value: valueMatch ? valueMatch[1] : "",
+        });
+      }
+    } else if (tok[4]) {
+      const txt = tok[4].trim();
+      if (!txt || !/[\uAC00-\uD7A3]/.test(txt)) continue;
+      if (tagStack.some((f) => f.tag === "script" || f.tag === "style" || f.ariaHidden || /\bhidden\b|\bsr-only\b/.test(f.cls))) {
+        continue;
+      }
+      if (tagStack.some((f) => skipModalIds.has(f.id))) continue;
+      const top = tagStack[tagStack.length - 1];
+      if (top && top.tag === "option" && top.value === "ko") continue;
+      const hasI18n = tagStack.slice(-3).some((f) => f.hasI18n);
+      if (!hasI18n) {
+        leakedModalHangul.push(`${top ? top.id || top.tag : "?"}: ${txt.slice(0, 40)}`);
+      }
+    }
+  }
+  assert.deepEqual(leakedModalHangul, []);
 
   // media-session.js: 새 영상 전환 시 이전 영상의 pairedAudio error 리스너가 해제되고 복귀 호출이 발생하지 않아야 함
   const msSandbox = { window: {}, encodeURIComponent };
@@ -706,4 +778,115 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
   assert.equal((listeners.get("error") || []).includes(errHandlerA), false);
   errHandlerA();
   assert.equal(fallbackCalls, 0);
+});
+
+test("English UI dynamic sync keeps zero Korean leakage, and media-session handles B cancel & ?t=78s", async () => {
+  const koLocaleFile = path.join(__dirname, "..", "ui", "locales", "ko.js");
+  const enLocaleFile = path.join(__dirname, "..", "ui", "locales", "en.js");
+  const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
+  const mediaSessionFile = path.join(__dirname, "..", "ui", "modules", "media-session.js");
+
+  // 1) English UI 상태에서 주요 동적 함수 실행 시 한국어 덮어쓰기 0건 검증
+  const { ctx, state, getEl } = bootApp();
+  ctx.window.navigator = { language: "en-US", languages: ["en-US"] };
+  vm.runInNewContext(fs.readFileSync(koLocaleFile, "utf8"), ctx);
+  vm.runInNewContext(fs.readFileSync(enLocaleFile, "utf8"), ctx);
+  vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), ctx);
+  ctx.window.SnapI18n = ctx.SnapI18n;
+  ctx.SnapI18n.setUiLang("en");
+
+  ctx.syncSettingsReapplyBar();
+  ctx.updatePlayerSettingSummary();
+  ctx.syncMinimalHudAndDevDiagnostics();
+  ctx.syncSmartOpenButtonUi("smart");
+  ctx.updateLiveSubtitleSourceBar({ kind: "", label: "", restoredFromSave: false });
+  ctx.syncLiveMediaMetaBar();
+  assert.equal(/[\uAC00-\uD7A3]/.test(getEl("settingsDirtyNotice").textContent), false);
+  assert.equal(getEl("settingsDirtyNotice").textContent, "All changes are saved automatically.");
+  assert.equal(/[\uAC00-\uD7A3]/.test(getEl("playerSettingSummaryText").textContent), false);
+  assert.equal(/[\uAC00-\uD7A3]/.test(getEl("liveHudTtsSwitch").textContent), false);
+  assert.equal(/[\uAC00-\uD7A3]/.test(getEl("playerSmartOpenLabel").textContent), false);
+  assert.equal(/[\uAC00-\uD7A3]/.test(getEl("liveSourceActiveBox").textContent), false);
+  assert.equal(/[\uAC00-\uD7A3]/.test(getEl("liveMediaMetaText").textContent), false);
+
+  // 2) YouTube ?t=78s 정규화 후에도 initialStartSec: 78 전달 + B 모달 취소 시 A 원음 복구 유지
+  const sessionCalls = [];
+  let modalOpen = null;
+  const listeners = new Map();
+  const pairedAudioEl = {
+    src: "",
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener(ev, fn) {
+      if (listeners.has(ev)) listeners.set(ev, listeners.get(ev).filter((x) => x !== fn));
+    },
+  };
+  let fallbackCalls = 0;
+  const msSb = { URL, URLSearchParams, window: {} };
+  vm.runInNewContext(fs.readFileSync(mediaSessionFile, "utf8"), msSb);
+  const msState = { liveLoadToken: 1, livePlaybackToken: 0, liveVideoPath: "", ytNativeDubActive: false };
+  const msCtrl = msSb.window.SnapPlayerMediaSession.createController({
+    state: msState,
+    el: (id) => {
+      if (id === "livePairedAudio") return pairedAudioEl;
+      if (id === "liveVideo") return { play: async () => {}, currentTime: 0 };
+      if (id === "playerVideoPath") return { value: "" };
+      if (id === "liveOverlayEnabled") return { checked: true };
+      if (id === "liveTtsEnabled") return { checked: false };
+      if (id === "liveStatusMessage") return { textContent: "" };
+      return null;
+    },
+    resolvePlayerTargetLangForSource: () => "ko",
+    showAppDialog: () => new Promise((res) => { modalOpen = res; }),
+    attachLiveVideo: () => true,
+    attachPairedAudioMeta: () => { fallbackCalls += 1; },
+    stopLiveSession: async () => {},
+    startLiveSession: async (opts) => { sessionCalls.push(opts); },
+    rebuildLiveTranscript: () => {},
+    resolveYouTubeMetadata: async (u) => ({
+      video_id: "vid78s",
+      webpage_url: "https://www.youtube.com/watch?v=vid78s",
+      title: "Timestamp Video",
+      subtitle_info: u.includes("vid78s")
+        ? { has_official: false, official_langs: [], has_auto: false, auto_target_langs: [] }
+        : { has_official: true, official_langs: ["ko"], has_auto: false, auto_target_langs: [] },
+      audio_tracks: u.includes("vid78s") ? [] : [{ lang_base: "ko", label: "한국어", is_dubbed: true }],
+      saved_state: { has_saved: false },
+    }),
+    showYouTubeBootOverlay: () => {},
+    hideYouTubeBootOverlay: () => {},
+    updateYouTubeBootStage: () => {},
+    setLiveStatusBadge: () => {},
+    setLiveWorkProgress: () => {},
+    syncPlayerWorkAction: () => {},
+    syncPlayerPathDisplay: () => {},
+    recordRecentTitle: () => {},
+    extractYouTubeVideoIdClient: () => "",
+    applyYouTubeBootThumbnail: () => {},
+    isYouTubeUrl: () => true,
+    isMultiSourceOrPlaylistInput: () => false,
+    expandPlayerPlaylist: async () => false,
+    extractYouTubePlaylistParam: () => "",
+    ensureTtsDubber: () => null,
+    syncTtsTickTimer: () => {},
+    updateLiveSubtitleSourceBar: () => {},
+    showToast: () => {},
+  });
+
+  await msCtrl.loadAndStartLiveVideo("https://youtu.be/vid78s?t=78s");
+  assert.equal(sessionCalls.at(-1)?.initialStartSec, 78);
+  assert.equal(msCtrl.parseYouTubeStartSec("https://youtu.be/abc?t=1m18s"), 78);
+
+  // A 영상 공식 더빙 재생 시작 후 B 영상 모달 열었다가 취소해도 A 원음 복구가 동작해야 함
+  msState.liveVideoPath = "https://www.youtube.com/watch?v=vidA";
+  msCtrl.activateYoutubeNativeDubPlayback("https://www.youtube.com/watch?v=vidA", {}, { lang_base: "ko", label: "한국어" }, { skipPlay: true });
+  const loadB = msCtrl.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidB_modal");
+  await new Promise((r) => setTimeout(r, 15));
+  modalOpen(null);
+  await loadB;
+  assert.equal(msState.liveVideoPath, "https://www.youtube.com/watch?v=vidA");
+  listeners.get("error")[0]();
+  assert.equal(fallbackCalls, 1);
 });

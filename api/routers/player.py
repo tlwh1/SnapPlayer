@@ -521,14 +521,19 @@ def download_player_subtitle(
         if session is None:
             raise HTTPException(status_code=404, detail=f"플레이어 세션을 찾을 수 없습니다: {session_id}")
         artifacts = getattr(session, "_exported_artifacts", None)
-        if artifact_id and isinstance(artifacts, dict):
-            entry = artifacts.get((str(artifact_id).strip(), clean_fmt))
+        clean_aid = str(artifact_id or "").strip()
+        if clean_aid:
+            entry = artifacts.get((clean_aid, clean_fmt)) if isinstance(artifacts, dict) else None
             if isinstance(entry, tuple) and len(entry) >= 2 and Path(entry[0]).is_file():
                 return FileResponse(
                     path=str(entry[0]),
                     filename=str(entry[1]),
                     media_type="application/octet-stream",
                 )
+            raise HTTPException(
+                status_code=410,
+                detail=f"만료되었거나 존재하지 않는 자막 다운로드 ID입니다: {clean_aid}",
+            )
         cached_exports = getattr(session, "_last_exported_files", None)
         target = cached_exports.get(cache_key) if isinstance(cached_exports, dict) else None
         if target is None or not Path(target).is_file():
@@ -635,16 +640,21 @@ async def download_player_muxed_video(
     import server as srv
 
     session = srv.player_manager.get_session(session_id)
+    clean_aid = str(artifact_id or "").strip()
     if session is not None:
         artifacts = getattr(session, "_muxed_artifacts", None)
-        if artifact_id and isinstance(artifacts, dict):
-            entry = artifacts.get(str(artifact_id).strip())
+        if clean_aid:
+            entry = artifacts.get(clean_aid) if isinstance(artifacts, dict) else None
             if isinstance(entry, tuple) and len(entry) >= 2 and Path(entry[0]).is_file():
                 return FileResponse(
                     path=str(entry[0]),
                     filename=str(entry[1]),
                     media_type="application/octet-stream",
                 )
+            raise HTTPException(
+                status_code=410,
+                detail=f"만료되었거나 존재하지 않는 영상 병합 다운로드 ID입니다: {clean_aid}",
+            )
         last_muxed = getattr(session, "_last_muxed_files", None)
         mux_cache_key = (
             str(container or "auto").strip().lower(),

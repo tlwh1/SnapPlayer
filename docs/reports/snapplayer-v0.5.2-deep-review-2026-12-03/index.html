@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="SnapPlayer 공개 v0.5.2와 0d07d2b 심층 리뷰. 실제 무모델 데모, 교정 보존, 다국어, 내보내기, Windows 배포 점검.">
+<title>SnapPlayer v0.5.2 심층 리뷰 · 2026-12-03</title>
+<style>
+:root{color-scheme:light;--paper:#f8f6f0;--white:#fffefa;--ink:#172443;--quiet:#4b5670;--line:#d9dce2;--accent:#214db0;--deep:#172648;--p1:#942f28;--p1bg:#fceae4;--p2:#77500a;--p2bg:#fdf0d2;--r:14px}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:4.5rem}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.69 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+a{color:#1d45a4;text-underline-offset:.18em}a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid #3863c2;outline-offset:3px}
+.skip{position:absolute;left:1rem;top:-6rem;background:var(--white);padding:.45rem .85rem;z-index:10}.skip:focus{top:.5rem}
+.wrap{width:min(1120px,calc(100% - 3rem));margin-inline:auto}
+.hero{padding:clamp(3rem,7vw,5.65rem) 0 clamp(2rem,5vw,3.3rem);background:radial-gradient(ellipse at 92% 0,#325494 0,transparent 66%),var(--deep);color:#fff}
+.hero-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:2rem;align-items:end}
+.eyebrow{font:800 .78rem/1.4 ui-monospace,Consolas,monospace;letter-spacing:.1em;color:#ccd8fc;margin:0 0 .85rem}
+h1,h2,h3,p{margin-top:0}h1{font-size:clamp(2.15rem,6.6vw,4.55rem);line-height:1.07;letter-spacing:-.06em;margin-bottom:1.15rem}
+h2{font-size:clamp(1.55rem,3vw,2.26rem);letter-spacing:-.05em;line-height:1.22;margin-bottom:.65rem}
+h3{font-size:1.14rem;line-height:1.35;letter-spacing:-.025em;margin-bottom:.49rem}
+.hero p.lead{max-width:56ch;font-size:clamp(.99rem,2vw,1.14rem);color:#e5ecff;margin-bottom:0}
+.versions{background:#0e1e3a70;border:1px solid #b2c2f263;border-radius:var(--r);margin:0;padding:1rem 1.15rem;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.31rem .85rem}
+.versions dt{color:#cbdbff;font-size:.8rem;font-weight:750}.versions dd{margin:0;font-size:.88rem}.versions a{color:#e6edff}
+.nav{position:sticky;top:0;z-index:2;background:#f8f6f0f5;border-bottom:1px solid var(--line);backdrop-filter:blur(8px)}
+.nav .wrap{display:flex;flex-wrap:wrap;padding-block:.5rem;gap:.13rem .55rem}
+.nav a{color:var(--ink);font-size:.86rem;font-weight:750;text-decoration:none;padding:.19rem .38rem;border-radius:5px}.nav a:hover{background:#e9edf7}
+main{padding:2.2rem 0 2rem}section{margin-bottom:clamp(2.8rem,5.7vw,4.4rem)}
+.sub{color:var(--quiet);max-width:80ch;margin:0 0 1.12rem}
+.grid,.measures,.flow{display:grid;gap:.85rem}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.measures{grid-template-columns:repeat(4,minmax(0,1fr));margin:1rem 0}
+.card,.metric,.table,figure,.note,details{background:var(--white);border:1px solid var(--line);border-radius:var(--r)}
+.card,.note,.metric{padding:1rem 1.13rem}.card p,.note p{margin:0 0 .52rem}.card p:last-child,.note p:last-child{margin-bottom:0}
+.metric b{display:block;color:var(--accent);font:750 clamp(1.1rem,2.3vw,1.63rem)/1.2 ui-monospace,Consolas,monospace}.metric span{font-size:.83rem;color:var(--quiet)}
+.note{margin-top:1rem;border-left:4px solid #355caa}.note.alert{border-left-color:var(--p1)}
+.note strong{color:var(--ink)}
+.table{overflow-x:auto;margin:1rem 0}.table:focus{outline-offset:2px}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:.91rem}table.wide{min-width:665px}
+caption{text-align:left;font-weight:800;padding:.64rem .86rem;background:#e9edf8}
+th,td{vertical-align:top;border-bottom:1px solid var(--line);padding:.68rem .85rem}
+thead th{background:#edf0f7;font-size:.84rem;color:#364977}tbody th{font-weight:780}
+tr:last-child th,tr:last-child td{border-bottom:0}
+.pill{vertical-align:middle;display:inline-block;font-size:.77rem;font-weight:800;padding:.085rem .54rem;border-radius:30px;background:#e6edf9;color:#1f47a0;white-space:nowrap}
+.pill.p1{background:var(--p1bg);color:var(--p1)}.pill.p2{background:var(--p2bg);color:var(--p2)}
+.findings{display:grid;gap:.75rem}.finding{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.65rem;align-items:start}
+.finding .pill{margin-top:.06rem}
+.refs,.small,small{color:var(--quiet);font-size:.84rem}.refs{margin-top:.55rem}
+.refs a{display:inline-block;margin:.06rem .48rem .07rem 0}
+code,.mono{font-family:ui-monospace,Consolas,monospace}code{background:#eaf0fa;color:#1c375c;font-size:.88em;padding:.06rem .22rem;border-radius:4px}
+figure{margin:1.1rem 0;overflow:hidden}figure img{display:block;width:100%;height:auto}figcaption{padding:.68rem 1rem;color:var(--quiet);font-size:.85rem}
+.filter{display:none;gap:.4rem;flex-wrap:wrap;align-items:center;margin-bottom:.75rem}.js .filter{display:flex}
+.filter button{font:inherit;font-size:.85rem;font-weight:750;border:1px solid #a8b4ce;border-radius:20px;padding:.26rem .78rem;color:var(--ink);background:var(--white);cursor:pointer}
+.filter button[aria-pressed=true]{background:var(--accent);color:white;border-color:var(--accent)}
+[hidden]{display:none!important}
+details{padding:.63rem .96rem;margin:.85rem 0}details summary{cursor:pointer;font-weight:750}details p{margin:.6rem 0}
+ol,ul{padding-left:1.18rem}li+li{margin-top:.38rem}
+footer{background:var(--deep);color:#e2eaff;font-size:.84rem;padding:1.25rem 0}footer p{margin:0}footer a{color:#d3e0ff}
+@media(max-width:805px){.hero-layout{grid-template-columns:minmax(0,1fr);gap:1.1rem}.versions{width:fit-content;max-width:100%}.measures{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:575px){.grid{grid-template-columns:1fr}.wrap{width:calc(100% - 1.5rem)}.nav{position:static}.nav .wrap{gap:.06rem .18rem}.nav a{font-size:.79rem}.card,.metric,.note{padding:.74rem .85rem}.measures{gap:.55rem}html{scroll-padding-top:1rem}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@page{size:A4;margin:13mm}
+@media print{
+  body{background:white;font-size:10pt;line-height:1.47}
+  .wrap{width:100%}.nav,.skip,.filter{display:none!important}
+  .hero,footer{color:var(--ink);background:white;padding:0}.hero p.lead,.hero a,.eyebrow,.versions dt,.versions dd,footer a{color:var(--ink)}
+  .hero-layout{grid-template-columns:1.65fr 1fr;gap:.5rem}.versions{background:white;border-color:var(--line);padding:.6rem;width:auto}
+  h1{font-size:30pt}h2{font-size:17pt}h3{font-size:12pt}h2,h3{break-after:avoid}main{padding:.7rem 0}section{margin-bottom:1.45rem}
+  .card,.metric,.note,figure,tr{break-inside:avoid}.finding[hidden]{display:grid!important}
+  .table{overflow:visible}thead{display:table-header-group}table.wide{min-width:0}
+  figure img{max-height:240px;object-fit:contain}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">본문 바로가기</a>
+<header class="hero">
+  <div class="wrap hero-layout">
+    <div>
+      <p class="eyebrow">SNAPPLAYER FIELD REVIEW · 2026-12-03</p>
+      <h1>SnapPlayer v0.5.2<br>현재 버전 심층 리뷰</h1>
+      <p class="lead">내장 데모가 영상 재생부터 자막 교정·저장까지 보여 줍니다. 공개 ZIP에도 이 경험을 제공하려면 교정본이 덮이는 저장 경계와 무모델 데모가 번역기를 호출하는 조건을 먼저 다듬어야 합니다.</p>
+    </div>
+    <dl class="versions">
+      <dt>최신 main</dt><dd><a href="https://github.com/tlwh1/SnapPlayer/commit/0d07d2bab7f3835e8590241ea275f22be86c05f9"><code>0d07d2b</code></a> · 내장 데모·HUD 변경</dd>
+      <dt>공개 ZIP</dt><dd><a href="https://github.com/tlwh1/SnapPlayer/releases/tag/v0.5.2">v0.5.2</a> · <code>120565b</code></dd>
+      <dt>지난 리뷰</dt><dd><a href="../snapplayer-current-deep-review-2026-12-03/index.html"><code>1ac6779</code> 운영본 리뷰</a></dd>
+      <dt>환경</dt><dd>Windows · Chrome/Edge · RTX 4080</dd>
+    </dl>
+  </div>
+</header>
+<nav class="nav" aria-label="보고서 목차"><div class="wrap">
+  <a href="#summary">총평</a><a href="#demo">내장 데모</a><a href="#regressions">수정 재검증</a><a href="#findings">잔존 결함</a><a href="#quality">번역·더빙</a><a href="#release">배포·공개</a><a href="#next">다음 작업</a><a href="#scope">검증 범위</a>
+</div></nav>
+<main class="wrap" id="main">
+<section id="summary" aria-labelledby="summary-title">
+  <h2 id="summary-title">제품 총평</h2>
+  <p class="sub">이번 개선의 가치가 가장 잘 드러나는 부분은 <strong>설치한 사용자가 곧바로 한 줄을 찾아서 고쳐 볼 수 있는 데모</strong>입니다. 이전에는 사용자가 영상과 자막부터 준비해야 했습니다. 이제 코어 경험을 16초짜리 샘플로 설명할 수 있습니다.</p>
+  <div class="measures">
+    <div class="metric"><b>1.515초</b><span>영어 출력 데모 클릭 → 영상·자막 준비</span></div>
+    <div class="metric"><b>155/155</b><span>Node 테스트 통과</span></div>
+    <div class="metric"><b>684</b><span>오프라인 Python 통과 · 2 건너뜀</span></div>
+    <div class="metric"><b>7.31 MB</b><span>공개 ZIP · SHA-256 일치</span></div>
+  </div>
+  <div class="grid">
+    <article class="card"><h3>첫 체험이 생겼습니다</h3><p>자막 클릭 탐색과 교정의 즉시 반영, 편집한 SRT의 다운로드를 실제 Chrome에서 성공했습니다. 윈도우 설치 안내에서 바로 이 흐름을 보여 줄 수 있습니다.</p></article>
+    <article class="card"><h3>교정 보존은 수동 편집까지 이어져야 합니다</h3><p>새 결과만 자동저장하면 원래 교정본이 보호됩니다. 새 결과에서 한 줄을 직접 고쳐 저장하면 원래 교정본까지 바뀌므로 이 경계를 가장 먼저 고쳐야 합니다.</p></article>
+  </div>
+</section>
+
+<section id="demo" aria-labelledby="demo-title">
+  <h2 id="demo-title">내장 데모와 플레이어 실측</h2>
+  <p class="sub">빈 테스트 프로필에서 <strong>Try Demo Sample (0 GB)</strong>를 클릭했습니다. 샘플은 1280×720 H.264/AAC MP4와 한·영 SMI로 구성됐습니다. 영상은 16초, MP4는 0.95 MB입니다.</p>
+  <div class="table" tabindex="0" role="region" aria-label="데모 실제 브라우저 결과">
+    <table class="wide">
+      <thead><tr><th scope="col">동작</th><th scope="col">실제 결과</th><th scope="col">사용자에게 중요한 점</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">영어 출력, 모델 없이 데모 열기</th><td>1.515초에 영상과 이중 자막 5개 준비. 모델 설치 모달 미표시.</td><td>선택형 모델을 받기 전에 코어 기능을 설명할 수 있습니다.</td></tr>
+        <tr><th scope="row">탐색 → 편집 → SRT</th><td>세 번째 문장으로 6.8초 이동. 첫 문장 편집 PATCH 확인. SRT 다운로드 200 및 해당 문구 확인.</td><td>첫 시연에서 단순 자막 재생과 편집 도구의 차이가 드러납니다.</td></tr>
+        <tr><th scope="row">편집한 데모를 다시 열기</th><td>페이지 새로고침 후 데모 버튼을 누르니 원본 문구로 시작.</td><td>데모에서 ‘저장됨’과 ‘다시 열기’를 연달아 체험할 경우, 초기화 동작을 설명하거나 이어보기 경로를 제공해야 합니다.</td></tr>
+        <tr><th scope="row">일본어 출력, 모델 없이 데모 열기</th><td>영상 로드. 자막 0개. 번역 GGUF 조회 후 오프라인 캐시 오류.</td><td>데모의 한·영 자막을 활용하는 출력 설정이 필요합니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <figure>
+    <img src="./demo-edit.webp" alt="SnapPlayer에서 내장 샘플의 첫 자막을 교정한 뒤 우측 피드와 영상 위 오버레이에 동일한 문구가 표시된 화면" width="1280" height="800" loading="lazy">
+    <figcaption>이번 Chrome 실측에서 캡처한 화면. 편집한 문구가 피드와 재생 오버레이에 반영됐고 같은 문구를 SRT로 받았습니다.</figcaption>
+  </figure>
+  <div class="grid">
+    <article class="card"><h3>창 크기와 긴 자막 피드</h3><p>별도 Edge E2E에서 1,000·820 px 모두 데크가 2행을 유지했습니다. 각 행의 가로 넘침은 0 px, 3,000행 하네스 측정은 642.6 ms였습니다. 합성 로컬 MP4·SRT의 키보드 탐색은 6.5초 위치로 이동했습니다.</p><p class="refs"><a href="../../../tests/test_browser_e2e.py">Edge 테스트</a></p></article>
+    <article class="card"><h3>영어 HUD는 동적 상태까지 확인해야 합니다</h3><p>영어 사전 적용 직후 Play/Pause·Dubbing 툴팁이 번역됩니다. Node 하네스에서 상태 동기화를 실행하자 툴팁과 자막 모드·더빙 상태가 다시 한국어로 바뀌었습니다. 공식 트랙 모달도 한국어 문구를 직접 구성합니다.</p><p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/app.js#L10247-L10354">HUD 동기화</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/modules/media-session.js#L150-L215">공식 트랙 모달</a></p></article>
+  </div>
+</section>
+
+<section id="regressions" aria-labelledby="regression-title">
+  <h2 id="regression-title">지난 리뷰 수정 재검증</h2>
+  <p class="sub">같은 앱 기능의 정상 경로와 그 주변 경계까지 나눠 실행했습니다. 아래 상태는 현재 <code>0d07d2b</code> 기준입니다.</p>
+  <div class="table" tabindex="0" role="region" aria-label="지난 리뷰 지적 사항의 현재 판정">
+    <table class="wide">
+      <thead><tr><th scope="col">항목</th><th scope="col">판정</th><th scope="col">확인 내용</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">교정본 보존·이어보기</th><td><span class="pill p1">부분 개선</span></td><td>같은 프로필 재처리의 자동 생성은 새 리비전에 저장. 같은 조건의 이어보기 성공. 새 리비전의 첫 수동 편집에서 원본 교정이 손실됩니다.</td></tr>
+        <tr><th scope="row">그룹화 숫자 예외</th><td><span class="pill">중단 수정</span></td><td>독일어·스페인어 다중 구분자 입력에서 예외 없이 반환. 프랑스어 세 자리 소수와 공백 천 단위는 정확·부정확 판정이 뒤집힙니다.</td></tr>
+        <tr><th scope="row">편집본 SRT·영상 병합</th><td><span class="pill">정상 경로 수정</span></td><td>교차 POST 후 각 artifact ID를 받으니 해당 SRT와 실제 MKV의 문구가 일치. 만료·없는 ID 요청에서는 다른 산출물의 200 응답이 재현됐습니다.</td></tr>
+        <tr><th scope="row">SMI 언어 태그</th><td><span class="pill">수정 확인</span></td><td>감지한 프랑스어 → 일본어를 저장하고 SQLite에서 복원한 뒤에도 <code>FRCC</code>·<code>JPCC</code> 유지.</td></tr>
+        <tr><th scope="row">YouTube 모달·폴백</th><td><span class="pill p2">부분 개선</span></td><td>선택 취소에서 기존 세션 중단 0건. A→B 정상 교체에서 B 원음 선택. B 열기 취소 직후 A의 오류 복구는 작동하지 않습니다. 공식 CC 실패의 자동 CC 경로는 UI 플래그에 막힙니다.</td></tr>
+        <tr><th scope="row">전체 화면·클립보드</th><td><span class="pill">UI 회귀 통과</span></td><td>HUD 포커스 표적 검증과 클립보드 <code>?t=78s</code> 구문 유지 통과. 이후 정규 URL 적용에서 시각을 잃는 경로는 아래에 기록했습니다.</td></tr>
+        <tr><th scope="row">오프라인 CI</th><td><span class="pill">수정 확인</span></td><td>빈 모델 폴더를 설치 완료로 처리하던 실패가 사라져 모델 없는 Python 전수 실행을 통과했습니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="refs"><a href="../snapplayer-current-deep-review-2026-12-03/index.html">이전 재현 기록</a><a href="https://github.com/tlwh1/SnapPlayer/compare/1ac6779...0d07d2b">이번 변경</a><a href="../../../tests/test_review_p1_p2_fixes.py">회귀 테스트</a><a href="../../../tests/test_review_p1_p2_ui.cjs">UI 테스트</a></p>
+</section>
+
+<section id="findings" aria-labelledby="findings-title">
+  <h2 id="findings-title">남은 결함과 합격 조건</h2>
+  <p class="sub">P1은 저장된 작업을 잃는 경로입니다. P2는 대표 사용 흐름의 실패, 산출물 불일치, 품질 저하입니다.</p>
+  <div class="filter" role="group" aria-label="결함 심각도">
+    <button type="button" data-filter="all" aria-pressed="true">전체</button><button type="button" data-filter="P1" aria-pressed="false">P1</button><button type="button" data-filter="P2" aria-pressed="false">P2</button><span id="visible-count" class="small" role="status"></span>
+  </div>
+  <div class="findings">
+    <article class="card finding" data-severity="P1"><span class="pill p1">P1</span><div>
+      <h3>새 리비전의 첫 편집이 기존 교정본을 바꿉니다</h3>
+      <p>임시 SQLite에서 동일 프로필의 기존 교정 두 줄과 신규 자동 생성 두 줄이 처음에는 별도 키에 저장됐습니다. 신규 세션의 첫 줄만 <code>patch_segments</code>로 교정한 뒤 원본 키를 읽으니 ‘새 교정 1 + 자동 생성 2’였습니다. 원래 수동 교정 두 줄과 신규 리비전의 분리가 모두 깨졌습니다.</p>
+      <p><strong>합격 조건</strong> 재생·자동저장·첫 수동 편집에서 같은 신규 키를 사용하고, 사용자가 교체를 선택하기 전에는 원본 교정 두 줄이 그대로 유지돼야 합니다. 이어보기로 다른 출력 설정의 교정본을 불러올 때도 저장 언어를 보존해야 합니다. 현재는 한국어 텍스트를 다시 저장하면서 언어가 일본어로 바뀌는 경우까지 확인했습니다.</p>
+      <p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/service/live/state_persistence.py#L66-L74">보호 조건</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/service/live_player_service.py#L1269-L1271">편집 저장</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/service/live/state_persistence.py#L130-L139">복원 키</a></p>
+    </div></article>
+    <article class="card finding" data-severity="P2"><span class="pill p2">P2</span><div>
+      <h3>일본어 출력의 무모델 데모가 자막 없이 끝납니다</h3>
+      <p>모델이 없는 새 Chrome 프로필에서 출력 언어를 일본어로 바꾸고 앱의 데모 버튼을 눌렀습니다. 한·영 SMI에 일본어 트랙이 없어 <code>llm_local</code>이 실행됐고, 오프라인 GGUF 캐시 오류와 자막 0줄을 확인했습니다. 시스템 언어 자동 설정 역시 일본어·중국어를 출력으로 선택할 수 있습니다.</p>
+      <p><strong>합격 조건</strong> 데모 요청에서만 한·영 완성 트랙을 지정하세요. 기존 출력 설정을 유지한 채 모델 없는 한국어·영어·일본어·중국어 환경에서 5줄을 읽고 편집한 SRT를 받아야 합니다.</p>
+      <p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/app.js#L14823-L14840">데모 진입점</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/modules/i18n.js#L506-L532">시스템 출력 언어</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/service/live_player_service.py#L2944-L2953">사이드카 출력 판정</a></p>
+    </div></article>
+    <article class="card finding" data-severity="P2"><span class="pill p2">P2</span><div>
+      <h3>만료된 내보내기 링크가 다른 편집본을 내려줍니다</h3>
+      <p>두 요청 사이에서 첫 SRT·MKV 링크를 다시 받는 경우는 수정됐습니다. SRT 보관 한도 32개를 넘겨 첫 ID가 제거되자 같은 링크는 HTTP 200으로 최신의 다른 문구를 내려줬습니다. 없는 MKV ID도 200과 최신 파일을 반환했고 실제 FFmpeg로 내장 자막을 추출해 대조했습니다.</p>
+      <p><strong>합격 조건</strong> 명시한 ID가 존재하면 그 파일만, 없거나 만료됐으면 404/410을 반환해야 합니다. ID 없는 기존 다운로드의 호환 처리와 구분할 만합니다.</p>
+      <p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/api/routers/player.py#L420-L430">산출물 보관</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/api/routers/player.py#L523-L540">SRT 파일 선택</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/api/routers/player.py#L639-L670">영상 파일 선택</a></p>
+    </div></article>
+    <article class="card finding" data-severity="P2"><span class="pill p2">P2</span><div>
+      <h3>공식 자막과 오디오 오류 복구가 일부 UI 흐름에서 막힙니다</h3>
+      <p>공식 자막 URL을 실패시키고 자동 자막을 제공하면 서버는 자동 자막 허용 요청에서 복구합니다. 실제 UI 공식 선택 분기는 허용값을 꺼서 이 경로를 쓰지 않습니다. 또 A 영상을 보다가 B의 선택 창을 취소한 뒤 A 공식 오디오 오류를 발생시키면, 현재 영상이 A여도 원음 복귀가 0회였습니다.</p>
+      <p><strong>합격 조건</strong> 실제 공식 선택 요청으로 공식 URL 실패→자동 자막을 확인하고, 선택이 취소되면 현재 A의 오류 복구 토큰이 계속 유효해야 합니다.</p>
+      <p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/modules/media-session.js#L472-L513">UI 공식 자막 선택</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/modules/media-session.js#L279-L327">오디오 토큰</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/infra/subtitle/extractor.py#L1476-L1499">서버 폴백 후보</a></p>
+    </div></article>
+    <article class="card finding" data-severity="P2"><span class="pill p2">P2</span><div>
+      <h3>타임스탬프 공유 링크가 영상 시작으로 돌아갑니다</h3>
+      <p>파서는 <code>?t=78s</code>를 유지했고 서버 조회에도 값이 전달됐습니다. Node에서 정규 YouTube URL을 돌려주자 다음 세션 POST는 <code>start_sec:0</code>을 사용했습니다. 메타데이터 정규화 이후에도 사용자가 지정한 재생 시작점을 따로 보존할 필요가 있습니다.</p>
+      <p><strong>합격 조건</strong> 계정이나 모델 없이 공유 URL을 열었을 때 정규화·세션 요청·플레이어 탐색이 같은 78초를 사용해야 합니다.</p>
+      <p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/modules/media-session.js#L375-L380">정규 URL 적용</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/app.js#L9274-L9275">시작 시각 계산</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/app.js#L9374">세션 요청</a></p>
+    </div></article>
+    <article class="card finding" data-severity="P2"><span class="pill p2">P2</span><div>
+      <h3>프랑스어 숫자의 정확한 번역이 초안으로 밀립니다</h3>
+      <p>선택 검수를 포함한 CPU 재현에서 <code>0,125 kg</code>을 <code>0.125 kg</code>으로 옮기면 재번역 후 <code>draft</code>, 1,000배 차이인 <code>125 kg</code>은 첫 호출로 <code>final</code>이었습니다. 좁은 공백이 있는 <code>1 500 mètres</code>도 정답 <code>1,500 meters</code>가 초안, <code>500 meters</code>가 최종이었습니다.</p>
+      <p><strong>합격 조건</strong> 언어별 소수점·그룹 기호와 공백을 해석하고, 두 입력 모두 정답은 확정·오답은 검수 대상으로 처리해야 합니다.</p>
+      <p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/infra/translation/quantity_check.py#L94-L128">숫자 해석</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/service/translation_helper.py#L1846-L1869">완료 등급</a></p>
+    </div></article>
+  </div>
+</section>
+
+<section id="quality" aria-labelledby="quality-title">
+  <h2 id="quality-title">다국어 자막·한국어 더빙</h2>
+  <p class="sub">직전 리뷰에서 문장 연결과 전문 용어가 문제였던 YouTube 자막 두 편의 약 1분을 다시 번역했습니다. 입력은 게시 자막, 모델은 Index-Translate-9B Q4_K_M, 장비는 RTX 4080입니다.</p>
+  <div class="table" tabindex="0" role="region" aria-label="RTX 4080 다국어 번역 재측정">
+    <table class="wide">
+      <caption>같은 게시 자막 큐 · 번역 캐시 사용 안 함 · 각 방향 1회</caption>
+      <thead><tr><th scope="col">방향</th><th scope="col">자막 수</th><th scope="col">직전 전체</th><th scope="col">현재 첫 출력 / 전체</th><th scope="col">품질 관찰</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">스페인어 → 한국어</th><td>17→17</td><td>2.720초</td><td>1.333 / 3.061초</td><td>연결·단절·고립을 구분했지만 <code>Cada vez</code>를 “매번”으로 끊는 현상이 이어졌습니다.</td></tr>
+        <tr><th scope="row">스페인어 → 영어</th><td>17→17</td><td>3.080초</td><td>1.372 / 3.082초</td><td>같은 부분에서 “Every time”이 나와 ‘점점 더’가 다음 자막으로 이어지지 않습니다.</td></tr>
+        <tr><th scope="row">프랑스어 → 한국어</th><td>14→14</td><td>2.048초</td><td>2.234 / 3.567초</td><td>두세 번이라는 횟수를 유지했습니다. 리본·끈·술 장식류인 <code>passementerie</code>를 음차 또는 자수 재료로 표시했습니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">첫 출력은 번역 호출부터 첫 부분 결과 콜백까지입니다. 전체 시간은 번역 헬퍼가 반환할 때까지이며, 모델 준비 4.053초와 ASR·더빙·재생 대기는 별도입니다. 프랑스어 구간에 시간 차이가 있었고 단회 실행이라 성능 회귀 여부를 판단하려면 반복 측정이 필요합니다.</p>
+  <p class="refs"><a href="https://www.youtube.com/watch?v=XUqrvbsTfck&amp;t=87s">스페인어 01:27–02:27</a><a href="https://www.youtube.com/watch?v=5ovh-Ux_zRs&amp;t=20s">프랑스어 00:20–01:20</a><a href="../snapplayer-current-deep-review-2026-12-03/index.html#translation">직전 7방향 실측</a></p>
+  <div class="grid">
+    <article class="card"><h3>혼합 언어에서 번역 생략</h3><p>기존 <code>No puedo salir de casa.</code>와 <code>What is déjà vu?</code> 사례는 수정됐습니다. 새 표적에서는 영어 청크의 <code>Voy al cine.</code>가 모델 호출 0회로 스페인어 원문 그대로 <code>final</code>이었습니다. 영어의 <code>The annual meetup is in Zürich.</code>는 독일어로 판단했습니다. 짧은 문장은 앞뒤 문맥을 함께 보고, 낮은 확신에서는 원문 통과를 보류하는 것이 좋습니다.</p><p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/infra/translation/language_profiles.py#L289-L319">언어 판별</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/service/translation_helper.py#L979">원문 통과 진입점</a></p></article>
+    <article class="card"><h3>천체 식별자 개선과 일반 연도</h3><p><code>Kepler-186f</code>와 <code>2024 YR4</code>를 한 글자씩 읽는 변환을 확인했습니다. Amazon Neptune은 제품명으로 유지됐습니다. 새 패턴에서 일반 문장의 <code>2024 AI 산업</code>이 ‘이영이사 에이아이 산업’이 됐고 TV·HD도 동일했습니다. 두 글자 약어만 뒤따를 경우 일반 연도 독음을 보호할 만합니다.</p><p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/infra/tts/pronunciation_ko.py#L352-L354">식별자 매칭</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/core/infra/translation/terminology_ko.py">용어 교정</a></p></article>
+    <article class="card"><h3>실제 합성과 화자 소급 분석</h3><p>가중치를 넣은 별도 테스트에서는 Supertonic 합성 API와 실제 합성 음성의 다화자 테스트가 통과했습니다. 기존 세션에 화자 분석을 적용하는 API 테스트는 인공 음성의 두 번째 구간을 기대한 여성 대신 남성으로 분류했습니다. 지난 공개판에서도 관찰된 합성 입력이며 자연 대화의 오류율은 별도로 평가해야 합니다.</p><p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/tests/test_speaker_diarization.py#L489-L539">화자 분석 테스트</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/tests/test_tts_dubbing.py#L143-L167">TTS 합성 검증</a></p></article>
+    <article class="card"><h3>다국어에서 다음에 볼 것</h3><p>스페인어는 두 큐에 걸친 정도 표현, 프랑스어는 고유 용어와 소수·천 단위 기호를 회귀 대상으로 두세요. 영어·일본어·중국어는 고유명사·인용·읽기 속도를 따로 끊어 평가하면 문장 정확도와 시청 품질을 구별할 수 있습니다.</p></article>
+  </div>
+</section>
+
+<section id="release" aria-labelledby="release-title">
+  <h2 id="release-title">공개 ZIP·운영 상태·GitHub 유입</h2>
+  <div class="table" tabindex="0" role="region" aria-label="공개판과 실행 중 앱 및 최신 소스 비교">
+    <table class="wide">
+      <thead><tr><th scope="col">대상</th><th scope="col">확인한 내용</th><th scope="col">영향</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">공개 ZIP <code>120565b</code></th><td>7,306,820바이트. 파일 193개 중 태그와 192개 일치, 빌더 표식 1개. CRC와 GitHub SHA-256 일치. 샘플 버튼·MP4는 ZIP에 없음.</td><td>다운로드한 사용자는 교정·숫자·내보내기 패치를 받습니다. 내장 데모는 이후 소스 기능입니다.</td></tr>
+        <tr><th scope="row">main <code>0d07d2b</code></th><td>공개 태그 뒤 2개 커밋에서 영문 HUD·미디어 세션 모듈과 데모 MP4·SMI·GIF를 추가했습니다.</td><td>Pages는 HTTP 200이고 데모 버튼을 안내합니다. ZIP 링크를 따라 설치한 사용자가 버튼을 찾을 수 없는 상태입니다.</td></tr>
+        <tr><th scope="row">운영 설치 디스크·프로세스</th><td><code>D:\SnapPlayer</code>의 대표 파일 5개는 현재 소스와 같은 해시. 실행 중 <code>0.5.2</code> 상태에서 UI·서버 부팅 지문이 디스크 지문과 달랐습니다.</td><td>실행 화면의 버전 숫자만으로 각 코드의 반영 여부를 구분하기 어렵습니다. 재현에 부팅·디스크 코드 지문을 같이 기록할 가치가 있습니다.</td></tr>
+        <tr><th scope="row">GitHub Actions</th><td>태그와 최신 main 모두 CI·Pages 성공.</td><td>빈 모델 폴더 때문에 실패했던 Windows 오프라인 테스트가 현재 CI와 깨끗한 로컬에서 통과했습니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note alert"><p><strong>첫 방문에서 안내와 설치 결과를 맞추세요</strong> GIF와 <code>Try Demo Sample (0 GB)</code>는 실제 기능을 잘 설명합니다. 공개판에 내장 데모가 들어갈 때까지 페이지의 다운로드 경로에는 ‘영상+기존 SRT/SMI 열기’가 현재 동작임을 명시하세요. 다음 태그에서는 같은 문구, 화면, ZIP의 버튼을 깨끗한 환경에서 확인하면 됩니다.</p></div>
+  <div class="grid" style="margin-top:1rem">
+    <article class="card"><h3>지원 런처</h3><p>현재 <code>--console</code> BAT 분기에서 실행만 echo로 바꿔 CMD로 검사하니 <code>--console --no-restart</code>가 <code>console_launcher.py --restart --console</code>로 확장됐습니다. 콘솔 파서는 <code>--console</code>을 받지 않습니다. BAT 분기를 실행해 최종 인수를 비교하는 테스트가 필요합니다.</p><p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/start_snapplayer.bat#L44-L55">BAT 인수 처리</a><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/console_launcher.py#L529-L530">콘솔 파서</a></p></article>
+    <article class="card"><h3>별을 받을 첫 경험</h3><p>공개 조회 시 별 0·포크 0·ZIP 다운로드 1회였습니다. 이 표본으로 전환율을 판단하기는 어렵습니다. GIF로 입구를 만들었으니 데모에서 ‘한 줄 탐색 → 교정 → 파일 저장’을 완료한 직후 Star 링크를 제공하고, 첫 2주 동안 GitHub 유입과 다운로드를 함께 보세요. 배포된 README의 이용·기여 범위도 같은 자리에서 찾을 수 있게 하는 편이 좋습니다.</p><p class="refs"><a href="https://github.com/tlwh1/SnapPlayer">공개 저장소</a><a href="https://tlwh1.github.io/SnapPlayer/">제품 페이지</a></p></article>
+  </div>
+  <details><summary>ZIP 검증 기록</summary><p class="mono">SHA-256 8f7f298600c4535e67a81a17d257f0deb30befb795df2e9e6faa35d927ac30fa</p><p>Git 아카이브 태그와 비교했습니다. 텍스트는 UTF-8 BOM과 줄바꿈을 정규화했습니다. 운영 데이터, AI 가중치, 가상환경, OAuth 클라이언트 설정이 ZIP에 포함되지 않았습니다.</p></details>
+  <p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/releases/tag/v0.5.2">공개 릴리스</a><a href="https://github.com/tlwh1/SnapPlayer/actions/runs/46974101880">태그 CI</a><a href="https://github.com/tlwh1/SnapPlayer/actions/runs/46979094928">main CI</a><a href="https://github.com/tlwh1/SnapPlayer/compare/v0.5.2...0d07d2b">태그 이후 변경</a></p>
+</section>
+
+<section id="next" aria-labelledby="next-title">
+  <h2 id="next-title">다음 작업 순서</h2>
+  <div class="table" tabindex="0" role="region" aria-label="개선 우선순위와 완료 기준">
+    <table class="wide">
+      <thead><tr><th scope="col">순서</th><th scope="col">작업 묶음</th><th scope="col">완료 기준</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">1 · 작업 보존</th><td>리비전 키를 세션 수명 동안 고정하고, 원본 교정본 승격을 사용자 확정에 연결.</td><td>공식 CC·직접 생성 모두에서 저장→재처리→두 번째 교정→이어보기 후 두 리비전과 언어가 각각 유지.</td></tr>
+        <tr><th scope="row">2 · 공개 데모</th><td>한·영 데모 경로를 독립시키고 재시작 시 리셋 동작을 설명. 디스크와 실행 코드 지문 확인.</td><td>AI 모델이 없는 KO/EN/JA/ZH 설정에서 편집·SRT까지 성공. 실제 공개 ZIP, Pages 문구, GIF가 같은 기능을 설명.</td></tr>
+        <tr><th scope="row">3 · 미디어 경계</th><td>미디어 열기 후보 토큰과 현재 재생 토큰을 분리. 다운로드 ID 만료, 정규 URL 시각, 공식 자막 폴백 수정.</td><td>모달 취소·겹친 요청·트랙 실패·재생 시각·만료 SRT를 정상 진입점에서 회귀 검증.</td></tr>
+        <tr><th scope="row">4 · 다국어 검수</th><td>프랑스어 수량 역전, 코드 스위칭, 연도 독음, 상태별 영문 HUD를 표적 보강.</td><td>정확한 수량은 확정하고 수량 오역은 표기. 짧은 외국어 혼용은 번역되고 일반 2024년의 독음은 보존.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">미디어 세션 모듈 분리는 전환 상태를 한곳에서 관리할 기반을 만들었습니다. Node에서 앞선 요청의 메타데이터 완료 또는 모달 취소가 뒤 요청의 준비 화면을 닫는 것도 확인했습니다. 준비 화면의 표시·해제 소유자를 현재 요청으로 제한하면 여러 증상을 함께 다룰 수 있습니다.</p>
+  <p class="refs"><a href="https://github.com/tlwh1/SnapPlayer/blob/0d07d2b/ui/modules/media-session.js#L375-L427">미디어 열기 요청과 준비 화면</a></p>
+</section>
+
+<section id="scope" aria-labelledby="scope-title">
+  <h2 id="scope-title">검증 범위와 한계</h2>
+  <ul>
+    <li>2026년 12월 3일 KST의 <code>0d07d2b</code> 고정 소스에서 격리 프로필·데이터 폴더·임시 SQLite로 실행했습니다. 공개 ZIP은 태그 소스와 직접 대조했습니다.</li>
+    <li>Node 155 통과, 깨끗한 Windows Python 684 통과·2 건너뜀. 건너뜀은 영어 OCR 인식기 및 Supertonic 가중치 관련입니다. 가중치를 복사한 환경의 별도 테스트는 2 통과·화자 분석 1 실패였습니다.</li>
+    <li>Chrome 데모와 Edge 합성 영상 하네스를 실제 실행했습니다. YouTube 공식 트랙·저장 리비전 경계는 격리 응답과 세션으로 검증했습니다. GPU 측정은 게시 자막 번역 세 방향의 단회 관찰입니다.</li>
+    <li>새 Windows VM의 설치 전 과정, 장시간 WebView2 A/V 동기, 로그인 YouTube 스트림, 여러 장르 음성의 더빙 청취는 범위 밖입니다.</li>
+  </ul>
+  <p class="refs"><a href="../../../CHANGELOG.md">변경 이력</a><a href="../../ARCHITECTURE.md">아키텍처</a><a href="../../SETUP.md">설치 가이드</a><a href="../../DEPLOYMENT.md">배포 가이드</a></p>
+</section>
+</main>
+<footer><div class="wrap"><p>SnapPlayer 제품·기술 심층 리뷰 · 2026년 12월 3일 KST · <a href="../README.md">리포트 아카이브</a></p></div></footer>
+<script>
+document.documentElement.classList.add("js");
+const filters = document.querySelectorAll("[data-filter]");
+const rows = document.querySelectorAll("[data-severity]");
+function show(level) {
+  filters.forEach((filter) => filter.setAttribute("aria-pressed", String(filter.dataset.filter === level)));
+  rows.forEach((row) => { row.hidden = level !== "all" && level !== row.dataset.severity; });
+  document.getElementById("visible-count").textContent = [...rows].filter((row) => !row.hidden).length + "건 표시";
+}
+filters.forEach((filter) => filter.addEventListener("click", () => show(filter.dataset.filter)));
+show("all");
+</script>
+</body>
+</html>

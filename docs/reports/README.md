@@ -4,6 +4,7 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
+| [SnapPlayer v0.5.2 심층 리뷰 (2026-12-03)](snapplayer-v0.5.2-deep-review-2026-12-03/index.html) | 2026-12-03 | 공개 태그와 `0d07d2b` 비교, 무모델 데모·교정 리비전·내보내기 재검증, GPU 번역과 Windows CI |
 | [SnapPlayer 현재 버전 심층 리뷰 (2026-12-03)](snapplayer-current-deep-review-2026-12-03/index.html) | 2026-12-03 | `1ac6779` 운영 소스와 공개 `v0.5.1` 비교, 교정본 보존·실제 Chromium·다국어 7방향 GPU 측정·CI·공개 성장 점검 |
 | [SnapPlayer v0.5.0 심층 리뷰 (2026-12-02)](snapplayer-v0.5.0-deep-review-2026-12-02/index.html) | 2026-12-02 | `v0.5.0` YouTube 공식 더빙·자막 선택창, 무모델/트랙 필터, 내보내기 정합성, HUD 포커스·혼용 언어 판별 심층 리뷰 (`v0.5.1` 패치 반영) |
 | [SnapPlayer 번역·더빙 효율화 및 저비용 아키텍처 심층 보고서 (2026-12-02)](dubbing-translation-efficiency-2026-12-02/index.html) | 2026-12-02 | 현행 번역·더빙 방식 비평, 영어 5개 장르 실측 기반 자원 소비 해부, 최신 논문(Isochronous NMT·IndexTTS2·Supertonic·Dub-S2ST·RouteLLM)·오픈소스(VideoLingo·KrillinAI·pyvideotrans·open-dubbing) 비교 및 절감 로드맵 |

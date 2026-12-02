@@ -45,13 +45,21 @@ if /I "%~1"=="--console" (
     title SnapPlayer - Server Console
     shift
     set "CONSOLE_EXTRA_ARGS="
+    set "CONSOLE_RESTART_FLAG=--restart"
     :collect_console_args
     if "%~1"=="" goto run_console_launcher
+    if /I "%~1"=="--console" (
+        shift
+        goto collect_console_args
+    )
+    if /I "%~1"=="--no-restart" (
+        set "CONSOLE_RESTART_FLAG="
+    )
     set "CONSOLE_EXTRA_ARGS=%CONSOLE_EXTRA_ARGS% %1"
     shift
     goto collect_console_args
     :run_console_launcher
-    ".venv\Scripts\python.exe" -u console_launcher.py --restart%CONSOLE_EXTRA_ARGS%
+    ".venv\Scripts\python.exe" -u console_launcher.py %CONSOLE_RESTART_FLAG%%CONSOLE_EXTRA_ARGS%
     if errorlevel 1 (
         echo.
         echo [ERROR] SnapPlayer exited with an error.
