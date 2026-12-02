@@ -4683,23 +4683,195 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   border-top: 1px solid var(--gray-800);
 }
 
+.shortcuts-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.shortcut-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+
+.shortcut-search-wrap {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 190px;
+  display: flex;
+  align-items: center;
+}
+
+.shortcut-search-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 28px 0 11px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--gray-900);
+  color: var(--gray-100);
+  font-size: 12.5px;
+}
+
+.shortcut-search-input:focus {
+  outline: none;
+  border-color: var(--accent-400);
+}
+
+.shortcut-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--gray-400);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.shortcut-search-clear:hover {
+  background: var(--gray-800);
+  color: var(--gray-100);
+}
+
+.shortcut-search-clear.hidden,
+.shortcut-item.hidden,
+.shortcut-group-card.hidden,
+.shortcut-empty.hidden {
+  display: none;
+}
+
+.shortcut-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.shortcut-filter-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--gray-900);
+  color: var(--gray-300);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.shortcut-filter-chip:hover {
+  border-color: var(--gray-500);
+  color: var(--gray-100);
+}
+
+.shortcut-filter-chip.is-active {
+  background: rgb(var(--accent-500-rgb) / 0.18);
+  border-color: rgb(var(--accent-400-rgb) / 0.55);
+  color: var(--accent-200);
+}
+
+.shortcut-empty {
+  margin: 4px 0;
+  padding: 18px 12px;
+  text-align: center;
+  border-radius: var(--r-lg);
+  border: 1px dashed var(--border);
+  color: var(--gray-400);
+  font-size: 12.5px;
+}
+
+.shortcut-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shortcut-group-card {
+  background: rgb(var(--gray-900-rgb) / 0.72);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shortcut-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgb(var(--gray-700-rgb) / 0.45);
+}
+
+.shortcut-group-head h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--gray-100);
+}
+
+.shortcut-group-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--gray-400);
+}
+
 .shortcut-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
+  gap: 6px 10px;
 }
 
 .shortcut-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   padding: 7px 10px;
-  background: var(--gray-900);
-  border: 1px solid var(--border);
+  background: var(--gray-925, var(--gray-900));
+  border: 1px solid rgb(var(--gray-700-rgb) / 0.5);
   border-radius: var(--r-md);
   font-size: 12px;
   color: var(--gray-200);
+}
+
+.shortcut-desc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shortcut-note {
+  font-size: 10.5px;
+  color: var(--gray-400);
+  line-height: 1.25;
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.shortcut-plus,
+.shortcut-or {
+  font-size: 10.5px;
+  color: var(--gray-400);
+  padding: 0 1px;
 }
 
 .shortcut-item kbd {
@@ -4712,6 +4884,19 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   border: 1px solid var(--gray-600);
   color: var(--accent-200);
   white-space: nowrap;
+}
+
+.shortcut-item kbd.is-mouse {
+  font-family: inherit;
+  color: var(--violet-200);
+  background: rgb(var(--violet-500-rgb) / 0.16);
+  border-color: rgb(var(--violet-400-rgb) / 0.42);
+}
+
+@media (max-width: 720px) {
+  .shortcut-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .buffer-panel {

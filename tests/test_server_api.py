@@ -860,9 +860,17 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
         "lexPreviewTtsOut",
         "lexExportJsonBtn",
         "lexImportJsonBtn",
+        "shortcutsSearchInput",
+        "shortcutsSearchClearBtn",
+        "shortcutsEmptyMsg",
     ):
         assert f'id="{elem_id}"' in html
     assert "modules/lexicon-modal.js" in html
+    for grp in ("playback", "view", "caption", "study", "system"):
+        assert f'data-shortcut-group="{grp}"' in html
+    assert "휠 클릭" in html
+    assert ".shortcut-filter-chip" in css
+    assert ".shortcut-item kbd.is-mouse" in css
 
     assert ".app-shell.is-wide-mode .topbar" in css
     assert ".cp-hud" in css

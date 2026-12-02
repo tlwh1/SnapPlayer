@@ -6,7 +6,7 @@
   <title>SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
-  <link rel="stylesheet" href="/static/style.css?v=20261202_10">
+  <link rel="stylesheet" href="/static/style.css?v=20261202_11">
   <link rel="stylesheet" href="/static/channel-library.css?v=11">
 </head>
 <body>
@@ -1771,30 +1771,219 @@
 
           <!-- 탭 4: 단축키 안내 -->
           <div class="settings-tab-panel" data-settings-panel="shortcuts" role="tabpanel">
-            <div class="settings-section-block">
+            <div class="settings-section-block shortcuts-hub">
               <div class="settings-section-head">
-                <h3>플레이어 · 자막 단축키</h3>
-                <span class="counter-badge">플레이어 중 ? 로 바로 열기</span>
+                <h3>단축키 · 마우스 조작 안내</h3>
+                <span class="counter-badge">재생 중 ? 로 바로 열기</span>
               </div>
-              <div class="shortcut-list">
-                <div class="shortcut-item"><kbd>Space</kbd> / <kbd>K</kbd><span>재생 / 일시정지</span></div>
-                <div class="shortcut-item"><kbd>←</kbd> / <kbd>→</kbd><span>5초 뒤로 / 앞으로 이동</span></div>
-                <div class="shortcut-item"><kbd>J</kbd> / <kbd>L</kbd><span>10초 뒤로 / 앞으로 이동</span></div>
-                <div class="shortcut-item"><kbd>0</kbd> ~ <kbd>9</kbd><span>영상 0% ~ 90% 위치로 이동</span></div>
-                <div class="shortcut-item"><kbd>F</kbd><span>자막 포함 전체화면 전환</span></div>
-                <div class="shortcut-item"><kbd>T</kbd><span>와이드 모드(대본 패널 접기/펴기)</span></div>
-                <div class="shortcut-item"><kbd>C</kbd><span>영상 하단 자막 표시 토글</span></div>
-                <div class="shortcut-item"><kbd>B</kbd> / <kbd>자막 클릭</kbd><span>오버레이 모드 순환 (번역 → 원문 → 원문+번역)</span></div>
-                <div class="shortcut-item"><kbd>+</kbd>(<kbd>=</kbd>) / <kbd>-</kbd><span>자막 글자 크기 ±5% 조절 (일반·전체화면 분리 저장)</span></div>
-                <div class="shortcut-item"><kbd>M</kbd> / <kbd>↑</kbd> <kbd>↓</kbd><span>음소거 토글 / 음량 5% 조절</span></div>
-                <div class="shortcut-item"><kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd><span>자막 위치 이동 · 크기/위치 100% 초기화</span></div>
-                <div class="shortcut-item"><kbd>P</kbd><span>작은 창(PiP) 모드 전환</span></div>
-                <div class="shortcut-item"><kbd>[</kbd> / <kbd>]</kbd> / <kbd>\</kbd><span>구간 반복 A 지정 / B 반복 시작 / 해제</span></div>
-                <div class="shortcut-item"><kbd>,</kbd>(<kbd>PgUp</kbd>) / <kbd>.</kbd>(<kbd>PgDn</kbd>) / <kbd>R</kbd> / <kbd>U</kbd><span>이전 대사 / 다음 대사 / 다시듣기 / 끝 정지</span></div>
-                <div class="shortcut-item"><kbd>Ctrl</kbd>+<kbd>,</kbd><span>환경 설정 팝업 열기</span></div>
-                <div class="shortcut-item"><kbd>?</kbd><span>단축키 안내 팝업 바로 열기</span></div>
-                <div class="shortcut-item"><kbd>자막 드래그</kbd> / <kbd>휠</kbd><span>자막 위치 이동 · 크기 조절 (Shift+더블클릭 초기화)</span></div>
-                <div class="shortcut-item"><kbd>드래그 &amp; 드롭</kbd><span>영상 화면에 파일 놓아 즉시 재생</span></div>
+
+              <div class="shortcut-toolbar">
+                <div class="shortcut-search-wrap">
+                  <input id="shortcutsSearchInput" type="search" class="shortcut-search-input" placeholder="키 또는 기능 검색… (예: 더빙, 배속, 휠, 챕터)" aria-label="단축키 검색">
+                  <button id="shortcutsSearchClearBtn" type="button" class="shortcut-search-clear hidden" aria-label="단축키 검색어 지우기">×</button>
+                </div>
+                <div class="shortcut-filter-chips" role="group" aria-label="단축키 분류 필터">
+                  <button type="button" class="shortcut-filter-chip is-active" data-shortcut-filter="all" aria-pressed="true">전체</button>
+                  <button type="button" class="shortcut-filter-chip" data-shortcut-filter="playback" aria-pressed="false">재생·배속</button>
+                  <button type="button" class="shortcut-filter-chip" data-shortcut-filter="view" aria-pressed="false">화면·마우스</button>
+                  <button type="button" class="shortcut-filter-chip" data-shortcut-filter="caption" aria-pressed="false">자막·더빙</button>
+                  <button type="button" class="shortcut-filter-chip" data-shortcut-filter="study" aria-pressed="false">대사 학습</button>
+                  <button type="button" class="shortcut-filter-chip" data-shortcut-filter="system" aria-pressed="false">시스템</button>
+                </div>
+              </div>
+
+              <p id="shortcutsEmptyMsg" class="shortcut-empty hidden">일치하는 단축키나 마우스 동작이 없습니다.</p>
+
+              <div class="shortcut-groups">
+                <section class="shortcut-group-card" data-shortcut-group="playback">
+                  <div class="shortcut-group-head">
+                    <h4>재생 · 탐색 · 음량·배속</h4>
+                    <span class="shortcut-group-tag">Playback</span>
+                  </div>
+                  <div class="shortcut-list">
+                    <div class="shortcut-item" data-shortcut-keywords="재생 일시정지 일시 정지 스페이스 space k">
+                      <div class="shortcut-desc"><span>재생 / 일시정지</span></div>
+                      <div class="shortcut-keys"><kbd>Space</kbd><span class="shortcut-or">/</span><kbd>K</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="뒤로 앞으로 탐색 이동 5초 화살표">
+                      <div class="shortcut-desc"><span>5초 뒤로 / 앞으로</span></div>
+                      <div class="shortcut-keys"><kbd>←</kbd><span class="shortcut-or">/</span><kbd>→</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="10초 탐색 이동 j l">
+                      <div class="shortcut-desc"><span>10초 뒤로 / 앞으로</span></div>
+                      <div class="shortcut-keys"><kbd>J</kbd><span class="shortcut-or">/</span><kbd>L</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="퍼센트 구간 점프 숫자 0 9">
+                      <div class="shortcut-desc"><span>영상 0% ~ 90% 점프</span></div>
+                      <div class="shortcut-keys"><kbd>0</kbd><span class="shortcut-or">~</span><kbd>9</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="볼륨 음량 소리 조절 위 아래">
+                      <div class="shortcut-desc"><span>음량 5% 조절</span></div>
+                      <div class="shortcut-keys"><kbd>↑</kbd><span class="shortcut-or">/</span><kbd>↓</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="음소거 뮤트 mute m">
+                      <div class="shortcut-desc"><span>음소거 켜기 / 끄기</span></div>
+                      <div class="shortcut-keys"><kbd>M</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="재생 배속 속도 빠름 느림 z x">
+                      <div class="shortcut-desc"><span>배속 −0.1x / +0.1x 조절</span></div>
+                      <div class="shortcut-keys"><kbd>Z</kbd><span class="shortcut-or">/</span><kbd>X</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="배속 초기화 기본 1배속 speed s">
+                      <div class="shortcut-desc"><span>배속 1.0x 기본 초기화</span></div>
+                      <div class="shortcut-keys"><kbd>S</kbd></div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="shortcut-group-card" data-shortcut-group="view">
+                  <div class="shortcut-group-head">
+                    <h4>화면 전환 · 마우스 제스처</h4>
+                    <span class="shortcut-group-tag">Screen &amp; Mouse</span>
+                  </div>
+                  <div class="shortcut-list">
+                    <div class="shortcut-item" data-shortcut-keywords="전체화면 풀화면 기본화면 휠클릭 휠 클릭 더블클릭 f">
+                      <div class="shortcut-desc"><span>풀화면 ↔ 기본화면 전환</span></div>
+                      <div class="shortcut-keys"><kbd>F</kbd><span class="shortcut-or">/</span><kbd class="is-mouse">휠 클릭</kbd><span class="shortcut-or">/</span><kbd class="is-mouse">더블클릭</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="와이드 사이드바 자막패널 패널 t">
+                      <div class="shortcut-desc">
+                        <span>와이드 모드 / 풀화면 사이드바 활성</span>
+                        <span class="shortcut-note">풀화면에서는 우측 벽 호출 기능 ON/OFF</span>
+                      </div>
+                      <div class="shortcut-keys"><kbd>T</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="우측 벽 사이드바 마우스 호버 플로팅 풀화면">
+                      <div class="shortcut-desc">
+                        <span>풀화면 자막 사이드바 표시</span>
+                        <span class="shortcut-note">사이드바 ON 상태에서 우측 끝 터치 시</span>
+                      </div>
+                      <div class="shortcut-keys"><kbd class="is-mouse">우측 벽 터치</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="하단 컨트롤바 컨트롤 움직임 마우스 풀화면">
+                      <div class="shortcut-desc">
+                        <span>풀화면 하단 컨트롤바 표시</span>
+                        <span class="shortcut-note">우측 벽 외 움직임 시 즉시 표시</span>
+                      </div>
+                      <div class="shortcut-keys"><kbd class="is-mouse">마우스 이동</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="pip 작은창 플로팅 p">
+                      <div class="shortcut-desc"><span>작은 창(PiP) 모드 전환</span></div>
+                      <div class="shortcut-keys"><kbd>P</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="드래그 드롭 파일 열기 재생">
+                      <div class="shortcut-desc"><span>영상 파일 놓아 즉시 재생</span></div>
+                      <div class="shortcut-keys"><kbd class="is-mouse">드래그 &amp; 드롭</kbd></div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="shortcut-group-card" data-shortcut-group="caption">
+                  <div class="shortcut-group-head">
+                    <h4>자막 · AI 더빙 · 보컬 제거</h4>
+                    <span class="shortcut-group-tag">Subtitles &amp; Dub</span>
+                  </div>
+                  <div class="shortcut-list">
+                    <div class="shortcut-item" data-shortcut-keywords="영상 자막 토글 끄기 켜기 cc c">
+                      <div class="shortcut-desc"><span>영상 자막 켜기 / 끄기</span></div>
+                      <div class="shortcut-keys"><kbd>C</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="번역 원문 원+번 표시 모드 전환 b">
+                      <div class="shortcut-desc"><span>자막 모드 순환 (번역·원문·원+번)</span></div>
+                      <div class="shortcut-keys"><kbd>B</kbd><span class="shortcut-or">/</span><kbd class="is-mouse">자막 클릭</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="자막 글자 크기 확대 축소 플러스 마이너스">
+                      <div class="shortcut-desc"><span>자막 글자 크기 ±5%</span><span class="shortcut-note">일반·풀화면 각각 저장</span></div>
+                      <div class="shortcut-keys"><kbd>+</kbd><span class="shortcut-or">/</span><kbd>-</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="자막 위치 상하 이동 shift">
+                      <div class="shortcut-desc"><span>자막 상하 위치 이동</span></div>
+                      <div class="shortcut-keys"><kbd>Shift</kbd><span class="shortcut-plus">+</span><kbd>↑</kbd><span class="shortcut-or">/</span><kbd>↓</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="자막 초기화 리셋 크기 위치 r">
+                      <div class="shortcut-desc"><span>자막 크기·위치 초기화</span></div>
+                      <div class="shortcut-keys"><kbd>Shift</kbd><span class="shortcut-plus">+</span><kbd>R</kbd><span class="shortcut-or">/</span><kbd class="is-mouse">Shift+더블클릭</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="자막 드래그 휠 위치 크기">
+                      <div class="shortcut-desc"><span>자막 직접 위치·크기 조절</span></div>
+                      <div class="shortcut-keys"><kbd class="is-mouse">드래그</kbd><span class="shortcut-or">/</span><kbd class="is-mouse">휠</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="ai 더빙 한국어 음성 tts d">
+                      <div class="shortcut-desc"><span>한국어 AI 더빙 켜기 / 끄기</span></div>
+                      <div class="shortcut-keys"><kbd>D</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="보컬 제거 배경음 bgm 유지 v">
+                      <div class="shortcut-desc"><span>원음 보컬 제거 · BGM 유지</span></div>
+                      <div class="shortcut-keys"><kbd>V</kbd></div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="shortcut-group-card" data-shortcut-group="study">
+                  <div class="shortcut-group-head">
+                    <h4>대사 학습 · 구간 반복 · 챕터</h4>
+                    <span class="shortcut-group-tag">Study &amp; Chapters</span>
+                  </div>
+                  <div class="shortcut-list">
+                    <div class="shortcut-item" data-shortcut-keywords="이전 대사 쉼표 pgup">
+                      <div class="shortcut-desc"><span>이전 대사로 이동</span></div>
+                      <div class="shortcut-keys"><kbd>,</kbd><span class="shortcut-or">/</span><kbd>PgUp</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="다음 대사 마침표 pgdn">
+                      <div class="shortcut-desc"><span>다음 대사로 이동</span></div>
+                      <div class="shortcut-keys"><kbd>.</kbd><span class="shortcut-or">/</span><kbd>PgDn</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="다시듣기 현재 대사 반복 r">
+                      <div class="shortcut-desc"><span>현재 대사 처음부터 다시듣기</span></div>
+                      <div class="shortcut-keys"><kbd>R</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="반복 횟수 1회 2회 3회 무한 n">
+                      <div class="shortcut-desc"><span>대사 반복 횟수 순환 (1·2·3·무한)</span></div>
+                      <div class="shortcut-keys"><kbd>N</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="끝 정지 자동정지 쉐도잉 u">
+                      <div class="shortcut-desc"><span>대사 끝 자동 정지 토글</span></div>
+                      <div class="shortcut-keys"><kbd>U</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="구간 반복 a b 해제 대괄호">
+                      <div class="shortcut-desc"><span>구간 반복 A 지정 / B 시작 / 해제</span></div>
+                      <div class="shortcut-keys"><kbd>[</kbd><span class="shortcut-or">/</span><kbd>]</kbd><span class="shortcut-or">/</span><kbd>\</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="챕터 이전 다음 목차 이동 shift">
+                      <div class="shortcut-desc"><span>이전 / 다음 챕터 이동</span></div>
+                      <div class="shortcut-keys"><kbd>Shift</kbd><span class="shortcut-plus">+</span><kbd>←</kbd><span class="shortcut-or">/</span><kbd>→</kbd></div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="shortcut-group-card" data-shortcut-group="system">
+                  <div class="shortcut-group-head">
+                    <h4>시스템 · 빠른 탐색</h4>
+                    <span class="shortcut-group-tag">System</span>
+                  </div>
+                  <div class="shortcut-list">
+                    <div class="shortcut-item" data-shortcut-keywords="검색 대사 찾기 피드 슬래시 /">
+                      <div class="shortcut-desc"><span>자막 피드 대사 검색 포커스</span></div>
+                      <div class="shortcut-keys"><kbd>/</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="붙여넣기 유튜브 링크 클립보드 ctrl v">
+                      <div class="shortcut-desc"><span>클립보드 영상·링크 즉시 열기</span></div>
+                      <div class="shortcut-keys"><kbd>Ctrl</kbd><span class="shortcut-plus">+</span><kbd>V</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="환경 설정 창 열기 ctrl ,">
+                      <div class="shortcut-desc"><span>환경 설정 창 열기</span></div>
+                      <div class="shortcut-keys"><kbd>Ctrl</kbd><span class="shortcut-plus">+</span><kbd>,</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="단축키 안내 물음표 ?">
+                      <div class="shortcut-desc"><span>단축키 안내 열기 / 닫기</span></div>
+                      <div class="shortcut-keys"><kbd>?</kbd></div>
+                    </div>
+                    <div class="shortcut-item" data-shortcut-keywords="닫기 취소 검색 팝업 모달 esc">
+                      <div class="shortcut-desc"><span>열린 창·팝업·검색 닫기</span></div>
+                      <div class="shortcut-keys"><kbd>Esc</kbd></div>
+                    </div>
+                  </div>
+                </section>
               </div>
             </div>
           </div>
@@ -2387,7 +2576,7 @@
   <script src="/static/modules/bgm-preserver.js?v=20261202_2"></script>
   <script src="/static/modules/clipboard-youtube.js?v=20261130_3"></script>
   <img id="recentThumbnailPreview" class="media-thumbnail-preview hidden" alt="" aria-hidden="true">
-  <script src="/static/app.js?v=20261202_8"></script>
+  <script src="/static/app.js?v=20261202_9"></script>
   <script src="/static/modules/channel-library.js?v=11"></script>
 </body>
 </html>

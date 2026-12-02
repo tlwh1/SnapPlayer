@@ -3615,6 +3615,66 @@ function getModalFocusableElements(modal) {
   });
 }
 
+function bindShortcutsReferenceFilter() {
+  const panel = document.querySelector?.('[data-settings-panel="shortcuts"]');
+  const input = el("shortcutsSearchInput");
+  const clearBtn = el("shortcutsSearchClearBtn");
+  const emptyMsg = el("shortcutsEmptyMsg");
+  if (!panel || !input || panel.dataset.shortcutsBound === "1") return;
+  panel.dataset.shortcutsBound = "1";
+
+  let activeGroup = "all";
+
+  const applyFilter = () => {
+    const query = String(input.value || "").trim().toLowerCase();
+    if (clearBtn) {
+      clearBtn.classList.toggle("hidden", !query);
+    }
+    const groups = Array.from(panel.querySelectorAll?.(".shortcut-group-card") || []);
+    let visibleItemsTotal = 0;
+    for (const card of groups) {
+      const groupName = String(card.dataset?.shortcutGroup || "");
+      const groupMatched = activeGroup === "all" || activeGroup === groupName;
+      let groupVisible = 0;
+      const items = Array.from(card.querySelectorAll?.(".shortcut-item") || []);
+      for (const item of items) {
+        const haystack = `${item.textContent || ""} ${item.dataset?.shortcutKeywords || ""}`.toLowerCase();
+        const itemMatched = groupMatched && (!query || haystack.includes(query));
+        item.classList.toggle("hidden", !itemMatched);
+        if (itemMatched) {
+          groupVisible += 1;
+          visibleItemsTotal += 1;
+        }
+      }
+      card.classList.toggle("hidden", groupVisible === 0);
+    }
+    if (emptyMsg) {
+      emptyMsg.classList.toggle("hidden", visibleItemsTotal > 0);
+    }
+  };
+
+  input.addEventListener("input", applyFilter);
+  clearBtn?.addEventListener("click", () => {
+    input.value = "";
+    applyFilter();
+    input.focus();
+  });
+  panel.querySelectorAll?.("[data-shortcut-filter]")?.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeGroup = String(btn.dataset?.shortcutFilter || "all");
+      panel.querySelectorAll?.("[data-shortcut-filter]")?.forEach((chip) => {
+        const on = chip === btn;
+        chip.classList.toggle("is-active", on);
+        chip.setAttribute("aria-pressed", String(on));
+      });
+      applyFilter();
+    });
+  });
+  applyFilter();
+}
+
+bindShortcutsReferenceFilter();
+
 function openSettingsModal(initialTab = null) {
   closeAllToolbarDropdowns();
   const modal = el("settingsModal");
@@ -10249,6 +10309,7 @@ function setupCustomPlayerHud(video) {
   window.__wakeCustomPlayerHud = wakeHud;
   window.__scheduleCustomHudHide = scheduleHudHide;
   window.__repositionOpenHudPopovers = repositionOpenHudPopovers;
+  window.__applyLivePlaybackRate = (nextRate, opts) => applyPlaybackRate(nextRate, opts);
   window.__closeHudPopovers = () => {
     closeCaptionPopover();
     closeTtsPopover();
@@ -10452,6 +10513,38 @@ function setupCustomPlayerHud(video) {
     e.preventDefault();
     e.stopPropagation();
     liveOverlayCtrl.toggleFullscreen(preStageClickPlaying);
+  });
+
+  const isMiddleClickFullscreenIgnored = (target) => {
+    if (!target) return false;
+    if (
+      hud.contains?.(target) ||
+      fullscreenTranscriptInteraction(target) ||
+      el("liveTtsMixerPopover")?.contains?.(target) ||
+      captionPopover?.contains?.(target) ||
+      ttsPopover?.contains?.(target) ||
+      speedPopover?.contains?.(target) ||
+      el("liveChapterMenu")?.contains?.(target) ||
+      el("liveSubtitleOverlay")?.contains?.(target)
+    ) {
+      return true;
+    }
+    return Boolean(target.closest?.("button, a, input, select, textarea, [role='button'], [role='slider']"));
+  };
+
+  let preMiddleClickPlaying = false;
+  stage.addEventListener("mousedown", (e) => {
+    if (e?.button !== 1 || isMiddleClickFullscreenIgnored(e?.target)) return;
+    preMiddleClickPlaying = !video.paused && !video.ended;
+    // WebView/브라우저의 휠 클릭 자동 스크롤 커서 진입 차단
+    e.preventDefault();
+  });
+
+  stage.addEventListener("auxclick", (e) => {
+    if (e?.button !== 1 || isMiddleClickFullscreenIgnored(e?.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    liveOverlayCtrl.toggleFullscreen(preMiddleClickPlaying);
   });
 
   playBtn?.addEventListener("click", (e) => {
@@ -11676,13 +11769,80 @@ function setupLivePlayerControls() {
     true
   );
 
+  const jumpToRelativeChapter = (delta) => {
+    const rawChapters = Array.isArray(state.liveChapters) ? state.liveChapters : [];
+    const sorted = rawChapters
+      .map((ch, idx) => ({
+        ch,
+        idx,
+        start: Number(ch?.start_sec),
+      }))
+      .filter((entry) => Number.isFinite(entry.start) && entry.start >= 0)
+      .sort((a, b) => a.start - b.start);
+    if (!sorted.length) {
+      liveOverlayCtrl.showHud("이동할 챕터가 없습니다");
+      return;
+    }
+    const curSec = Number(video.currentTime || 0);
+    let picked = null;
+    if (delta < 0) {
+      for (let i = sorted.length - 1; i >= 0; i -= 1) {
+        if (sorted[i].start < curSec - 1.5) {
+          picked = sorted[i];
+          break;
+        }
+      }
+      if (!picked) picked = sorted[0];
+    } else {
+      picked = sorted.find((entry) => entry.start > curSec + 0.5) || sorted[sorted.length - 1];
+    }
+    jumpLiveVideoTo(picked.start, false);
+    window.__wakeCustomPlayerHud?.();
+    const title = typeof getChapterDisplayTitle === "function" ? getChapterDisplayTitle(picked.ch, picked.idx) : `챕터 ${picked.idx + 1}`;
+    liveOverlayCtrl.showHud(`${delta < 0 ? "⏮" : "⏭"} ${title}`);
+  };
+
+  const focusTranscriptSearchShortcut = (inStageFs) => {
+    if (inStageFs) {
+      if (el("fullscreenTranscriptDock")?.hidden) {
+        setFullscreenTranscriptOpen(true);
+      } else {
+        wakeFullscreenTranscript(0);
+      }
+    } else if (document.body?.classList?.contains("is-player-wide")) {
+      setPlayerWideMode(false);
+    }
+    const bar = el("liveSearchBar");
+    const input = el("liveSearchInput");
+    if (bar && input) {
+      bar.classList.remove("hidden");
+      applyTranscriptSearchFilter();
+      input.focus();
+      input.select?.();
+    }
+  };
+
+  const cycleSegmentRepeatShortcut = () => {
+    const sel = el("liveSegRepeatSelect");
+    if (!sel) return;
+    const order = ["1", "2", "3", "0"];
+    const curVal = String(sel.value ?? state.shadowing?.repeatCount ?? "1");
+    const nextVal = order[(order.indexOf(curVal) + 1) % order.length];
+    sel.value = nextVal;
+    sel.dispatchEvent(new Event("change"));
+    const label = nextVal === "0" ? "무한 반복" : `${nextVal}회 반복`;
+    liveOverlayCtrl.showHud(`대사 반복 · ${label}`);
+  };
+
   document.addEventListener(
     "keydown",
     (e) => {
+      const stageEl = el("liveVideoStage");
       const inStageFs =
-        document.fullscreenElement === el("liveVideoStage") ||
+        document.fullscreenElement === stageEl ||
         document.fullscreenElement === video ||
-        Boolean(el("liveVideoStage")?.classList.contains("is-pseudo-fullscreen"));
+        Boolean(stageEl?.classList.contains("is-pseudo-fullscreen")) ||
+        Boolean(stageEl?.classList.contains("is-stage-fullscreen"));
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const activeEl = document.activeElement;
       const isSliderInput = (activeEl?.tagName || "").toUpperCase() === "INPUT" && String(activeEl.type || "").toLowerCase() === "range";
@@ -11714,8 +11874,7 @@ function setupLivePlayerControls() {
       if (openModal) return;
       if (isSliderInput) activeEl.blur();
 
-      if (key === "t" || code === "KeyT") {
-        if (openModal) return;
+      if (!e.shiftKey && (key === "t" || code === "KeyT")) {
         e.preventDefault();
         e.stopPropagation();
         if (inStageFs) toggleFullscreenTranscript();
@@ -11723,7 +11882,7 @@ function setupLivePlayerControls() {
         return;
       }
 
-      if (key === "f" || code === "KeyF") {
+      if (!e.shiftKey && (key === "f" || code === "KeyF")) {
         e.preventDefault();
         e.stopPropagation();
         window.__wakeCustomPlayerHud?.();
@@ -11731,7 +11890,7 @@ function setupLivePlayerControls() {
         return;
       }
 
-      if (key === "c" || code === "KeyC") {
+      if (!e.shiftKey && (key === "c" || code === "KeyC")) {
         e.preventDefault();
         e.stopPropagation();
         window.__wakeCustomPlayerHud?.();
@@ -11743,7 +11902,7 @@ function setupLivePlayerControls() {
         return;
       }
 
-      if (key === "b" || code === "KeyB") {
+      if (!e.shiftKey && (key === "b" || code === "KeyB")) {
         e.preventDefault();
         e.stopPropagation();
         const chk = el("liveOverlayEnabled");
@@ -11756,9 +11915,42 @@ function setupLivePlayerControls() {
         return;
       }
 
+      if (!e.shiftKey && (key === "d" || code === "KeyD")) {
+        e.preventDefault();
+        e.stopPropagation();
+        const chk = el("liveTtsEnabled");
+        if (chk) {
+          chk.checked = !chk.checked;
+          chk.dispatchEvent(new Event("change"));
+          liveOverlayCtrl.showHud(chk.checked ? "AI 더빙 켜짐 (D)" : "AI 더빙 꺼짐 (D)");
+          window.__wakeCustomPlayerHud?.();
+        }
+        return;
+      }
+
+      if (!e.shiftKey && (key === "v" || code === "KeyV")) {
+        e.preventDefault();
+        e.stopPropagation();
+        const bgmCtrl = ensureBgmPreserver();
+        if (bgmCtrl) {
+          const nextOn = !bgmCtrl.isEnabled();
+          setPreserveBgmMode(nextOn, { fromToggle: true });
+          liveOverlayCtrl.showHud(nextOn ? "원음 보컬 제거 켜짐 (V)" : "원음 포함 복귀 (V)");
+          window.__wakeCustomPlayerHud?.();
+        }
+        return;
+      }
+
+      if (!e.shiftKey && (e.key === "/" || code === "Slash")) {
+        e.preventDefault();
+        e.stopPropagation();
+        focusTranscriptSearchShortcut(inStageFs);
+        return;
+      }
+
       if (!video.getAttribute("src")) return;
 
-      if (code === "Space" || key === "k" || code === "KeyK") {
+      if (code === "Space" || (!e.shiftKey && (key === "k" || code === "KeyK"))) {
         e.preventDefault();
         e.stopPropagation();
         if (typeof window.__toggleLivePlayWithBurst === "function") {
@@ -11773,32 +11965,48 @@ function setupLivePlayerControls() {
         e.stopPropagation();
         window.__wakeCustomPlayerHud?.();
         adjustLiveVolume(code === "ArrowUp" ? 0.05 : -0.05);
-      } else if (code === "ArrowLeft") {
+      } else if (e.shiftKey && (code === "ArrowLeft" || code === "ArrowRight")) {
+        e.preventDefault();
+        e.stopPropagation();
+        jumpToRelativeChapter(code === "ArrowLeft" ? -1 : 1);
+      } else if (!e.shiftKey && code === "ArrowLeft") {
         e.preventDefault();
         e.stopPropagation();
         window.__wakeCustomPlayerHud?.();
         jumpLiveVideoTo((video.currentTime || 0) - 5, false);
-      } else if (code === "ArrowRight") {
+      } else if (!e.shiftKey && code === "ArrowRight") {
         e.preventDefault();
         e.stopPropagation();
         window.__wakeCustomPlayerHud?.();
         jumpLiveVideoTo((video.currentTime || 0) + 5, false);
-      } else if (key === "j" || code === "KeyJ") {
+      } else if (!e.shiftKey && (key === "j" || code === "KeyJ")) {
         e.preventDefault();
         e.stopPropagation();
         window.__wakeCustomPlayerHud?.();
         jumpLiveVideoTo((video.currentTime || 0) - 10, false);
-      } else if (key === "l" || code === "KeyL") {
+      } else if (!e.shiftKey && (key === "l" || code === "KeyL")) {
         e.preventDefault();
         e.stopPropagation();
         window.__wakeCustomPlayerHud?.();
         jumpLiveVideoTo((video.currentTime || 0) + 10, false);
-      } else if (key === "m" || code === "KeyM") {
+      } else if (!e.shiftKey && (key === "z" || code === "KeyZ")) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.__applyLivePlaybackRate?.((video.playbackRate || 1) - 0.1, { showHudNotice: true });
+      } else if (!e.shiftKey && (key === "x" || code === "KeyX")) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.__applyLivePlaybackRate?.((video.playbackRate || 1) + 0.1, { showHudNotice: true });
+      } else if (!e.shiftKey && (key === "s" || code === "KeyS")) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.__applyLivePlaybackRate?.(1.0, { showHudNotice: true });
+      } else if (!e.shiftKey && (key === "m" || code === "KeyM")) {
         e.preventDefault();
         e.stopPropagation();
         window.__wakeCustomPlayerHud?.();
         toggleLiveMute();
-      } else if (key === "p" || code === "KeyP") {
+      } else if (!e.shiftKey && (key === "p" || code === "KeyP")) {
         e.preventDefault();
         e.stopPropagation();
         toggleLivePip();
@@ -11824,11 +12032,15 @@ function setupLivePlayerControls() {
         e.preventDefault();
         e.stopPropagation();
         jumpToRelativeSegment(1);
-      } else if (key === "r" || code === "KeyR") {
+      } else if (!e.shiftKey && (key === "r" || code === "KeyR")) {
         e.preventDefault();
         e.stopPropagation();
         replayCurrentSegment();
-      } else if (key === "u" || code === "KeyU") {
+      } else if (!e.shiftKey && (key === "n" || code === "KeyN")) {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleSegmentRepeatShortcut();
+      } else if (!e.shiftKey && (key === "u" || code === "KeyU")) {
         e.preventDefault();
         e.stopPropagation();
         const chk = el("liveSegAutoPauseChk");
@@ -11836,7 +12048,7 @@ function setupLivePlayerControls() {
           chk.checked = !chk.checked;
           chk.dispatchEvent(new Event("change"));
         }
-      } else if (e.key >= "0" && e.key <= "9") {
+      } else if (!e.shiftKey && e.key >= "0" && e.key <= "9") {
         const dur = state.liveDurationSec || video.duration || 0;
         if (dur > 0) {
           e.preventDefault();

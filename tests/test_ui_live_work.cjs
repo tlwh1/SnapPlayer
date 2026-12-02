@@ -207,7 +207,13 @@ function bootUiRuntime({ fetchImpl } = {}) {
     AudioContext: function () {
       return {
         state: "suspended",
-        createGain: () => ({ gain: { value: 1 }, connect() {} }),
+        currentTime: 0,
+        resume: async () => {},
+        createGain: () => ({ gain: { value: 1, setValueAtTime() {}, setTargetAtTime() {} }, connect() {} }),
+        createMediaElementSource: () => ({ connect() {} }),
+        createBiquadFilter: () => ({ type: "", frequency: { value: 0 }, Q: { value: 0 }, connect() {} }),
+        createChannelSplitter: () => ({ connect() {} }),
+        createChannelMerger: () => ({ connect() {} }),
         destination: {},
       };
     },
@@ -2985,4 +2991,115 @@ test("fullscreen transcript sidebar floats on right edge, auto-hides outside, an
 
   dispatchStage("mousemove", { clientX: 1275, clientY: 300, target: stage });
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
+});
+
+test("middle-click toggles fullscreen, new shortcuts (D/V/Z/X/S///Shift+Arrows/N) execute cleanly, and shortcuts panel filters", () => {
+  const { ctx, state, docListeners } = bootUiRuntime();
+  ctx.Event = function (type) { this.type = type; };
+  ctx.showToast = () => {};
+
+  const getEl = (id) => ctx.document.getElementById(id);
+  const stage = getEl("liveVideoStage");
+  const liveVideo = getEl("liveVideo");
+  const ttsChk = getEl("liveTtsEnabled");
+  const repeatSel = getEl("liveSegRepeatSelect");
+  const wireDispatch = (node) => {
+    node.dispatchEvent = (evt) => {
+      for (const fn of node.listeners.get(evt?.type || "") || []) fn(evt);
+    };
+  };
+  wireDispatch(ttsChk);
+  wireDispatch(repeatSel);
+  const searchBar = getEl("liveSearchBar");
+  const searchInput = getEl("liveSearchInput");
+
+  liveVideo.setAttribute("src", "/api/media/preview?path=demo.mp4");
+  liveVideo.playbackRate = 1.0;
+  liveVideo.paused = false;
+  liveVideo.ended = false;
+  liveVideo.duration = 180;
+  liveVideo.currentTime = 10;
+
+  // 1) 마우스 휠 버튼(button=1) 스테이지 클릭 -> preventDefault + auxclick 시 풀화면 전환, HUD 버튼은 무시
+  let fsToggleCalls = 0;
+  vm.runInContext("liveOverlayCtrl.toggleFullscreen = () => { window.__fsToggleTestCalls = (window.__fsToggleTestCalls || 0) + 1; };", ctx);
+  let mousedownPrevented = false;
+  const stageTarget = { closest: () => null };
+  for (const fn of stage.listeners.get("mousedown") || []) {
+    fn({ button: 1, target: stageTarget, preventDefault() { mousedownPrevented = true; } });
+  }
+  assert.equal(mousedownPrevented, true);
+  for (const fn of stage.listeners.get("auxclick") || []) {
+    fn({ button: 1, target: stageTarget, preventDefault() {}, stopPropagation() {} });
+  }
+  assert.equal(ctx.window.__fsToggleTestCalls, 1);
+
+  const btnTarget = { closest: (sel) => (sel.includes("button") ? {} : null) };
+  for (const fn of stage.listeners.get("auxclick") || []) {
+    fn({ button: 1, target: btnTarget, preventDefault() {}, stopPropagation() {} });
+  }
+  assert.equal(ctx.window.__fsToggleTestCalls, 1);
+
+  // 2) 신규 단축키 D(더빙), V(보컬 제거), Z/X/S(배속), /(검색), Shift+←/→(챕터), N(반복 횟수)
+  const dispatchKey = (key, code, { shiftKey = false } = {}) => {
+    const evt = {
+      key,
+      code,
+      shiftKey,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      preventDefault() {},
+      stopPropagation() {},
+    };
+    for (const fn of docListeners.get("keydown") || []) fn(evt);
+  };
+
+  state.mode = "player";
+  ttsChk.checked = false;
+  dispatchKey("d", "KeyD");
+  assert.equal(ttsChk.checked, true);
+  dispatchKey("d", "KeyD");
+  assert.equal(ttsChk.checked, false);
+
+  dispatchKey("v", "KeyV");
+  assert.equal(ctx.ensureBgmPreserver().isEnabled(), true);
+  dispatchKey("v", "KeyV");
+  assert.equal(ctx.ensureBgmPreserver().isEnabled(), false);
+
+  dispatchKey("x", "KeyX");
+  assert.ok(Math.abs(liveVideo.playbackRate - 1.1) < 0.01);
+  dispatchKey("z", "KeyZ");
+  assert.ok(Math.abs(liveVideo.playbackRate - 1.0) < 0.01);
+  dispatchKey("x", "KeyX");
+  dispatchKey("s", "KeyS");
+  assert.ok(Math.abs(liveVideo.playbackRate - 1.0) < 0.01);
+
+  searchBar.classList.add("hidden");
+  let searchFocused = false;
+  searchInput.focus = () => { searchFocused = true; };
+  dispatchKey("/", "Slash");
+  assert.equal(searchBar.classList.contains("hidden"), false);
+  assert.equal(searchFocused, true);
+
+  state.liveChapters = [
+    { start_sec: 0, title: "Intro" },
+    { start_sec: 45, title: "Main" },
+    { start_sec: 110, title: "Ending" },
+  ];
+  dispatchKey("ArrowRight", "ArrowRight", { shiftKey: true });
+  assert.equal(Math.round(liveVideo.currentTime), 45);
+  liveVideo.currentTime = 50;
+  dispatchKey("ArrowLeft", "ArrowLeft", { shiftKey: true });
+  assert.equal(Math.round(liveVideo.currentTime), 45);
+  dispatchKey("ArrowLeft", "ArrowLeft", { shiftKey: true });
+  assert.equal(Math.round(liveVideo.currentTime), 0);
+
+  repeatSel.value = "1";
+  dispatchKey("n", "KeyN");
+  assert.equal(repeatSel.value, "2");
+  dispatchKey("n", "KeyN");
+  assert.equal(repeatSel.value, "3");
+  dispatchKey("n", "KeyN");
+  assert.equal(repeatSel.value, "0");
 });
