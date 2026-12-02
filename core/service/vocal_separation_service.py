@@ -8,15 +8,53 @@ import shutil
 import subprocess
 import threading
 import time
+import wave
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Optional, Sequence, Union
+
+import numpy as np
 
 from core.domain.models import VocalSeparationResult
 from core.infra.media.vocal_separator import VocalSeparationCancelled, VocalSeparatorRegistry
 from core.logger import get_logger
 
 logger = get_logger("substream.service.vocal_separation")
+
+
+def merge_active_speech_intervals(
+    intervals: Sequence[tuple[float, float]],
+    *,
+    total_dur: float,
+    pad_sec: float = 0.35,
+    merge_gap_sec: float = 1.20,
+    min_island_sec: float = 0.70,
+) -> list[tuple[float, float]]:
+    """발화 구간에 앞뒤 여유를 붙이고 인접 구간을 병합해 희소 보컬 분리용 구간 목록을 만듭니다."""
+    if total_dur <= 0.0 or not intervals:
+        return []
+    padded: list[tuple[float, float]] = []
+    for raw_s, raw_e in intervals:
+        s = max(0.0, float(raw_s) - pad_sec)
+        e = min(float(total_dur), float(raw_e) + pad_sec)
+        if e - s < 0.05:
+            continue
+        if e - s < min_island_sec:
+            extra = (min_island_sec - (e - s)) * 0.5
+            s = max(0.0, s - extra)
+            e = min(float(total_dur), e + extra)
+        padded.append((s, e))
+    if not padded:
+        return []
+    padded.sort(key=lambda iv: iv[0])
+    merged: list[tuple[float, float]] = [padded[0]]
+    for s, e in padded[1:]:
+        prev_s, prev_e = merged[-1]
+        if s - prev_e <= merge_gap_sec:
+            merged[-1] = (prev_s, max(prev_e, e))
+        else:
+            merged.append((s, e))
+    return merged
 
 
 @dataclass
@@ -223,6 +261,209 @@ class VocalSeparationService:
             raise RuntimeError(f"분리용 스테레오 오디오 추출 실패: {err or proc.returncode}")
         return out_wav
 
+    def _decode_audio_stereo_f32(
+        self,
+        audio_path: Path,
+        *,
+        target_sr: int = 44100,
+    ) -> tuple[np.ndarray, int]:
+        """오디오 파일(.wav 직접 또는 ffmpeg 디코딩)을 float32 스테레오 배열(N, 2)로 읽습니다."""
+        if audio_path.suffix.lower() == ".wav":
+            try:
+                with wave.open(str(audio_path), "rb") as wf:
+                    ch = wf.getnchannels()
+                    sw = wf.getsampwidth()
+                    sr = wf.getframerate()
+                    if sw == 2 and sr > 0 and wf.getnframes() > 0:
+                        raw = wf.readframes(wf.getnframes())
+                        arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                        if ch == 1:
+                            stereo = np.stack([arr, arr], axis=1)
+                        else:
+                            stereo = arr.reshape(-1, ch)[:, :2]
+                        if sr == target_sr or ch >= 1:
+                            return stereo, sr
+            except Exception:
+                pass
+        ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
+        cmd = [
+            ffmpeg_exec, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(audio_path), "-f", "s16le", "-ac", "2", "-ar", str(target_sr), "-",
+        ]
+        proc = subprocess.run(cmd, capture_output=True, check=False)
+        if proc.returncode != 0 or not proc.stdout:
+            raise RuntimeError(f"분리 오디오 디코딩 실패: {audio_path}")
+        arr = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        return arr.reshape(-1, 2), target_sr
+
+    @staticmethod
+    def _write_stereo_wav_s16(out_wav: Path, stereo_f32: np.ndarray, sample_rate: int) -> Path:
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        pcm = (np.clip(stereo_f32, -1.0, 1.0) * 32767.0).astype(np.int16)
+        with wave.open(str(out_wav), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(int(sample_rate))
+            wf.writeframes(pcm.tobytes())
+        return out_wav
+
+    @staticmethod
+    def _downsample_stereo_to_16k_mono(stereo_f32: np.ndarray, sr: int) -> np.ndarray:
+        if stereo_f32.size == 0 or sr <= 0:
+            return np.zeros(0, dtype=np.float32)
+        mono = stereo_f32.mean(axis=1, dtype=np.float32)
+        if sr == 16000:
+            return mono
+        out_len = max(1, int(round(len(mono) * 16000.0 / float(sr))))
+        x_old = np.linspace(0.0, 1.0, len(mono), endpoint=False, dtype=np.float64)
+        x_new = np.linspace(0.0, 1.0, out_len, endpoint=False, dtype=np.float64)
+        return np.interp(x_new, x_old, mono).astype(np.float32)
+
+    def _detect_chunk_sparse_intervals(
+        self,
+        stereo_f32: np.ndarray,
+        sr: int,
+        *,
+        chunk_dur: float,
+        seg_offset_sec: float,
+        explicit_intervals: Optional[Sequence[tuple[float, float]]] = None,
+        max_coverage_ratio: float = 0.78,
+    ) -> list[tuple[float, float]]:
+        if chunk_dur < 8.0:
+            return []
+        if explicit_intervals is not None:
+            local_raw = [
+                (max(0.0, float(s) - seg_offset_sec), min(chunk_dur, float(e) - seg_offset_sec))
+                for s, e in explicit_intervals
+                if float(e) > seg_offset_sec and float(s) < seg_offset_sec + chunk_dur
+            ]
+        else:
+            from core.infra.asr.speech_profile import detect_speech_windows
+
+            mono_16k = self._downsample_stereo_to_16k_mono(stereo_f32, sr)
+            wins = detect_speech_windows(
+                mono_16k,
+                sample_rate=16000,
+                max_chunk_sec=30.0,
+                pad_sec=0.05,
+                merge_gap_sec=0.25,
+            )
+            local_raw = [(float(w.start_sec), float(w.end_sec)) for w in wins]
+        merged = merge_active_speech_intervals(local_raw, total_dur=chunk_dur)
+        if not merged:
+            return []
+        covered = sum(e - s for s, e in merged)
+        if covered <= 0.0 or (covered / max(0.1, chunk_dur)) > float(max_coverage_ratio):
+            return []
+        return merged
+
+    def _separate_with_sparse_gating(
+        self,
+        inp_path: Path,
+        out_dir: Path,
+        *,
+        sub_stem_id: str,
+        seg_offset_sec: float,
+        explicit_intervals: Optional[Sequence[tuple[float, float]]],
+        invoke_adapter: Callable[[Path, Path, str], VocalSeparationResult],
+        backend_id: str,
+    ) -> VocalSeparationResult:
+        """활성 발화 구간만 묶어 AI 보컬 분리를 수행하고 비발화 구간은 원본 반주를 무손실 유지합니다."""
+        try:
+            stereo, sr = self._decode_audio_stereo_f32(inp_path, target_sr=44100)
+            total_frames = len(stereo)
+            chunk_dur = float(total_frames) / float(max(1, sr))
+            sparse_ivs = self._detect_chunk_sparse_intervals(
+                stereo,
+                sr,
+                chunk_dur=chunk_dur,
+                seg_offset_sec=seg_offset_sec,
+                explicit_intervals=explicit_intervals,
+            )
+        except Exception as pre_exc:
+            logger.debug("희소 보컬 분리 사전 감지 생략(전체 분리 진행): %s", pre_exc)
+            return invoke_adapter(inp_path, out_dir, sub_stem_id)
+        if not sparse_ivs or backend_id == "ffmpeg_center_cancel":
+            return invoke_adapter(inp_path, out_dir, sub_stem_id)
+
+        cushion_frames = int(round(0.25 * sr))
+        fade_frames = max(1, int(round(0.045 * sr)))
+        packed_parts: list[np.ndarray] = []
+        placements: list[tuple[int, int, int]] = []  # (orig_start, orig_end, packed_start)
+        packed_cursor = 0
+        cushion = np.zeros((cushion_frames, 2), dtype=np.float32)
+
+        for iv_s, iv_e in sparse_ivs:
+            s_idx = max(0, int(round(iv_s * sr)))
+            e_idx = min(total_frames, int(round(iv_e * sr)))
+            if e_idx - s_idx < fade_frames * 2 + 16:
+                continue
+            seg_arr = stereo[s_idx:e_idx]
+            placements.append((s_idx, e_idx, packed_cursor))
+            packed_parts.append(seg_arr)
+            packed_parts.append(cushion)
+            packed_cursor += len(seg_arr) + cushion_frames
+
+        if not placements:
+            return invoke_adapter(inp_path, out_dir, sub_stem_id)
+
+        sparse_ratio = sum(e - s for s, e, _ in placements) / float(max(1, total_frames))
+        packed_wav = out_dir / "_sparse_packed.wav"
+        packed_out_dir = out_dir / "_sparse_sep"
+        try:
+            self._write_stereo_wav_s16(packed_wav, np.concatenate(packed_parts, axis=0), sr)
+            sep_res = invoke_adapter(packed_wav, packed_out_dir, f"{sub_stem_id}_sp")
+            sep_stereo, _ = self._decode_audio_stereo_f32(sep_res.instrumental_path, target_sr=sr)
+            reconstructed = np.array(stereo, dtype=np.float32, copy=True)
+            sep_len = len(sep_stereo)
+
+            for s_idx, e_idx, p_start in placements:
+                span = e_idx - s_idx
+                p_end = p_start + span
+                if p_end > sep_len:
+                    avail = max(0, sep_len - p_start)
+                    if avail <= fade_frames * 2:
+                        continue
+                    span = avail
+                    e_idx = s_idx + avail
+                sep_slice = sep_stereo[p_start : p_start + span]
+                orig_slice = reconstructed[s_idx:e_idx]
+                f_len = min(fade_frames, span // 3)
+                if f_len > 1:
+                    t_ramp = np.linspace(0.0, np.pi, f_len, dtype=np.float32)
+                    w_in = (0.5 * (1.0 - np.cos(t_ramp)))[:, None]
+                    w_out = (0.5 * (1.0 + np.cos(t_ramp)))[:, None]
+                    reconstructed[s_idx : s_idx + f_len] = orig_slice[:f_len] * (1.0 - w_in) + sep_slice[:f_len] * w_in
+                    reconstructed[s_idx + f_len : e_idx - f_len] = sep_slice[f_len : span - f_len]
+                    reconstructed[e_idx - f_len : e_idx] = sep_slice[span - f_len :] * w_out + orig_slice[span - f_len :] * (1.0 - w_out)
+                else:
+                    reconstructed[s_idx:e_idx] = sep_slice
+
+            final_wav = out_dir / "instrumental.wav"
+            self._write_stereo_wav_s16(final_wav, reconstructed, sr)
+            logger.info(
+                "희소 보컬 분리 완료(%s): 발화 비중 %.1f%% (%d개 섬 · GPU 추론 %.1f%% 절감)",
+                sub_stem_id,
+                sparse_ratio * 100.0,
+                len(placements),
+                (1.0 - sparse_ratio) * 100.0,
+            )
+            return VocalSeparationResult(
+                stem_id=sub_stem_id,
+                instrumental_path=final_wav,
+                vocals_path=None,
+                backend_id=sep_res.backend_id,
+                model_name=sep_res.model_name,
+                duration_sec=round(chunk_dur, 3),
+                cached=False,
+            )
+        finally:
+            shutil.rmtree(packed_out_dir, ignore_errors=True)
+            try:
+                packed_wav.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def _crossfade_audio_files(
         self,
         prev_audio: Path,
@@ -297,6 +538,8 @@ class VocalSeparationService:
         initial_seek_sec: Optional[float] = None,
         run_async: bool = True,
         source_resolver: Optional[Callable[[], Union[Path, str]]] = None,
+        speech_intervals: Optional[Sequence[tuple[float, float]]] = None,
+        sparse_speech_only: bool = True,
     ) -> dict[str, Any]:
         adapter = self._registry.get(backend)
         resolved_backend = adapter.backend_id
@@ -392,6 +635,7 @@ class VocalSeparationService:
                 pct_start: float,
                 pct_end: float,
                 label: str,
+                seg_offset_sec: float = 0.0,
             ) -> VocalSeparationResult:
                 with self._lock:
                     job.stage_label = label
@@ -411,20 +655,33 @@ class VocalSeparationService:
                         job.stage_label = label
                         job.updated_at = time.time()
 
-                if supports_progress_cb:
+                def _invoke_one(target_wav: Path, target_dir: Path, sid: str) -> VocalSeparationResult:
+                    if supports_progress_cb:
+                        return adapter.separate(
+                            target_wav,
+                            target_dir,
+                            stem_id=sid,
+                            cancel_check=_is_cancelled,
+                            progress_callback=_on_prog,
+                        )
                     return adapter.separate(
+                        target_wav,
+                        target_dir,
+                        stem_id=sid,
+                        cancel_check=_is_cancelled,
+                    )
+
+                if sparse_speech_only and resolved_backend != "ffmpeg_center_cancel":
+                    return self._separate_with_sparse_gating(
                         inp_path,
                         out_dir,
-                        stem_id=sub_stem_id,
-                        cancel_check=_is_cancelled,
-                        progress_callback=_on_prog,
+                        sub_stem_id=sub_stem_id,
+                        seg_offset_sec=seg_offset_sec,
+                        explicit_intervals=speech_intervals,
+                        invoke_adapter=_invoke_one,
+                        backend_id=resolved_backend,
                     )
-                return adapter.separate(
-                    inp_path,
-                    out_dir,
-                    stem_id=sub_stem_id,
-                    cancel_check=_is_cancelled,
-                )
+                return _invoke_one(inp_path, out_dir, sub_stem_id)
 
             stem_dir = self._cache_dir / stem_id
             stem_dir.mkdir(parents=True, exist_ok=True)
@@ -478,6 +735,7 @@ class VocalSeparationService:
                             pct_start=0.0,
                             pct_end=preview_span_pct,
                             label="선행 구간 AI 분리 중",
+                            seg_offset_sec=preview_start,
                         )
                         if _is_cancelled():
                             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -564,6 +822,7 @@ class VocalSeparationService:
                                 pct_start=pct_cursor,
                                 pct_end=chunk_pct_end,
                                 label=f"AI 반주 {int(round(next_target_end))}초 구간 확장 중",
+                                seg_offset_sec=seg_start,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -639,6 +898,7 @@ class VocalSeparationService:
                                 pct_start=pct_cursor,
                                 pct_end=tail_pct_end,
                                 label="나머지 전체 AI 반주 분리 중",
+                                seg_offset_sec=seg_start,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -765,6 +1025,7 @@ class VocalSeparationService:
                         pct_start=pct_cursor,
                         pct_end=99.5,
                         label="전체 영상 AI 반주 생성 중",
+                        seg_offset_sec=float(start_sec or 0.0),
                     )
                     if _is_cancelled():
                         raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")

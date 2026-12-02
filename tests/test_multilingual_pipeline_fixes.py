@@ -680,3 +680,129 @@ def test_en_korean_benchmark_driven_dubbing_coalescer_register_and_terminology_f
     ) == "누구세요?"
 
 
+def test_short_utterance_bypass_and_concise_dubbing_gap_budget(tmp_path) -> None:
+    """초단문 O(1) 바이패스가 어조·용어집을 준수해 LLM 호출을 건너뛰고, 1-Pass 더빙 힌트가 묵음 여유를 반영해야 한다."""
+    from core.infra.translation.prompt_utils import build_asr_line_hints
+    from core.infra.translation.short_utterance_bypass import lookup_short_utterance_translation
+    from core.service.translation_helper import translate_chunk_with_cache
+
+    assert lookup_short_utterance_translation("Hi.", source_lang="en", target_lang="ko", register="polite") == "안녕하세요."
+    assert lookup_short_utterance_translation("Yes.", source_lang="en", target_lang="ko", register="casual") == "응."
+    assert lookup_short_utterance_translation("Right.", source_lang="en", target_lang="ko", register="polite") is None
+    assert lookup_short_utterance_translation("Okay.", source_lang="en", target_lang="ko", register="polite") == "알겠어요."
+    # 사용자 용어집과 충돌 시 바이패스 양보
+    assert lookup_short_utterance_translation("Cool.", source_lang="en", target_lang="ko", glossary="Cool=쿨") is None
+
+    segs = [
+        AsrSegment(1, 0.0, 0.45, "Hi.", language="en"),
+        AsrSegment(2, 1.5, 2.0, "Okay.", language="en"),
+        AsrSegment(3, 2.2, 5.2, "Let us inspect how dubbing hints adapt to trailing silence.", language="en"),
+        AsrSegment(4, 6.2, 7.2, "End line.", language="en"),
+    ]
+    hints = build_asr_line_hints(segs, target_lang="ko", concise_dubbing=True)
+    # 3번 줄 뒤 1.0초 여유가 있어 3.0s 단독 예산(int(3.0*5.4)=16)보다 확장된 예산 부여
+    assert hints[2]["concise"] is True
+    assert hints[2]["spoken_budget"] > int(round(3.0 * 5.4))
+
+    calls: list[list[str]] = []
+
+    class _CountingTranslator:
+        def translate_batch(self, texts, *, line_hints=None, **kwargs):
+            calls.append(list(texts))
+            return [f"번역:{t}" for t in texts]
+
+    res = translate_chunk_with_cache(
+        segs,
+        _CountingTranslator(),
+        SqliteTranslationCache(tmp_path / "short_bypass.db"),
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="bypass-test",
+        use_cache=False,
+        context_before=[],
+        allow_unresolved_fallback=True,
+        dub_duration_predictor=lambda _t: 1.0,
+    )
+    assert len(res) == 4
+    assert res[0].translated_text == "안녕하세요."
+    assert res[1].translated_text == "알겠어요."
+    assert calls == [[
+        "Let us inspect how dubbing hints adapt to trailing silence.",
+        "End line.",
+    ]]
+
+
+def test_sparse_vocal_separation_packs_only_speech_islands(tmp_path) -> None:
+    """발화 구간 한정 희소 보컬 분리가 전체 길이 중 발화 섬만 어댑터에 전달하고 원본 길이로 크로스페이드 복원해야 한다."""
+    import wave
+    import numpy as np
+    from core.domain.models import VocalSeparationResult
+    from core.infra.media.vocal_separator import VocalSeparatorRegistry
+    from core.service.vocal_separation_service import VocalSeparationService
+
+    sr = 44100
+    total_sec = 20.0
+    n_frames = int(sr * total_sec)
+    t = np.linspace(0.0, total_sec, n_frames, endpoint=False, dtype=np.float32)
+    # 비발화 구간(0.2 사인 BGM) + 전체 20초 중 2~6초(4초=20%)만 발화 구간으로 지정
+    bgm = 0.25 * np.sin(2.0 * np.pi * 220.0 * t)
+    stereo = np.stack([bgm, bgm], axis=1)
+    src_wav = tmp_path / "sparse_test_20s.wav"
+    VocalSeparationService._write_stereo_wav_s16(src_wav, stereo, sr)
+
+    adapter_input_durations: list[float] = []
+
+    class _FakeDemucs:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None) -> VocalSeparationResult:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(inp), "rb") as wf:
+                dur = float(wf.getnframes()) / float(max(1, wf.getframerate()))
+                arr = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+                st_arr = arr.reshape(-1, wf.getnchannels())
+            adapter_input_durations.append(dur)
+            out_wav = out_dir / "instrumental.wav"
+            # 분리 결과 검증용 감쇠 적용
+            VocalSeparationService._write_stereo_wav_s16(out_wav, st_arr * 0.5, sr)
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_wav,
+                vocals_path=None,
+                backend_id="htdemucs",
+                model_name="htdemucs_test",
+                duration_sec=dur,
+                cached=False,
+            )
+
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models")
+    reg.get = lambda _b="auto": _FakeDemucs()  # type: ignore[method-assign]
+    svc = VocalSeparationService(reg, cache_dir=tmp_path / "stems", progressive_min_duration_sec=999.0)
+    res = svc.start_separation(
+        src_wav,
+        media_identity="sparse_20s",
+        backend="htdemucs",
+        run_async=False,
+        speech_intervals=[(2.0, 6.0)],
+        sparse_speech_only=True,
+    )
+    assert res["status"] == "completed"
+    # 전체 20초가 아니라 발화 섬(~4.7초 + 0.25s 쿠션 ≈ 5초)만 어댑터에 전달되어야 함
+    assert len(adapter_input_durations) == 1
+    assert 4.0 <= adapter_input_durations[0] <= 6.5
+
+    inst_path = svc.get_stem_path(res["stem_id"], "instrumental")
+    assert inst_path is not None and inst_path.is_file()
+    out_stereo, out_sr = svc._decode_audio_stereo_f32(inst_path, target_sr=sr)
+    assert out_sr == sr
+    assert abs((len(out_stereo) / float(sr)) - total_sec) < 0.05
+    # 비발화 구간(12~15초)은 원본 반주 에너지가 손실 없이 보존, 발화 중앙(3.5~4.5초)은 분리 스템(0.5배) 반영
+    rms_nonspeech = float(np.sqrt(np.mean(out_stereo[int(12 * sr) : int(15 * sr)] ** 2)))
+    rms_speech = float(np.sqrt(np.mean(out_stereo[int(3.5 * sr) : int(4.5 * sr)] ** 2)))
+    assert rms_speech < rms_nonspeech * 0.65
+
+
+

@@ -288,7 +288,8 @@ def build_asr_line_hints(
     """AsrSegment 목록에서 번역기 전달용 슬롯 길이·글자 수 예산·화자·어조 힌트를 추출합니다."""
     hints: list[dict[str, Any]] = []
     reg_map = speaker_registers or {}
-    for seg in segments:
+    total = len(segments)
+    for idx, seg in enumerate(segments):
         start = float(getattr(seg, "start_sec", 0.0) or 0.0)
         end = float(getattr(seg, "end_sec", 0.0) or 0.0)
         dur = round(max(0.0, end - start), 2) if end > start else 0.0
@@ -304,7 +305,12 @@ def build_asr_line_hints(
         item: dict[str, Any] = {"sec": dur, "max_chars": budget, "speaker": spk_label, "register": reg}
         if concise_dubbing:
             item["concise"] = True
-            spoken_budget = estimate_spoken_char_budget(dur, target_lang) if dur > 0.35 else None
+            eff_dub_dur = dur
+            if idx + 1 < total and end > 0.0:
+                next_start = float(getattr(segments[idx + 1], "start_sec", 0.0) or 0.0)
+                if next_start > end:
+                    eff_dub_dur = dur + min(0.65, max(0.0, (next_start - end) * 0.65 - 0.05))
+            spoken_budget = estimate_spoken_char_budget(eff_dub_dur, target_lang) if eff_dub_dur > 0.35 else None
             if spoken_budget:
                 item["spoken_budget"] = spoken_budget
         hints.append(item)

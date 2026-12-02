@@ -77,6 +77,23 @@ def start_vocal_separation(req: VocalSeparationStartRequest) -> dict[str, Any]:
         if not local_path.is_file():
             raise HTTPException(status_code=404, detail=f"영상/오디오 파일을 찾을 수 없습니다: {raw_source}")
 
+    speech_intervals: Optional[list[tuple[float, float]]] = None
+    if req.session_id:
+        sess = srv.live_player_manager.get_session(req.session_id)
+        if sess is not None:
+            try:
+                snap = sess.get_status()
+                if str(snap.get("status") or "").lower() == "completed":
+                    segs = getattr(sess, "_segments", None) or []
+                    if segs:
+                        speech_intervals = [
+                            (float(s.start_sec), float(s.end_sec))
+                            for s in segs
+                            if float(getattr(s, "end_sec", 0.0)) > float(getattr(s, "start_sec", 0.0))
+                        ]
+            except Exception:
+                speech_intervals = None
+
     try:
         state = srv.vocal_separation_service.start_separation(
             raw_source,
@@ -87,6 +104,7 @@ def start_vocal_separation(req: VocalSeparationStartRequest) -> dict[str, Any]:
             initial_seek_sec=req.initial_seek_sec,
             run_async=True,
             source_resolver=source_resolver,
+            speech_intervals=speech_intervals,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -38,6 +38,7 @@ from core.infra.translation.script_bleed_ko import (
     has_foreign_script_bleed,
     sanitize_korean_mixed_script_bleed,
 )
+from core.infra.translation.short_utterance_bypass import lookup_short_utterance_translation
 from core.infra.translation.terminology_ko import (
     correct_korean_translation_calques,
     extract_custom_glossary_keys,
@@ -970,6 +971,7 @@ def translate_chunk_with_cache(
     allow_unresolved_fallback: bool = False,
     dub_duration_predictor: Optional[Callable[[str], float | None]] = None,
     dub_min_required_speed: float = 1.22,
+    enable_short_utterance_bypass: Optional[bool] = None,
 ) -> list[SubtitleSegment]:
     """캐시를 우선 조회한 뒤 미스된 대사만 번역기에 전달하고, 서브배치 완료 즉시 부분 스트리밍 콜백을 호출합니다."""
     if cancel_check is not None and cancel_check():
@@ -1033,11 +1035,12 @@ def translate_chunk_with_cache(
     )
     clean_ctx_after = [str(c or "").strip() for c in (context_after or []) if str(c or "").strip()][:2]
     spk_regs = register_tracker.snapshot_hints() if register_tracker is not None else None
+    dub_aware_hints = bool(concise_dubbing or dub_duration_predictor is not None)
     all_hints = build_asr_line_hints(
         asr_chunk,
         target_lang=target_lang,
         speaker_registers=spk_regs,
-        concise_dubbing=concise_dubbing,
+        concise_dubbing=dub_aware_hints,
     )
     storage_keys = translation_batch_cache_keys(
         model_cache_key, asr_chunk, context_before=context_before, line_hints=all_hints,
@@ -1226,6 +1229,11 @@ def translate_chunk_with_cache(
             on_partial_translated(ready_subs)
 
     _is_unfixed_or_mixed_chunk = str(source_lang or "").strip().lower() in _UNFIXED_SOURCE_LANGS
+    use_short_bypass = (
+        (bool(allow_unresolved_fallback) and not bool(reflection_pass))
+        if enable_short_utterance_bypass is None
+        else bool(enable_short_utterance_bypass)
+    )
     for idx, seg in enumerate(asr_chunk):
         if not seg.text.strip():
             translated_map[idx] = ""
@@ -1241,6 +1249,21 @@ def translate_chunk_with_cache(
             seg, seg_src, target_lang
         ):
             translated_map[idx] = sanitize_translated_subtitle_text(seg.text) or seg.text.strip()
+            preset_indices.add(idx)
+            continue
+        short_bypass = (
+            lookup_short_utterance_translation(
+                seg.text,
+                source_lang=seg_src,
+                target_lang=target_lang,
+                register=all_hints[idx].get("register") if idx < len(all_hints) else None,
+                glossary=norm_glossary,
+            )
+            if use_short_bypass
+            else None
+        )
+        if short_bypass is not None:
+            translated_map[idx] = short_bypass
             preset_indices.add(idx)
             continue
         if use_cache:
