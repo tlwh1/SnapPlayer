@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.1 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
+**v0.5.2 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -45,7 +45,7 @@ cd SnapPlayer
 - **로컬 AI 모델 번들 (`더보기 → 모델 관리`)**:
   - **`경량 AI 패키지 (Lite · ~6.82 GB, 4GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`
   - **`표준 AI 패키지 (Standard · ~11.75 GB, 10GB+ VRAM)`**: 위 구성 + `Qwen3-4B-Instruct` 요약 사이드카 + `Index-Translate 9B`
-- **UI 언어 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반 → 언어 및 지역**에서 `auto`·한국어·English를 전환하고, **프로그램 정보** 탭에서 앱 버전(`v0.5.1`)과 GPU/런타임 상태를 다국어로 확인합니다.
+- **UI 언어 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반 → 언어 및 지역**에서 `auto`·한국어·English를 전환하고, **프로그램 정보** 탭에서 앱 버전(`v0.5.2`)과 GPU/런타임 상태를 다국어로 확인합니다.
 
 ---
 
@@ -145,7 +145,7 @@ cd SnapPlayer
 $env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 Get-ChildItem -Path ui -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
-.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.5.1-win64-src.zip --no-oauth
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.5.2-win64-src.zip --no-oauth
 ```
 
 ## 라이선스 및 상용 이용

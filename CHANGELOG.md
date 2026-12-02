@@ -7,6 +7,10 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ## [Unreleased]
 
+---
+
+## [0.5.2] - 2026-12-03
+
 ### 수정 (Fixed)
 - **수동 교정 덮어쓰기 방지 & 이어보기 저장 키 일치** ([`core/service/live/state_persistence.py`](core/service/live/state_persistence.py), [`core/infra/repository/session_state_repo.py`](core/infra/repository/session_state_repo.py), [`core/infra/subtitle/portable_backup.py`](core/infra/subtitle/portable_backup.py), [`api/routers/media.py`](api/routers/media.py), [`api/routers/player.py`](api/routers/player.py), [`ui/app.js`](ui/app.js)):
   - 같은 프로필을 `skip_saved_restore=True` / `use_saved_state=False` / `rerun_mode`로 재처리할 때 기존 SQLite·포터블 백업(`has_user_edits=True`)을 덮어쓰지 않고 별도 리비전(`::rev-...`, `recent_hidden=1`)에 분리 기록하며, `이전 작업 이어보기` 모달이 표시한 `state_key`(`resume_state_key`)를 그대로 복원하도록 정렬했습니다.
