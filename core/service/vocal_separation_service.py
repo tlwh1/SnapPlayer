@@ -319,6 +319,20 @@ class VocalSeparationService:
         return out_wav
 
     @staticmethod
+    def _peek_wav_duration_sec(audio_path: Path) -> Optional[float]:
+        if audio_path.suffix.lower() != ".wav":
+            return None
+        try:
+            with wave.open(str(audio_path), "rb") as wf:
+                sr = int(wf.getframerate() or 0)
+                frames = int(wf.getnframes() or 0)
+                if sr > 0 and frames > 0:
+                    return float(frames) / float(sr)
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
     def _downsample_stereo_to_16k_mono(stereo_f32: np.ndarray, sr: int) -> np.ndarray:
         if stereo_f32.size == 0 or sr <= 0:
             return np.zeros(0, dtype=np.float32)
@@ -326,9 +340,8 @@ class VocalSeparationService:
         if sr == 16000:
             return mono
         out_len = max(1, int(round(len(mono) * 16000.0 / float(sr))))
-        x_old = np.linspace(0.0, 1.0, len(mono), endpoint=False, dtype=np.float64)
-        x_new = np.linspace(0.0, 1.0, out_len, endpoint=False, dtype=np.float64)
-        return np.interp(x_new, x_old, mono).astype(np.float32)
+        idx = np.linspace(0, len(mono) - 1, out_len, dtype=np.int64)
+        return mono[idx]
 
     def _detect_chunk_sparse_intervals(
         self,
@@ -376,25 +389,41 @@ class VocalSeparationService:
         sub_stem_id: str,
         seg_offset_sec: float,
         explicit_intervals: Optional[Sequence[tuple[float, float]]],
-        invoke_adapter: Callable[[Path, Path, str], VocalSeparationResult],
+        invoke_adapter: Callable[..., VocalSeparationResult],
         backend_id: str,
     ) -> VocalSeparationResult:
         """활성 발화 구간만 묶어 AI 보컬 분리를 수행하고 비발화 구간은 원본 반주를 무손실 유지합니다."""
+        if backend_id == "ffmpeg_center_cancel":
+            return invoke_adapter(inp_path, out_dir, sub_stem_id)
         try:
+            sparse_ivs: Optional[list[tuple[float, float]]] = None
+            if explicit_intervals is not None:
+                peek_dur = self._peek_wav_duration_sec(inp_path)
+                if peek_dur is not None and peek_dur > 0:
+                    sparse_ivs = self._detect_chunk_sparse_intervals(
+                        np.empty((0, 2), dtype=np.float32),
+                        44100,
+                        chunk_dur=peek_dur,
+                        seg_offset_sec=seg_offset_sec,
+                        explicit_intervals=explicit_intervals,
+                    )
+                    if not sparse_ivs:
+                        return invoke_adapter(inp_path, out_dir, sub_stem_id)
             stereo, sr = self._decode_audio_stereo_f32(inp_path, target_sr=44100)
             total_frames = len(stereo)
             chunk_dur = float(total_frames) / float(max(1, sr))
-            sparse_ivs = self._detect_chunk_sparse_intervals(
-                stereo,
-                sr,
-                chunk_dur=chunk_dur,
-                seg_offset_sec=seg_offset_sec,
-                explicit_intervals=explicit_intervals,
-            )
+            if sparse_ivs is None:
+                sparse_ivs = self._detect_chunk_sparse_intervals(
+                    stereo,
+                    sr,
+                    chunk_dur=chunk_dur,
+                    seg_offset_sec=seg_offset_sec,
+                    explicit_intervals=explicit_intervals,
+                )
         except Exception as pre_exc:
             logger.debug("희소 보컬 분리 사전 감지 생략(전체 분리 진행): %s", pre_exc)
             return invoke_adapter(inp_path, out_dir, sub_stem_id)
-        if not sparse_ivs or backend_id == "ffmpeg_center_cancel":
+        if not sparse_ivs:
             return invoke_adapter(inp_path, out_dir, sub_stem_id)
 
         cushion_frames = int(round(0.25 * sr))
@@ -423,7 +452,7 @@ class VocalSeparationService:
         packed_out_dir = out_dir / "_sparse_sep"
         try:
             self._write_stereo_wav_s16(packed_wav, np.concatenate(packed_parts, axis=0), sr)
-            sep_res = invoke_adapter(packed_wav, packed_out_dir, f"{sub_stem_id}_sp")
+            sep_res = invoke_adapter(packed_wav, packed_out_dir, f"{sub_stem_id}_sp", prefer_wav=True)
             sep_stereo, _ = self._decode_audio_stereo_f32(sep_res.instrumental_path, target_sr=sr)
             reconstructed = np.array(stereo, dtype=np.float32, copy=True)
             sep_len = len(sep_stereo)
@@ -621,10 +650,14 @@ class VocalSeparationService:
             return job.cancel_event.is_set()
 
         supports_progress_cb = False
+        supports_output_fmt = False
         try:
-            supports_progress_cb = "progress_callback" in inspect.signature(adapter.separate).parameters
+            sep_params = inspect.signature(adapter.separate).parameters
+            supports_progress_cb = "progress_callback" in sep_params
+            supports_output_fmt = "output_format" in sep_params
         except (TypeError, ValueError):
             supports_progress_cb = False
+            supports_output_fmt = False
 
         def _worker() -> None:
             worker_t0 = time.monotonic()
@@ -667,20 +700,24 @@ class VocalSeparationService:
                         job.stage_label = label
                         job.updated_at = time.time()
 
-                def _invoke_one(target_wav: Path, target_dir: Path, sid: str) -> VocalSeparationResult:
+                def _invoke_one(
+                    target_wav: Path,
+                    target_dir: Path,
+                    sid: str,
+                    *,
+                    prefer_wav: bool = False,
+                ) -> VocalSeparationResult:
+                    extra_kw: dict[str, Any] = {}
                     if supports_progress_cb:
-                        return adapter.separate(
-                            target_wav,
-                            target_dir,
-                            stem_id=sid,
-                            cancel_check=_is_cancelled,
-                            progress_callback=_on_prog,
-                        )
+                        extra_kw["progress_callback"] = _on_prog
+                    if prefer_wav and supports_output_fmt:
+                        extra_kw["output_format"] = "WAV"
                     return adapter.separate(
                         target_wav,
                         target_dir,
                         stem_id=sid,
                         cancel_check=_is_cancelled,
+                        **extra_kw,
                     )
 
                 if sparse_speech_only and resolved_backend != "ffmpeg_center_cancel":

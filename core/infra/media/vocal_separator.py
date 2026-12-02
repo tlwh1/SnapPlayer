@@ -351,6 +351,21 @@ class HtDemucsAdapter(VocalSeparatorInterface):
     def _read_stereo_float32(self, input_audio_path: Path) -> Any:
         import numpy as np
 
+        if input_audio_path.suffix.lower() == ".wav":
+            try:
+                with wave.open(str(input_audio_path), "rb") as wf:
+                    ch = wf.getnchannels()
+                    sw = wf.getsampwidth()
+                    sr = wf.getframerate()
+                    if sr == 44100 and ch in (1, 2) and sw == 2 and wf.getnframes() > 0:
+                        raw = wf.readframes(wf.getnframes())
+                        pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                        if ch == 1:
+                            return np.ascontiguousarray(np.stack([pcm, pcm], axis=0))
+                        return np.ascontiguousarray(pcm.reshape(-1, 2).T)
+            except Exception:
+                pass
+
         try:
             import soundfile as sf
 
@@ -388,14 +403,29 @@ class HtDemucsAdapter(VocalSeparatorInterface):
         frames = len(pcm) // 2
         return np.ascontiguousarray(pcm[: frames * 2].reshape(frames, 2).T)
 
-    def _write_instrumental(self, inst_stereo_ct: Any, output_dir: Path) -> Path:
+    def _write_instrumental(
+        self,
+        inst_stereo_ct: Any,
+        output_dir: Path,
+        *,
+        output_format: Optional[str] = None,
+    ) -> Path:
         import numpy as np
 
-        ext = ".wav" if self._output_format == "WAV" else ".m4a"
+        fmt = (output_format or self._output_format or "M4A").strip().upper()
+        ext = ".wav" if fmt == "WAV" else ".m4a"
+        output_dir.mkdir(parents=True, exist_ok=True)
         final_inst = output_dir / f"instrumental{ext}"
-        pcm_bytes = (
-            np.clip(inst_stereo_ct, -1.0, 1.0).T * 32767.0
-        ).astype(np.int16).tobytes()
+        pcm_arr = (np.clip(inst_stereo_ct, -1.0, 1.0).T * 32767.0).astype(np.int16)
+        if ext == ".wav":
+            with wave.open(str(final_inst), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(44100)
+                wf.writeframes(pcm_arr.tobytes())
+            return final_inst
+
+        pcm_bytes = pcm_arr.tobytes()
         ffmpeg_exec = shutil.which(self._ffmpeg_bin) or self._ffmpeg_bin
         cmd = [
             ffmpeg_exec,
@@ -411,11 +441,12 @@ class HtDemucsAdapter(VocalSeparatorInterface):
             "2",
             "-i",
             "pipe:0",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            str(final_inst),
         ]
-        if ext == ".wav":
-            cmd.extend(["-c:a", "pcm_s16le", str(final_inst)])
-        else:
-            cmd.extend(["-c:a", "aac", "-b:a", "192k", str(final_inst)])
         proc = subprocess.run(cmd, input=pcm_bytes, capture_output=True, check=False)
         if proc.returncode != 0 or not final_inst.is_file():
             err = proc.stderr.decode("utf-8", errors="ignore").strip()
@@ -430,6 +461,7 @@ class HtDemucsAdapter(VocalSeparatorInterface):
         stem_id: str,
         cancel_check: Optional[Callable[[], bool]] = None,
         progress_callback: Optional[Callable[[int, int], None]] = None,
+        output_format: Optional[str] = None,
     ) -> VocalSeparationResult:
         if not self.is_available():
             raise RuntimeError("HTDemucs 모델 파일(htdemucs.yaml / .th)이 준비되지 않았습니다.")
@@ -506,7 +538,7 @@ class HtDemucsAdapter(VocalSeparatorInterface):
         if cancel_check and cancel_check():
             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
 
-        final_inst = self._write_instrumental(inst_np, output_dir)
+        final_inst = self._write_instrumental(inst_np, output_dir, output_format=output_format)
         dur = float(total_samples) / 44100.0
         if dur <= 0:
             dur, _ = _probe_audio_duration_and_channels(final_inst, self._ffprobe_bin)

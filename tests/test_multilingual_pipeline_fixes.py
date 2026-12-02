@@ -805,4 +805,84 @@ def test_sparse_vocal_separation_packs_only_speech_islands(tmp_path) -> None:
     assert rms_speech < rms_nonspeech * 0.65
 
 
+def test_sparse_gating_wav_passthrough_and_dense_skip_decode(tmp_path: Path) -> None:
+    import wave
+    from unittest.mock import patch
+    import numpy as np
+    from core.domain.models import VocalSeparationResult
+    from core.infra.media.vocal_separator import HtDemucsAdapter, VocalSeparatorRegistry
+    from core.service.vocal_separation_service import VocalSeparationService
+
+    # 1) HtDemucsAdapter._write_instrumental(..., output_format="WAV") writes PCM16 WAV cleanly
+    ht = HtDemucsAdapter(model_dir=tmp_path / "m")
+    wav_out = ht._write_instrumental(np.zeros((2, 4410), dtype=np.float32), tmp_path / "wav_out", output_format="WAV")
+    assert wav_out.suffix == ".wav" and wav_out.is_file()
+    read_arr = ht._read_stereo_float32(wav_out)
+    assert read_arr.shape == (2, 4410)
+
+    # 2) Dense explicit intervals skip full stereo decode before adapter fallback + sparse forwards output_format="WAV"
+    sr = 44100
+    total_sec = 12.0
+    src_wav = tmp_path / "dense_12s.wav"
+    VocalSeparationService._write_stereo_wav_s16(
+        src_wav,
+        np.zeros((int(sr * total_sec), 2), dtype=np.float32),
+        sr,
+    )
+    seen_formats: list[object] = []
+
+    class _FmtAdapter:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, output_format=None) -> VocalSeparationResult:
+            seen_formats.append(output_format)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_wav = out_dir / "instrumental.wav"
+            VocalSeparationService._write_stereo_wav_s16(
+                out_wav,
+                np.zeros((int(sr * 2), 2), dtype=np.float32),
+                sr,
+            )
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_wav,
+                vocals_path=None,
+                backend_id="htdemucs",
+                model_name="htdemucs_test",
+                duration_sec=total_sec,
+                cached=False,
+            )
+
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models2")
+    reg.get = lambda _b="auto": _FmtAdapter()  # type: ignore[method-assign]
+    svc = VocalSeparationService(reg, cache_dir=tmp_path / "stems2", progressive_min_duration_sec=999.0)
+
+    with patch.object(svc, "_decode_audio_stereo_f32", side_effect=AssertionError("dense should skip decode")):
+        res_dense = svc.start_separation(
+            src_wav,
+            media_identity="dense_skip_test",
+            backend="htdemucs",
+            run_async=False,
+            speech_intervals=[(0.5, 11.5)],
+            sparse_speech_only=True,
+        )
+    assert res_dense["status"] == "completed"
+    assert seen_formats[-1] is None
+
+    res_sparse = svc.start_separation(
+        src_wav,
+        media_identity="sparse_wav_fmt_test",
+        backend="htdemucs",
+        run_async=False,
+        speech_intervals=[(2.0, 4.0)],
+        sparse_speech_only=True,
+    )
+    assert res_sparse["status"] == "completed"
+    assert seen_formats[-1] == "WAV"
+
+
+
 
