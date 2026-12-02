@@ -3324,3 +3324,43 @@ test("전체화면 HUD 내 키보드 초점(Tab/:focus-visible) 유지 시 숨�
   assert.equal(stage.classList.contains("is-hud-hidden"), true);
 });
 
+test("좁은 폭 축소용 span(.cp-time-cur/.cp-cc-mode) 존재 시 JS 갱신이 마크업을 보존하고 CSS 2단 데크 줄바꿈 가드를 유지한다", () => {
+  const fs = require("fs");
+  const { ctx } = bootUiRuntime();
+  const getEl = (id) => ctx.document.getElementById(id);
+
+  // 1) liveHudTime·liveHudCaptionBtn 내부 span 존재 시 기존처럼 전체 덮어쓰지 않고 하위 span만 갱신해야 CSS 반응형 숨김이 유지됨
+  const timeEl = getEl("liveHudTime");
+  const curSpan = ctx.document.createElement("span");
+  curSpan.classList.add("cp-time-cur");
+  const totSpan = ctx.document.createElement("span");
+  totSpan.classList.add("cp-time-total");
+  timeEl.querySelector = (sel) => (sel === ".cp-time-cur" ? curSpan : sel === ".cp-time-total" ? totSpan : null);
+
+  const captionBtn = getEl("liveHudCaptionBtn");
+  const modeSpan = ctx.document.createElement("span");
+  modeSpan.classList.add("cp-cc-mode");
+  captionBtn.querySelector = (sel) => (sel === ".cp-cc-mode" ? modeSpan : null);
+
+  const liveVideo = getEl("liveVideo");
+  liveVideo.duration = 125;
+  liveVideo.currentTime = 42;
+  getEl("liveOverlayEnabled").checked = true;
+  ctx.__syncCustomHudControls();
+  assert.equal(curSpan.textContent, "00:42");
+  assert.equal(totSpan.textContent, " / 02:05");
+  assert.equal(modeSpan.textContent, " · 번역");
+
+  // 2) style.css·index.html에 780px 이하 2단 데크 줄바꿈 강제(flex-wrap: nowrap) 및 단계별 아이콘 축소 마크업이 반영되었는지 검증
+  const css = fs.readFileSync("ui/style.css", "utf8");
+  const html = fs.readFileSync("ui/index.html", "utf8");
+  assert.ok(html.includes('class="ui-ico cp-tts-ico"'));
+  assert.ok(html.includes('class="ui-ico bgm-chip-ico"'));
+  assert.ok(html.includes('class="ui-ico pause-end-ico"'));
+  assert.ok(html.includes('class="cp-cc-mode"'));
+  assert.ok(css.includes("@container video-stage (max-width: 780px)"));
+  assert.ok(css.includes("@container video-stage (max-width: 680px)"));
+  assert.ok(css.includes("@container video-stage (max-width: 540px)"));
+  assert.equal(css.includes("order: -1;\n    flex: 1 0 100%;"), false);
+});
+

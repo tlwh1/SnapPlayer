@@ -10365,7 +10365,18 @@ function setupCustomPlayerHud(video) {
     if (seekFill) seekFill.style.width = `${pct.toFixed(2)}%`;
     if (seekThumb) seekThumb.style.left = `${pct.toFixed(2)}%`;
     if (seekBar) seekBar.setAttribute("aria-valuenow", String(Math.round(pct)));
-    if (timeEl) timeEl.textContent = `${formatClock(cur)} / ${formatClock(dur)}`;
+    if (timeEl) {
+      const fullClock = `${formatClock(cur)} / ${formatClock(dur)}`;
+      const curSpan = timeEl.querySelector?.(".cp-time-cur");
+      const totSpan = timeEl.querySelector?.(".cp-time-total");
+      if (curSpan && totSpan) {
+        curSpan.textContent = formatClock(cur);
+        totSpan.textContent = ` / ${formatClock(dur)}`;
+        timeEl.title = fullClock;
+      } else {
+        timeEl.textContent = fullClock;
+      }
+    }
 
     if (seekBuffered) {
       let bufEnd = 0;
@@ -10402,7 +10413,12 @@ function setupCustomPlayerHud(video) {
     const curMode = typeof liveOverlayCtrl?.getDisplayMode === "function" ? liveOverlayCtrl.getDisplayMode() : "translated";
     const modeShortMap = { translated: "번역", source: "원문", both: "원+번" };
     if (captionBtn && overlayChk) {
-      captionBtn.textContent = enabled ? `CC · ${modeShortMap[curMode] || "번역"}` : "CC 끔";
+      const modeSpan = captionBtn.querySelector?.(".cp-cc-mode");
+      if (modeSpan) {
+        modeSpan.textContent = enabled ? ` · ${modeShortMap[curMode] || "번역"}` : " 끔";
+      } else {
+        captionBtn.textContent = enabled ? `CC · ${modeShortMap[curMode] || "번역"}` : "CC 끔";
+      }
       captionBtn.classList.toggle("is-active", enabled);
       captionBtn.setAttribute("aria-pressed", String(enabled));
       captionBtn.title = enabled

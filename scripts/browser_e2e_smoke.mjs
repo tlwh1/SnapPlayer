@@ -269,6 +269,62 @@ async function run() {
       { timeoutMs: 3000, label: "YouTube explore dialog Escape close" },
     );
 
+    // 3.5) 최소 폭/좁은 폭에서도 플레이어 하단 2줄(컨트롤 + 메타/쉐도잉) 유지 검증
+    const narrowDeckMetrics = [];
+    try {
+      for (const vp of [{ width: 1000, height: 660 }, { width: 820, height: 660 }]) {
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          width: vp.width,
+          height: vp.height,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+        const metrics = await waitFor(async () => {
+          const m = await cdp.eval(`(() => {
+            const row1 = document.getElementById("liveStageActions");
+            const row2 = document.getElementById("playerBottomToolbar");
+            const stage = document.querySelector(".live-video-stage");
+            if (!row1 || !row2 || !stage) return null;
+            const r1 = row1.getBoundingClientRect();
+            const r2 = row2.getBoundingClientRect();
+            const sr = stage.getBoundingClientRect();
+            const visibleBand = (els) => {
+              const rects = Array.from(els)
+                .map((el) => el.getBoundingClientRect())
+                .filter((rc) => rc.width > 1 && rc.height > 1);
+              if (!rects.length) return 0;
+              return Math.max(...rects.map((x) => x.bottom)) - Math.min(...rects.map((x) => x.top));
+            };
+            const row1Band = visibleBand(row1.querySelectorAll("button, .cp-status-badge, .cp-time"));
+            const row2Band = visibleBand(row2.querySelectorAll("button, select, label.shadowing-pause-toggle"));
+            return {
+              vw: window.innerWidth,
+              stageW: Math.round(sr.width),
+              row1H: Math.round(r1.height),
+              row2H: Math.round(r2.height),
+              row1Band: Math.round(row1Band),
+              row2Band: Math.round(row2Band),
+              row1Overflow: row1.scrollWidth - row1.clientWidth,
+              row2Overflow: row2.scrollWidth - row2.clientWidth,
+              row1Right: Math.round(r1.right),
+              row2Right: Math.round(r2.right),
+            };
+          })()`);
+          if (!m || m.vw !== vp.width) return null;
+          return m;
+        }, { timeoutMs: 3000, label: `Narrow viewport layout (${vp.width}x${vp.height})` });
+        if (metrics.row1H > 44 || metrics.row2H > 44 || metrics.row1Band > 38 || metrics.row2Band > 38) {
+          throw new Error(`Player deck wrapped beyond 2 rows at ${vp.width}px: ${JSON.stringify(metrics)}`);
+        }
+        if (metrics.row1Right > metrics.vw + 2 || metrics.row2Right > metrics.vw + 2) {
+          throw new Error(`Player deck overflowed viewport right edge at ${vp.width}px: ${JSON.stringify(metrics)}`);
+        }
+        narrowDeckMetrics.push(metrics);
+      }
+    } finally {
+      await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
+    }
+
     // 4) 3,000행 대용량 자막 피드 실렌더링 지연 측정
     const benchMs = await cdp.eval(`(() => {
       const bulk = Array.from({ length: 3000 }, (_, idx) => ({
@@ -301,6 +357,7 @@ async function run() {
       firstOverlaySample: firstOverlay.trim(),
       seekedTimeSec: Math.round(seekedTime * 100) / 100,
       exploreKeyboardVerified: Boolean(exploreOpened && exploreClosed),
+      narrowDeckMetrics,
       transcript3000Rows: benchMs,
     }));
   } finally {

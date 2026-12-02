@@ -6,7 +6,7 @@
   <title>SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
-  <link rel="stylesheet" href="/static/style.css?v=20261202_11">
+  <link rel="stylesheet" href="/static/style.css?v=20261202_12">
   <link rel="stylesheet" href="/static/channel-library.css?v=11">
 </head>
 <body>
@@ -618,7 +618,7 @@
                       />
                       <span id="liveStageVolumePct" class="cp-vol-pct">100%</span>
                     </div>
-                    <span id="liveHudTime" class="cp-time">00:00 / 00:00</span>
+                    <span id="liveHudTime" class="cp-time" title="00:00 / 00:00"><span class="cp-time-cur">00:00</span><span class="cp-time-total"> / 00:00</span></span>
                   </div>
                   <div id="liveWorkProgressWrap" class="buffer-panel cp-controls-center is-idle">
                     <div class="live-work-head cp-work-status-wrap">
@@ -665,7 +665,7 @@
                         class="cp-btn cp-pill-btn cp-cc-toggle-btn is-active"
                         title="영상 자막 켜기/끄기 (단축키 C · 우클릭 시 모드 전환 B)"
                         aria-pressed="true"
-                      >CC · 번역</button>
+                      ><span class="cp-cc-code">CC</span><span class="cp-cc-mode"> · 번역</span></button>
                       <button
                         id="liveHudCaptionModeBtn"
                         type="button"
@@ -698,6 +698,7 @@
                           <span class="tts-status-spinner" aria-hidden="true"></span>
                           <span class="tts-status-err-mark" aria-hidden="true">!</span>
                         </span>
+                        <svg class="ui-ico cp-tts-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
                         <span id="liveHudTtsLabel">한국어 더빙</span>
                         <span id="liveHudTtsSwitch" class="cp-tts-switch" aria-hidden="true">끔</span>
                       </button>
@@ -711,6 +712,7 @@
                       >
                         <span class="bgm-chip-fill" aria-hidden="true"></span>
                         <span class="bgm-chip-dot" aria-hidden="true"></span>
+                        <svg class="ui-ico bgm-chip-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
                         <span class="bgm-chip-text">보컬 제거</span>
                       </button>
                       <button
@@ -770,9 +772,9 @@
                     <div class="preview-row-cluster preview-row-view-end">
                       <div class="study-ctrl-bar">
                         <div class="shadowing-ctrl-group" role="group" aria-label="문장 단위 쉐도잉 학습">
-                          <button id="livePrevSegBtn" type="button" class="btn btn-secondary btn-xs" title="이전 대사 처음으로 (단축키 ,)">◀대사</button>
+                          <button id="livePrevSegBtn" type="button" class="btn btn-secondary btn-xs" title="이전 대사 처음으로 (단축키 ,)"><span class="seg-arrow">◀</span><span class="seg-label">대사</span></button>
                           <button id="liveReplaySegBtn" type="button" class="btn btn-secondary btn-xs" title="현재 대사 다시 듣기 (단축키 R)">↻</button>
-                          <button id="liveNextSegBtn" type="button" class="btn btn-secondary btn-xs" title="다음 대사 처음으로 (단축키 .)">대사▶</button>
+                          <button id="liveNextSegBtn" type="button" class="btn btn-secondary btn-xs" title="다음 대사 처음으로 (단축키 .)"><span class="seg-label">대사</span><span class="seg-arrow">▶</span></button>
                           <select id="liveSegRepeatSelect" class="overlay-size-select shadowing-select" title="현재 문장 자동 반복 횟수">
                             <option value="1" selected>1회</option>
                             <option value="2">2회</option>
@@ -781,7 +783,8 @@
                           </select>
                           <label class="toggle shadowing-pause-toggle" title="문장 끝에서 자동 일시정지 (단축키 U · 받아쓰기/따라말하기)">
                             <input id="liveSegAutoPauseChk" type="checkbox">
-                            <span>끝 정지</span>
+                            <svg class="ui-ico pause-end-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="4" height="14" rx="1"/><rect x="11" y="5" width="4" height="14" rx="1"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+                            <span class="pause-end-label">끝 정지</span>
                           </label>
                           <span id="liveShadowBadge" class="pill ab-loop-badge hidden" title="문장 쉐도잉 진행 상태"></span>
                         </div>
@@ -2577,7 +2580,7 @@
   <script src="/static/modules/bgm-preserver.js?v=20261202_2"></script>
   <script src="/static/modules/clipboard-youtube.js?v=20261130_3"></script>
   <img id="recentThumbnailPreview" class="media-thumbnail-preview hidden" alt="" aria-hidden="true">
-  <script src="/static/app.js?v=20261202_11"></script>
+  <script src="/static/app.js?v=20261202_12"></script>
   <script src="/static/modules/channel-library.js?v=11"></script>
 </body>
 </html>
