@@ -473,17 +473,32 @@ def resolve_asr_backend(asr_backend: str | None, asr_preset: str | None) -> str:
     return requested or "faster_whisper"
 
 
-# 지원 언어 코드 및 표시명 매핑 테이블
-LANGUAGE_MAP: dict[str, dict[str, str]] = {
-    "ja": {"name": "일본어", "llm_name": "Japanese"},
-    "en": {"name": "영어", "llm_name": "English"},
-    "zh": {"name": "중국어", "llm_name": "Chinese"},
-    "ko": {"name": "한국어", "llm_name": "Korean"},
-    "es": {"name": "스페인어", "llm_name": "Spanish"},
-    "fr": {"name": "프랑스어", "llm_name": "French"},
-    "de": {"name": "독일어", "llm_name": "German"},
-    "auto": {"name": "자동 감지", "llm_name": "the source language"},
+# 지원 언어 코드 및 표시명·지원 범위 매핑 테이블 (SSOT)
+LANGUAGE_MAP: dict[str, dict[str, Any]] = {
+    "ja": {"name": "일본어", "llm_name": "Japanese", "source_supported": True, "target_supported": True, "support_tier": "core"},
+    "en": {"name": "영어", "llm_name": "English", "source_supported": True, "target_supported": True, "support_tier": "core"},
+    "zh": {"name": "중국어", "llm_name": "Chinese", "source_supported": True, "target_supported": True, "support_tier": "core"},
+    "ko": {"name": "한국어", "llm_name": "Korean", "source_supported": True, "target_supported": True, "support_tier": "core"},
+    "es": {"name": "스페인어", "llm_name": "Spanish", "source_supported": True, "target_supported": False, "support_tier": "experimental"},
+    "fr": {"name": "프랑스어", "llm_name": "French", "source_supported": True, "target_supported": False, "support_tier": "experimental"},
+    "de": {"name": "독일어", "llm_name": "German", "source_supported": True, "target_supported": False, "support_tier": "experimental"},
+    "auto": {"name": "자동 감지", "llm_name": "the source language", "source_supported": True, "target_supported": False, "support_tier": "core"},
 }
+
+
+def get_supported_language_matrix() -> dict[str, list[dict[str, Any]]]:
+    """UI·문서·API에서 공용으로 참조하는 입력/출력 언어 지원 범위 목록을 반환합니다."""
+    sources = [
+        {"code": code, **meta}
+        for code, meta in LANGUAGE_MAP.items()
+        if meta.get("source_supported")
+    ]
+    targets = [
+        {"code": code, **meta}
+        for code, meta in LANGUAGE_MAP.items()
+        if meta.get("target_supported")
+    ]
+    return {"sources": sources, "targets": targets}
 
 
 def apply_runtime_prefs(settings: AppSettings) -> None:

@@ -20,7 +20,11 @@ from core.infra.subtitle.postprocessor import wrap_korean_subtitle
 from core.infra.translation.clause_projection import (
     ClauseTranslationItem,
     build_clause_merge_plan,
-    project_merged_korean_pair,
+    project_merged_text_pair,
+)
+from core.infra.translation.language_profiles import (
+    has_target_script_bleed,
+    normalize_lang_code,
 )
 from core.infra.translation.quantity_check import has_quantity_mismatch
 from core.infra.translation.quality_gate import (
@@ -28,6 +32,7 @@ from core.infra.translation.quality_gate import (
     detect_translation_quality_risks,
     select_best_translation_candidate,
 )
+from core.infra.translation.register_ja import SpeakerJapaneseStyleTracker
 from core.infra.translation.script_bleed_ko import (
     has_foreign_script_bleed,
     sanitize_korean_mixed_script_bleed,
@@ -762,15 +767,71 @@ def _assess_dubbing_candidate(
 _MANDATORY_SELECTIVE_RISKS = frozenset(
     {
         "source_copy",
+        "empty_text",
         "untranslated_cjk",
+        "foreign_script_bleed",
         "untranslated_english",
         "truncated_meaning",
         "overexpanded_text",
         "missing_negation",
         "quantity_mismatch",
         "neighbor_duplicate",
+        "broken_fragment",
     }
 )
+_SEVERE_DEGRADE_RISKS = frozenset(
+    {
+        "source_copy",
+        "empty_text",
+        "untranslated_cjk",
+        "foreign_script_bleed",
+        "quantity_mismatch",
+        "neighbor_duplicate",
+        "broken_fragment",
+    }
+)
+_SAFE_WORD_SPLIT_PUNCT_TAILS = (".", "!", "?", ",", ";", ":", "。", "！", "？", "、")
+
+
+def _find_safe_long_split_index(
+    seg: AsrSegment,
+    translated_text: str,
+    *,
+    source_lang: str,
+    target_lang: str,
+    max_line_chars: int,
+) -> Optional[int]:
+    """3줄 이상 긴 번역문에 대해 원문 절 경계를 해치지 않는 안전한 음향·구두점 분할 위치를 찾습니다."""
+    if len(wrap_korean_subtitle(translated_text, max_line_chars, target_lang=target_lang).splitlines()) <= 2:
+        return None
+    words = getattr(seg, "words", None) or []
+    if len(words) <= 1:
+        return None
+    is_english = (seg.language or source_lang or "").lower().split("-", 1)[0] == "en"
+    candidates = [
+        pos for pos in range(max(1, len(words) // 3), min(len(words), len(words) * 2 // 3 + 1))
+        if not is_english or not splits_english_quantity(words[pos - 1].text, words[pos].text)
+    ]
+    if not candidates:
+        return None
+    safe_candidates = [
+        pos for pos in candidates
+        if (float(words[pos].start_sec) - float(words[pos - 1].end_sec)) >= 0.14
+        or str(words[pos - 1].text or "").rstrip().endswith(_SAFE_WORD_SPLIT_PUNCT_TAILS)
+    ]
+    tgt_base = normalize_lang_code(target_lang, default="ko")
+    if safe_candidates:
+        pool = safe_candidates
+    elif tgt_base != "ko" and len(wrap_korean_subtitle(translated_text, max_line_chars, target_lang=target_lang).splitlines()) < 4:
+        # 비한국어 출력은 휴지/구두점 없이 짧은 구절을 강제 반토막 내면 'mainly. / .post' 파편이 생기므로 분할 보류
+        return None
+    else:
+        pool = candidates
+    middle = len(words) // 2
+    return max(
+        pool,
+        key=lambda pos: (float(words[pos].start_sec) - float(words[pos - 1].end_sec), -abs(pos - middle)),
+    )
 
 
 def translate_chunk_with_cache(
@@ -876,11 +937,23 @@ def translate_chunk_with_cache(
     hit_indices: set[int] = set()
     preset_indices: set[int] = set()
     unresolved_indices: set[int] = set()
+    degraded_indices: set[int] = set()
     missing_indices: list[int] = []
     missing_texts: list[str] = []
     emitted_lock = threading.Lock()
     register_lock = threading.Lock()
     emitted_indices: set[int] = set()
+    ja_style_tracker: Optional[SpeakerJapaneseStyleTracker] = None
+    if normalize_lang_code(target_lang, default="ko") == "ja":
+        if register_tracker is not None:
+            ja_style_tracker = getattr(register_tracker, "_ja_style_tracker", None)
+            if ja_style_tracker is None:
+                ja_style_tracker = SpeakerJapaneseStyleTracker(
+                    preferred_register=getattr(register_tracker, "preferred_register", "auto")
+                )
+                setattr(register_tracker, "_ja_style_tracker", ja_style_tracker)
+        else:
+            ja_style_tracker = SpeakerJapaneseStyleTracker()
     batch_src_context = " ".join(
         part
         for part in (
@@ -951,11 +1024,17 @@ def translate_chunk_with_cache(
                 for t in _harmonize_indices(indices, condensed)
             ]
             finalized = _apply_calque_fix(indices, cond_sanitized)
+        if ja_style_tracker is not None and indices:
+            spks = [getattr(asr_chunk[i], "speaker", "") for i in indices]
+            with register_lock:
+                ja_style_tracker.observe_batch(spks, finalized)
         return finalized
 
     def _seg_tier(idx: int) -> str:
         if idx in unresolved_indices:
             return "fallback"
+        if idx in degraded_indices:
+            return "draft"
         if defer_cache_write and idx in hit_indices:
             return "refined"
         return default_tier
@@ -970,8 +1049,13 @@ def translate_chunk_with_cache(
                     continue
                 seg = asr_chunk[c_idx]
                 txt = translated_map.get(c_idx, seg.text)
-                wrapped = wrap_korean_subtitle(txt, max_line_chars=max_line_chars, target_lang=target_lang)
-                if len(wrapped.splitlines()) > 2 and len(seg.words) > 1:
+                if _find_safe_long_split_index(
+                    seg,
+                    txt,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    max_line_chars=max_line_chars,
+                ) is not None:
                     # 3줄 이상 분할 대상 세그먼트는 하위 재분할 완료 후 방출
                     continue
                 emitted_indices.add(c_idx)
@@ -1029,7 +1113,7 @@ def translate_chunk_with_cache(
                         (selective_reflection or reflection_pass or defer_cache_write)
                         and has_quantity_mismatch(seg.text, sanitized_cached, source_lang, target_lang)
                     )
-                    if not needs_number_review and not has_foreign_script_bleed(sanitized_cached, target_lang=target_lang):
+                    if not needs_number_review and not has_target_script_bleed(sanitized_cached, target_lang=target_lang):
                         if sanitized_cached != cached:
                             cache_repo.put(seg.text, sanitized_cached, source_lang, target_lang, storage_keys[idx])
                         translated_map[idx] = sanitized_cached
@@ -1075,7 +1159,11 @@ def translate_chunk_with_cache(
             if len(item.indices) == 1:
                 return [(item.indices[0], text_val)]
             idx_a, idx_b = item.indices
-            part_a, part_b = project_merged_korean_pair(text_val, ratio_a=item.split_ratio)
+            part_a, part_b = project_merged_text_pair(
+                text_val,
+                ratio_a=item.split_ratio,
+                target_lang=target_lang,
+            )
             if part_a and part_b:
                 return [(idx_a, part_a), (idx_b, part_b)]
             return [
@@ -1090,7 +1178,7 @@ def translate_chunk_with_cache(
         has_custom_chat = callable(getattr(translator, "complete_chat", None)) and (
             getattr(type(_base_tr), "complete_chat", None) is not TranslatorInterface.complete_chat
         )
-        has_bleed_repair = has_custom_refine or has_custom_chat
+        has_bleed_repair = has_custom_refine or (normalize_lang_code(target_lang, default="ko") == "ko" and has_custom_chat)
 
         def _on_group(local_positions: list[int], group_trans: list[str]) -> None:
             if cancel_check is not None and cancel_check():
@@ -1115,7 +1203,7 @@ def translate_chunk_with_cache(
             for c_idx, cleaned_tgt in zip(grp_c_indices, grp_harm_texts):
                 src_text = asr_chunk[c_idx].text
                 translated_map[c_idx] = cleaned_tgt
-                has_bleed = bool(cleaned_tgt) and has_foreign_script_bleed(cleaned_tgt, target_lang=target_lang)
+                has_bleed = bool(cleaned_tgt) and has_target_script_bleed(cleaned_tgt, target_lang=target_lang)
                 if use_cache and not defer_cache_write and cleaned_tgt and not has_bleed:
                     cache_repo.put(src_text, cleaned_tgt, source_lang, target_lang, storage_keys[c_idx])
                 # 한자/가나가 섞인 초벌은 동기 구제 가능 시 선방출을 보류해 오자 노출을 방지 (비동기 Tier-2 초벌 패스는 즉시 방출)
@@ -1248,13 +1336,13 @@ def translate_chunk_with_cache(
                     and not defer_cache_write
                     and cleaned_tgt
                     and idx not in unresolved_indices
-                    and not has_foreign_script_bleed(cleaned_tgt, target_lang=target_lang)
+                    and not has_target_script_bleed(cleaned_tgt, target_lang=target_lang)
                 ):
                     cache_repo.put(asr_chunk[idx].text, cleaned_tgt, source_lang, target_lang, storage_keys[idx])
 
         # Selective Quality Gate: reflection_pass=False일 때도 미번역·타언어혼입·직역·어조이탈 등 위험 문장만 선별 구제·재순위화
         has_any_bleed = any(
-            has_foreign_script_bleed(translated_map.get(i, ""), target_lang=target_lang)
+            has_target_script_bleed(translated_map.get(i, ""), target_lang=target_lang)
             for i in missing_indices
         )
         if (
@@ -1269,6 +1357,7 @@ def translate_chunk_with_cache(
             risky_drafts: list[str] = []
             risky_hints: list[dict[str, Any]] = []
             risky_regs: list[Optional[str]] = []
+            risky_prons: list[Optional[str]] = []
             risky_tags_list: list[list[str]] = []
             risky_neighbors_list: list[list[tuple[str, str]]] = []
 
@@ -1286,22 +1375,32 @@ def translate_chunk_with_cache(
                 combined_draft = _plan_draft_text(plan_pos)
                 if not combined_draft:
                     continue
-                if not selective_reflection and not has_foreign_script_bleed(combined_draft, target_lang=target_lang):
+                if not selective_reflection and not has_target_script_bleed(combined_draft, target_lang=target_lang):
                     continue
                 base_hint = dict(call_hints[plan_pos] or {})
                 exp_reg = str(base_hint.get("register") or "").strip().lower() or None
-                if exp_reg is None and register_tracker is not None and item.indices:
+                exp_pron: Optional[str] = None
+                if item.indices:
                     spk = getattr(asr_chunk[item.indices[0]], "speaker", "")
-                    with register_lock:
-                        exp_reg = register_tracker.get_register_hint(spk)
-                    if exp_reg:
-                        base_hint["register"] = exp_reg
+                    if exp_reg is None and register_tracker is not None:
+                        with register_lock:
+                            exp_reg = register_tracker.get_register_hint(spk)
+                        if exp_reg:
+                            base_hint["register"] = exp_reg
+                    if ja_style_tracker is not None:
+                        with register_lock:
+                            if exp_reg is None:
+                                exp_reg = ja_style_tracker.get_register_hint(spk)
+                            exp_pron = ja_style_tracker.get_pronoun_hint(spk)
+                        if exp_reg and not base_hint.get("register"):
+                            base_hint["register"] = exp_reg
                 risks = detect_translation_quality_risks(
                     item.source_text,
                     combined_draft,
                     source_lang=source_lang,
                     target_lang=target_lang,
                     expected_register=exp_reg,
+                    expected_pronoun=exp_pron,
                     glossary_terms=glossary_keys,
                 )
                 neighbors: list[tuple[str, str]] = []
@@ -1325,6 +1424,7 @@ def translate_chunk_with_cache(
                     risky_drafts.append(combined_draft)
                     risky_hints.append(base_hint)
                     risky_regs.append(exp_reg)
+                    risky_prons.append(exp_pron)
                     risky_tags_list.append(list(risks))
                     risky_neighbors_list.append(neighbors)
 
@@ -1367,8 +1467,8 @@ def translate_chunk_with_cache(
                         for r_pos, o_dft, r_val in zip(risky_positions, risky_drafts, sel_refined)
                     }
                     upgraded_indices: list[int] = []
-                    for r_idx, (plan_pos, orig_draft, ref_raw, exp_reg) in enumerate(
-                        zip(risky_positions, risky_drafts, sel_refined, risky_regs)
+                    for r_idx, (plan_pos, orig_draft, ref_raw, exp_reg, exp_pron) in enumerate(
+                        zip(risky_positions, risky_drafts, sel_refined, risky_regs, risky_prons)
                     ):
                         item = plan[plan_pos]
                         orig_tags = risky_tags_list[r_idx]
@@ -1392,6 +1492,7 @@ def translate_chunk_with_cache(
                             source_lang=source_lang,
                             target_lang=target_lang,
                             expected_register=exp_reg,
+                            expected_pronoun=exp_pron,
                             glossary_terms=glossary_keys,
                         )
                         if nb_pairs and any(
@@ -1402,9 +1503,11 @@ def translate_chunk_with_cache(
                         changed_by_refine = bool(ref_clean and ref_clean != orig_draft)
                         need_isolated_retranslate = (
                             "untranslated_cjk" in rem_risks
+                            or "foreign_script_bleed" in rem_risks
                             or "quantity_mismatch" in rem_risks
                             or "missing_negation" in rem_risks
                             or "neighbor_duplicate" in rem_risks
+                            or "broken_fragment" in rem_risks
                             or (not changed_by_refine and "missing_negation" in orig_tags)
                         )
                         if rem_risks and not need_isolated_retranslate and has_custom_refine and _supports_kwarg(translator.refine_batch, "temperature"):
@@ -1481,22 +1584,46 @@ def translate_chunk_with_cache(
                             source_lang=source_lang,
                             target_lang=target_lang,
                             expected_register=exp_reg,
+                            expected_pronoun=exp_pron,
                             glossary_terms=glossary_keys,
                             neighbor_pairs=nb_pairs,
                         )
+                        post_risks = set(
+                            detect_translation_quality_risks(
+                                item.source_text,
+                                best_cand,
+                                source_lang=source_lang,
+                                target_lang=target_lang,
+                                expected_register=exp_reg,
+                                expected_pronoun=exp_pron,
+                                glossary_terms=glossary_keys,
+                            )
+                        )
+                        if nb_pairs and any(
+                            has_cross_line_translation_overlap(item.source_text, best_cand, n_src, n_tgt)
+                            for n_src, n_tgt in nb_pairs
+                        ):
+                            post_risks.add("neighbor_duplicate")
+                        still_severe = bool(post_risks & _SEVERE_DEGRADE_RISKS)
+
                         expanded = _expand_plan_output(plan_pos, best_cand)
                         exp_indices = [p[0] for p in expanded]
                         exp_texts = _finalize_group_texts(exp_indices, [p[1] for p in expanded])
                         for c_idx, final_txt in zip(exp_indices, exp_texts):
+                            if still_severe:
+                                degraded_indices.add(c_idx)
                             if final_txt and final_txt != translated_map.get(c_idx):
                                 translated_map[c_idx] = final_txt
                                 upgraded_indices.append(c_idx)
                                 if (
                                     use_cache
                                     and not defer_cache_write
-                                    and not has_foreign_script_bleed(final_txt, target_lang=target_lang)
+                                    and not still_severe
+                                    and not has_target_script_bleed(final_txt, target_lang=target_lang)
                                 ):
                                     cache_repo.put(asr_chunk[c_idx].text, final_txt, source_lang, target_lang, storage_keys[c_idx])
+                            elif still_severe and c_idx in emitted_indices:
+                                upgraded_indices.append(c_idx)
                     if upgraded_indices:
                         to_reemit = [i for i in upgraded_indices if i in emitted_indices]
                         if to_reemit:
@@ -1561,21 +1688,15 @@ def translate_chunk_with_cache(
     out: list[SubtitleSegment] = []
     for idx, seg in enumerate(asr_chunk):
         translated_text = translated_map[idx]
-        if len(wrap_korean_subtitle(translated_text, max_line_chars, target_lang=target_lang).splitlines()) > 2 and len(seg.words) > 1:
-            # 한국어/영어 글자 수 비율로 임의 분할하지 않고 실제 단어 경계에서 더 짧은 원문 구절로 재번역합니다.
+        split_at = _find_safe_long_split_index(
+            seg,
+            translated_text,
+            source_lang=source_lang,
+            target_lang=target_lang,
+            max_line_chars=max_line_chars,
+        )
+        if split_at is not None:
             words = seg.words
-            middle = len(words) // 2
-            is_english = (seg.language or source_lang or "").lower().split("-", 1)[0] == "en"
-            candidates = [
-                pos for pos in range(max(1, len(words) // 3), min(len(words), len(words) * 2 // 3 + 1))
-                if not is_english or not splits_english_quantity(words[pos - 1].text, words[pos].text)
-            ]
-        else:
-            candidates = []
-        if candidates:
-            split_at = max(candidates, key=lambda pos: (
-                words[pos].start_sec - words[pos - 1].end_sec, -abs(pos - middle),
-            ))
             children = [AsrSegment(
                 index=seg.index,
                 start_sec=part[0].start_sec,

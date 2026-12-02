@@ -1,0 +1,250 @@
+"""다국어 자막 번역의 공통 파이프라인과 언어별 특화 정책을 분리·관리하는 중앙 프로파일(SSOT).
+
+공통 품질 검수·중복 탐지·줄바꿈·문장 경계 처리가 `if target_lang != "ko": return` 같은
+임시 분기에 흩어지지 않도록, 목표 언어별 문자계·조밀도·부정 표현·어조 전략을
+단일 프로파일 객체로 정의합니다.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+from typing import Optional
+
+
+_HANGUL_RE = re.compile(r"[\uac00-\ud7af]")
+_KANA_RE = re.compile(r"[\u3040-\u30ff\uff65-\uff9f]")
+_HANZI_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_NON_KO_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff65-\uff9f]")
+_ANY_CJK_IN_LATIN_RE = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff65-\uff9f]")
+_HANGUL_OR_KANA_RE = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\uff65-\uff9f]")
+
+_KO_NEGATION_CUE_RE = re.compile(
+    r"(?:(?:^|\s)(?:안\s*|못\s*|아니))|않|없|말아|말고|마[.\s!?]|절대|별로|전혀|그만|피하|불가|금지|"
+    r"글쎄|모르|몰라|실패|부족|제외|빼고|대신|덜\s*|멈추|어렵|어려|힘들|아니라|아닌|아냐|아니야|아닙니다|아니에요|아닐|말지"
+)
+_EN_NEGATION_CUE_RE = re.compile(
+    r"\b(?:no|not|never|none|nothing|nobody|nowhere|neither|nor|without|lack(?:ing)?|"
+    r"hardly|barely|scarcely|rarely|seldom|fail(?:ed|s|ing)?|unable|impossible|stop|"
+    r"avoid|refuse|don['’]t|doesn['’]t|didn['’]t|can['’]t|cannot|couldn['’]t|"
+    r"won['’]t|wouldn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|shouldn['’]t)\b",
+    re.IGNORECASE,
+)
+_JA_NEGATION_CUE_RE = re.compile(
+    r"(?:ない|ません|なかった|ませんでした|ぬ|ず|じゃな|ではな|なく|無理|不可能|禁止|やめ|違[うい]|いいえ|いや)"
+)
+_ZH_NEGATION_CUE_RE = re.compile(
+    r"(?:不[是会能要敢像知用够用]|没[有办法]|別|别|无[法论]|未|非|否|绝不|决不|不要|不能|不会|不是|没有|很难|难以)"
+)
+_ES_NEGATION_CUE_RE = re.compile(
+    r"\b(?:no|nunca|jamás|nada|nadie|ningún|ninguna|ninguno|tampoco|sin|imposible|difícil)\b",
+    re.IGNORECASE,
+)
+_FR_NEGATION_CUE_RE = re.compile(
+    r"\b(?:ne|n['’]|pas|jamais|rien|personne|aucun|aucune|sans|non|impossible|difficile)\b",
+    re.IGNORECASE,
+)
+_DE_NEGATION_CUE_RE = re.compile(
+    r"\b(?:nicht|nie|niemals|nichts|niemand|kein|keine|keinen|ohne|nein|unmöglich)\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class TargetLanguageProfile:
+    """목표 언어별 문자계·검증 임계값·어조 전략 프로파일."""
+
+    code: str
+    llm_name: str
+    is_cjk: bool
+    is_spaceless: bool
+    register_strategy: str  # "korean_speech_level" | "japanese_honorific_pronoun" | "none"
+    forbidden_script_re: Optional[re.Pattern[str]]
+    min_exact_dup_chars: int
+    min_fuzzy_dup_chars: int
+    negation_cue_re: Optional[re.Pattern[str]]
+    latin_ratio_bounds: tuple[float, float]
+    cjk_ratio_bounds: tuple[float, float]
+    default_line_width: int
+
+
+_PROFILES: dict[str, TargetLanguageProfile] = {
+    "ko": TargetLanguageProfile(
+        code="ko",
+        llm_name="Korean",
+        is_cjk=True,
+        is_spaceless=False,
+        register_strategy="korean_speech_level",
+        forbidden_script_re=_NON_KO_CJK_RE,
+        min_exact_dup_chars=5,
+        min_fuzzy_dup_chars=8,
+        negation_cue_re=_KO_NEGATION_CUE_RE,
+        latin_ratio_bounds=(0.30, 1.25),
+        cjk_ratio_bounds=(0.55, 1.65),
+        default_line_width=22,
+    ),
+    "ja": TargetLanguageProfile(
+        code="ja",
+        llm_name="Japanese",
+        is_cjk=True,
+        is_spaceless=True,
+        register_strategy="japanese_honorific_pronoun",
+        forbidden_script_re=_HANGUL_RE,
+        min_exact_dup_chars=4,
+        min_fuzzy_dup_chars=6,
+        negation_cue_re=_JA_NEGATION_CUE_RE,
+        latin_ratio_bounds=(0.30, 1.35),
+        cjk_ratio_bounds=(0.55, 1.75),
+        default_line_width=22,
+    ),
+    "zh": TargetLanguageProfile(
+        code="zh",
+        llm_name="Chinese",
+        is_cjk=True,
+        is_spaceless=True,
+        register_strategy="none",
+        forbidden_script_re=_HANGUL_OR_KANA_RE,
+        min_exact_dup_chars=4,
+        min_fuzzy_dup_chars=6,
+        negation_cue_re=_ZH_NEGATION_CUE_RE,
+        latin_ratio_bounds=(0.25, 1.15),
+        cjk_ratio_bounds=(0.45, 1.45),
+        default_line_width=22,
+    ),
+    "en": TargetLanguageProfile(
+        code="en",
+        llm_name="English",
+        is_cjk=False,
+        is_spaceless=False,
+        register_strategy="none",
+        forbidden_script_re=_ANY_CJK_IN_LATIN_RE,
+        min_exact_dup_chars=6,
+        min_fuzzy_dup_chars=10,
+        negation_cue_re=_EN_NEGATION_CUE_RE,
+        latin_ratio_bounds=(0.50, 1.75),
+        cjk_ratio_bounds=(0.95, 4.20),
+        default_line_width=44,
+    ),
+    "es": TargetLanguageProfile(
+        code="es",
+        llm_name="Spanish",
+        is_cjk=False,
+        is_spaceless=False,
+        register_strategy="none",
+        forbidden_script_re=_ANY_CJK_IN_LATIN_RE,
+        min_exact_dup_chars=6,
+        min_fuzzy_dup_chars=10,
+        negation_cue_re=_ES_NEGATION_CUE_RE,
+        latin_ratio_bounds=(0.50, 1.85),
+        cjk_ratio_bounds=(1.00, 4.40),
+        default_line_width=44,
+    ),
+    "fr": TargetLanguageProfile(
+        code="fr",
+        llm_name="French",
+        is_cjk=False,
+        is_spaceless=False,
+        register_strategy="none",
+        forbidden_script_re=_ANY_CJK_IN_LATIN_RE,
+        min_exact_dup_chars=6,
+        min_fuzzy_dup_chars=10,
+        negation_cue_re=_FR_NEGATION_CUE_RE,
+        latin_ratio_bounds=(0.50, 1.85),
+        cjk_ratio_bounds=(1.00, 4.40),
+        default_line_width=44,
+    ),
+    "de": TargetLanguageProfile(
+        code="de",
+        llm_name="German",
+        is_cjk=False,
+        is_spaceless=False,
+        register_strategy="none",
+        forbidden_script_re=_ANY_CJK_IN_LATIN_RE,
+        min_exact_dup_chars=6,
+        min_fuzzy_dup_chars=10,
+        negation_cue_re=_DE_NEGATION_CUE_RE,
+        latin_ratio_bounds=(0.50, 1.90),
+        cjk_ratio_bounds=(1.00, 4.50),
+        default_line_width=44,
+    ),
+}
+
+_NAME_TO_CODE: dict[str, str] = {
+    "ko": "ko",
+    "kor": "ko",
+    "korean": "ko",
+    "한국어": "ko",
+    "ja": "ja",
+    "jp": "ja",
+    "jpn": "ja",
+    "japanese": "ja",
+    "일본어": "ja",
+    "zh": "zh",
+    "zho": "zh",
+    "yue": "zh",
+    "chinese": "zh",
+    "중국어": "zh",
+    "en": "en",
+    "eng": "en",
+    "english": "en",
+    "영어": "en",
+    "es": "es",
+    "spa": "es",
+    "spanish": "es",
+    "스페인어": "es",
+    "fr": "fr",
+    "fra": "fr",
+    "fre": "fr",
+    "french": "fr",
+    "프랑스어": "fr",
+    "de": "de",
+    "deu": "de",
+    "ger": "de",
+    "german": "de",
+    "독일어": "de",
+}
+
+
+def normalize_lang_code(lang: Optional[str], *, default: str = "ko") -> str:
+    """언어 코드·표기명('zh-Hant', 'Japanese', '한국어')을 2자리 표준 코드로 정규화합니다."""
+    raw = str(lang or "").strip().lower()
+    if not raw:
+        return default
+    if raw in _NAME_TO_CODE:
+        return _NAME_TO_CODE[raw]
+    base = raw.split("-")[0].split("_")[0].strip()
+    if base in _NAME_TO_CODE:
+        return _NAME_TO_CODE[base]
+    return base or default
+
+
+def get_target_language_profile(target_lang: Optional[str]) -> TargetLanguageProfile:
+    """목표 언어에 해당하는 중앙 프로파일을 반환합니다(미등록 라틴/기타 코드는 안전 기본값 사용)."""
+    code = normalize_lang_code(target_lang, default="ko")
+    if code in _PROFILES:
+        return _PROFILES[code]
+    return TargetLanguageProfile(
+        code=code,
+        llm_name=code,
+        is_cjk=False,
+        is_spaceless=False,
+        register_strategy="none",
+        forbidden_script_re=_ANY_CJK_IN_LATIN_RE,
+        min_exact_dup_chars=6,
+        min_fuzzy_dup_chars=10,
+        negation_cue_re=None,
+        latin_ratio_bounds=(0.45, 1.85),
+        cjk_ratio_bounds=(0.90, 4.40),
+        default_line_width=44,
+    )
+
+
+def has_target_script_bleed(text: str, *, target_lang: str = "ko") -> bool:
+    """목표 언어 출력에서 허용되지 않는 타 문자계(예: 영문 출력의 한글, 한국어 출력의 가나/한자) 혼입을 판별합니다."""
+    clean = str(text or "").strip()
+    if not clean:
+        return False
+    profile = get_target_language_profile(target_lang)
+    if profile.forbidden_script_re is None:
+        return False
+    return bool(profile.forbidden_script_re.search(clean))

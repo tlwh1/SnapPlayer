@@ -26,17 +26,17 @@ _KO_NUM = rf"(?:{_DIGITS}|{_choices(_KO)})"
 # All aliases within a dimension share a base unit.
 _UNITS = {}
 for kind, factor, aliases in (
-    ("duration", 1, "seconds second sec 초 秒"),
-    ("duration", 60, "minutes minute min 분 分"),
-    ("duration", 3600, "hours hour hr 시간 小时 小時 時間"),
-    ("mass", 1, "grams gram g 그램 克 グラム"),
-    ("mass", 1000, "kilograms kilogram kg 킬로그램 公斤 キログラム"),
-    ("length", 1, "meters meter metres metre m 미터 米 メートル"),
-    ("length", 1000, "kilometers kilometer kilometres kilometre km 킬로미터 公里 キロメートル"),
-    ("length", Decimal("0.01"), "centimeters centimeter cm 센티미터 厘米 センチメートル"),
-    ("percent", 1, "% percent 퍼센트 프로 パーセント"),
+    ("duration", 1, "seconds second sec secs 초 秒 segundos segundo secondes seconde sekunden sekunde"),
+    ("duration", 60, "minutes minute min mins 분 分 minutos minuto"),
+    ("duration", 3600, "hours hour hr hrs 시간 小时 小時 時間 horas hora heures heure stunden stunde"),
+    ("mass", 1, "grams gram g 그램 克 グラム gramos gramo grammes gramme gramm"),
+    ("mass", 1000, "kilograms kilogram kg 킬로그램 公斤 キログラム kilogramos kilogramo kilos kilo kilogrammes kilogramme kilogramm"),
+    ("length", 1, "meters meter metres metre m 미터 米 メートル metros metro"),
+    ("length", 1000, "kilometers kilometer kilometres kilometre km 킬로미터 公里 キロメートル kilómetros kilometro kilómetros kilomètres kilomètre kilometer"),
+    ("length", Decimal("0.01"), "centimeters centimeter cm 센티미터 厘米 センチメートル centímetros centimetro centimètres centimètre zentimeter"),
+    ("percent", 1, "% percent 퍼센트 프로 パーセント porciento prozent"),
     ("count", 1, "items item pieces piece 개 個 个"),
-    ("people", 1, "people persons 명 사람 人"),
+    ("people", 1, "people persons 명 사람 人 personas persona personnes personne personen"),
 ):
     _UNITS.update({alias: (kind, factor) for alias in aliases.split()})
 
@@ -45,6 +45,19 @@ _UNIT = _choices(_UNITS)
 _LEFT = r"(?<![A-Za-z0-9.,/+가-힣])"
 _EN_Q = re.compile(rf"{_LEFT}({_EN_NUM})\s*({_UNIT})(?![a-z])")
 _KO_Q = re.compile(rf"{_LEFT}({_KO_NUM})\s*({_UNIT})(?![a-z])")
+_EU_NUM_MAP: dict[str, int] = {
+    "uno": 1, "una": 1, "un": 1, "une": 1, "eins": 1, "eine": 1,
+    "dos": 2, "deux": 2, "zwei": 2, "tres": 3, "trois": 3, "drei": 3,
+    "cuatro": 4, "quatre": 4, "vier": 4, "cinco": 5, "cinq": 5, "fünf": 5,
+    "seis": 6, "six": 6, "sechs": 6, "siete": 7, "sept": 7, "sieben": 7,
+    "ocho": 8, "huit": 8, "acht": 8, "nueve": 9, "neuf": 9, "neun": 9,
+    "diez": 10, "dix": 10, "zehn": 10, "veinte": 20, "vingt": 20, "zwanzig": 20,
+    "treinta": 30, "trente": 30, "dreißig": 30, "cuarenta": 40, "quarante": 40, "vierzig": 40,
+    "cincuenta": 50, "cinquante": 50, "fünfzig": 50,
+}
+_EU_NUM = rf"(?:{_DIGITS}|{_choices(_EU_NUM_MAP)})"
+_EU_Q = re.compile(rf"{_LEFT}({_EU_NUM})\s*({_UNIT})(?![a-z])")
+_EU_CLOCK = re.compile(r"(?<![\w:])(\d{1,2}):(\d{2})(?:\s*(?:h|uhr))?")
 _EAST = {"零": 0, "〇": 0, "两": 2, "兩": 2}
 for n in range(1, 100):
     tens, ones = divmod(n, 10)
@@ -67,8 +80,15 @@ _EAST_CLOCK = re.compile(rf"{_EAST_LEFT}({_EAST_NUM})\s*(?:時(?!間)|时(?!间)
 _COMPLEX_PREFIX = re.compile(r"(?:hundred|thousand|million|billion|point|minus|negative)(?:\s+and)?[\s-]+$")
 
 
-_PARSERS = {"ko": (_KO, _KO_CLOCK, _KO_Q), "en": (_EN, _EN_CLOCK, _EN_Q),
-            "ja": (_EAST, _EAST_CLOCK, _EAST_Q), "zh": (_EAST, _EAST_CLOCK, _EAST_Q)}
+_PARSERS = {
+    "ko": (_KO, _KO_CLOCK, _KO_Q),
+    "en": (_EN, _EN_CLOCK, _EN_Q),
+    "ja": (_EAST, _EAST_CLOCK, _EAST_Q),
+    "zh": (_EAST, _EAST_CLOCK, _EAST_Q),
+    "es": (_EU_NUM_MAP, _EU_CLOCK, _EU_Q),
+    "fr": (_EU_NUM_MAP, _EU_CLOCK, _EU_Q),
+    "de": (_EU_NUM_MAP, _EU_CLOCK, _EU_Q),
+}
 
 
 def _number(raw: str, words: dict[str, int]) -> Decimal:
@@ -90,6 +110,10 @@ def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
             hour = _number(match[2], words)
             minute = _number(match[3], words) if match[3] else 30 if match[4] else 0
             period = {"오전": "am", "오후": "pm"}.get(match[1], "")
+        elif lang in {"es", "fr", "de"}:
+            hour = _number(match[1], words)
+            minute = _number(match[2], words)
+            period = ""
         else:
             hour = _number(match[1], words)
             minute = _number(match[2], words) if match[2] else 30 if match[3] else 0
@@ -121,14 +145,15 @@ def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
 
 
 def has_quantity_mismatch(source: str, translation: str, source_lang: str, target_lang: str = "ko") -> bool:
-    """Flag contradictory comparable quantities. Leave ambiguous or unparsed forms to the translator."""
-    source_lang = source_lang.lower().split("-")[0]
-    if target_lang.lower().split("-")[0] != "ko" or source_lang not in {"en", "ja", "zh"}:
+    """Flag contradictory comparable quantities across supported source/target language pairs."""
+    src_base = (source_lang or "").lower().split("-")[0].strip()
+    tgt_base = (target_lang or "ko").lower().split("-")[0].strip()
+    if src_base == tgt_base or src_base not in _PARSERS or tgt_base not in _PARSERS:
         return False
-    original = _quantities(source, source_lang)
+    original = _quantities(source, src_base)
     if not original:
         return False
-    translated = _quantities(translation, "ko")
+    translated = _quantities(translation, tgt_base)
     physical = {"mass", "length"}
     source_units = physical.intersection(original)
     target_units = physical.intersection(translated)

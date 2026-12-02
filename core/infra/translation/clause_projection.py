@@ -72,8 +72,9 @@ class ClauseTranslationItem:
 
 
 def _is_non_cjk_clause_merge_eligible(source_lang: str, target_lang: str) -> bool:
-    tgt = (target_lang or "ko").strip().lower()
-    if not tgt.startswith("ko"):
+    tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
+    # 한국어 및 비CJK(영어·유럽어) 출력에서 비CJK 미완결 절 합본→구절 재투영을 허용 (공백 없는 ja/zh 출력은 제외)
+    if tgt_base != "ko" and is_cjk_language(tgt_base):
         return False
     src_base = (source_lang or "").split("-")[0].strip().lower()
     if src_base and src_base != "auto" and is_cjk_language(src_base):
@@ -81,14 +82,15 @@ def _is_non_cjk_clause_merge_eligible(source_lang: str, target_lang: str) -> boo
     return True
 
 
-def _looks_like_dangling_en_clause(text: str) -> bool:
+def _looks_like_dangling_en_clause(text: str, *, allow_short: bool = False) -> bool:
     clean = (text or "").strip()
     if not clean or _STAGE_CUE_ONLY_RE.match(clean):
         return False
     if ends_with_sentence_punct(clean):
         return False
     words = clean.split()
-    if len(words) < 4:
+    min_words = 2 if allow_short else 4
+    if len(words) < min_words:
         return False
     if not _LATIN_LETTER_RE.search(clean):
         return False
@@ -97,10 +99,11 @@ def _looks_like_dangling_en_clause(text: str) -> bool:
 
 def can_merge_clause_pair(prev: AsrSegment, cur: AsrSegment) -> bool:
     """두 인접 미번역 큐를 1개의 완전한 절로 합본 번역할 수 있는지 안전 판정합니다."""
-    if not _looks_like_dangling_en_clause(prev.text):
-        return False
     cur_txt = (cur.text or "").strip()
     if not cur_txt or _STAGE_CUE_ONLY_RE.match(cur_txt):
+        return False
+    starts_lowercase = bool(cur_txt and cur_txt[0].islower())
+    if not _looks_like_dangling_en_clause(prev.text, allow_short=starts_lowercase):
         return False
     if len(cur_txt.split()) < 3 or not _LATIN_LETTER_RE.search(cur_txt):
         return False
@@ -294,3 +297,83 @@ def project_merged_korean_pair(
     part_a = " ".join(tokens[:best_split]).strip()
     part_b = " ".join(tokens[best_split:]).strip()
     return part_a, part_b
+
+
+_NON_CJK_CLAUSE_BREAK_NEXT_WORDS: frozenset[str] = frozenset(
+    {
+        "and", "but", "or", "so", "yet", "because", "when", "while", "where",
+        "that", "which", "who", "if", "although", "though", "until", "before", "after",
+        "y", "pero", "o", "porque", "cuando", "mientras", "donde", "que", "si", "aunque",
+        "et", "mais", "ou", "donc", "parce", "quand", "pendant", "où", "que", "si",
+        "und", "aber", "oder", "weil", "wenn", "während", "dass", "obwohl",
+    }
+)
+_NON_CJK_DANGLING_LEFT_WORDS: frozenset[str] = frozenset(
+    {
+        "a", "an", "the", "my", "your", "his", "her", "our", "their", "its",
+        "this", "that", "these", "those", "to", "of", "in", "on", "at", "for",
+        "with", "by", "from", "as", "into", "is", "are", "was", "were",
+        "el", "la", "los", "las", "un", "una", "de", "en", "con", "por", "para",
+        "le", "la", "les", "un", "une", "des", "du", "de", "à", "en", "avec", "pour",
+    }
+)
+
+
+def project_merged_non_cjk_pair(
+    text: str,
+    ratio_a: float = 0.5,
+) -> tuple[str, str]:
+    """합본 번역된 비CJK(영어·스페인어·프랑스어 등) 문장을 구두점·접속사 경계 기준으로 2개 큐에 배분합니다."""
+    clean = re.sub(r"\s+", " ", str(text or "").strip())
+    if not clean:
+        return "", ""
+    tokens = clean.split(" ")
+    if len(tokens) < 4:
+        if len(tokens) >= 2:
+            mid = max(1, min(len(tokens) - 1, int(round(len(tokens) * ratio_a))))
+            return " ".join(tokens[:mid]), " ".join(tokens[mid:])
+        return clean, ""
+
+    target_ratio = max(0.28, min(0.72, float(ratio_a)))
+    best_split = 2
+    best_cost = float("inf")
+    for split_idx in range(2, len(tokens) - 1):
+        left = " ".join(tokens[:split_idx])
+        right = " ".join(tokens[split_idx:])
+        tot_chars = len(left) + len(right)
+        if len(left) < 6 or len(right) < 6 or tot_chars <= 0:
+            continue
+        cur_ratio = len(left) / float(tot_chars)
+        cost = abs(cur_ratio - target_ratio)
+
+        last_left = tokens[split_idx - 1]
+        next_right = tokens[split_idx].lower().lstrip("\"'([")
+        stripped_left = last_left.lower().rstrip(",.;:!?\"”’)]")
+        if last_left.endswith((".", "?", "!")):
+            cost -= 0.30
+        elif last_left.endswith((",", ";")):
+            cost -= 0.25
+        elif next_right in _NON_CJK_CLAUSE_BREAK_NEXT_WORDS:
+            cost -= 0.16
+        if stripped_left in _NON_CJK_DANGLING_LEFT_WORDS:
+            cost += 0.26
+        if cur_ratio < 0.20 or cur_ratio > 0.80:
+            cost += 0.35
+        if cost < best_cost:
+            best_cost = cost
+            best_split = split_idx
+
+    return " ".join(tokens[:best_split]).strip(), " ".join(tokens[best_split:]).strip()
+
+
+def project_merged_text_pair(
+    text: str,
+    *,
+    ratio_a: float = 0.5,
+    target_lang: str = "ko",
+) -> tuple[str, str]:
+    """목표 언어 문법에 맞는 경계 기준으로 합본 번역문을 2개 시간 슬롯으로 재투영합니다."""
+    tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
+    if tgt_base == "ko":
+        return project_merged_korean_pair(text, ratio_a=ratio_a)
+    return project_merged_non_cjk_pair(text, ratio_a=ratio_a)

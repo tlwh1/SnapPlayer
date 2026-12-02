@@ -11,19 +11,51 @@ from difflib import SequenceMatcher
 import re
 from typing import Iterable, Optional, Sequence
 
+from core.infra.translation.language_profiles import (
+    TargetLanguageProfile,
+    get_target_language_profile,
+    normalize_lang_code,
+)
 from core.infra.translation.prompt_utils import (
     has_cross_line_translation_overlap,
     has_source_negation_omission,
 )
 from core.infra.translation.quantity_check import has_quantity_mismatch
 from core.infra.translation.register_consistency import detect_korean_register, has_casual_register_leak
+from core.infra.translation.register_ja import (
+    check_japanese_style_risks,
+    detect_japanese_first_person,
+    detect_japanese_register,
+)
 
 _STAGE_CUE_RE = re.compile(r"^\[[^\]]{1,24}\]$")
 _HANGUL_SYLLABLE_RE = re.compile(r"[\uac00-\ud7af]")
 _KANA_RE = re.compile(r"[\u3040-\u30ff\uff65-\uff9f]")
 _HANZI_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_CJK_ANY_RE = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _LATIN_ALPHA_RE = re.compile(r"[A-Za-z]")
 _LOWER_ENGLISH_WORD_RE = re.compile(r"\b[a-z]{3,}(?:['’][a-z]+)?\b")
+_PUNCT_ONLY_RE = re.compile(r"^[\s.,?!'\"“”‘’…·—–~:;()\[\]{}/\\|<>]+$")
+_BROKEN_LEADING_PERIOD_RE = re.compile(r"^\.[A-Za-zÀ-ÖØ-öø-ÿ]{2,}")
+_DANGLING_EN_FRAGMENT_RE = re.compile(
+    r"^(?:is|are|was|were|be|been|being|am|the|a|an|to|of|in|on|at|for|with|and|or|but)[.!?]?$",
+    re.IGNORECASE,
+)
+_REPEATED_PHRASE_RE = re.compile(r"(.{4,24}?)(?:\s*\1){2,}", re.IGNORECASE)
+_EN_SRC_NEG_IDIOM_RE = re.compile(
+    r"\b(?:not\s+(?:only|just|bad|to\s+mention)|never\s+mind|no\s+matter|don['’]t\s+worry|can['’]t\s+wait)\b",
+    re.IGNORECASE,
+)
+_EN_SRC_NEG_RE = re.compile(
+    r"\b(?:not|never|don['’]t|doesn['’]t|didn['’]t|can['’]t|couldn['’]t|won['’]t|"
+    r"wouldn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|"
+    r"hadn['’]t|ain['’]t)\b",
+    re.IGNORECASE,
+)
+_KO_NON_NEG_IDIOM_RE = re.compile(r"(?:뿐만\s*아니라|뿐\s*아니라|어쩔\s*수\s*없이|할\s*수\s*없이|다름\s*아니라|아니나\s*다를까)")
+_KO_SOURCE_NEG_CUE_RE = re.compile(
+    r"(?:(?:^|\s)(?:안\s+|못\s+|아니[라뇨]?))|(?:지\s*않|지\s*못|없(?:다|어|어요|습니다|는|지|고|는데|지만)|아니다|아니야|아니에요|아닙니다|말(?:아|고|라)|절대|전혀|불가능|금지)"
+)
 
 _ALLOWED_LOWER_TECH_WORDS: frozenset[str] = frozenset(
     {
@@ -42,39 +74,126 @@ _STIFF_CALQUE_RE = re.compile(
 )
 
 
-def detect_translation_quality_risks(
-    source_text: str,
-    translated_text: str,
+def _detect_universal_quality_risks(
+    src: str,
+    tgt: str,
     *,
-    source_lang: str = "en",
-    target_lang: str = "ko",
-    expected_register: Optional[str] = None,
-    glossary_terms: Iterable[str] = (),
-    glossary_pairs: Sequence[tuple[str, str]] = (),
+    src_base: str,
+    tgt_profile: TargetLanguageProfile,
+    glossary_low: set[str],
+    glossary_pairs: Sequence[tuple[str, str]],
 ) -> list[str]:
-    """번역문에서 2차 선별 검수가 필요한 품질 위험 신호 목록을 반환합니다(정상일 시 빈 리스트)."""
-    src = str(source_text or "").strip()
-    tgt = str(translated_text or "").strip()
-    if not src or not tgt or _STAGE_CUE_RE.match(src) or _STAGE_CUE_RE.match(tgt):
-        return []
-    tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
-    if tgt_base != "ko":
-        return []
-
-    src_base = (source_lang or "").split("-")[0].strip().lower()
-    if src_base == "ko":
-        return []
-
+    """모든 출력 언어에 공통으로 적용되는 언어 독립적 번역 위험 신호를 탐지합니다."""
     risks: list[str] = []
-    # 1) 원문 그대로 복사
-    if tgt.lower() == src.lower() and len(src.split()) >= 3 and _LATIN_ALPHA_RE.search(src):
-        risks.append("source_copy")
+    tgt_base = tgt_profile.code
 
-    # 2) 일본어 가나·한자 또는 다수의 소문자 영단어 미번역 잔존
-    if _KANA_RE.search(tgt) or _HANZI_RE.search(tgt):
-        risks.append("untranslated_cjk")
+    if _PUNCT_ONLY_RE.match(tgt):
+        risks.append("empty_text")
+        return risks
+
+    # 1) 원문 그대로 복사 (라틴 다어절 또는 4자 이상 CJK)
+    if src_base != tgt_base:
+        is_latin_copy = tgt.lower() == src.lower() and len(src.split()) >= 3 and bool(_LATIN_ALPHA_RE.search(src))
+        is_cjk_copy = tgt == src and len(re.sub(r"\s+", "", src)) >= 4 and bool(_CJK_ANY_RE.search(src))
+        if (is_latin_copy or is_cjk_copy) and src.lower() not in glossary_low:
+            risks.append("source_copy")
+
+    # 2) 동일 구절 3회 이상 반복 폭주
+    compact_tgt = re.sub(r"\s+", " ", tgt).strip()
+    if len(compact_tgt) >= 12 and _REPEATED_PHRASE_RE.search(compact_tgt):
+        risks.append("repetitive_text")
+
+    # 3) 목표 언어에서 허용되지 않는 타 문자계 잔존
+    if tgt_base == "ko":
+        if _KANA_RE.search(tgt) or _HANZI_RE.search(tgt):
+            risks.append("untranslated_cjk")
+    elif tgt_profile.forbidden_script_re is not None and tgt_profile.forbidden_script_re.search(tgt):
+        risks.append("foreign_script_bleed")
+
+    # 4) 원문 대비 극단적 누락/축약 또는 과대 팽창
+    compact_len = len(re.sub(r"\s+", "", tgt))
+    src_compact = len(re.sub(r"\s+", "", src))
+    src_words = src.split()
+    src_is_cjk = src_base in {"ja", "zh", "ko"} or (src_base == "auto" and bool(_CJK_ANY_RE.search(src)))
+    if tgt_base == "ko":
+        ko_chars = len(_HANGUL_SYLLABLE_RE.findall(tgt))
+        if not src_is_cjk and _LATIN_ALPHA_RE.search(src):
+            if len(src) >= 34 and len(src_words) >= 6 and ko_chars <= max(4, int(len(src) * 0.16)):
+                risks.append("truncated_meaning")
+            elif len(src) <= 18 and len(src_words) <= 4 and compact_len >= 34:
+                risks.append("overexpanded_text")
+        elif src_is_cjk and src_compact >= 14 and ko_chars <= max(3, int(src_compact * 0.30)):
+            risks.append("truncated_meaning")
     else:
-        glossary_low = {str(g or "").strip().lower() for g in glossary_terms if str(g or "").strip()}
+        if not src_is_cjk and _LATIN_ALPHA_RE.search(src):
+            min_len = max(4, int(len(src) * (0.14 if tgt_profile.is_cjk else 0.24)))
+            if len(src) >= 34 and len(src_words) >= 6 and compact_len <= min_len:
+                risks.append("truncated_meaning")
+            elif len(src) <= 18 and len(src_words) <= 4 and compact_len >= (34 if tgt_profile.is_cjk else 76):
+                risks.append("overexpanded_text")
+        elif src_is_cjk:
+            min_len = max(3, int(src_compact * (0.28 if tgt_profile.is_cjk else 0.42)))
+            if src_compact >= 14 and compact_len <= min_len:
+                risks.append("truncated_meaning")
+            elif src_compact <= 8 and compact_len >= (32 if tgt_profile.is_cjk else 68):
+                risks.append("overexpanded_text")
+
+    # 5) 원문 명확한 부정어 누락 (전 언어 쌍 공통)
+    if src_base == "en" and tgt_base == "ko":
+        if has_source_negation_omission(src, tgt):
+            risks.append("missing_negation")
+    elif src_base != tgt_base and tgt_profile.negation_cue_re is not None:
+        src_profile = get_target_language_profile(src_base)
+        has_src_neg = False
+        if src_base == "ko":
+            cleaned_ko = _KO_NON_NEG_IDIOM_RE.sub(" ", src)
+            has_src_neg = bool(_KO_SOURCE_NEG_CUE_RE.search(cleaned_ko))
+        elif src_base == "en":
+            if len(src_words) >= 6:
+                has_src_neg = bool(_EN_SRC_NEG_RE.search(_EN_SRC_NEG_IDIOM_RE.sub(" ", src)))
+        elif src_profile.negation_cue_re is not None and src_compact >= 8:
+            has_src_neg = bool(src_profile.negation_cue_re.search(src))
+        if has_src_neg and not tgt_profile.negation_cue_re.search(tgt):
+            risks.append("missing_negation")
+
+    # 6) 수량/시간 단위 불일치
+    if has_quantity_mismatch(src, tgt, src_base, tgt_base):
+        risks.append("quantity_mismatch")
+
+    # 7) 활성 용어 원장·용어집 쌍 이탈 탐지
+    if glossary_pairs:
+        src_low = src.lower()
+        tgt_compact = re.sub(r"\s+", "", tgt).lower()
+        for g_src, g_tgt in glossary_pairs:
+            src_k = str(g_src or "").strip().lower()
+            tgt_v = str(g_tgt or "").strip()
+            if not src_k or not tgt_v:
+                continue
+            if re.search(r"[a-z]", src_k):
+                if not re.search(rf"(?<!\w){re.escape(src_k)}(?:s|es)?(?!\w)", src_low):
+                    continue
+            elif src_k not in src_low:
+                continue
+            parts = [re.sub(r"\s+", "", p).lower() for p in re.split(r"[\s·/]+", tgt_v) if len(p.strip()) >= 2]
+            full_compact = re.sub(r"\s+", "", tgt_v).lower()
+            if parts and not all(part in tgt_compact for part in parts) and full_compact not in tgt_compact:
+                risks.append("glossary_drift")
+                break
+
+    return risks
+
+
+def _detect_korean_specific_risks(
+    src: str,
+    tgt: str,
+    *,
+    src_base: str,
+    expected_register: Optional[str],
+    glossary_low: set[str],
+) -> list[str]:
+    """한국어 출력에 특화된 미번역 영단어·직역투·말투(존댓말/반말) 위험 신호를 탐지합니다."""
+    risks: list[str] = []
+    if not _KANA_RE.search(tgt) and not _HANZI_RE.search(tgt):
         stray_en = [
             tok
             for tok in _LOWER_ENGLISH_WORD_RE.findall(tgt)
@@ -83,26 +202,10 @@ def detect_translation_quality_risks(
         if len(stray_en) >= 2:
             risks.append("untranslated_english")
 
-    # 3) 원문 대비 극단적 누락/축약 또는 과대 팽창
-    ko_chars = len(_HANGUL_SYLLABLE_RE.findall(tgt))
-    compact_len = len(re.sub(r"\s+", "", tgt))
-    src_words = src.split()
-    if src_base not in {"ja", "zh"} and _LATIN_ALPHA_RE.search(src):
-        if len(src) >= 34 and len(src_words) >= 6 and ko_chars <= max(4, int(len(src) * 0.16)):
-            risks.append("truncated_meaning")
-        elif len(src) <= 18 and len(src_words) <= 4 and compact_len >= 34:
-            risks.append("overexpanded_text")
-    elif src_base in {"ja", "zh"}:
-        src_compact = len(re.sub(r"\s+", "", src))
-        if src_compact >= 14 and ko_chars <= max(3, int(src_compact * 0.30)):
-            risks.append("truncated_meaning")
-
-    # 4) 대표 직역투/어색한 대명사 잔존
     if _STIFF_CALQUE_RE.search(tgt):
         if expected_register == "casual" or "당신" not in tgt:
             risks.append("stiff_calque")
 
-    # 5) 기대 어조(반말/해요체) 충돌
     exp = (expected_register or "").strip().lower()
     if exp in {"casual", "polite"}:
         actual = detect_korean_register(tgt)
@@ -110,31 +213,73 @@ def detect_translation_quality_risks(
             risks.append("register_mismatch")
         elif exp == "casual" and has_casual_register_leak(tgt, source_text=src, source_lang=src_base):
             risks.append("register_mismatch")
-
-    # 6) 원문 명확한 부정어가 한국어 번역에서 통째로 누락된 경우
-    if src_base not in {"ja", "zh"} and has_source_negation_omission(src, tgt):
-        risks.append("missing_negation")
-
-    if has_quantity_mismatch(src, tgt, src_base):
-        risks.append("quantity_mismatch")
-
-    # 7) 활성 용어 원장·용어집 쌍이 원문에 존재하는데 약정된 한국어 핵심어가 누락/이탈한 경우 탐지
-    if glossary_pairs:
-        src_low = src.lower()
-        tgt_compact = re.sub(r"\s+", "", tgt)
-        for g_src, g_ko in glossary_pairs:
-            src_k = str(g_src or "").strip().lower()
-            ko_v = str(g_ko or "").strip()
-            if not src_k or not ko_v:
-                continue
-            if not re.search(rf"(?<!\w){re.escape(src_k)}(?:s|es)?(?!\w)", src_low):
-                continue
-            ko_parts = [re.sub(r"\s+", "", p) for p in re.split(r"[\s·/]+", ko_v) if len(p.strip()) >= 2]
-            if ko_parts and not all(part in tgt_compact for part in ko_parts) and re.sub(r"\s+", "", ko_v) not in tgt_compact:
-                risks.append("glossary_drift")
-                break
-
     return risks
+
+
+def _detect_latin_specific_risks(src: str, tgt: str) -> list[str]:
+    """영어·유럽어 출력에서 절단된 선두 마침표(`.post`)나 고립 기능어 단편(`is.`)을 탐지합니다."""
+    risks: list[str] = []
+    if _BROKEN_LEADING_PERIOD_RE.match(tgt):
+        risks.append("broken_fragment")
+    elif _DANGLING_EN_FRAGMENT_RE.match(tgt) and len(re.sub(r"\s+", "", src)) >= 8:
+        risks.append("broken_fragment")
+    return risks
+
+
+def detect_translation_quality_risks(
+    source_text: str,
+    translated_text: str,
+    *,
+    source_lang: str = "en",
+    target_lang: str = "ko",
+    expected_register: Optional[str] = None,
+    expected_pronoun: Optional[str] = None,
+    glossary_terms: Iterable[str] = (),
+    glossary_pairs: Sequence[tuple[str, str]] = (),
+) -> list[str]:
+    """번역문에서 2차 선별 검수가 필요한 품질 위험 신호 목록을 반환합니다(공통 + 언어별 특화)."""
+    src = str(source_text or "").strip()
+    tgt = str(translated_text or "").strip()
+    if not src or not tgt or _STAGE_CUE_RE.match(src) or _STAGE_CUE_RE.match(tgt):
+        return []
+
+    tgt_profile = get_target_language_profile(target_lang)
+    src_base = normalize_lang_code(source_lang, default="en")
+    if src_base == tgt_profile.code:
+        return []
+
+    glossary_low = {str(g or "").strip().lower() for g in glossary_terms if str(g or "").strip()}
+    risks = _detect_universal_quality_risks(
+        src,
+        tgt,
+        src_base=src_base,
+        tgt_profile=tgt_profile,
+        glossary_low=glossary_low,
+        glossary_pairs=glossary_pairs,
+    )
+
+    if tgt_profile.register_strategy == "korean_speech_level":
+        risks.extend(
+            _detect_korean_specific_risks(
+                src,
+                tgt,
+                src_base=src_base,
+                expected_register=expected_register,
+                glossary_low=glossary_low,
+            )
+        )
+    elif tgt_profile.register_strategy == "japanese_honorific_pronoun":
+        risks.extend(
+            check_japanese_style_risks(
+                tgt,
+                expected_register=expected_register,
+                expected_pronoun=expected_pronoun,
+            )
+        )
+    elif not tgt_profile.is_cjk:
+        risks.extend(_detect_latin_specific_risks(src, tgt))
+
+    return list(dict.fromkeys(risks))
 
 
 def score_translation_candidate(
@@ -145,6 +290,7 @@ def score_translation_candidate(
     source_lang: str = "en",
     target_lang: str = "ko",
     expected_register: Optional[str] = None,
+    expected_pronoun: Optional[str] = None,
     glossary_terms: Iterable[str] = (),
     glossary_pairs: Sequence[tuple[str, str]] = (),
     neighbor_pairs: Sequence[tuple[str, str]] = (),
@@ -156,15 +302,19 @@ def score_translation_candidate(
         source_lang=source_lang,
         target_lang=target_lang,
         expected_register=expected_register,
+        expected_pronoun=expected_pronoun,
         glossary_terms=glossary_terms,
         glossary_pairs=glossary_pairs,
     )
     score = -3.0 * len(risks)
     if "quantity_mismatch" in risks:
         score -= 8.0
-    if "untranslated_cjk" in risks:
-        # 일본어 가나·한자 혼입('바レル' 등)은 어떤 경미한 문체 감점보다도 최우선 배제
+    if "untranslated_cjk" in risks or "foreign_script_bleed" in risks:
         score -= 8.0
+    if "broken_fragment" in risks or "empty_text" in risks:
+        score -= 7.0
+    if "pronoun_drift" in risks:
+        score -= 3.5
     if neighbor_pairs and any(
         has_cross_line_translation_overlap(source_text, candidate, n_src, n_tgt)
         for n_src, n_tgt in neighbor_pairs
@@ -173,25 +323,34 @@ def score_translation_candidate(
         risks = [*risks, "neighbor_duplicate"]
         score -= 6.5
 
+    tgt_profile = get_target_language_profile(target_lang)
     exp = (expected_register or "").strip().lower()
-    if exp in {"casual", "polite"}:
+    if tgt_profile.register_strategy == "korean_speech_level" and exp in {"casual", "polite"}:
         actual = detect_korean_register(candidate)
         if actual == exp:
             score += 1.2
         elif actual is None:
             score += 0.2
+    elif tgt_profile.register_strategy == "japanese_honorific_pronoun":
+        if exp in {"casual", "polite"}:
+            actual_ja = detect_japanese_register(candidate)
+            if actual_ja == exp:
+                score += 1.2
+            elif actual_ja is None:
+                score += 0.2
+        exp_pron = (expected_pronoun or "").strip().lower()
+        if exp_pron and detect_japanese_first_person(candidate) == exp_pron:
+            score += 0.8
 
     src_clean = str(source_text or "").strip()
     cand_compact = re.sub(r"\s+", "", str(candidate or "").strip())
     if src_clean and cand_compact:
         ratio = len(cand_compact) / float(max(1, len(src_clean)))
-        src_base = (source_lang or "").split("-")[0].strip().lower()
-        if src_base not in {"ja", "zh"}:
-            if 0.30 <= ratio <= 1.25:
-                score += 0.6
-        else:
-            if 0.55 <= ratio <= 1.65:
-                score += 0.6
+        src_base = normalize_lang_code(source_lang, default="en")
+        src_is_cjk = src_base in {"ja", "zh", "ko"}
+        lo, hi = tgt_profile.cjk_ratio_bounds if src_is_cjk else tgt_profile.latin_ratio_bounds
+        if lo <= ratio <= hi:
+            score += 0.6
 
     # 경량 MBR 유사도 보너스: 다른 후보들과 의미/어휘 합의도가 높을수록 가점
     peers = [re.sub(r"\s+", " ", str(c or "").strip()) for c in all_candidates if str(c or "").strip()]
@@ -202,7 +361,6 @@ def score_translation_candidate(
             for peer in peers
             if peer != cand_norm
         ]
-        # 동일 후보가 여러 번 등장한 경우 자체 일치도(1.0) 반영
         exact_dups = sum(1 for peer in peers if peer == cand_norm) - 1
         if exact_dups > 0:
             sims.extend([1.0] * exact_dups)
@@ -219,6 +377,7 @@ def select_best_translation_candidate(
     source_lang: str = "en",
     target_lang: str = "ko",
     expected_register: Optional[str] = None,
+    expected_pronoun: Optional[str] = None,
     glossary_terms: Iterable[str] = (),
     glossary_pairs: Sequence[tuple[str, str]] = (),
     neighbor_pairs: Sequence[tuple[str, str]] = (),
@@ -244,6 +403,7 @@ def select_best_translation_candidate(
             source_lang=source_lang,
             target_lang=target_lang,
             expected_register=expected_register,
+            expected_pronoun=expected_pronoun,
             glossary_terms=glossary_terms,
             glossary_pairs=glossary_pairs,
             neighbor_pairs=neighbor_pairs,

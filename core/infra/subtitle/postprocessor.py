@@ -158,7 +158,7 @@ def wrap_korean_subtitle(text: str, max_line_chars: int = 22, *, target_lang: st
     """목표 언어 문자 폭에 맞춰 자막을 균형 잡힌 2줄(필요 시 다중 줄)로 분할합니다."""
     cleaned = sanitize_translated_subtitle_text(re.sub(r"\s+", " ", text or "").strip())
     tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
-    eff_max = max_line_chars if tgt_base in ("ko", "ja", "zh", "yue") else max(int(max_line_chars), 40)
+    eff_max = max_line_chars if tgt_base in ("ko", "ja", "zh", "yue") else max(int(max_line_chars), 44)
     if max_line_chars <= 0 or len(cleaned) <= eff_max:
         return cleaned
 

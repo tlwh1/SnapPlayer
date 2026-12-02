@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="YouTube 영상 5편의 1분 자막으로 SnapPlayer의 8개 언어 방향을 검증하고 개선 우선순위를 정리한 보고서.">
+  <title>SnapPlayer 다국어 자막 번역 실측 · 2026.12.02</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f5f4ec; --white: #fffefa; --ink: #1e292b; --muted: #4f6060;
+      --line: #d5dad4; --deep: #142f30; --dark-line: #4c6565;
+      --mint: #c4efcd; --green: #1c5a4a; --tint: #e6efe5;
+      --amber-bg: #faedda; --amber: #72461e; --red-bg: #fae6e2; --red: #883c32;
+      --mono: 'Cascadia Mono', Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 64px; }
+    body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.69 'Segoe UI','Apple SD Gothic Neo','Malgun Gothic',sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+    h1,h2,h3,p,dd,figure { margin: 0; }
+    h1,h2,h3 { line-height: 1.23; letter-spacing: -.041em; }
+    h2 { font-size: clamp(1.8rem,4.4vw,2.8rem); }
+    h3 { font-size: 1.15rem; }
+    a { color: var(--green); text-underline-offset: .23em; }
+    a:focus-visible,summary:focus-visible,.sheet:focus-visible { outline: 3px solid #ac692a; outline-offset: 4px; }
+    code { font: .87em var(--mono); }
+    .wrap { width: min(1160px,calc(100% - clamp(31px,8vw,110px))); margin-inline: auto; }
+    .skip { position: absolute; z-index: 5; inset: 8px auto auto 8px; background: white; padding: 8px 12px; transform: translateY(-155%); }
+    .skip:focus { transform: none; }
+    .top { background: var(--deep); color: white; }
+    .mast { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-block: 15px; border-bottom: 1px solid var(--dark-line); }
+    .mast strong { white-space: nowrap; }
+    .mast p { color: #dcece4; font: .75rem/1.5 var(--mono); text-align: right; }
+    .hero { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,.85fr); gap: clamp(20px,4.8vw,62px); align-items: center; padding: clamp(36px,6.5vw,78px) 0 42px; }
+    h1 { font-size: clamp(2.5rem,6vw,5rem); line-height: 1.03; letter-spacing: -.064em; }
+    h1 span { display: block; color: var(--mint); font-size: .77em; margin-top: 7px; }
+    .hero .lead { color: #e3ede8; max-width: 57ch; margin-top: 16px; }
+    .metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1px; margin: 0; background: var(--dark-line); border: 1px solid var(--dark-line); border-radius: 10px; overflow: hidden; }
+    .metrics div { padding: clamp(12px,2.3vw,24px); background: #1d3d3d; }
+    .metrics dt { color: #dfede6; font-size: .82rem; }
+    .metrics dd { margin-top: 3px; color: var(--mint); font-weight: 770; font-size: clamp(1.2rem,2.65vw,1.9rem); line-height: 1.28; }
+    .nav { position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: 1px solid var(--line); }
+    .nav .wrap { display: flex; flex-wrap: wrap; gap: 2px 21px; padding-block: 10px; }
+    .nav a { padding: 2px 0; color: var(--ink); text-decoration: none; font-weight: 740; font-size: .85rem; }
+    .nav a:hover { color: var(--green); text-decoration: underline; }
+    .section { padding: clamp(33px,5vw,59px) 0; border-bottom: 1px solid var(--line); }
+    .section-head { display: grid; grid-template-columns: minmax(0,.84fr) minmax(0,1.16fr); align-items: end; gap: 8px 24px; margin-bottom: 20px; }
+    .section-head p,.card p,.actions p { color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 11px; }
+    .card { background: var(--white); border: 1px solid var(--line); border-radius: 9px; padding: clamp(14px,2vw,22px); }
+    .card h3 { margin: 0 0 7px; }
+    .card p + p { margin-top: 7px; }
+    .source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 11px; font-size: .77rem; margin-top: 8px; }
+    .callout { margin-top: 13px; background: var(--tint); color: #25483b; border-left: 4px solid var(--green); border-radius: 0 8px 8px 0; padding: 12px 16px; }
+    .sheet { background: var(--white); border: 1px solid var(--line); border-radius: 9px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; text-align: left; font-variant-numeric: tabular-nums; }
+    caption { padding: 10px 12px 4px; text-align: left; color: var(--muted); font-size: .81rem; }
+    th,td { padding: 8px 12px; border-top: 1px solid var(--line); }
+    thead th { color: var(--green); font-weight: 750; font-size: .82rem; }
+    tbody th { font-weight: 750; }
+    .time { white-space: nowrap; }
+    .pill { display: inline-block; background: var(--tint); color: var(--green); border-radius: 4px; font-size: .73rem; font-weight: 740; padding: 1px 6px; }
+    .pill.note { background: var(--amber-bg); color: var(--amber); }
+    .pill.fix { background: var(--red-bg); color: var(--red); }
+    .actions { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+    .actions li { display: grid; grid-template-columns: minmax(0,.45fr) minmax(0,1.55fr); gap: 4px 21px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+    .actions h3 { font-size: 1rem; margin-top: 2px; }
+    .comparison strong { color: var(--green); }
+    summary { cursor: pointer; color: var(--green); font-weight: 740; }
+    details { margin: 10px 0; }
+    details p { margin-top: 7px; color: var(--muted); }
+    .foot { color: var(--muted); font-size: .82rem; padding: 16px 0 29px; }
+    @media (max-width: 705px) {
+      html { scroll-padding-top: 85px; }
+      .hero,.section-head,.grid,.actions li { grid-template-columns: 1fr; }
+      .hero { padding-bottom: 25px; }
+      .section-head { margin-bottom: 16px; }
+      .nav .wrap { gap: 0 12px; }
+      .nav a { font-size: .77rem; }
+      th,td { padding: 7px 7px; }
+      table { font-size: .82rem; }
+      th:last-child,td:last-child { max-width: 10ch; }
+    }
+    @media print {
+      @page { size: A4; margin: 13mm; }
+      body { background: white; font-size: 10.2pt; }
+      .wrap { width: 100%; }
+      .top,.metrics div { background: white; }
+      .top * { color: var(--ink) !important; }
+      .hero { grid-template-columns: 1.15fr .85fr; padding: 13px 0; }
+      h1 { font-size: 31pt; }
+      h2 { font-size: 19pt; }
+      .section { padding-block: 13px; }
+      .nav,.skip { display: none; }
+      .card,.actions li,.callout,tr { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="top"><div class="wrap">
+  <div class="mast"><strong>SnapPlayer</strong><p><time datetime="2026-12-02">2026.12.02</time> · 29af54e · RTX 4080</p></div>
+  <div class="hero">
+    <div><h1>SnapPlayer <span>다국어 자막 번역 실측</span></h1><p class="lead">일본어·중국어·스페인어·프랑스어를 한국어로 옮긴 샘플은 대체로 핵심 내용을 전달했습니다. 한국어→중국어에서 자막이 앞줄로 밀렸고, 한국어→영어에서는 문장이 끊기고 재시도 시간이 길어졌습니다.</p></div>
+    <dl class="metrics" aria-label="검증 요약"><div><dt>공개 YouTube 영상</dt><dd>5편</dd></div><div><dt>번역 방향</dt><dd>8개</dd></div><div><dt>기본 실측 입력</dt><dd>113줄</dd></div><div><dt>미번역 표시</dt><dd>0줄</dd></div></dl>
+  </div>
+</div></header>
+<nav class="nav" aria-label="목차"><div class="wrap"><a href="#results">실측</a><a href="#cases">언어별 사례</a><a href="#ab">설정 비교</a><a href="#changes">개선 순서</a><a href="#method">재현 조건</a></div></nav>
+
+<main class="wrap" id="main">
+  <section class="section" id="results" aria-labelledby="results-title">
+    <div class="section-head"><h2 id="results-title">8개 방향 실측</h2><p>영상마다 60초 창을 정해 그 안에 완전히 들어오는 원문 자막을 사용했습니다. 이미 확인한 영어→한국어는 이번 비교에서 제외했습니다.</p></div>
+    <div class="sheet" role="region" aria-label="언어 방향별 소요 시간과 판정" tabindex="0"><table>
+      <caption>RTX 4080에서 모델을 올린 뒤 번역 1회씩 실행. 초 단위이며 첫 부분은 콜백에 결과가 도달한 시점입니다.</caption>
+      <thead><tr><th scope="col">방향</th><th scope="col">입력 → 출력 줄</th><th scope="col">첫 부분</th><th scope="col">전체</th><th scope="col">샘플 판정</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">일본어 → 한국어</th><td>16 → 17</td><td class="time">1.673초</td><td class="time">7.683초</td><td><span class="pill note">청중 반응 교정</span></td></tr>
+        <tr><th scope="row">중국어 → 한국어</th><td>15 → 16</td><td class="time">1.915초</td><td class="time">3.744초</td><td><span class="pill">핵심 전달</span></td></tr>
+        <tr><th scope="row">스페인어 → 한국어</th><td>16 → 16</td><td class="time">1.970초</td><td class="time">3.575초</td><td><span class="pill">핵심 전달</span></td></tr>
+        <tr><th scope="row">프랑스어 → 한국어</th><td>14 → 14</td><td class="time">1.579초</td><td class="time">2.324초</td><td><span class="pill note">용어·말투 교정</span></td></tr>
+        <tr><th scope="row">한국어 → 영어</th><td>12 → 16</td><td class="time">8.737초</td><td class="time">24.223초</td><td><span class="pill fix">문장 분리·지연</span></td></tr>
+        <tr><th scope="row">한국어 → 일본어</th><td>12 → 12</td><td class="time">2.592초</td><td class="time">3.633초</td><td><span class="pill note">화자 말투 교정</span></td></tr>
+        <tr><th scope="row">한국어 → 중국어</th><td>12 → 12</td><td class="time">3.037초</td><td class="time">3.424초</td><td><span class="pill fix">내용 줄 밀림</span></td></tr>
+        <tr><th scope="row">스페인어 → 영어</th><td>16 → 17</td><td class="time">1.910초</td><td class="time">7.927초</td><td><span class="pill note">구절 결합 교정</span></td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout"><p>기본 실측에서 120개 출력 줄이 모두 <code>final</code>로 반환됐습니다. 한국어→중국어의 타임라인 오류도 <code>final</code>이었습니다. 출력 줄이 늘어난 경우가 있어 원문과 결과를 타임스탬프로 대조했습니다.</p></div>
+  </section>
+
+  <section class="section" id="cases" aria-labelledby="cases-title">
+    <div class="section-head"><h2 id="cases-title">샘플에서 확인한 내용</h2><p>문장의 핵심 의미, 고유명사·숫자, 말투, 해당 시점의 자막과 일치하는지를 직접 대조했습니다. 판정은 아래 5개 클립에 한정됩니다.</p></div>
+    <div class="grid">
+      <article class="card"><h3>일본어 → 한국어 · 보이는 문화와 보이지 않는 문화</h3><p>문화의 일부와 보이지 않는 문화의 대비, 청중에게 던지는 질문은 의미가 유지됐습니다. 00:46에서 발표자가 많은 청중에게 반응한 부분은 번역에서 K-pop 같은 것이 많다는 말로 바뀌었습니다. 한 원문 줄에 청중 반응과 다음 문장의 시작이 함께 들어 있습니다.</p><div class="source"><a href="https://www.youtube.com/watch?v=xFs-uKcxG38&amp;t=22s">Seeing the Unseen · 00:22–01:22 · 유튜브 원문 자동 자막</a></div></article>
+      <article class="card"><h3>중국어 → 한국어 · 학습 플랫폼 발표</h3><p>PaGamO, 개발 기간 반년, 마흔이 되어도 부모님이 확인한다는 농담은 남았습니다. 중국어·영어를 섞어 쓰는 부분에서 ‘잠재력 있게’처럼 영어 표현을 직역했고, 앞줄과 다음 줄에서 ‘아주’가 반복됐습니다.</p><div class="source"><a href="https://www.youtube.com/watch?v=7htkDYcZHUg&amp;t=15s">超越教育 · 00:15–01:15 · 게시 중국어 번체 자막</a></div></article>
+      <article class="card"><h3>스페인어 → 한국어·영어 · 디지털 연결과 고립</h3><p>한국어는 연결·단절의 대조와 젊은 세대에 대한 우려를 유지했습니다. 01:42의 짧은 한국어 줄은 축약 위험으로 표시됐고, 의미는 다음 줄과 함께 읽으면 이어집니다. 영어는 01:51의 <i lang="es">Cada vez</i>가 <i lang="en">Every time</i>으로 끊겨 ‘점점 더 관계를 맺기 어려워진다’는 흐름을 읽기 어렵습니다.</p><div class="source"><a href="https://www.youtube.com/watch?v=XUqrvbsTfck&amp;t=87s">Cómo hablar · 01:27–02:27 · 게시 스페인어 자막</a></div></article>
+      <article class="card"><h3>프랑스어 → 한국어 · 모르는 단어를 배우는 일화</h3><p>다시 두세 번 물었다는 횟수와 단어를 알아들어도 직접 말하기 어렵다는 대비가 살아 있습니다. <i lang="fr">passementerie</i>는 음역과 ‘장식용 자수 재료’로 흔들렸습니다. 리본·끈·술 같은 장식 부자재라는 설명이 더 정확합니다. 00:53 이후 같은 발표자 어미가 반말로 바뀌었다가 존댓말로 돌아옵니다.</p><div class="source"><a href="https://www.youtube.com/watch?v=5ovh-Ux_zRs&amp;t=20s">Mais comment font-ils pour apprendre une langue? · 00:20–01:20 · 게시 프랑스어 자막</a></div></article>
+      <article class="card"><h3>한국어 → 영어·일본어 · 한국어 학습 채널 안내</h3><p>영어와 일본어 모두 업로드 주기와 에피소드·녹취본 안내를 전달했습니다. 영어는 00:26 부근에서 <i lang="en">mainly.</i>와 <i lang="en">.post</i>로 한 문장이 잘못 끊겼고, 로그에는 번호 응답 복구와 재시도가 기록됐습니다. 일본어는 같은 발표자를 <i lang="ja">僕</i>과 <i lang="ja">私</i>로 바꿔 옮겼습니다.</p><div class="source"><a href="https://www.youtube.com/watch?v=tqmIqgB5tjA&amp;t=16s">Talk To Me In Korean · 00:16–01:16 · 게시 한국어 자막</a></div></article>
+      <article class="card"><h3>한국어 → 중국어 · 00:21–00:42 줄 밀림</h3><p>게시 한국어 자막의 순서는 채널 개설 이유의 끝 → 주 1회 업로드 → 다양한 시리즈 → 첫 시리즈입니다. 결과는 주 1회 업로드 → 다양한 시리즈 → 첫 시리즈 → 첫 시리즈로 나왔습니다. 중국어 문장 자체는 읽히지만 세 내용이 앞당겨지고 마지막 내용이 반복됩니다.</p><div class="source"><a href="https://www.youtube.com/watch?v=tqmIqgB5tjA&amp;t=21s">오류 구간 · 00:21부터</a></div></article>
+    </div>
+  </section>
+
+  <section class="section" id="ab" aria-labelledby="ab-title">
+    <div class="section-head"><h2 id="ab-title">4줄과 1줄 묶음 비교</h2><p>같은 한국어 60초 자막, 같은 모델과 검수 설정에서 번역 묶음 최대 크기만 4에서 1로 바꿨습니다. 각 조건은 한 번씩 실행했습니다.</p></div>
+    <div class="grid comparison">
+      <article class="card"><h3>한국어 → 중국어</h3><p><strong>3.424 → 3.477초.</strong> 첫 부분은 3.037 → 1.459초였습니다. 주 1회 업로드는 00:26, 다양한 시리즈는 00:31, 첫 시리즈는 00:35 원문에 맞게 돌아갔습니다. 첫 두 줄의 개설 이유는 일부 의미가 겹쳐 남았습니다.</p></article>
+      <article class="card"><h3>한국어 → 영어</h3><p><strong>24.223 → 13.535초.</strong> 첫 부분은 8.737 → 1.512초였고 <i lang="en">mainly. / .post</i> 분리는 사라졌습니다. 다른 구간은 문장이 <i lang="en">is.</i>에서 끝났고 ‘듣다’가 ‘대화하다’로 옮겨졌습니다.</p></article>
+    </div>
+    <div class="callout"><p>1줄 처리는 줄 밀림이나 번호 복구 실패가 감지된 묶음을 다시 번역하는 후보입니다. 상시 기본값의 효과는 다른 장르와 영상에서도 확인해야 합니다.</p><div class="source"><a href="../../../core/infra/translation/registry.py">Index 9B 묶음 상한 · 86–107행</a><a href="../../../core/infra/translation/llama_cpp_adapter.py">구조 응답·재시도 어댑터</a></div></div>
+  </section>
+
+  <section class="section" id="changes" aria-labelledby="changes-title">
+    <div class="section-head"><h2 id="changes-title">개선 순서</h2><p>해당 시점에 맞는 문장을 먼저 보장하고, 그 다음 언어별 문체와 용어를 보완하는 순서입니다.</p></div>
+    <ul class="actions">
+      <li><h3>P1 · 자막 줄 정렬</h3><div><p>원문 줄 ID를 응답에 포함하고, 순서와 개수에 더해 인접 줄의 의미 중복·앞당김을 검사합니다. 실패한 묶음만 1줄씩 재번역합니다. 이번 한국어→중국어 회귀에서는 00:21과 00:26의 내용 교체 및 00:31과 00:35의 중복이 없어야 합니다.</p><div class="source"><a href="../../../core/service/translation_helper.py">번역 결과 결합과 완료 티어</a></div></div></li>
+      <li><h3>P1 · 출력 언어 공통 검수</h3><div><p>현재 주요 위험 탐지 함수는 목표가 한국어일 때만 검사합니다. 언어 독립적인 빈 줄·반복·원문 복사·시간과 수량 보존, 언어별 부정 표현과 종결 정리로 나눕니다. 허용된 고유명사와 코드 전환을 구분하고, 범위 밖으로 밀린 줄은 <code>final</code> 전 검수에 보냅니다.</p><div class="source"><a href="../../../core/infra/translation/quality_gate.py">한국어 목표 조건 · 45–67행</a><a href="../../../core/infra/translation/quantity_check.py">현재 수량 조합 · 123–131행</a></div></div></li>
+      <li><h3>P2 · 문장 경계와 말투</h3><div><p>원문 자막의 줄과 완성 문장의 경계를 구분합니다. 앞뒤 구절을 한 문장으로 옮긴 뒤 표시 구간에 배분하고, 줄 단위 절단에서 마침표를 새로 만들지 않습니다. 발표자 1인칭과 높임말을 언어별로 일정하게 유지하고, 처음 나오는 전문 용어는 음역과 쉬운 풀이를 함께 쓸 수 있습니다.</p><div class="source"><a href="../../../core/infra/translation/clause_projection.py">현재 합성 허용 범위 · 74–81행</a><a href="../../../core/service/translation_helper.py">긴 자막 분리 · 973행, 1564행</a></div></div></li>
+      <li><h3>P2 · 제품의 지원 범위 표시</h3><div><p>화면의 직접 원본 선택은 한·영·일·중과 자동 감지이며, 출력 선택은 한·영·일·중입니다. 스페인어와 프랑스어는 이번 번역 엔진 실측의 원본 언어입니다. 검증한 입력·출력 방향을 표로 공개하고, 중국어 출력에 간체·번체를 별도로 제공할 때는 자막 저장·재가져오기까지 확인합니다.</p><div class="source"><a href="../../../ui/index.html">원본·출력 설정 · 1182–1200행</a><a href="https://huggingface.co/IndexTeam/Index-Translate-9B-GGUF">사용 모델 카드</a></div></div></li>
+      <li><h3>P2 · 다국어 회귀 샘플</h3><p>우선 공개할 방향별로 강연·일상 대화·숫자와 고유명사가 많은 소재를 골라 60초씩 여러 개 남깁니다. 목표 언어 화자가 의미와 어조를 검수하고, 줄 순서·중복·시간과 수량은 자동 체크합니다. 원문 자동 자막을 쓸 때는 사람이 원문과 대조해 인식 오류를 번역 오류와 구분합니다.</p></li>
+    </ul>
+  </section>
+
+  <section class="section" id="method" aria-labelledby="method-title">
+    <div class="section-head"><h2 id="method-title">재현 조건</h2><p>실측 범위는 YouTube 원문 자막을 받아 SnapPlayer의 번역 경로에 넣고 결과를 읽는 단계입니다.</p></div>
+    <details open><summary>엔진과 설정</summary><p><code>Index-Translate-9B.Q4_K_M.gguf</code>, llama.cpp CUDA, RTX 4080 16GB, 병렬 슬롯 6. 기본 묶음 상한 4, 캐시 미사용, 선택 검수와 타이밍 보정 켬, 전체 검수와 더빙용 축약 끔. 본 실행의 모델 로딩은 4.476초로 표의 번역 시간에서 분리했습니다.</p><p><code>parse_youtube_json3_to_asr_segments</code>로 원문을 읽고, 표의 시간 안에 들어오는 줄만 남겼습니다. <code>TranslatorRegistry</code>와 <code>translate_chunk_with_cache</code>를 호출해 결과의 텍스트·시작 시간·완료 티어를 확인했습니다. 자동 번역된 YouTube 트랙은 제외했습니다.</p><div class="source"><a href="../../../core/infra/subtitle/extractor.py">원문 JSON3 파서 · 230행</a><a href="../../../core/service/translation_helper.py">번역 공용 함수 · 776행</a><a href="../../../core/service/live_player_service.py">기존 자막 번역 호출 · 3376행</a></div></details>
+    <details open><summary>해석 범위</summary><p>방향별 1회와 수동 문맥 판독이므로 같은 언어의 다른 영상이나 하드웨어까지 일반화할 표본은 좁습니다. 이번 호출은 빈 문맥 기록에서 시작했고, 영상별 용어집·화자 추적은 주입하지 않았습니다. 플레이어에서 원문 자동 감지와 ASR을 실행하는 경로, 화면에 표시되기까지의 시간, 더빙 품질, 원어민 독립 검수는 각각 별도 검증 항목입니다.</p></details>
+  </section>
+</main>
+<footer class="foot"><div class="wrap">SnapPlayer 다국어 자막 번역 실측 · <time datetime="2026-12-02">2026년 12월 2일</time></div></footer>
+</body>
+</html>

@@ -4,6 +4,7 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
+| [SnapPlayer 다국어 자막 번역 실측 리포트 (2026-12-02)](snapplayer-multilingual-2026-12-02/index.html) | 2026-12-02 | YouTube 5편·8개 번역 방향 실측, 4줄 vs 1줄 묶음 비교 및 다국어 정렬·공통 검수·일본어 말투 개선 우선순위 |
 | [SnapPlayer 앱 종합 검수 리포트 (2026-12-01)](snapplayer-app-review-2026-12-01/index.html) | 2026-12-01 | 앱 전반 UX·파이프라인·일관성·기능 종합 검수 결과 |
 | [SnapPlayer 앱 검수 리포트 (2026-11-24)](snapplayer-app-review-2026-11-24/index.html) | 2026-11-24 | UI/UX·실시간 파이프라인 개선 항목 및 검증 기록 |
 | [P4-D·P3.1 감사·V1 Chrome 검증·UI 토글 및 RC 준비 보고서](p4d-rc-2026-11-25/report.md) | 2026-11-25 | 일본어 청크 경계(`血\|液`·`料理\|って`) 해소, P3.1 통계·배속 상한(`1.58x`)·의역 감시 정합성, 실제 Chrome WebAudio 검증·청취 샘플·UI 독립 토글·RC 계획 |

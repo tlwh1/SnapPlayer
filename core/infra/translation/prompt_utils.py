@@ -11,7 +11,7 @@ from typing import Any, Optional
 from core.infra.translation.terminology_ko import format_terminology_hints_block
 
 
-_NUMBERED_LINE_RE = re.compile(r"^\s*(\d+)[.):]\s*(.+)$")
+_NUMBERED_LINE_RE = re.compile(r"^\s*(?:\*\*(\d+)[.):．、]\*\*|\[(\d+)\]|(\d+)[.):．、])\s*(.+)$")
 
 _DEFAULT_LLM_LANGUAGE_NAMES: dict[str, str] = {
     "ja": "Japanese",
@@ -165,8 +165,8 @@ def parse_numbered_output(raw_text: str, expected_count: int) -> Optional[list[s
         m = _NUMBERED_LINE_RE.match(row.strip())
         if not m:
             continue
-        idx = int(m.group(1))
-        val = sanitize_translated_subtitle_text(m.group(2))
+        idx = int(m.group(1) or m.group(2) or m.group(3))
+        val = sanitize_translated_subtitle_text(m.group(4))
         if 1 <= idx <= expected_count and val:
             mapped[idx] = val
     if len(mapped) != expected_count:
@@ -430,17 +430,38 @@ def _language_pair_style_rule(
             "preserve every nuance and emotion faithfully and connect incomplete trailing clauses (~けど, ~から, ~って) smoothly across adjacent lines without dropping details."
             f"{dub_clause}"
         )
+    if is_ko_tgt:
+        reg_clause = (
+            "use natural polite speech (~해요/~예요체) consistently for EVERY sentence — NEVER use 반말 (~어/~야/~지/~네) or stiff ~습니다; "
+            if register_mode == "polite"
+            else (
+                "use natural casual speech (반말 ~어/~야/~지/~네) in every sentence; "
+                if register_mode == "casual"
+                else "choose ONE consistent Korean speech register matching the speaker's formality, polite source markers (e.g. vous/usted/您/Sie -> ~해요/~예요), and [Previous Context] — NEVER switch between 반말 and 존댓말 mid-speaker; "
+            )
+        )
+        return (
+            f" Translate spoken {src_name} dialogue into vivid, natural spoken Korean (구어체): "
+            f"{reg_clause}"
+            "preserve every nuance, modifier, and term faithfully without literal translationese."
+            f"{dub_clause}"
+        )
     if not _is_korean_target(tgt_name):
+        ja_rule = (
+            " Keep the speaker's Japanese speech level (polite です/ます vs casual plain form) and first-person pronoun (e.g. 私 or 僕 — NEVER switch between 私 and 僕 for the same speaker) strictly locked across the batch and consistent with [Previous Context]."
+            if tgt_l == "japanese"
+            else ""
+        )
         if src_l == "korean":
             return (
                 f" Translate spoken Korean dialogue into crisp, natural, idiomatic spoken {tgt_name}: "
                 "smoothly restore implied subjects/pronouns omitted in Korean speech from [Previous Context], "
                 "translate Korean idioms, endings, and discourse markers naturally without stiff literalism, "
-                "and keep bracketed sound cues wrapped in square brackets (e.g., [Music], [Applause])."
+                f"and keep bracketed sound cues wrapped in square brackets (e.g., [Music], [Applause]).{ja_rule}"
                 f"{dub_clause}"
             )
         return (
-            f" Prefer vivid, natural spoken {tgt_name} dialogue phrasing over stiff literal prose, without sacrificing original nuance."
+            f" Prefer vivid, natural spoken {tgt_name} dialogue phrasing over stiff literal prose, without sacrificing original nuance.{ja_rule}"
             f"{dub_clause}"
         )
     return (
@@ -489,6 +510,11 @@ def build_numbered_translation_messages(
         if is_ko_tgt
         else f"4. Preserve exact numbers, quantities, dates, and units accurately in {tgt_name}.\n"
     )
+    boundary_clause_example = (
+        "if line `k` ends mid-clause or before a noun in `k+1`, keep its Korean ending naturally open like `~하는 / ~적인 / ~인데`"
+        if is_ko_tgt
+        else f"if line `k` ends mid-clause before `k+1`, keep it naturally open in {tgt_name} without adding an artificial period or pulling words from `k+1`"
+    )
     system_rules = (
         f"You are an expert {src_name}-to-{tgt_name} video subtitle translator specializing in spoken dialogue.\n"
         "Rules:\n"
@@ -503,7 +529,7 @@ def build_numbered_translation_messages(
         f"{script_example}"
         f"{unit_rule}"
         f"5. Output ONLY numbered lines matching the input count (`1. ...`, `2. ...`, ...) with plain subtitle text."
-        "\n6. Preserve strict 1:1 cue boundaries: translate ONLY the words inside line `k` without pulling, borrowing, or duplicating phrases, nouns, numbers, or clauses from `k+1`, `k-1`, or `[Next Context (Read-Only Lookahead)]` (if line `k` ends mid-clause or before a noun in `k+1`, keep its Korean ending naturally open like `~하는 / ~적인 / ~인데`); "
+        f"\n6. Preserve strict 1:1 cue boundaries: translate ONLY the words inside line `k` without shifting, skipping, merging, or duplicating phrases, nouns, numbers, or clauses from `k+1`, `k-1`, or `[Next Context (Read-Only Lookahead)]` ({boundary_clause_example}); "
         "use [Previous Context] and [Next Context (Read-Only Lookahead)] only as read-only reference, never translate them."
         f"{glossary_rule}"
     )
@@ -1102,6 +1128,24 @@ def _shared_hangul_bigrams_count(norm_a: str, norm_b: str) -> int:
     return len(bg_a & bg_b)
 
 
+_CJK_ANY_CHAR_RE = re.compile(r"[^\uac00-\ud7af\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_CJK_HANZI_KANA_RE = re.compile(r"[^\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_HAS_HANZI_KANA_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def _cjk_char_bigram_dice(norm_a: str, norm_b: str, *, include_hangul: bool = True) -> float:
+    """공백 없는 CJK(한/일/중) 문자열의 2-gram Dice 유사도를 계산합니다."""
+    pat = _CJK_ANY_CHAR_RE if include_hangul else _CJK_HANZI_KANA_RE
+    ca = pat.sub("", norm_a)
+    cb = pat.sub("", norm_b)
+    if len(ca) < 4 or len(cb) < 4:
+        return 0.0
+    bg_a = {ca[i : i + 2] for i in range(len(ca) - 1)}
+    bg_b = {cb[i : i + 2] for i in range(len(cb) - 1)}
+    denom = len(bg_a) + len(bg_b)
+    return (2.0 * len(bg_a & bg_b) / float(denom)) if denom > 0 else 0.0
+
+
 def _hangul_bigram_dice(norm_a: str, norm_b: str) -> float:
     ko_a = re.sub(r"[^\uac00-\ud7af]", "", norm_a)
     ko_b = re.sub(r"[^\uac00-\ud7af]", "", norm_b)
@@ -1162,15 +1206,46 @@ def has_cross_line_translation_overlap(
             return False
     if SequenceMatcher(None, norm_s_a, norm_s_b).ratio() >= 0.55:
         return False
+    src_cjk_dice = _cjk_char_bigram_dice(norm_s_a, norm_s_b, include_hangul=True)
+    if src_cjk_dice >= 0.45:
+        return False
 
     norm_t_a = _norm_compare_text(t_a)
     norm_t_b = _norm_compare_text(t_b)
+    has_hanzi_kana = bool(_HAS_HANZI_KANA_RE.search(t_a) and _HAS_HANZI_KANA_RE.search(t_b))
+    if has_hanzi_kana and len(norm_t_a) >= 4 and len(norm_t_b) >= 4:
+        if norm_t_a == norm_t_b:
+            return True
+        cjk_t_dice = _cjk_char_bigram_dice(norm_t_a, norm_t_b, include_hangul=False)
+        cjk_longest = SequenceMatcher(None, norm_t_a, norm_t_b).find_longest_match(
+            0, len(norm_t_a), 0, len(norm_t_b)
+        ).size
+        if src_cjk_dice < 0.25 and (
+            (cjk_t_dice >= 0.55 and cjk_longest >= 4)
+            or (cjk_longest >= 5 and cjk_t_dice >= 0.42)
+        ):
+            return True
+
     if len(norm_t_a) < 8 or len(norm_t_b) < 8:
         return False
 
     longest = SequenceMatcher(None, norm_t_a, norm_t_b).find_longest_match(
         0, len(norm_t_a), 0, len(norm_t_b)
     ).size
+
+    # 비CJK 목표 언어(영어·스페인어·프랑스어 등)의 내용어·문장 중복 탐지
+    has_ko_tgt = bool(re.search(r"[\uac00-\ud7af]", t_a) or re.search(r"[\uac00-\ud7af]", t_b))
+    if not has_ko_tgt and not has_hanzi_kana:
+        if norm_t_a == norm_t_b:
+            return True
+        tgt_en_a = _meaningful_en_tokens(t_a)
+        tgt_en_b = _meaningful_en_tokens(t_b)
+        shared_lat = tgt_en_a & tgt_en_b
+        lat_ratio = len(shared_lat) / float(max(1, min(len(tgt_en_a), len(tgt_en_b)))) if (tgt_en_a and tgt_en_b) else 0.0
+        if src_cjk_dice < 0.20 and len(shared_lat) >= 3 and lat_ratio >= 0.55 and longest >= 8:
+            return True
+        return False
+
     ko_a = _meaningful_ko_tokens(t_a)
     ko_b = _meaningful_ko_tokens(t_b)
     shared = ko_a & ko_b
@@ -1288,9 +1363,11 @@ def detect_context_echo_or_shift(
                     else 0.0
                 )
                 src_sim = SequenceMatcher(None, norm_src, norm_c_src).ratio() if (norm_src and norm_c_src) else 0.0
-                if word_overlap >= 0.65 or src_sim >= 0.70:
+                src_cjk_sim = _cjk_char_bigram_dice(norm_src, norm_c_src, include_hangul=True)
+                if word_overlap >= 0.65 or src_sim >= 0.70 or src_cjk_sim >= 0.55:
                     continue
-                if len(norm_tr) >= 5 and len(norm_c_tgt) >= 5:
+                min_ctx_exact = 4 if (_HAS_HANZI_KANA_RE.search(tr_line) and _HAS_HANZI_KANA_RE.search(c_tgt)) else 5
+                if len(norm_tr) >= min_ctx_exact and len(norm_c_tgt) >= min_ctx_exact:
                     if norm_tr == norm_c_tgt:
                         return True
                     if (
@@ -1300,10 +1377,10 @@ def detect_context_echo_or_shift(
                     ):
                         return True
                     # 직전 문맥의 절(clause)이 현재 번역문 안으로 섞여 길이가 부풀려진 경우 감지
-                    if word_overlap < 0.45 and src_sim < 0.45:
+                    if word_overlap < 0.45 and src_sim < 0.45 and src_cjk_sim < 0.35:
                         if len(norm_c_tgt) >= 7 and norm_c_tgt in norm_tr and len(norm_tr) > len(norm_c_tgt):
                             return True
-                        for raw_cl in re.split(r"[,.;!?]+", c_tgt):
+                        for raw_cl in re.split(r"[,.;!?。！？]+", c_tgt):
                             norm_cl = _norm_compare_text(raw_cl)
                             if len(norm_cl) >= 8 and norm_cl in norm_tr and len(norm_tr) >= len(norm_cl) + 6:
                                 return True
@@ -1324,7 +1401,7 @@ def detect_context_echo_or_shift(
             norm_tr_i = _norm_compare_text(tr_i)
             norm_src_i = _norm_compare_text(src_i)
 
-            # 비CJK 짧은 단편 원문(<=4단어, <=22자)이 과도하게 긴 문장(>=24자)으로 밀려 번역된 경우
+            # 비CJK 짧은 단편 원문(<=4단어, <=22자)이 과도하게 긴 문장으로 밀려 번역된 경우 + CJK 원문 극단적 축약/폭증
             has_cjk_src = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", src_i))
             compact_tr_len = len(re.sub(r"\s+", "", tr_i))
             if not has_cjk_src and src_i:
@@ -1342,21 +1419,34 @@ def detect_context_echo_or_shift(
                     and 0 < compact_tr_len <= 11
                 ):
                     return True
+            elif has_cjk_src and src_i:
+                compact_src_len = len(re.sub(r"\s+", "", src_i))
+                tr_is_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", tr_i))
+                if compact_src_len >= 18 and 0 < compact_tr_len <= 2:
+                    return True
+                if compact_src_len <= 4 and compact_tr_len >= (28 if tr_is_cjk else 44):
+                    return True
 
-            if len(norm_tr_i) < 8:
+            has_hanzi_kana_i = bool(_HAS_HANZI_KANA_RE.search(tr_i))
+            min_exact_len = 4 if has_hanzi_kana_i else 6
+            min_fuzzy_len = 6 if has_hanzi_kana_i else 10
+            if len(norm_tr_i) < min_exact_len:
                 continue
             for j in range(i + 1, len(source_lines)):
                 norm_src_j = _norm_compare_text(source_lines[j])
                 if norm_src_i == norm_src_j:
                     continue
+                # 아주 짧은 원문 감탄사/응답(<=3자)끼리는 우연한 동일 번역 허용
+                if len(norm_src_i) <= 3 and len(norm_src_j) <= 3:
+                    continue
                 norm_tr_j = _norm_compare_text(translated_lines[j])
-                if not norm_tr_j:
+                if len(norm_tr_j) < min_exact_len:
                     continue
                 if norm_tr_i == norm_tr_j:
                     return True
                 if (
-                    len(norm_tr_i) >= 10
-                    and len(norm_tr_j) >= 10
+                    len(norm_tr_i) >= min_fuzzy_len
+                    and len(norm_tr_j) >= min_fuzzy_len
                     and SequenceMatcher(None, norm_tr_i, norm_tr_j).ratio() >= 0.80
                 ):
                     return True

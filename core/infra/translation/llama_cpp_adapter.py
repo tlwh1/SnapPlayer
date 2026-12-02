@@ -808,13 +808,15 @@ class LlamaCppTranslator(TranslatorInterface):
                 parsed = [single] if single else None
             else:
                 parsed = LocalLlmTranslator._parse_numbered_output(raw, len(lines))
+        shift_detected = False
         if parsed is not None:
             cleaned_parsed = [clean_translation_response(value) for value in parsed]
             if all(cleaned_parsed):
                 if detect_context_echo_or_shift(lines, cleaned_parsed, context_before):
                     if len(lines) > 1:
-                        logger.warning("llama.cpp 줄 밀림/문맥 복사 감지(%d줄), 분할 재번역합니다.", len(lines))
+                        logger.warning("llama.cpp 줄 밀림/문맥 복사 감지(%d줄), 단문 격리 재번역합니다.", len(lines))
                         parsed = None
+                        shift_detected = True
                     elif _allow_echo_retry and context_before:
                         logger.warning("llama.cpp 단문 문맥 복사 감지로 직전 문맥 없이 재번역합니다.")
                         return self._translate_group(
@@ -849,6 +851,51 @@ class LlamaCppTranslator(TranslatorInterface):
                 line_hints=line_hints,
                 temperature=temperature,
             )
+
+        if shift_detected and len(lines) > 2:
+            # 줄 밀림이 감지된 3줄 이상 배치는 2줄 중간 분할에서 재밀림/왕복 지연이 생기기 쉬우므로 즉시 1줄 단위로 격리 재번역
+            par_groups = max(1, int(self._active_parallel_groups or self._parallel_groups))
+            single_items: list[tuple[list[str], list[str], Optional[list[str]], Optional[list[dict[str, Any]]]]] = []
+            for idx, ln in enumerate(lines):
+                s_ctx = ((context_before or []) + lines[:idx])[-2:]
+                s_after = lines[idx + 1 : idx + 2] or (context_after[:1] if context_after else None)
+                s_hint = [line_hints[idx]] if (line_hints and len(line_hints) == len(lines)) else None
+                single_items.append(([ln], s_ctx, s_after, s_hint))
+            if self._proc is not None and par_groups > 1:
+                recovered_rows: list[str] = []
+                for w_start in range(0, len(single_items), par_groups):
+                    recovered_rows.extend(
+                        self._translate_wave_parallel(
+                            single_items[w_start : w_start + par_groups],
+                            src_name=src_name,
+                            tgt_name=tgt_name,
+                            glossary=glossary,
+                            topic_context=topic_context,
+                            src_code=src_code,
+                            tgt_code=tgt_code,
+                            temperature=temperature,
+                        )
+                    )
+                return recovered_rows
+            seq_rows: list[str] = []
+            for s_lines, s_ctx, s_after, s_hint in single_items:
+                seq_rows.extend(
+                    self._translate_group(
+                        s_lines,
+                        src_name=src_name,
+                        tgt_name=tgt_name,
+                        context_before=s_ctx,
+                        context_after=s_after,
+                        glossary=glossary,
+                        topic_context=topic_context,
+                        src_code=src_code,
+                        tgt_code=tgt_code,
+                        force_plain=force_plain,
+                        line_hints=s_hint,
+                        temperature=temperature,
+                    )
+                )
+            return seq_rows
 
         if len(lines) > 1:
             if raw is not None:
