@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-_TRAILING_PUNCT_RE = re.compile(r"([.!?~]+)$")
+_TRAILING_PUNCT_RE = re.compile(r"([.!?~？！～〜]+)$")
 _SPACE_COLLAPSE_RE = re.compile(r"\s+")
 
 # (key_lower) -> {"polite": (평서/감탄, 의문), "casual": (평서/감탄, 의문)}

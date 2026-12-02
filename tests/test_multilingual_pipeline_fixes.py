@@ -690,6 +690,12 @@ def test_short_utterance_bypass_and_concise_dubbing_gap_budget(tmp_path) -> None
     assert lookup_short_utterance_translation("Yes.", source_lang="en", target_lang="ko", register="casual") == "응."
     assert lookup_short_utterance_translation("Right.", source_lang="en", target_lang="ko", register="polite") is None
     assert lookup_short_utterance_translation("Okay.", source_lang="en", target_lang="ko", register="polite") == "알겠어요."
+    # 일본어 전각 문장부호(？/！/。) 포함 단문 바이패스 및 어조 분기
+    assert lookup_short_utterance_translation("はい？", source_lang="ja", target_lang="ko", register="polite") == "네?"
+    assert lookup_short_utterance_translation("はい？", source_lang="ja", target_lang="ko", register="casual") == "응?"
+    assert lookup_short_utterance_translation("ありがとう！", source_lang="ja", target_lang="ko", register="polite") == "고마워요."
+    assert lookup_short_utterance_translation("なるほど！", source_lang="ja", target_lang="ko", register="casual") == "그렇구나."
+    assert lookup_short_utterance_translation("すみません？", source_lang="ja", target_lang="ko", register="polite") == "저기요?"
     # 사용자 용어집과 충돌 시 바이패스 양보
     assert lookup_short_utterance_translation("Cool.", source_lang="en", target_lang="ko", glossary="Cool=쿨") is None
 
