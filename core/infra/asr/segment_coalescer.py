@@ -359,12 +359,7 @@ def _should_coalesce_pair(
         and (c_low.startswith(_EN_CONT_STARTERS) or comma_tail)
     )
     grammatical_cont = (not prev_done) and (dangling_en or starts_conj_or_rel or has_edge_overlap)
-    eff_max_chars = max(max_chars, 124) if (not is_cjk and (grammatical_cont or (not prev_done and gap <= 0.08))) else max_chars
-    eff_max_dur = max(max_duration_sec, 8.2) if (not is_cjk and grammatical_cont) else max_duration_sec
-    if new_span > eff_max_dur or combined_len > eff_max_chars:
-        return False
-
-    # 비CJK 미완결 절 직후 소문자 꼬리 파편(<=3단어, <=1.25s: 'will tell.', 'is really handy.', 'about it.')은 짧은 호흡 간격(<=1.1s)까지 결합
+    # 비CJK 미완결 절 직후 소문자 꼬리 파편(<=3단어, <=1.25s: 'will tell.', 'any energy.', 'about it.')은 짧은 호흡 간격(<=1.1s)까지 결합
     is_en_tail_fragment = (
         not is_cjk
         and not prev_done
@@ -373,6 +368,15 @@ def _should_coalesce_pair(
         and len(c_txt.split()) <= 3
         and c_txt[0].islower()
     )
+    eff_max_chars = (
+        max(max_chars, 124)
+        if (not is_cjk and (grammatical_cont or is_en_tail_fragment or (not prev_done and gap <= 0.08)))
+        else max_chars
+    )
+    eff_max_dur = max(max_duration_sec, 8.2) if (not is_cjk and (grammatical_cont or is_en_tail_fragment)) else max_duration_sec
+    if new_span > eff_max_dur or combined_len > eff_max_chars:
+        return False
+
     eff_gap_limit = max(max_gap_sec, 0.65) if starts_conj_or_rel else max_gap_sec
     if gap > eff_gap_limit and not is_en_tail_fragment:
         return False

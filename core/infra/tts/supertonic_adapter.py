@@ -139,7 +139,7 @@ class SupertonicTtsAdapter(TtsEngineInterface):
         from supertonic.utils import chunk_text
 
         clean_len = len("".join(text.split()))
-        if clean_len <= 7 or (clean_len <= 10 and ("," in text or "!" in text)):
+        if clean_len <= 0:
             return None
         tts = self._ensure_loaded()
         with self._lock:
@@ -155,12 +155,12 @@ class SupertonicTtsAdapter(TtsEngineInterface):
                     None, {"text_ids": ids, "text_mask": mask, "style_dp": style.dp},
                 )
                 duration += float(np.asarray(values).reshape(-1)[0])
-        # Raw predictor output includes padding that SnapPlayer trims from the clip.
-        # Approximately 0.9 s at 1.08x in the saved Korean subtitle replay.
+        # Raw predictor output includes silence padding trimmed by TtsDubbingService.trim_silence.
+        # Real Korean clip measurements across 180 segments showed a consistent ~0.99 * 1.08s trim offset.
         safe_speed = max(0.75, min(1.55, float(speed)))
         gap = max(0, len(chunks) - 1) * 0.12 * min(1.0, safe_speed)
-        corrected = (duration + gap - 0.9 * 1.08) / safe_speed
-        return max(0.45, corrected) if np.isfinite(corrected) else None
+        corrected = (duration + gap - 0.99 * 1.08) / safe_speed
+        return max(0.35, corrected) if np.isfinite(corrected) else None
 
     def synthesize_waveform(
         self,

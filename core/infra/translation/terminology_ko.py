@@ -994,6 +994,15 @@ def correct_korean_translation_calques(
     if not is_korean_target_lang(target_lang):
         return fixed
 
+    if re.search(r"\bmegapixels?\b", src, re.IGNORECASE) and "메가픽셀" in fixed:
+        fixed = re.sub(
+            r"\b(\d+)\s*메가픽셀",
+            lambda m: f"{int(m.group(1)) * 100:,}만 화소",
+            fixed,
+        )
+    if re.search(r"\bwho\s+are\s+you\b", src, re.IGNORECASE):
+        fixed = re.sub(r"당신은\s+누구(?:죠|세요|인가요)\??", "누구세요?", fixed)
+
     combined_ctx = f"{batch_source_context} {src}".strip() if batch_source_context else src
     for rule in _builtin_rules_for_source(source_lang):
         if rule.calque_pattern is None:

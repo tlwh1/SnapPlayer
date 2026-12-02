@@ -553,6 +553,23 @@ _KO_DUBBING_SHORT_PHRASES = (
     ("테스트를 해 보려고", "테스트하려고"),
     ("결정을 내리", "결정하"),
     ("작업을 진행하는", "작업하는"),
+    ("세계에서 가장 ", "제일 "),
+    ("예를 들면 ", "예로 "),
+    ("그렇게 해야 해요", "그래야 해요"),
+)
+_KO_DUBBING_SUFFIX_PHRASES = (
+    (re.compile(r"오신\s+걸\s+환영(?:해요|합니다)"), "어서 오세요"),
+    (re.compile(r"하기\s+시작하는\s+거예요"), "하기 시작해요"),
+    (re.compile(r"되게\s+되는\s+거예요"), "돼요"),
+    (re.compile(r"게\s+되는\s+거예요"), "게 돼요"),
+    (re.compile(r"하는\s+거예요"), "해요"),
+    (re.compile(r"하는\s+셈이에요"), "해요"),
+    (re.compile(r"주는\s+셈이에요"), "줘요"),
+)
+_KO_DUBBING_PRONOUN_CONTRACTIONS = (
+    (re.compile(r"(?<![가-힣A-Za-z0-9])저는\s+"), "전 "),
+    (re.compile(r"(?<![가-힣A-Za-z0-9])우리는\s+"), "우린 "),
+    (re.compile(r"(?<![가-힣A-Za-z0-9])나는\s+"), "난 "),
 )
 _KO_DUBBING_LIGHT_VERB = re.compile(
     r"(?<![가-힣A-Za-z0-9])(검사|검증|결정|공부|기억|비교|생각|설명|선택|시작|시험|연구|이야기|확인)"
@@ -566,6 +583,11 @@ def _shorten_korean_spoken_phrases(text: str, glossary: str) -> str:
     for original, shorter in _KO_DUBBING_SHORT_PHRASES:
         pattern = rf"(?<![가-힣A-Za-z0-9]){re.escape(original)}"
         candidate = re.sub(pattern, shorter, candidate)
+    for pat, rep in _KO_DUBBING_SUFFIX_PHRASES:
+        candidate = pat.sub(rep, candidate)
+    for pat, rep in _KO_DUBBING_PRONOUN_CONTRACTIONS:
+        candidate = pat.sub(rep, candidate)
+    candidate = re.sub(r"\s+", " ", candidate).strip()
     original_folded, candidate_folded = text.casefold(), candidate.casefold()
     for entry in glossary.splitlines():
         _, _, term = entry.partition("=")
@@ -705,6 +727,12 @@ def condense_dubbing_candidate(
 
     if not raw_candidate:
         return {"accepted": False, "dub_text": cur, "reason": "empty_candidate", "risks": []}
+    if target_lang.lower().split("-")[0] == "ko":
+        polished_cand = _shorten_korean_spoken_phrases(raw_candidate, norm_glossary)
+        if polished_cand and polished_cand != raw_candidate:
+            polished_outcome = assess(polished_cand, "condensed")
+            if polished_outcome["accepted"] and improves_duration(polished_outcome):
+                return polished_outcome
     outcome = assess(raw_candidate, "condensed")
     if outcome["accepted"] and not improves_duration(outcome):
         return {"accepted": False, "dub_text": cur, "reason": "insufficient_predicted_gain", "risks": []}

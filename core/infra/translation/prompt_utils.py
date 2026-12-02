@@ -68,6 +68,7 @@ _ASR_BROKEN_FRAGMENTS = (
     "ves",
     "zed",
     "dge",
+    "ons",
     "ks",
     "ts",
     "ps",
@@ -115,6 +116,14 @@ _ASR_SPLIT_NEON_RE = re.compile(
     r"(?:(?<=\bGoogle\s)|(?<=\bGemini\s)|(?<=\bcan\s)|(?<=\bwhat\s)|(?<=\bdoes\s))\bNe\s+on\b|\bNe\s+on(?=\s+(?:is|can|will|was|has|does|model|generates?|beats?|outscores?)\b)",
 )
 _ASR_JOINED_DOLLAR_RE = re.compile(r"\b([aA])\$(\d)")
+_ASR_ATTACHED_UNIT_NUM_RE = re.compile(
+    r"\b([Aa])(\d+(?:,\d+)*(?:\.\d+)?)(?=\s+(?:megapixels?|mp|hz|ghz|mhz|gb|tb|mb|mm|inch|inches|nm|fps|k|w)\b)"
+)
+_ASR_DOT_EXT_SPACING_RE = re.compile(
+    r"\b(in|on|as|at|by|for|from|into|is|or|to|with)\.(py|ipynb|js|ts|jsx|tsx|json|ya?ml|css|html|rs|go)\b"
+)
+_ASR_KNOWN_SPLIT_NAMES_RE = re.compile(r"\bGu\s+ido\b")
+_ASR_KNOWN_GLUED_PROPER_RE = re.compile(r"\bMontyPython\b")
 _ASR_SPOKEN_PLUS_DOLLAR_RE = re.compile(
     r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(\$\d+(?:\.\d+)?)\b",
     re.IGNORECASE,
@@ -151,6 +160,10 @@ def repair_asr_subword_splits(text: str, *, source_lang: str = "en") -> str:
     repaired = _ASR_ANTIGRAVITY_IDE_RE.sub("Antigravity", repaired)
     repaired = _ASR_SPLIT_NEON_RE.sub("Neon", repaired)
     repaired = _ASR_JOINED_DOLLAR_RE.sub(lambda m: f"{m.group(1)} ${m.group(2)}", repaired)
+    repaired = _ASR_ATTACHED_UNIT_NUM_RE.sub(lambda m: f"{m.group(1)} {m.group(2)}", repaired)
+    repaired = _ASR_DOT_EXT_SPACING_RE.sub(lambda m: f"{m.group(1)} .{m.group(2)}", repaired)
+    repaired = _ASR_KNOWN_SPLIT_NAMES_RE.sub("Guido", repaired)
+    repaired = _ASR_KNOWN_GLUED_PROPER_RE.sub("Monty Python", repaired)
     repaired = _ASR_SPOKEN_PLUS_DOLLAR_RE.sub(lambda m: m.group(1), repaired)
     repaired = _ASR_MODEL_DECIMAL_VER_RE.sub(
         lambda m: f"{m.group(1)} {_SPOKEN_SINGLE_DIGITS[m.group(2).lower()]}.{_SPOKEN_SINGLE_DIGITS[m.group(3).lower()]}",
@@ -1804,12 +1817,13 @@ def build_json_dubbing_condense_messages(
         f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
         "The DRAFT translations below are too long to be spoken naturally within each video slot (`Slot Xs`), which would force fast-forward audio.\n"
         f"Rewrite EACH DRAFT into crisp, idiomatic spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} that fits comfortably within its `Target <= N spoken syllables` budget:\n"
-        "1. Keep the core meaning, key facts, exact numbers, units, negations, conditions/exceptions (e.g. if/unless/only/at least), time/order, subject/object roles, and core qualifiers (e.g. specific/exact/never) intact, while cutting filler words and redundant connective phrases.\n"
-        "2. Preserve the sentence type (question/command/statement). If fitting the syllable budget conflicts with meaning preservation, ALWAYS prioritize meaning over brevity; keep DRAFT intact if it cannot be shortened safely.\n"
-        "3. If DRAFT leaked extra clauses or context words NOT present in SRC (e.g. from a previous sentence), drop those leaked parts immediately so the output translates ONLY SRC.\n"
-        f"{reg_rule.replace('3.', '4.')}"
-        "5. Never cut a sentence off mid-thought, never leave untranslated source common words, and strictly preserve [Glossary] terms.\n"
-        '6. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering ids 1..'
+        "1. Keep the core meaning, key facts, exact numbers, units, negations, conditions/exceptions (e.g. if/unless/only/at least), time/order, subject/object roles, and core qualifiers (e.g. specific/exact/never) intact.\n"
+        "2. Actively compress verbose phrasing instead of echoing DRAFT verbatim when `spoken_len > Target`: cut filler words (e.g. 그냥/그저/우선/사실/당연히), shorten verbose endings (~하는 거예요->~해요, ~게 돼요->~돼요, ~입니다->~예요), contract pronouns (저는->전, 우리는->우린), and favor punchy spoken verbs.\n"
+        "3. Preserve the sentence type (question/command/statement). Never cut a sentence off mid-thought or lose required facts; only echo DRAFT if every word is essential.\n"
+        "4. If DRAFT leaked extra clauses or context words NOT present in SRC (e.g. from a previous sentence), drop those leaked parts immediately so the output translates ONLY SRC.\n"
+        f"{reg_rule.replace('3.', '5.')}"
+        "6. Never leave untranslated source common words, and strictly preserve [Glossary] terms.\n"
+        '7. Return valid JSON `{"translations": [{"id": 1, "text": "..."}, ...]}` covering ids 1..'
         f"{len(items)} strictly 1:1."
         f"{glossary_block}"
     )
@@ -1839,8 +1853,8 @@ def build_numbered_dubbing_condense_messages(
     reg_clause = " and speaker register (~해요 vs 반말)" if is_ko_tgt else ""
     user_msg = (
         f"You are an expert {src_name}-to-{tgt_name} voice-dubbing script adapter.\n"
-        f"Rewrite each DRAFT into crisp, natural spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} within its `Target <= N spoken syllables` budget.\n"
-        f"Keep core meaning, numbers, units, negations, conditions (only/unless/at least), core qualifiers (specific/exact), sentence type, [Glossary] terms{reg_clause}; if shortening loses meaning, keep DRAFT intact.\n"
+        f"Rewrite each DRAFT into crisp, shorter spoken {tgt_name}{' (구어체)' if is_ko_tgt else ''} strictly within `Target <= N spoken syllables` (NEVER echo DRAFT unchanged unless it is already short).\n"
+        f"Trim fillers (그냥/그저/사실/당연히/우선), contract verbose endings (~하는 거예요->~해요, ~게 돼요->~돼요, ~입니다->~예요), contract pronouns (저는->전, 우리는->우린), while keeping core meaning, numbers, units, negations, conditions (only/unless/at least), core qualifiers (specific/exact), sentence type, [Glossary] terms{reg_clause}.\n"
         f"Output ONLY numbered lines `1. ...`..`{len(items)}. ...` with plain text.\n\n"
         f"{glossary_block}"
         f"[Over-budget lines ({len(items)})]\n{rows_txt}\n\n"

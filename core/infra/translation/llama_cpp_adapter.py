@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import atexit
 import concurrent.futures
+import inspect
 import os
 import re
 import shutil
@@ -1471,6 +1472,7 @@ class LlamaCppTranslator(TranslatorInterface):
         tgt_name: str,
         glossary: Optional[str] = None,
         force_plain: bool = False,
+        temperature: float = 0.28,
     ) -> list[str]:
         if not items:
             return []
@@ -1492,12 +1494,23 @@ class LlamaCppTranslator(TranslatorInterface):
             )
             schema = None
         max_tokens = min(1024, max(192, len(items) * 80 + 96))
+        chat_kwargs: dict[str, Any] = {
+            "max_tokens": max_tokens,
+            "response_format": schema,
+            "cache_prompt": True,
+        }
+        try:
+            sig = inspect.signature(self._chat_complete)
+            if "temperature" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                chat_kwargs["temperature"] = temperature
+        except (TypeError, ValueError):
+            pass
         try:
             raw = self._chat_complete(
                 messages,
-                max_tokens=max_tokens,
-                response_format=schema,
-                cache_prompt=True,
+                **chat_kwargs,
             )
         except _SchemaPatternUnsupportedError as exc:
             logger.info("llama-server 더빙 길이 축약 JSON Schema pattern 미지원 감지로 무제약 스키마로 폴백합니다: %s", exc)
@@ -1540,6 +1553,22 @@ class LlamaCppTranslator(TranslatorInterface):
         if parsed is not None:
             cleaned = [clean_translation_response(v) for v in parsed]
             if all(cleaned):
+                if (
+                    len(items) == 1
+                    and not force_plain
+                    and cleaned[0].strip() == str(items[0].get("draft") or "").strip()
+                    and int(items[0].get("spoken_len") or 0) > int(items[0].get("budget") or 999)
+                ):
+                    retry_plain = self._condense_group(
+                        items,
+                        src_name=src_name,
+                        tgt_name=tgt_name,
+                        glossary=glossary,
+                        force_plain=True,
+                        temperature=0.42,
+                    )
+                    if retry_plain and retry_plain[0].strip() and retry_plain[0].strip() != cleaned[0].strip():
+                        return retry_plain
                 return cleaned
         if len(items) > 1:
             mid = len(items) // 2

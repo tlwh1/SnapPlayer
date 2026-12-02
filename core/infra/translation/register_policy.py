@@ -59,14 +59,17 @@ _JA_CASUAL_SLANG_RE = re.compile(r"(?:マジ|ヤバい|やばい|めっちゃ|�
 # ── 3) 메타데이터(제목·설명·챕터) 장르 단서 ──
 _META_POLITE_RE = re.compile(
     r"(?:"
-    r"\b(?:tutorial|course|lecture|lesson|guide|how\s+(?:\([^()]{1,32}\)\s+)?to|explained|walkthrough|masterclass|workshop|documentary|news|interview|seminar|conference|keynote|presentation|ted\s+talk|ted[-\s]ed|tedx(?:\w+)?|review|breakdown|analysis)\b"
+    r"\b(?:tutorial|course|crash\s+course|deep\s+dive|overview|lecture|lesson|guide|how\s+(?:\([^()]{1,32}\)\s+)?to|"
+    r"in\s+\d+\s+seconds?|explained|walkthrough|masterclass|workshop|documentary|news|interview|"
+    r"seminar|conference|keynote|presentation|ted\s+talk|ted[-\s]ed|tedx(?:\w+)?|review|breakdown|analysis|"
+    r"programming|coding|science|history)\b"
     r"|(?:강의|강좌|튜토리얼|가이드|설명|해설|리뷰|인터뷰|다큐|뉴스|발표|세미나|입문|기초)"
     r")",
     re.IGNORECASE,
 )
 _META_CASUAL_RE = re.compile(
     r"(?:"
-    r"\b(?:vlog|day\s+in\s+my\s+life|grwm|mukbang|gameplay|playthrough|let's\s+play|reaction|prank|challenge|comedy|skit|anime|drama|movie\s+clip|stream\s+highlights|chatting|podcast\s+clips)\b"
+    r"\b(?:vlog|day\s+in\s+my\s+life|grwm|mukbang|gameplay|playthrough|let's\s+play|reaction|prank|challenge|comedy|skit|anime|drama|movie\s+clip|open\s+movie|short\s+film|trailer|stream\s+highlights|chatting|podcast\s+clips)\b"
     r"|(?:브이로그|일상|먹방|실황|리액션|예능|애니|드라마|몰카|챌린지|수다|잡담)"
     r")",
     re.IGNORECASE,

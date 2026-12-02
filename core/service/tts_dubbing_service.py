@@ -530,13 +530,24 @@ class TtsDubbingService:
                 supports_native_speed=has_native_speed,
             )
 
+            eff_iso_target = (
+                round(
+                    min(
+                        slot_cap * 0.96,
+                        target_dur + min(0.70, (slot_cap - target_dur) * 0.85),
+                    ),
+                    3,
+                )
+                if (iso_enabled and slot_cap > target_dur)
+                else target_dur
+            )
             single_pass = clean_engine == "supertonic" and not has_native_speed and not supports_dur_ctrl
             max_eff_speed = 1.58 if has_native_speed else min(1.58, max(1.48, base_speed * 1.45))
             if defer_stretch:
                 # 어댑터 내부 WSOLA를 생략한 1.0x 원음에 대해 내부 휴지 선제 압축 + 단일 WSOLA를 1회만 적용
                 max_cut = 0.0
-                if iso_enabled and raw_active_dur > target_dur * 1.03:
-                    max_cut = max(max_cut, (active_dur / base_speed) - target_dur)
+                if iso_enabled and raw_active_dur > eff_iso_target * 1.03:
+                    max_cut = max(max_cut, (active_dur / base_speed) - eff_iso_target)
                 if slot_cap >= 0.45 and (active_dur / base_speed) > slot_cap * 1.02:
                     max_cut = max(max_cut, (active_dur / base_speed) - slot_cap)
                 if max_cut > 0.02:
@@ -547,9 +558,9 @@ class TtsDubbingService:
 
                 desired_speed = base_speed
                 if iso_enabled:
-                    ratio_base = (active_dur / base_speed) / target_dur
+                    ratio_base = (active_dur / base_speed) / eff_iso_target
                     if ratio_base > 1.03:
-                        desired_speed = min(base_speed * speed_prof["wsola_stretch_cap"], active_dur / target_dur)
+                        desired_speed = min(base_speed * speed_prof["wsola_stretch_cap"], active_dur / eff_iso_target)
                         isochronous_applied = True
                     elif ratio_base < 0.72 and (active_dur / base_speed) >= 0.80:
                         desired_speed = max(0.86 * base_speed, active_dur / target_dur)
@@ -566,8 +577,8 @@ class TtsDubbingService:
             elif single_pass:
                 # 목표 길이와 최종 슬롯 제한을 한 번에 적용하여 같은 파형의 재보정을 피한다.
                 need_cut = 0.0
-                if iso_enabled and active_dur > target_dur * 1.03:
-                    need_cut = max(need_cut, active_dur - target_dur)
+                if iso_enabled and active_dur > eff_iso_target * 1.03:
+                    need_cut = max(need_cut, active_dur - eff_iso_target)
                 if slot_cap >= 0.45 and active_dur > slot_cap * 1.02:
                     need_cut = max(need_cut, active_dur - slot_cap)
                 if need_cut > 0.02:
@@ -577,11 +588,11 @@ class TtsDubbingService:
                         active_dur = trimmed.size / float(sr)
                 stretch = 1.0
                 if iso_enabled:
-                    ratio = active_dur / target_dur
+                    ratio = active_dur / eff_iso_target
                     if ratio > 1.03:
                         stretch = min(speed_prof["wsola_stretch_cap"], ratio)
                     elif ratio < 0.72 and active_dur >= 0.80:
-                        stretch = max(0.86, ratio)
+                        stretch = max(0.86, active_dur / target_dur)
                 align_to_target = stretch != 1.0
                 stretch = min(stretch, speed_prof["effective_speed_cap"] / base_speed)
                 if slot_cap >= 0.45 and active_dur / stretch > slot_cap * 1.02:

@@ -592,3 +592,91 @@ def test_mixed_chunk_selective_passthrough_and_clause_boundary(tmp_path) -> None
     assert res2[0].tier == "final"
     assert res2[1].source_lang == "en"
 
+
+def test_en_korean_benchmark_driven_dubbing_coalescer_register_and_terminology_fixes(tmp_path) -> None:
+    """영어 5개 장르 실측 기반 개선 사항(여유 슬롯 WSOLA 억제·꼬리 파편 결합·말투·구어 압축·분절 복구) 회귀 테스트."""
+    import numpy as np
+    from core.infra.asr.segment_coalescer import coalesce_asr_segments
+    from core.infra.translation.prompt_utils import repair_asr_subword_splits
+    from core.infra.translation.register_policy import decide_auto_register_from_media
+    from core.infra.translation.terminology_ko import correct_korean_translation_calques
+    from core.service.translation_helper import _shorten_korean_spoken_phrases
+    from core.service.tts_dubbing_service import TtsDubbingService
+
+    # 1) 여유 묵음(max_duration_sec > target_duration_sec) 존재 시 불필요한 1.5x+ 급가속 방지
+    class _FixedWaveEngine:
+        engine_id = "supertonic"
+        supports_native_speed = False
+        supports_duration_control = False
+
+        def synthesize_waveform(self, text, *, voice_id="F1", lang="ko", speed=1.08, steps=5, defer_time_stretch=False):
+            sr = 24000
+            dur = 1.65 / (1.0 if defer_time_stretch else float(speed))
+            n = int(sr * dur)
+            t = np.linspace(0.0, dur, n, endpoint=False, dtype=np.float32)
+            return (0.2 * np.sin(2.0 * np.pi * 220.0 * t)).astype(np.float32), sr
+
+    tts_svc = TtsDubbingService(
+        type("_Reg", (), {"get": lambda self, _e: _FixedWaveEngine(), "list_engines": lambda self: []})()  # type: ignore[arg-type]
+    )
+    clip_with_gap = tts_svc.synthesize_clip(
+        "자연 속도로 재생 가능한 문장입니다.",
+        engine_id="supertonic",
+        speed=1.08,
+        target_duration_sec=1.05,
+        max_duration_sec=1.82,
+        isochronous_mode=True,
+    )
+    assert clip_with_gap is not None
+    assert clip_with_gap.applied_speed <= 1.15
+    assert clip_with_gap.duration_sec <= 1.82 * 1.02
+
+    # 2) 미완결 영어 절 + 소문자 꼬리 파편('any energy.')은 6초대 병합 허용
+    merged = coalesce_asr_segments(
+        [
+            AsrSegment(1, 50.1, 55.5, "Unlike earlier elements, the fusion process that creates iron doesn't generate", language="en"),
+            AsrSegment(2, 55.5, 56.2, "any energy.", language="en"),
+        ]
+    )
+    assert len(merged) == 1
+    assert merged[0].text.endswith("doesn't generate any energy.")
+
+    # 3) 고속 테크 튜토리얼('in 100 Seconds') vs 극 영화('Open Movie') 말투 판별
+    tut_dec = decide_auto_register_from_media(
+        [
+            AsrSegment(1, 0.2, 5.3, "Python is a high-level programming language famous for readable code.", language="en"),
+            AsrSegment(2, 5.3, 11.4, "It is arguably the most popular language in the world for web apps and data science.", language="en"),
+        ],
+        source_lang="en",
+        media_title="Python in 100 Seconds",
+        sample_source="first_asr_chunk",
+    )
+    assert tut_dec.register == "polite"
+
+    film_dec = decide_auto_register_from_media(
+        [
+            AsrSegment(1, 3.4, 4.6, "You're a jerk, Tom.", language="en"),
+            AsrSegment(2, 4.6, 10.6, "Look, Celia, we have to follow our passions and I just want to be awesome in space.", language="en"),
+        ],
+        source_lang="en",
+        media_title="Tears of Steel - Blender VFX Open Movie",
+        sample_source="first_asr_chunk",
+    )
+    assert film_dec.register == "casual"
+
+    # 4) ASR 분절·단위·확장자·고유명사 복구 및 Three.js 보존
+    assert repair_asr_subword_splits("Gu ido wrote semicol ons for MontyPython.") == "Guido wrote semicolons for Monty Python."
+    assert repair_asr_subword_splits("a48 megapixel camera and file ends in.py") == "a 48 megapixel camera and file ends in .py"
+    assert repair_asr_subword_splits("draw three D horse with three JS.") == "draw 3D horse with Three.js."
+
+    # 5) 한국어 구어 압축 및 용어·번역투 교정
+    assert _shorten_korean_spoken_phrases("Honesty Wireless에 오신 걸 환영해요.", "") == "Honesty Wireless에 어서 오세요."
+    assert _shorten_korean_spoken_phrases("저는 작업을 시작하는 거예요.", "") == "전 작업을 시작해요."
+    assert correct_korean_translation_calques(
+        "I need a 48 megapixel camera", "48메가픽셀 카메라가 필요해요.", source_lang="en", target_lang="ko"
+    ) == "4,800만 화소 카메라가 필요해요."
+    assert correct_korean_translation_calques(
+        "Who are you?", "당신은 누구죠?", source_lang="en", target_lang="ko"
+    ) == "누구세요?"
+
+
