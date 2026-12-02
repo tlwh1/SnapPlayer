@@ -34,12 +34,12 @@
     remotePreference, desktopPreference, pendingButton,
     read, canRead, canShow, canOpen, currentPath, open, updateNotice, takeNoticeAction }) {
     let enabled = true;
-    let remoteEnabled = !remotePreference;
+    let remoteEnabled = true;
     let desktopEnabled = true;
     try {
       enabled = window.localStorage.getItem(PREFERENCE_KEY) !== "0";
       if (remotePreference) {
-        remoteEnabled = window.localStorage.getItem(REMOTE_PREPARE_KEY) === "1";
+        remoteEnabled = window.localStorage.getItem(REMOTE_PREPARE_KEY) !== "0";
       }
       desktopEnabled = window.localStorage.getItem(DESKTOP_NOTICE_KEY) !== "0";
     } catch {}
@@ -55,7 +55,7 @@
     let lastObserved;
     let candidate = null;
     let reading = null;
-    let noticeState = "";
+    let noticeState = "null";
     let noticeQueue = Promise.resolve();
     let sequence = 0;
     const nonce = Date.now().toString(36);
@@ -79,16 +79,17 @@
     }
 
     function render() {
-      const visible = Boolean(candidate && enabled && canRead() && canShow());
-      panel.classList.toggle("hidden", !visible);
-      if (!candidate) return;
       const video = candidate;
+      const readyToDisplay = Boolean(video && (!remoteEnabled || video.previewReady || video.playRequested));
+      const visible = Boolean(readyToDisplay && enabled && canRead() && canShow());
+      panel.classList.toggle("hidden", !visible);
+      if (!video || !readyToDisplay) return;
       const heading = video.title || `${video.label} 링크 감지`;
       const status = video.playRequested ? "재생 대기 중 · 현재 작업이 끝나면 열어요" : video.status;
       const description = video.channel
         ? `${video.label} · ${video.channel}`
         : remoteEnabled
-        ? (video.title ? video.label : "제목 · 썸네일 불러오는 중…")
+        ? video.label
         : `youtu.be/${video.id} · 미리보기 꺼짐 (설정에서 켜기)`;
       sendNotice(desktopEnabled ? {
         token: video.token,
@@ -107,7 +108,7 @@
         if (thumbnail.dataset.videoId !== video.id || !thumbnail.getAttribute("src")) {
           thumbnail.dataset.videoId = video.id;
           thumbnail.classList.remove("hidden");
-          thumbnail.src = `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`;
+          thumbnail.src = `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`;
         }
       } else {
         delete thumbnail.dataset.videoId;
@@ -126,24 +127,40 @@
     }
 
     async function prepare(video) {
-      if (!remoteEnabled) return;
+      if (!remoteEnabled) {
+        video.previewReady = true;
+        render();
+        return;
+      }
       const signal = video.controller.signal;
       function setStatus(status) {
         if (candidate !== video) return;
         video.status = status;
         render();
       }
-      // Coalesce clipboard bursts before making network requests.
-      await new Promise(resolve => setTimeout(resolve, 200));
+      // 짧은 코얼레싱 지연 후 메타데이터(oEmbed)와 썸네일을 병렬로 선행 조회해 완료 즉시 표시
+      await new Promise(resolve => setTimeout(resolve, 30));
       if (signal.aborted) return;
+      if (typeof Image === "function") {
+        try {
+          const warmImg = new Image();
+          warmImg.referrerPolicy = "no-referrer";
+          warmImg.src = `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`;
+        } catch {}
+      }
       void fetch(`/api/media/youtube/metadata-preview?video_id=${video.id}`, { signal })
         .then(response => response.ok ? response.json() : null)
         .then(data => {
           if (!data || candidate !== video || video.ready) return;
           video.title = String(data.title || "");
           video.channel = String(data.channel || "");
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (candidate !== video || signal.aborted) return;
+          video.previewReady = true;
           render();
-        }).catch(() => {});
+        });
       try {
         const deadline = Date.now() + 60000;
         while (!signal.aborted) {
@@ -159,13 +176,17 @@
           const data = await response.json();
           if (candidate !== video) return;
           video.ready = true;
+          video.previewReady = true;
           video.title = data.title || video.title;
           video.channel = data.channel || video.channel;
           setStatus("재생 준비 완료");
           return;
         }
       } catch {
-        if (!signal.aborted) setStatus("미리 준비하지 못했어요. 영상 열기로 다시 시도할 수 있어요.");
+        if (!signal.aborted) {
+          video.previewReady = true;
+          setStatus("미리 준비하지 못했어요. 영상 열기로 다시 시도할 수 있어요.");
+        }
       }
     }
 
@@ -255,6 +276,7 @@
         candidate.controller.abort();
         candidate.controller = new AbortController();
         candidate.status = "";
+        candidate.previewReady = true;
       } else if (remoteEnabled && candidate && !candidate.ready) {
         void prepare(candidate);
       }

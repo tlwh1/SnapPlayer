@@ -442,17 +442,50 @@ def _build_clipboard_fallback_bitmap(Drawing: Any, width: int = 122, height: int
     return bmp
 
 
-def _fetch_youtube_thumbnail_bytes(video_id: str, timeout: float = 4.0) -> Optional[bytes]:
-    """WinForms LoadAsync 대신 urllib로 mqdefault/hqdefault 썸네일을 안정적으로 내려받습니다."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video_id or "").strip()):
+_CLIPBOARD_THUMB_CACHE: dict[str, bytes] = {}
+_CLIPBOARD_THUMB_HTTP: Any = None
+
+
+def _fetch_youtube_thumbnail_bytes(video_id: str, timeout: float = 1.4) -> Optional[bytes]:
+    """연결 재사용(keep-alive) + 인메모리 캐시로 mqdefault/hqdefault 썸네일을 초고속으로 조회합니다."""
+    global _CLIPBOARD_THUMB_HTTP
+    vid = str(video_id or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
         return None
+    cached = _CLIPBOARD_THUMB_CACHE.get(vid)
+    if cached:
+        return cached
+    try:
+        import httpx  # type: ignore
+
+        if _CLIPBOARD_THUMB_HTTP is None or _CLIPBOARD_THUMB_HTTP.is_closed:
+            _CLIPBOARD_THUMB_HTTP = httpx.Client(
+                timeout=httpx.Timeout(timeout, connect=0.8),
+                follow_redirects=True,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+        for variant in ("mqdefault.jpg", "hqdefault.jpg"):
+            try:
+                resp = _CLIPBOARD_THUMB_HTTP.get(f"https://i.ytimg.com/vi/{vid}/{variant}")
+                if resp.status_code == 200 and len(resp.content) > 512:
+                    if len(_CLIPBOARD_THUMB_CACHE) >= 32:
+                        _CLIPBOARD_THUMB_CACHE.pop(next(iter(_CLIPBOARD_THUMB_CACHE)))
+                    _CLIPBOARD_THUMB_CACHE[vid] = resp.content
+                    return resp.content
+            except Exception:
+                continue
+    except Exception:
+        pass
     for variant in ("mqdefault.jpg", "hqdefault.jpg"):
-        url = f"https://i.ytimg.com/vi/{video_id}/{variant}"
+        url = f"https://i.ytimg.com/vi/{vid}/{variant}"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = resp.read()
                 if data and len(data) > 512:
+                    if len(_CLIPBOARD_THUMB_CACHE) >= 32:
+                        _CLIPBOARD_THUMB_CACHE.pop(next(iter(_CLIPBOARD_THUMB_CACHE)))
+                    _CLIPBOARD_THUMB_CACHE[vid] = data
                     return data
         except Exception:
             continue
@@ -1428,50 +1461,62 @@ class WindowBridge:
                 picture.SizeMode = Forms.PictureBoxSizeMode.Zoom
                 picture.InitialImage = None
                 picture.ErrorImage = None
-                picture.Image = _build_clipboard_fallback_bitmap(Drawing)
                 form.Controls.Add(picture)
                 self._notice_thumbnail = picture
                 form.Tag = token
+                self._notice_ready_token = None
                 video_id = str(notice.get("videoId", ""))
                 allow_remote = bool(notice.get("remotePrepare", True))
-                show_notice()
+
+                def _apply_bitmap_and_show(img_bytes: Optional[bytes]) -> None:
+                    if form.IsDisposed or picture.IsDisposed or str(form.Tag) != token:
+                        return
+                    if token == getattr(self, "_clipboard_notice_hidden_token", None):
+                        return
+                    if getattr(self, "_clipboard_notice_active_token", None) != token:
+                        return
+                    bmp = None
+                    if img_bytes:
+                        try:
+                            import System.IO as IO  # type: ignore
+
+                            ms = IO.MemoryStream(img_bytes)
+                            try:
+                                loaded_img = Drawing.Image.FromStream(ms)
+                                try:
+                                    bmp = Drawing.Bitmap(loaded_img)
+                                finally:
+                                    loaded_img.Dispose()
+                            finally:
+                                ms.Dispose()
+                        except Exception:
+                            bmp = None
+                    if bmp is None:
+                        bmp = _build_clipboard_fallback_bitmap(Drawing)
+                    old_img = picture.Image
+                    picture.Image = bmp
+                    if old_img is not None:
+                        old_img.Dispose()
+                    self._notice_ready_token = token
+                    show_notice()
 
                 if allow_remote and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-                    def _load_remote_thumb(tok: str = token, vid: str = video_id, pic: Any = picture) -> None:
-                        img_bytes = _fetch_youtube_thumbnail_bytes(vid)
-                        if not img_bytes:
-                            return
+                    cached_bytes = _CLIPBOARD_THUMB_CACHE.get(video_id)
+                    if cached_bytes:
+                        _apply_bitmap_and_show(cached_bytes)
+                    else:
+                        def _load_and_show_thumb(tok: str = token, vid: str = video_id) -> None:
+                            img_bytes = _fetch_youtube_thumbnail_bytes(vid, timeout=1.4)
+                            self._session._run_on_ui_thread(lambda _n: _apply_bitmap_and_show(img_bytes))
 
-                        def _apply_thumb(_native: Any) -> None:
-                            if form.IsDisposed or pic.IsDisposed or str(form.Tag) != tok:
-                                return
-                            try:
-                                import System.IO as IO  # type: ignore
-
-                                ms = IO.MemoryStream(img_bytes)
-                                try:
-                                    loaded_img = Drawing.Image.FromStream(ms)
-                                    try:
-                                        copied_bmp = Drawing.Bitmap(loaded_img)
-                                    finally:
-                                        loaded_img.Dispose()
-                                finally:
-                                    ms.Dispose()
-                                old_img = pic.Image
-                                pic.Image = copied_bmp
-                                if old_img is not None:
-                                    old_img.Dispose()
-                            except Exception:
-                                pass
-
-                        self._session._run_on_ui_thread(_apply_thumb)
-
-                    threading.Thread(
-                        target=_load_remote_thumb,
-                        daemon=True,
-                        name=f"clipboard-thumb-{video_id[:6]}",
-                    ).start()
-            elif not form.Visible:
+                        threading.Thread(
+                            target=_load_and_show_thumb,
+                            daemon=True,
+                            name=f"clipboard-thumb-{video_id[:6]}",
+                        ).start()
+                else:
+                    _apply_bitmap_and_show(None)
+            elif not form.Visible and getattr(self, "_notice_ready_token", None) == token:
                 show_notice()
 
         self._session._run_on_ui_thread(update)

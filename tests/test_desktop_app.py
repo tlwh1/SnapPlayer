@@ -372,9 +372,12 @@ def test_compute_drag_restore_bounds_and_start_drag_bridge(tmp_path: Path, monke
 
 
 def test_fetch_youtube_thumbnail_bytes_and_clipboard_ignore_caption(monkeypatch) -> None:
-    """클립보드 알림 썸네일 조회의 mqdefault->hqdefault 폴백과 '무시' 문구를 검증합니다."""
+    """클립보드 알림 썸네일 조회의 mqdefault->hqdefault 폴백과 캐시·'무시' 문구를 검증합니다."""
+    import sys
     import desktop_app
 
+    desktop_app._CLIPBOARD_THUMB_CACHE.clear()
+    desktop_app._CLIPBOARD_THUMB_HTTP = None
     assert desktop_app._fetch_youtube_thumbnail_bytes("invalid") is None
 
     tried: list[str] = []
@@ -392,17 +395,21 @@ def test_fetch_youtube_thumbnail_bytes_and_clipboard_ignore_caption(monkeypatch)
         def read(self) -> bytes:
             return self._payload
 
-    def _fake_urlopen(req, timeout=4.0):
+    def _fake_urlopen(req, timeout=1.4):
         tried.append(req.full_url)
         if "mqdefault.jpg" in req.full_url:
             raise OSError("404")
         return _FakeResp(b"\xff\xd8" + b"0" * 600)
 
+    monkeypatch.setitem(sys.modules, "httpx", None)
     monkeypatch.setattr(desktop_app.urllib.request, "urlopen", _fake_urlopen)
     data = desktop_app._fetch_youtube_thumbnail_bytes("dQw4w9WgXcQ")
     assert data is not None and len(data) == 602
     assert len(tried) == 2
     assert tried[0].endswith("/mqdefault.jpg") and tried[1].endswith("/hqdefault.jpg")
+    # 두 번째 조회는 인메모리 캐시 적중으로 네트워크 재호출 없이 즉시 반환되어야 함
+    cached_data = desktop_app._fetch_youtube_thumbnail_bytes("dQw4w9WgXcQ")
+    assert cached_data == data and len(tried) == 2
 
     src = (Path(__file__).resolve().parent.parent / "desktop_app.py").read_text(encoding="utf-8")
     assert '(244, 104, 74, "무시", "cancel")' in src

@@ -421,24 +421,48 @@ def preview_media_status(
     return srv.preview_service.get_prepare_status(media_path, force_h264=force_h264)
 
 
+_METADATA_PREVIEW_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+_METADATA_PREVIEW_TTL_SEC = 600.0
+_OEMBED_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+
+
+def _get_oembed_http_client() -> httpx.AsyncClient:
+    global _OEMBED_HTTP_CLIENT
+    if _OEMBED_HTTP_CLIENT is None or _OEMBED_HTTP_CLIENT.is_closed:
+        _OEMBED_HTTP_CLIENT = httpx.AsyncClient(
+            timeout=httpx.Timeout(2.0, connect=1.0),
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+    return _OEMBED_HTTP_CLIENT
+
+
 @router.get("/api/media/youtube/metadata-preview")
 async def youtube_metadata_preview(
     video_id: str = Query(pattern=r"^[A-Za-z0-9_-]{11}$"),
 ) -> dict[str, str]:
-    """Fetch public preview metadata without resolving or prefetching a media stream."""
+    """Fetch public preview metadata quickly with keep-alive pooling and short TTL cache."""
+    now = time.monotonic()
+    cached = _METADATA_PREVIEW_CACHE.get(video_id)
+    if cached is not None and (now - cached[0]) < _METADATA_PREVIEW_TTL_SEC:
+        return dict(cached[1])
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(
-                "https://www.youtube.com/oembed",
-                params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
-            )
-            response.raise_for_status()
-            data = response.json()
+        client = _get_oembed_http_client()
+        response = await client.get(
+            "https://www.youtube.com/oembed",
+            params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
+        )
+        response.raise_for_status()
+        data = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="영상 미리보기 정보를 불러오지 못했습니다.") from exc
     if not isinstance(data, dict):
         raise HTTPException(status_code=502, detail="영상 미리보기 정보를 불러오지 못했습니다.")
-    return {"title": str(data.get("title") or ""), "channel": str(data.get("author_name") or "")}
+    result = {"title": str(data.get("title") or ""), "channel": str(data.get("author_name") or "")}
+    if len(_METADATA_PREVIEW_CACHE) >= 128:
+        _METADATA_PREVIEW_CACHE.pop(next(iter(_METADATA_PREVIEW_CACHE)))
+    _METADATA_PREVIEW_CACHE[video_id] = (now, result)
+    return dict(result)
 
 
 @router.post("/api/media/youtube/clipboard-prepare")

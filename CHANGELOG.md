@@ -14,7 +14,7 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 ### 개선 (Improved)
 - **AI 더빙 팝오버 레이아웃 정비 & 클립보드 알림창 썸네일·`무시` 문구 개선** ([`ui/index.html`](ui/index.html), [`ui/style.css`](ui/style.css), [`ui/modules/clipboard-youtube.js`](ui/modules/clipboard-youtube.js), [`desktop_app.py`](desktop_app.py)):
   - `#liveHudTtsPopover`의 속도 선택창(`1.08x`) 잘림(`1.....`)과 가운데 몰림 현상을 해결하고 `성우·속도`/`음량` 2열 그리드 및 하단 1줄(`보컬 제거·BGM 유지` + `더빙 환경 설정…`) 배치로 공간을 정돈했습니다.
-  - 데스크톱/앱 클립보드 알림창의 `취소`를 `무시`로 다듬고, 중복 `"YouTube 영상"` 문구 제거 및 Python `urllib` 기반 썸네일 안정 로드·무네트워크 로컬 플레이 배지 비트맵 폴백을 적용했습니다.
+  - 데스크톱/앱 클립보드 알림창의 `취소`를 `무시`로 다듬고, 중복 `"YouTube 영상"` 문구 제거 및 기본 원격 미리보기 활성화(`oEmbed` + `mqdefault.jpg` keep-alive 고속 조회·캐시)로 **썸네일과 제목이 모두 확보된 뒤 중간 상태 없이 바로 팝업**이 뜨도록 개선했습니다(설정에서 끄기 시 무네트워크 로컬 배지 유지).
 - **`start_snapplayer.bat` 실행 시 `desktop_app.py` 변경 자동 인계 재시작** ([`desktop_app.py`](desktop_app.py), [`tests/test_desktop_app.py`](tests/test_desktop_app.py)):
   - `--refresh` 경로에서 UI/백엔드만 변경된 경우 기존처럼 무깜빡이 인플레이스 새로고침을 수행하고, `desktop_app.py` 자체가 변경된 경우에는 `_launcher_changed_for_refresh()`가 차이를 감지해 별도 `--restart` 요구 안내 없이 자동으로 새 런처·창으로 안전 인계합니다.
 - **상단 툴바 1줄 고정 · 2단 데크 메타 우선순위 맞춤(`닉네임·조회수` 1순위, 중복 시간 제외)** ([`ui/style.css`](ui/style.css), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`scripts/browser_e2e_smoke.mjs`](scripts/browser_e2e_smoke.mjs), [`tests/test_ui_live_work.cjs`](tests/test_ui_live_work.cjs)):

@@ -455,28 +455,35 @@ test("clipboard YouTube detector makes zero remote requests and strips videoId f
     open: () => {},
   });
 
-  // 기본 상태: remotePreference 체크 안 됨(false)
-  assert.equal(nodes.remotePreference.checked, false);
+  // 기본 상태: remotePreference 체크됨(true) -> 초기에는 메타 준비 전까지 보류하다가 완료 시 1회 표시
+  assert.equal(nodes.remotePreference.checked, true);
   await preview.scan();
   clipText = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  await preview.scan();
+  assert.equal(notices.length, 0);
+  while (timers.length) await timers.shift()();
+  await new Promise(setImmediate);
+
+  assert.ok(requests.some((u) => u.includes("/api/media/youtube/metadata-preview")));
+  assert.equal(notices.at(-1)?.remotePrepare, true);
+  assert.equal(notices.at(-1)?.videoId, "dQw4w9WgXcQ");
+
+  // 사용자가 원격 미리보기를 끄면 이후 새 링크부터는 원격 요청·외부 썸네일·videoId 전달을 즉시 차단해야 함
+  const reqCountAfterDefault = requests.length;
+  nodes.remotePreference.checked = false;
+  for (const fn of nodes.remotePreference.listeners.get("change") || []) fn();
+  clipText = "https://www.youtube.com/watch?v=abcdefghijk";
   await preview.scan();
   while (timers.length) await timers.shift()();
   await new Promise(setImmediate);
 
-  // 원격 요청, 외부 썸네일 src 설정, 데스크톱 알림의 원격 videoId 전달이 모두 차단되어야 함
-  assert.equal(requests.length, 0);
+  assert.equal(requests.length, reqCountAfterDefault);
   assert.equal(nodes.thumbnail.getAttribute("src"), "");
   assert.equal(nodes.panel.classList.contains("hidden"), false);
   assert.equal(notices.at(-1)?.remotePrepare, false);
   assert.equal(notices.at(-1)?.videoId, "");
   assert.notEqual(notices.at(-1)?.title, notices.at(-1)?.status);
-  assert.match(notices.at(-1)?.status || "", /dQw4w9WgXcQ/);
-
-  // 사용자를 위한 원격 준비를 켜면 그때만 요청이 발생해야 함
-  nodes.remotePreference.checked = true;
-  for (const fn of nodes.remotePreference.listeners.get("change") || []) fn();
-  while (timers.length) await timers.shift()();
-  assert.ok(requests.some((u) => u.includes("/api/media/youtube/metadata-preview")));
+  assert.match(notices.at(-1)?.status || "", /abcdefghijk/);
 });
 
 test("SnapI18n translates empty stage, clipboard rows, and language selects in English, and renderLocalModelOptions selects installed lite E2B model", () => {
