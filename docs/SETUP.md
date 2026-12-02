@@ -84,11 +84,12 @@ In a configured build, open **YouTube Explorer → Subscriptions → Connect Goo
 
 ## 6. Applying Code Changes While Developing
 
-Run `start_snapplayer.bat` again while the desktop window is open (`desktop_app.py --refresh`) to apply edits in the same window without restarting the whole UI manually:
+Run `start_snapplayer.bat` again while the desktop window is open (`desktop_app.py --refresh`) to apply edits in the same window without losing your flow:
 
 - Closes settings and YouTube Explorer modals cleanly and waits for active playback/subtitle tasks to pause or finish.
-- If backend Python files changed, restarts the local server automatically in the same window.
-- Use `start_snapplayer.bat --restart` (or `desktop_app.py --restart`) after modifying `desktop_app.py` itself, or `start_snapplayer.bat --console` to run with an attached console (`console_launcher.py`).
+- If only UI or backend Python files changed, restarts the local server automatically in the same window.
+- If `desktop_app.py` itself changed, `_launcher_changed_for_refresh()` detects the launcher update and hands off cleanly to a fresh launcher window automatically without prompting for a manual restart.
+- Use `start_snapplayer.bat --restart` (or `desktop_app.py --restart`) to force a full restart anytime, or `start_snapplayer.bat --console` to run with an attached console (`console_launcher.py`).
 
 ---
 

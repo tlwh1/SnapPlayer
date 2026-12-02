@@ -67,7 +67,7 @@ flowchart TB
 
 | 계층 | 핵심 모듈 | 책임 | 의존 방향 |
 | :--- | :--- | :--- | :--- |
-| **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `modules/{i18n,bgm-preserver,channel-library,lexicon-modal,store}.js` | 플레이어 제어, `SnapI18n` 다국어 UI(`ko`/`en`), SSE 수신, BGM 스템 동기화, YouTube 탐색·구독, 통합 사전 UI | HTTP/SSE → `api/` |
+| **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `modules/{i18n,bgm-preserver,channel-library,clipboard-youtube,lexicon-modal,store,...}.js` | 플레이어 제어, `SnapI18n` 다국어 UI(`ko`/`en`), 클립보드 YouTube 감지·썸네일 팝업, SSE 수신, BGM 스템 동기화, YouTube 탐색·구독, 통합 사전 UI | HTTP/SSE → `api/` |
 | **API (`api/`, `server.py`)** | `api/schemas.py`, `api/routers/{audio,jobs,lexicon,media,player,summary_vocab,system,tts,youtube_account}.py` | Pydantic 요청 검증, 로컬 접근 제어(`LocalAccessMiddleware`), 서비스 싱글턴 조립, OAuth PKCE/DPAPI 계정 라우터 | `api/` → `core/service/` |
 | **Service (`core/service/`)** | `live_player_service.py`, `pipeline_service.py`, `vocal_separation_service.py`, `visual_context_service.py`, `tts_dubbing_service.py`, `lexicon_service.py`, `model_manager_service.py`, `youtube_subscription_feed.py` | 유스케이스 조율, 비동기 작업 코얼레싱, 모델 번들 온보딩, 구독 일괄 피드, 캐시 수명·LRU 관리 | `core/service/` → `core/domain/` + `core/infra/` |
 | **Domain (`core/domain/`)** | `models.py`, `interfaces.py` | 불변 도메인 모델(`AsrSegment`, `SubtitleSegment`, `VocalSeparationResult`, `VisualContextSnapshot`) 및 ABC 계약 | 외부 프레임워크 무의존 |
@@ -105,6 +105,7 @@ flowchart TB
 
 - `_unload_all_cached_models()`([`server.py`](../server.py))가 ASR · 번역 LLM · TTS · 음원 분리 레지스트리의 VRAM/메모리를 일괄 회수합니다.
 - GPU TTS(`qwen3`, `qwen3_clone`) 활성화 시 `_build_live_translator_profile()`이 LLM 병렬 슬롯과 `fit_target_mb`를 자동 축소해 OOM을 예방합니다.
+- 더빙·재생 핵심 3종 최적화(`enable_adaptive_degradation`, `enable_closed_loop_dubbing`, `enable_isochronous_dubbing` in [`config.py`](../config.py))는 기본 `True`로 상시 활성화되어 별도 실험 옵션 없이 버퍼 안정화와 발화 길이 맞추기를 수행합니다.
 
 ---
 

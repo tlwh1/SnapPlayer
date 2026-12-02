@@ -19,10 +19,10 @@
 
 ## 主なできること
 
-- **再生しながら字幕を確認・その場で修正**: 対訳／単一字幕オーバーレイ、自動追従フィード、セリフクリックで即シーク、`A-B` シャドーイング、SQLite + ポータブル `.substream.json` への自動保存と `.srt`/`.smi`/無劣化 MP4 マージ書き出しに対応します。
-- **ローカル AI 音声認識 & 文脈翻訳**: `Parakeet-TDT v3`（VRAM 不要 ONNX）、`Faster-Whisper Large-v3`、`Qwen3-ASR`、`CrisperWhisper 2.0`、`Moonshine v2` とローカル GGUF 翻訳（`Index-Translate-9B`、`Gemma-3 12B`、`TranslateGemma E2B`）を組み合わせます。
-- **AI 音声吹き替え & BGM 保持**: `Supertonic-3`・`Edge-TTS`・`Qwen3-TTS 0.6B`・`IndexTTS 2.5` に加え、`HTDemucs v4`（20× 高速分離）／WebAudio 3バンドフィルタによる BGM 保持と `CAM++`/`w2v2-L` 話者性別マッチングを備えます。
-- **ハードサブ OCR & YouTube 登録チャンネル連携**: 30fps ハードサブ OCR 抽出（`.smi` / `.srt`）、韓国語・英語 UI 切り替え（`SnapI18n`）、`hls.js` ストリーミング、Windows DPAPI ローカル暗号化を用いた任意の Google OAuth 読み取り専用連携に対応します。
+- **再生しながら字幕を確認・その場で修正**: 対訳／単一字幕オーバーレイ、非フルスクリーン時の映像・キャンバスドラッグによるウィンドウ移動、キーボード操作を邪魔しないマウス専用フルスクリーン HUD、最小幅対応の 2 段デッキ、`A-B` シャドーイング、SQLite + `.substream.json` 保存と `.srt`/`.smi`/無劣化 MP4 マージ書き出しに対応します。
+- **ローカル AI 音声認識 & 文脈翻訳**: `Parakeet-TDT v3`（VRAM 不要 ONNX）、`Faster-Whisper Large-v3`、`Qwen3-ASR`、`CrisperWhisper 2.0`、`Moonshine v2` とローカル GGUF 翻訳（`Index-Translate-9B`、`Gemma-3 12B`、`TranslateGemma E2B`）を組み合わせ、専門用語・BPE 文字混入ガードで品質を安定化します。
+- **AI 音声吹き替え & BGM 保持**: `Supertonic-3`・`Edge-TTS`・`Qwen3-TTS 0.6B`・`IndexTTS 2.5` に加え、常時有効な適応制御・閉ループ圧縮・WSOLA 等時性調整、天体符号などの英数字 TTS 読み補正、`HTDemucs v4`（20× 高速分離）による BGM 保持と `CAM++`/`w2v2-L` 話者性別マッチングを備えます。
+- **ハードサブ OCR & YouTube・クリップボード連携**: 30fps ハードサブ OCR 抽出（`.smi` / `.srt`）、コピーした YouTube URL のサムネイル付き即時ポップアップ（`再生` / `無視`）、公式吹き替え＋字幕フォールバック選択、`hls.js` ストリーミング、Windows DPAPI ローカル暗号化を用いた任意の Google OAuth 読み取り専用連携に対応します。
 
 ## クイックスタート (Windows 10 / 11)
 
