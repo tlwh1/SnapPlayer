@@ -838,15 +838,8 @@ select:focus {
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
-.live-video-stage.is-empty:not(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen) .cp-hud > #liveHudSeekBar,
-.live-video-stage.is-empty:not(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen) .cp-hud > #liveStageActions {
+.live-video-stage.is-empty:not(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen) .cp-hud > #liveHudSeekBar {
   display: none;
-}
-
-.live-video-stage.is-empty:not(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen) .cp-hud > .cp-deck-subrow {
-  border-top: 0;
-  padding-top: 0;
-  margin-top: 0;
 }
 
 .live-video-stage:fullscreen .cp-hud,
