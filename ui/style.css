@@ -4475,6 +4475,12 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   outline: none;
 }
 
+.live-video-stage.is-window-dragging,
+.live-video-stage.is-window-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
 .live-video-stage:not(.is-empty) .video-empty-state,
 .live-video-stage.is-booting .video-empty-state {
   display: none;

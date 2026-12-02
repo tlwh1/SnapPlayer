@@ -7,6 +7,10 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ## [Unreleased]
 
+### 추가 (Added)
+- **비전체화면 영상·빈 캔버스 드래그 창 이동 & 클릭 재생 오작동 방지** ([`desktop_app.py`](desktop_app.py), [`ui/app.js`](ui/app.js), [`ui/style.css`](ui/style.css), [`tests/test_desktop_app.py`](tests/test_desktop_app.py), [`tests/test_ui_live_work.cjs`](tests/test_ui_live_work.cjs)):
+  - 전체화면이 아닐 때 영상 화면이나 빈 스테이지 캔버스를 `5px` 이상 드래그하면 Win32 창 이동(`start_drag`)이 동작하며, 최대화 상태에서 드래그할 경우 커서 비율을 유지해 일반 창으로 자연스럽게 복원되고 드래그 직후 클릭 재생/일시정지·더블클릭·최근 목록 열림을 차단합니다. (자막 위치 드래그 오버레이·하단 HUD·버튼 위에서는 제외)
+
 ### 개선 (Improved)
 - **상단 툴바 1줄 고정 · 2단 데크 메타 우선순위 맞춤(`닉네임·조회수` 1순위, 중복 시간 제외)** ([`ui/style.css`](ui/style.css), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`scripts/browser_e2e_smoke.mjs`](scripts/browser_e2e_smoke.mjs), [`tests/test_ui_live_work.cjs`](tests/test_ui_live_work.cjs)):
   - 최소 창 폭(`1000×660`)에서도 상단 `.player-media-bar`와 하단 2단 데크(`#liveStageActions` · `#playerBottomToolbar`)가 줄바꿈 없이 유지됩니다.

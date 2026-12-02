@@ -10479,6 +10479,72 @@ function bindLivePlaybackFeedback(video) {
   return { video, request, setGate, showLoadFailure, clearLoadFailure };
 }
 
+/**
+ * 데스크톱(PyWebView) 모드에서 일정 임계 거리(px) 이상 마우스 드래그 시 창 이동을 시작합니다.
+ */
+function bindDesktopWindowDrag(
+  surfaceEl,
+  {
+    thresholdPx = 5,
+    shouldIgnoreTarget = null,
+    onDragTriggered = null,
+    onDragResult = null,
+  } = {}
+) {
+  if (!surfaceEl || typeof surfaceEl.addEventListener !== "function") {
+    return { cancel() {} };
+  }
+  let pending = null;
+  const cancel = () => {
+    if (!pending) return;
+    document.removeEventListener("mousemove", pending.onMove, true);
+    document.removeEventListener("mouseup", cancel, true);
+    window.removeEventListener?.("blur", cancel);
+    pending = null;
+  };
+
+  surfaceEl.addEventListener("mousedown", (e) => {
+    if (!e || e.button !== 0 || e.detail >= 2) {
+      cancel();
+      return;
+    }
+    if (typeof window.pywebview?.api?.start_drag !== "function") return;
+    if (typeof shouldIgnoreTarget === "function" && shouldIgnoreTarget(e.target, e)) return;
+    cancel();
+    const startX = Number(e.clientX || 0);
+    const startY = Number(e.clientY || 0);
+    const onMove = (moveEvt) => {
+      if (typeof moveEvt?.buttons === "number" && (moveEvt.buttons & 1) === 0) {
+        cancel();
+        return;
+      }
+      const dx = Number(moveEvt?.clientX || 0) - startX;
+      const dy = Number(moveEvt?.clientY || 0) - startY;
+      if (Math.hypot(dx, dy) >= thresholdPx) {
+        cancel();
+        onDragTriggered?.();
+        Promise.resolve(window.pywebview?.api?.start_drag?.())
+          .then((res) => {
+            onDragResult?.(res);
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (state._stageWindowDragSuppressUntil === Infinity) {
+              state._stageWindowDragSuppressUntil = performance.now() + 450;
+            }
+            surfaceEl.classList?.remove?.("is-window-dragging");
+          });
+      }
+    };
+    pending = { onMove };
+    document.addEventListener("mousemove", onMove, true);
+    document.addEventListener("mouseup", cancel, true);
+    window.addEventListener?.("blur", cancel, { once: true });
+  });
+
+  return { cancel };
+}
+
 function setupCustomPlayerHud(video) {
   const stage = el("liveVideoStage");
   const hud = el("livePlayerHud");
@@ -11064,6 +11130,13 @@ function setupCustomPlayerHud(video) {
   });
 
   stage.addEventListener("click", (e) => {
+    if (Number(state._stageWindowDragSuppressUntil || 0) > performance.now()) {
+      clearTimeout(clickPlayTimer);
+      clickPlayTimer = null;
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
     if (
       stage.classList.contains("is-empty") ||
       !video.getAttribute("src") ||
@@ -11091,6 +11164,12 @@ function setupCustomPlayerHud(video) {
   });
 
   stage.addEventListener("dblclick", (e) => {
+    stageDragBinder.cancel();
+    if (Number(state._stageWindowDragSuppressUntil || 0) > performance.now()) {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
     if (
       stage.classList.contains("is-empty") ||
       !video.getAttribute("src") ||
@@ -11110,6 +11189,52 @@ function setupCustomPlayerHud(video) {
     e.preventDefault();
     e.stopPropagation();
     liveOverlayCtrl.toggleFullscreen(preStageClickPlaying);
+  });
+
+  const isStageWindowDragIgnored = (target) => {
+    if (isFullscreenStage() || document.body?.classList?.contains?.("desktop-fullscreen")) {
+      return true;
+    }
+    if (!target) return false;
+    if (
+      hud.contains?.(target) ||
+      fullscreenTranscriptInteraction(target) ||
+      el("liveTtsMixerPopover")?.contains?.(target) ||
+      captionPopover?.contains?.(target) ||
+      ttsPopover?.contains?.(target) ||
+      speedPopover?.contains?.(target) ||
+      el("liveChapterMenu")?.contains?.(target) ||
+      el("channelProfileMenu")?.contains?.(target) ||
+      el("liveSubtitleOverlay")?.contains?.(target)
+    ) {
+      return true;
+    }
+    return Boolean(
+      target.closest?.("button, a, input, select, textarea, label, [role='button']:not(#liveEmptyState), [role='slider'], [contenteditable='true']")
+    );
+  };
+
+  const stageDragBinder = bindDesktopWindowDrag(stage, {
+    thresholdPx: 5,
+    shouldIgnoreTarget: isStageWindowDragIgnored,
+    onDragTriggered: () => {
+      state._stageWindowDragSuppressUntil = Infinity;
+      clearTimeout(clickPlayTimer);
+      clickPlayTimer = null;
+      stage.classList.add("is-window-dragging");
+    },
+    onDragResult: (res) => {
+      state._stageWindowDragSuppressUntil = performance.now() + 450;
+      if (res && typeof res.maximized === "boolean") {
+        window.__snapSyncMaxButtonIcon?.(res.maximized);
+      }
+    },
+  });
+
+  stage.addEventListener("dragstart", (e) => {
+    if (!e?.target?.closest?.("[draggable='true']")) {
+      e?.preventDefault?.();
+    }
   });
 
   const isMiddleClickFullscreenIgnored = (target) => {
@@ -15064,6 +15189,11 @@ if (el("liveVideo")) {
 
 if (el("liveEmptyState")) {
   const triggerEmptyStageAction = (e) => {
+    if (Number(state._stageWindowDragSuppressUntil || 0) > performance.now()) {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      return;
+    }
     if (e) e.stopPropagation();
     const pathInput = el("playerVideoPath");
     if (pathInput) {
@@ -15791,6 +15921,7 @@ function initDesktopShellIntegration() {
     maxBtn.querySelector(".ico-win-restore")?.classList.toggle("hidden", !isMax);
     maxBtn.title = isMax ? "이전 크기로 복원" : "최대화";
   };
+  window.__snapSyncMaxButtonIcon = syncMaxButtonIcon;
 
   const activateDesktopShell = () => {
     const isDesktop =
@@ -15813,42 +15944,16 @@ function initDesktopShellIntegration() {
       const isInteractiveTopbarTarget = (target) =>
         Boolean(target?.closest?.("button, a, input, select, textarea, [role='button'], .window-controls"));
 
-      let pendingDrag = null;
-      const cancelPendingDrag = () => {
-        if (!pendingDrag) return;
-        document.removeEventListener("mousemove", pendingDrag.onMove, true);
-        document.removeEventListener("mouseup", cancelPendingDrag, true);
-        window.removeEventListener("blur", cancelPendingDrag);
-        pendingDrag = null;
-      };
-
-      topbar.addEventListener("mousedown", (e) => {
-        if (e.button !== 0 || e.detail >= 2) {
-          cancelPendingDrag();
-          return;
-        }
-        if (isInteractiveTopbarTarget(e.target)) return;
-        cancelPendingDrag();
-        const startX = e.clientX;
-        const startY = e.clientY;
-        const onMove = (moveEvt) => {
-          if ((moveEvt.buttons & 1) === 0) {
-            cancelPendingDrag();
-            return;
-          }
-          if (Math.hypot(moveEvt.clientX - startX, moveEvt.clientY - startY) >= 4) {
-            cancelPendingDrag();
-            window.pywebview?.api?.start_drag?.();
-          }
-        };
-        pendingDrag = { onMove };
-        document.addEventListener("mousemove", onMove, true);
-        document.addEventListener("mouseup", cancelPendingDrag, true);
-        window.addEventListener("blur", cancelPendingDrag, { once: true });
+      const topbarDragBinder = bindDesktopWindowDrag(topbar, {
+        thresholdPx: 4,
+        shouldIgnoreTarget: isInteractiveTopbarTarget,
+        onDragResult: (res) => {
+          if (res && typeof res.maximized === "boolean") syncMaxButtonIcon(res.maximized);
+        },
       });
 
       topbar.addEventListener("dblclick", (e) => {
-        cancelPendingDrag();
+        topbarDragBinder.cancel();
         if (isInteractiveTopbarTarget(e.target)) return;
         window.pywebview?.api?.toggle_maximize?.()?.then?.((res) => {
           if (res && typeof res.maximized === "boolean") syncMaxButtonIcon(res.maximized);

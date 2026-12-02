@@ -382,6 +382,26 @@ def _resolve_python_for_server() -> str:
     return str(exe)
 
 
+def _compute_drag_restore_bounds(
+    cursor_pos: tuple[int, int],
+    workarea: tuple[int, int, int, int],
+    normal_bounds: Optional[tuple[int, int, int, int]],
+) -> tuple[int, int, int, int]:
+    """최대화 상태에서 드래그 시 커서 비율을 유지해 복원할 창 좌표를 계산합니다."""
+    wa_x, wa_y, wa_w, wa_h = workarea
+    cx, cy = cursor_pos
+    nb = _sanitize_normal_bounds(normal_bounds)
+    norm_w = min(wa_w, nb[2]) if nb else min(wa_w, max(MIN_WINDOW_SIZE[0], round(wa_w * 0.8)))
+    norm_h = min(wa_h, nb[3]) if nb else min(wa_h, max(MIN_WINDOW_SIZE[1], round(wa_h * 0.8)))
+    ratio_x = max(0.0, min(1.0, (cx - wa_x) / max(1, wa_w)))
+    ratio_y = max(0.0, min(1.0, (cy - wa_y) / max(1, wa_h)))
+    raw_x = cx - round(norm_w * ratio_x)
+    raw_y = cy - round(norm_h * ratio_y)
+    new_x = max(wa_x, min(wa_x + wa_w - norm_w, raw_x))
+    new_y = max(wa_y, min(wa_y + wa_h - norm_h, raw_y))
+    return (int(new_x), int(new_y), int(norm_w), int(norm_h))
+
+
 class DesktopAppSession:
     """데스크톱 창 수명주기와 백그라운드 서버 프로세스·단계별 안전 종료를 통합 관리합니다."""
 
@@ -704,18 +724,39 @@ class DesktopAppSession:
                 pass
         return True
 
-    def _send_win32_nclbutton(self, hit_code: int) -> None:
+    def _send_win32_nclbutton(self, hit_code: int, *, restore_maximized: bool = False) -> None:
         if sys.platform != "win32":
             return
 
         def _send(native: Any) -> None:
             import ctypes
             import ctypes.wintypes as wt
+            import System.Windows.Forms as WinForms  # type: ignore
 
             hwnd = native.Handle.ToInt32()
             user32 = ctypes.WinDLL("user32", use_last_error=False)
+            pt = wt.POINT()
+            user32.GetCursorPos(ctypes.byref(pt))
+
+            if restore_maximized and (self._manual_maximized or str(getattr(native, "WindowState", "Normal")) == "Maximized"):
+                wa = WinForms.Screen.FromPoint(WinForms.Cursor.Position).WorkingArea
+                if str(getattr(native, "WindowState", "Normal")) == "Maximized":
+                    self._normal_bounds = _sanitize_normal_bounds(_rect_bounds(native.RestoreBounds)) or self._normal_bounds
+                    native.WindowState = WinForms.FormWindowState.Normal
+                restored = _compute_drag_restore_bounds(
+                    (int(pt.x), int(pt.y)),
+                    _rect_bounds(wa),
+                    self._normal_bounds,
+                )
+                self._manual_maximized = False
+                self._normal_bounds = restored
+                _apply_dwm_win11_frame(hwnd, maximized=False)
+                native.SetBounds(*restored)
+                user32.GetCursorPos(ctypes.byref(pt))
+
+            lparam = ((int(pt.y) & 0xFFFF) << 16) | (int(pt.x) & 0xFFFF)
             user32.ReleaseCapture()
-            user32.SendMessageW(wt.HWND(hwnd), 0x00A1, hit_code, 0)  # WM_NCLBUTTONDOWN
+            user32.SendMessageW(wt.HWND(hwnd), 0x00A1, hit_code, lparam)  # WM_NCLBUTTONDOWN
 
         self._run_on_ui_thread(_send)
 
@@ -1159,9 +1200,11 @@ class WindowBridge:
             self._session._split_save_ok = False
         return self._session._split_save_ok
 
-    def start_drag(self) -> None:
-        if not self._session._is_native_fullscreen():
-            self._session._send_win32_nclbutton(2)  # HTCAPTION
+    def start_drag(self) -> dict[str, Any]:
+        if self._session._is_native_fullscreen():
+            return {"started": False, "maximized": False}
+        self._session._send_win32_nclbutton(2, restore_maximized=True)  # HTCAPTION
+        return {"started": True, "maximized": self._session._is_native_maximized()}
 
     def start_resize(self, edge: str) -> None:
         hit = _RESIZE_HIT_TEST.get(str(edge or "").strip().lower())

@@ -326,3 +326,46 @@ def test_system_runtime_revision_and_dev_reload_payload(monkeypatch, tmp_path: P
     html = (root_dir / "ui" / "index.html").read_text(encoding="utf-8")
     for elem_id in ("settingsRuntimePid", "settingsServerStartedAt", "settingsCodeRevision"):
         assert f'id="{elem_id}"' in html
+
+
+def test_compute_drag_restore_bounds_and_start_drag_bridge(tmp_path: Path, monkeypatch) -> None:
+    """최대화 상태에서 드래그 시작 시 커서 비율을 유지한 복원 좌표를 계산하고 start_drag()를 안전히 실행합니다."""
+    import desktop_app
+
+    # 1920x1040 작업 영역, normal_bounds=1200x720, 커서 중앙 (960, 520) -> X = 960 - 600 = 360, Y = 520 - 360 = 160
+    bx, by, bw, bh = desktop_app._compute_drag_restore_bounds(
+        (960, 520),
+        (0, 0, 1920, 1040),
+        (100, 80, 1200, 720),
+    )
+    assert (bw, bh) == (1200, 720)
+    assert bx == 360
+    assert by == 160
+
+    # 좌상단 모서리 커서 클램핑 검증
+    cx, cy, _, _ = desktop_app._compute_drag_restore_bounds(
+        (10, 5),
+        (0, 0, 1920, 1040),
+        (100, 80, 1200, 720),
+    )
+    assert cx >= 0 and cy >= 0
+
+    session = desktop_app.DesktopAppSession(window_state_path=tmp_path / "window_state.json")
+    bridge = desktop_app.WindowBridge(session)
+
+    # 전체화면일 때는 드래그 차단
+    monkeypatch.setattr(session, "_is_native_fullscreen", lambda: True)
+    assert bridge.start_drag() == {"started": False, "maximized": False}
+
+    # 일반/최대화 화면일 때는 restore_maximized=True로 Win32 HTCAPTION 드래그 호출
+    calls: list[tuple[int, bool]] = []
+    monkeypatch.setattr(session, "_is_native_fullscreen", lambda: False)
+    monkeypatch.setattr(session, "_is_native_maximized", lambda: False)
+    monkeypatch.setattr(
+        session,
+        "_send_win32_nclbutton",
+        lambda hit_code, restore_maximized=False: calls.append((hit_code, restore_maximized)),
+    )
+    res = bridge.start_drag()
+    assert res == {"started": True, "maximized": False}
+    assert calls == [(2, True)]

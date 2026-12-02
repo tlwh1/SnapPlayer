@@ -3404,3 +3404,133 @@ test("좁은 폭 축소용 span(.cp-time-cur/.cp-cc-mode) 존재 시 JS 갱신�
   assert.equal(metaHtml.includes("18:38"), false);
 });
 
+test("전체화면이 아닐 때 영상·빈 캔버스 드래그 시 창 이동을 호출하고 클릭 재생/최근목록 오작동을 방지한다", async () => {
+  const { ctx, docListeners } = bootUiRuntime();
+  const getEl = (id) => ctx.document.getElementById(id);
+  ctx.setTimeout = setTimeout;
+  ctx.clearTimeout = clearTimeout;
+  ctx.performance.setNow(1000);
+
+  let dragStarts = 0;
+  let maximizeIcons = null;
+  ctx.window.pywebview = {
+    api: {
+      start_drag: () => {
+        dragStarts += 1;
+        return Promise.resolve({ started: true, maximized: false });
+      },
+    },
+  };
+  ctx.window.__snapSyncMaxButtonIcon = (m) => {
+    maximizeIcons = m;
+  };
+
+  const stage = getEl("liveVideoStage");
+  const video = getEl("liveVideo");
+  const hud = getEl("livePlayerHud");
+  const overlay = getEl("liveSubtitleOverlay");
+  const emptyState = getEl("liveEmptyState");
+  const recentMenu = getEl("recentVideosMenu");
+
+  for (const id of [
+    "liveTtsMixerPopover",
+    "liveHudCaptionPopover",
+    "liveHudTtsPopover",
+    "liveHudSpeedPopover",
+    "liveChapterMenu",
+    "channelProfileMenu",
+    "fullscreenTranscriptDock",
+    "playerTranscriptPanel",
+  ]) {
+    const m = getEl(id);
+    m.contains = (t) => t === m;
+  }
+  stage.classList.remove("is-empty");
+  hud.contains = (t) => t === hud;
+  overlay.contains = (t) => t === overlay;
+  emptyState.contains = (t) => t === emptyState;
+  video.setAttribute("src", "/media/sample.mp4");
+  video.paused = true;
+  let playCalls = 0;
+  let pauseCalls = 0;
+  video.play = () => {
+    playCalls += 1;
+    video.paused = false;
+    return Promise.resolve();
+  };
+  video.pause = () => {
+    pauseCalls += 1;
+    video.paused = true;
+  };
+
+  const fire = (target, type, props = {}) => {
+    const evt = {
+      type,
+      target,
+      button: 0,
+      buttons: 1,
+      detail: 1,
+      clientX: 100,
+      clientY: 100,
+      preventDefault() {},
+      stopPropagation() {},
+      ...props,
+    };
+    const list =
+      target === ctx.document
+        ? docListeners.get(type) || []
+        : target.listeners?.get(type) || [];
+    for (const fn of [...list]) fn(evt);
+    return evt;
+  };
+
+  // 1) 일반 창에서 영상 영역 5px 이상 드래그 -> start_drag 호출 + 이후 click 발생해도 재생 토글 차단
+  fire(stage, "mousedown", { target: video, clientX: 200, clientY: 200, buttons: 1 });
+  fire(ctx.document, "mousemove", { target: video, clientX: 212, clientY: 204, buttons: 1 });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(dragStarts, 1);
+  assert.equal(maximizeIcons, false);
+
+  fire(stage, "click", { target: video, clientX: 212, clientY: 204, detail: 1 });
+  await new Promise((r) => setTimeout(r, 210));
+  assert.equal(playCalls, 0);
+  assert.equal(pauseCalls, 0);
+
+  // 2) 드래그 없이 단순 클릭(또는 4px 미만 미세 흔들림) -> 창 이동 없이 정상 재생
+  ctx.performance.setNow(3000);
+  fire(stage, "mousedown", { target: video, clientX: 200, clientY: 200, buttons: 1 });
+  fire(ctx.document, "mousemove", { target: video, clientX: 202, clientY: 201, buttons: 1 });
+  fire(ctx.document, "mouseup", { target: video, clientX: 202, clientY: 201, buttons: 0 });
+  assert.equal(dragStarts, 1);
+  fire(stage, "click", { target: video, clientX: 202, clientY: 201, detail: 1 });
+  await new Promise((r) => setTimeout(r, 220));
+  assert.equal(playCalls, 1);
+
+  // 3) 자막 오버레이·HUD 위에서는 창 드래그 금지
+  fire(stage, "mousedown", { target: overlay, clientX: 100, clientY: 100, buttons: 1 });
+  fire(ctx.document, "mousemove", { target: overlay, clientX: 140, clientY: 140, buttons: 1 });
+  fire(ctx.document, "mouseup", { target: overlay, clientX: 140, clientY: 140, buttons: 0 });
+  fire(stage, "mousedown", { target: hud, clientX: 100, clientY: 100, buttons: 1 });
+  fire(ctx.document, "mousemove", { target: hud, clientX: 140, clientY: 140, buttons: 1 });
+  fire(ctx.document, "mouseup", { target: hud, clientX: 140, clientY: 140, buttons: 0 });
+  assert.equal(dragStarts, 1);
+
+  // 4) 전체화면 상태에서는 영상 드래그로 창 이동 금지
+  stage.classList.add("is-stage-fullscreen");
+  fire(stage, "mousedown", { target: video, clientX: 200, clientY: 200, buttons: 1 });
+  fire(ctx.document, "mousemove", { target: video, clientX: 240, clientY: 240, buttons: 1 });
+  fire(ctx.document, "mouseup", { target: video, clientX: 240, clientY: 240, buttons: 0 });
+  assert.equal(dragStarts, 1);
+  stage.classList.remove("is-stage-fullscreen");
+
+  // 5) 빈 캔버스(#liveEmptyState) 드래그 시 창 이동 호출 + 최근 목록 메뉴 자동 열림 차단
+  stage.classList.add("is-empty");
+  recentMenu.classList.add("hidden");
+  fire(stage, "mousedown", { target: emptyState, clientX: 150, clientY: 150, buttons: 1 });
+  fire(ctx.document, "mousemove", { target: emptyState, clientX: 175, clientY: 165, buttons: 1 });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(dragStarts, 2);
+  fire(emptyState, "click", { target: emptyState, clientX: 175, clientY: 165, detail: 1 });
+  assert.equal(recentMenu.classList.contains("hidden"), true);
+});
+
