@@ -7,6 +7,11 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ## [Unreleased]
 
+### 개선 (Improved)
+- **영문 UI(`SnapI18n`) HUD·팝오버·메뉴 전수 보완 & 미디어 세션 경계 모듈화** ([`ui/index.html`](ui/index.html), [`ui/modules/i18n.js`](ui/modules/i18n.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`tests/test_review_p1_p2_ui.cjs`](tests/test_review_p1_p2_ui.cjs)):
+  - 상단 빠른 설정·더보기·내보내기 메뉴와 스테이지 자막·더빙·배속 팝오버, 기본 HUD 1·2단 컨트롤까지 `ko`/`en` `data-i18n*` 키 `118`종을 전수 보완하고 HTML-사전 정합성 자동 테스트를 추가했습니다.
+  - 거대 [`ui/app.js`](ui/app.js)에서 YouTube 트랙 선택·모달 확정·공식 더빙 오디오 전환·세션 교체 진입점(`loadAndStartLiveVideo`)을 독립 [`ui/modules/media-session.js`](ui/modules/media-session.js) 모듈로 분리했습니다.
+
 ---
 
 ## [0.5.2] - 2026-12-03

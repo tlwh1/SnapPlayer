@@ -251,6 +251,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
     "ui/modules/saved-and-cache.js",
     "ui/modules/summary-modal.js",
     "ui/modules/bgm-preserver.js",
+    "ui/modules/media-session.js",
     "ui/app.js",
   ];
   const rootDir = path.join(__dirname, "..");

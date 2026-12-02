@@ -158,6 +158,7 @@ function bootApp({ fetchImpl, onDocumentQuerySelector } = {}) {
     "ui/modules/dict-and-vocab.js",
     "ui/modules/saved-and-cache.js",
     "ui/modules/summary-modal.js",
+    "ui/modules/media-session.js",
     "ui/app.js",
   ]) {
     vm.runInContext(fs.readFileSync(path.join(root, rel), "utf8"), ctx, { filename: rel });
@@ -612,4 +613,97 @@ test("canceling official YouTube modal keeps existing playback session, clipboar
   vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), i18nSandbox);
   assert.equal(i18nSandbox.SnapI18n.t("hud.tts.voiceSpeed"), "Voice · Speed");
   assert.equal(i18nSandbox.SnapI18n.t("hud.tts.closeLabel"), "Close AI dubbing settings");
+});
+
+test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en dictionaries, and media-session guards stale audio error listeners", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "ui", "index.html"), "utf8");
+  const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
+  const mediaSessionFile = path.join(__dirname, "..", "ui", "modules", "media-session.js");
+
+  const runI18n = (lang) => {
+    const sb = {
+      navigator: { language: lang, languages: [lang] },
+      document: { documentElement: { lang }, querySelectorAll: () => [] },
+      localStorage: { getItem: () => null, setItem() {} },
+      dispatchEvent() {},
+      CustomEvent: function (n, o) { return { name: n, detail: o?.detail }; },
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), sb);
+    return sb.SnapI18n;
+  };
+  const i18nKo = runI18n("ko-KR");
+  const i18nEn = runI18n("en-US");
+
+  const attrKeys = new Set();
+  for (const m of html.matchAll(/\bdata-i18n(?:-(?:placeholder|title|aria-label))?="([^"]+)"/g)) {
+    attrKeys.add(m[1]);
+  }
+  assert.ok(attrKeys.size >= 100);
+  for (const key of attrKeys) {
+    assert.notEqual(i18nKo.t(key), key, `missing ko translation for ${key}`);
+    assert.notEqual(i18nEn.t(key), key, `missing en translation for ${key}`);
+  }
+  assert.equal(i18nEn.t("menu.more.label"), "More");
+  assert.equal(i18nEn.t("menu.export.label"), "Export");
+  assert.equal(i18nEn.t("quick.registerLabel"), "Tone / Register");
+  assert.equal(i18nEn.t("hud.caption.modeBoth"), "Bilingual");
+  assert.equal(i18nEn.t("hud.speed.title"), "Playback Speed");
+
+  // media-session.js: 새 영상 전환 시 이전 영상의 pairedAudio error 리스너가 해제되고 복귀 호출이 발생하지 않아야 함
+  const msSandbox = { window: {}, encodeURIComponent };
+  vm.runInNewContext(fs.readFileSync(mediaSessionFile, "utf8"), msSandbox);
+  const listeners = new Map();
+  const pairedAudio = {
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener(ev, fn) {
+      if (listeners.has(ev)) listeners.set(ev, listeners.get(ev).filter((x) => x !== fn));
+    },
+  };
+  let fallbackCalls = 0;
+  const mockState = { liveLoadToken: 1, liveVideoPath: "https://yt/vidA", ytNativeDubActive: false };
+  const ctrl = msSandbox.window.SnapPlayerMediaSession.createController({
+    state: mockState,
+    el: (id) => (id === "livePairedAudio" ? pairedAudio : id === "liveVideo" ? { play: async () => {} } : null),
+    resolvePlayerTargetLangForSource: () => "ko",
+    showAppDialog: async () => null,
+    attachLiveVideo: () => true,
+    attachPairedAudioMeta: () => { fallbackCalls += 1; },
+    stopLiveSession: async () => {},
+    startLiveSession: async () => {},
+    rebuildLiveTranscript: () => {},
+    resolveYouTubeMetadata: async () => ({}),
+    showYouTubeBootOverlay: () => {},
+    hideYouTubeBootOverlay: () => {},
+    updateYouTubeBootStage: () => {},
+    setLiveStatusBadge: () => {},
+    setLiveWorkProgress: () => {},
+    syncPlayerWorkAction: () => {},
+    syncPlayerPathDisplay: () => {},
+    recordRecentTitle: () => {},
+    extractYouTubeVideoIdClient: () => "",
+    applyYouTubeBootThumbnail: () => {},
+    isYouTubeUrl: () => true,
+    isMultiSourceOrPlaylistInput: () => false,
+    expandPlayerPlaylist: async () => false,
+    extractYouTubePlaylistParam: () => "",
+    ensureTtsDubber: () => null,
+    syncTtsTickTimer: () => {},
+    updateLiveSubtitleSourceBar: () => {},
+    showToast: () => {},
+  });
+
+  ctrl.activateYoutubeNativeDubPlayback("https://yt/vidA", {}, { lang_base: "ko", label: "한국어" }, { skipPlay: true, loadToken: 1 });
+  const errHandlerA = listeners.get("error")?.[0];
+  assert.equal(typeof errHandlerA, "function");
+
+  mockState.liveLoadToken = 2;
+  mockState.liveVideoPath = "https://yt/vidB";
+  ctrl.activateYoutubeNativeDubPlayback("https://yt/vidB", {}, { lang_base: "ko", label: "한국어" }, { skipPlay: true, loadToken: 2 });
+  assert.equal((listeners.get("error") || []).includes(errHandlerA), false);
+  errHandlerA();
+  assert.equal(fallbackCalls, 0);
 });
