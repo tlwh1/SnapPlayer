@@ -2363,39 +2363,34 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 
 .live-video-stage.has-fullscreen-transcript {
   --fullscreen-transcript-width: clamp(320px, 29vw, 460px);
-  --fullscreen-transcript-height: 0px;
 }
 
-.live-video-stage:is(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen).has-fullscreen-transcript > .live-stage-viewport {
-  position: absolute;
-  inset: 0 auto auto 0;
-  width: calc(100% - var(--fullscreen-transcript-width));
-  height: calc(100% - var(--fullscreen-transcript-height));
-  max-width: calc(100% - var(--fullscreen-transcript-width));
-}
-
-.live-video-stage:is(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen).has-fullscreen-transcript > .cp-hud {
-  position: fixed;
-  left: 0;
-  right: var(--fullscreen-transcript-width);
-  width: auto;
-  max-width: calc(100% - var(--fullscreen-transcript-width));
-  bottom: var(--fullscreen-transcript-height);
-}
-
-.live-video-stage.has-fullscreen-transcript .subtitle-overlay {
-  position: fixed;
-  left: calc((100% - var(--fullscreen-transcript-width)) / 2);
-  bottom: calc(var(--fullscreen-transcript-height) + var(--sub-bottom, 6%) + var(--cp-hud-lift, 0px));
-  max-width: calc(90% - var(--fullscreen-transcript-width));
-}
-
+/* 풀화면 자막 사이드바는 영상·자막·HUD 크기를 줄이지 않는 우측 플로팅 오버레이로 동작한다 */
 .fullscreen-transcript-dock {
   position: fixed;
   inset: 0 0 0 auto;
   width: var(--fullscreen-transcript-width);
+  max-width: min(86vw, 680px);
   z-index: 2147483625;
   cursor: auto;
+  transform: translateX(calc(100% + 16px));
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: -14px 0 38px rgb(var(--gray-1000-rgb) / 0.68);
+  border-left: 1px solid var(--line-2);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.live-video-stage.has-fullscreen-transcript.is-fs-transcript-visible .fullscreen-transcript-dock,
+.live-video-stage.has-fullscreen-transcript.is-resizing-fs-transcript .fullscreen-transcript-dock {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.fullscreen-transcript-dock > .player-transcript-panel {
+  background: rgb(var(--gray-925-rgb) / 0.94);
+  backdrop-filter: blur(14px);
 }
 
 .fullscreen-transcript-resize-handle {
@@ -2440,15 +2435,23 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 
 @media (max-width: 680px) {
   .live-video-stage.has-fullscreen-transcript {
-    --fullscreen-transcript-width: 0px;
+    --fullscreen-transcript-width: 100%;
     --fullscreen-transcript-height: 44vh;
   }
 
   .fullscreen-transcript-dock {
     inset: auto 0 0;
     width: 100%;
+    max-width: none;
     height: var(--fullscreen-transcript-height);
+    border-left: 0;
     border-top: 1px solid var(--line-2);
+    transform: translateY(calc(100% + 16px));
+  }
+
+  .live-video-stage.has-fullscreen-transcript.is-fs-transcript-visible .fullscreen-transcript-dock,
+  .live-video-stage.has-fullscreen-transcript.is-resizing-fs-transcript .fullscreen-transcript-dock {
+    transform: translateY(0);
   }
 
   #fullscreenTranscriptDock > .player-transcript-panel {
@@ -4120,16 +4123,11 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   overflow: hidden;
 }
 
-.live-video-stage:is(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen):not(.has-fullscreen-transcript) > .live-stage-viewport {
+.live-video-stage:is(:fullscreen, .is-pseudo-fullscreen, .is-stage-fullscreen) > .live-stage-viewport {
   width: 100%;
   height: 100%;
   max-height: none;
   aspect-ratio: auto;
-}
-
-.live-video-stage.has-fullscreen-transcript > .live-stage-viewport {
-  aspect-ratio: auto;
-  max-height: none;
 }
 
 .live-video-stage video {

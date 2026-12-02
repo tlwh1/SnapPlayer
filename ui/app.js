@@ -411,6 +411,154 @@ function applySavedFullscreenTranscriptWidth(stage) {
   }
 }
 
+const FULLSCREEN_TRANSCRIPT_RIGHT_HOTZONE_PX = 36;
+const FULLSCREEN_TRANSCRIPT_INITIAL_HOLD_MS = 1800;
+const FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS = 280;
+let fsTranscriptHideTimer = null;
+let isHoveringFsTranscriptDock = false;
+
+function isFullscreenTranscriptTextFocus(dock) {
+  const active = document.activeElement;
+  if (!active || !dock?.contains?.(active)) return false;
+  const tag = String(active.tagName || "").toLowerCase();
+  return tag === "input" || tag === "textarea" || tag === "select" || Boolean(active.isContentEditable);
+}
+
+function isFullscreenTranscriptDockLocked() {
+  const stage = el("liveVideoStage");
+  const dock = el("fullscreenTranscriptDock");
+  if (!stage || !dock || dock.hidden || !stage.classList.contains("has-fullscreen-transcript")) return false;
+  if (isHoveringFsTranscriptDock || stage.classList.contains("is-resizing-fs-transcript")) return true;
+  if (isFullscreenTranscriptTextFocus(dock)) return true;
+  for (const id of ["dictPopover", "correctionHoverPopover", "lexiconModal"]) {
+    const node = el(id);
+    if (node && !node.classList.contains("hidden")) return true;
+  }
+  return false;
+}
+
+function clearFullscreenTranscriptHideTimer() {
+  if (fsTranscriptHideTimer) {
+    clearTimeout(fsTranscriptHideTimer);
+    fsTranscriptHideTimer = null;
+  }
+}
+
+function scheduleFullscreenTranscriptHide(delayMs = FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS) {
+  const stage = el("liveVideoStage");
+  if (!stage) return;
+  clearFullscreenTranscriptHideTimer();
+  if (!stage.classList.contains("has-fullscreen-transcript") || isFullscreenTranscriptDockLocked()) return;
+  fsTranscriptHideTimer = setTimeout(() => {
+    fsTranscriptHideTimer = null;
+    const curStage = el("liveVideoStage");
+    if (!curStage || !curStage.classList.contains("has-fullscreen-transcript")) return;
+    if (isFullscreenTranscriptDockLocked()) {
+      scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+      return;
+    }
+    curStage.classList.remove("is-fs-transcript-visible");
+  }, Math.max(0, Number(delayMs) || 0));
+}
+
+function wakeFullscreenTranscript(autoHideDelayMs = 0) {
+  const stage = el("liveVideoStage");
+  const dock = el("fullscreenTranscriptDock");
+  if (!stage || !dock || dock.hidden || !stage.classList.contains("has-fullscreen-transcript")) return;
+  clearFullscreenTranscriptHideTimer();
+  stage.classList.add("is-fs-transcript-visible");
+  if (autoHideDelayMs > 0 && !isFullscreenTranscriptDockLocked()) {
+    scheduleFullscreenTranscriptHide(autoHideDelayMs);
+  }
+}
+
+window.__wakeFullscreenTranscript = wakeFullscreenTranscript;
+window.__scheduleFullscreenTranscriptHide = scheduleFullscreenTranscriptHide;
+
+function bindFullscreenTranscriptAutoHide() {
+  const stage = el("liveVideoStage");
+  const dock = el("fullscreenTranscriptDock");
+  if (!stage || !dock || stage.dataset.fsTranscriptAutoHideBound === "1") return;
+  stage.dataset.fsTranscriptAutoHideBound = "1";
+
+  const isStageFullscreenActive = () =>
+    Boolean(
+      document.fullscreenElement === stage ||
+        document.webkitFullscreenElement === stage ||
+        stage.classList.contains("is-pseudo-fullscreen") ||
+        stage.classList.contains("is-stage-fullscreen")
+    );
+
+  const isAuxiliaryOverlayTarget = (node) =>
+    Boolean(
+      node &&
+        (dock.contains?.(node) ||
+          el("dictPopover")?.contains?.(node) ||
+          el("correctionHoverPopover")?.contains?.(node) ||
+          el("lexiconModal")?.contains?.(node))
+    );
+
+  dock.addEventListener("mouseenter", () => {
+    isHoveringFsTranscriptDock = true;
+    wakeFullscreenTranscript(0);
+  });
+
+  dock.addEventListener("mouseleave", (event) => {
+    if (isAuxiliaryOverlayTarget(event?.relatedTarget)) return;
+    isHoveringFsTranscriptDock = false;
+    scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+  });
+
+  dock.addEventListener("focusin", () => {
+    if (stage.classList.contains("has-fullscreen-transcript")) {
+      wakeFullscreenTranscript(0);
+    }
+  });
+
+  dock.addEventListener("focusout", () => {
+    setTimeout(() => {
+      if (!isHoveringFsTranscriptDock && !isFullscreenTranscriptDockLocked()) {
+        scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+      }
+    }, 0);
+  });
+
+  stage.addEventListener("mousemove", (event) => {
+    if (!isStageFullscreenActive() || !stage.classList.contains("has-fullscreen-transcript") || dock.hidden) {
+      return;
+    }
+    const stageRect = typeof stage.getBoundingClientRect === "function" ? stage.getBoundingClientRect() : null;
+    const stageRight = stageRect && stageRect.width > 0 ? stageRect.right : Math.max(window.innerWidth || 0, 0);
+    const clientX = Number(event?.clientX);
+    const inRightHotzone =
+      Number.isFinite(clientX) && stageRight > 0 && stageRight - clientX <= FULLSCREEN_TRANSCRIPT_RIGHT_HOTZONE_PX;
+    const dockRect = typeof dock.getBoundingClientRect === "function" ? dock.getBoundingClientRect() : null;
+    const isVisible = stage.classList.contains("is-fs-transcript-visible");
+    const inVisibleDock =
+      isVisible &&
+      (isAuxiliaryOverlayTarget(event?.target) ||
+        (Number.isFinite(clientX) && dockRect && dockRect.width > 0 && clientX >= dockRect.left - 8 && clientX <= dockRect.right));
+
+    if (inRightHotzone || inVisibleDock) {
+      if (isHoveringFsTranscriptDock || inVisibleDock) {
+        wakeFullscreenTranscript(0);
+      } else {
+        wakeFullscreenTranscript(FULLSCREEN_TRANSCRIPT_INITIAL_HOLD_MS);
+      }
+    } else if (isVisible && !isHoveringFsTranscriptDock && !fsTranscriptHideTimer) {
+      // 이미 영상 영역으로 이동하는 중이라면 타이머를 계속 밀지 않고 바로 닫힘 카운트다운을 시작한다
+      scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+    }
+  });
+
+  stage.addEventListener("mouseleave", () => {
+    isHoveringFsTranscriptDock = false;
+    if (stage.classList.contains("is-fs-transcript-visible")) {
+      scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+    }
+  });
+}
+
 function bindFullscreenTranscriptResize() {
   const stage = el("liveVideoStage");
   const dock = el("fullscreenTranscriptDock");
@@ -453,6 +601,7 @@ function bindFullscreenTranscriptResize() {
       startWidth: curRect?.width || loadSavedFullscreenTranscriptWidth() || 360,
     };
     stage.classList.add("is-resizing-fs-transcript");
+    wakeFullscreenTranscript(0);
     handle.setPointerCapture?.(event.pointerId);
   });
 
@@ -470,6 +619,9 @@ function bindFullscreenTranscriptResize() {
     dragState = null;
     stage.classList.remove("is-resizing-fs-transcript");
     window.__repositionOpenHudPopovers?.();
+    if (!isHoveringFsTranscriptDock) {
+      scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+    }
   };
 
   handle.addEventListener("pointerup", finishDrag);
@@ -496,6 +648,7 @@ function bindFullscreenTranscriptResize() {
   });
 }
 
+bindFullscreenTranscriptAutoHide();
 bindFullscreenTranscriptResize();
 
 function setFullscreenTranscriptOpen(open) {
@@ -522,12 +675,21 @@ function setFullscreenTranscriptOpen(open) {
   }
   if (open) {
     applySavedFullscreenTranscriptWidth(stage);
+    bindFullscreenTranscriptAutoHide();
     bindFullscreenTranscriptResize();
   }
   dock.hidden = !open;
   stage.classList.toggle("has-fullscreen-transcript", open);
+  if (open) {
+    // 사이드바를 켜는 즉시 사용자에게 패널이 열린 상태를 보여주고, 진입하지 않으면 자연스럽게 숨긴다
+    wakeFullscreenTranscript(FULLSCREEN_TRANSCRIPT_INITIAL_HOLD_MS);
+  } else {
+    isHoveringFsTranscriptDock = false;
+    clearFullscreenTranscriptHideTimer();
+    stage.classList.remove("is-fs-transcript-visible", "is-resizing-fs-transcript");
+  }
   toggle.setAttribute("aria-expanded", String(open));
-  toggle.title = open ? "자막 패널 닫기 (단축키 T)" : "자막 패널 열기 (단축키 T)";
+  toggle.title = open ? "자막 사이드바 끄기 · 우측 끝 호버 시 표시 (단축키 T)" : "자막 사이드바 켜기 (단축키 T)";
   for (const [scroller, scrollTop] of scrollPositions) {
     if (scroller) scroller.scrollTop = scrollTop;
   }
@@ -4583,16 +4745,8 @@ function syncChapterPopoverControls() {
 }
 
 function getAvailableStageViewportRight() {
-  const vw = Math.max(window.innerWidth || 0, 320);
-  const stage = el("liveVideoStage");
-  if (stage?.classList?.contains("has-fullscreen-transcript")) {
-    const dock = el("fullscreenTranscriptDock");
-    const dockLeft = dock?.getBoundingClientRect?.().left;
-    if (Number.isFinite(dockLeft) && dockLeft > 200) {
-      return Math.min(vw, dockLeft);
-    }
-  }
-  return vw;
+  // 풀화면 사이드바는 영상·자막·HUD 폭을 축소하지 않는 플로팅 오버레이므로 전체 뷰포트 폭을 사용한다
+  return Math.max(window.innerWidth || 0, 320);
 }
 
 function positionAnchoredHudPopover(pop, anchor, { align = "center" } = {}) {
@@ -10105,6 +10259,7 @@ function setupCustomPlayerHud(video) {
     }
     if (
       hud.contains(e.target) ||
+      fullscreenTranscriptInteraction(e.target) ||
       el("liveTtsMixerPopover")?.contains(e.target) ||
       captionPopover?.contains(e.target) ||
       ttsPopover?.contains(e.target) ||
@@ -10113,6 +10268,9 @@ function setupCustomPlayerHud(video) {
       el("liveEmptyState")?.contains(e.target)
     ) {
       return;
+    }
+    if (stage.classList.contains("is-fs-transcript-visible")) {
+      scheduleFullscreenTranscriptHide(80);
     }
     const now = performance.now();
     if (now - lastStageDownAt > 420) {

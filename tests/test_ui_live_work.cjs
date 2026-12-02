@@ -2682,9 +2682,13 @@ test("unified HUD stays visible while docked and reveals only on bottom-hotzone 
 
   ctx.setupCustomPlayerHud(liveVideo);
 
+  const dispatchStage = (ev, payload) => {
+    for (const fn of stage.listeners.get(ev) || []) fn(payload);
+  };
+
   // 1) 비풀화면(도킹 바): 재생 중 mouseleave/mousemove에도 is-hud-hidden 이 붙지 않음
-  stage.listeners.get("mouseleave")[0]({});
-  stage.listeners.get("mousemove")[0]({ clientY: 200, target: stage });
+  dispatchStage("mouseleave", {});
+  dispatchStage("mousemove", { clientY: 200, target: stage });
   assert.equal(stage.classList.contains("is-hud-hidden"), false);
 
   // 2) 풀화면 전환 후 타이머 만료 시 자동 숨김, 중앙 마우스 이동(clientY=200)으로는 재노출되지 않음
@@ -2695,11 +2699,11 @@ test("unified HUD stays visible while docked and reveals only on bottom-hotzone 
   fsTimer.fn();
   assert.equal(stage.classList.contains("is-hud-hidden"), true);
 
-  stage.listeners.get("mousemove")[0]({ clientY: 200, target: stage });
+  dispatchStage("mousemove", { clientY: 200, target: stage });
   assert.equal(stage.classList.contains("is-hud-hidden"), true);
 
   // 3) 풀화면 하단 152px 핫존(clientY=575) 마우스 호버 시 즉시 표시
-  stage.listeners.get("mousemove")[0]({ clientY: 575, target: stage });
+  dispatchStage("mousemove", { clientY: 575, target: stage });
   assert.equal(stage.classList.contains("is-hud-hidden"), false);
 
   // 4) 챕터 메뉴 오픈·2행 반복횟수 select 포커스 중에는 자동 숨김이 잠기고, 해제 시 도킹 표시로 복귀
@@ -2759,14 +2763,14 @@ test("fullscreen chapter menu migrates host to stage, HUD popovers anchor above 
     return node;
   };
 
-  // 사이드바가 열려 우측 경계가 x=900 인 풀화면 환경 시뮬레이션
+  // 사이드바가 켜져 있더라도 영상·자막·HUD 폭을 축소하지 않고 전체 뷰포트(x=1280)를 유지함
   stage.classList.add("is-pseudo-fullscreen", "is-stage-fullscreen", "has-fullscreen-transcript");
   fsDock.hidden = false;
   fsDock.getBoundingClientRect = () => ({ left: 900, right: 1280, top: 0, bottom: 720, width: 380, height: 720 });
 
   captionModeBtn.getBoundingClientRect = () => ({ left: 680, right: 704, top: 650, bottom: 678, width: 24, height: 28 });
   ttsMenuBtn.getBoundingClientRect = () => ({ left: 780, right: 804, top: 650, bottom: 678, width: 24, height: 28 });
-  speedBtn.getBoundingClientRect = () => ({ left: 840, right: 886, top: 650, bottom: 678, width: 46, height: 28 });
+  speedBtn.getBoundingClientRect = () => ({ left: 1180, right: 1226, top: 650, bottom: 678, width: 46, height: 28 });
   chapterBtn.getBoundingClientRect = () => ({ left: 420, right: 620, top: 684, bottom: 710, width: 200, height: 26 });
 
   captionPop.getBoundingClientRect = () => ({ width: 260, height: 220 });
@@ -2777,22 +2781,22 @@ test("fullscreen chapter menu migrates host to stage, HUD popovers anchor above 
   ctx.setupCustomPlayerHud(liveVideo);
   const clickEvt = () => ({ stopPropagation() {}, preventDefault() {}, detail: 1 });
 
-  // 1) CC / 더빙 / 배속 팝오버가 각각 트리거 버튼 직상단 & 사이드바 좌측(<=900px) 안에 앵커 배치
+  // 1) CC / 더빙 / 배속 팝오버가 각각 트리거 버튼 직상단 & 전체 뷰포트(<=1280px) 기준 앵커 배치
   captionModeBtn.listeners.get("click")[0](clickEvt());
   assert.equal(captionPop.classList.contains("hidden"), false);
   assert.equal(captionPop.style.top, `${650 - 220 - 8}px`);
-  assert.ok(parseInt(captionPop.style.left, 10) + 260 <= 900);
+  assert.equal(captionPop.style.left, `${680 + 12 - 130}px`);
 
   ttsMenuBtn.listeners.get("click")[0](clickEvt());
   assert.equal(ttsPop.classList.contains("hidden"), false);
   assert.equal(captionPop.classList.contains("hidden"), true);
   assert.equal(ttsPop.style.top, `${650 - 240 - 8}px`);
-  assert.ok(parseInt(ttsPop.style.left, 10) + 288 <= 900);
+  assert.equal(ttsPop.style.left, `${780 + 12 - 144}px`);
 
   speedBtn.listeners.get("click")[0](clickEvt());
   assert.equal(speedPop.classList.contains("hidden"), false);
   assert.equal(speedPop.style.top, `${650 - 200 - 8}px`);
-  assert.equal(speedPop.style.left, `${900 - 304 - 10}px`);
+  assert.equal(speedPop.style.left, `${1280 - 304 - 10}px`);
 
   // 2) pseudo-fullscreen에서도 챕터 메뉴 열기 시 stage 내부로 호스트 이동되어 최상단 노출
   chapterBtn.listeners.get("click")[0](clickEvt());
@@ -2815,4 +2819,106 @@ test("fullscreen chapter menu migrates host to stage, HUD popovers anchor above 
   fsHandle.listeners.get("pointerup")[0]({ pointerId: 1 });
   fsHandle.listeners.get("dblclick")[0]({ preventDefault() {}, stopPropagation() {} });
   assert.equal(cssVars.has("--fullscreen-transcript-width"), false);
+});
+
+test("fullscreen transcript sidebar floats on right edge, auto-hides outside, and responds to right-wall hover only when enabled", () => {
+  const { ctx } = bootUiRuntime();
+  ctx.window.innerWidth = 1280;
+  ctx.window.innerHeight = 720;
+
+  const scheduled = [];
+  ctx.setTimeout = (fn, delay) => {
+    const id = scheduled.length + 1;
+    scheduled.push({ id, fn, delay, cleared: false });
+    return id;
+  };
+  ctx.clearTimeout = (id) => {
+    const found = scheduled.find((t) => t.id === id);
+    if (found) found.cleared = true;
+  };
+
+  const getEl = (id) => ctx.document.getElementById(id);
+  const stage = getEl("liveVideoStage");
+  const dock = getEl("fullscreenTranscriptDock");
+  const panel = getEl("playerTranscriptPanel");
+  const grid = getEl("playerGrid");
+  const toggleBtn = getEl("fullscreenTranscriptToggleBtn");
+  const searchInput = getEl("liveSearchInput");
+  searchInput.tagName = "INPUT";
+  for (const popId of ["dictPopover", "correctionHoverPopover", "lexiconModal"]) {
+    getEl(popId).classList.add("hidden");
+  }
+
+  grid.appendChild = (node) => { node.parentElement = grid; return node; };
+  dock.appendChild = (node) => { node.parentElement = dock; return node; };
+  stage.appendChild = (node) => { node.parentElement = stage; return node; };
+  ctx.document.body = ctx.document.body || {};
+  ctx.document.body.appendChild = (node) => { node.parentElement = ctx.document.body; return node; };
+
+  panel.parentElement = grid;
+  dock.hidden = true;
+  stage.classList.add("is-pseudo-fullscreen", "is-stage-fullscreen");
+  stage.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 720, width: 1280, height: 720 });
+  dock.getBoundingClientRect = () => ({ left: 900, right: 1280, top: 0, bottom: 720, width: 380, height: 720 });
+  dock.contains = (node) => Boolean(node && (node === dock || node === panel || node === searchInput));
+  panel.contains = (node) => Boolean(node && (node === panel || node === searchInput));
+
+  const dispatchStage = (ev, payload) => {
+    for (const fn of stage.listeners.get(ev) || []) fn(payload);
+  };
+
+  // 1) 사이드바 OFF 상태에서는 우측 벽(clientX=1272)을 터치해도 나타나지 않음
+  dispatchStage("mousemove", { clientX: 1272, target: stage });
+  assert.equal(stage.classList.contains("has-fullscreen-transcript"), false);
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
+  assert.equal(dock.hidden, true);
+
+  // 2) 사이드바 ON 토글 시 즉시 화면에 표시되고, 진입하지 않으면 초기 홀드 타이머 후 자동 숨김
+  ctx.toggleFullscreenTranscript();
+  assert.equal(stage.classList.contains("has-fullscreen-transcript"), true);
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+  assert.equal(dock.hidden, false);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "true");
+
+  const initialTimer = scheduled.filter((t) => !t.cleared).at(-1);
+  assert.ok(initialTimer && initialTimer.delay >= 1000);
+  initialTimer.fn();
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
+  assert.equal(stage.classList.contains("has-fullscreen-transcript"), true);
+
+  // 3) ON 상태에서 우측 벽 핫존(1280 - 1265 = 15px <= 36px) 도달 시 즉시 재표시
+  dispatchStage("mousemove", { clientX: 1265, target: stage });
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+
+  // 4) 사이드바 영역 호버 중에는 자동 숨김이 멈추고, 바깥으로 이탈 시 짧은 지연 후 닫힘
+  scheduled.length = 0;
+  dock.listeners.get("mouseenter")[0]({ target: dock });
+  assert.equal(scheduled.filter((t) => !t.cleared).length, 0);
+
+  dock.listeners.get("mouseleave")[0]({ relatedTarget: stage });
+  dispatchStage("mousemove", { clientX: 400, target: stage });
+  const leaveTimer = scheduled.filter((t) => !t.cleared).at(-1);
+  assert.ok(leaveTimer && leaveTimer.delay <= 400);
+  leaveTimer.fn();
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
+
+  // 5) 우측 벽으로 다시 연 뒤 검색 입력창 포커스 중에는 숨김이 잠김
+  dispatchStage("mousemove", { clientX: 1270, target: stage });
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+  scheduled.length = 0;
+  ctx.document.activeElement = searchInput;
+  ctx.__scheduleFullscreenTranscriptHide(100);
+  assert.equal(scheduled.filter((t) => !t.cleared).length, 0);
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
+  ctx.document.activeElement = null;
+
+  // 6) 사이드바 OFF 토글 시 즉시 닫히고, 이후 우측 벽 터치에도 반응 없음
+  ctx.toggleFullscreenTranscript();
+  assert.equal(stage.classList.contains("has-fullscreen-transcript"), false);
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
+  assert.equal(dock.hidden, true);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
+
+  dispatchStage("mousemove", { clientX: 1275, target: stage });
+  assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
 });
