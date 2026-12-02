@@ -1,5 +1,16 @@
 // 일괄 자막 생성기 · 배치 작업 대기열 · 드래그 앤 드롭 업로드 모듈
 
+function _bsTr(key, koFallback, vars = null) {
+  if (typeof window !== "undefined" && window.SnapI18n?.tr) {
+    return window.SnapI18n.tr(key, koFallback, vars);
+  }
+  let text = String(koFallback ?? key);
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+  }
+  return text;
+}
+
 function updatePresetDescription() {
   const key = el("asrPreset").value;
   const info = state.presets[key];
@@ -129,14 +140,17 @@ function selectLocalTranslationModel(modelId) {
   savePlayerSettings();
   updatePlayerSettingSummary();
   syncSettingsReapplyBar();
-  showToast("번역 모델 선택됨", "현재 재생은 이어지고 다음 자막 시작부터 선택한 모델을 사용합니다.");
+  showToast(
+    _bsTr("modelMgr.selectToastTitle", "번역 모델 선택됨"),
+    _bsTr("modelMgr.selectToastBody", "현재 재생은 이어지고 다음 자막 시작부터 선택한 모델을 사용합니다.")
+  );
 }
 
 function localTranslationModelReady(backend) {
   const model = state.modelsData?.models?.find((m) => m.model_id === state.localLlmModel);
   if (backend !== "llm_local" || !model || model.installed !== false) return true;
   openModelManagerModal();
-  setModelNotice("선택한 번역 모델을 먼저 다운로드한 뒤 자막 생성을 시작하세요.", true);
+  setModelNotice(_bsTr("mediaIo.downloadBeforeStart", "선택한 번역 모델을 먼저 다운로드한 뒤 자막 생성을 시작하세요."), true);
   return false;
 }
 
@@ -516,13 +530,13 @@ async function expandAndAddSourcesToQueue(rawSources, { clearInput = false } = {
     });
     const data = await res.json();
     if (!res.ok) {
-      showToast("큐 추가 실패", data.detail || "항목을 추가하지 못했습니다.", true);
+      showToast(_bsTr("mod.batchQueueAddFailTitle", "큐 추가 실패"), data.detail || _bsTr("mod.batchQueueAddFailBody", "항목을 추가하지 못했습니다."), true);
       return [];
     }
     state.batchQueueItems = data.items || [];
     renderBatchQueueUI();
     if (clearInput && el("videoPathInput")) el("videoPathInput").value = "";
-    showToast("실행 중인 큐에 추가", `${sources.length}개 입력을 큐 뒤에 추가했습니다.`);
+    showToast(_bsTr("mod.batchQueueAppendedTitle", "실행 중인 큐에 추가"), _bsTr("mod.batchQueueAppendedBody", "{count}개 입력을 큐 뒤에 추가했습니다.", { count: sources.length }));
     return data.items || [];
   }
 
@@ -533,7 +547,7 @@ async function expandAndAddSourcesToQueue(rawSources, { clearInput = false } = {
   });
   const data = await res.json();
   if (!res.ok) {
-    showToast("목록 확장 실패", data.detail || "경로나 URL을 확인해 주세요.", true);
+    showToast(_bsTr("mod.batchExpandFailTitle", "목록 확장 실패"), data.detail || _bsTr("mod.batchExpandFailBody", "경로나 URL을 확인해 주세요."), true);
     return [];
   }
   const incoming = data.items || [];
@@ -554,9 +568,9 @@ async function expandAndAddSourcesToQueue(rawSources, { clearInput = false } = {
   renderBatchQueueUI();
   if (clearInput && addedCount > 0 && el("videoPathInput")) el("videoPathInput").value = "";
   if (addedCount > 0) {
-    showToast("일괄 큐에 추가", `${addedCount}개 영상이 대기 큐에 담겼습니다.`);
+    showToast(_bsTr("mod.batchQueuedTitle", "일괄 큐에 추가"), _bsTr("mod.batchQueuedBody", "{count}개 영상이 대기 큐에 담겼습니다.", { count: addedCount }));
   } else if ((data.errors || []).length) {
-    showToast("경로 확인 필요", data.errors[0], true);
+    showToast(_bsTr("mod.batchPathCheckTitle", "경로 확인 필요"), data.errors[0], true);
   }
   return incoming;
 }
@@ -594,8 +608,12 @@ function subscribeBatchQueueStream(queueId) {
       setBatchRunningButtons(false);
       renderBatchQueueUI();
       showToast(
-        qStatus === "completed" ? "일괄 큐 완료" : qStatus === "cancelled" ? "일괄 큐 취소됨" : "일괄 큐 일부 실패",
-        `완료 ${snap.completed || 0}건 / 전체 ${snap.total || 0}건`
+        qStatus === "completed"
+          ? _bsTr("mod.batchQueueDoneTitle", "일괄 큐 완료")
+          : qStatus === "cancelled"
+          ? _bsTr("mod.batchQueueCancelTitle", "일괄 큐 취소됨")
+          : _bsTr("mod.batchQueuePartFailTitle", "일괄 큐 일부 실패"),
+        _bsTr("mod.batchQueueSummaryBody", "완료 {done}건 / 전체 {total}건", { done: snap.completed || 0, total: snap.total || 0 })
       );
     }
   };
@@ -614,7 +632,7 @@ async function startJob(options = {}) {
   if (!forcePassthrough && !localTranslationModelReady(el("translatorBackend").value)) return;
   const formats = getSelectedFormats();
   if (!formats.length) {
-    await showAppAlert("최소 1개 이상의 출력 자막 포맷(.srt, .smi 등)을 선택하세요.", { title: "출력 포맷 확인" });
+    await showAppAlert(_bsTr("mod.batchFmtReqBody", "최소 1개 이상의 출력 자막 포맷(.srt, .smi 등)을 선택하세요."), { title: _bsTr("mod.batchFmtReqTitle", "출력 포맷 확인") });
     return;
   }
 
@@ -668,7 +686,7 @@ async function startJob(options = {}) {
       if (!res.ok) throw new Error(data.detail || "작업 시작 실패");
       attachJobEventSource(data.job_id, singleInput, { managedByQueue: false });
     } catch (err) {
-      await showAppAlert(err.message, { title: "작업 시작 오류", tone: "danger" });
+      await showAppAlert(err.message, { title: _bsTr("mod.batchStartErrTitle", "작업 시작 오류"), tone: "danger" });
       setBatchRunningButtons(false);
     }
     return;
@@ -678,7 +696,7 @@ async function startJob(options = {}) {
     await expandAndAddSourcesToQueue(rawLines, { clearInput: true });
   }
   if (!state.batchQueueItems.length) {
-    await showAppAlert("영상 파일 경로, 폴더 또는 유튜브 URL을 입력하거나 큐에 추가해 주세요.", { title: "입력 확인" });
+    await showAppAlert(_bsTr("mod.batchInputReqMsg", "영상 파일 경로, 폴더 또는 유튜브 URL을 입력하거나 큐에 추가해 주세요."), { title: _bsTr("toast.inputReqTitle", "입력 확인") });
     return;
   }
 
@@ -704,7 +722,7 @@ async function startJob(options = {}) {
     state.batchQueueItems = data.items || [];
     subscribeBatchQueueStream(data.queue_id);
   } catch (err) {
-    await showAppAlert(err.message, { title: "일괄 큐 오류", tone: "danger" });
+    await showAppAlert(err.message, { title: _bsTr("mod.batchQueueErrTitle", "일괄 큐 오류"), tone: "danger" });
     setBatchRunningButtons(false);
   }
 }
@@ -748,9 +766,9 @@ async function saveEdited() {
   });
   const data = await res.json();
   if (res.ok) {
-    await showAppAlert(`수정된 자막이 저장되었습니다:\n${Object.values(data.saved).join("\n")}`, { title: "저장 완료" });
+    await showAppAlert(_bsTr("mod.batchSaveDoneMsg", "수정된 자막이 저장되었습니다:\n{paths}", { paths: Object.values(data.saved).join("\n") }), { title: _bsTr("mod.batchSaveDoneTitle", "저장 완료") });
   } else {
-    await showAppAlert(data.detail || "저장 실패", { title: "저장 오류", tone: "danger" });
+    await showAppAlert(data.detail || _bsTr("mod.batchSaveFailFallback", "저장 실패"), { title: _bsTr("mod.batchSaveErrTitle", "저장 오류"), tone: "danger" });
   }
 }
 
@@ -759,7 +777,7 @@ async function muxBatchCurrentJob() {
   const btn = el("batchMuxNowBtn");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "병합 중...";
+    btn.textContent = _bsTr("mod.batchMuxWorking", "병합 중...");
   }
   try {
     const res = await fetch(`/api/jobs/${state.currentJobId}/mux`, {
@@ -774,23 +792,23 @@ async function muxBatchCurrentJob() {
       }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "영상 병합 실패");
+    if (!res.ok) throw new Error(data.detail || _bsTr("toast.muxFailTitle", "영상 병합 실패"));
     const linksEl = el("outputLinks");
     if (linksEl && !linksEl.querySelector(".dl-link-muxed")) {
       const a = document.createElement("a");
       a.className = "dl-link dl-link-muxed";
       a.href = data.download_url || `/api/jobs/${state.currentJobId}/download/muxed`;
       a.title = data.output_path;
-      a.textContent = "병합 영상 다운로드";
+      a.textContent = _bsTr("mod.batchMuxDlText", "병합 영상 다운로드");
       linksEl.appendChild(a);
     }
-    showToast("무손실 영상+자막 병합 완료", data.output_path || data.filename);
+    showToast(_bsTr("mod.batchMuxDoneTitle", "무손실 영상+자막 병합 완료"), data.output_path || data.filename);
   } catch (err) {
-    showToast("영상 병합 실패", err.message, true);
+    showToast(_bsTr("toast.muxFailTitle", "영상 병합 실패"), err.message, true);
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "영상+자막 병합";
+      btn.textContent = _bsTr("mod.batchMuxBtnText", "영상+자막 병합");
     }
   }
 }
@@ -970,21 +988,26 @@ async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) 
       const confirmUpload =
         typeof showAppConfirm === "function"
           ? await showAppConfirm({
-              title: "원본 경로 자동 찾기 실패",
-              message:
-                `'${firstFile.name}'의 로컬 원본 경로를 자동으로 찾지 못했습니다.\n\n` +
-                "임시 폴더로 복사(업로드)하지 않고 원본 경로에서 바로 재생·처리하려면 [취소] 후 [열기] 버튼을 사용해 주세요.\n" +
-                "(확인 시 임시 폴더로 복사 업로드 후 진행합니다.)",
-              confirmText: "임시 복사 후 열기",
-              cancelText: "취소 (직접 열기)",
+              title: _bsTr("mod.dropPathFailTitle", "원본 경로 자동 찾기 실패"),
+              message: _bsTr(
+                "mod.dropPathFailMsg",
+                "'{name}'의 로컬 원본 경로를 자동으로 찾지 못했습니다.\n\n임시 폴더로 복사(업로드)하지 않고 원본 경로에서 바로 재생·처리하려면 [취소] 후 [열기] 버튼을 사용해 주세요.\n(확인 시 임시 폴더로 복사 업로드 후 진행합니다.)",
+                { name: firstFile.name }
+              ),
+              confirmText: _bsTr("mod.dropConfirmCopy", "임시 복사 후 열기"),
+              cancelText: _bsTr("mod.dropCancelDirect", "취소 (직접 열기)"),
             })
           : false;
       if (!confirmUpload) {
         if (statusEl) {
-          statusEl.textContent = "임시 업로드를 건너뛰었습니다 — 원본 경로 실행을 위해 '열기' 버튼을 사용해 주세요.";
+          statusEl.textContent = _bsTr("mod.dropSkippedStatus", "임시 업로드를 건너뛰었습니다 — 원본 경로 실행을 위해 '열기' 버튼을 사용해 주세요.");
         }
         if (typeof showToast === "function") {
-          showToast("원본 경로 자동 찾기 실패", "임시 업로드를 건너뛰었습니다. '열기' 버튼으로 원본 파일을 직접 선택해 주세요.", true);
+          showToast(
+            _bsTr("mod.dropPathFailTitle", "원본 경로 자동 찾기 실패"),
+            _bsTr("mod.dropSkippedToast", "임시 업로드를 건너뛰었습니다. '열기' 버튼으로 원본 파일을 직접 선택해 주세요."),
+            true
+          );
         }
         return out;
       }

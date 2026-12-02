@@ -1,5 +1,16 @@
 // YouTube HLS / 적응형 화질 전환 / 페어 오디오 동기화 모듈
 
+function _ytTr(key, koFallback, vars = null) {
+  if (typeof window !== "undefined" && window.SnapI18n?.tr) {
+    return window.SnapI18n.tr(key, koFallback, vars);
+  }
+  let text = String(koFallback ?? key);
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+  }
+  return text;
+}
+
 function cleanupYouTubeStandby() {
   const standby = state.ytStandbyVideo;
   if (!standby) return;
@@ -185,7 +196,7 @@ function attachLiveHlsStream(video, videoPath, hlsUrl, mediaMeta = null) {
     } else if (wasPlaying) {
       video.play().catch(() => {});
     }
-    showToast("안정 스트림으로 전환", "HLS 스트림 응답이 지연되어 표준 스트림으로 전환했습니다.");
+    showToast(_ytTr("mod.ytStableTitle", "안정 스트림으로 전환"), _ytTr("mod.ytStableBody", "HLS 스트림 응답이 지연되어 표준 스트림으로 전환했습니다."));
   });
 
   hls.attachMedia(video);
@@ -336,7 +347,7 @@ async function switchYouTubeQuality(targetId, { reason = "manual", force = false
       state.ytQualitySwitching = false;
       syncYouTubeQualityUI();
       if (reason === "manual") {
-        showToast(`유튜브 화질: ${nextLabel}`, "HLS 적응형 버퍼를 즉시 전환했습니다.");
+        showToast(_ytTr("mod.ytQualityTitle", "유튜브 화질: {label}", { label: nextLabel }), _ytTr("mod.ytQualityBody", "HLS 적응형 버퍼를 즉시 전환했습니다."));
       }
       return true;
     }
@@ -415,8 +426,8 @@ async function switchYouTubeQuality(targetId, { reason = "manual", force = false
     syncYouTubeQualityUI();
     if (reason === "manual") {
       showToast(
-        "화질 전환 실패",
-        `${targetVariant.label || targetVariant.id} 스트림을 바로 불러오지 못했습니다. 기존 화질을 유지합니다.`,
+        _ytTr("mod.ytQualityFailTitle", "화질 전환 실패"),
+        _ytTr("mod.ytQualityFailBody", "{label} 스트림을 바로 불러오지 못했습니다. 기존 화질을 유지합니다.", { label: targetVariant.label || targetVariant.id }),
         true
       );
     }
@@ -504,8 +515,8 @@ async function switchYouTubeQuality(targetId, { reason = "manual", force = false
 
   if (reason === "upgrade" || reason === "manual") {
     showToast(
-      reason === "upgrade" ? "자동 고화질 전환" : "화질 변경 완료",
-      `${targetVariant.label || targetVariant.id} 화질로 전환되었습니다.`
+      reason === "upgrade" ? _ytTr("mod.ytQualityUpTitle", "자동 고화질 전환") : _ytTr("mod.ytQualityDoneTitle", "화질 변경 완료"),
+      _ytTr("mod.ytQualityDoneBody", "{label} 화질로 전환되었습니다.", { label: targetVariant.label || targetVariant.id })
     );
   }
   return true;

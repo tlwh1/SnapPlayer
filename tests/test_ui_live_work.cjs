@@ -1688,7 +1688,7 @@ test("SnapPlayerBgmPreserver streams progressPct/etaSec/stageLabel telemetry and
   assert.ok(!appJs.includes('showToast("실시간 보컬 제거 ON"'));
   assert.ok(!appJs.includes('showToast(\n          "AI 반주 선행 재생"'));
   assert.ok(!appJs.includes('showToast("AI BGM 보존 완료"'));
-  assert.ok(appJs.includes('showToast("BGM 실시간 필터 유지"'));
+  assert.ok(appJs.includes('BGM 실시간 필터 유지'));
 
   const pollQueue = [
     {

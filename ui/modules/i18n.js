@@ -139,6 +139,18 @@
     return text;
   }
 
+  function tr(key, koFallback = "", vars = null) {
+    const out = t(key, vars);
+    if (out && out !== key) return out;
+    let text = String(koFallback || key);
+    if (vars && typeof vars === "object") {
+      for (const [k, v] of Object.entries(vars)) {
+        text = text.replaceAll(`{${k}}`, String(v ?? ""));
+      }
+    }
+    return text;
+  }
+
   function populateLocaleSelect(selectNode) {
     if (!selectNode || typeof document?.createElement !== "function") return;
     const pref = getUiLangPreference();
@@ -291,6 +303,7 @@
     getPreferredYoutubeTitleLang,
     onChange,
     t,
+    tr,
     localizeModel,
     localizeAsrPreset,
     apply,

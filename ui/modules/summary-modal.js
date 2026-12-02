@@ -1,5 +1,16 @@
 // 체계적 요약 타임라인 컨트롤러 (실시간 플레이어 + 일괄 생성 공용)
 
+function _smTr(key, koFallback, vars = null) {
+  if (typeof window !== "undefined" && window.SnapI18n?.tr) {
+    return window.SnapI18n.tr(key, koFallback, vars);
+  }
+  let text = String(koFallback ?? key);
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+  }
+  return text;
+}
+
 const SUMMARY_VIEW_MODE_STORAGE_KEY = "snapplayer.summary.view_mode";
 
 function loadSummaryViewMode() {
@@ -276,7 +287,7 @@ function createSummaryController({
       const canUseCc = Boolean(hasFastCcSource());
       if (!segs.length && !canUseCc) {
         if (!quiet) {
-          showToast("요약할 자막 없음", "자막 또는 번역 문장이 생성된 뒤 다시 시도해 주세요.", true);
+          showToast(_smTr("mod.sumNoSubTitle", "요약할 자막 없음"), _smTr("mod.sumNoSubBody", "자막 또는 번역 문장이 생성된 뒤 다시 시도해 주세요."), true);
         }
         ctrl.render();
         return;
@@ -353,7 +364,7 @@ function createSummaryController({
         }
         ctrl.render();
         if (forceRefresh && !quiet) {
-          showToast("요약 타임라인 갱신", `${itemCount}개 타임라인 구간으로 체계화했습니다.`);
+          showToast(_smTr("mod.sumRefreshTitle", "요약 타임라인 갱신"), _smTr("mod.sumRefreshBody", "{count}개 타임라인 구간으로 체계화했습니다.", { count: itemCount }));
         }
       } catch (err) {
         if (seq !== ctrl.requestSeq) return;
@@ -363,7 +374,7 @@ function createSummaryController({
         ctrl._setBadge("오류", { loading: false, visible: Boolean(ctrl.summary) });
         ctrl.render();
         if (!quiet) {
-          showToast("요약 생성 실패", ctrl.error, true);
+          showToast(_smTr("mod.sumFailTitle", "요약 생성 실패"), ctrl.error, true);
         }
       }
     },
@@ -396,9 +407,9 @@ function createSummaryController({
       if (!md) return;
       const ok = await copyTextToClipboard(md);
       if (ok) {
-        showToast("요약 복사 완료", "마크다운 형식 요약 타임라인을 클립보드에 복사했습니다.");
+        showToast(_smTr("mod.sumCopyTitle", "요약 복사 완료"), _smTr("mod.sumCopyBody", "마크다운 형식 요약 타임라인을 클립보드에 복사했습니다."));
       } else {
-        showToast("클립보드 복사 실패", "브라우저 권한으로 인해 복사에 실패했습니다.", true);
+        showToast(_smTr("mod.sumCopyFailTitle", "클립보드 복사 실패"), _smTr("mod.sumCopyFailBody", "브라우저 권한으로 인해 복사에 실패했습니다."), true);
       }
     },
 

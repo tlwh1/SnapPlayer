@@ -816,12 +816,13 @@
           feedback_source_sentence: String(seg.source_text || "").trim(),
           feedback_before_subtitle: String(seg.translated_text || "").trim(),
         });
+        const tr = (k, fb, v) => (typeof window !== "undefined" && window.SnapI18n?.tr ? window.SnapI18n.tr(k, fb, v) : fb);
         const updCnt = Array.isArray(data.applied?.updated_indices) ? data.applied.updated_indices.length : 0;
         const msg =
           updCnt > 0
-            ? `${form.source_term} → ${form.subtitle_target} (자막 ${updCnt}개 즉시 반영)`
+            ? tr("mod.lexiconSavedSubCount", "{src} → {dst} (자막 {count}개 즉시 반영)", { src: form.source_term, dst: form.subtitle_target, count: updCnt })
             : `${form.source_term} → ${form.tts_target || form.subtitle_target}`;
-        _ctx?.showToast?.("통합 사전에 저장됨", msg);
+        _ctx?.showToast?.(tr("mod.lexiconSavedTitle", "통합 사전에 저장됨"), msg);
         box.remove();
       } catch (err) {
         if (previewTxtEl) previewTxtEl.textContent = err?.message || "저장에 실패했습니다.";

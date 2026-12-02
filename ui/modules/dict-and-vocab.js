@@ -1,5 +1,16 @@
 // 원문 단어 사전 팝오버 · 어학 단어장(스크랩/내보내기) 모듈
 
+function _dvTr(key, koFallback, vars = null) {
+  if (typeof window !== "undefined" && window.SnapI18n?.tr) {
+    return window.SnapI18n.tr(key, koFallback, vars);
+  }
+  let text = String(koFallback ?? key);
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+  }
+  return text;
+}
+
 // ============================================================================
 // LLPlayer 스타일 자막 원문 단어 사전 팝오버
 // ============================================================================
@@ -156,7 +167,7 @@ function _appendWordToGlossary(word, koMeaning = "") {
     .filter(Boolean);
   const dup = existing.some((line) => line.split(/=>|->|=/)[0].trim() === word);
   if (dup) {
-    showToast("용어집 중복", `'${word}' 항목은 이미 용어집에 등록되어 있습니다.`);
+    showToast(_dvTr("mod.dictDupTitle", "용어집 중복"), _dvTr("mod.dictDupBody", "'{word}' 항목은 이미 용어집에 등록되어 있습니다.", { word }));
     return;
   }
   existing.push(entryLine);
@@ -173,7 +184,7 @@ function _appendWordToGlossary(word, koMeaning = "") {
       body: JSON.stringify({ word, meaning_ko: cleanKo, reading: readingText }),
     }).catch(() => {});
   }
-  showToast("용어집에 추가됨", `${entryLine} (다음 번역부터 반영)`);
+  showToast(_dvTr("mod.dictAddTitle", "용어집에 추가됨"), _dvTr("mod.dictAddBody", "{entry} (다음 번역부터 반영)", { entry: entryLine }));
 }
 
 const DICT_TAB_STORAGE_KEY = "substream.dictPreferredTab.v1";
@@ -570,7 +581,7 @@ if (el("dictPopSaveVocabBtn")) {
       entry_kind: "word",
     });
     if (ok) {
-      showToast("단어장에 저장됨", `${_dictCurrentEntry.word}${koVal ? ` = ${koVal}` : ""}`);
+      showToast(_dvTr("mod.vocabSavedTitle", "단어장에 저장됨"), `${_dictCurrentEntry.word}${koVal ? ` = ${koVal}` : ""}`);
     }
   });
 }
@@ -612,7 +623,7 @@ async function saveVocabularyEntry(payload) {
     }
     return data.item;
   } catch (err) {
-    showToast("단어장 저장 오류", err?.message || "저장하지 못했습니다.");
+    showToast(_dvTr("mod.vocabErrTitle", "단어장 저장 오류"), err?.message || _dvTr("mod.vocabErrBody", "저장하지 못했습니다."));
     return null;
   }
 }
@@ -638,7 +649,7 @@ async function scrapSegmentToVocabulary(seg, { mediaPath = "", mediaTitle = "", 
       buttonEl.textContent = "★";
       buttonEl.classList.add("is-saved");
     }
-    showToast("문장 스크랩 완료", `${formatClock(Number(seg.start_sec || 0))} · 단어장에 저장되었습니다.`);
+    showToast(_dvTr("mod.vocabScrapTitle", "문장 스크랩 완료"), _dvTr("mod.vocabScrapBody", "{clock} · 단어장에 저장되었습니다.", { clock: formatClock(Number(seg.start_sec || 0)) }));
   }
 }
 
@@ -765,7 +776,7 @@ function renderVocabularyList(items) {
         body: JSON.stringify({ meaning_ko: meaningKo, note }),
       });
       if (res.ok) {
-        showToast("수정 저장", `'${it.word}' 항목을 업데이트했습니다.`);
+        showToast(_dvTr("mod.vocabEditTitle", "수정 저장"), _dvTr("mod.vocabEditBody", "'{word}' 항목을 업데이트했습니다.", { word: it.word }));
       }
     });
 
@@ -818,8 +829,8 @@ el("vocabApplyGlossaryBtn")?.addEventListener("click", () => {
   if (addedCount > 0) {
     savePlayerSettings();
     updatePlayerSettingSummary();
-    showToast("용어집 일괄 반영", `${addedCount}개 단어를 번역 용어집에 추가했습니다.`);
+    showToast(_dvTr("mod.vocabBulkTitle", "용어집 일괄 반영"), _dvTr("mod.vocabBulkBody", "{count}개 단어를 번역 용어집에 추가했습니다.", { count: addedCount }));
   } else {
-    showToast("반영할 새 단어 없음", "한국어 뜻이 입력된 미등록 단어가 없습니다.");
+    showToast(_dvTr("mod.vocabNoneTitle", "반영할 새 단어 없음"), _dvTr("mod.vocabNoneBody", "한국어 뜻이 입력된 미등록 단어가 없습니다."));
   }
 });

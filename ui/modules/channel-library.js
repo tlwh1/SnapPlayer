@@ -341,7 +341,9 @@
   }
 
   function manageGroups() {
-    favoriteEditor("즐겨찾기 그룹 관리", (body, close) => {
+    favoriteEditor(
+      typeof window !== "undefined" && window.SnapI18n?.tr ? window.SnapI18n.tr("mod.chGroupsTitle", "즐겨찾기 그룹 관리") : "즐겨찾기 그룹 관리",
+      (body, close) => {
       const row = document.createElement("form");
       row.className = "favorite-editor-row";
       const picker = document.createElement("select");
@@ -1059,7 +1061,9 @@
   function saveCurrentVideo() {
     const path = state.liveVideoPath;
     if (!path) {
-      showToast("저장할 영상을 먼저 열어주세요.");
+      showToast(
+        typeof window !== "undefined" && window.SnapI18n?.tr ? window.SnapI18n.tr("mod.chOpenVideoFirst", "저장할 영상을 먼저 열어주세요.") : "저장할 영상을 먼저 열어주세요."
+      );
       return;
     }
     const id = isYouTubeUrl(path) ? extractYouTubeVideoIdClient(path) : "";

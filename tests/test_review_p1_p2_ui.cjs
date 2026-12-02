@@ -825,6 +825,25 @@ test("English UI dynamic sync keeps zero Korean leakage, and media-session handl
     "Index-Translate 9B GGUF (Fast · Default · JA/EN/ZH Balanced)"
   );
 
+  // 1-3) dev-reload / 토스트 / 다이얼로그 영문 변환 검증 (코드 갱신 확인됨 포함)
+  const devVerdict = ctx.window.__snapVerifyDevReloadPayload(
+    {
+      message: "화면 코드를 새로 불러와 UI 변경을 적용했습니다.",
+      uiChanged: true,
+      serverChanged: false,
+      launcherChanged: false,
+      nextUiRev: "437e75ab",
+      nextServerRev: "e980a2cd",
+    },
+    { pid: 37056, ui_rev: "437e75ab", server_rev: "e980a2cd", server_restart_needed: false }
+  );
+  assert.equal(devVerdict.title, "Code Update Confirmed");
+  assert.equal(/[\uAC00-\uD7A3]/.test(devVerdict.body), false);
+  assert.match(devVerdict.body, /UI 437e75 · Server e980a2 · PID 37056/);
+  assert.equal(ctx.SnapI18n.tr("dialog.ok", "확인"), "OK");
+  assert.equal(ctx.SnapI18n.tr("toast.resetSettingsTitle", "플레이어 설정 초기화"), "Player Settings Reset");
+  assert.equal(ctx.SnapI18n.tr("mod.sumCopyTitle", "요약 복사 완료"), "Summary Copied");
+
   // 2) YouTube ?t=78s 정규화 후에도 initialStartSec: 78 전달 + B 모달 취소 시 A 원음 복구 유지
   const sessionCalls = [];
   let modalOpen = null;

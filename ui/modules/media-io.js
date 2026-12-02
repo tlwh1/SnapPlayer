@@ -300,21 +300,26 @@ async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) 
       const confirmUpload =
         typeof showAppConfirm === "function"
           ? await showAppConfirm({
-              title: "원본 경로 자동 찾기 실패",
-              message:
-                `'${firstFile.name}'의 로컬 원본 경로를 자동으로 찾지 못했습니다.\n\n` +
-                "임시 폴더로 복사(업로드)하지 않고 원본 경로에서 바로 재생·처리하려면 [취소] 후 [열기] 버튼을 사용해 주세요.\n" +
-                "(확인 시 임시 폴더로 복사 업로드 후 진행합니다.)",
-              confirmText: "임시 복사 후 열기",
-              cancelText: "취소 (직접 열기)",
+              title: _ioTr("mod.dropPathFailTitle", "원본 경로 자동 찾기 실패"),
+              message: _ioTr(
+                "mod.dropPathFailMsg",
+                "'{name}'의 로컬 원본 경로를 자동으로 찾지 못했습니다.\n\n임시 폴더로 복사(업로드)하지 않고 원본 경로에서 바로 재생·처리하려면 [취소] 후 [열기] 버튼을 사용해 주세요.\n(확인 시 임시 폴더로 복사 업로드 후 진행합니다.)",
+                { name: firstFile.name }
+              ),
+              confirmText: _ioTr("mod.dropConfirmCopy", "임시 복사 후 열기"),
+              cancelText: _ioTr("mod.dropCancelDirect", "취소 (직접 열기)"),
             })
           : false;
       if (!confirmUpload) {
         if (statusEl) {
-          statusEl.textContent = "임시 업로드를 건너뛰었습니다 — 원본 경로 실행을 위해 '열기' 버튼을 사용해 주세요.";
+          statusEl.textContent = _ioTr("mod.dropSkippedStatus", "임시 업로드를 건너뛰었습니다 — 원본 경로 실행을 위해 '열기' 버튼을 사용해 주세요.");
         }
         if (typeof showToast === "function") {
-          showToast("원본 경로 자동 찾기 실패", "임시 업로드를 건너뛰었습니다. '열기' 버튼으로 원본 파일을 직접 선택해 주세요.", true);
+          showToast(
+            _ioTr("mod.dropPathFailTitle", "원본 경로 자동 찾기 실패"),
+            _ioTr("mod.dropSkippedToast", "임시 업로드를 건너뛰었습니다. '열기' 버튼으로 원본 파일을 직접 선택해 주세요."),
+            true
+          );
         }
         return out;
       }
