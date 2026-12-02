@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="SnapPlayer 3차 리뷰. 자막 보존, Windows 설치 복구, 공개 릴리스와 고친 동작을 재검증했습니다.">
+<title>SnapPlayer 3차 심층 리뷰 · 2026.12.01</title>
+<style>
+  :root{color-scheme:light;--paper:#f5f4ed;--white:#fffefa;--ink:#202923;--muted:#4a5a51;--line:#d4dbd0;--deep:#122923;--lime:#d8f0a9;--green:#175d4b;--teal:#e0eee5;--rust:#7e352d;--rose:#f8e7e0;--ochre:#765119;--sand:#f7edda;--mono:'Cascadia Mono',Consolas,monospace}
+  *,*::before,*::after{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:64px}
+  body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.67 'Segoe UI','Apple SD Gothic Neo','Malgun Gothic',sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+  h1,h2,h3,p,dl,dd{margin:0}h1,h2,h3{line-height:1.22;letter-spacing:-.04em}
+  h2{font-size:clamp(1.8rem,4vw,2.8rem)}h3{font-size:1.15rem}
+  a{color:var(--green);text-underline-offset:.22em}button{font:inherit}code{font:.86em var(--mono)}
+  :focus-visible{outline:3px solid #b5762a;outline-offset:3px}[hidden]{display:none!important}
+  .wrap{width:min(1120px,calc(100% - clamp(30px,8vw,108px)));margin-inline:auto}
+  .skip{position:absolute;z-index:8;top:8px;left:8px;padding:7px 12px;background:white;transform:translateY(-150%)}.skip:focus{transform:none}
+  .top{background:var(--deep);color:white}.mast{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 0;border-bottom:1px solid #486057}.brand{font-weight:780;white-space:nowrap}.stamp{color:#d6e5db;font:.74rem/1.45 var(--mono);text-align:right}
+  .hero{display:grid;grid-template-columns:minmax(0,1.13fr) minmax(0,.87fr);gap:clamp(23px,5vw,66px);align-items:center;padding:clamp(34px,6.7vw,88px) 0 clamp(34px,5.4vw,68px)}
+  .kicker{color:var(--lime);font-weight:730;font-size:.84rem}.hero h1{margin:11px 0 17px;font-size:clamp(2.85rem,6.7vw,5.6rem);letter-spacing:-.07em;line-height:.99}.hero h1 span{display:block;color:var(--lime);font-size:.79em;margin-top:6px}.hero p:not(.kicker){color:#e0eae2;max-width:48ch;font-size:1.04rem}
+  .hero .results{display:grid;grid-template-columns:1fr 1fr;gap:1px;border:1px solid #4b634f;background:#4b634f;border-radius:11px;overflow:hidden}.results div{min-width:0;background:#1a342a;padding:clamp(13px,2.4vw,26px)}.results dt{font-size:.83rem;color:#d9e8dc}.results dd{color:var(--lime);font-size:clamp(1.16rem,2.5vw,1.78rem);font-weight:770;line-height:1.32;margin-top:3px;letter-spacing:-.03em}.results dd small{font-size:.58em;color:#e0eae2;white-space:nowrap}
+  .nav{position:sticky;top:0;z-index:3;background:var(--paper);border-bottom:1px solid var(--line)}.nav .wrap{display:flex;justify-content:space-between;align-items:center;gap:10px}.nav .links{display:flex;flex-wrap:wrap;gap:0 clamp(10px,2vw,24px);padding:8px 0}.nav a{font-size:.84rem;font-weight:740;color:var(--ink);text-decoration:none;padding:3px 0}.nav a:hover{text-decoration:underline;color:var(--green)}
+  .control{cursor:pointer;padding:5px 10px;background:var(--white);border:1px solid #9eafa4;border-radius:7px;color:var(--ink);font-size:.83rem;font-weight:720;white-space:nowrap}.control[aria-pressed=true]{background:var(--deep);border-color:var(--deep);color:white}
+  .section{padding:clamp(35px,5.4vw,68px) 0;border-bottom:1px solid var(--line)}.section-head{display:grid;grid-template-columns:minmax(0,.88fr) minmax(0,1.12fr);gap:9px 27px;align-items:end;margin-bottom:22px}.section-head p{color:var(--muted);max-width:60ch}
+  .summary,.issue,.artifact{background:var(--white);border:1px solid var(--line);border-radius:10px;padding:clamp(14px,2.3vw,23px)}.summary h3,.artifact h3{margin-bottom:7px}.summary p,.issue p,.artifact p{color:var(--muted)}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.mini{font-size:.83rem;color:var(--muted)}
+  .sources{display:flex;flex-wrap:wrap;gap:2px 11px;margin-top:9px;font-size:.76rem;line-height:1.55}.pill{display:inline-block;font-size:.72rem;font-weight:760;padding:1px 7px;border-radius:4px;background:var(--teal);color:var(--green)}.pill.p1{background:var(--rose);color:var(--rust)}.pill.p2{background:var(--sand);color:var(--ochre)}
+  .filters{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-bottom:12px}.filters output{font-size:.82rem;color:var(--muted)}
+  .issue{border-top:3px solid #8c754d}.issue[data-rank=p1]{border-top-color:#a04c45}.issue h3{margin:8px 0}.issue .next{margin-top:10px;font-size:.89rem;color:var(--ink)}.next b{display:block;color:var(--green);font-size:.81rem}
+  .note{margin-top:13px;background:#e6eee3;border-left:4px solid var(--green);border-radius:0 8px 8px 0;padding:13px 17px;color:#2b4a3b}
+  .digest{margin-top:9px;color:var(--green);font:.78rem/1.5 var(--mono);word-break:break-all}
+  .checks{margin:0;padding:0;list-style:none}.checks li{display:grid;grid-template-columns:minmax(107px,.34fr) minmax(0,1.66fr);gap:4px 15px;padding:11px 0;border-top:1px solid var(--line)}.checks strong{color:var(--green)}.checks p{color:var(--muted)}
+  .foot{padding:18px 0 30px;color:var(--muted);font-size:.83rem}.foot .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:7px 15px}
+  @media(max-width:700px){html{scroll-padding-top:83px}.hero,.section-head,.grid{grid-template-columns:1fr}.section-head{margin-bottom:16px}.print{display:none}.nav a{font-size:.77rem;padding:1px 0}.checks li{grid-template-columns:1fr}}
+  @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  @media print{@page{size:A4;margin:13mm}body{background:white;font-size:10pt}.wrap{width:100%}.top,.hero .results,.results div{background:white!important;color:var(--ink);border-color:var(--line)}.top *{color:var(--ink)!important}.hero{padding:16px 0;grid-template-columns:1.1fr .9fr}.hero h1{font-size:33pt}h2{font-size:19pt}.section{padding:14px 0}.section-head{display:block;margin-bottom:10px}.nav,.filters,.skip,.toplink{display:none!important}.issue[hidden]{display:block!important}.summary,.issue,.artifact,.note,.checks li{break-inside:avoid}.grid{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="top"><div class="wrap">
+  <div class="mast"><span class="brand">SnapPlayer</span><p class="stamp"><time datetime="2026-12-01">2026.12.01</time> · v0.3.0 · ddedc5d</p></div>
+  <div class="hero">
+    <div><p class="kicker">공개 배포 이후 재검증</p><h1>SnapPlayer <span>3차 심층 리뷰</span></h1><p>공개 ZIP과 홈페이지가 열렸고, 일반 자막 내보내기는 원본 SRT와 작업 DB를 보호합니다. 다음 업데이트에서는 영상 병합과 백업에 같은 보호를 적용하고, 설치 중단 후 복구를 끝까지 확인해야 합니다.</p></div>
+    <dl class="results" aria-label="검증 결과 요약">
+      <div><dt>GitHub Release</dt><dd>v0.3.0 <small>다운로드 확인</small></dd></div>
+      <div><dt>공개 소스 ZIP</dt><dd>5.67 MiB <small>해시 일치</small></dd></div>
+      <div><dt>Node 회귀</dt><dd>141 <small>통과</small></dd></div>
+      <div><dt>Windows Python</dt><dd>634 <small>통과 · 2건 생략</small></dd></div>
+    </dl>
+  </div>
+</div></header>
+<nav class="nav" aria-label="리뷰 목차"><div class="wrap"><div class="links"><a href="#fixed">확인된 개선</a><a href="#remaining">남은 문제</a><a href="#public">공개 배포</a><a href="#tests">검증 범위</a></div><button id="print" class="control print" type="button" hidden>인쇄 · PDF</button></div></nav>
+
+<main class="wrap" id="main">
+  <section class="section" id="fixed" aria-labelledby="fixed-title">
+    <div class="section-head"><h2 id="fixed-title">확인된 개선</h2><p>2차에서 보고한 입력을 다시 사용하고, 같은 기능의 주변 경로도 추가로 점검했습니다. <a href="../snapplayer-app-review-2-2026-12-01/index.html">2차 리뷰</a></p></div>
+    <div class="grid">
+      <article class="summary"><h3>교정 재시도와 재번역</h3><p>실패한 원문 교정을 뒤에 대기 중인 번역 교정과 필드별로 합칩니다. 재번역이 끝나기 전에 수동으로 고친 행과 영상 전환 후 도착한 응답도 보호합니다.</p><div class="sources"><a href="../../../tests/test_review_p1_p2_ui.cjs">편집·세션 전환 · 235행</a><a href="../../../tests/test_review_p1_p2_fixes.py">재번역 중 교정 · 610행</a></div></article>
+      <article class="summary"><h3>자막 파일과 원본 보호</h3><p>이전 1행으로 자막 파일을 내보내도 최신 DB 2행과 원본 SRT 해시가 유지됐습니다. 기록 삭제는 기본 백업도 제거합니다. 한국어 SRT 별칭과 이중 트랙 SMI의 재가져오기도 회귀를 통과했습니다.</p><div class="sources"><a href="../../../tests/test_review_p1_p2_fixes.py">내보내기 · 571행, 기록 삭제 · 658행</a><a href="../../../tests/test_review_p1_p2_fixes.py">별칭·SMI · 689행</a></div></article>
+      <article class="summary"><h3>설치 분기와 정리 대상 보호</h3><p>uv 없는 cmd에서 Python 명령이 실제로 가상환경 생성까지 전달됐습니다. 런타임 단계에 실패하면 설치 완료 표식이 남지 않습니다. 빌더는 소스 루트와 사용자 데이터가 있는 대상을 거부합니다.</p><div class="sources"><a href="../../../install_snapplayer.bat">대체 설치·완료 표식 · 51–88행</a><a href="../../../tests/test_dist_packaging.py">정리 대상 보호 · 79행</a></div></article>
+      <article class="summary"><h3>영어 첫 화면과 경량 모델</h3><p>빈 화면의 열기·붙여넣기, 클립보드 설정, 언어 선택 텍스트를 영어로 바꾸는 회귀가 생겼습니다. 경량 E2B만 설치된 상태에서 해당 모델을 선택하는 경로도 확인했습니다.</p><div class="sources"><a href="../../../tests/test_review_p1_p2_ui.cjs">영어 UI · 경량 모델 · 480행</a><a href="../../../ui/modules/i18n.js">언어 적용 코드</a></div></article>
+    </div>
+  </section>
+
+  <section class="section" id="remaining" aria-labelledby="remaining-title">
+    <div class="section-head"><h2 id="remaining-title">남은 문제</h2><p>임시 영상과 DB, Windows 설치 모형으로 확인한 재현 사례입니다. 작업물과 설치에 직접 영향을 주는 P1부터 정리했습니다.</p></div>
+    <div id="filters" class="filters" aria-label="우선순위 필터" hidden><button class="control" data-filter="all" type="button" aria-pressed="true">전체</button><button class="control" data-filter="p1" type="button" aria-pressed="false">P1</button><button class="control" data-filter="p2" type="button" aria-pressed="false">P2</button><output id="count" aria-live="polite">6건</output></div>
+    <div class="grid">
+      <article class="issue" data-rank="p1"><span class="pill p1">P1 · FFmpeg와 SQLite 재현</span><h3>영상 병합이 최신 교정본을 덮어씁니다</h3><p>동일한 예전 1행으로 영상 병합을 요청하자 MP4가 생성됐고, DB가 최신 2행에서 예전 1행으로 바뀌었습니다. 병합은 파일 생성 전에 요청의 자막으로 작업 상태를 교체합니다.</p><p class="next"><b>통과 조건</b>병합용 자막은 파일 출력에만 사용합니다. 병합 성공과 FFmpeg 실패 양쪽에서 최신 DB 행과 교정값이 보존돼야 합니다.</p><div class="sources"><a href="../../../core/service/live/manager.py">병합과 교체 · 761–801행</a><a href="../../../api/routers/player.py">병합 API · 467행</a></div></article>
+      <article class="issue" data-rank="p1"><span class="pill p1">P1 · 파일 순서 고정 재현</span><h3>늦은 백업이 최신 리비전을 되돌립니다</h3><p>같은 작업의 백업 리비전 5를 쓴 뒤 2를 쓰자 디스크에 리비전 2와 예전 자막이 남았습니다. 비교 조건은 이전 JSON의 <code>media.state_key</code>를 읽지만 작성기는 그 값을 넣지 않습니다.</p><p class="next"><b>통과 조건</b>백업에 작업 식별자와 순서 정보를 기록합니다. 같은 세션의 5→2 역순과 앱 재실행 후의 첫 교정을 각각 확인합니다.</p><div class="sources"><a href="../../../core/infra/subtitle/portable_backup.py">JSON 필드와 비교 · 241–296행</a><a href="../../../tests/test_review_p1_p2_fixes.py">동시 쓰기 회귀 · 725행</a></div></article>
+      <article class="issue" data-rank="p1"><span class="pill p1">P1 · 격리 cmd 실행</span><h3>설치 중단 뒤 실행기가 완료 표식을 다시 만듭니다</h3><p>가상환경과 패키지 준비가 끝났다고 모형화하고 외부 런타임 단계만 실패시켰습니다. 첫 설치는 종료 코드 1과 함께 표식을 지웠지만, 다음 시작은 모듈 import가 성공하자 FFmpeg·yt-dlp 점검을 생략하고 표식을 다시 썼습니다.</p><p class="next"><b>통과 조건</b>완료 표식이 없으면 의존성 확인과 외부 런타임 점검을 모두 성공한 뒤 다시 표시합니다.</p><div class="sources"><a href="../../../start_snapplayer.bat">재시작 판정 · 8–22행</a><a href="../../../install_snapplayer.bat">실패·완료 처리 · 84–99행</a></div></article>
+      <article class="issue" data-rank="p2"><span class="pill p2">P2 · 실제 빌드 두 번 실행</span><h3>배포 가이드의 같은 명령을 두 번째 실행하면 실패합니다</h3><p>가이드와 같이 체크아웃 안의 <code>build/</code> 아래로 처음 빌드하면 정상입니다. 다음번 <code>--clean</code>은 정상적으로 생성된 표식이 있어도 소스 하위 경로라는 이유로 거부합니다.</p><p class="next"><b>통과 조건</b>문서가 안내하는 한 경로로 빌드 두 번을 연속 실행합니다. 소스·운영 데이터는 기존 방어 조건으로 보호합니다.</p><div class="sources"><a href="../../DEPLOYMENT.md">빌드 예제 · 29–47행</a><a href="../../../scripts/build_dist.py">보호 조건 · 52–77행</a></div></article>
+      <article class="issue" data-rank="p2"><span class="pill p2">P2 · 임시 JSON 재현</span><h3>기록 삭제 후 자막이 담긴 아카이브가 남습니다</h3><p>자막 입력 모드를 바꿔 <code>clip.substream.saved-….json</code>을 만들었습니다. 기록 삭제는 기본 JSON만 제거했습니다. 아카이브를 찾는 패턴은 <code>clip.saved-*.json</code>입니다.</p><p class="next"><b>통과 조건</b>같은 미디어에 속한 아카이브까지 삭제 범위에 반영하고, 지우지 못한 파일이 있으면 UI에 결과를 표시합니다.</p><div class="sources"><a href="../../../core/infra/subtitle/portable_backup.py">검색 패턴 · 51–89행, 생성 · 313–317행</a></div></article>
+      <article class="issue" data-rank="p2"><span class="pill p2">P2 · 스레드 순서 고정</span><h3>배치 종료 판정 직후에 열린 SSE가 닫힙니다</h3><p>이전 워커의 종료 조건 평가와 실제 구독 종료 사이에 새 항목을 넣고 구독했습니다. 새 구독은 <code>queued</code>를 받고 닫혔고, 이후 두 번째 작업은 실행됐습니다.</p><p class="next"><b>통과 조건</b>종료 조건과 해당 세대 구독의 종료를 함께 처리하고, 다음 세대 구독이 작업 완료까지 진행 상태를 받는지 시험합니다.</p><div class="sources"><a href="../../../core/service/batch_queue_service.py">세대 검사·구독 종료 · 511–523행</a></div></article>
+    </div>
+  </section>
+
+  <section class="section" id="public" aria-labelledby="public-title">
+    <div class="section-head"><h2 id="public-title">공개 배포 확인</h2><p>2차의 공개 자산 0건 상태에서 실제 다운로드 가능한 릴리스로 바뀌었습니다.</p></div>
+    <div class="grid">
+      <article class="artifact"><h3>v0.3.0 ZIP · 184개 파일</h3><p>공개 파일 5,946,684바이트를 직접 받았습니다. ZIP CRC 검사를 통과했고 SHA-256이 GitHub 메타데이터와 일치했습니다. 텍스트 개행·BOM을 정규화한 뒤 동봉 파일을 검토 커밋과 대조했습니다. 빌더의 필수 파일 목록이 모두 들어 있었고, 소스 사본과 비교 가능한 파일은 내용이 일치했습니다.</p><div class="digest">bc150223dd0215be414dd3160ff43ba61dd913b6f8eadac3cf4baf4caed896ef</div><div class="sources"><a href="https://github.com/tlwh1/SnapPlayer/releases/tag/v0.3.0">공개 릴리스</a><a href="https://api.github.com/repos/tlwh1/SnapPlayer/releases/latest">공개 자산 메타데이터</a></div></article>
+      <article class="artifact"><h3>CI와 공개 웹 문서</h3><p>검토 커밋의 GitHub Actions는 성공했습니다. GitHub Pages의 홈페이지, 개인정보처리방침, 약관은 각각 HTTP 200을 반환했습니다.</p><div class="sources"><a href="https://github.com/tlwh1/SnapPlayer/actions/runs/46643062901">GitHub Actions</a><a href="https://tlwh1.github.io/SnapPlayer/">홈</a><a href="https://tlwh1.github.io/SnapPlayer/privacy.html">개인정보</a><a href="https://tlwh1.github.io/SnapPlayer/terms.html">약관</a></div></article>
+    </div>
+  </section>
+
+  <section class="section" id="tests" aria-labelledby="tests-title">
+    <div class="section-head"><h2 id="tests-title">검증 범위</h2><p>커밋 <code>ddedc5d</code>의 별도 사본에서 실행했습니다. 원본 자막·DB 보존 실험에는 합성 데이터만 사용했습니다.</p></div>
+    <ul class="checks">
+      <li><strong>자동 회귀</strong><p>Windows Python 3.12에서 634개 통과, 2개 생략. 모델이 필요한 로컬 OCR·Supertonic 테스트가 생략됐습니다. Node 22에서는 141개가 모두 통과했습니다.</p></li>
+      <li><strong>Chromium</strong><p>Edge 헤드리스에서 합성 MP4 재생, 한국어 SRT 두 줄, 방향키 탐색(1.5초 → 6.5초), 탐색 창 Esc 닫기가 통과했습니다. 자막 피드 3,000행 복원 호출은 한 번의 실행에서 673.5 ms였습니다.</p></li>
+      <li><strong>후속 실측</strong><p>새 Windows PC에서의 네트워크 설치 전체, 실제 Google 계정 동의, GPU 모델의 장시간 더빙 품질은 후속 실측 범위입니다.</p></li>
+    </ul>
+    <div class="note"><p>다음 패키지는 영상 병합·백업·설치 재시도의 P1 세 가지를 통과시키고, 같은 태그에서 만든 ZIP을 검증하면 됩니다.</p></div>
+  </section>
+</main>
+<footer class="foot"><div class="wrap"><p>SnapPlayer 3차 심층 리뷰 · <time datetime="2026-12-01">2026년 12월 1일</time></p><a class="toplink" href="#top">맨 위로 ↑</a></div></footer>
+<script>
+  const controls = document.getElementById('filters');
+  const filters = [...controls.querySelectorAll('button')];
+  const issues = [...document.querySelectorAll('.issue')];
+  const count = document.getElementById('count');
+  controls.hidden = false;
+  for (const button of filters) {
+    button.addEventListener('click', () => {
+      const rank = button.dataset.filter;
+      for (const peer of filters) peer.setAttribute('aria-pressed', String(button === peer));
+      for (const issue of issues) issue.hidden = rank !== 'all' && issue.dataset.rank !== rank;
+      count.textContent = `${issues.filter(issue => !issue.hidden).length}건`;
+    });
+  }
+  const print = document.getElementById('print');
+  print.hidden = false;
+  print.addEventListener('click', () => window.print());
+</script>
+</body>
+</html>

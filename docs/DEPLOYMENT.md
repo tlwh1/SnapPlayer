@@ -70,7 +70,7 @@ robocopy build\dist_stage D:\SnapPlayer /E /XD .venv data __pycache__
 
 | CI Job | 실행 환경 | 검증 항목 |
 | :--- | :--- | :--- |
-| **`Frontend JS Syntax & Node UI Tests`** | `ubuntu-latest`, Node 22 | `ui/*.js`, `ui/modules/*.js` 전수 `node --check` + `node --test tests/*.cjs` (149개 UI 단위 테스트) |
+| **`Frontend JS Syntax & Node UI Tests`** | `ubuntu-latest`, Node 22 | `ui/*.js`, `ui/modules/*.js` 전수 `node --check` + `node --test tests/*.cjs` (프론트엔드 UI 단위 테스트 일체) |
 | **`Windows Python, Wheel Packaging & Browser E2E`** | `windows-latest`, Python 3.12, `HF_HUB_OFFLINE=1` | `choco install ffmpeg`, `pip install -e .[dev]`, `python -m pytest -q --tb=short` (Wheel 격리 기동, 클린 배포 빌드, Chromium CDP Core E2E 및 전체 백엔드 회귀 테스트) |
 
 로컬에서 CI와 동일한 오프라인 조건으로 사전 검증하려면:

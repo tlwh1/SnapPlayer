@@ -4,8 +4,13 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
+| [SnapPlayer v0.5.0 심층 리뷰 (2026-12-02)](snapplayer-v0.5.0-deep-review-2026-12-02/index.html) | 2026-12-02 | `v0.5.0` YouTube 공식 더빙·자막 선택창, 무모델/트랙 필터, 내보내기 정합성, HUD 포커스·혼용 언어 판별 심층 리뷰 (`v0.5.1` 패치 반영) |
 | [SnapPlayer 번역·더빙 효율화 및 저비용 아키텍처 심층 보고서 (2026-12-02)](dubbing-translation-efficiency-2026-12-02/index.html) | 2026-12-02 | 현행 번역·더빙 방식 비평, 영어 5개 장르 실측 기반 자원 소비 해부, 최신 논문(Isochronous NMT·IndexTTS2·Supertonic·Dub-S2ST·RouteLLM)·오픈소스(VideoLingo·KrillinAI·pyvideotrans·open-dubbing) 비교 및 절감 로드맵 |
 | [SnapPlayer 다국어 자막 번역 실측 리포트 (2026-12-02)](snapplayer-multilingual-2026-12-02/index.html) | 2026-12-02 | YouTube 5편·8개 번역 방향 실측, 4줄 vs 1줄 묶음 비교 및 다국어 정렬·공통 검수·일본어 말투 개선 우선순위 |
+| [SnapPlayer 공개 제품 평가 · v0.3.1 (2026-12-01)](snapplayer-product-review-2026-12-01/index.html) | 2026-12-01 | 첫 사용자 온보딩·README·설치 경험 기준 공개 제품 평가 리포트 (`v0.3.2` 온보딩 개편 반영) |
+| [SnapPlayer 4차 재검증 (2026-12-01)](snapplayer-app-review-4-2026-12-01/index.html) | 2026-12-01 | 1~3차 심층 리뷰 조치 항목 4차 재검증 리포트 |
+| [SnapPlayer 3차 심층 리뷰 (2026-12-01)](snapplayer-app-review-3-2026-12-01/index.html) | 2026-12-01 | 아키텍처·백엔드·UI 일관성 3차 심층 리뷰 리포트 |
+| [SnapPlayer 2차 심층 리뷰 (2026-12-01)](snapplayer-app-review-2-2026-12-01/index.html) | 2026-12-01 | 실시간 파이프라인·동시성·UX 2차 심층 리뷰 리포트 |
 | [SnapPlayer 앱 종합 검수 리포트 (2026-12-01)](snapplayer-app-review-2026-12-01/index.html) | 2026-12-01 | 앱 전반 UX·파이프라인·일관성·기능 종합 검수 결과 |
 | [SnapPlayer 앱 검수 리포트 (2026-11-24)](snapplayer-app-review-2026-11-24/index.html) | 2026-11-24 | UI/UX·실시간 파이프라인 개선 항목 및 검증 기록 |
 | [P4-D·P3.1 감사·V1 Chrome 검증·UI 토글 및 RC 준비 보고서](p4d-rc-2026-11-25/report.md) | 2026-11-25 | 일본어 청크 경계(`血\|液`·`料理\|って`) 해소, P3.1 통계·배속 상한(`1.58x`)·의역 감시 정합성, 실제 Chrome WebAudio 검증·청취 샘플·UI 독립 토글·RC 계획 |

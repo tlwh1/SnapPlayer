@@ -25,11 +25,11 @@
 
 Most tools stop at exporting a static `.srt` file. **SnapPlayer keeps watching, fixing, listening, and exporting in one desktop window:**
 
-- **Watch & Navigate by Sentence**: Bilingual/monolingual subtitle overlays (`C` / `B` hotkeys), auto-scrolling live transcript feed, click-any-line seek, `A-B` shadowing loops, and persistent chapter timelines.
+- **Watch & Navigate by Sentence**: Bilingual/monolingual subtitle overlays (`C` / `B`), unified 2-row responsive player deck (stays strictly 2 rows down to minimum window width), floating fullscreen sidebar, middle-click fullscreen toggle, `A-B` shadowing loops (`[`/`]`/`N`), `Z`/`X`/`S` speed hotkeys, and persistent chapter timelines.
 - **Edit Inline While Watching**: Fix a mistranslation or speaker tag right in the transcript panel. Edits save immediately to SQLite plus a portable `.substream.json` sidecar next to your video, and export cleanly to `.srt`, `.smi`, or lossless muxed `.mp4`/`.mkv`.
 - **Listen with AI Dubbing + Original BGM**: Turn on local Korean TTS dubbing (`Supertonic-3` CPU ONNX, `Edge-TTS`, `Qwen3-TTS`, or `IndexTTS 2.5`) while real-time WebAudio filters and `HTDemucs v4` vocal separation keep the background music intact.
 - **Extract Hard-Coded Subtitles (30fps OCR)**: Turn burned-in video subtitles into dual-language `.smi` (`KRCC`+`ENCC`) or `.srt` tracks using local `RapidOCR` or a VLM endpoint.
-- **Browse YouTube & Subscriptions Safely**: Stream YouTube via `hls.js`, view localized titles, or optionally sign in via read-only Google OAuth PKCE (tokens encrypted locally on Windows DPAPI — zero developer server).
+- **Browse YouTube & Subscriptions Safely**: Stream YouTube via `hls.js`, automatically choose between official creator captions/dubbed audio tracks and local AI generation (`D`/`V` hotkeys for AI dubbing & vocal separation), view localized titles, or optionally sign in via read-only Google OAuth PKCE (tokens encrypted locally on Windows DPAPI — zero developer server).
 
 <details>
 <summary><strong>Preview More Screens (Quick Profile · Settings · AI Dubbing · Saved Jobs)</strong></summary>

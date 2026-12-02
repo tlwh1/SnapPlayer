@@ -5,6 +5,14 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## [Unreleased]
+
+### 개선 (Improved)
+- **최소 폭·좁은 화면 플레이어 하단 2단 컨트롤 데크 고정 및 우선순위 기반 축소** ([`ui/style.css`](ui/style.css), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`scripts/browser_e2e_smoke.mjs`](scripts/browser_e2e_smoke.mjs), [`tests/test_ui_live_work.cjs`](tests/test_ui_live_work.cjs)):
+  - `@container video-stage` 5단계(`940/780/680/540/430px`) 우선순위별 아이콘·캡슐 축소, 볼륨 슬라이더 상단 호버 팝오버 전환, 2단 데크(`#liveStageActions` · `#playerBottomToolbar`) `flex-wrap: nowrap` 고정으로 최소 창 폭(`1000×660`) 및 좁은 폭(`820×660`)·스플리터 축소 시에도 항상 2줄을 유지합니다.
+
+---
+
 ## [0.5.1] - 2026-12-02
 
 ### 수정 (Fixed)
@@ -24,7 +32,7 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 ### 추가 (Added)
 - **유튜브 공식 더빙·유튜버 제작 자막 감지 및 미처리/직접 생성 선택 모달** ([`core/infra/media/youtube_formats.py`](core/infra/media/youtube_formats.py), [`core/infra/media/youtube_resolver.py`](core/infra/media/youtube_resolver.py), [`core/infra/subtitle/extractor.py`](core/infra/subtitle/extractor.py), [`api/routers/media.py`](api/routers/media.py), [`api/routers/player.py`](api/routers/player.py), [`ui/app.js`](ui/app.js)):
   - 목표 언어의 유튜브 다국어 공식 더빙(`dubbed_audio_tracks`, `/api/media/youtube-audio?audio_lang=`) 및 자동 생성 자막을 제외한 유튜버 제작 공식 자막(`subtitles`, `prefer_target_subtitle`)이 감지되면 **유튜브 공식 그대로(미처리) 재생** 또는 **앱에서 직접 AI 생성**을 선택하는 모달을 제공합니다.
-- **플레이어 2단 슬림 통합 데크 & 풀화면 플로팅 사이드바·즉시 전환 HUD** ([`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`ui/styles/player.css`](ui/styles/player.css)):
+- **플레이어 2단 슬림 통합 데크 & 풀화면 플로팅 사이드바·즉시 전환 HUD** ([`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`ui/style.css`](ui/style.css)):
   - 기본/와이드/풀화면 공용 2단 컨트롤 데크(재생바·더빙·보컬제거 통합 캡슐·화질·배속·반복/쉐도잉·사이드바 토글)로 재구성하고, 초기화면(기본/와이드)에서도 하단 컨트롤 바가 상시 노출되어 설정 상태를 즉시 확인할 수 있습니다.
   - 풀화면에서 우측 사이드바를 영상/자막 축소 없는 오버레이 플로팅으로 전환하고, 우측 벽 호버 호출과 하단 컨트롤 HUD 간 지연·슬라이드 없는 즉시(Instant) 상호 배타 전환을 구현했습니다.
 - **마우스 휠 클릭 풀화면 전환 & 실용 단축키 6종·단축키 허브 개편** ([`ui/app.js`](ui/app.js), [`ui/index.html`](ui/index.html)):
@@ -39,7 +47,7 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 ## [0.4.0] - 2026-12-02
 
 ### 추가 (Added)
-- **다국어 혼용(`mixed`) 모드 및 Windows 시스템 언어 연동 자동 출력** ([`core/service/live_player_service.py`](core/service/live_player_service.py), [`core/service/pipeline_service.py`](core/service/pipeline_service.py), [`core/service/translation_helper.py`](core/service/translation_helper.py), [`core/infra/translation/pipeline_variants.py`](core/infra/translation/pipeline_variants.py)):
+- **다국어 혼용(`mixed`) 모드 및 Windows 시스템 언어 연동 자동 출력** ([`core/service/live_player_service.py`](core/service/live_player_service.py), [`core/service/pipeline_service.py`](core/service/pipeline_service.py), [`core/service/translation_helper.py`](core/service/translation_helper.py), [`core/infra/translation/language_profiles.py`](core/infra/translation/language_profiles.py)):
   - 다국어 혼용 영상에서 세그먼트별 언어를 판별해 목표 언어와 동일한 구간은 번역기를 거치지 않고 선택적으로 패스스루하며, Windows 시스템 로케일과 연동된 자동 출력 언어 선택 및 일본어·중국어·프랑스어 등 다국어 공통/언어별 파이프라인 분리를 구현했습니다.
 - **영·일 단문 `O(1)` 번역 바이패스 & 유휴 GPU VRAM 자동 회수 (`gpu_idle_reclaimer`)** ([`core/infra/translation/short_utterance_bypass.py`](core/infra/translation/short_utterance_bypass.py), [`core/service/gpu_idle_reclaimer.py`](core/service/gpu_idle_reclaimer.py)):
   - 고빈도 감탄사/단문(전각 부호 `？/！/～`·존대/반말·용어집 가드 포함)을 LLM 큐 없이 `0ms` 즉시 치환하고, 동일 언어·무발화 구간에서는 `llama-server` 기동을 지연하며 유휴 GPU 모델(보조 `60s` / 주력 `180s`)을 자동 회수합니다.

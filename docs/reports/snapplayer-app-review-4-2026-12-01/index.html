@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="SnapPlayer 4차 재검증. 3차 재현 6건, 포터블 백업 경합, v0.3.0 공개 ZIP을 확인했습니다.">
+  <title>SnapPlayer 4차 재검증 · 2026.12.01</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f6f4ec;
+      --ink: #242a2a;
+      --muted: #4c595a;
+      --navy: #172b36;
+      --blue: #d0f0f3;
+      --teal: #175c59;
+      --line: #d6d9d1;
+      --box: #fffdf7;
+      --green-bg: #e2f0e8;
+      --mono: 'Cascadia Mono', Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 62px; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.68 'Segoe UI','Apple SD Gothic Neo','Malgun Gothic',sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+    h1, h2, h3, p, dd { margin: 0; }
+    h1, h2, h3 { line-height: 1.25; letter-spacing: -.04em; }
+    h2 { font-size: clamp(1.75rem, 4.1vw, 2.65rem); }
+    h3 { font-size: 1.15rem; }
+    a { color: var(--teal); text-underline-offset: .24em; }
+    a:focus-visible { outline: 3px solid #a26524; outline-offset: 3px; }
+    code { font: .85em var(--mono); }
+    .wrap { width: min(1080px, calc(100% - clamp(32px, 8vw, 100px))); margin-inline: auto; }
+    .skip { position: absolute; z-index: 6; inset: 8px auto auto 8px; background: white; padding: 8px 14px; transform: translateY(-150%); }
+    .skip:focus { transform: none; }
+    .top { background: var(--navy); color: white; }
+    .mast { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 15px 0; border-bottom: 1px solid #4d6671; }
+    .mast b { white-space: nowrap; }
+    .mast span { font: .78rem/1.4 var(--mono); text-align: right; color: #d4e7ec; }
+    .hero { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(0,.75fr); gap: clamp(18px, 5vw, 66px); align-items: center; padding: clamp(40px,6.9vw,85px) 0 clamp(36px,5vw,65px); }
+    .hero h1 { font-size: clamp(2.55rem,6.3vw,5.3rem); letter-spacing: -.065em; line-height: 1.01; }
+    .hero h1 span { display: block; color: var(--blue); font-size: .77em; margin-top: 8px; }
+    .hero p { max-width: 56ch; margin-top: 17px; color: #e5eef0; }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr; margin: 0; gap: 1px; background: #526b75; border: 1px solid #526b75; border-radius: 11px; overflow: hidden; }
+    .metrics div { padding: clamp(13px, 2.3vw, 23px); background: #203943; }
+    .metrics dt { font-size: .79rem; color: #d6e9ed; }
+    .metrics dd { color: var(--blue); font-size: clamp(1.2rem,2.6vw,1.9rem); font-weight: 770; line-height: 1.28; margin-top: 4px; }
+    .nav { position: sticky; top: 0; z-index: 3; border-bottom: 1px solid var(--line); background: var(--paper); }
+    .nav .wrap { display: flex; flex-wrap: wrap; gap: 1px 20px; padding-block: 11px; }
+    .nav a { text-decoration: none; font-size: .85rem; color: var(--ink); font-weight: 720; }
+    .nav a:hover { text-decoration: underline; }
+    .section { padding-block: clamp(31px, 5vw, 57px); border-bottom: 1px solid var(--line); }
+    .section-head { display: grid; grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); align-items: end; gap: 7px 24px; margin-bottom: 20px; }
+    .section-head p, .row p, .card p { color: var(--muted); }
+    .rows { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); }
+    .row { display: grid; grid-template-columns: minmax(0,.45fr) minmax(0,1.55fr); gap: 4px 24px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+    .row h3 { display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; margin-top: 2px; font-size: .99rem; }
+    .pill { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--green-bg); color: var(--teal); font-size: .71rem; font-weight: 760; }
+    .p1 { background: #f8e6df; color: #8b3b34; }
+    .p2 { background: #f6ead6; color: #764b1b; }
+    .grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+    .card { background: var(--box); border: 1px solid var(--line); border-radius: 9px; padding: clamp(15px,2.2vw,23px); }
+    .card h3 { margin: 7px 0; }
+    .card .next { margin-top: 9px; color: var(--ink); font-size: .91rem; }
+    .next b { display: block; font-size: .8rem; color: var(--teal); }
+    .source { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 1px 11px; font-size: .76rem; }
+    .callout { margin-top: 13px; padding: 12px 15px; border-left: 4px solid var(--teal); border-radius: 0 7px 7px 0; background: var(--green-bg); }
+    .hash { margin-top: 8px; font: .78rem/1.6 var(--mono); overflow-wrap: anywhere; }
+    .foot { font-size: .82rem; color: var(--muted); padding: 17px 0 30px; }
+    @media (max-width: 680px) {
+      .hero, .section-head, .row, .grid { grid-template-columns: 1fr; }
+      .nav .wrap { gap: 0 13px; }
+      .nav a { font-size: .76rem; }
+      .row { padding-block: 9px; }
+    }
+    @media print {
+      @page { size: A4; margin: 13mm; }
+      body { background: white; font-size: 10pt; }
+      .wrap { width: 100%; }
+      .top, .metrics div { background: white; }
+      .top * { color: var(--ink) !important; }
+      .hero { padding: 13px 0; grid-template-columns: 1.2fr .8fr; }
+      .hero h1 { font-size: 32pt; }
+      .section { padding: 13px 0; }
+      .nav,.skip { display:none; }
+      .card,.row,.callout { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <header class="top"><div class="wrap">
+    <div class="mast"><b>SnapPlayer</b><span><time datetime="2026-12-01">2026.12.01</time> · 2ce1a5b</span></div>
+    <div class="hero">
+      <div><h1>SnapPlayer <span>4차 재검증</span></h1><p>3차의 여섯 재현 조건을 모두 통과했습니다. 공개 ZIP에도 수정 커밋이 반영됐습니다. 저장 시점을 엇갈리게 하자 오래된 자막이 최신 포터블 백업을 덮는 경우가 남았습니다.</p></div>
+      <dl class="metrics" aria-label="검증 요약"><div><dt>3차 재현 조건</dt><dd>6 / 6</dd></div><div><dt>공개 ZIP 파일 일치</dt><dd>184 / 184</dd></div><div><dt>로컬 Node</dt><dd>142 통과</dd></div><div><dt>로컬 Python</dt><dd>637 통과</dd></div></dl>
+    </div>
+  </div></header>
+  <nav class="nav" aria-label="목차"><div class="wrap"><a href="#rechecks">6건 재시험</a><a href="#remaining">남은 문제</a><a href="#release">공개 배포</a><a href="#tests">테스트 결과</a></div></nav>
+  <main class="wrap" id="main">
+    <section class="section" id="rechecks" aria-labelledby="rechecks-title">
+      <div class="section-head"><h2 id="rechecks-title">3차 사례 재시험</h2><p>같은 입력과 실패 조건을 격리된 사본에서 다시 실행했습니다. <a href="../snapplayer-app-review-3-2026-12-01/index.html">3차 리뷰</a></p></div>
+      <ul class="rows">
+        <li class="row"><h3>영상 병합 <span class="pill">통과</span></h3><p>예전 1행을 사용해 실제 FFmpeg MP4를 생성했습니다. 손상된 입력으로 실패도 일으켰고, 두 경우 모두 DB의 최신 2행이 그대로였습니다.</p></li>
+        <li class="row"><h3>백업 리비전 <span class="pill">통과</span></h3><p>같은 세션의 5→2 기록은 5를 유지했습니다. 새 세션의 첫 리비전 1 저장도 성공했습니다.</p></li>
+        <li class="row"><h3>설치 복구 <span class="pill">통과</span></h3><p>격리 cmd에서 가상환경과 패키지 단계를 모형화했습니다. 외부 런타임 설치 및 재시도가 실패하면 완료 표식이 생기지 않았고, 성공 뒤에만 생성됐습니다.</p></li>
+        <li class="row"><h3>배포 빌드 반복 <span class="pill">통과</span></h3><p><code>build/</code> 아래 같은 대상으로 클린 빌드를 두 번 실행했습니다. 두 빌드 모두 184개 파일을 만들었고, 소스 루트 거부 조건도 확인했습니다.</p></li>
+        <li class="row"><h3>아카이브 삭제 <span class="pill">통과</span></h3><p>일반 이름의 영상에서 기본 JSON과 아카이브가 함께 삭제됐습니다. 잠긴 파일을 API와 UI에 알리는 회귀도 통과했습니다.</p></li>
+        <li class="row"><h3>배치 SSE <span class="pill">통과</span></h3><p>이전 워커가 구독을 닫는 동안 추가 요청은 대기했습니다. 새 구독은 <code>running</code>부터 두 항목의 완료까지 받았습니다.</p></li>
+      </ul>
+      <div class="source"><a href="../../../tests/test_review_p1_p2_fixes.py">백엔드 회귀 · 809행 이후</a><a href="../../../tests/test_review_p1_p2_ui.cjs">삭제 실패 안내 · 508행</a><a href="../../../tests/test_dist_packaging.py">배포 반복·설치 계약</a></div>
+    </section>
+
+    <section class="section" id="remaining" aria-labelledby="remaining-title">
+      <div class="section-head"><h2 id="remaining-title">남은 문제</h2><p>이전 테스트를 통과한 뒤 저장 순서와 파일명을 바꿔 새로 재현한 두 건입니다.</p></div>
+      <div class="grid">
+        <article class="card"><span class="pill p1">P1 · 포터블 백업</span><h3>예전 자막이 최신 리비전 번호를 달고 저장됩니다</h3><p>첫 저장이 DB에 1행을 기록한 직후 백업을 대기시켰습니다. 두 번째 저장이 DB와 백업에 2행을 기록한 뒤 첫 저장을 재개하자, 백업은 리비전 2인 채로 1행으로 돌아갔습니다. DB는 최신 2행을 유지했습니다.</p><p class="next"><b>통과 조건</b>자막 데이터와 버전을 같은 락 구간에서 캡처합니다. 첫 저장을 나중에 완료시켜도 백업의 최신 두 행이 남아야 합니다.</p><div class="source"><a href="../../../core/service/live/state_persistence.py">버전 캡처와 백업 호출 · 302–352행, 362–384행</a><a href="../../../core/infra/subtitle/portable_backup.py">리비전 비교 · 302–317행</a></div></article>
+        <article class="card"><span class="pill p2">P2 · 기록 삭제</span><h3>대괄호가 들어간 영상의 자막 아카이브가 남습니다</h3><p><code>clip [1080p].mp4</code>의 기본 JSON과 아카이브를 생성하고 삭제했습니다. 기본 파일만 지워졌고 아카이브가 남았습니다. 파일명의 대괄호가 경로 검색 패턴으로 해석됩니다.</p><p class="next"><b>통과 조건</b>영상 파일명은 리터럴로 비교합니다. 대괄호가 있는 영상에서도 기본 백업과 아카이브를 찾아야 하며, 같은 폴더의 다른 영상은 영향을 받지 않아야 합니다.</p><div class="source"><a href="../../../core/infra/subtitle/portable_backup.py">아카이브 검색 · 75–90행</a></div></article>
+      </div>
+    </section>
+
+    <section class="section" id="release" aria-labelledby="release-title">
+      <div class="section-head"><h2 id="release-title">공개 배포</h2><p>공개 <code>v0.3.0</code> 태그는 <code>2ce1a5b</code>를 가리킵니다. 해당 커밋의 GitHub Actions 실행은 성공했습니다.</p></div>
+      <div class="card"><h3>새로 받은 ZIP과 로컬 빌드의 내용 일치</h3><p>5,947,303바이트를 직접 다운로드했습니다. SHA-256과 ZIP CRC를 확인했고, 줄바꿈과 BOM을 정규화한 뒤 같은 커밋의 로컬 빌드와 대조한 파일 184개의 내용이 모두 일치했습니다.</p><p class="hash">2948dc7c6201fbc5ae9adcb84f75c618d4ab1988ba23f6eec8bc91dd125158ad</p><div class="source"><a href="https://github.com/tlwh1/SnapPlayer/releases/tag/v0.3.0">공개 릴리스</a><a href="https://github.com/tlwh1/SnapPlayer/actions/runs/46647258398">검토 커밋 CI</a></div></div>
+      <div class="callout"><p>3차 때 받은 ZIP과 이번 ZIP은 같은 릴리스 이름을 사용하지만 해시가 다릅니다. 다음 수정본을 <code>v0.3.1</code>로 배포하면 사용자가 가진 설치본을 버전으로 구분할 수 있습니다.</p></div>
+    </section>
+
+    <section class="section" id="tests" aria-labelledby="tests-title">
+      <div class="section-head"><h2 id="tests-title">테스트 결과</h2><p>Windows의 별도 소스 사본과 임시 영상·DB를 사용했습니다.</p></div>
+      <div class="grid">
+        <article class="card"><h3>로컬 전체 회귀</h3><p>Node 142개 모두 통과. Python 637개 통과, 2개 생략, 1개 실패였습니다. 실패는 Windows 프로세스 종료 테스트가 임시 JSON을 읽는 구간에서 발생했습니다. 이 항목을 포함한 25개 집중 재실행은 모두 통과했습니다.</p><div class="source"><a href="../../../tests/test_managed_process.py">임시 JSON 읽기 · 65행, 99–106행</a></div></article>
+        <article class="card"><h3>확인 환경</h3><p>합성 MP4와 FFmpeg, 실제 cmd에서의 설치 제어 흐름, 공개 ZIP을 확인했습니다. 새 PC에서의 실제 패키지 다운로드 및 WebView2 실행은 후속 실측 범위입니다.</p></article>
+      </div>
+    </section>
+  </main>
+  <footer class="foot"><div class="wrap">SnapPlayer 4차 재검증 · <time datetime="2026-12-01">2026년 12월 1일</time> · 2ce1a5b</div></footer>
+</body>
+</html>
