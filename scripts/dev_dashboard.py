@@ -35,7 +35,7 @@ DEFAULT_REPO = "tlwh1/SnapPlayer"
 DEFAULT_PAGES_URL = "https://tlwh1.github.io/SnapPlayer/"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 4988
-DEFAULT_OPS_DIR = Path(os.environ.get("SNAPPLAYER_OPS_DIR") or r"D:\SnapPlayer")
+DEFAULT_OPS_DIR = Path(os.environ.get("SNAPPLAYER_OPS_DIR") or str(ROOT_DIR))
 
 
 def _find_gh_bin() -> Optional[str]:
@@ -391,11 +391,8 @@ def build_snapshot(
 
 def run_quick_local_checks(root_dir: Path = ROOT_DIR) -> dict[str, Any]:
     """개발자가 대시보드 버튼으로 즉시 실행할 수 있는 빠른 오프라인 점검(Node + 패키징)을 수행합니다."""
-    py_exe = (
-        str(DEFAULT_OPS_DIR / ".venv" / "Scripts" / "python.exe")
-        if (DEFAULT_OPS_DIR / ".venv" / "Scripts" / "python.exe").is_file()
-        else sys.executable
-    )
+    ws_py = root_dir / ".venv" / "Scripts" / "python.exe"
+    py_exe = str(ws_py) if ws_py.is_file() else sys.executable
     node_code, node_out, node_err = _run_cmd(["node", "--test", "tests/*.cjs"], cwd=root_dir, timeout=45.0)
     py_code, py_out, py_err = _run_cmd(
         [py_exe, "-m", "pytest", "tests/test_dist_packaging.py", "tests/test_dev_dashboard.py", "-q"],
@@ -734,11 +731,10 @@ def render_dashboard_html(snapshot: Optional[dict[str, Any]] = None) -> str:
 
     function buildCommands(ver) {{
       return [
-        ["전체 Python 테스트 실행", String.raw`$env:HF_HUB_OFFLINE='1'; D:\\SnapPlayer\\.venv\\Scripts\\python.exe -m pytest -q --tb=short`],
+        ["전체 Python 테스트 실행", String.raw`$env:HF_HUB_OFFLINE='1'; .venv\\Scripts\\python.exe -m pytest -q --tb=short`],
         ["UI 테스트 실행 (Node)", String.raw`node --test tests\\*.cjs`],
-        ["새 배포 ZIP 만들기 (v" + ver + ")", String.raw`D:\\SnapPlayer\\.venv\\Scripts\\python.exe scripts\\build_dist.py --target build\\SnapPlayer-v` + ver + String.raw`-stage --clean --zip build\\SnapPlayer-v` + ver + String.raw`-win64-src.zip --no-oauth`],
-        ["내 PC(D:\\SnapPlayer) 최신 반영", String.raw`robocopy "build\\SnapPlayer-v` + ver + String.raw`-stage" "D:\\SnapPlayer" /MIR /XD .venv data __pycache__ /XF youtube-account.dpapi youtube-oauth-client.json`],
-        ["PC 그래픽카드·도구 진단", String.raw`D:\\SnapPlayer\\.venv\\Scripts\\python.exe cli.py --diagnose`],
+        ["새 배포 ZIP 만들기 (v" + ver + ")", String.raw`.venv\\Scripts\\python.exe scripts\\build_dist.py --target build\\SnapPlayer-v` + ver + String.raw`-stage --clean --zip build\\SnapPlayer-v` + ver + String.raw`-win64-src.zip --no-oauth`],
+        ["PC 그래픽카드·도구 진단", String.raw`.venv\\Scripts\\python.exe cli.py --diagnose`],
       ];
     }}
 

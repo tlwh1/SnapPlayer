@@ -3527,7 +3527,7 @@ function getShortLocalModelLabel(modelId) {
   };
   if (map[id]) return map[id];
   const optText = el("playerLocalLlmModel")?.selectedOptions?.[0]?.textContent?.split("(")[0]?.trim();
-  return optText || id || "로컬 LLM";
+  return optText || id || _tr("model.localLlmDefault", "로컬 LLM");
 }
 
 function findCatalogModelById(modelId) {
@@ -3563,22 +3563,29 @@ function _applyInstallBadgeToButton(btn, installedState, modelTitle = "", needsR
     }
     badge.classList.toggle("is-installed", isInstalled);
     badge.classList.toggle("is-uninstalled", !isInstalled);
-    badge.textContent = isInstalled ? "설치됨" : needsRuntime ? "런타임 미설치" : "미설치";
+    badge.textContent = isInstalled
+      ? _tr("model.badge.installed", "설치됨")
+      : needsRuntime
+      ? _tr("model.badge.runtimeMissing", "런타임 미설치")
+      : _tr("model.badge.uninstalled", "미설치");
   } else if (badge) {
     badge.remove();
   }
 
+  const displayTitle = modelTitle || _tr("model.genericName", "모델");
   if (needsRuntime) {
-    btn.title = `${modelTitle} 모델 다운로드 완료 · Qwen3-TTS 런타임 필요`;
+    btn.title = _tr("model.badge.titleRuntime", "{title} 모델 다운로드 완료 · Qwen3-TTS 런타임 필요", { title: displayTitle });
   } else if (!isInstalled) {
-    btn.title = `${modelTitle || "모델"} 미설치 · 클릭 시 모델 관리에서 설치할 수 있습니다`;
+    btn.title = _tr("model.badge.titleMissing", "{title} 미설치 · 클릭 시 모델 관리에서 설치할 수 있습니다", { title: displayTitle });
   } else if (modelTitle) {
-    btn.title = `${modelTitle} (설치됨)`;
+    btn.title = _tr("model.badge.titleInstalled", "{title} (설치됨)", { title: modelTitle });
   }
 }
 
 function syncModelInstallBadges() {
   const hasCatalog = Boolean(state.modelsData && Array.isArray(state.modelsData.models));
+  const locTitle = (meta, fallback) =>
+    (meta && window.SnapI18n?.localizeModel ? window.SnapI18n.localizeModel(meta).title : meta?.title) || fallback;
 
   // 1) 번역 프로필 버튼 (빠른 팝오버 + 설정 모달 STEP 2 공통)
   document.querySelectorAll("[data-translation-profile]").forEach((btn) => {
@@ -3590,7 +3597,7 @@ function syncModelInstallBadges() {
     }
     const meta = findCatalogModelById(preset.modelId);
     const installed = meta ? meta.installed !== false : null;
-    _applyInstallBadgeToButton(btn, installed, meta?.title || preset.modelId);
+    _applyInstallBadgeToButton(btn, installed, locTitle(meta, preset.modelId));
   });
 
   // 2) 언어 · ASR 프리셋 버튼 (Parakeet v3 등 미설치 구분)
@@ -3602,7 +3609,7 @@ function syncModelInstallBadges() {
     }
     const meta = findCatalogModelByPreset(presetId);
     const installed = meta ? meta.installed !== false : null;
-    _applyInstallBadgeToButton(btn, installed, meta?.title || presetId);
+    _applyInstallBadgeToButton(btn, installed, locTitle(meta, presetId));
   });
 
   // 3) 스피커 TTS 엔진 버튼 (Qwen3 / Qwen3 클론 로컬 모델 미설치 구분)
@@ -3619,7 +3626,7 @@ function syncModelInstallBadges() {
     const meta = findCatalogModelByPreset(eng);
     const installed = meta ? meta.installed !== false && meta.runtime_ready !== false : null;
     const needsRuntime = Boolean(meta?.installed && meta.runtime_ready === false);
-    _applyInstallBadgeToButton(btn, installed, meta?.title || eng, needsRuntime);
+    _applyInstallBadgeToButton(btn, installed, locTitle(meta, eng), needsRuntime);
   });
 
   updateQuickProfileChipText();
@@ -3965,7 +3972,11 @@ function applyTranslationProfile(profileId) {
   if (!preset) return;
   const modelMeta = findCatalogModelById(preset.modelId);
   if (modelMeta && modelMeta.installed === false) {
-    showToast(`${preset.toastTitle} — 미설치 모델`, "모델 관리 창에서 먼저 다운로드한 뒤 선택해 주세요.", true);
+    showToast(
+      _tr("modelMgr.uninstalledToastTitle", "{title} — 미설치 모델", { title: preset.toastTitle }),
+      _tr("modelMgr.uninstalledToastBody", "모델 관리 창에서 먼저 다운로드한 뒤 선택해 주세요."),
+      true
+    );
     closeAllToolbarDropdowns();
     if (typeof openModelManagerModal === "function") {
       openModelManagerModal();
@@ -4049,7 +4060,8 @@ function renderAutoRoutingBar() {
 
 function updatePlayerPresetDescription() {
   const key = el("playerAsrPreset")?.value;
-  const info = state.presets[key];
+  const rawInfo = state.presets[key];
+  const info = rawInfo && window.SnapI18n?.localizeAsrPreset ? window.SnapI18n.localizeAsrPreset(key, rawInfo) : rawInfo;
   const descEl = el("playerPresetDesc");
   if (descEl) {
     descEl.textContent = info ? info.description : "";
@@ -4060,21 +4072,21 @@ function updatePlayerPresetDescription() {
     if (info) {
       const specs = [];
       if (info.recommended !== false) {
-        specs.push({ text: "추천 프리셋", cls: "pill ok" });
+        specs.push({ text: _tr("preset.spec.recommended", "추천 프리셋"), cls: "pill ok" });
       }
       specs.push(
         info.word_timestamps !== false
-          ? { text: "단어 단위 정밀 싱크", cls: "pill ok" }
-          : { text: "문장 단위 싱크", cls: "pill" }
+          ? { text: _tr("preset.spec.wordSync", "단어 단위 정밀 싱크"), cls: "pill ok" }
+          : { text: _tr("preset.spec.sentSync", "문장 단위 싱크"), cls: "pill" }
       );
       const modelMeta = getModelMetaByPresetMap().get(key);
       if (modelMeta) {
         if (modelMeta.download_state === "downloading") {
-          specs.push({ text: "모델 다운로드 중", cls: "pill warn" });
+          specs.push({ text: _tr("preset.spec.downloading", "모델 다운로드 중"), cls: "pill warn" });
         } else if (modelMeta.installed) {
-          specs.push({ text: `설치됨 (${modelMeta.installed_gb} GB)`, cls: "pill ok" });
+          specs.push({ text: _tr("preset.spec.installedGb", "설치됨 ({gb} GB)", { gb: modelMeta.installed_gb }), cls: "pill ok" });
         } else {
-          specs.push({ text: `미설치 · 자동다운로드 (~${modelMeta.approx_gb} GB)`, cls: "pill warn" });
+          specs.push({ text: _tr("preset.spec.missingGb", "미설치 · 자동다운로드 (~{gb} GB)", { gb: modelMeta.approx_gb }), cls: "pill warn" });
         }
       }
       specs.forEach((item) => {
@@ -4115,7 +4127,10 @@ function updatePlayerSettingSummary() {
     langCode === "auto" && configuredPresetKey === "accurate_v3" && state.liveResolvedAsrPreset
       ? state.liveResolvedAsrPreset
       : configuredPresetKey;
-  const presetInfo = state.presets[presetKey];
+  const rawPresetInfo = state.presets[presetKey];
+  const presetInfo = rawPresetInfo && window.SnapI18n?.localizeAsrPreset
+    ? window.SnapI18n.localizeAsrPreset(presetKey, rawPresetInfo)
+    : rawPresetInfo;
   const presetShortMap = {
     accurate_v3:
       langCode === "auto" && !state.liveResolvedAsrPreset
@@ -5992,14 +6007,14 @@ const TTS_DEFAULT_FEMALE_VOICE = "F2";
 const TTS_DEFAULT_MALE_VOICE = "M3";
 const TTS_ENGINE_VOICE_OPTIONS = {
   supertonic: [
-    { value: "auto", label: "자동 (남·여 매칭)" },
-    { value: "female", label: "여성" },
-    { value: "male", label: "남성" },
+    { value: "auto", i18nKey: "settings.dubbing.voiceAuto", label: "자동 (남·여 매칭)" },
+    { value: "female", i18nKey: "settings.dubbing.voiceFemale", label: "여성" },
+    { value: "male", i18nKey: "settings.dubbing.voiceMale", label: "남성" },
   ],
 };
 
 const TTS_ENGINE_CATALOG = [
-  { id: "supertonic", label: "Supertonic-3 (CPU·초고속)", requiresLocalModel: false },
+  { id: "supertonic", i18nKey: "tts.engine.supertonicLabel", label: "Supertonic-3 (CPU·초고속)", requiresLocalModel: false },
 ];
 
 let liveTtsDubber = null;
@@ -6034,7 +6049,8 @@ function renderTtsEngineOptions() {
     available.forEach((item) => {
       const opt = document.createElement("option");
       opt.value = item.id;
-      opt.textContent = item.label;
+      if (item.i18nKey) opt.dataset.i18n = item.i18nKey;
+      opt.textContent = item.i18nKey ? _tr(item.i18nKey, item.label) : item.label;
       sel.appendChild(opt);
     });
     sel.value = fallbackEngine;
@@ -6073,7 +6089,8 @@ function populateTtsVoiceOptions(voiceSel, engineId, preferredVoiceId = "auto") 
   items.forEach((opt) => {
     const o = document.createElement("option");
     o.value = opt.value;
-    o.textContent = opt.label;
+    if (opt.i18nKey) o.dataset.i18n = opt.i18nKey;
+    o.textContent = opt.i18nKey ? _tr(opt.i18nKey, opt.label) : opt.label;
     voiceSel.appendChild(o);
   });
   const allowed = new Set(items.map((x) => x.value));
@@ -6085,8 +6102,8 @@ function populateTtsVoiceOptions(voiceSel, engineId, preferredVoiceId = "auto") 
   voiceSel.disabled = eng === "qwen3_clone";
   voiceSel.title =
     eng === "qwen3_clone"
-      ? "원음 클론 모드에서는 영상 속 화자(S1/S2)의 목소리를 자동 복제합니다"
-      : "더빙 성우 목소리 (자동 시 화자 성별·음색 자동 배정)";
+      ? _tr("hud.tts.voiceTitleClone", "원음 클론 모드에서는 영상 속 화자(S1/S2)의 목소리를 자동 복제합니다")
+      : _tr("hud.tts.voiceTitle", "더빙 성우 선택 (자동 시 화자 성별 맞춤 · 고급에서 세부 음색 변경)");
   return chosen;
 }
 
@@ -12839,7 +12856,12 @@ document.querySelectorAll("[data-lang-profile]").forEach((btn) => {
     const preset = btn.dataset.preset || getRecommendedPresetForLang(lang);
     const asrMeta = findCatalogModelByPreset(preset);
     if (asrMeta && asrMeta.installed === false) {
-      showToast(`${asrMeta.title || preset} — 미설치 모델`, "모델 관리 창에서 먼저 다운로드한 뒤 선택해 주세요.", true);
+      const asrLocTitle = (window.SnapI18n?.localizeModel ? window.SnapI18n.localizeModel(asrMeta).title : asrMeta.title) || preset;
+      showToast(
+        _tr("modelMgr.uninstalledToastTitle", "{title} — 미설치 모델", { title: asrLocTitle }),
+        _tr("modelMgr.uninstalledToastBody", "모델 관리 창에서 먼저 다운로드한 뒤 선택해 주세요."),
+        true
+      );
       closeAllToolbarDropdowns();
       if (typeof openModelManagerModal === "function") openModelManagerModal();
       return;
@@ -13530,10 +13552,16 @@ function setupLanguagePreferences() {
     if (output && output.dataset.explicit !== "true") {
       output.value = output.options && [...output.options].some(o => o.value === "auto") ? "auto" : resolveDefaultTargetLang();
     }
+    if (el("liveTtsVoice")) {
+      populateTtsVoiceOptions(el("liveTtsVoice"), el("liveTtsEngine")?.value || "supertonic", el("liveTtsVoice").value || "auto");
+    }
+    renderTtsEngineOptions();
     syncSettingsControlMirrors();
     syncSettingsReapplyBar();
     updateAboutRuntimeInfo();
+    updatePlayerPresetDescription();
     updatePlayerSettingSummary();
+    syncModelInstallBadges();
     syncLiveMediaMetaBar();
     syncSmartOpenButtonUi();
     syncPlayerWorkAction();
@@ -14022,7 +14050,11 @@ document.querySelectorAll("[data-reprocess-profile]").forEach((btn) => {
     syncReprocessModalFields();
     const modelMeta = state.modelsData?.models?.find((m) => m.model_id === preset.modelId);
     if (modelMeta && modelMeta.installed === false) {
-      showToast(`${preset.toastTitle} (미설치 모델)`, "모델 다운로드·관리에서 해당 모델을 먼저 다운로드해 주세요.", true);
+      showToast(
+        _tr("modelMgr.uninstalledToastTitle", "{title} — 미설치 모델", { title: preset.toastTitle }),
+        _tr("modelMgr.uninstalledToastBody", "모델 관리 창에서 먼저 다운로드한 뒤 선택해 주세요."),
+        true
+      );
     } else {
       showToast(preset.toastTitle, preset.toastDesc);
     }

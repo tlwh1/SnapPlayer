@@ -62,13 +62,14 @@ function renderLocalModelOptions() {
     entries.forEach((m) => {
       const option = document.createElement("option");
       option.value = m.model_id;
+      const locMeta = window.SnapI18n?.localizeModel ? window.SnapI18n.localizeModel(m) : m;
       const statusLabel =
         m.installed == null
           ? _ioTr("mediaIo.defaultConfig", "기본 설정")
           : m.installed
           ? _ioTr("mediaIo.installed", "설치됨")
           : _ioTr("mediaIo.downloadNeeded", "다운로드 필요");
-      option.textContent = `${m.title} · ${statusLabel}`;
+      option.textContent = `${locMeta.title || m.title} · ${statusLabel}`;
       option.disabled = m.installed === false && m.model_id !== state.localLlmModel;
       select.appendChild(option);
     });
@@ -97,7 +98,10 @@ function selectLocalTranslationModel(modelId) {
   savePlayerSettings();
   updatePlayerSettingSummary();
   syncSettingsReapplyBar();
-  showToast("번역 모델 선택됨", "현재 재생은 이어지고 다음 자막 시작부터 선택한 모델을 사용합니다.");
+  showToast(
+    _ioTr("modelMgr.selectToastTitle", "번역 모델 선택됨"),
+    _ioTr("modelMgr.selectToastBody", "현재 재생은 이어지고 다음 자막 시작부터 선택한 모델을 사용합니다.")
+  );
 }
 
 function localTranslationModelReady(backend) {

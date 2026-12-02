@@ -1,5 +1,19 @@
 // 로컬 AI 모델(ASR / 번역 / 저장소) 관리 모달 모듈
 
+function _mmTr(key, koFallback, vars = null) {
+  if (typeof window !== "undefined" && window.SnapI18n?.t) {
+    const out = window.SnapI18n.t(key, vars);
+    if (out && out !== key) return out;
+  }
+  let text = String(koFallback ?? "");
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) {
+      text = text.replaceAll(`{${k}}`, String(v ?? ""));
+    }
+  }
+  return text;
+}
+
 function renderPresetOptions() {
   const modelByPreset = getModelMetaByPresetMap();
 
@@ -17,13 +31,16 @@ function renderPresetOptions() {
     listToRender.forEach(([key, info]) => {
       const opt = document.createElement("option");
       opt.value = key;
-      let label = info.label || key;
+      const locInfo = window.SnapI18n?.localizeAsrPreset ? window.SnapI18n.localizeAsrPreset(key, info) : info;
+      let label = locInfo?.label || key;
       const modelMeta = modelByPreset.get(key);
       if (modelMeta) {
         if (modelMeta.download_state === "downloading") {
-          label += " [다운로드 중]";
+          label += ` ${_mmTr("model.badge.downloadingBracket", "[다운로드 중]")}`;
         } else {
-          label += modelMeta.installed ? " [설치됨]" : " [미설치·자동다운]";
+          label += modelMeta.installed
+            ? ` ${_mmTr("model.badge.installedBracket", "[설치됨]")}`
+            : ` ${_mmTr("model.badge.autoDownloadShort", "[미설치·자동다운]")}`;
         }
       }
       opt.textContent = label;
@@ -247,7 +264,7 @@ function renderModelBundlePanels(data) {
 }
 
 async function triggerBundleDownload(bundleId = "standard") {
-  setModelNotice("기본 AI 모델 일괄 설치를 시작합니다...", false);
+  setModelNotice(_mmTr("modelMgr.bundleStartNotice", "기본 AI 모델 일괄 설치를 시작합니다..."), false);
   try {
     const res = await fetch("/api/models/download-bundle", {
       method: "POST",
@@ -256,24 +273,24 @@ async function triggerBundleDownload(bundleId = "standard") {
     });
     const body = await res.json();
     if (!res.ok) {
-      setModelNotice(body.detail || "모델 일괄 설치 요청 실패", true);
+      setModelNotice(body.detail || _mmTr("modelMgr.bundleFailNotice", "모델 일괄 설치 요청 실패"), true);
       return;
     }
-    setModelNotice(body.message || "기본 AI 모델 일괄 설치를 진행 중입니다.", false);
+    setModelNotice(body.message || _mmTr("modelMgr.bundleProgressNotice", "기본 AI 모델 일괄 설치를 진행 중입니다."), false);
     await refreshModelsState(false);
   } catch (err) {
-    setModelNotice(`일괄 설치 요청 오류: ${err.message}`, true);
+    setModelNotice(_mmTr("modelMgr.bundleErrNotice", "일괄 설치 요청 오류: {msg}", { msg: err.message }), true);
   }
 }
 
 function renderModelManager(data) {
   if (!data) return;
   const pathEl = el("modelCachePathText");
-  if (pathEl) pathEl.textContent = `저장 경로: ${data.models_dir}`;
+  if (pathEl) pathEl.textContent = _mmTr("modelMgr.pathPrefix", "저장 경로: {dir}", { dir: data.models_dir });
   const usedPill = el("modelTotalUsedPill");
-  if (usedPill) usedPill.textContent = `사용 용량: ${data.total_used_gb} GB`;
+  if (usedPill) usedPill.textContent = _mmTr("modelMgr.usedPill", "사용 용량: {gb} GB", { gb: data.total_used_gb });
   const freePill = el("modelDiskFreePill");
-  if (freePill) freePill.textContent = `남은 디스크: ${data.disk_free_gb} GB`;
+  if (freePill) freePill.textContent = _mmTr("modelMgr.freePill", "남은 디스크: {gb} GB", { gb: data.disk_free_gb });
 
   const pruneBtn = el("pruneModelsBtn");
   const hasPrunable = Array.isArray(data.models)
@@ -311,55 +328,56 @@ function renderModelManager(data) {
     const empty = document.createElement("div");
     empty.className = "model-empty-state";
     empty.textContent = modelInstalledOnly
-      ? "이 분류에 설치된 모델이 없습니다."
-      : "이 분류에 표시할 모델이 없습니다.";
+      ? _mmTr("modelMgr.emptyInstalled", "이 분류에 설치된 모델이 없습니다.")
+      : _mmTr("modelMgr.emptyAll", "이 분류에 표시할 모델이 없습니다.");
     list.appendChild(empty);
     return;
   }
 
   const categoryMeta = {
-    llm: { label: "번역 (LLM)", cls: "pill-cat-llm" },
-    asr: { label: "음성 인식 (ASR)", cls: "pill-cat-asr" },
-    tts: { label: "음성 출력 (TTS)", cls: "pill-cat-tts" },
-    other: { label: "기타 캐시", cls: "pill-cat-other" },
+    llm: { label: _mmTr("modelMgr.catLlm", "번역 (LLM)"), cls: "pill-cat-llm" },
+    asr: { label: _mmTr("modelMgr.catAsr", "음성 인식 (ASR)"), cls: "pill-cat-asr" },
+    tts: { label: _mmTr("modelMgr.catTts", "음성 출력 (TTS)"), cls: "pill-cat-tts" },
+    other: { label: _mmTr("modelMgr.catOther", "기타 캐시"), cls: "pill-cat-other" },
   };
 
   visibleModels.forEach((m) => {
+    const locMeta = window.SnapI18n?.localizeModel ? window.SnapI18n.localizeModel(m) : m;
     const card = document.createElement("div");
     card.className = `model-card${m.is_active_default ? " is-default" : ""}`;
 
-    let statusBadge = `<span class="pill">미설치</span>`;
+    let statusBadge = `<span class="pill">${escapeHtml(_mmTr("modelMgr.statusUninstalled", "미설치"))}</span>`;
     if (m.download_state === "downloading") {
-      statusBadge = `<span class="pill warn">다운로드 중...</span>`;
+      statusBadge = `<span class="pill warn">${escapeHtml(_mmTr("modelMgr.statusDownloading", "다운로드 중..."))}</span>`;
     } else if (m.installed && m.runtime_ready === false) {
-      statusBadge = `<span class="pill warn">모델 설치됨 · 런타임 미설치</span>`;
+      statusBadge = `<span class="pill warn">${escapeHtml(_mmTr("modelMgr.statusRuntimeMissing", "모델 설치됨 · 런타임 미설치"))}</span>`;
     } else if (m.installed && m.is_active_default) {
-      statusBadge = `<span class="pill ok">기본 프리셋 · 설치됨</span>`;
+      statusBadge = `<span class="pill ok">${escapeHtml(_mmTr("modelMgr.statusDefaultInstalled", "기본 프리셋 · 설치됨"))}</span>`;
     } else if (m.installed) {
-      statusBadge = `<span class="pill ok">설치됨</span>`;
+      statusBadge = `<span class="pill ok">${escapeHtml(_mmTr("modelMgr.statusInstalled", "설치됨"))}</span>`;
     } else if (m.is_active_default) {
-      statusBadge = `<span class="pill warn">기본 프리셋 · 미설치</span>`;
+      statusBadge = `<span class="pill warn">${escapeHtml(_mmTr("modelMgr.statusDefaultMissing", "기본 프리셋 · 미설치"))}</span>`;
     }
 
     const catInfo = categoryMeta[m.category] || categoryMeta.other;
     const sizeText = m.installed
       ? `${m.installed_gb} GB (${m.installed_mb} MB)`
-      : `예상 약 ${m.approx_gb} GB`;
+      : _mmTr("modelMgr.approxSize", "예상 약 {gb} GB", { gb: m.approx_gb });
     const dlMsg = m.download_message ? ` · ${escapeHtml(m.download_message)}` : "";
 
     card.innerHTML = `
       <div class="model-card-info">
         <div class="model-card-title-row">
-          <span class="model-card-title">${escapeHtml(m.title)}</span>
+          <span class="model-card-title">${escapeHtml(locMeta.title || m.title)}</span>
           ${statusBadge}
-          <span class="pill ${catInfo.cls}">${catInfo.label}</span>
+          <span class="pill ${catInfo.cls}">${escapeHtml(catInfo.label)}</span>
         </div>
         <div class="model-card-id">${escapeHtml(m.model_id)}</div>
-        <div class="model-card-lang">지원 언어: ${escapeHtml(m.languages)}</div>
-        <div class="model-card-desc">${escapeHtml(m.description)}${dlMsg}</div>
+        <div class="model-card-lang">${escapeHtml(_mmTr("modelMgr.supportedLangs", "지원 언어: {langs}", { langs: locMeta.languages || m.languages || "" }))}</div>
+        <div class="model-card-desc">${escapeHtml(locMeta.description || m.description || "")}${dlMsg}</div>
       </div>
       <div class="model-card-actions">
-        <span class="pill">${sizeText}</span>
+        <span class="pill">${escapeHtml(sizeText)}</span>
         <div class="model-btn-row"></div>
       </div>
     `;
@@ -370,20 +388,20 @@ function renderModelManager(data) {
       waitBtn.type = "button";
       waitBtn.className = "btn btn-secondary btn-xs";
       waitBtn.disabled = true;
-      waitBtn.textContent = "다운로드 중...";
+      waitBtn.textContent = _mmTr("modelMgr.statusDownloading", "다운로드 중...");
       btnRow.appendChild(waitBtn);
     } else if (!m.installed) {
       const dlBtn = document.createElement("button");
       dlBtn.type = "button";
       dlBtn.className = "btn btn-primary btn-xs";
-      dlBtn.textContent = "⬇ 다운로드";
+      dlBtn.textContent = _mmTr("modelMgr.downloadBtn", "⬇ 다운로드");
       dlBtn.addEventListener("click", () => triggerModelDownload(m.model_id));
       btnRow.appendChild(dlBtn);
     } else {
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn btn-danger btn-xs";
-      delBtn.textContent = "🗑 삭제";
+      delBtn.textContent = _mmTr("modelMgr.deleteBtn", "🗑 삭제");
       delBtn.addEventListener("click", () => triggerModelDelete(m.model_id, m.is_active_default));
       btnRow.appendChild(delBtn);
     }
@@ -393,7 +411,7 @@ function renderModelManager(data) {
 }
 
 async function triggerModelDownload(modelId) {
-  setModelNotice(`'${modelId}' 백그라운드 다운로드를 시작합니다...`, false);
+  setModelNotice(_mmTr("modelMgr.dlStartNotice", "'{id}' 백그라운드 다운로드를 시작합니다...", { id: modelId }), false);
   try {
     const res = await fetch("/api/models/download", {
       method: "POST",
@@ -402,21 +420,29 @@ async function triggerModelDownload(modelId) {
     });
     const body = await res.json();
     if (!res.ok) {
-      setModelNotice(body.detail || "모델 다운로드 요청 실패", true);
+      setModelNotice(body.detail || _mmTr("modelMgr.dlFailNotice", "모델 다운로드 요청 실패"), true);
       return;
     }
-    setModelNotice(`'${modelId}' 다운로드를 진행 중입니다. 완료되면 자동으로 상태가 갱신됩니다.`, false);
+    setModelNotice(_mmTr("modelMgr.dlProgressNotice", "'{id}' 다운로드를 진행 중입니다. 완료되면 자동으로 상태가 갱신됩니다.", { id: modelId }), false);
     await refreshModelsState(true);
   } catch (err) {
-    setModelNotice(`다운로드 요청 오류: ${err.message}`, true);
+    setModelNotice(_mmTr("modelMgr.dlErrNotice", "다운로드 요청 오류: {msg}", { msg: err.message }), true);
   }
 }
 
 async function triggerModelDelete(modelId, isDefault) {
   if (isDefault) {
     const ok = await showAppConfirm(
-      `'${modelId}'는 현재 기본 프리셋 모델입니다.\n삭제하면 용량이 확보되지만, 다음 자막 작업 시 다시 다운로드됩니다.\n정말 삭제할까요?`,
-      { title: "기본 모델 삭제", confirmText: "삭제", tone: "danger" }
+      _mmTr(
+        "modelMgr.delConfirmMsg",
+        "'{id}'는 현재 기본 프리셋 모델입니다.\n삭제하면 용량이 확보되지만, 다음 자막 작업 시 다시 다운로드됩니다.\n정말 삭제할까요?",
+        { id: modelId }
+      ),
+      {
+        title: _mmTr("modelMgr.delConfirmTitle", "기본 모델 삭제"),
+        confirmText: _mmTr("modelMgr.delConfirmOk", "삭제"),
+        tone: "danger",
+      }
     );
     if (!ok) return;
   }
@@ -428,39 +454,43 @@ async function triggerModelDelete(modelId, isDefault) {
     });
     const body = await res.json();
     if (!res.ok) {
-      setModelNotice(body.detail || "모델 삭제 실패", true);
+      setModelNotice(body.detail || _mmTr("modelMgr.delFailNotice", "모델 삭제 실패"), true);
       return;
     }
-    setModelNotice(`'${modelId}' 삭제 완료 (${body.freed_mb} MB 확보)`, false);
+    setModelNotice(_mmTr("modelMgr.delDoneNotice", "'{id}' 삭제 완료 ({mb} MB 확보)", { id: modelId, mb: body.freed_mb }), false);
     await refreshModelsState(true);
   } catch (err) {
-    setModelNotice(`삭제 요청 오류: ${err.message}`, true);
+    setModelNotice(_mmTr("modelMgr.delErrNotice", "삭제 요청 오류: {msg}", { msg: err.message }), true);
   }
 }
 
 async function triggerModelPrune() {
   const ok = await showAppConfirm(
-    "현재 기본 프리셋 외의 미사용 모델을 모두 삭제해 디스크 용량을 정리할까요?",
-    { title: "미사용 모델 정리", confirmText: "정리", tone: "danger" }
+    _mmTr("modelMgr.pruneConfirmMsg", "현재 기본 프리셋 외의 미사용 모델을 모두 삭제해 디스크 용량을 정리할까요?"),
+    {
+      title: _mmTr("modelMgr.pruneConfirmTitle", "미사용 모델 정리"),
+      confirmText: _mmTr("modelMgr.pruneConfirmOk", "정리"),
+      tone: "danger",
+    }
   );
   if (!ok) return;
   try {
     const res = await fetch("/api/models/prune", { method: "POST" });
     const body = await res.json();
     if (!res.ok) {
-      setModelNotice(body.detail || "미사용 모델 정리 실패", true);
+      setModelNotice(body.detail || _mmTr("modelMgr.pruneFailNotice", "미사용 모델 정리 실패"), true);
       return;
     }
     const count = Array.isArray(body.deleted_models) ? body.deleted_models.length : 0;
     setModelNotice(
       count > 0
-        ? `미사용 모델 ${count}개 정리 완료 (${body.freed_gb} GB 확보)`
-        : "정리할 미사용 모델이 없습니다.",
+        ? _mmTr("modelMgr.pruneDoneNotice", "미사용 모델 {count}개 정리 완료 ({gb} GB 확보)", { count, gb: body.freed_gb })
+        : _mmTr("modelMgr.pruneNoneNotice", "정리할 미사용 모델이 없습니다."),
       false
     );
     await refreshModelsState(true);
   } catch (err) {
-    setModelNotice(`정리 요청 오류: ${err.message}`, true);
+    setModelNotice(_mmTr("modelMgr.pruneErrNotice", "정리 요청 오류: {msg}", { msg: err.message }), true);
   }
 }
 
@@ -511,7 +541,11 @@ el("modelManagerModal")?.addEventListener("keydown", (event) => {
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
 window.addEventListener("snapplayer:langchange", () => {
+  if (typeof renderPresetOptions === "function" && state.presets) {
+    renderPresetOptions();
+  }
   if (state.modelsData) {
     renderModelBundlePanels(state.modelsData);
+    renderModelManager(state.modelsData);
   }
 });

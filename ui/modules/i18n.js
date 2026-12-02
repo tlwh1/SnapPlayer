@@ -173,6 +173,39 @@
     selectNode.value = expectedValues.includes(pref) ? pref : "auto";
   }
 
+  function localizeModel(model) {
+    if (!model || typeof model !== "object") return model;
+    const id = String(model.model_id || "").trim();
+    if (!id) return model;
+    const trField = (suffix, fallback) => {
+      const k = `modelCat.${id}.${suffix}`;
+      const v = t(k);
+      return v !== k ? v : fallback;
+    };
+    return {
+      ...model,
+      title: trField("title", model.title || id),
+      languages: trField("lang", model.languages || ""),
+      description: trField("desc", model.description || ""),
+    };
+  }
+
+  function localizeAsrPreset(key, info) {
+    if (!key) return info;
+    const src = info && typeof info === "object" ? info : {};
+    const trField = (suffix, fallback) => {
+      const k = `preset.asr.${key}.${suffix}`;
+      const v = t(k);
+      return v !== k ? v : fallback;
+    };
+    return {
+      ...src,
+      label: trField("label", src.label || key),
+      short_label: trField("short", src.short_label || ""),
+      description: trField("desc", src.description || ""),
+    };
+  }
+
   function apply(root = document) {
     if (!root || typeof root.querySelectorAll !== "function") return;
     if (document?.documentElement) {
@@ -258,6 +291,8 @@
     getPreferredYoutubeTitleLang,
     onChange,
     t,
+    localizeModel,
+    localizeAsrPreset,
     apply,
   };
 })();

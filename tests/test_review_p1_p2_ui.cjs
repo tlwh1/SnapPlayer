@@ -676,7 +676,6 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
     "pipeSummaryAsr",
     "pipeSummaryTrans",
     "pipeSummaryTts",
-    "settingsSubColorPreview",
     "settingsTtsEngine",
   ]);
   const tagStack = [];
@@ -808,6 +807,23 @@ test("English UI dynamic sync keeps zero Korean leakage, and media-session handl
   assert.equal(/[\uAC00-\uD7A3]/.test(getEl("playerSmartOpenLabel").textContent), false);
   assert.equal(/[\uAC00-\uD7A3]/.test(getEl("liveSourceActiveBox").textContent), false);
   assert.equal(/[\uAC00-\uD7A3]/.test(getEl("liveMediaMetaText").textContent), false);
+
+  // 1-2) 사진 1·2·3 회귀 검증: 자막 미리보기, AI 더빙 Voice 옵션, 설치 배지 및 카탈로그 모델 영문 변환
+  assert.equal(ctx.SnapI18n.t("settings.appearance.previewTr"), "But most people make mistakes here.");
+  ctx.populateTtsVoiceOptions(getEl("liveTtsVoice"), "supertonic", "male");
+  ctx.syncSettingsTtsMirrors();
+  const maleOpt = (getEl("settingsTtsVoice").children || getEl("liveTtsVoice").children || []).find((o) => o.value === "male");
+  if (maleOpt) assert.equal(maleOpt.textContent, "Male");
+  const mockBtn = { classList: { toggle() {} }, dataset: { translationProfile: "default_9b" }, querySelector: () => null, appendChild(ch) { this._badge = ch; } };
+  ctx._applyInstallBadgeToButton(mockBtn, true, ctx.SnapI18n.localizeModel({ model_id: "IndexTeam/Index-Translate-9B-GGUF", title: "x" }).title);
+  assert.equal(mockBtn._badge.textContent, "Installed");
+  assert.match(mockBtn.title, /Fast · Default · JA\/EN\/ZH Balanced/);
+  ctx._applyInstallBadgeToButton(mockBtn, false, "E2B");
+  assert.equal(mockBtn._badge.textContent, "Not Installed");
+  assert.equal(
+    ctx.SnapI18n.localizeModel({ model_id: "IndexTeam/Index-Translate-9B-GGUF", title: "raw" }).title,
+    "Index-Translate 9B GGUF (Fast · Default · JA/EN/ZH Balanced)"
+  );
 
   // 2) YouTube ?t=78s 정규화 후에도 initialStartSec: 78 전달 + B 모달 취소 시 A 원음 복구 유지
   const sessionCalls = [];
