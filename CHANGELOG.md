@@ -5,6 +5,20 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## [0.5.1] - 2026-12-02
+
+### 수정 (Fixed)
+- **YouTube 공식 자막·더빙 선택창 저장 교정본 보존 및 취소(`X`/Esc) 분리 (P1)** ([`ui/app.js`](ui/app.js), [`ui/index.html`](ui/index.html), [`api/routers/media.py`](api/routers/media.py), [`api/routers/player.py`](api/routers/player.py), [`core/service/live/state_persistence.py`](core/service/live/state_persistence.py), [`core/infra/subtitle/source_profile.py`](core/infra/subtitle/source_profile.py)):
+  - 기존 SQLite 작업(`saved_state`) 보유 시 3버튼 선택창(`이전 작업 이어보기` / `유튜브 공식 사용` / `앱 직접 생성`)과 `dismissValue=null`(`X`/Esc 취소 시 세션 미시작)을 도입하고, 소스 전환 시 DB 행을 삭제하지 않는 `skip_saved_restore` 경로를 분리했습니다.
+- **YouTube 다운로드(`GET /download`) 미저장 화면 교정 누락 & SMI 트랙 언어 기록 수정** ([`api/routers/player.py`](api/routers/player.py), [`core/service/live/manager.py`](core/service/live/manager.py), [`core/infra/subtitle/extractor.py`](core/infra/subtitle/extractor.py)):
+  - 직전 `POST /export`에서 확정한 파일 경로를 재사용해 다운로드 응답 해시가 내보내기 파일과 일치하도록 수정했고, `_pair_source_and_target_segments()`에 실제 `source_lang`/`target_lang`을 전달해 SMI 클래스(`ENCC`/`JPCC` 등)가 정확히 기록됩니다.
+- **무모델 공식 자막 실행 · 비더빙 트랙 필터 · 더빙 실패 원음 복귀 · 풀화면 키보드 HUD 유지** ([`ui/app.js`](ui/app.js), [`core/infra/media/youtube_formats.py`](core/infra/media/youtube_formats.py)):
+  - 번역 추론 없는 `preferTargetSubtitle` 경로는 로컬 번역 모델 설치 검사를 건너뛰며, `descriptive`/`commentary`/`음성 해설` 트랙을 더빙 후보에서 제외하고 더빙 오디오 오류 시 원음으로 자동 복귀합니다. 풀화면 HUD에서는 `:focus-visible` 키보드 초점을 유지하면서 포인터 클릭 잔여 포커스와 충돌하지 않게 개선했습니다.
+- **혼용 라틴 언어 판별 · 수량 검수 정밀화 · 무발화 보컬 분리 스킵 & README 버전 표기 정리** ([`core/infra/translation/language_profiles.py`](core/infra/translation/language_profiles.py), [`core/infra/translation/quantity_check.py`](core/infra/translation/quantity_check.py), [`core/service/vocal_separation_service.py`](core/service/vocal_separation_service.py), [`README.md`](README.md), [`README.ko.md`](README.ko.md), [`README.ja.md`](README.ja.md)):
+  - `mixed` 청크 내 `es`/`fr`/`de` 고유 단서 분리, 유럽식 소수점 쉼표(`1,5`) 및 번역문 수량 통누락 검출, 알려진 발화가 전혀 겹치지 않는 청크의 AI 보컬 분리 생략, README 3개 언어판 `v0.5.x` 표기 일원화를 반영했습니다.
+
+---
+
 ## [0.5.0] - 2026-12-02
 
 ### 추가 (Added)
