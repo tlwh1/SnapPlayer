@@ -866,7 +866,8 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
 
     assert ".app-shell.is-wide-mode .topbar" in css
     assert ".cp-hud" in css
-    assert ".live-video-stage:fullscreen.is-empty:hover .cp-hud" in css
+    assert ".live-video-stage:fullscreen.is-empty:not(.is-fs-transcript-visible, .is-resizing-fs-transcript):hover .cp-hud" in css
+    assert ".live-video-stage:fullscreen.is-fs-transcript-visible .cp-hud" in css
     assert ".cp-hud > #liveStageActions {\n  display: none" not in css.replace("\r\n", "\n")
     assert ".cp-seek-buffer-overlay" in css
     assert ".cp-tts-split .live-bgm-chip" in css

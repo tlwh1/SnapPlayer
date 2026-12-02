@@ -412,6 +412,7 @@ function applySavedFullscreenTranscriptWidth(stage) {
 }
 
 const FULLSCREEN_TRANSCRIPT_RIGHT_HOTZONE_PX = 36;
+const FULLSCREEN_TRANSCRIPT_WALL_BEZEL_PX = 12;
 const FULLSCREEN_TRANSCRIPT_INITIAL_HOLD_MS = 1800;
 const FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS = 280;
 let fsTranscriptHideTimer = null;
@@ -513,8 +514,9 @@ function isFullscreenTranscriptOwningPoint(stage, event) {
   const stageRect = typeof stage.getBoundingClientRect === "function" ? stage.getBoundingClientRect() : null;
   const stageRight = stageRect && stageRect.width > 0 ? stageRect.right : Math.max(window.innerWidth || 0, 0);
   const clientX = Number(event?.clientX);
-  const inRightHotzone =
-    Number.isFinite(clientX) && stageRight > 0 && stageRight - clientX <= FULLSCREEN_TRANSCRIPT_RIGHT_HOTZONE_PX;
+  const rightDist = Number.isFinite(clientX) && stageRight > 0 ? stageRight - clientX : Infinity;
+  const inRightHotzone = rightDist <= FULLSCREEN_TRANSCRIPT_RIGHT_HOTZONE_PX;
+  const inRightWallBezel = rightDist <= FULLSCREEN_TRANSCRIPT_WALL_BEZEL_PX;
   const dockRect = typeof dock.getBoundingClientRect === "function" ? dock.getBoundingClientRect() : null;
   const isVisible = stage.classList.contains("is-fs-transcript-visible");
   const inAuxiliary = Boolean(
@@ -531,12 +533,13 @@ function isFullscreenTranscriptOwningPoint(stage, event) {
   if (isVisible) {
     return inVisibleDock || inRightHotzone;
   }
-  return inRightHotzone && !isHudClaimingFullscreenBottomBar(stage, event);
+  return inRightHotzone && (inRightWallBezel || !isHudClaimingFullscreenBottomBar(stage, event));
 }
 
 window.__wakeFullscreenTranscript = wakeFullscreenTranscript;
 window.__scheduleFullscreenTranscriptHide = scheduleFullscreenTranscriptHide;
 window.__hideFullscreenTranscriptImmediate = hideFullscreenTranscriptImmediate;
+window.__isFullscreenTranscriptDockLocked = isFullscreenTranscriptDockLocked;
 
 function bindFullscreenTranscriptAutoHide() {
   const stage = el("liveVideoStage");
@@ -569,7 +572,9 @@ function bindFullscreenTranscriptAutoHide() {
   dock.addEventListener("mouseleave", (event) => {
     if (isAuxiliaryOverlayTarget(event?.relatedTarget)) return;
     isHoveringFsTranscriptDock = false;
-    scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+    if (!isFullscreenTranscriptDockLocked()) {
+      hideFullscreenTranscriptImmediate();
+    }
   });
 
   dock.addEventListener("focusin", () => {
@@ -593,8 +598,9 @@ function bindFullscreenTranscriptAutoHide() {
     const stageRect = typeof stage.getBoundingClientRect === "function" ? stage.getBoundingClientRect() : null;
     const stageRight = stageRect && stageRect.width > 0 ? stageRect.right : Math.max(window.innerWidth || 0, 0);
     const clientX = Number(event?.clientX);
-    const inRightHotzone =
-      Number.isFinite(clientX) && stageRight > 0 && stageRight - clientX <= FULLSCREEN_TRANSCRIPT_RIGHT_HOTZONE_PX;
+    const rightDist = Number.isFinite(clientX) && stageRight > 0 ? stageRight - clientX : Infinity;
+    const inRightHotzone = rightDist <= FULLSCREEN_TRANSCRIPT_RIGHT_HOTZONE_PX;
+    const inRightWallBezel = rightDist <= FULLSCREEN_TRANSCRIPT_WALL_BEZEL_PX;
     const dockRect = typeof dock.getBoundingClientRect === "function" ? dock.getBoundingClientRect() : null;
     const isVisible = stage.classList.contains("is-fs-transcript-visible");
     const inVisibleDock =
@@ -602,7 +608,7 @@ function bindFullscreenTranscriptAutoHide() {
       (isAuxiliaryOverlayTarget(event?.target) ||
         (Number.isFinite(clientX) && dockRect && dockRect.width > 0 && clientX >= dockRect.left - 8 && clientX <= dockRect.right));
 
-    if (!isVisible && isHudClaimingFullscreenBottomBar(stage, event)) {
+    if (!isVisible && !inRightWallBezel && isHudClaimingFullscreenBottomBar(stage, event)) {
       return;
     }
 
@@ -612,16 +618,17 @@ function bindFullscreenTranscriptAutoHide() {
       } else {
         wakeFullscreenTranscript(FULLSCREEN_TRANSCRIPT_INITIAL_HOLD_MS);
       }
-    } else if (isVisible && !isHoveringFsTranscriptDock && !fsTranscriptHideTimer) {
-      // 이미 영상 영역으로 이동하는 중이라면 타이머를 계속 밀지 않고 바로 닫힘 카운트다운을 시작한다
-      scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+    } else if (isVisible && !isFullscreenTranscriptDockLocked()) {
+      // 우측 벽·사이드바 영역을 벗어나면 지연 없이 즉시 사이드바를 접는다
+      isHoveringFsTranscriptDock = false;
+      hideFullscreenTranscriptImmediate();
     }
   });
 
   stage.addEventListener("mouseleave", () => {
     isHoveringFsTranscriptDock = false;
-    if (stage.classList.contains("is-fs-transcript-visible")) {
-      scheduleFullscreenTranscriptHide(FULLSCREEN_TRANSCRIPT_LEAVE_DELAY_MS);
+    if (stage.classList.contains("is-fs-transcript-visible") && !isFullscreenTranscriptDockLocked()) {
+      hideFullscreenTranscriptImmediate();
     }
   });
 }
@@ -10336,20 +10343,14 @@ function setupCustomPlayerHud(video) {
       return;
     }
     if (isFullscreenTranscriptOwningPoint(stage, e)) {
-      scheduleHudHide(0);
+      window.__hideCustomPlayerHudImmediate?.();
       return;
     }
-    const rect = typeof stage.getBoundingClientRect === "function" ? stage.getBoundingClientRect() : null;
-    const clientY = Number(e?.clientY);
-    const inBottomZone =
-      Number.isFinite(clientY) && rect && rect.height > 0
-        ? rect.bottom - clientY <= HUD_BOTTOM_HOTZONE_PX
-        : true;
-    if (inBottomZone || isHoveringHud || hud.contains?.(e?.target)) {
-      wakeHud();
-    } else if (!stage.classList.contains("is-hud-hidden")) {
-      scheduleHudHide(900);
+    if (window.__isFullscreenTranscriptDockLocked?.()) {
+      return;
     }
+    // 우측 벽·사이드바 영역을 제외한 모든 마우스 움직임은 컨트롤 조작 의도로 보고 즉시 하단 HUD를 표시한다
+    wakeHud();
   });
   stage.addEventListener("pointerdown", (e) => {
     if (fullscreenTranscriptInteraction(e.target) || isFullscreenTranscriptOwningPoint(stage, e)) {

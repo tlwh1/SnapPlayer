@@ -2725,7 +2725,7 @@ test("unified HUD stays visible while docked and reveals only on bottom-hotzone 
   dispatchStage("mousemove", { clientY: 200, target: stage });
   assert.equal(stage.classList.contains("is-hud-hidden"), false);
 
-  // 2) 풀화면 전환 후 타이머 만료 시 자동 숨김, 중앙 마우스 이동(clientY=200)으로는 재노출되지 않음
+  // 2) 풀화면 전환 후 유휴 타이머 만료 시 자동 숨김, 이후 마우스 움직임 감지(clientX=400, clientY=200) 시 즉시 표시
   stage.classList.add("is-pseudo-fullscreen", "is-stage-fullscreen");
   ctx.__syncHudModeForFullscreen();
   const fsTimer = scheduled.filter((t) => !t.cleared).at(-1);
@@ -2733,11 +2733,7 @@ test("unified HUD stays visible while docked and reveals only on bottom-hotzone 
   fsTimer.fn();
   assert.equal(stage.classList.contains("is-hud-hidden"), true);
 
-  dispatchStage("mousemove", { clientY: 200, target: stage });
-  assert.equal(stage.classList.contains("is-hud-hidden"), true);
-
-  // 3) 풀화면 하단 152px 핫존(clientY=575) 마우스 호버 시 즉시 표시
-  dispatchStage("mousemove", { clientY: 575, target: stage });
+  dispatchStage("mousemove", { clientX: 400, clientY: 200, target: stage });
   assert.equal(stage.classList.contains("is-hud-hidden"), false);
 
   // 4) 챕터 메뉴 오픈·2행 반복횟수 select 포커스 중에는 자동 숨김이 잠기고, 해제 시 도킹 표시로 복귀
@@ -2945,19 +2941,17 @@ test("fullscreen transcript sidebar floats on right edge, auto-hides outside, an
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
   assert.equal(stage.classList.contains("is-hud-hidden"), true);
 
-  // 5) 사이드바 영역 호버 중에는 자동 숨김이 멈추고, 영상 중앙(clientX=400, clientY=200) 이탈 시 짧은 지연 후 닫힘
+  // 5) 사이드바 영역 호버 중에는 자동 숨김이 멈추고, 영상 중앙(clientX=400, clientY=200) 이탈 시 즉시 사이드바 닫히고 HUD 표시
   scheduled.length = 0;
   dock.listeners.get("mouseenter")[0]({ target: dock });
   assert.equal(scheduled.filter((t) => !t.cleared).length, 0);
 
   dock.listeners.get("mouseleave")[0]({ relatedTarget: stage });
   dispatchStage("mousemove", { clientX: 400, clientY: 200, target: stage });
-  const leaveTimer = scheduled.filter((t) => !t.cleared).at(-1);
-  assert.ok(leaveTimer && leaveTimer.delay <= 400);
-  leaveTimer.fn();
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
+  assert.equal(stage.classList.contains("is-hud-hidden"), false);
 
-  // 6) 우측 벽으로 다시 연 뒤, 사이드바 바깥 하단 핫존(clientX=400, clientY=660) 이동 시 HUD가 나타나고 사이드바는 즉시 닫힘
+  // 6) 우측 벽으로 다시 연 뒤, 사이드바 바깥 하단(clientX=400, clientY=660) 이동 시 HUD가 나타나고 사이드바는 즉시 닫힘
   dispatchStage("mousemove", { clientX: 1270, clientY: 300, target: stage });
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
   assert.equal(stage.classList.contains("is-hud-hidden"), true);
@@ -2966,12 +2960,12 @@ test("fullscreen transcript sidebar floats on right edge, auto-hides outside, an
   assert.equal(stage.classList.contains("is-hud-hidden"), false);
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
 
-  // 7) 하단 HUD가 열린 상태에서 하단 바 우측 끝(clientX=1265, clientY=660) 버튼 영역으로 가도 사이드바가 끼어들지 않음
-  dispatchStage("mousemove", { clientX: 1265, clientY: 660, target: stage });
+  // 7) 하단 HUD가 열린 상태에서 하단 바 우측 끝 버튼(clientX=1255, clientY=660)에서는 HUD가 유지되고, 우측 끝 벽(clientX=1275) 터치 시 사이드바 전환
+  dispatchStage("mousemove", { clientX: 1255, clientY: 660, target: stage });
   assert.equal(stage.classList.contains("is-hud-hidden"), false);
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), false);
 
-  // 8) 다시 HUD 바 위쪽 우측 벽(clientX=1270, clientY=300)으로 가면 HUD가 숨고 사이드바가 열리며, 검색창 포커스 중엔 잠김
+  // 8) 우측 벽(clientX=1270, clientY=300)으로 가면 HUD가 즉시 숨고 사이드바가 열리며, 검색창 포커스 중엔 잠김
   dispatchStage("mousemove", { clientX: 1270, clientY: 300, target: stage });
   assert.equal(stage.classList.contains("is-fs-transcript-visible"), true);
   assert.equal(stage.classList.contains("is-hud-hidden"), true);

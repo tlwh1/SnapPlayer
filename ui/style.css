@@ -860,38 +860,46 @@ select:focus {
   );
   backdrop-filter: blur(8px);
   opacity: 1;
-  transform: translateY(0);
+  visibility: visible;
+  transform: none;
+  transition: none;
 }
 
 .live-video-stage:fullscreen.is-empty .cp-hud,
 .live-video-stage.is-pseudo-fullscreen.is-empty .cp-hud,
 .live-video-stage.is-stage-fullscreen.is-empty .cp-hud {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 
-.live-video-stage:fullscreen.is-empty:hover .cp-hud,
-.live-video-stage.is-pseudo-fullscreen.is-empty:hover .cp-hud,
-.live-video-stage.is-stage-fullscreen.is-empty:hover .cp-hud,
-.live-video-stage:fullscreen.is-empty:focus-within .cp-hud,
-.live-video-stage.is-pseudo-fullscreen.is-empty:focus-within .cp-hud,
-.live-video-stage.is-stage-fullscreen.is-empty:focus-within .cp-hud {
+.live-video-stage:fullscreen.is-empty:not(.is-fs-transcript-visible, .is-resizing-fs-transcript):hover .cp-hud,
+.live-video-stage.is-pseudo-fullscreen.is-empty:not(.is-fs-transcript-visible, .is-resizing-fs-transcript):hover .cp-hud,
+.live-video-stage.is-stage-fullscreen.is-empty:not(.is-fs-transcript-visible, .is-resizing-fs-transcript):hover .cp-hud,
+.live-video-stage:fullscreen.is-empty:not(.is-fs-transcript-visible, .is-resizing-fs-transcript):focus-within .cp-hud,
+.live-video-stage.is-pseudo-fullscreen.is-empty:not(.is-fs-transcript-visible, .is-resizing-fs-transcript):focus-within .cp-hud,
+.live-video-stage.is-stage-fullscreen.is-empty:not(.is-fs-transcript-visible, .is-resizing-fs-transcript):focus-within .cp-hud {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
 }
 
 .live-video-stage:fullscreen.is-hud-hidden .cp-hud,
 .live-video-stage.is-pseudo-fullscreen.is-hud-hidden .cp-hud,
-.live-video-stage.is-stage-fullscreen.is-hud-hidden .cp-hud,
+.live-video-stage.is-stage-fullscreen.is-hud-hidden .cp-hud {
+  opacity: 0;
+  visibility: hidden;
+  transform: none;
+  pointer-events: none;
+}
+
 .live-video-stage:fullscreen.is-fs-transcript-visible .cp-hud,
 .live-video-stage.is-pseudo-fullscreen.is-fs-transcript-visible .cp-hud,
 .live-video-stage.is-stage-fullscreen.is-fs-transcript-visible .cp-hud,
 .live-video-stage:fullscreen.is-resizing-fs-transcript .cp-hud,
 .live-video-stage.is-pseudo-fullscreen.is-resizing-fs-transcript .cp-hud,
 .live-video-stage.is-stage-fullscreen.is-resizing-fs-transcript .cp-hud {
-  opacity: 0;
-  transform: translateY(16px);
-  pointer-events: none;
+  display: none;
 }
 
 .live-video-stage:fullscreen.is-hud-hidden:not(.is-fs-transcript-visible, .is-resizing-fs-transcript),
@@ -2364,7 +2372,7 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   --fullscreen-transcript-width: clamp(320px, 29vw, 460px);
 }
 
-/* 풀화면 자막 사이드바는 영상·자막·HUD 크기를 줄이지 않는 우측 플로팅 오버레이로 동작한다 */
+/* 풀화면 자막 사이드바는 영상·자막·HUD 크기를 줄이지 않는 우측 플로팅 오버레이로 동작하며 즉시 전환된다 */
 .fullscreen-transcript-dock {
   position: fixed;
   inset: 0 0 0 auto;
@@ -2372,18 +2380,20 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   max-width: min(86vw, 680px);
   z-index: 2147483625;
   cursor: auto;
-  transform: translateX(calc(100% + 16px));
+  transform: none;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   box-shadow: -14px 0 38px rgb(var(--gray-1000-rgb) / 0.68);
   border-left: 1px solid var(--line-2);
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  transition: none;
 }
 
 .live-video-stage.has-fullscreen-transcript.is-fs-transcript-visible .fullscreen-transcript-dock,
 .live-video-stage.has-fullscreen-transcript.is-resizing-fs-transcript .fullscreen-transcript-dock {
-  transform: translateX(0);
+  transform: none;
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
 }
 
@@ -2445,12 +2455,12 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
     height: var(--fullscreen-transcript-height);
     border-left: 0;
     border-top: 1px solid var(--line-2);
-    transform: translateY(calc(100% + 16px));
+    transform: none;
   }
 
   .live-video-stage.has-fullscreen-transcript.is-fs-transcript-visible .fullscreen-transcript-dock,
   .live-video-stage.has-fullscreen-transcript.is-resizing-fs-transcript .fullscreen-transcript-dock {
-    transform: translateY(0);
+    transform: none;
   }
 
   #fullscreenTranscriptDock > .player-transcript-panel {
