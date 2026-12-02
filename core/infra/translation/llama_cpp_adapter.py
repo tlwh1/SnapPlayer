@@ -1303,10 +1303,19 @@ class LlamaCppTranslator(TranslatorInterface):
         base_ctx = list(context_before or [])
         base_after = [str(x).strip() for x in (context_after or []) if str(x).strip()][:2]
 
+        eff_group_size = self._group_size
+        if (
+            "index-translate" in (self._model_name or "").lower()
+            and src_code == "ko"
+            and tgt_code == "zh"
+        ):
+            # 한국어(SOV)→중국어(SVO) 다중 줄 묶음은 미완결 어절이 앞줄로 당겨지는 줄 밀림이 잦아 1줄 병렬로 1:1 정렬 고정
+            eff_group_size = 1
+
         with self._translate_lock:
             subgroups: list[tuple[list[str], list[str], list[str], list[int], Optional[list[dict[str, Any]]]]] = []
-            for start in range(0, len(batch_inputs), self._group_size):
-                end = start + self._group_size
+            for start in range(0, len(batch_inputs), eff_group_size):
+                end = start + eff_group_size
                 grp = batch_inputs[start:end]
                 orig_slice = non_empty_indices[start:end]
                 h_slice = batch_hints[start:end] if has_hints else None

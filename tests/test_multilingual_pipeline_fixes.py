@@ -105,8 +105,43 @@ def test_parse_numbered_output_and_shift_direct_single_line_recovery(monkeypatch
         body = prompt.split("[Lines to translate (1)]\n1. ", 1)[1].split("\n", 1)[0]
         return f"1. 翻译:{body}"
 
+    monkeypatch.setattr(tr, "_ensure_started", lambda: (None, "http://127.0.0.1:1"))
     monkeypatch.setattr(tr, "_chat_complete", fake_chat)
+    # 4줄 -> 밀림 감지 시 2줄 중간 분할 없이 1줄 직행 복구 (예: en->zh / 일반 다국어)
     out = tr.translate_batch(
+        [
+            "Reason why we made it",
+            "Uploading once every week.",
+            "Making various series here.",
+            "First series is grammar.",
+        ],
+        source_lang="en",
+        target_lang="zh",
+    )
+    assert calls == [4, 1, 1, 1, 1]
+    assert len(out) == 4
+    assert all(line.startswith("翻译:") for line in out)
+
+
+    # 4줄 Index-Translate ko->zh 는 1줄 병렬 정렬로 직행해 밀림을 원천 차단
+    tr_ko_zh = LlamaCppTranslator(
+        model_name="IndexTeam/Index-Translate-9B-GGUF",
+        group_size=4,
+        parallel_groups=4,
+        prefer_plain_numbered=True,
+    )
+    ko_zh_sizes: list[int] = []
+
+    def fake_ko_zh(messages, **kwargs):
+        prompt = messages[-1]["content"]
+        header = prompt.split("[Lines to translate (", 1)[1].split(")]", 1)[0]
+        ko_zh_sizes.append(int(header))
+        body = prompt.split(")]\n1. ", 1)[1].split("\n", 1)[0]
+        return f"1. 译:{body}"
+
+    monkeypatch.setattr(tr_ko_zh, "_ensure_started", lambda: (None, "http://127.0.0.1:1"))
+    monkeypatch.setattr(tr_ko_zh, "_chat_complete", fake_ko_zh)
+    out_ko_zh = tr_ko_zh.translate_batch(
         [
             "저희 채널을 만든 이유는",
             "일주일에 한 번 업로드하고 있어요.",
@@ -116,9 +151,8 @@ def test_parse_numbered_output_and_shift_direct_single_line_recovery(monkeypatch
         source_lang="ko",
         target_lang="zh",
     )
-    assert calls == [4, 1, 1, 1, 1]
-    assert len(out) == 4
-    assert all(line.startswith("翻译:") for line in out)
+    assert ko_zh_sizes == [1, 1, 1, 1]
+    assert len(out_ko_zh) == 4
 
 
 def test_universal_quality_gate_and_quantity_check_work_for_non_korean_targets() -> None:
@@ -298,6 +332,35 @@ def test_ko_to_en_avoids_mid_clause_word_split_and_downgrades_unrepaired_tier(tm
         selective_reflection=True,
     )
     assert degraded[0].tier == "draft"
+
+
+def test_korean_target_harmonizes_minority_register_outlier_without_tracker(tmp_path: Path) -> None:
+    class MixedFrKoTranslator:
+        def translate_batch(self, texts, **kwargs):
+            return [
+                "그 단어 뜻을 물어봤어요.",
+                "정확히 그렇게 말한 건 아니었어요.",
+                "친구와 같이 설명을 들었어요.",
+                "다시 두세 번 반복해달라고 부탁했어.",
+            ]
+
+    segs = [
+        AsrSegment(1, 0.0, 2.0, "J'ai demandé le sens du mot.", language="fr"),
+        AsrSegment(2, 2.1, 4.0, "Je n'ai pas dit exactement cela.", language="fr"),
+        AsrSegment(3, 4.1, 6.0, "Ils m'ont expliqué avec mon ami.", language="fr"),
+        AsrSegment(4, 6.1, 8.0, "J'ai demandé de répéter deux fois.", language="fr"),
+    ]
+    out = translate_chunk_with_cache(
+        segs,
+        MixedFrKoTranslator(),
+        SqliteTranslationCache(tmp_path / "fr_ko.db"),
+        source_lang="fr",
+        target_lang="ko",
+        model_cache_key="fr-ko-test",
+        use_cache=False,
+        context_before=[],
+    )
+    assert out[3].translated_text.endswith("부탁했어요.")
 
 
 def test_supported_language_matrix_matches_ui_options() -> None:

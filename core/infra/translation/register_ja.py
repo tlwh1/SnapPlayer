@@ -30,6 +30,18 @@ _CANONICAL_PRONOUN_TEXT: dict[str, str] = {
     "boku": "僕",
     "ore": "俺",
 }
+_JA_STANDALONE_PRONOUN_RE = re.compile(
+    r"(?<![一-龥ぁ-んァ-ヶ])(私|わたし|わたくし|僕|ぼく|俺|おれ)(?=(?:は|が|も|の|を|に|と|へ|って|たち|達|[、。,.?!\s]|$))"
+)
+
+
+def harmonize_japanese_first_person(text: str, target_pronoun: Optional[str]) -> str:
+    """확정된 화자 1인칭 대명사('watashi'/'boku'/'ore')에 맞춰 단독 1인칭 표기를 일관화합니다."""
+    clean = str(text or "")
+    target_surface = _CANONICAL_PRONOUN_TEXT.get(str(target_pronoun or "").strip().lower())
+    if not clean or not target_surface:
+        return clean
+    return _JA_STANDALONE_PRONOUN_RE.sub(target_surface, clean)
 
 
 def detect_japanese_register(text: str) -> Optional[str]:
@@ -161,3 +173,16 @@ class SpeakerJapaneseStyleTracker:
             if bucket[top_key] > 0:
                 return top_key
         return None
+
+    def harmonize_batch(
+        self,
+        speakers: Sequence[str],
+        japanese_texts: Sequence[str],
+    ) -> list[str]:
+        """배치 내 일본어 대사의 1인칭 대명사를 화자별 잠금 값으로 일관화합니다."""
+        out: list[str] = []
+        for idx, txt in enumerate(japanese_texts):
+            spk = speakers[idx] if idx < len(speakers) else ""
+            hint = self.get_pronoun_hint(spk)
+            out.append(harmonize_japanese_first_person(txt, hint) if hint else txt)
+        return out

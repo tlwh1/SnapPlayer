@@ -64,6 +64,7 @@ from core.infra.translation.prompt_utils import (
 )
 from core.infra.translation.register_consistency import (
     SpeakerRegisterTracker,
+    convert_korean_register,
     detect_korean_register,
     normalize_casual_address,
 )
@@ -1028,6 +1029,7 @@ def translate_chunk_with_cache(
             spks = [getattr(asr_chunk[i], "speaker", "") for i in indices]
             with register_lock:
                 ja_style_tracker.observe_batch(spks, finalized)
+                finalized = ja_style_tracker.harmonize_batch(spks, finalized)
         return finalized
 
     def _seg_tier(idx: int) -> str:
@@ -1339,6 +1341,55 @@ def translate_chunk_with_cache(
                     and not has_target_script_bleed(cleaned_tgt, target_lang=target_lang)
                 ):
                     cache_repo.put(asr_chunk[idx].text, cleaned_tgt, source_lang, target_lang, storage_keys[idx])
+
+        # 병렬 서브배치 종료 후 화자별 전체 배치 기준 우세 말투·일본어 1인칭 일관화
+        valid_missing = [i for i in missing_indices if i not in unresolved_indices and translated_map.get(i)]
+        if valid_missing:
+            if ja_style_tracker is not None:
+                spks_all = [getattr(asr_chunk[i], "speaker", "") for i in valid_missing]
+                txts_all = [translated_map[i] for i in valid_missing]
+                with register_lock:
+                    ja_style_tracker.observe_batch(spks_all, txts_all)
+                    ja_harmonized = ja_style_tracker.harmonize_batch(spks_all, txts_all)
+                for c_idx, new_txt in zip(valid_missing, ja_harmonized):
+                    if new_txt != translated_map[c_idx]:
+                        translated_map[c_idx] = new_txt
+            elif register_tracker is None and normalize_lang_code(target_lang, default="ko") == "ko":
+                spk_buckets: dict[str, dict[str, int]] = {}
+                for c_idx in valid_missing:
+                    spk_key = str(getattr(asr_chunk[c_idx], "speaker", "") or "").strip() or "_default"
+                    reg = detect_korean_register(translated_map[c_idx])
+                    if reg in ("polite", "casual"):
+                        b = spk_buckets.setdefault(spk_key, {"polite": 0, "casual": 0})
+                        b[reg] += 1
+                dominant_map: dict[str, str] = {}
+                for spk_key, counts in spk_buckets.items():
+                    p_cnt, c_cnt = counts["polite"], counts["casual"]
+                    if p_cnt >= 3 and p_cnt > c_cnt * 2:
+                        dominant_map[spk_key] = "polite"
+                    elif c_cnt >= 3 and c_cnt > p_cnt * 2:
+                        dominant_map[spk_key] = "casual"
+                if dominant_map:
+                    reemit_ko: list[int] = []
+                    for c_idx in valid_missing:
+                        spk_key = str(getattr(asr_chunk[c_idx], "speaker", "") or "").strip() or "_default"
+                        dom_reg = dominant_map.get(spk_key)
+                        if not dom_reg:
+                            continue
+                        cur_reg = detect_korean_register(translated_map[c_idx])
+                        if cur_reg is not None and cur_reg != dom_reg:
+                            fixed_txt = convert_korean_register(
+                                translated_map[c_idx],
+                                dom_reg,
+                                source_text=asr_chunk[c_idx].text,
+                                source_lang=source_lang,
+                            )
+                            if fixed_txt and fixed_txt != translated_map[c_idx]:
+                                translated_map[c_idx] = fixed_txt
+                                if c_idx in emitted_indices:
+                                    reemit_ko.append(c_idx)
+                    if reemit_ko:
+                        _emit_if_ready(reemit_ko, force_update=True)
 
         # Selective Quality Gate: reflection_pass=False일 때도 미번역·타언어혼입·직역·어조이탈 등 위험 문장만 선별 구제·재순위화
         has_any_bleed = any(
