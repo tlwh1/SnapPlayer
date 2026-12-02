@@ -6,7 +6,7 @@
   <title>SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
-  <link rel="stylesheet" href="/static/style.css?v=20261202_14">
+  <link rel="stylesheet" href="/static/style.css?v=20261202_15">
   <link rel="stylesheet" href="/static/channel-library.css?v=11">
 </head>
 <body>
@@ -55,14 +55,19 @@
     </header>
 
     <section id="youtubeClipboardPreview" class="youtube-clipboard-preview hidden" aria-label="클립보드 YouTube 영상">
-      <div class="youtube-clipboard-art"><img id="youtubeClipboardThumb" alt="" referrerpolicy="no-referrer"></div>
+      <div class="youtube-clipboard-art">
+        <img id="youtubeClipboardThumb" alt="" referrerpolicy="no-referrer">
+        <span class="youtube-clipboard-art-fallback" aria-hidden="true">
+          <svg width="32" height="22" viewBox="0 0 32 22" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="32" height="22" rx="6" fill="#E62117"/><polygon points="13,6.5 22,11 13,15.5" fill="#FFFFFF"/></svg>
+        </span>
+      </div>
       <div class="youtube-clipboard-copy">
         <div class="youtube-clipboard-label">복사한 영상 열기</div>
-        <h2 id="youtubeClipboardTitle" aria-live="polite">YouTube 영상</h2>
+        <h2 id="youtubeClipboardTitle" aria-live="polite">YouTube 영상 링크 감지</h2>
         <p id="youtubeClipboardDetail"></p>
         <p id="youtubeClipboardProgress" class="youtube-clipboard-progress" role="status"></p>
         <div class="youtube-clipboard-actions">
-          <button id="youtubeClipboardDismiss" type="button" class="btn btn-secondary btn-sm">취소</button>
+          <button id="youtubeClipboardDismiss" type="button" class="btn btn-secondary btn-sm">무시</button>
           <button id="youtubeClipboardOpen" type="button" class="btn btn-primary btn-sm">영상 열기</button>
         </div>
       </div>
@@ -511,11 +516,13 @@
                         <span class="tts-mixer-caret" aria-hidden="true">▾</span>
                       </button>
                     </div>
-                    <label class="cp-tts-bgm-toggle" title="원음 보컬을 제거해 보컬 충돌이 없으므로 더빙 중에도 배경음(BGM/SFX)을 줄이지 않고 100% 그대로 유지합니다">
-                      <input id="liveHudTtsPreserveBgmChk" type="checkbox">
-                      <span>원음 보컬 제거 · BGM 유지</span>
-                    </label>
-                    <button id="liveHudOpenDubbingSettings" type="button" class="cp-pop-mini-btn">더빙 환경 설정…</button>
+                    <div class="cp-tts-footer-row">
+                      <label class="cp-tts-bgm-toggle" title="원음 보컬을 제거해 보컬 충돌이 없으므로 더빙 중에도 배경음(BGM/SFX)을 줄이지 않고 100% 그대로 유지합니다">
+                        <input id="liveHudTtsPreserveBgmChk" type="checkbox">
+                        <span>원음 보컬 제거 · BGM 유지</span>
+                      </label>
+                      <button id="liveHudOpenDubbingSettings" type="button" class="cp-pop-mini-btn">더빙 환경 설정…</button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2582,7 +2589,7 @@
   <script src="/static/modules/saved-and-cache.js?v=20261129_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261129_1"></script>
   <script src="/static/modules/bgm-preserver.js?v=20261202_2"></script>
-  <script src="/static/modules/clipboard-youtube.js?v=20261130_3"></script>
+  <script src="/static/modules/clipboard-youtube.js?v=20261202_1"></script>
   <img id="recentThumbnailPreview" class="media-thumbnail-preview hidden" alt="" aria-hidden="true">
   <script src="/static/app.js?v=20261202_14"></script>
   <script src="/static/modules/channel-library.js?v=11"></script>

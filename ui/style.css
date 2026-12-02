@@ -748,9 +748,14 @@ select:focus {
 }
 
 .youtube-clipboard-art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
   aspect-ratio: 16 / 9;
   background: var(--gray-950);
+  border: 1px solid rgb(var(--gray-300-rgb) / 0.12);
   border-radius: var(--r-md);
 }
 
@@ -759,6 +764,20 @@ select:focus {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.youtube-clipboard-art-fallback {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(145deg, var(--gray-850) 0%, var(--gray-950) 100%);
+}
+
+.youtube-clipboard-art img.hidden + .youtube-clipboard-art-fallback,
+.youtube-clipboard-art img:not([src]) + .youtube-clipboard-art-fallback {
+  display: flex;
 }
 
 .youtube-clipboard-copy {
@@ -1815,7 +1834,8 @@ select:focus {
 }
 
 .cp-tts-popover {
-  min-width: 288px;
+  min-width: 318px;
+  width: min(348px, calc(100vw - 24px));
 }
 
 .cp-pop-head-row {
@@ -1932,9 +1952,19 @@ select:focus {
 }
 
 .cp-tts-pop-group,
-.cp-tts-sub-controls {
+.tts-sub-controls.cp-tts-sub-controls {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 9px;
+  width: 100%;
+}
+
+.tts-sub-controls.cp-tts-sub-controls .cp-caption-pop-row {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  align-items: center;
   gap: 8px;
   width: 100%;
 }
@@ -1947,21 +1977,51 @@ select:focus {
 .cp-tts-voice-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
 }
 
 .cp-tts-voice-row .tts-voice-select {
   flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
 }
 
 .cp-tts-voice-row .tts-speed-select {
-  flex: 0 0 64px;
+  flex: 0 0 80px;
+  min-width: 80px;
+  max-width: none;
+  padding: 0 8px;
 }
 
 .cp-tts-mixer-trigger {
+  width: 100%;
+  justify-content: space-between;
+  padding: 0 10px;
+}
+
+.cp-tts-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid rgb(var(--gray-700-rgb) / 0.5);
+}
+
+.cp-tts-footer-row .cp-tts-bgm-toggle {
   flex: 1 1 auto;
-  justify-content: center;
+  min-width: 0;
+  margin-top: 0;
+  height: 28px;
+  padding: 0 9px;
+}
+
+.cp-tts-footer-row .cp-pop-mini-btn {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
 }
 
 .cp-audio-ctrl {

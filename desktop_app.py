@@ -402,6 +402,63 @@ def _compute_drag_restore_bounds(
     return (int(new_x), int(new_y), int(norm_w), int(norm_h))
 
 
+def _build_clipboard_fallback_bitmap(Drawing: Any, width: int = 122, height: int = 69) -> Any:
+    """원격 썸네일이 없거나 꺼져 있을 때 빈 회색 상자 대신 깔끔한 YouTube 재생 배지 비트맵을 생성합니다."""
+    bmp = Drawing.Bitmap(width, height)
+    gfx = Drawing.Graphics.FromImage(bmp)
+    try:
+        gfx.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias
+        gfx.Clear(Drawing.Color.FromArgb(26, 29, 38))
+        border_pen = Drawing.Pen(Drawing.Color.FromArgb(52, 58, 74), 1.0)
+        gfx.DrawRectangle(border_pen, 0, 0, width - 1, height - 1)
+        border_pen.Dispose()
+
+        badge_w, badge_h = 44, 30
+        bx = (width - badge_w) // 2
+        by = (height - badge_h) // 2
+        radius = 8
+        path = Drawing.Drawing2D.GraphicsPath()
+        d = radius * 2
+        path.AddArc(bx, by, d, d, 180, 90)
+        path.AddArc(bx + badge_w - d, by, d, d, 270, 90)
+        path.AddArc(bx + badge_w - d, by + badge_h - d, d, d, 0, 90)
+        path.AddArc(bx, by + badge_h - d, d, d, 90, 90)
+        path.CloseFigure()
+        red_brush = Drawing.SolidBrush(Drawing.Color.FromArgb(230, 33, 23))
+        gfx.FillPath(red_brush, path)
+        red_brush.Dispose()
+        path.Dispose()
+
+        tri = [
+            Drawing.Point(bx + 17, by + 9),
+            Drawing.Point(bx + 17, by + badge_h - 9),
+            Drawing.Point(bx + badge_w - 13, by + badge_h // 2),
+        ]
+        white_brush = Drawing.SolidBrush(Drawing.Color.White)
+        gfx.FillPolygon(white_brush, tri)
+        white_brush.Dispose()
+    finally:
+        gfx.Dispose()
+    return bmp
+
+
+def _fetch_youtube_thumbnail_bytes(video_id: str, timeout: float = 4.0) -> Optional[bytes]:
+    """WinForms LoadAsync 대신 urllib로 mqdefault/hqdefault 썸네일을 안정적으로 내려받습니다."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video_id or "").strip()):
+        return None
+    for variant in ("mqdefault.jpg", "hqdefault.jpg"):
+        url = f"https://i.ytimg.com/vi/{video_id}/{variant}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = resp.read()
+                if data and len(data) > 512:
+                    return data
+        except Exception:
+            continue
+    return None
+
+
 class DesktopAppSession:
     """데스크톱 창 수명주기와 백그라운드 서버 프로세스·단계별 안전 종료를 통합 관리합니다."""
 
@@ -1317,7 +1374,7 @@ class WindowBridge:
                         native.Activate()
 
                 for x, y, width, caption, name in [
-                    (244, 104, 74, "취소", "cancel"),
+                    (244, 104, 74, "무시", "cancel"),
                     (327, 104, 76, "재생", "play"),
                     (378, 8, 26, "×", "hide"),
                 ]:
@@ -1366,27 +1423,54 @@ class WindowBridge:
                         image.Dispose()
                 picture = Forms.PictureBox()
                 picture.SetBounds(14, 16, 122, 69)
-                picture.BackColor = Drawing.Color.FromArgb(38, 43, 55)
+                picture.BackColor = Drawing.Color.FromArgb(26, 29, 38)
                 picture.SizeMode = Forms.PictureBoxSizeMode.Zoom
                 picture.InitialImage = None
                 picture.ErrorImage = None
+                picture.Image = _build_clipboard_fallback_bitmap(Drawing)
                 form.Controls.Add(picture)
                 self._notice_thumbnail = picture
                 form.Tag = token
                 video_id = str(notice.get("videoId", ""))
                 allow_remote = bool(notice.get("remotePrepare", True))
-
-                def thumbnail_loaded(_sender: Any, event: Any) -> None:
-                    if event.Cancelled or event.Error is not None or picture.IsDisposed or picture.Image is None:
-                        return
-                    show_notice()
+                show_notice()
 
                 if allow_remote and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-                    picture.LoadCompleted += thumbnail_loaded
-                    picture.LoadAsync(f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")
-                else:
-                    show_notice()
-            elif not bool(notice.get("remotePrepare", True)) or self._notice_thumbnail.Image is not None:
+                    def _load_remote_thumb(tok: str = token, vid: str = video_id, pic: Any = picture) -> None:
+                        img_bytes = _fetch_youtube_thumbnail_bytes(vid)
+                        if not img_bytes:
+                            return
+
+                        def _apply_thumb(_native: Any) -> None:
+                            if form.IsDisposed or pic.IsDisposed or str(form.Tag) != tok:
+                                return
+                            try:
+                                import System.IO as IO  # type: ignore
+
+                                ms = IO.MemoryStream(img_bytes)
+                                try:
+                                    loaded_img = Drawing.Image.FromStream(ms)
+                                    try:
+                                        copied_bmp = Drawing.Bitmap(loaded_img)
+                                    finally:
+                                        loaded_img.Dispose()
+                                finally:
+                                    ms.Dispose()
+                                old_img = pic.Image
+                                pic.Image = copied_bmp
+                                if old_img is not None:
+                                    old_img.Dispose()
+                            except Exception:
+                                pass
+
+                        self._session._run_on_ui_thread(_apply_thumb)
+
+                    threading.Thread(
+                        target=_load_remote_thumb,
+                        daemon=True,
+                        name=f"clipboard-thumb-{video_id[:6]}",
+                    ).start()
+            elif not form.Visible:
                 show_notice()
 
         self._session._run_on_ui_thread(update)

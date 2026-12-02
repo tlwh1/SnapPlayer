@@ -369,3 +369,40 @@ def test_compute_drag_restore_bounds_and_start_drag_bridge(tmp_path: Path, monke
     res = bridge.start_drag()
     assert res == {"started": True, "maximized": False}
     assert calls == [(2, True)]
+
+
+def test_fetch_youtube_thumbnail_bytes_and_clipboard_ignore_caption(monkeypatch) -> None:
+    """클립보드 알림 썸네일 조회의 mqdefault->hqdefault 폴백과 '무시' 문구를 검증합니다."""
+    import desktop_app
+
+    assert desktop_app._fetch_youtube_thumbnail_bytes("invalid") is None
+
+    tried: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, payload: bytes):
+            self._payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return self._payload
+
+    def _fake_urlopen(req, timeout=4.0):
+        tried.append(req.full_url)
+        if "mqdefault.jpg" in req.full_url:
+            raise OSError("404")
+        return _FakeResp(b"\xff\xd8" + b"0" * 600)
+
+    monkeypatch.setattr(desktop_app.urllib.request, "urlopen", _fake_urlopen)
+    data = desktop_app._fetch_youtube_thumbnail_bytes("dQw4w9WgXcQ")
+    assert data is not None and len(data) == 602
+    assert len(tried) == 2
+    assert tried[0].endswith("/mqdefault.jpg") and tried[1].endswith("/hqdefault.jpg")
+
+    src = (Path(__file__).resolve().parent.parent / "desktop_app.py").read_text(encoding="utf-8")
+    assert '(244, 104, 74, "무시", "cancel")' in src

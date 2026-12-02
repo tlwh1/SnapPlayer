@@ -3534,3 +3534,15 @@ test("전체화면이 아닐 때 영상·빈 캔버스 드래그 시 창 이동�
   assert.equal(recentMenu.classList.contains("hidden"), true);
 });
 
+test("AI 더빙 팝오버 속도 선택창 확장·하단 한줄 배치 및 클립보드 '무시' 문구·폴백 썸네일 구조를 유지한다", () => {
+  const fs = require("fs");
+  const html = fs.readFileSync("ui/index.html", "utf8");
+  const css = fs.readFileSync("ui/style.css", "utf8");
+  assert.ok(html.includes('id="youtubeClipboardDismiss"'));
+  assert.ok(html.includes(">무시</button>"));
+  assert.ok(html.includes('class="youtube-clipboard-art-fallback"'));
+  assert.ok(html.includes('class="cp-tts-footer-row"'));
+  assert.ok(css.includes("flex: 0 0 80px;"));
+  assert.ok(css.includes("grid-template-columns: 54px minmax(0, 1fr);"));
+});
+

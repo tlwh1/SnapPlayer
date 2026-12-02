@@ -83,9 +83,13 @@
       panel.classList.toggle("hidden", !visible);
       if (!candidate) return;
       const video = candidate;
-      const heading = video.title || video.label;
+      const heading = video.title || `${video.label} 링크 감지`;
       const status = video.playRequested ? "재생 대기 중 · 현재 작업이 끝나면 열어요" : video.status;
-      const description = video.channel ? `${video.label} · ${video.channel}` : video.label;
+      const description = video.channel
+        ? `${video.label} · ${video.channel}`
+        : remoteEnabled
+        ? (video.title ? video.label : "제목 · 썸네일 불러오는 중…")
+        : `youtu.be/${video.id} · 미리보기 꺼짐 (설정에서 켜기)`;
       sendNotice(desktopEnabled ? {
         token: video.token,
         videoId: remoteEnabled ? video.id : "",

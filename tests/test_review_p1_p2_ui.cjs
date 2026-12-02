@@ -469,6 +469,8 @@ test("clipboard YouTube detector makes zero remote requests and strips videoId f
   assert.equal(nodes.panel.classList.contains("hidden"), false);
   assert.equal(notices.at(-1)?.remotePrepare, false);
   assert.equal(notices.at(-1)?.videoId, "");
+  assert.notEqual(notices.at(-1)?.title, notices.at(-1)?.status);
+  assert.match(notices.at(-1)?.status || "", /dQw4w9WgXcQ/);
 
   // 사용자를 위한 원격 준비를 켜면 그때만 요청이 발생해야 함
   nodes.remotePreference.checked = true;
