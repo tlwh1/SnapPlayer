@@ -6,7 +6,7 @@
   <title>SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
-  <link rel="stylesheet" href="/static/style.css?v=20261202_2">
+  <link rel="stylesheet" href="/static/style.css?v=20261202_3">
   <link rel="stylesheet" href="/static/channel-library.css?v=11">
 </head>
 <body>
@@ -611,13 +611,6 @@
                     <span id="liveHudTime" class="cp-time">00:00 / 00:00</span>
                   </div>
                   <div id="liveWorkProgressWrap" class="buffer-panel cp-controls-center is-idle">
-                    <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
-                      <span id="liveChapterLabel">챕터</span>
-                      <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브·AI 챕터 빠른 이동">
-                        <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
-                        <span class="chapter-btn-caret" aria-hidden="true">▾</span>
-                      </button>
-                    </div>
                     <div class="live-work-head cp-work-status-wrap">
                       <div class="live-head-main">
                         <span id="liveStatusPill" class="stage-badge status-badge" role="button" tabindex="0" aria-expanded="false" title="클릭/호버 시 자막 처리 단계 · 영상 제목 상세 표시">
@@ -767,6 +760,15 @@
                 <div id="liveMediaMetaBar" class="live-media-meta-bar is-empty" title="영상을 열면 채널·조회수·업로드일·해상도 정보가 표시됩니다.">
                   <button id="liveMediaMetaAvatar" type="button" class="meta-avatar-slot hidden" aria-hidden="true" aria-label="채널 메뉴" aria-controls="channelProfileMenu" aria-expanded="false"></button>
                   <span id="liveMediaMetaText" class="live-media-meta-text">영상 정보 대기 중</span>
+                </div>
+              </div>
+              <div class="preview-row-cluster preview-row-chapter">
+                <div id="liveChapterWrap" class="overlay-size-label chapter-control-wrap hidden">
+                  <span id="liveChapterLabel">챕터</span>
+                  <button id="liveChapterBtn" type="button" class="overlay-size-select chapter-trigger-btn" aria-haspopup="listbox" aria-expanded="false" title="유튜브·AI 챕터 빠른 이동">
+                    <span id="liveChapterBtnText" class="chapter-btn-text">00:00 · 챕터</span>
+                    <span class="chapter-btn-caret" aria-hidden="true">▾</span>
+                  </button>
                 </div>
               </div>
               <div class="preview-row-cluster preview-row-view-end">

@@ -153,7 +153,6 @@ def test_index_serves_html() -> None:
     assert 'id="liveWorkProgressWrap"' in hud_block
     assert 'id="liveHeaderTitle"' in hud_block
     assert 'id="liveStatusMessage"' in hud_block
-    assert 'id="liveChapterWrap"' in hud_block
     assert 'id="liveBgmStatusChip"' in hud_block
     assert 'id="liveQualityWrap"' in hud_block
     assert 'id="liveHudCaptionGroup"' in hud_block
@@ -161,8 +160,8 @@ def test_index_serves_html() -> None:
     toolbar_block = resp.text.split('preview-toolbar-live', 1)[1].split('playerTranscriptPanel', 1)[0]
     assert "preview-row-single" in toolbar_block
     assert 'id="liveMediaMetaBar"' in toolbar_block
+    assert 'id="liveChapterWrap"' in toolbar_block
     assert 'class="study-ctrl-bar"' in toolbar_block
-    assert 'id="liveChapterWrap"' not in toolbar_block
     assert 'id="liveBgmStatusChip"' not in toolbar_block
     assert 'id="liveQualityWrap"' not in toolbar_block
     assert 'id="liveOverlayMode"' not in toolbar_block
