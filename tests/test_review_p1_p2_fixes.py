@@ -1255,4 +1255,243 @@ def test_skip_saved_restore_preserves_sqlite_edits_and_download_matches_post_exp
     assert hashlib.sha256(dl_res.content).hexdigest() == hashlib.sha256(post_bytes).hexdigest()
 
 
+def test_reprocess_preserves_existing_user_edits_and_resume_state_key_restores(tmp_path: Path) -> None:
+    """같은 프로필 재처리 시 기존 수동 교정본은 보존·새 리비전에 기록되고, resume_state_key가 지정된 프로필을 정확히 복원해야 한다."""
+    from core.infra.repository.session_state_repo import build_live_state_key
+
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "state.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+    yt_url = "https://www.youtube.com/watch?v=keepEdit1234"
+    official_opts = LivePlayerOptions(
+        video_path=Path("dummy.mp4"),
+        source_url=yt_url,
+        media_key="yt:keepedit1234",
+        source_lang="en",
+        target_lang="ko",
+        prefer_existing_subtitles=True,
+        prefer_target_subtitle=True,
+    )
+    official_key = build_live_state_key(official_opts, settings)
+    repo.save(
+        SavedSessionState(
+            state_key=official_key,
+            video_path=yt_url,
+            duration_sec=20.0,
+            playback_sec=5.0,
+            detected_language="en",
+            source_lang="en",
+            target_lang="ko",
+            intervals=[(0.0, 20.0)],
+            segments=[SubtitleSegment(1, 0.5, 3.0, "Hello world", "USER_CORRECTION")],
+            has_user_edits=True,
+            is_completed=True,
+        )
+    )
+
+    mgr = LivePlayerManager(settings, state_repo=repo)
+    # 1) 같은 프로필을 skip_saved_restore=True 로 다시 실행해 새 결과를 저장해도 USER_CORRECTION 은 유지돼야 함
+    re_opts = LivePlayerOptions(
+        video_path=Path("dummy.mp4"),
+        source_url=yt_url,
+        media_key="yt:keepedit1234",
+        source_lang="en",
+        target_lang="ko",
+        prefer_existing_subtitles=True,
+        prefer_target_subtitle=True,
+        skip_saved_restore=True,
+    )
+    re_sess = mgr.create_session(re_opts, auto_start=False)
+    re_sess._restore_saved_state()
+    re_sess.duration_sec = 20.0
+    re_sess._intervals.add(0.0, 20.0)
+    re_sess._segments = [SubtitleSegment(1, 0.5, 3.0, "Hello world", "FRESH_PROVIDER_TEXT")]
+    assert re_sess._persist_state(is_completed=True) is True
+
+    preserved = repo.load(official_key)
+    assert preserved is not None
+    assert preserved.has_user_edits is True
+    assert preserved.segments[0].translated_text == "USER_CORRECTION"
+    rev_saved = repo.load(f"{official_key}::rev-{re_sess.session_id}")
+    assert rev_saved is not None
+    assert rev_saved.segments[0].translated_text == "FRESH_PROVIDER_TEXT"
+    # load_latest_by_video 는 임시 리비전이 아닌 주 프로필(official_key)을 가리켜야 함
+    latest = repo.load_latest_by_video(yt_url)
+    assert latest is not None and latest.state_key == official_key
+
+    # 2) 다른 기본 프로필에서 resume_state_key 로 공식 교정본 이어보기 시 0줄이 아니라 정확히 복원돼야 함
+    resume_opts = LivePlayerOptions(
+        video_path=Path("dummy.mp4"),
+        source_url=yt_url,
+        media_key="yt:keepedit1234",
+        source_lang="en",
+        target_lang="ko",
+        prefer_existing_subtitles=False,
+        prefer_target_subtitle=False,
+        resume_state_key=official_key,
+    )
+    resume_sess = mgr.create_session(resume_opts, auto_start=False)
+    resume_sess._restore_saved_state()
+    assert len(resume_sess._segments) == 1
+    assert resume_sess._segments[0].translated_text == "USER_CORRECTION"
+
+
+def test_european_grouped_numbers_interleaved_exports_and_french_smi_roundtrip(tmp_path: Path, monkeypatch) -> None:
+    """유럽식 천단위 숫자, 교차 export/mux 불변 산출물, 자동감지 프랑스어 SMI 복원을 함께 검증한다."""
+    from fastapi.testclient import TestClient
+    import server
+    from core.infra.subtitle.writers import SmiSubtitleWriter
+    from core.infra.translation.language_profiles import infer_segment_source_lang
+    from core.infra.translation.quantity_check import has_quantity_mismatch
+    from core.infra.translation.terminology_ko import correct_korean_translation_calques
+    from core.infra.tts.pronunciation_ko import normalize_ko_tts_pronunciation
+    from core.infra.tts.supertonic_adapter import has_supertonic_weights
+
+    # 1) 유럽식 천단위/독일어 Minuten 수량 검사 무예외 검증
+    assert has_quantity_mismatch("1.234.567 Meter entfernt.", "1,234,567미터 떨어져 있습니다.", "de", "ko") is False
+    assert has_quantity_mismatch("Hay 1,200,000 metros en total.", "총 1,200,000미터가 있습니다.", "es", "ko") is False
+    assert has_quantity_mismatch("Faltan 1.500 kilómetros.", "1,500킬로미터 남았습니다.", "es", "ko") is False
+    assert has_quantity_mismatch("Das dauert 20 Minuten.", "곧 끝납니다.", "de", "ko") is True
+
+    # 2) 혼합 언어·AWS Neptune·천체 코드·빈 Supertonic 폴더 판정
+    assert infer_segment_source_lang("No puedo salir de casa.", chunk_source_lang="mixed") == "es"
+    assert infer_segment_source_lang("What is déjà vu?", chunk_source_lang="auto") == "en"
+    assert (
+        correct_korean_translation_calques(
+            "AWS Neptune is a graph database.",
+            "AWS Neptune은 그래프 데이터베이스입니다.",
+            source_lang="en",
+        )
+        == "AWS Neptune은 그래프 데이터베이스입니다."
+    )
+    assert "케플러" in normalize_ko_tts_pronunciation("Kepler-186f")
+    assert normalize_ko_tts_pronunciation("2024 YR4") == "이영이사 와이알 사"
+    empty_st = tmp_path / "supertonic3_empty"
+    empty_st.mkdir()
+    assert has_supertonic_weights(empty_st) is False
+
+    # 3) SQLite 복원 후 프랑스어 SMI 클래스 FRCC 유지
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "state.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+    mgr = LivePlayerManager(settings, state_repo=repo)
+    fr_vid = tmp_path / "french.mp4"
+    fr_vid.write_bytes(b"mp4")
+    fr_sess = mgr.create_session(LivePlayerOptions(video_path=fr_vid, source_lang="auto", target_lang="ja"), auto_start=False)
+    fr_sess.detected_language = "fr"
+    fr_sess.duration_sec = 10.0
+    fr_sess._intervals.add(0.0, 10.0)
+    fr_sess._segments = [SubtitleSegment(1, 0.5, 3.0, "Bonjour le monde", "こんにちは世界", source_lang="fr", target_lang="ja")]
+    fr_sess._persist_state(is_completed=True)
+
+    reopened = mgr.create_session(LivePlayerOptions(video_path=fr_vid, source_lang="auto", target_lang="ja"), auto_start=False)
+    reopened._restore_saved_state()
+    smi_out = tmp_path / "out.smi"
+    SmiSubtitleWriter().write(reopened._segments, smi_out, bilingual=True)
+    assert ".FRCC {" in smi_out.read_text(encoding="utf-8")
+
+    # 4) 교차 /export artifact_id 및 /mux -> /download-muxed 편집본 보존
+    fr_sess._segments = [SubtitleSegment(1, 0.5, 3.0, "Bonjour", "자동 초안", source_lang="fr", target_lang="ko")]
+    monkeypatch.setattr(server, "player_manager", mgr)
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    exp1 = client.post(
+        f"/api/player/sessions/{fr_sess.session_id}/export",
+        json={
+            "formats": ["srt"],
+            "bilingual": False,
+            "offset_sec": 0.0,
+            "segments": [{"index": 1, "start_sec": 0.5, "end_sec": 3.0, "source_text": "Bonjour", "translated_text": "첫 번째 요청"}],
+        },
+    ).json()
+    exp2 = client.post(
+        f"/api/player/sessions/{fr_sess.session_id}/export",
+        json={
+            "formats": ["srt"],
+            "bilingual": False,
+            "offset_sec": 0.0,
+            "segments": [{"index": 1, "start_sec": 0.5, "end_sec": 3.0, "source_text": "Bonjour", "translated_text": "두 번째 요청"}],
+        },
+    ).json()
+    dl1 = client.get(exp1["download_urls"]["srt"])
+    dl2 = client.get(exp2["download_urls"]["srt"])
+    assert "첫 번째 요청" in dl1.content.decode("utf-8-sig")
+    assert "두 번째 요청" in dl2.content.decode("utf-8-sig")
+
+    fake_muxed = tmp_path / "out" / "french_muxed.mkv"
+    fake_muxed.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(
+        "api.routers.player._mux_player_session_sync",
+        lambda sid, *, container, bilingual, save_next_to_video, edited, offset_sec=0.0: (
+            fake_muxed.write_bytes(
+                f"EDITED:{edited[0].translated_text if edited else 'NONE'}".encode("utf-8")
+            ),
+            fake_muxed,
+        )[1],
+    )
+    mux_res = client.post(
+        f"/api/player/sessions/{fr_sess.session_id}/mux",
+        json={
+            "container": "mkv",
+            "bilingual": False,
+            "offset_sec": 0.0,
+            "segments": [{"index": 1, "start_sec": 0.5, "end_sec": 3.0, "source_text": "Bonjour", "translated_text": "병합 교정 문구"}],
+        },
+    )
+    assert mux_res.status_code == 200
+    mux_dl = client.get(mux_res.json()["download_url"])
+    assert mux_dl.content == "EDITED:병합 교정 문구".encode("utf-8")
+
+
+def test_youtube_subtitle_fallback_and_full_language_summary(tmp_path: Path, monkeypatch) -> None:
+    """공식 자막 URL 실패 시 자동 자막으로 폴백하고 25번째 자동 자막 언어도 누락하지 않아야 한다."""
+    import json
+    from core.infra.subtitle.extractor import extract_youtube_subtitle_segments, inspect_youtube_subtitle_tracks
+
+    auto_caps = {
+        f"l{i:02d}": [{"ext": "vtt", "url": f"https://subs.example/auto/{i}"}]
+        for i in range(1, 25)
+    }
+    auto_caps["ja"] = [{"ext": "vtt", "url": "https://subs.example/auto/ja"}]
+    info_path = tmp_path / "video.info.json"
+    info_path.write_text(
+        json.dumps(
+            {
+                "language": "en",
+                "subtitles": {"ja": [{"ext": "vtt", "url": "https://subs.example/official/ja-broken"}]},
+                "automatic_captions": auto_caps,
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary = inspect_youtube_subtitle_tracks(info_path)
+    assert "ja" in summary["auto_target_langs"]
+
+    def _fake_download(url: str, headers=None) -> str:
+        if "official/ja-broken" in url:
+            raise RuntimeError("HTTP 404")
+        return "WEBVTT\n\n00:00:00.500 --> 00:00:02.000\nこんにちは\n"
+
+    monkeypatch.setattr("core.infra.subtitle.extractor._download_subtitle_text", _fake_download)
+    extracted = extract_youtube_subtitle_segments(
+        info_path,
+        source_lang="en",
+        target_lang="ja",
+        allow_auto_captions=True,
+        prefer_target_lang=True,
+    )
+    assert extracted is not None
+    assert extracted.is_auto is True
+    assert extracted.segments[0].text == "こんにちは"
+
+
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 from core.domain.models import LiveSessionStatus, SavedSessionState, SubtitleSegment
+from core.infra.media.youtube_formats import extract_youtube_video_id
 from core.infra.media.youtube_resolver import sanitize_media_title
 from core.infra.repository.session_state_repo import is_glued_latin_subtitle
 from core.infra.subtitle.extractor import extract_sidecar_subtitle_segments
@@ -38,6 +39,53 @@ class LiveStatePersistence:
 
     def __init__(self, session: "LivePlayerSession") -> None:
         self._s = session
+        self._base_state_key: str = str(getattr(session, "_state_key", "") or "")
+        self._protected_edit_base_checked: bool = False
+        self._protected_edit_base_active: bool = False
+
+    def _same_media_target(self, saved_video_path: str) -> bool:
+        s = self._s
+        cand = str(saved_video_path or "").strip()
+        if not cand:
+            return False
+        cur_target = str(s.options.source_url or s.options.video_path).strip()
+        yt_saved = extract_youtube_video_id(cand)
+        yt_cur = extract_youtube_video_id(cur_target)
+        if yt_saved and yt_cur:
+            return yt_saved == yt_cur
+        try:
+            cur_norm = (
+                s.options.source_url.strip().lower()
+                if s.options.source_url
+                else str(s.options.video_path.resolve()).lower()
+            )
+        except OSError:
+            cur_norm = cur_target.lower()
+        return cand.lower() == cur_norm
+
+    def _should_protect_existing_user_edits_locked(self) -> bool:
+        s = self._s
+        if s._has_user_edits or s.options.ignore_saved_state:
+            return False
+        rerun_mode = str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
+        reprocess_mode = (
+            bool(getattr(s.options, "skip_saved_restore", False))
+            or not bool(s.options.use_saved_state)
+            or rerun_mode in ("retranslate_only", "full_asr")
+        )
+        if not reprocess_mode or s._state_repo is None:
+            return False
+        base_key = self._base_state_key or str(s._state_key or "")
+        if not base_key:
+            return False
+        if not self._protected_edit_base_checked:
+            self._protected_edit_base_checked = True
+            try:
+                existing = s._state_repo.load(base_key)
+                self._protected_edit_base_active = bool(existing and existing.has_user_edits)
+            except Exception:
+                self._protected_edit_base_active = False
+        return self._protected_edit_base_active
 
     def segments_for_restore(self, saved: SavedSessionState) -> list[SubtitleSegment]:
         segments = list(saved.segments or [])
@@ -80,11 +128,22 @@ class LiveStatePersistence:
             return
 
         saved: Optional[SavedSessionState] = None
-        if s._state_repo is not None and s._state_key:
-            try:
-                saved = s._state_repo.load(s._state_key)
-            except Exception as exc:
-                logger.warning("저장 상태 로드 실패 (%s): %s", s.session_id, exc)
+        resume_key = str(getattr(s.options, "resume_state_key", "") or "").strip()
+        if s._state_repo is not None:
+            if resume_key and resume_key != (s._state_key or ""):
+                try:
+                    resumed = s._state_repo.load(resume_key)
+                    if resumed is not None and resumed.segments and self._same_media_target(resumed.video_path):
+                        saved = resumed
+                        s._state_key = resume_key
+                        self._base_state_key = resume_key
+                except Exception as exc:
+                    logger.warning("이어보기 저장 키 로드 실패 (%s): %s", s.session_id, exc)
+            if saved is None and s._state_key:
+                try:
+                    saved = s._state_repo.load(s._state_key)
+                except Exception as exc:
+                    logger.warning("저장 상태 로드 실패 (%s): %s", s.session_id, exc)
 
         backup_state: Optional[SavedSessionState] = None
         backup_edited_indices: set[int] = set()
@@ -289,13 +348,20 @@ class LiveStatePersistence:
                 or (dur > 0 and s._intervals.covered_span_in_range(0.0, dur) >= dur - 0.5)
             )
         )
+        raw_opt_src = str(s.options.source_lang or "").strip()
+        det_lang = str(s.detected_language or "").strip()
+        eff_saved_src = (
+            det_lang
+            if raw_opt_src.lower() in ("", "auto") and det_lang.lower() not in ("", "auto", "mixed")
+            else (raw_opt_src or "auto")
+        )
         return SavedSessionState(
             state_key=s._state_key,
             video_path=s.options.source_url or str(s.options.video_path.resolve()),
             duration_sec=dur,
             playback_sec=float(s.playback_sec),
             detected_language=s.detected_language,
-            source_lang=s.options.source_lang,
+            source_lang=eff_saved_src,
             target_lang=s._effective_target_lang(s.detected_language),
             intervals=intervals,
             segments=segments,
@@ -314,6 +380,7 @@ class LiveStatePersistence:
         user_edited_indices: Optional[Iterable[int]] = None,
         force: bool = False,
         target_path: Optional[Path] = None,
+        preserve_existing_user_edits: bool = False,
     ) -> Optional[Path]:
         """로컬 영상 폴더에 `.substream.json` 포터블 백업 파일을 자동 동기화합니다."""
         s = self._s
@@ -373,6 +440,7 @@ class LiveStatePersistence:
                 video_filename=s.options.video_path.name if not s.options.source_url else None,
                 backup_revision=rev,
                 writer_session_id=s.session_id,
+                preserve_existing_user_edits=preserve_existing_user_edits,
             )
             with s._cond:
                 if rev >= int(s._backup_revision):
@@ -421,10 +489,17 @@ class LiveStatePersistence:
                 s._last_persisted_content_sig = content_sig
             snap_rev = int(s._backup_revision)
             snap_edited = set(s._user_edited_indices)
+            protect_edits = self._should_protect_existing_user_edits_locked()
             if s._state_repo is not None and s._state_key:
                 db_attempted = True
                 try:
-                    comp_bytes = s._state_repo.save(snapshot)
+                    if protect_edits:
+                        base_k = self._base_state_key or s._state_key
+                        rev_key = f"{base_k}::rev-{s.session_id}"
+                        rev_snapshot = replace(snapshot, state_key=rev_key)
+                        comp_bytes = s._state_repo.save(rev_snapshot, recent_hidden=True)
+                    else:
+                        comp_bytes = s._state_repo.save(snapshot)
                     s._last_persist_monotonic = time.monotonic()
                     s.saved_compressed_bytes = int(comp_bytes)
                     db_saved = int(comp_bytes) > 0
@@ -436,6 +511,16 @@ class LiveStatePersistence:
             snapshot=snapshot,
             backup_revision=snap_rev,
             user_edited_indices=snap_edited,
+            preserve_existing_user_edits=bool(
+                not s._has_user_edits
+                and not s.options.ignore_saved_state
+                and (
+                    bool(getattr(s.options, "skip_saved_restore", False))
+                    or not bool(s.options.use_saved_state)
+                    or str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
+                    in ("retranslate_only", "full_asr")
+                )
+            ),
         )
         if db_attempted:
             return db_saved

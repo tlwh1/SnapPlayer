@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import shutil
 import uuid
 from pathlib import Path
 from typing import Any, Optional
@@ -198,6 +200,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         use_saved_state=req.use_saved_state,
         ignore_saved_state=req.ignore_saved_state,
         skip_saved_restore=req.skip_saved_restore,
+        resume_state_key=str(req.resume_state_key or "").strip() or None,
         rerun_mode=(req.rerun_mode or "none").strip().lower(),
         source_session_id=req.source_session_id or None,
         ignore_sidecar_subtitles=req.ignore_sidecar_subtitles,
@@ -393,6 +396,44 @@ def retranslate_player_segments(session_id: str, req: RetranslateSegmentsRequest
     return result
 
 
+def _store_immutable_artifact(
+    session: Any,
+    attr_name: str,
+    key: Any,
+    src_path: Path,
+    *,
+    temp_dir: Path,
+    bucket: str,
+    artifact_id: str,
+    prefer_hardlink: bool = False,
+) -> Path:
+    """요청 당시의 자막·병합 산출물을 불변 스냅샷으로 보존해 후속 요청 덮어쓰기를 방지합니다."""
+    dest_dir = temp_dir / bucket / artifact_id
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_path = dest_dir / src_path.name
+    if prefer_hardlink:
+        try:
+            os.link(src_path, dest_path)
+        except OSError:
+            shutil.copy2(src_path, dest_path)
+    else:
+        shutil.copy2(src_path, dest_path)
+    store = getattr(session, attr_name, None)
+    if not isinstance(store, dict):
+        store = {}
+        setattr(session, attr_name, store)
+    if len(store) >= 32:
+        oldest_key = next(iter(store))
+        old_entry = store.pop(oldest_key, None)
+        if isinstance(old_entry, tuple) and old_entry:
+            try:
+                Path(old_entry[0]).unlink(missing_ok=True)
+            except OSError:
+                pass
+    store[key] = (dest_path, src_path.name)
+    return dest_path
+
+
 @router.post("/api/player/sessions/{session_id}/export")
 def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[str, Any]:
     import server as srv
@@ -422,6 +463,27 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
         edited_segments=edited,
         offset_sec=req.offset_sec,
     )
+    artifact_id = uuid.uuid4().hex[:12]
+    temp_root = srv.settings.resolve_path(srv.settings.temp_dir)
+    download_urls: dict[str, str] = {}
+    for fmt_key, saved_path in saved.items():
+        clean_fmt = str(fmt_key or "").strip().lower()
+        p_obj = Path(saved_path)
+        if p_obj.is_file():
+            _store_immutable_artifact(
+                session,
+                "_exported_artifacts",
+                (artifact_id, clean_fmt),
+                p_obj,
+                temp_dir=temp_root,
+                bucket="export_artifacts",
+                artifact_id=f"{artifact_id}_{clean_fmt}",
+            )
+            download_urls[clean_fmt] = (
+                f"/api/player/sessions/{session_id}/download/{quote(clean_fmt)}"
+                f"?bilingual={'true' if req.bilingual else 'false'}"
+                f"&offset_sec={req.offset_sec}&artifact_id={artifact_id}"
+            )
     if edited is not None:
         export_segs = edited
     elif callable(getattr(session, "get_segments_sorted", None)):
@@ -430,6 +492,8 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
         export_segs = getattr(session, "segments", []) or []
     return {
         "saved": {k: str(v) for k, v in saved.items()},
+        "artifact_id": artifact_id,
+        "download_urls": download_urls,
         "fallback_count": count_fallback_segments(export_segs),
     }
 
@@ -440,6 +504,7 @@ def download_player_subtitle(
     fmt: str,
     bilingual: bool = Query(default=False),
     offset_sec: float = Query(default=0.0),
+    artifact_id: Optional[str] = Query(default=None),
 ) -> FileResponse:
     """실시간 플레이어 세션 자막을 파일 다운로드 응답(.smi / .srt 등)으로 제공합니다."""
     import server as srv
@@ -455,6 +520,15 @@ def download_player_subtitle(
         session = srv.player_manager.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail=f"플레이어 세션을 찾을 수 없습니다: {session_id}")
+        artifacts = getattr(session, "_exported_artifacts", None)
+        if artifact_id and isinstance(artifacts, dict):
+            entry = artifacts.get((str(artifact_id).strip(), clean_fmt))
+            if isinstance(entry, tuple) and len(entry) >= 2 and Path(entry[0]).is_file():
+                return FileResponse(
+                    path=str(entry[0]),
+                    filename=str(entry[1]),
+                    media_type="application/octet-stream",
+                )
         cached_exports = getattr(session, "_last_exported_files", None)
         target = cached_exports.get(cache_key) if isinstance(cached_exports, dict) else None
         if target is None or not Path(target).is_file():
@@ -514,13 +588,37 @@ async def mux_player_video_endpoint(session_id: str, req: PlayerMuxRequest) -> d
     except (FileNotFoundError, ValueError, RuntimeError, YouTubeResolveError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    artifact_id = uuid.uuid4().hex[:12]
+    temp_root = srv.settings.resolve_path(srv.settings.temp_dir)
+    artifact_path = _store_immutable_artifact(
+        session,
+        "_muxed_artifacts",
+        artifact_id,
+        Path(muxed_path),
+        temp_dir=temp_root,
+        bucket="mux_artifacts",
+        artifact_id=artifact_id,
+        prefer_hardlink=True,
+    )
+    last_muxed = getattr(session, "_last_muxed_files", None)
+    if not isinstance(last_muxed, dict):
+        last_muxed = {}
+        session._last_muxed_files = last_muxed
+    mux_cache_key = (
+        str(req.container or "auto").strip().lower(),
+        bool(req.bilingual),
+        round(float(req.offset_sec), 3),
+    )
+    last_muxed[mux_cache_key] = (artifact_path, Path(muxed_path).name)
+
     return {
         "output_path": str(muxed_path),
         "filename": muxed_path.name,
+        "artifact_id": artifact_id,
         "download_url": (
             f"/api/player/sessions/{session_id}/download-muxed"
             f"?container={quote(req.container)}&bilingual={'true' if req.bilingual else 'false'}"
-            f"&offset_sec={req.offset_sec}"
+            f"&offset_sec={req.offset_sec}&artifact_id={artifact_id}"
         ),
     }
 
@@ -531,8 +629,37 @@ async def download_player_muxed_video(
     container: str = Query(default="auto"),
     bilingual: bool = Query(default=False),
     offset_sec: float = Query(default=0.0),
+    artifact_id: Optional[str] = Query(default=None),
 ) -> FileResponse:
     """무손실 자막 병합이 완료된 영상을 브라우저 파일 다운로드로 제공합니다."""
+    import server as srv
+
+    session = srv.player_manager.get_session(session_id)
+    if session is not None:
+        artifacts = getattr(session, "_muxed_artifacts", None)
+        if artifact_id and isinstance(artifacts, dict):
+            entry = artifacts.get(str(artifact_id).strip())
+            if isinstance(entry, tuple) and len(entry) >= 2 and Path(entry[0]).is_file():
+                return FileResponse(
+                    path=str(entry[0]),
+                    filename=str(entry[1]),
+                    media_type="application/octet-stream",
+                )
+        last_muxed = getattr(session, "_last_muxed_files", None)
+        mux_cache_key = (
+            str(container or "auto").strip().lower(),
+            bool(bilingual),
+            round(float(offset_sec), 3),
+        )
+        if isinstance(last_muxed, dict):
+            last_entry = last_muxed.get(mux_cache_key)
+            if isinstance(last_entry, tuple) and len(last_entry) >= 2 and Path(last_entry[0]).is_file():
+                return FileResponse(
+                    path=str(last_entry[0]),
+                    filename=str(last_entry[1]),
+                    media_type="application/octet-stream",
+                )
+
     try:
         muxed_path = await asyncio.to_thread(
             _mux_player_session_sync,

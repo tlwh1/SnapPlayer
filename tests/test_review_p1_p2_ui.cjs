@@ -543,3 +543,73 @@ test("deleteSavedVideoPaths surfaces warning toast when portable backup unlink r
   assert.equal(toasts[0].isError, true);
   assert.match(toasts[0].message, /clip\.substream\.json/);
 });
+
+test("canceling official YouTube modal keeps existing playback session, clipboard preserves ?t=, and hud.tts i18n keys exist", async () => {
+  const stopCalls = [];
+  let modalOpen = null;
+  const { ctx, state, getEl } = bootApp({
+    fetchImpl: async (url) => {
+      const sUrl = String(url);
+      if (sUrl.includes("/api/media/youtube/resolve")) {
+        return {
+          ok: true,
+          json: async () => ({
+            video_id: "newVid99999",
+            webpage_url: "https://www.youtube.com/watch?v=newVid99999",
+            title: "New Video",
+            duration_sec: 120,
+            hls_url: "",
+            formats: [],
+            subtitle_info: { has_official: true, official_langs: ["ko"], has_auto: false, auto_target_langs: [] },
+            saved_state: { has_saved: false },
+          }),
+        };
+      }
+      if (sUrl.includes("/stop")) {
+        stopCalls.push(sUrl);
+        return { ok: true, json: async () => ({ stopped: true }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+
+  state.liveSessionId = "active-sess-1";
+  state.liveVideoPath = "https://www.youtube.com/watch?v=oldVid11111";
+  state.liveSegments = [{ index: 1, start_sec: 0, end_sec: 2, source_text: "Old", translated_text: "기존" }];
+  getEl("playerVideoPath").value = state.liveVideoPath;
+  getEl("liveOverlayEnabled").checked = true;
+  ctx.showAppDialog = () => new Promise((resolve) => { modalOpen = resolve; });
+
+  const loadPromise = ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=newVid99999");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(stopCalls.length, 0);
+  modalOpen(null);
+  await loadPromise;
+
+  assert.equal(stopCalls.length, 0);
+  assert.equal(state.liveSessionId, "active-sess-1");
+  assert.equal(state.liveSegments.length, 1);
+  assert.equal(getEl("playerVideoPath").value, "https://www.youtube.com/watch?v=oldVid11111");
+
+  // 클립보드 YouTube 감지 시 ?t=78s 보존 및 영어 i18n 더빙 팝오버 키 검증
+  const clipFile = path.join(__dirname, "..", "ui", "modules", "clipboard-youtube.js");
+  const clipSandbox = { URL, window: {} };
+  vm.runInNewContext(fs.readFileSync(clipFile, "utf8"), clipSandbox);
+  const parsed = clipSandbox.window.SnapPlayerClipboardYouTube.findLastYouTubeVideo(
+    "https://youtu.be/G16uT6hC2pw?t=78s"
+  );
+  assert.equal(parsed?.url, "https://www.youtube.com/watch?v=G16uT6hC2pw&t=78s");
+
+  const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
+  const i18nSandbox = {
+    navigator: { language: "en-US", languages: ["en-US"] },
+    document: { documentElement: { lang: "ko" }, querySelectorAll: () => [] },
+    localStorage: { getItem: () => null, setItem() {} },
+    dispatchEvent() {},
+    CustomEvent: function (n, o) { return { name: n, detail: o?.detail }; },
+  };
+  i18nSandbox.window = i18nSandbox;
+  vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), i18nSandbox);
+  assert.equal(i18nSandbox.SnapI18n.t("hud.tts.voiceSpeed"), "Voice · Speed");
+  assert.equal(i18nSandbox.SnapI18n.t("hud.tts.closeLabel"), "Close AI dubbing settings");
+});

@@ -218,6 +218,7 @@ def save_substream_backup(
     subtitle_input_profile: Optional[dict[str, bool]] = None,
     backup_revision: Optional[int] = None,
     writer_session_id: str = "",
+    preserve_existing_user_edits: bool = False,
 ) -> Path:
     """세션의 자막·화자·성별·성우·발화 타이밍 메타데이터를 `.substream.json`으로 원자 저장합니다."""
     edited_set = {int(idx) for idx in (user_edited_indices or ())}
@@ -325,6 +326,20 @@ def save_substream_backup(
                     or any(isinstance(row, dict) and row.get("user_edited") for row in previous.get("segments", []))
                 )
             ):
+                if preserve_existing_user_edits and not doc.get("has_user_edits"):
+                    # 같은 프로필 재처리 시 기존 수동 교정 백업을 덮어쓰지 않고 별도 리비전 파일로 기록
+                    rev_suffix = re.sub(r"[^A-Za-z0-9_-]", "", str(writer_session_id or "reprocess"))[:16] or "reprocess"
+                    rev_path = backup_path.with_name(f"{backup_path.stem}.rev-{rev_suffix}.json")
+                    rev_tmp = rev_path.with_name(
+                        f".{rev_path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+                    )
+                    try:
+                        rev_tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+                        os.replace(rev_tmp, rev_path)
+                    finally:
+                        if rev_tmp.exists():
+                            rev_tmp.unlink(missing_ok=True)
+                    return rev_path
                 previous_options = previous.get("options")
                 previous_options = previous_options if isinstance(previous_options, dict) else {}
                 previous_profile = previous_options.get("subtitle_input") or {

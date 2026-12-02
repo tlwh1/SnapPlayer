@@ -257,7 +257,10 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
         except Exception:
             return None
 
-        src_lang = str(data.get("sl") or "ja")
+        detected_lang = str(data.get("lang") or "").strip()
+        src_lang = str(data.get("sl") or "").strip()
+        if not src_lang or src_lang == "auto":
+            src_lang = detected_lang if detected_lang and detected_lang not in ("auto", "mixed") else "ja"
         tgt_lang = str(data.get("tl") or "ko")
         intervals = [
             (float(iv[0]), float(iv[1]))
@@ -376,6 +379,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 SELECT state_key, video_path, duration_sec, is_completed, compressed_bytes, payload_zlib, updated_at
                 FROM session_states
                 WHERE lower(video_path) = lower(?)
+                  AND instr(state_key, '::rev-') = 0
                 ORDER BY is_completed DESC, updated_at DESC
                 LIMIT ?
                 """,
@@ -393,7 +397,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
         candidates = self.load_candidates_by_video(video_path, limit=10)
         return candidates[0] if candidates else None
 
-    def save(self, state: SavedSessionState) -> int:
+    def save(self, state: SavedSessionState, *, recent_hidden: bool = False) -> int:
         """구간/세그먼트를 콤팩트 배열 + zlib 압축 BLOB으로 원자 저장합니다."""
         compact = {
             "v": 1,
@@ -469,7 +473,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 INSERT INTO session_states (
                     state_key, video_path, duration_sec, is_completed,
                     segment_count, compressed_bytes, payload_zlib, updated_at, recent_hidden
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(state_key) DO UPDATE SET
                     video_path = excluded.video_path,
                     duration_sec = excluded.duration_sec,
@@ -477,7 +481,8 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                     segment_count = excluded.segment_count,
                     compressed_bytes = excluded.compressed_bytes,
                     payload_zlib = excluded.payload_zlib,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    recent_hidden = excluded.recent_hidden
                 """,
                 (
                     state.state_key,
@@ -488,6 +493,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                     comp_len,
                     sqlite3.Binary(compressed),
                     now_iso,
+                    1 if recent_hidden else 0,
                 ),
             )
             conn.commit()

@@ -345,9 +345,12 @@ _CELESTIAL_CATALOG_READ_MAP: dict[str, str] = {
 }
 _CELESTIAL_CATALOG_PREFIX_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}"
-    r"(NGC|IC|UGC|PGC|PSR|SDSS|WISE|OGLE|MOA|HIP|HR|GJ|LHS|LP|WD|TOI|KOI|TIC|KIC|EPIC|GSC|SGR|GRB|SN|GW|WASP|TRAPPIST|K2)"
+    r"(NGC|IC|UGC|PGC|PSR|SDSS|WISE|OGLE|MOA|HIP|HR|GJ|LHS|LP|WD|TOI|KOI|TIC|KIC|EPIC|GSC|SGR|GRB|SN|GW|WASP|TRAPPIST|KEPLER|Kepler|kepler|K2)"
     r"[\s\-]?([A-Z]?\d[\dA-Za-z+\-]{0,12})"
     rf"{_TOKEN_BOUNDARY_RIGHT}"
+)
+_ASTEROID_PROVISIONAL_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}((?:19|20)\d{{2}})\s+([A-Z]{{2}})(\d{{0,4}}){_TOKEN_BOUNDARY_RIGHT}"
 )
 _CELESTIAL_HD_STAR_RE = re.compile(
     rf"{_TOKEN_BOUNDARY_LEFT}(HD)\s*(\d{{4,6}})([b-h]){_TOKEN_BOUNDARY_RIGHT}"
@@ -604,6 +607,15 @@ def _stage_designations_and_codes(text: str) -> str:
     out = sub_with_korean_josa(
         _SECTOR_TRAILING_CODE_RE,
         lambda m: _spell_alnum_designation_ko(m.group(1)),
+        out,
+    )
+
+    out = sub_with_korean_josa(
+        _ASTEROID_PROVISIONAL_RE,
+        lambda m: (
+            f"{_spell_digits_ko(m.group(1))} {_spell_letters_ko(m.group(2))}"
+            + (f" {_spell_digits_ko(m.group(3))}" if m.group(3) else "")
+        ),
         out,
     )
 

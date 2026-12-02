@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import re
 import unicodedata
 
@@ -27,11 +27,11 @@ _KO_NUM = rf"(?:{_DIGITS}|{_choices(_KO)})"
 _UNITS = {}
 for kind, factor, aliases in (
     ("duration", 1, "seconds second sec secs 초 秒 segundos segundo secondes seconde sekunden sekunde"),
-    ("duration", 60, "minutes minute min mins 분 分 minutos minuto"),
+    ("duration", 60, "minutes minute min mins 분 分 minutos minuto minuten"),
     ("duration", 3600, "hours hour hr hrs 시간 小时 小時 時間 horas hora heures heure stunden stunde"),
     ("mass", 1, "grams gram g 그램 克 グラム gramos gramo grammes gramme gramm"),
     ("mass", 1000, "kilograms kilogram kg 킬로그램 公斤 キログラム kilogramos kilogramo kilos kilo kilogrammes kilogramme kilogramm"),
-    ("length", 1, "meters meter metres metre m 미터 米 メートル metros metro"),
+    ("length", 1, "meters meter metres metre m 미터 米 メートル metros metro metern"),
     ("length", 1000, "kilometers kilometer kilometres kilometre km 킬로미터 公里 キロメートル kilómetros kilometro kilómetros kilomètres kilomètre kilometer"),
     ("length", Decimal("0.01"), "centimeters centimeter cm 센티미터 厘米 センチメートル centímetros centimetro centimètres centimètre zentimeter"),
     ("percent", 1, "% percent 퍼센트 프로 パーセント porciento prozent"),
@@ -91,28 +91,38 @@ _PARSERS = {
 }
 
 
-def _number(raw: str, words: dict[str, int], *, lang: str = "") -> Decimal:
+def _number(raw: str, words: dict[str, int], *, lang: str = "") -> Decimal | None:
     if raw[0].isalpha():
         return Decimal(words[raw.replace("-", " ")])
     cleaned = raw.strip()
+    is_eu = lang in {"es", "fr", "de"}
     if "," in cleaned and "." not in cleaned:
         parts = cleaned.split(",")
-        # 유럽권(es/fr/de)에서 "1,5" 같은 쉼표 소수점 지원 (단, "1,000" 3자리 그룹만 있는 천단위는 구분)
-        if lang in {"es", "fr", "de"} and (len(parts) != 2 or len(parts[1]) != 3):
+        # 다중 쉼표("1,200,000")는 천단위 구분자로 제거; 단일 쉼표는 소수점/천단위 판별
+        if len(parts) > 2 and all(len(p) == 3 for p in parts[1:]):
+            cleaned = cleaned.replace(",", "")
+        elif is_eu and (len(parts) != 2 or len(parts[1]) != 3):
             cleaned = cleaned.replace(",", ".")
         elif len(parts) == 2 and len(parts[1]) != 3:
             cleaned = cleaned.replace(",", ".")
         else:
             cleaned = cleaned.replace(",", "")
+    elif "." in cleaned and "," not in cleaned:
+        parts = cleaned.split(".")
+        # 다중 마침표("1.234.567")나 유럽권 3자리 천단위("1.500")는 구분자 제거
+        if len(parts) > 2 and all(len(p) == 3 for p in parts[1:]):
+            cleaned = cleaned.replace(".", "")
+        elif is_eu and len(parts) == 2 and len(parts[1]) == 3 and parts[0].lstrip("+-") != "0":
+            cleaned = cleaned.replace(".", "")
     elif "." in cleaned and "," in cleaned:
         if cleaned.rfind(",") > cleaned.rfind("."):
             cleaned = cleaned.replace(".", "").replace(",", ".")
         else:
             cleaned = cleaned.replace(",", "")
-    elif "." in cleaned and lang in {"es", "fr", "de"} and len(cleaned.split(".")) == 2 and len(cleaned.split(".")[1]) == 3 and cleaned.split(".")[0].lstrip("+-") != "0":
-        # 예: "1.500 kg" 같은 유럽권 천단위 마침표(필요 시)도 안전 처리; 단 소수점일 수 있는 경우는 유지
-        pass
-    return Decimal(cleaned)
+    try:
+        return Decimal(cleaned)
+    except (InvalidOperation, ValueError):
+        return None
 
 
 def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
@@ -122,20 +132,22 @@ def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
     for match in clock.finditer(text):
         if lang == "en":
             hour = _number(match[1] or match[2], words)
-            minute = _number(match[3], words) if match[3] else 0
+            minute = _number(match[3], words) if match[3] else Decimal(0)
             period = (match[4] or "").lower().replace(".", "")
         elif lang == "ko":
             hour = _number(match[2], words)
-            minute = _number(match[3], words) if match[3] else 30 if match[4] else 0
+            minute = _number(match[3], words) if match[3] else (Decimal(30) if match[4] else Decimal(0))
             period = {"오전": "am", "오후": "pm"}.get(match[1], "")
         elif lang in {"es", "fr", "de"}:
-            hour = _number(match[1], words)
-            minute = _number(match[2], words)
+            hour = _number(match[1], words, lang=lang)
+            minute = _number(match[2], words, lang=lang)
             period = ""
         else:
             hour = _number(match[1], words)
-            minute = _number(match[2], words) if match[2] else 30 if match[3] else 0
+            minute = _number(match[2], words) if match[2] else (Decimal(30) if match[3] else Decimal(0))
             period = ""
+        if hour is None or minute is None:
+            continue
         if 0 <= hour < 24 and 0 <= minute < 60:
             value = (hour % 12) * 60 + minute
             quantities["clock"].append(value)
@@ -149,6 +161,8 @@ def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
             continue
         kind, factor = _UNITS[match[2]]
         number = _number(match[1], words, lang=lang)
+        if number is None:
+            continue
         if lang == "ko" and kind == "duration" and text[match.end():].lstrip().startswith("반"):
             number += Decimal("0.5")
         quantities[kind].append(number * factor)

@@ -336,10 +336,10 @@ def test_gender_classification_and_distinct_voice_assignment() -> None:
 
 
 def test_real_speech_onnx_gender_and_multi_speaker_separation() -> None:
-    from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter
+    from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter, has_supertonic_weights
 
     model_dir = Path("data/models/supertonic3")
-    if not model_dir.is_dir():
+    if not has_supertonic_weights(model_dir):
         return
 
     tts = SupertonicTtsAdapter(model_dir=model_dir, auto_download=False)

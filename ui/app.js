@@ -7027,6 +7027,12 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   if (!videoPath) return false;
   const video = el("liveVideo");
   const pairedAudio = el("livePairedAudio");
+  if (typeof state._nativeDubErrorCleanup === "function") {
+    try {
+      state._nativeDubErrorCleanup();
+    } catch {}
+    state._nativeDubErrorCleanup = null;
+  }
   const changed = state.liveVideoPath !== videoPath;
   if (changed) {
     hideYouTubeBootOverlay();
@@ -7429,7 +7435,8 @@ async function promptYoutubeCreatorMediaChoice(
   });
 }
 
-function activateYoutubeNativeDubPlayback(videoPath, mediaMeta, track, { skipPlay = false } = {}) {
+function activateYoutubeNativeDubPlayback(videoPath, mediaMeta, track, { skipPlay = false, loadToken = null } = {}) {
+  const activeToken = loadToken !== null && loadToken !== undefined ? loadToken : state.liveLoadToken;
   const langBase = String(track?.lang_base || track?.lang || "ko").split("-")[0].trim().toLowerCase() || "ko";
   const langLabel = String(track?.label || YOUTUBE_LANG_LABELS[langBase] || langBase).trim();
   const nativeMeta = {
@@ -7439,6 +7446,12 @@ function activateYoutubeNativeDubPlayback(videoPath, mediaMeta, track, { skipPla
     yt_native_dub_active: true,
     audio_preview_url: `/api/media/youtube-audio?url=${encodeURIComponent(videoPath)}&audio_lang=${encodeURIComponent(langBase)}`,
   };
+  if (typeof state._nativeDubErrorCleanup === "function") {
+    try {
+      state._nativeDubErrorCleanup();
+    } catch {}
+    state._nativeDubErrorCleanup = null;
+  }
   state.ytNativeDubActive = true;
   const dubber = ensureTtsDubber();
   if (dubber) {
@@ -7450,6 +7463,7 @@ function activateYoutubeNativeDubPlayback(videoPath, mediaMeta, track, { skipPla
   const video = el("liveVideo");
   if (pairedAudio) {
     const onNativeDubError = () => {
+      if (activeToken !== state.liveLoadToken || state.liveVideoPath !== videoPath) return;
       if (!state.ytNativeDubActive) return;
       state.ytNativeDubActive = false;
       attachPairedAudioMeta(video, pairedAudio, mediaMeta?.paired_audio ? mediaMeta : null);
@@ -7464,6 +7478,9 @@ function activateYoutubeNativeDubPlayback(videoPath, mediaMeta, track, { skipPla
       showToast("유튜브 더빙 트랙 재생 실패", "원어 오디오로 자동 복귀했습니다.", true);
     };
     pairedAudio.addEventListener("error", onNativeDubError, { once: true });
+    state._nativeDubErrorCleanup = () => {
+      pairedAudio.removeEventListener("error", onNativeDubError);
+    };
   }
   hideYouTubeBootOverlay();
   setLiveWorkProgress({ active: false, phase: "idle", percent: 0, chunkPercent: 0, message: "" });
@@ -7518,8 +7535,9 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   }
 
   const isYtTarget = isYouTubeUrl(cleanPath);
-  el("playerVideoPath").value = cleanPath;
-  syncPlayerPathDisplay();
+  const prevPathInputValue = el("playerVideoPath").value;
+  const prevStatusText = el("liveStatusMessage")?.textContent || "";
+  const prevBadge = state.liveSessionId ? (state.liveCompleted ? "completed" : "ready") : "idle";
   state.liveResolving = true;
   syncPlayerWorkAction();
   let resolvedPath = cleanPath;
@@ -7529,9 +7547,6 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
   try {
     if (isYtTarget) {
       showYouTubeBootOverlay(cleanPath);
-      if (state.liveVideoPath !== cleanPath) {
-        rebuildLiveTranscript([]);
-      }
       setLiveStatusBadge("loading");
       el("liveStatusMessage").textContent = "유튜브 영상 정보 및 실시간 스트림 분석 중...";
       setLiveWorkProgress({
@@ -7540,15 +7555,8 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
         percent: 2,
         chunkPercent: 5,
         message: "유튜브 링크 확인 · 스트림 연결 중...",
-        resetClock: true,
+        resetClock: !state.liveSessionId,
       });
-    }
-    await stopLiveSession(true, { preserveBootUi: isYtTarget });
-    if (loadToken !== state.liveLoadToken) {
-      hideYouTubeBootOverlay();
-      return;
-    }
-    if (isYtTarget) {
       try {
         mediaMeta = await resolveYouTubeMetadata(cleanPath);
         if (loadToken !== state.liveLoadToken) {
@@ -7565,18 +7573,23 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
         }
         updateYouTubeBootStage(
           "stream",
-          mediaMeta?.title ? `${mediaMeta.title} · 첫 자막 준비 중...` : "유튜브 스트림 연결 완료 · 첫 자막 준비 중..."
+          mediaMeta?.title ? `${mediaMeta.title} · 선택 확인 중...` : "유튜브 스트림 연결 완료 · 확인 중..."
         );
-        el("playerVideoPath").value = resolvedPath;
-        recordRecentTitle(resolvedPath, mediaMeta.title);
-        syncPlayerPathDisplay();
       } catch (err) {
         if (loadToken !== state.liveLoadToken) return;
         hideYouTubeBootOverlay();
         setLiveWorkProgress({ active: false, phase: "idle", percent: 0, chunkPercent: 0, message: "" });
-        setLiveStatusBadge("failed");
-        el("liveStatusMessage").textContent = err.message;
-        livePlaybackFeedback?.showLoadFailure(`유튜브 영상을 열지 못했습니다. ${err.message}`, () => loadAndStartLiveVideo(cleanPath, opts));
+        if (!state.liveSessionId) {
+          el("playerVideoPath").value = prevPathInputValue;
+          syncPlayerPathDisplay();
+          setLiveStatusBadge("failed");
+          el("liveStatusMessage").textContent = err.message;
+          livePlaybackFeedback?.showLoadFailure(`유튜브 영상을 열지 못했습니다. ${err.message}`, () => loadAndStartLiveVideo(cleanPath, opts));
+        } else {
+          setLiveStatusBadge(prevBadge);
+          el("liveStatusMessage").textContent = prevStatusText;
+          showToast("유튜브 영상을 열지 못했습니다", err.message, true);
+        }
         return;
       }
     }
@@ -7585,14 +7598,36 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
       return;
     }
     const creatorChoices = isYtTarget && mediaMeta ? inspectYoutubeCreatorChoices(mediaMeta, opts) : null;
+    let choiceAction = null;
     if (creatorChoices) {
-      const choiceAction = await promptYoutubeCreatorMediaChoice(creatorChoices, mediaMeta);
+      choiceAction = await promptYoutubeCreatorMediaChoice(creatorChoices, mediaMeta);
       if (loadToken !== state.liveLoadToken || choiceAction === null) {
         hideYouTubeBootOverlay();
         setLiveWorkProgress({ active: false, phase: "idle", percent: 0, chunkPercent: 0, message: "" });
-        setLiveStatusBadge(state.liveSessionId ? (state.liveCompleted ? "completed" : "ready") : "idle");
+        setLiveStatusBadge(prevBadge);
+        if (state.liveSessionId && prevStatusText && el("liveStatusMessage")) {
+          el("liveStatusMessage").textContent = prevStatusText;
+        }
         return;
       }
+    }
+
+    // 사용자 선택이 확정된 뒤에야 기존 세션·자막 피드·입력창 경로를 교체
+    el("playerVideoPath").value = resolvedPath;
+    if (isYtTarget && mediaMeta?.title) {
+      recordRecentTitle(resolvedPath, mediaMeta.title);
+    }
+    syncPlayerPathDisplay();
+    if (state.liveVideoPath !== resolvedPath && state.liveVideoPath !== cleanPath) {
+      rebuildLiveTranscript([]);
+    }
+    await stopLiveSession(true, { preserveBootUi: isYtTarget });
+    if (loadToken !== state.liveLoadToken) {
+      hideYouTubeBootOverlay();
+      return;
+    }
+
+    if (creatorChoices) {
       if (choiceAction === "resume") {
         attachLiveVideo(resolvedPath, mediaMeta);
         startSessionOpts = {
@@ -7600,10 +7635,12 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
           loadToken,
           ignoreSavedState: false,
           skipSavedRestore: false,
+          resumeStateKey: mediaMeta?.saved_state?.state_key || "",
         };
       } else if (choiceAction === "creator_dub_ai_sub" && creatorChoices.matchedDub) {
         const nativeMeta = activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub, {
           skipPlay: true,
+          loadToken,
         });
         shouldAutoPlayAfterNative = true;
         startSessionOpts = {
@@ -7620,6 +7657,7 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
         if (creatorChoices.matchedDub && (creatorChoices.matchedOfficialSub || creatorChoices.matchedAutoTargetSub)) {
           const nativeMeta = activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub, {
             skipPlay: true,
+            loadToken,
           });
           shouldAutoPlayAfterNative = true;
           startSessionOpts = {
@@ -7635,6 +7673,7 @@ async function loadAndStartLiveVideo(videoPath, opts = {}) {
         } else if (creatorChoices.matchedDub) {
           const nativeMeta = activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, creatorChoices.matchedDub, {
             skipPlay: true,
+            loadToken,
           });
           shouldAutoPlayAfterNative = true;
           startSessionOpts = {
@@ -9017,9 +9056,11 @@ function syncLiveWorkUI() {
         `;
         card = transcriptWrap.querySelector(".live-waiting-card");
       }
-      card.querySelector(".live-waiting-elapsed").textContent = `경과 ${elapsedSec}초`;
-      card.querySelector(".live-waiting-msg").textContent =
-        state.liveWorkMessage || "GPU 파이프라인 준비 중...";
+      if (!card) return;
+      const elapsedEl = card.querySelector(".live-waiting-elapsed");
+      if (elapsedEl) elapsedEl.textContent = `경과 ${elapsedSec}초`;
+      const msgEl = card.querySelector(".live-waiting-msg");
+      if (msgEl) msgEl.textContent = state.liveWorkMessage || "GPU 파이프라인 준비 중...";
       const titleEl = card.querySelector(".live-waiting-title");
       if (titleEl) {
         const label = state.liveResolving ? "유튜브 연결 및 준비 중..." : "첫 자막 생성 중...";
@@ -9031,7 +9072,8 @@ function syncLiveWorkUI() {
           ? "유튜브 스트림 연결이 끝나면 바로 영상이 재생되고 첫 자막부터 순서대로 나타납니다."
           : "첫 자막 생성 후 이후 구간과 타임라인 스킵은 약 2~3초 만에 빠르게 이어집니다.";
       }
-      card.querySelector(".live-waiting-fill").style.width = `${chunkPct}%`;
+      const fillEl = card.querySelector(".live-waiting-fill");
+      if (fillEl) fillEl.style.width = `${chunkPct}%`;
       _applyStepClasses(card.querySelector(".live-waiting-steps"), state.liveWorkPhase);
     } else if (!transcriptWrap.querySelector(".empty-transcript")) {
       transcriptWrap.innerHTML =
@@ -9410,6 +9452,12 @@ function startFirstDubGatedPlayback({
 
 async function stopLiveSession(notifyServer = true, opts = {}) {
   cancelFirstDubPlaybackGate();
+  if (typeof state._nativeDubErrorCleanup === "function") {
+    try {
+      state._nativeDubErrorCleanup();
+    } catch {}
+    state._nativeDubErrorCleanup = null;
+  }
   const preserveBootUi = Boolean(opts.preserveBootUi);
   stopSpeakerBackfillPoll();
   clearInterval(state.liveHeartbeatTimer);
@@ -9738,6 +9786,7 @@ async function startLiveSession(opts = {}) {
         use_saved_state: useSavedState,
         ignore_saved_state: ignoreSavedState,
         skip_saved_restore: skipSavedRestore,
+        resume_state_key: opts.resumeStateKey || null,
         rerun_mode: rerunMode,
         source_session_id: prevSessionId,
         ignore_sidecar_subtitles: ignoreSidecarSubtitles,
@@ -10185,7 +10234,9 @@ async function exportLiveSubtitles(fmt) {
     const fbNote = fbCount > 0 ? ` (미번역 ${fbCount}문장 포함)` : "";
     if (isYouTube) {
       const dlLink = document.createElement("a");
-      dlLink.href = `/api/player/sessions/${exportSid}/download/${encodeURIComponent(fmt)}?bilingual=${mode}&offset_sec=${encodeURIComponent(offsetSec)}`;
+      dlLink.href =
+        data.download_urls?.[fmt] ||
+        `/api/player/sessions/${exportSid}/download/${encodeURIComponent(fmt)}?bilingual=${mode}&offset_sec=${encodeURIComponent(offsetSec)}`;
       dlLink.download = "";
       dlLink.style.display = "none";
       document.body.appendChild(dlLink);
@@ -11122,7 +11173,14 @@ function setupCustomPlayerHud(video) {
   });
   stage.addEventListener("mouseleave", () => {
     isHoveringHud = false;
-    if (isFullscreenStage() && !video.paused && !video.ended && !scrubbing && !isAnyHudPopoverOpen()) {
+    if (
+      isFullscreenStage() &&
+      !video.paused &&
+      !video.ended &&
+      !scrubbing &&
+      !isAnyHudPopoverOpen() &&
+      !isHudKeyboardFocused()
+    ) {
       clearTimeout(hudIdleTimer);
       hudIdleTimer = setTimeout(() => {
         if (
@@ -11132,7 +11190,8 @@ function setupCustomPlayerHud(video) {
           !isHoveringHud &&
           !scrubbing &&
           !isAnyHudPopoverOpen() &&
-          document.activeElement?.id !== "fullscreenTranscriptToggleBtn"
+          document.activeElement?.id !== "fullscreenTranscriptToggleBtn" &&
+          !isHudKeyboardFocused()
         ) {
           stage.classList.add("is-hud-hidden");
         }

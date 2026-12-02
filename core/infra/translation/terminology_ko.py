@@ -108,7 +108,10 @@ _SPACE_ASTRO_CTX_RE = re.compile(
     re.IGNORECASE,
 )
 _NEPTUNE_NEG_CTX_RE = re.compile(
-    r"\b(?:spongebob|king\s+neptune|trident|poseidon|greek\s+god|roman\s+god|mythology|neptune\.ai)\b",
+    r"\b(?:spongebob|king\s+neptune|trident|poseidon|greek\s+god|roman\s+god|mythology|"
+    r"neptune\.ai|aws|amazon|database|databases|db|graph\s*db|graph\s*database|gremlin|"
+    r"sparql|cypher|opencypher|neptunedb|cluster|clusters|endpoint|cloud|serverless|"
+    r"api|sdk|query|queries|schema|software|project)\b",
     re.IGNORECASE,
 )
 _PLUTO_NEG_CTX_RE = re.compile(

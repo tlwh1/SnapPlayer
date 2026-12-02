@@ -1393,7 +1393,7 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
     except Exception:
         return empty
 
-    def _collect_langs(track_map: Any, *, include_tlang: bool = False) -> list[str]:
+    def _collect_langs(track_map: Any, *, include_tlang: bool = False, limit: Optional[int] = None) -> list[str]:
         if not isinstance(track_map, dict):
             return []
         from core.infra.asr.language_detector import is_youtube_auto_translated_track
@@ -1413,12 +1413,12 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
             if base not in seen:
                 seen.add(base)
                 langs.append(base)
-        return langs[:12]
+        return langs[:limit] if limit is not None else langs
 
     official = _collect_langs(payload.get("subtitles"))
     auto = _collect_langs(payload.get("automatic_captions"))
     auto_all = _collect_langs(payload.get("automatic_captions"), include_tlang=True)
-    # 네이티브 자동 자막 언어를 앞에 두고, 자동번역 트랙 언어를 뒤에 합쳐 최대 24개까지 노출
+    # 네이티브 자동 자막 언어를 앞에 두고, 자동번역 트랙 언어를 뒤에 합쳐 누락 없이 노출
     auto_target_langs: list[str] = list(auto)
     for lang_code in auto_all:
         if lang_code not in auto_target_langs:
@@ -1426,9 +1426,9 @@ def inspect_youtube_subtitle_tracks(info_json_path: Optional[Path]) -> dict[str,
     return {
         "has_official": bool(official),
         "has_auto": bool(auto),
-        "official_langs": official,
-        "auto_langs": auto,
-        "auto_target_langs": auto_target_langs[:24],
+        "official_langs": official[:24],
+        "auto_langs": auto[:24],
+        "auto_target_langs": auto_target_langs,
         "summary_ready": bool(official or auto),
     }
 
@@ -1460,68 +1460,96 @@ def extract_youtube_subtitle_segments(
     subtitles = payload.get("subtitles") or {}
     auto_captions = payload.get("automatic_captions") or {}
 
-    chosen = None
-    is_auto = False
+    candidates: list[tuple[str, dict[str, Any], bool]] = []
+    seen_urls: set[str] = set()
+
+    def _enqueue_candidate(pick_result: Any, *, is_auto_flag: bool) -> None:
+        if pick_result is None:
+            return
+        d_lang, tr_item = pick_result
+        s_url = str(tr_item.get("url") or "").strip()
+        if not s_url or s_url in seen_urls:
+            return
+        seen_urls.add(s_url)
+        candidates.append((d_lang, tr_item, is_auto_flag))
+
     if prefer_target_lang:
-        # 1순위: 유튜버/업로더 일반 자막 중 목표 언어 트랙
-        chosen = _pick_youtube_track_entry(
-            subtitles,
-            source_lang=source_lang,
-            target_lang=target_lang,
-            video_language=video_lang,
-            prefer_target_lang=True,
-            target_only=True,
-        )
-        # 2순위: 목표 언어 일반 자막이 없으면 유튜브 자동 생성·번역 자막 폴백
-        if chosen is None and allow_auto_captions:
-            chosen = _pick_youtube_track_entry(
-                auto_captions,
+        _enqueue_candidate(
+            _pick_youtube_track_entry(
+                subtitles,
                 source_lang=source_lang,
                 target_lang=target_lang,
                 video_language=video_lang,
                 prefer_target_lang=True,
                 target_only=True,
-                allow_tlang_target=True,
+            ),
+            is_auto_flag=False,
+        )
+        if allow_auto_captions:
+            _enqueue_candidate(
+                _pick_youtube_track_entry(
+                    auto_captions,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                    video_language=video_lang,
+                    prefer_target_lang=True,
+                    target_only=True,
+                    allow_tlang_target=True,
+                ),
+                is_auto_flag=True,
             )
-            is_auto = chosen is not None
 
-    if chosen is None:
-        chosen = _pick_youtube_track_entry(
+    _enqueue_candidate(
+        _pick_youtube_track_entry(
             subtitles,
             source_lang=source_lang,
             target_lang=target_lang,
             video_language=video_lang,
             prefer_target_lang=False,
-        )
-        if chosen is None and allow_auto_captions:
-            chosen = _pick_youtube_track_entry(
+        ),
+        is_auto_flag=False,
+    )
+    if allow_auto_captions:
+        _enqueue_candidate(
+            _pick_youtube_track_entry(
                 auto_captions,
                 source_lang=source_lang,
                 target_lang=target_lang,
                 video_language=video_lang,
                 prefer_target_lang=False,
-            )
-            is_auto = chosen is not None
+            ),
+            is_auto_flag=True,
+        )
 
-    if chosen is None:
+    if not candidates:
         return None
 
-    detected_lang, item = chosen
-    sub_url = str(item.get("url") or "").strip()
-    if not sub_url:
-        return None
+    detected_lang = ""
+    ext = "vtt"
+    is_auto = False
+    segments: list[AsrSegment] = []
+    for cand_lang, item, cand_is_auto in candidates:
+        sub_url = str(item.get("url") or "").strip()
+        if not sub_url:
+            continue
+        try:
+            raw_text = _download_subtitle_text(sub_url, headers=item.get("http_headers"))
+        except Exception as exc:
+            logger.warning("유튜브 자막 다운로드 실패 (%s): %s", sub_url[:80], exc)
+            continue
+        cand_ext = str(item.get("ext") or "vtt").strip().lower()
+        parsed = (
+            parse_youtube_json3_to_asr_segments(raw_text, language=cand_lang)
+            if cand_ext == "json3"
+            else parse_subtitle_text_to_asr_segments(raw_text, language=cand_lang)
+        )
+        if parsed:
+            detected_lang = cand_lang
+            ext = cand_ext
+            is_auto = cand_is_auto
+            segments = parsed
+            break
 
-    try:
-        raw_text = _download_subtitle_text(sub_url, headers=item.get("http_headers"))
-    except Exception as exc:
-        logger.warning("유튜브 자막 다운로드 실패 (%s): %s", sub_url[:80], exc)
-        return None
-
-    ext = str(item.get("ext") or "vtt").strip().lower()
-    if ext == "json3":
-        segments = parse_youtube_json3_to_asr_segments(raw_text, language=detected_lang)
-    else:
-        segments = parse_subtitle_text_to_asr_segments(raw_text, language=detected_lang)
     if not segments:
         return None
 

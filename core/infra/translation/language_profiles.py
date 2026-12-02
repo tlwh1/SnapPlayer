@@ -263,13 +263,26 @@ _ES_DIACRITICS_RE = re.compile(r"[ñÑ¿¡]")
 _FR_DIACRITICS_RE = re.compile(r"[çÇœŒæÆàÀèÈêÊîÎôÔûÛùÙ]")
 _DE_DIACRITICS_RE = re.compile(r"[ßäÄöÖüÜ]")
 _ES_MARKER_WORDS: frozenset[str] = frozenset(
-    {"hola", "gracias", "buenos", "buenas", "mañana", "ahora", "aquí", "porque", "dónde", "donde", "cuando", "cuándo", "qué", "cómo", "también", "pero", "muy", "tengo", "quiero", "necesito", "está", "están", "minutos", "segundos"}
+    {
+        "hola", "gracias", "buenos", "buenas", "mañana", "ahora", "aquí", "porque", "dónde", "donde",
+        "cuando", "cuándo", "qué", "cómo", "también", "pero", "muy", "tengo", "quiero", "necesito",
+        "está", "están", "minutos", "segundos", "puedo", "puede", "puedes", "podemos", "salir",
+        "casa", "hacer", "hago", "tiene", "tienen", "para", "como", "esta", "este", "esto",
+        "ese", "eso", "sin", "con", "todo", "todos", "nada", "algo", "solo", "siempre", "nunca",
+    }
 )
 _FR_MARKER_WORDS: frozenset[str] = frozenset(
     {"bonjour", "merci", "oui", "pourquoi", "comment", "avec", "dans", "pour", "très", "maintenant", "toujours", "aujourd'hui", "vous", "nous", "mais", "parce", "est", "sont"}
 )
 _DE_MARKER_WORDS: frozenset[str] = frozenset(
     {"danke", "bitte", "guten", "nicht", "warum", "aber", "und", "sehr", "jetzt", "heute", "morgen", "mit", "für", "wir", "sind", "ich", "minuten", "sekunden"}
+)
+_EN_FUNCTION_WORDS: frozenset[str] = frozenset(
+    {"what", "where", "when", "why", "who", "how", "is", "are", "was", "were", "the", "a", "an", "this", "that", "these", "those", "it", "you", "they", "we", "have", "has", "do", "does", "did", "can", "will", "would"}
+)
+_EN_BORROWED_DIACRITIC_RE = re.compile(
+    r"\b(?:d[eé]j[aà]\s*vu|caf[eé]|r[eé]sum[eé]|na[iï]ve|fianc[eé]e?|clich[eé]|fa[cç]ade|souffl[eé]|entree|entr[eé]e|raison\s+d'[eê]tre)\b",
+    re.IGNORECASE,
 )
 _LATIN_TOKEN_RE = re.compile(r"[a-zà-öø-ÿ']+")
 
@@ -280,15 +293,22 @@ def _infer_non_english_latin_lang(text: str) -> str:
         return "es"
     if _DE_DIACRITICS_RE.search(text):
         return "de"
-    if _FR_DIACRITICS_RE.search(text):
-        return "fr"
     tokens = _LATIN_TOKEN_RE.findall(text.lower())
+    if _FR_DIACRITICS_RE.search(text):
+        # 'What is déjà vu?'처럼 영어 문장 구조 속 프랑스어 외래 차용어는 영어로 유지
+        stripped_borrowed = _EN_BORROWED_DIACRITIC_RE.sub(" ", text)
+        en_hits = sum(1 for tok in tokens if tok in _EN_FUNCTION_WORDS)
+        if _FR_DIACRITICS_RE.search(stripped_borrowed) or en_hits == 0:
+            return "fr"
     if not tokens:
         return ""
     token_set = set(tokens)
     es_hits = len(token_set & _ES_MARKER_WORDS)
     fr_hits = len(token_set & _FR_MARKER_WORDS)
     de_hits = len(token_set & _DE_MARKER_WORDS)
+    en_hits = len(token_set & _EN_FUNCTION_WORDS)
+    if en_hits >= 2 and max(es_hits, fr_hits, de_hits) < en_hits:
+        return ""
     # 쉼표/공백 문장 내 고빈도 고유 단어 최소 2개 이상(또는 단독 짧은 인사말 1개 + 전어휘 일치) 시 안전 판별
     best_lang, best_hits = max(
         (("es", es_hits), ("fr", fr_hits), ("de", de_hits)),

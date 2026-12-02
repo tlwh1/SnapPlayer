@@ -153,7 +153,9 @@ def test_tts_api_endpoints_and_supertonic_real_synthesis(monkeypatch: Any) -> No
     empty_resp = client.post("/api/tts/synthesize", json={"text": "[음악] ♪"})
     assert empty_resp.status_code == 204
 
-    if not model_dir.is_dir():
+    from core.infra.tts.supertonic_adapter import has_supertonic_weights
+
+    if not has_supertonic_weights(model_dir):
         pytest.skip("Supertonic-3 로컬 모델 미다운로드 환경")
 
     # 실제 Supertonic-3 ONNX 한국어 합성 E2E

@@ -34,6 +34,19 @@ _SUPERTONIC_VOICES: list[dict[str, str]] = [
 ]
 
 
+def has_supertonic_weights(model_dir: Optional[Path]) -> bool:
+    """Supertonic-3 ONNX 가중치 및 설정 파일이 로컬에 실제로 존재하는지 확인합니다."""
+    if model_dir is None or not model_dir.is_dir():
+        return False
+    onnx_dir = model_dir / "onnx"
+    has_onnx = onnx_dir.is_dir() and any(onnx_dir.glob("*.onnx"))
+    if has_onnx:
+        return True
+    return any(model_dir.glob("*.onnx")) and (
+        (model_dir / "tts.json").is_file() or (model_dir / "config.json").is_file()
+    )
+
+
 class SupertonicTtsAdapter(TtsEngineInterface):
     """Supertone Supertonic-3 ONNX Runtime 기반 로컬 TTS 어댑터."""
 
@@ -83,7 +96,11 @@ class SupertonicTtsAdapter(TtsEngineInterface):
                 return self._tts
             from supertonic import TTS
 
-            if self._model_dir is not None:
+            if not self._auto_download and self._model_dir is not None and not has_supertonic_weights(self._model_dir):
+                raise FileNotFoundError(
+                    f"Supertonic-3 ONNX 가중치가 없습니다: {self._model_dir}"
+                )
+            if self._model_dir is not None and self._auto_download:
                 self._model_dir.mkdir(parents=True, exist_ok=True)
             logger.info(
                 "Supertonic-3 ONNX 모델 로드 중 (dir=%s, threads=%d)...",

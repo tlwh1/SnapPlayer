@@ -18,9 +18,19 @@
           : ["shorts", "live", "embed", "v"].includes(section) ? pathId : null;
         if (!/^[A-Za-z0-9_-]{11}$/.test(id ?? "")) continue;
         const isShort = url.hostname !== "youtu.be" && section === "shorts";
+        const hashTime = url.hash ? new URLSearchParams(url.hash.replace(/^#/, "")).get("t") : "";
+        const timeParam = String(
+          url.searchParams.get("t") || url.searchParams.get("start") || hashTime || ""
+        ).trim();
+        const canonicalBase = isShort
+          ? `https://www.youtube.com/shorts/${id}`
+          : `https://www.youtube.com/watch?v=${id}`;
+        const canonicalUrl = timeParam
+          ? `${canonicalBase}${canonicalBase.includes("?") ? "&" : "?"}t=${encodeURIComponent(timeParam)}`
+          : canonicalBase;
         last = {
           id,
-          url: isShort ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`,
+          url: canonicalUrl,
           label: isShort ? "YouTube Shorts" : "YouTube 영상",
         };
       } catch {

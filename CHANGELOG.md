@@ -7,6 +7,16 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ## [Unreleased]
 
+### 수정 (Fixed)
+- **수동 교정 덮어쓰기 방지 & 이어보기 저장 키 일치** ([`core/service/live/state_persistence.py`](core/service/live/state_persistence.py), [`core/infra/repository/session_state_repo.py`](core/infra/repository/session_state_repo.py), [`core/infra/subtitle/portable_backup.py`](core/infra/subtitle/portable_backup.py), [`api/routers/media.py`](api/routers/media.py), [`api/routers/player.py`](api/routers/player.py), [`ui/app.js`](ui/app.js)):
+  - 같은 프로필을 `skip_saved_restore=True` / `use_saved_state=False` / `rerun_mode`로 재처리할 때 기존 SQLite·포터블 백업(`has_user_edits=True`)을 덮어쓰지 않고 별도 리비전(`::rev-...`, `recent_hidden=1`)에 분리 기록하며, `이전 작업 이어보기` 모달이 표시한 `state_key`(`resume_state_key`)를 그대로 복원하도록 정렬했습니다.
+- **유럽식 천단위 숫자 파싱 크래시 방지 & 독일어 `Minuten` 지원** ([`core/infra/translation/quantity_check.py`](core/infra/translation/quantity_check.py)):
+  - `1.234.567 Meter`, `1,200,000 metros`, `1.500 kilómetros` 등의 천단위 구분자에서 `decimal.InvalidOperation`으로 세션이 중단되던 문제를 수정하고 독일어 `minuten`/`metern` 단위를 추가했습니다.
+- **자막·병합 다운로드 불변 산출물(`artifact_id`), 모달 취소 유지, YouTube 자막 폴백, SMI 복원, 혼합 언어·`Neptune`·천체 TTS·UI/런처·CI 안정화** ([`api/routers/player.py`](api/routers/player.py), [`core/infra/subtitle/extractor.py`](core/infra/subtitle/extractor.py), [`core/infra/translation/language_profiles.py`](core/infra/translation/language_profiles.py), [`core/infra/translation/terminology_ko.py`](core/infra/translation/terminology_ko.py), [`core/infra/tts/pronunciation_ko.py`](core/infra/tts/pronunciation_ko.py), [`core/infra/tts/supertonic_adapter.py`](core/infra/tts/supertonic_adapter.py), [`ui/app.js`](ui/app.js), [`ui/modules/clipboard-youtube.js`](ui/modules/clipboard-youtube.js), [`ui/index.html`](ui/index.html), [`ui/modules/i18n.js`](ui/modules/i18n.js), [`start_snapplayer.bat`](start_snapplayer.bat)):
+  - `POST /export`·`POST /mux`에 불변 `artifact_id` 스냅샷을 부여해 교차 다운로드/병합 덮어쓰기를 막고, 공식 모달 취소 시 기존 세션을 유지하며, 공식 자막 URL 실패 시 자동 자막 폴백 및 12개 언어 절단을 해소했습니다.
+  - `source_lang="auto"` 세션 복원 시 `FRCC` 원문 언어 태그를 보존하고, 짧은 스페인어(`No puedo salir de casa.`)·차용어 포함 영어(`What is déjà vu?`)·IT/DB 문맥(`AWS Neptune`) 오판·과교정과 `Kepler-186f`/`2024 YR4` TTS 독음을 보완했습니다.
+  - `mouseleave` HUD 숨김 타이머 포커스 보호, 클립보드 `?t=` 유지, `#liveHudTtsPopover` 영문 `data-i18n` 적용, `start_snapplayer.bat --console` 인자 전달, 모델 미설치 CI의 빈 `supertonic3` 폴더 생성 가드(`has_supertonic_weights()`)를 반영했습니다.
+
 ### 추가 (Added)
 - **비전체화면 영상·빈 캔버스 드래그 창 이동 & 클릭 재생 오작동 방지** ([`desktop_app.py`](desktop_app.py), [`ui/app.js`](ui/app.js), [`ui/style.css`](ui/style.css), [`tests/test_desktop_app.py`](tests/test_desktop_app.py), [`tests/test_ui_live_work.cjs`](tests/test_ui_live_work.cjs)):
   - 전체화면이 아닐 때 영상 화면이나 빈 스테이지 캔버스를 `5px` 이상 드래그하면 Win32 창 이동(`start_drag`)이 동작하며, 최대화 상태에서 드래그할 경우 커서 비율을 유지해 일반 창으로 자연스럽게 복원되고 드래그 직후 클릭 재생/일시정지·더블클릭·최근 목록 열림을 차단합니다. (자막 위치 드래그 오버레이·하단 HUD·버튼 위에서는 제외)

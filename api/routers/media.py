@@ -642,6 +642,7 @@ def resolve_youtube_media(
     )
     saved_state_meta: dict[str, Any] = {
         "has_saved": False,
+        "state_key": "",
         "segment_count": 0,
         "playback_sec": 0.0,
         "has_user_edits": False,
@@ -658,6 +659,7 @@ def resolve_youtube_media(
             if saved_latest is not None and getattr(saved_latest, "segments", None):
                 saved_state_meta = {
                     "has_saved": True,
+                    "state_key": str(getattr(saved_latest, "state_key", "") or ""),
                     "segment_count": len(saved_latest.segments),
                     "playback_sec": round(float(getattr(saved_latest, "playback_sec", 0.0) or 0.0), 1),
                     "has_user_edits": bool(getattr(saved_latest, "has_user_edits", False)),
