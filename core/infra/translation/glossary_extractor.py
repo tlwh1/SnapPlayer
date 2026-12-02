@@ -63,10 +63,10 @@ def build_glossary_extraction_prompts(
         "1. Output strictly one entry per line in the exact format: OriginalTerm=Translated{tgt_name}\n"
         "2. Only include genuinely specific names, places, organizations, or specialized terms (exclude common words).\n"
         "3. Keep at most {max_entries} high-value entries. If none exist, output NONE.\n"
-        "4. Even if ASR transcribes AI/software model codenames or product names in lowercase "
-        "(e.g., hydrogen, carbon, neon, argon, antigravity, artificial analysis, opus), "
-        "treat them as proper names and transliterate them phonetically into {tgt_name} "
-        "instead of literal science/common meanings when the topic is tech/AI.\n"
+        "4. Distinguish domain carefully: for tech/AI topics, transliterate AI/software codenames phonetically into {tgt_name} "
+        "(e.g., hydrogen=하이드로젠, carbon=카본, neon=네온, argon=아르곤, antigravity=안티그래비티, opus=오푸스); "
+        "HOWEVER, for science, astronomy, physics, or chemistry topics, NEVER transliterate planets or chemical elements phonetically — "
+        "always use standard localized names (e.g., Neptune=해왕성, Pluto=명왕성, Uranus=천왕성, Saturn=토성, Jupiter=목성, hydrogen=수소, carbon=탄소).\n"
         "5. Do NOT output commentary, markdown fences, or numbering."
     )
     system_prompt = system_prompt.replace("{max_entries}", str(max_entries)).replace("{tgt_name}", tgt_name)
@@ -78,6 +78,57 @@ def build_glossary_extraction_prompts(
         parts.append(f"Context / Dialogue sample:\n{trimmed_text}")
     user_prompt = "\n\n".join(parts) if parts else "NONE"
     return system_prompt, user_prompt
+
+
+_SCIENCE_PLANET_REWRITES_KO: dict[str, tuple[re.Pattern[str], str]] = {
+    "neptune": (re.compile(r"^(?:넵튠|냅튠|네ptune)$", re.IGNORECASE), "해왕성"),
+    "pluto": (re.compile(r"^(?:플루토|pluto)$", re.IGNORECASE), "명왕성"),
+    "uranus": (re.compile(r"^(?:우라누스|유라너스|uranus)$", re.IGNORECASE), "천왕성"),
+    "saturn": (re.compile(r"^(?:새턴|사턴|saturn)$", re.IGNORECASE), "토성"),
+    "jupiter": (re.compile(r"^(?:주피터|유피테르|jupiter)$", re.IGNORECASE), "목성"),
+    "hydrogen": (re.compile(r"^(?:하이드로젠|hydrogen)$", re.IGNORECASE), "수소"),
+    "carbon": (re.compile(r"^(?:카본|carbon)$", re.IGNORECASE), "탄소"),
+}
+_TECH_AI_CTX_GUARD_RE = re.compile(
+    r"\b(?:llm|ai|gpt|claude|opus|sonnet|haiku|gemini|anthropic|openai|agent|agents|subagents?|coding|ide|antigravity|benchmark|model\s+card)\b",
+    re.IGNORECASE,
+)
+
+
+def sanitize_extracted_glossary_entries(
+    entries: Iterable[str],
+    *,
+    sample_text: str = "",
+    title: str = "",
+    target_lang: str = "ko",
+) -> list[str]:
+    """추출된 용어집 후보에서 도메인 문맥과 충돌하는 오역 음차(예: 천문 영상의 hydrogen=하이드로젠, Neptune=넵튠)를 정제합니다."""
+    out = [str(e or "").strip() for e in entries if str(e or "").strip()]
+    tgt_base = (target_lang or "ko").strip().lower().split("-")[0].split("_")[0]
+    if tgt_base != "ko" or not out:
+        return out
+    ctx_blob = f"{title or ''} {sample_text or ''}"
+    is_tech_ai = bool(_TECH_AI_CTX_GUARD_RE.search(ctx_blob))
+    repaired: list[str] = []
+    for entry in out:
+        left, sep, right = entry.partition("=")
+        if not sep:
+            repaired.append(entry)
+            continue
+        k = left.strip().lower()
+        v = right.strip()
+        if k in {"hydrogen", "carbon"} and is_tech_ai:
+            repaired.append(entry)
+            continue
+        if k == "saturn" and re.search(r"\b(?:sega|apollo|rocket)\b", ctx_blob, re.IGNORECASE):
+            repaired.append(entry)
+            continue
+        rule = _SCIENCE_PLANET_REWRITES_KO.get(k)
+        if rule is not None and rule[0].match(v):
+            repaired.append(f"{left.strip()}={rule[1]}")
+            continue
+        repaired.append(entry)
+    return repaired
 
 
 def parse_glossary_candidates(raw_output: str, *, max_entries: int = 15) -> list[str]:
@@ -156,5 +207,11 @@ def extract_glossary_with_translator(
     )
     raw = translator.complete_chat(sys_prompt, user_prompt, max_tokens=320)
     candidates = parse_glossary_candidates(raw, max_entries=max_entries)
+    candidates = sanitize_extracted_glossary_entries(
+        candidates,
+        sample_text=sample_text,
+        title=title,
+        target_lang=target_lang,
+    )
     merged_text, added = merge_glossary_text(existing_glossary, candidates)
     return candidates, merged_text, added

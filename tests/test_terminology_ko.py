@@ -409,3 +409,156 @@ def test_sleeping_beauty_probability_name_is_consistent():
     assert correct_korean_translation_calques(
         "I watched Sleeping Beauty", "슬리핑 뷰티를 봤어요."
     ) == "슬리핑 뷰티를 봤어요."
+
+
+def test_astronomy_planets_science_hydrogen_and_hum_interjection() -> None:
+    from core.infra.translation.domain_context import format_topic_context_block
+    from core.infra.translation.glossary_extractor import sanitize_extracted_glossary_entries
+    from core.infra.translation.short_utterance_bypass import lookup_short_utterance_translation
+    from core.service.summary_service import _build_summary_source_context, _repair_summary_terminology
+    from core.domain.models import SubtitleSegment, TimelineSummaryItem, VideoSummaryResult
+    from core.service.tts_dubbing_service import normalize_tts_text
+
+    astro_ctx = "Something Is Very Wrong Inside Neptune planet ice giant solar system hydrogen atoms"
+
+    # 1) 행성 표준명(해왕성/명왕성/천왕성/토성/목성/화성/금성/수성) + 조사 보정 + 오탐 가드
+    assert (
+        correct_korean_translation_calques(
+            "Something Is Very Wrong Inside Neptune",
+            "네ptune 안에 뭔가 매우 이상한 것이 존재한다",
+        )
+        == "해왕성 안에 뭔가 매우 이상한 것이 존재한다"
+    )
+    assert (
+        correct_korean_translation_calques(
+            "Exploring Neptune's atmosphere and Neptune's storms.",
+            "넵튠의 대기와 냅튠을 살펴보자.",
+            batch_source_context=astro_ctx,
+        )
+        == "해왕성의 대기와 해왕성을 살펴보자."
+    )
+    assert correct_korean_translation_calques("Beyond Pluto", "플루토 너머") == "명왕성 너머"
+    assert (
+        correct_korean_translation_calques("Uranus and Saturn rings", "우라누스와 새턴 고리", batch_source_context=astro_ctx)
+        == "천왕성과 토성 고리"
+    )
+    assert (
+        correct_korean_translation_calques("King Neptune lives in SpongeBob ocean.", "스폰지밥에서 넵튠 왕이 등장해.")
+        == "스폰지밥에서 넵튠 왕이 등장해."
+    )
+    assert (
+        correct_korean_translation_calques("Playing Sega Saturn games and listening to Bruno Mars.", "새턴 게임이랑 브루노 마르스 노래")
+        == "새턴 게임이랑 브루노 마르스 노래"
+    )
+
+    # 2) 과학·천문 문맥의 hydrogen->수소 역가드 + 초임계/암석 핵/근거 있는 추측
+    assert (
+        correct_korean_translation_calques(
+            "The hydrogen down here is super critical.",
+            "여기 있는 하이드로젠은 완전 임계 상태야.",
+            batch_source_context=astro_ctx,
+        )
+        == "여기 있는 수소는 초임계 상태야."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "Red hydrogen flows above a rocky core with educated speculation.",
+            "붉은 하이드로젠이 바위 핵심 위를 흐른다는 교육된 추측이야.",
+            batch_source_context=astro_ctx,
+        )
+        == "붉은 수소가 암석 핵 위를 흐른다는 근거 있는 추측이야."
+    )
+
+    # 3) Mm-hmm / 음음 -> 음... 및 TTS 장음 정규화('으음.')
+    assert lookup_short_utterance_translation("Mm-hmm.", source_lang="en", target_lang="ko", register="casual") == "음..."
+    assert correct_korean_translation_calques("Mm-hmm.", "음음.") == "음..."
+    assert normalize_tts_text("음...", lang="ko") == "으음."
+    assert normalize_tts_text("음음.", lang="ko") == "으음."
+
+    # 4) 도메인 블록·자동 용어집·AI 요약 정제 연동
+    topic_block = format_topic_context_block(
+        video_title="Something Is Very Wrong Inside Neptune",
+        source_lines=["Deep inside the ice giant Neptune, supercritical hydrogen surrounds a rocky core."],
+        target_lang="Korean",
+    )
+    assert "해왕성" in topic_block
+    assert "수소" in topic_block
+
+    cleaned_astro_gloss = sanitize_extracted_glossary_entries(
+        ["Neptune=넵튠", "hydrogen=하이드로젠", "Pluto=플루토"],
+        sample_text=astro_ctx,
+        title="Something Is Very Wrong Inside Neptune",
+        target_lang="ko",
+    )
+    assert cleaned_astro_gloss == ["Neptune=해왕성", "hydrogen=수소", "Pluto=명왕성"]
+
+    cleaned_ai_gloss = sanitize_extracted_glossary_entries(
+        ["Hydrogen=하이드로젠", "Carbon=카본"],
+        sample_text="Google Gemini Hydrogen Carbon Opus LLM benchmark",
+        title="Hydrogen AI Agent Benchmark",
+        target_lang="ko",
+    )
+    assert cleaned_ai_gloss == ["Hydrogen=하이드로젠", "Carbon=카본"]
+
+    summary_res = VideoSummaryResult(
+        summary_key="sum-nep",
+        title="네ptune의 내부 신비",
+        category="정보",
+        overview="네ptune 내부의 하이드로젠 초임계 상태",
+        timeline=[TimelineSummaryItem(1, 0.0, 60.0, "넵튠 대기", "하이드로젠 층 분석")],
+        target_lang="ko",
+    )
+    ctx_str = _build_summary_source_context(
+        "Something Is Very Wrong Inside Neptune",
+        [SubtitleSegment(1, 0.0, 5.0, "Inside Neptune hydrogen turns supercritical.", "해왕성 내부 수소가 초임계 상태가 돼.")],
+        summary_res,
+    )
+    assert _repair_summary_terminology(summary_res, src_context=ctx_str, source_lang="en", target_lang="ko") is True
+    assert summary_res.title == "해왕성의 내부 신비"
+    assert summary_res.overview == "해왕성 내부의 수소 초임계 상태"
+    assert summary_res.timeline[0].title == "해왕성 대기"
+    assert summary_res.timeline[0].summary == "수소 층 분석"
+
+
+def test_photography_tripod_chapters_asr_splits_and_mixed_bleed() -> None:
+    from core.infra.translation.prompt_utils import repair_asr_subword_splits
+    from core.infra.translation.quality_gate import detect_translation_quality_risks
+    from core.infra.translation.script_bleed_ko import has_mixed_hangul_latin_bleed
+
+    # 1) Whisper 분절 복구
+    assert (
+        repair_asr_subword_splits("Using a tri pod with a Tele photo lens in sil ent mode and mag ma cos mos 12,02 6 year.")
+        == "Using a tripod with a Telephoto lens in silent mode and magma cosmos 12,026 year."
+    )
+    assert (
+        repair_asr_subword_splits("The hydrogen down here is super critical. With super ionic ice.")
+        == "The hydrogen down here is supercritical. With superionic ice."
+    )
+
+    # 2) 삼각대·사진 촬영 용어 교정
+    tripod_ctx = "Neewer LT39 tripod ball head center column lens hood lens collar foot knobs hook"
+    assert correct_korean_translation_calques("Tripod, Neewer LT39", "네우어 LT39 트립odal", batch_source_context=tripod_ctx) == "네우어 LT39 삼각대"
+    assert correct_korean_translation_calques("The hook", "호크 메커니즘", batch_source_context=tripod_ctx) == "고리"
+    assert correct_korean_translation_calques("Knobs!", "조절 줄기", batch_source_context=tripod_ctx) == "조절 노브"
+    assert correct_korean_translation_calques("Wet environment", "wet 환경", batch_source_context=tripod_ctx) == "습한 환경"
+    assert correct_korean_translation_calques("Lens hood? Wind, rain", "렌즈 헤드·바람·비", batch_source_context=tripod_ctx) == "렌즈 후드·바람·비"
+    assert correct_korean_translation_calques("Use the silent mode.", "실런트 모드를 써 봐.", batch_source_context=tripod_ctx) == "무음 모드를 써 봐."
+    assert (
+        correct_korean_translation_calques("if your lens comes with a foot", "렌즈에 발이 달려 있다면", batch_source_context=tripod_ctx)
+        == "렌즈 풋이 달려 있다면"
+    )
+    assert (
+        correct_korean_translation_calques("simply retract your tripod and I would retract.", "그냥 삼각대를 거두는 거고 나는 거두어들일 거야.", batch_source_context=tripod_ctx)
+        == "그냥 삼각대를 접는 거고 나는 접을 거야."
+    )
+    assert (
+        correct_korean_translation_calques("a Tele photo lens setup", "텔레포토 렌즈 세트", batch_source_context=tripod_ctx)
+        == "망원 렌즈 세트"
+    )
+
+    # 3) 한글+영문소문자 BPE 혼입 탐지(정상 iPhone/Three.js 표기는 오탐 금지)
+    assert has_mixed_hangul_latin_bleed("네ptune 안에 뭔가 있어") is True
+    assert has_mixed_hangul_latin_bleed("네우어 LT39 트립odal") is True
+    assert has_mixed_hangul_latin_bleed("iPhone이랑 Three.js로 만든 USB가 연결됐어") is False
+    risks = detect_translation_quality_risks("Inside Neptune", "네ptune 안에 있어", source_lang="en", target_lang="ko")
+    assert "mixed_script_bleed" in risks

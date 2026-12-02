@@ -32,6 +32,7 @@ from core.infra.translation.prompt_utils import (
 )
 from core.infra.translation.registry import TranslatorRegistry
 from core.infra.translation.scheduling import BACKGROUND, BATCH, LIVE
+from core.infra.translation.terminology_ko import correct_korean_translation_calques, is_korean_target_lang
 from core.logger import get_logger
 from core.runtime_env import wait_for_live_gpu_priority
 from core.service.summary_helpers import (
@@ -68,6 +69,68 @@ from core.service.summary_helpers import (
 )
 
 logger = get_logger("substream.service.summary")
+
+
+def _build_summary_source_context(
+    media_title: str,
+    segments: Sequence[SubtitleSegment],
+    result: VideoSummaryResult,
+) -> str:
+    """요약 용어·오역 보정에 사용할 원문 맥락 문자열을 구성합니다."""
+    parts: list[str] = []
+    if media_title:
+        parts.append(str(media_title).strip())
+    for seg in segments[:48]:
+        src_t = str(getattr(seg, "source_text", "") or getattr(seg, "text", "") or "").strip()
+        if src_t:
+            parts.append(src_t)
+    for item in result.timeline:
+        if item.title:
+            parts.append(item.title)
+    return " ".join(parts)[:2400]
+
+
+def _repair_summary_terminology(
+    result: VideoSummaryResult,
+    *,
+    src_context: str,
+    source_lang: str,
+    target_lang: str,
+) -> bool:
+    """한국어 AI 요약의 제목·개요·타임라인·결론에 남은 도메인 오역·혼합 문자를 결정적으로 정제합니다."""
+    if not is_korean_target_lang(target_lang) or not src_context.strip():
+        return False
+    changed = False
+
+    def _fix(text: str) -> str:
+        nonlocal changed
+        clean = str(text or "").strip()
+        if not clean:
+            return clean
+        fixed = correct_korean_translation_calques(
+            src_context,
+            clean,
+            source_lang=source_lang or "en",
+            target_lang=target_lang,
+            batch_source_context=src_context,
+        )
+        if fixed and fixed != clean:
+            changed = True
+            return fixed
+        return clean
+
+    result.title = _fix(result.title)
+    result.overview = _fix(result.overview)
+    for item in result.timeline:
+        item.title = _fix(item.title)
+        item.summary = _fix(item.summary)
+        if item.key_points:
+            item.key_points = [_fix(pt) for pt in item.key_points]
+    if result.takeaways:
+        result.takeaways = [_fix(tk) for tk in result.takeaways]
+    if result.keywords:
+        result.keywords = [_fix(kw) for kw in result.keywords]
+    return changed
 
 
 class VideoSummaryService:
@@ -865,7 +928,7 @@ class VideoSummaryService:
         )
         parsed_title, _ = clean_summary_media_title(parsed_title, fallback=clean_title)
 
-        return VideoSummaryResult(
+        res = VideoSummaryResult(
             summary_key=summary_key,
             title=parsed_title,
             category=str(parsed.get("category") or "AI 요약").strip(),
@@ -881,6 +944,7 @@ class VideoSummaryService:
             summary_source=summary_source,
             summary_source_label=summary_source_label,
         )
+        return res
 
     def get_cached_summary(
         self,
@@ -897,7 +961,12 @@ class VideoSummaryService:
             target_lang=target_lang,
             segments=segments,
         )
-        return self._summary_repo.get(key)
+        cached = self._summary_repo.get(key)
+        if cached is not None:
+            src_ctx = _build_summary_source_context("", segments, cached)
+            if _repair_summary_terminology(cached, src_context=src_ctx, source_lang="en", target_lang=target_lang):
+                self._summary_repo.put(cached)
+        return cached
 
     def generate_summary(
         self,
@@ -937,11 +1006,20 @@ class VideoSummaryService:
         if not force_refresh and self._summary_repo is not None:
             cached = self._summary_repo.get(summary_key)
             if cached is not None:
+                src_ctx = _build_summary_source_context(media_title, valid_segments, cached)
+                repaired = _repair_summary_terminology(
+                    cached,
+                    src_context=src_ctx,
+                    source_lang=source_lang,
+                    target_lang=target_lang,
+                )
+                if repaired:
+                    self._summary_repo.put(cached)
                 self._persist_chapters_from_summary(
                     cached,
                     media_identity=eff_identity,
                     media_title=media_title,
-                    only_if_missing=True,
+                    only_if_missing=not repaired,
                 )
                 return {
                     "ok": True,
@@ -1022,6 +1100,13 @@ class VideoSummaryService:
                     summary_source_label=summary_source_label,
                     translator=fallback_translator,
                 )
+
+            _repair_summary_terminology(
+                result,
+                src_context=_build_summary_source_context(media_title, valid_segments, result),
+                source_lang=source_lang,
+                target_lang=target_lang,
+            )
 
             if self._summary_repo is not None:
                 # AI 요약은 항상 영구 캐시, extractive 폴백은 AI 재시도 여지를 남기되 일단 캐시 저장 가능

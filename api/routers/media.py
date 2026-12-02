@@ -794,10 +794,37 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
             and len(saved_track.get("chapters") or []) == len(raw_titles)
             and (not saved_track.get("origin_sig") or saved_track.get("origin_sig") == origin_sig)
         ):
-            saved_titles = [
-                str(ch.get("translated_title") or ch.get("title") or orig).strip() or orig
-                for ch, orig in zip(saved_track["chapters"], raw_titles)
-            ]
+            saved_titles: list[str] = []
+            repaired_saved = False
+            chap_ctx_all = " ".join(t for t in raw_titles if t)
+            for ch, orig in zip(saved_track["chapters"], raw_titles):
+                cur_t = str(ch.get("translated_title") or ch.get("title") or orig).strip() or orig
+                fixed_t = correct_korean_translation_calques(
+                    orig,
+                    cur_t,
+                    source_lang=req.source_lang or "en",
+                    target_lang=target_lang,
+                    batch_source_context=chap_ctx_all,
+                )
+                fixed_t = normalize_chapter_heading(fixed_t, target_lang) or fixed_t
+                if fixed_t and fixed_t != cur_t:
+                    repaired_saved = True
+                    if isinstance(ch, dict):
+                        ch["translated_title"] = fixed_t if fixed_t != orig else ""
+                    saved_titles.append(fixed_t)
+                else:
+                    saved_titles.append(cur_t)
+            if repaired_saved and media_key and chapter_repo is not None:
+                chapter_repo.put(
+                    media_id,
+                    source_kind="official",
+                    lang=target_lang,
+                    chapters=saved_track["chapters"],
+                    media_title=req.media_title,
+                    model_name=str(saved_track.get("model_name") or req.translator_model or req.translator_backend or ""),
+                    origin_sig=origin_sig,
+                    video_id=video_id,
+                )
             return {
                 "ok": True,
                 "translated_titles": saved_titles,
@@ -845,6 +872,8 @@ async def translate_youtube_chapters(req: ChapterTranslateRequest) -> dict[str, 
                     batch_source_context=chapter_ctx,
                 )
                 cleaned_cached = normalize_chapter_heading(cleaned_cached, target_lang) or cleaned_cached
+                if cleaned_cached and cleaned_cached != cached:
+                    cache_repo.put(title, cleaned_cached, effective_src, target_lang, storage_key)
                 results[idx] = cleaned_cached
                 cache_hits += 1
                 continue
@@ -983,7 +1012,10 @@ async def translate_media_title(req: MediaTitleTranslateRequest) -> dict[str, An
                 cleaned_cached,
                 source_lang=effective_src,
                 target_lang=target_lang,
+                batch_source_context=raw_title,
             )
+            if cleaned_cached and cleaned_cached != cached:
+                cache_repo.put(raw_title, cleaned_cached, effective_src, target_lang, storage_key)
             return {
                 "ok": True,
                 "original_title": raw_title,
@@ -1026,6 +1058,7 @@ async def translate_media_title(req: MediaTitleTranslateRequest) -> dict[str, An
                 cleaned,
                 source_lang=effective_src,
                 target_lang=target_lang,
+                batch_source_context=raw_title,
             )
             cleaned = re.sub(r"[.。]+$", "", cleaned).strip().strip("\"'`")
         if cleaned:

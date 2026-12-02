@@ -39,7 +39,13 @@ class TerminologyRule:
 _CAMERA_CTX_RE = re.compile(
     r"\b(?:camera|cameras|lens|lenses|shutter|shutters|sensor|sensors|fps|raw|iso|"
     r"autofocus|af|nikon|canon|sony|fuji|fujifilm|leica|hasselblad|lumix|panasonic|"
-    r"olympus|pentax|exposure|aperture|frame|shooting|shoot|video|cinema|photo|photography)\b",
+    r"olympus|pentax|exposure|aperture|frame|shooting|shoot|video|cinema|photo|photography|"
+    r"tripods?|ball\s+head|center\s+column|lens\s+hoods?|lens\s+collar|arca[\s\-]?swiss|"
+    r"quick\s+release|image\s+stabiliz\w*|silent\s+mode|mirrorless|dslr|release\s+cable)\b",
+    re.IGNORECASE,
+)
+_TRIPOD_CTX_RE = re.compile(
+    r"\b(?:tripods?|tri\s*pods?|ball\s+head|center\s+column|camera\s+legs?|tripod\s+legs?)\b",
     re.IGNORECASE,
 )
 _WEAPON_CTX_RE = re.compile(
@@ -87,8 +93,42 @@ _CHEMISTRY_NEG_CTX_RE = re.compile(
     r"\b(?:atom|atoms|atomic|molecule|molecules|molecular|chemistry|chemical|"
     r"periodic\s+table\s+of\s+(?:the\s+)?elements|co2|h2o|climate\s+change|"
     r"photosynthesis|proton|neutron|electron|isotope|electrolysis|"
-    r"hydrogen\s+(?:atom|bond|fuel|cell|gas|bomb|peroxide|ion)|"
+    r"planet|planets|solar\s+system|neptune|uranus|saturn|jupiter|mars|venus|mercury|pluto|"
+    r"ice\s+giant|gas\s+giant|dwarf\s+planet|helium|methane|oxygen|ions?|ionic|"
+    r"super\s*critical|atmosphere|magma|mantle|cosmos|universe|galaxy|star|stars|nebula|orbit|magnetic\s+field|"
+    r"hydrogen\s+(?:atom|atoms|bond|fuel|cell|gas|bomb|peroxide|ion|ions|sulfide|helium)|"
     r"carbon\s+(?:footprint|dioxide|monoxide|fiber|dating|emissions?|capture|cycle|tax))\b",
+    re.IGNORECASE,
+)
+_SPACE_ASTRO_CTX_RE = re.compile(
+    r"\b(?:planet|planets|solar\s+system|orbit|orbits|dwarf\s+planet|ice\s+giant|gas\s+giant|"
+    r"atmosphere|gravity|gravitational|spacecraft|telescope|galaxy|galaxies|cosmos|universe|"
+    r"stars?|moons?|comet|asteroids?|methane|helium|super\s*critical|magnetic\s+field|"
+    r"neptune|uranus|saturn|jupiter|pluto|mercury|venus|mars)\b",
+    re.IGNORECASE,
+)
+_NEPTUNE_NEG_CTX_RE = re.compile(
+    r"\b(?:spongebob|king\s+neptune|trident|poseidon|greek\s+god|roman\s+god|mythology|neptune\.ai)\b",
+    re.IGNORECASE,
+)
+_PLUTO_NEG_CTX_RE = re.compile(
+    r"\b(?:disney|mickey|goofy|cartoon|dog|puppy|pluto\s+tv)\b",
+    re.IGNORECASE,
+)
+_MARS_NEG_CTX_RE = re.compile(
+    r"\b(?:bruno\s+mars|chocolate|candy|bar|roman\s+god|greek\s+god|mythology)\b",
+    re.IGNORECASE,
+)
+_VENUS_NEG_CTX_RE = re.compile(
+    r"\b(?:serena|williams|flytrap|goddess|statue|milo|botticelli|mythology|gillette)\b",
+    re.IGNORECASE,
+)
+_MERCURY_NEG_CTX_RE = re.compile(
+    r"\b(?:freddie|queen|thermometer|liquid\s+mercury|poisoning|metal|element|barometer|ford)\b",
+    re.IGNORECASE,
+)
+_SATURN_NEG_CTX_RE = re.compile(
+    r"\b(?:sega|apollo|rocket|saturn\s+v|booster|car|gm|mythology)\b",
     re.IGNORECASE,
 )
 _NEON_SIGN_NEG_CTX_RE = re.compile(
@@ -227,9 +267,9 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
     _rule(
         "telephoto lens",
         "망원 렌즈",
-        r"\btelephoto\s+lens(?:es)?\b",
-        r"(?:텔레포토|전화\s*사진)\s*렌즈",
-        prompt_note="telephoto lens -> 망원 렌즈",
+        r"\btele\s*photo\s+lens(?:es)?\b",
+        r"(?:텔레\s*포토|전화\s*사진)\s*렌즈",
+        prompt_note="telephoto lens -> 망원 렌즈 (NEVER 텔레포토 렌즈)",
     ),
     _rule(
         "prime lens",
@@ -774,6 +814,190 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         r"\bnoise[\s-]?cancell?(?:ing|ation)\b",
         r"소음\s*(?:취소|해지)",
     ),
+    # ── 사진·삼각대·촬영 액세서리 보완 (BPE 혼입 및 직역 방지) ──
+    _rule(
+        "tripod",
+        "삼각대",
+        r"\btri\s*pods?\b",
+        r"(?:트립|트라이)\s*odal",
+        prompt_note="tripod -> 삼각대",
+    ),
+    _rule(
+        "silent mode",
+        "무음 모드",
+        r"\bsil\s*ent\s+mode\b",
+        r"(?:실런트|사일런트)\s*모드",
+        src_context_pattern=_CAMERA_CTX_RE,
+        prompt_note="camera silent shooting mode -> 무음 모드",
+    ),
+    _rule(
+        "lens hood",
+        "렌즈 후드",
+        r"\blens\s+hoods?\b",
+        r"렌즈\s*헤드",
+        prompt_note="lens hood -> 렌즈 후드 (NEVER 렌즈 헤드)",
+    ),
+    _rule(
+        "lens foot",
+        "렌즈 풋",
+        r"\b(?:lens\s+(?:comes\s+with\s+(?:one|a)\s+)?foot|lens\s+foot)\b|\bfoot\b",
+        r"렌즈(?:에|의)\s*발",
+        src_context_pattern=_CAMERA_CTX_RE,
+        prompt_note="telephoto lens tripod foot -> 렌즈 풋 (NEVER 렌즈에 발)",
+    ),
+    _rule(
+        "tripod knobs",
+        "조절 노브",
+        r"\bknobs?\b",
+        r"조절\s*줄기",
+        src_context_pattern=_CAMERA_CTX_RE,
+        prompt_note="tripod/camera tightening knob -> 조절 노브/노브 (NEVER 조절 줄기)",
+    ),
+    _rule(
+        "tripod hook",
+        "고리",
+        r"\bhook\b",
+        r"(?<![가-힣])호크(?:\s*메커니즘)?",
+        src_context_pattern=_TRIPOD_CTX_RE,
+        prompt_note="tripod center-column weight hook -> 고리 (NEVER 호크)",
+    ),
+    _rule(
+        "retract tripod",
+        "접다/집어넣다",
+        r"\bretract(?:s|ed|ing)?\b",
+        None,
+        src_context_pattern=_TRIPOD_CTX_RE,
+        prompt_note="retract tripod legs/column -> 접다/집어넣다 (NEVER 거두다)",
+    ),
+    _rule(
+        "wet environment",
+        "습한 환경",
+        r"\bwet\s+environment\b",
+        r"(?<![A-Za-z0-9])wet\s*환경",
+        prompt_note="wet environment -> 습한 환경 (NEVER untranslated 'wet 환경')",
+    ),
+    _rule(
+        "extended EXIF data",
+        "확장 EXIF 데이터",
+        r"\bextended\s+ex(?:if|it)\s+data\b",
+        r"확장(?:된)?\s*출력\s*데이터",
+        src_context_pattern=_CAMERA_CTX_RE,
+        prompt_note="photography metadata EXIF -> EXIF 데이터 (ASR 'exit' error guard)",
+    ),
+    # ── 천문 · 행성 · 과학 · 화학 표준 명칭 ──
+    _rule(
+        "Neptune",
+        "해왕성",
+        r"\bneptune\b",
+        r"(?<![가-힣])(?:(?:네|냅|넵)\s*ptune|넵튠|냅튠)|(?<![A-Za-z0-9])Neptune(?![A-Za-z0-9])",
+        negative_src_context_pattern=_NEPTUNE_NEG_CTX_RE,
+        prompt_note="planet Neptune -> 해왕성 (NEVER 넵튠/네ptune)",
+    ),
+    _rule(
+        "Pluto",
+        "명왕성",
+        r"\bpluto\b",
+        r"(?<![가-힣])플루토|(?<![A-Za-z0-9])Pluto(?![A-Za-z0-9])",
+        negative_src_context_pattern=_PLUTO_NEG_CTX_RE,
+        prompt_note="dwarf planet Pluto -> 명왕성 (NEVER 플루토)",
+    ),
+    _rule(
+        "Uranus",
+        "천왕성",
+        r"\buranus\b",
+        r"(?<![가-힣])(?:우라누스|유라너스)|(?<![A-Za-z0-9])Uranus(?![A-Za-z0-9])",
+        src_context_pattern=_SPACE_ASTRO_CTX_RE,
+        prompt_note="planet Uranus -> 천왕성",
+    ),
+    _rule(
+        "Saturn",
+        "토성",
+        r"\bsaturn\b",
+        r"(?<![가-힣])(?:새턴|사턴)|(?<![A-Za-z0-9])Saturn(?![A-Za-z0-9])",
+        src_context_pattern=_SPACE_ASTRO_CTX_RE,
+        negative_src_context_pattern=_SATURN_NEG_CTX_RE,
+        prompt_note="planet Saturn -> 토성",
+    ),
+    _rule(
+        "Jupiter",
+        "목성",
+        r"\bjupiter\b",
+        r"(?<![가-힣])(?:주피터|유피테르)|(?<![A-Za-z0-9])Jupiter(?![A-Za-z0-9])",
+        src_context_pattern=_SPACE_ASTRO_CTX_RE,
+        prompt_note="planet Jupiter -> 목성",
+    ),
+    _rule(
+        "Mars",
+        "화성",
+        r"\bmars\b",
+        r"(?<![가-힣])마르스|(?<![A-Za-z0-9])Mars(?![A-Za-z0-9])",
+        src_context_pattern=_SPACE_ASTRO_CTX_RE,
+        negative_src_context_pattern=_MARS_NEG_CTX_RE,
+        prompt_note="planet Mars -> 화성",
+    ),
+    _rule(
+        "Venus",
+        "금성",
+        r"\bvenus\b",
+        r"(?<![가-힣])비너스|(?<![A-Za-z0-9])Venus(?![A-Za-z0-9])",
+        src_context_pattern=_SPACE_ASTRO_CTX_RE,
+        negative_src_context_pattern=_VENUS_NEG_CTX_RE,
+        prompt_note="planet Venus -> 금성",
+    ),
+    _rule(
+        "Mercury (planet)",
+        "수성",
+        r"\bmercury\b",
+        r"(?<![가-힣])머큐리|(?<![A-Za-z0-9])Mercury(?![A-Za-z0-9])",
+        src_context_pattern=_SPACE_ASTRO_CTX_RE,
+        negative_src_context_pattern=_MERCURY_NEG_CTX_RE,
+        prompt_note="planet Mercury -> 수성",
+    ),
+    _rule(
+        "hydrogen (element)",
+        "수소",
+        r"\bhydrogen\b",
+        r"(?<![가-힣])하이드로젠",
+        src_context_pattern=_CHEMISTRY_NEG_CTX_RE,
+        negative_src_context_pattern=_AI_MODEL_CTX_RE,
+        prompt_note="chemical element/astronomy hydrogen -> 수소 (NEVER 하이드로젠)",
+    ),
+    _rule(
+        "supercritical",
+        "초임계",
+        r"\bsuper\s*critical\b",
+        r"(?:완전|슈퍼)\s*임계",
+        prompt_note="supercritical fluid/state -> 초임계 (NEVER 완전 임계)",
+    ),
+    _rule(
+        "superionic ice",
+        "초이온 얼음",
+        r"\bsuper\s*ionic\s+ice\b",
+        r"슈퍼\s*이온\s*(?:아이스|얼음)",
+        prompt_note="superionic ice -> 초이온 얼음",
+    ),
+    _rule(
+        "rocky core",
+        "암석 핵",
+        r"\brock(?:y)?\s+core\b",
+        r"(?:바위|돌)\s*핵심",
+        src_context_pattern=_SPACE_ASTRO_CTX_RE,
+        prompt_note="planetary rocky core -> 암석 핵 (NEVER 바위 핵심)",
+    ),
+    _rule(
+        "educated speculation",
+        "근거 있는 추측",
+        r"\beducated\s+(?:speculation|guess(?:es)?)\b",
+        r"교육(?:된|받은)\s*추측",
+        prompt_note="educated speculation/guess -> 근거 있는 추측 (NEVER 교육된 추측)",
+    ),
+    _rule(
+        "mm-hmm filler",
+        "음...",
+        r"^\s*(?:mm-?hmm|mhm|hmm+)\s*[.!]?\s*$",
+        r"^(?:음음+|응응+|흠흠+)[.!]?$",
+        prompt_note="spoken humming interjection -> 음... (single sustained sound for dubbing)",
+    ),
 )
 
 
@@ -1004,6 +1228,10 @@ def correct_korean_translation_calques(
         fixed = re.sub(r"당신은\s+누구(?:죠|세요|인가요)\??", "누구세요?", fixed)
 
     combined_ctx = f"{batch_source_context} {src}".strip() if batch_source_context else src
+    if re.search(r"\bretract(?:s|ed|ing)?\b", src, re.IGNORECASE) and _TRIPOD_CTX_RE.search(combined_ctx):
+        fixed = re.sub(r"거두(?:어들)?일(?=\s|$)", "접을", fixed)
+        fixed = re.sub(r"거두(?:어들)?는(?=\s|$)", "접는", fixed)
+        fixed = re.sub(r"거두(?:어들)?[어여](?=\s|$)", "접어", fixed)
     for rule in _builtin_rules_for_source(source_lang):
         if rule.calque_pattern is None:
             continue

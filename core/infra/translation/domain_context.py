@@ -45,13 +45,17 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
         keywords_re=re.compile(
             r"\b(?:camera|cameras|lens|lenses|prime\s+lens|wide[\s\-]+angle|telephoto|aperture|shutter|iso|exposure|"
             r"bokeh|fujifilm|fuji|leica|sony|canon|nikon|lightroom|photoshop|raw|cinematic|"
-            r"wide\s+open|depth\s+of\s+field|full[-\s]?frame|focal\s+length|metering)\b",
+            r"wide\s+open|depth\s+of\s+field|full[-\s]?frame|focal\s+length|metering|"
+            r"tripod|tripods|ball\s+head|center\s+column|lens\s+hood|lens\s+collar|lens\s+foot|"
+            r"arca[\s\-]?swiss|base\s+plate|quick\s+release|image\s+stabiliz\w*|silent\s+mode|"
+            r"electronic\s+shutter|release\s+cable|exif|post[\s\-]?processing|evf|mirrorless|dslr|"
+            r"nd\s+filter|polarizing\s+filter|focus\s+stacking)\b",
             re.IGNORECASE,
         ),
         anchors=(
             _anchor("fast lens", r"\bfast\s+(?:prime\s+)?lens(?:es)?\b|\bfast\s+prime\b", "밝은 렌즈(조리개 개방치가 큰 렌즈, NEVER '빠른 렌즈')"),
             _anchor("wide angle lens", r"\bwide[\s\-]+angle(?:\s+lens(?:es)?)?\b", "광각 렌즈(NEVER '넓은 각도 렌즈')"),
-            _anchor("telephoto lens", r"\btelephoto(?:\s+lens(?:es)?)?\b", "망원 렌즈"),
+            _anchor("telephoto lens", r"\btele\s*photo(?:\s+lens(?:es)?)?\b", "망원 렌즈(NEVER '텔레포토 렌즈')"),
             _anchor("prime lens", r"\bprime\s+lens(?:es)?\b", "단렌즈(NEVER '주요 렌즈')"),
             _anchor("depth of field", r"\bdepth\s+of\s+field\b", "피사계 심도"),
             _anchor("glass", r"\bglass\b", "렌즈/렌즈군(NEVER '유리')"),
@@ -61,29 +65,54 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
             _anchor("crush blacks", r"\bcrush(?:ing|ed)?\s+(?:the\s+)?blacks\b", "블랙(암부) 뭉개짐"),
             _anchor("stop", r"\bstops?\b", "스탑(노출 단위)"),
             _anchor("noise", r"\bnoise\b", "노이즈/입자감"),
+            _anchor("tripod", r"\btri\s*pods?\b", "삼각대"),
+            _anchor("knob", r"\bknobs?\b", "조절 노브/조임 노브(NEVER '조절 줄기')"),
+            _anchor("hook", r"\bhook\b", "고리/가방 고리(NEVER '호크')"),
+            _anchor("lens hood", r"\blens\s+hoods?\b", "렌즈 후드(NEVER '렌즈 헤드')"),
+            _anchor("lens foot", r"\blens\s+(?:collar|foot)\b", "렌즈 칼라 / 렌즈 풋(NEVER '렌즈에 발')"),
+            _anchor("retract", r"\bretract(?:s|ed|ing)?\b", "접다/집어넣다/길이를 줄이다(NEVER '거두어들이다')"),
+            _anchor("silent mode", r"\bsil\s*ent\s+mode\b", "무음 모드(NEVER '실런트 모드')"),
+            _anchor("image stabilization", r"\bimage\s+stabiliz\w*\b", "손떨림 방지(이미지 안정화)"),
+            _anchor("EXIF", r"\bextended\s+ex(?:if|it)\s+data\b|\bexif\b", "EXIF 정보/데이터"),
+            _anchor("post processing", r"\bpost[\s\-]+processing\b", "후보정/사진 보정"),
         ),
-        style_hint_ko="Prefer authentic photography/videography terminology (밝은 렌즈, 바디, 조리개, 노출).",
+        style_hint_ko="Prefer authentic photography/videography terminology (밝은 렌즈, 망원 렌즈, 삼각대, 조절 노브, 렌즈 후드, 손떨림 방지, 무음 모드).",
     ),
     DomainProfile(
         domain_id="science_physics",
         label_en="Physics, Astronomy & Science",
         label_ko="물리·천문·과학",
         keywords_re=re.compile(
-            r"\b(?:physics|universe|galaxy|galaxies|cosmos|astronomy|quantum|relativity|"
+            r"\b(?:physics|universe|galaxy|galaxies|cosmos|cosmic|astronomy|astrophysic\w*|quantum|relativity|"
             r"gravity|gravitational|dark\s+(?:matter|energy|halo)|proton|electron|neutron|"
-            r"atom|particle|photon|wavelength|spacetime|black\s+hole|milky\s+way|electromagnetic)\b",
+            r"atom|atoms|particle|particles|photon|wavelength|spacetime|black\s+hole|milky\s+way|electromagnetic|"
+            r"planet|planets|solar\s+system|neptune|uranus|saturn|jupiter|mars|venus|mercury|pluto|"
+            r"ice\s+giant|gas\s+giant|dwarf\s+planet|orbit|methane|helium|hydrogen|oxygen|"
+            r"super\s*critical|super\s*ionic|ions?|ionic|atmosphere|magnetic\s+field|magnetism|"
+            r"spacecraft|telescope|magma|mantle|molten|nebula|comet|asteroids?)\b",
             re.IGNORECASE,
         ),
         anchors=(
+            _anchor("Neptune", r"\bneptune\b", "해왕성(천문 표준 명칭, NEVER '넵튠/네ptune/냅튠')"),
+            _anchor("Pluto", r"\bpluto\b", "명왕성(NEVER '플루토')"),
+            _anchor("Uranus/Saturn/Jupiter", r"\b(?:uranus|saturn|jupiter)\b", "천왕성 / 토성 / 목성(음차 금지)"),
+            _anchor("Mercury/Venus/Mars", r"\b(?:mercury|venus|mars)\b", "수성 / 금성 / 화성(행성 문맥 음차 금지)"),
+            _anchor("hydrogen", r"\bhydrogen\b", "수소(원소·과학 문맥, NEVER '하이드로젠')"),
+            _anchor("supercritical", r"\bsuper\s*critical\b", "초임계(물질 상태, NEVER '완전 임계')"),
+            _anchor("superionic ice", r"\bsuper\s*ionic(?:\s+ice)?\b", "초이온 / 초이온 얼음"),
+            _anchor("rocky core", r"\brock(?:y)?\s+core\b", "암석 핵(NEVER '바위 핵심')"),
+            _anchor("ice giant", r"\bice\s+giant\b", "얼음 행성/거대 얼음 행성"),
+            _anchor("dwarf planet", r"\bdwar\s*f\s+planet\b", "왜소행성"),
+            _anchor("educated speculation", r"\beducated\s+(?:speculation|guess)\b", "근거 있는 추측/합리적 추론(NEVER '교육된 추측')"),
             _anchor("normal matter", r"\bnormal\s+matter\b|\bordinary\s+matter\b", "일반 물질(한 영상 내 동일 명칭 일관 유지)"),
             _anchor("field", r"\bfields?\b", "장(중력장·전자기장·필드, 문맥 명확할 때 '힘' 대신 '장')"),
             _anchor("charge", r"\bcharg(?:e|es|ed)\b", "전하(NEVER '요금/충전/돌격')"),
             _anchor("mass", r"\bmass\b", "질량"),
             _anchor("state", r"\bstates?\b", "상태(양자/물리 상태)"),
-            _anchor("core", r"\bcore\b", "중심부/핵"),
+            _anchor("core", r"\bcore\b", "중심핵/핵"),
             _anchor("disk", r"\bdisks?\b", "은하 원반"),
         ),
-        style_hint_ko="Keep scientific terms strictly consistent across all cues (e.g., 전하, 질량, 일반 물질, 암흑 헤일로).",
+        style_hint_ko="Use standard Korean astronomical/physics terms (해왕성, 명왕성, 천왕성, 토성, 목성, 수소, 초임계, 암석 핵, 전하, 질량) — NEVER phonetic transliterations like 넵튠/플루토/하이드로젠.",
     ),
     DomainProfile(
         domain_id="software_ai",

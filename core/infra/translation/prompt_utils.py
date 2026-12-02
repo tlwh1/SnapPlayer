@@ -124,6 +124,17 @@ _ASR_DOT_EXT_SPACING_RE = re.compile(
 )
 _ASR_KNOWN_SPLIT_NAMES_RE = re.compile(r"\bGu\s+ido\b")
 _ASR_KNOWN_GLUED_PROPER_RE = re.compile(r"\bMontyPython\b")
+_ASR_KNOWN_SPLIT_WORDS_RE = re.compile(
+    r"\b(?:(tri)\s+(pod)|(tele)\s+(photo)|(sil)\s+(ent)|(mag)\s+(ma)|(cos)\s+(mos)|"
+    r"(dwar)\s+(f)|(lop)\s+(sided)|(complet)\s+(ely)|(une)\s+(ven)|"
+    r"(stabil)\s+(ity|ization)|(consider)\s+(ation)|(redu)\s+(ced)|(para)\s+(chute))\b",
+    re.IGNORECASE,
+)
+_ASR_SPLIT_SUPER_SCI_RE = re.compile(
+    r"\b(super)\s+(critical(?=(?:\s+(?:state|magma|hydrogen|fluid|point|region|layer)\b|[.,?!]|$))|ionic(?=\s+ice\b))\b",
+    re.IGNORECASE,
+)
+_ASR_COMMA_DIGIT_SPLIT_RE = re.compile(r"\b(\d{1,3},\d{2})\s+(\d)\b")
 _ASR_SPOKEN_PLUS_DOLLAR_RE = re.compile(
     r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(\$\d+(?:\.\d+)?)\b",
     re.IGNORECASE,
@@ -164,6 +175,12 @@ def repair_asr_subword_splits(text: str, *, source_lang: str = "en") -> str:
     repaired = _ASR_DOT_EXT_SPACING_RE.sub(lambda m: f"{m.group(1)} .{m.group(2)}", repaired)
     repaired = _ASR_KNOWN_SPLIT_NAMES_RE.sub("Guido", repaired)
     repaired = _ASR_KNOWN_GLUED_PROPER_RE.sub("Monty Python", repaired)
+    repaired = _ASR_KNOWN_SPLIT_WORDS_RE.sub(
+        lambda m: "".join(g for g in m.groups() if g is not None),
+        repaired,
+    )
+    repaired = _ASR_SPLIT_SUPER_SCI_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}", repaired)
+    repaired = _ASR_COMMA_DIGIT_SPLIT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}", repaired)
     repaired = _ASR_SPOKEN_PLUS_DOLLAR_RE.sub(lambda m: m.group(1), repaired)
     repaired = _ASR_MODEL_DECIMAL_VER_RE.sub(
         lambda m: f"{m.group(1)} {_SPOKEN_SINGLE_DIGITS[m.group(2).lower()]}.{_SPOKEN_SINGLE_DIGITS[m.group(3).lower()]}",

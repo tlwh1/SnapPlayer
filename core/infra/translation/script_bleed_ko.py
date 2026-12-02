@@ -12,6 +12,8 @@ import re
 _HANGUL_SYLLABLE_RE = re.compile(r"[\uac00-\ud7af]")
 _KATAKANA_RUN_RE = re.compile(r"[\u30a0-\u30ff]+")
 _FOREIGN_CJK_BLEED_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff65-\uff9f]")
+# '네ptune', '트립odal'처럼 한글 음절 직후 공백 없이 영문 소문자 2자 이상이 붙은 BPE 토큰 혼입 탐지
+_MIXED_HANGUL_LOWER_LATIN_RE = re.compile(r"[\uac00-\ud7af][a-z]{2,}")
 _PAREN_FOREIGN_GLOSS_RE = re.compile(
     r"\s*[\(\[（【][\s\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff65-\uff9f、，,;·/\-]+[\)\]）】]"
 )
@@ -154,3 +156,14 @@ def has_foreign_script_bleed(text: str, *, target_lang: str = "ko") -> bool:
     if not clean:
         return False
     return bool(_FOREIGN_CJK_BLEED_RE.search(clean))
+
+
+def has_mixed_hangul_latin_bleed(text: str, *, target_lang: str = "ko") -> bool:
+    """한글 음절 직후 공백 없이 영문 소문자가 붙은 BPE 혼입('네ptune', '트립odal') 여부를 반환합니다."""
+    tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
+    if tgt_base != "ko":
+        return False
+    clean = str(text or "").strip()
+    if not clean:
+        return False
+    return bool(_MIXED_HANGUL_LOWER_LATIN_RE.search(clean))

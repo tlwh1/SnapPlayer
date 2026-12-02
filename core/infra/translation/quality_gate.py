@@ -22,6 +22,7 @@ from core.infra.translation.prompt_utils import (
 )
 from core.infra.translation.quantity_check import has_quantity_mismatch
 from core.infra.translation.register_consistency import detect_korean_register, has_casual_register_leak
+from core.infra.translation.script_bleed_ko import has_mixed_hangul_latin_bleed
 from core.infra.translation.register_ja import (
     check_japanese_style_risks,
     detect_japanese_first_person,
@@ -191,8 +192,10 @@ def _detect_korean_specific_risks(
     expected_register: Optional[str],
     glossary_low: set[str],
 ) -> list[str]:
-    """한국어 출력에 특화된 미번역 영단어·직역투·말투(존댓말/반말) 위험 신호를 탐지합니다."""
+    """한국어 출력에 특화된 미번역 영단어·혼합문자·직역투·말투(존댓말/반말) 위험 신호를 탐지합니다."""
     risks: list[str] = []
+    if has_mixed_hangul_latin_bleed(tgt, target_lang="ko"):
+        risks.append("mixed_script_bleed")
     if not _KANA_RE.search(tgt) and not _HANZI_RE.search(tgt):
         stray_en = [
             tok
@@ -309,7 +312,7 @@ def score_translation_candidate(
     score = -3.0 * len(risks)
     if "quantity_mismatch" in risks:
         score -= 8.0
-    if "untranslated_cjk" in risks or "foreign_script_bleed" in risks:
+    if "untranslated_cjk" in risks or "foreign_script_bleed" in risks or "mixed_script_bleed" in risks:
         score -= 8.0
     if "broken_fragment" in risks or "empty_text" in risks:
         score -= 7.0

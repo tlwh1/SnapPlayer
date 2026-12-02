@@ -39,6 +39,13 @@ _EN_TO_KO_SHORT: dict[str, dict[str, tuple[str, str]]] = {
     "wait": {"polite": ("잠깐만요.", "잠깐만요?"), "casual": ("잠깐.", "잠깐?")},
     "bye": {"polite": ("안녕히 가세요.", "안녕히 가세요."), "casual": ("잘 가.", "잘 가.")},
     "goodbye": {"polite": ("안녕히 계세요.", "안녕히 계세요."), "casual": ("잘 가.", "잘 가.")},
+    # 단독 추임새/허밍은 두 글자 '음음' 대신 한 글자를 길게 여운 있게 잇는 '음...'으로 자연스럽게 처리
+    "mm-hmm": {"polite": ("음...", "음?"), "casual": ("음...", "음?")},
+    "mmhmm": {"polite": ("음...", "음?"), "casual": ("음...", "음?")},
+    "mhm": {"polite": ("음...", "음?"), "casual": ("음...", "음?")},
+    "hmm": {"polite": ("음...", "음?"), "casual": ("음...", "음?")},
+    "hmmm": {"polite": ("음...", "음?"), "casual": ("음...", "음?")},
+    "mmm": {"polite": ("음...", "음?"), "casual": ("음...", "음?")},
 }
 
 _JA_TO_KO_SHORT: dict[str, dict[str, tuple[str, str]]] = {

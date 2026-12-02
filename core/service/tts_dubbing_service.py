@@ -54,6 +54,8 @@ _KO_TTS_DISALLOWED_RE = re.compile(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶ一-龥\s.,
 _GEN_TTS_DISALLOWED_RE = re.compile(r"[^0-9A-Za-z가-힣ぁ-んァ-ヶー一-龥\s.,?!'’\-。、？！]")
 _JSON_TTS_ARTIFACT_RE = re.compile(r"\(\s*\}\s*\)\s*,?\s*\{?|\}\s*,?\s*\{|\{\s*\}|^\s*[)\]]+\s*,?\s*")
 _DECORATIVE_TTS_SYMBOL_RE = re.compile(r"(?:>{2,}|<{2,}|[▶▷♪♫★☆※•·]+|ㅡ{2,}|─{2,}|—{2,}|--+)")
+_KO_SINGLE_HUM_RE = re.compile(r"^(?:음음+|음(?:\s*\.{3,}|…+))[.!]?$")
+_KO_SINGLE_HMM_RE = re.compile(r"^(?:흠흠+|흠(?:\s*\.{3,}|…+))[.!]?$")
 _MAX_TTS_CHARS = 280
 
 
@@ -85,6 +87,12 @@ def normalize_tts_text(
             text,
             custom_pronunciations=custom_pronunciations,
         )
+        # 단독 단음절 감탄사('음...', '음음', '흠...')는 두 번 끊어 읽지 않고 한 호흡 장음('으음.'/'흐음.')으로 합성
+        stripped_hum = text.strip()
+        if _KO_SINGLE_HUM_RE.match(stripped_hum):
+            text = "으음."
+        elif _KO_SINGLE_HMM_RE.match(stripped_hum):
+            text = "흐음."
     elif custom_pronunciations:
         # 비한국어(영·일·중 등) 출력 시에도 사용자 통합 사전의 TTS 발음 치환을 최장 일치로 적용
         pairs = sorted(
