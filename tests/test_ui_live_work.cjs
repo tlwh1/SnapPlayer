@@ -2698,16 +2698,22 @@ test("unified HUD stays visible while docked and reveals only on bottom-hotzone 
   stage.listeners.get("mousemove")[0]({ clientY: 200, target: stage });
   assert.equal(stage.classList.contains("is-hud-hidden"), true);
 
-  // 3) 풀화면 하단 136px 핫존(clientY=660) 마우스 호버 시 즉시 표시
-  stage.listeners.get("mousemove")[0]({ clientY: 660, target: stage });
+  // 3) 풀화면 하단 152px 핫존(clientY=575) 마우스 호버 시 즉시 표시
+  stage.listeners.get("mousemove")[0]({ clientY: 575, target: stage });
   assert.equal(stage.classList.contains("is-hud-hidden"), false);
 
-  // 4) 챕터 메뉴 오픈 중에는 자동 숨김이 잠기고, 닫고 풀화면 해제 시 항상 도킹 표시로 복귀
+  // 4) 챕터 메뉴 오픈·2행 반복횟수 select 포커스 중에는 자동 숨김이 잠기고, 해제 시 도킹 표시로 복귀
   scheduled.length = 0;
   chapterMenu.classList.remove("hidden");
   ctx.__scheduleCustomHudHide();
   assert.equal(scheduled.filter((t) => !t.cleared).length, 0);
   chapterMenu.classList.add("hidden");
+
+  ctx.document.activeElement = getEl("liveSegRepeatSelect");
+  ctx.__scheduleCustomHudHide();
+  assert.equal(scheduled.filter((t) => !t.cleared).length, 0);
+  ctx.document.activeElement = null;
+
   stage.classList.remove("is-pseudo-fullscreen", "is-stage-fullscreen");
   stage.classList.add("is-hud-hidden");
   ctx.__syncHudModeForFullscreen();

@@ -212,17 +212,18 @@ def test_fullscreen_shadowing_and_vocab_ui_wiring() -> None:
     assert "function showAppAlert(" in js
     assert re.search(r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(", js) is None
 
-    # 좌상단 브랜드 초기화 및 단일 통합 플레이어 도킹 바(시크/버퍼 레일 + 상태 + CC/더빙/보컬/화질) + 하단 단일 1줄(영상 정보 ↔ AI 챕터 ↔ 쉐도잉·A/B) 구조 검증
+    # 좌상단 브랜드 초기화 및 2단 슬림 통합 데크(시크/버퍼 레일 + 1행 컨트롤 + 2행 메타·AI 챕터·쉐도잉·단일 사이드 토글 슬롯) 구조 검증
     assert 'id="brandResetBtn"' in html
     assert "async function resetWorkspaceToInitial()" in js
     assert "preview-row-single" in html
     assert html.index("liveStageViewport") < html.index("liveHudCaptionPopover") < html.index("liveHudTtsPopover") < html.index("livePlayerHud")
-    assert html.index("livePlayerHud") < html.index("liveHudSeekBar") < html.index("bufferTimeline") < html.index("liveWorkProgressWrap")
-    assert html.index("liveWorkProgressWrap") < html.index("liveStatusMessage") < html.index("liveBgmStatusChip")
-    assert html.index("liveBgmStatusChip") < html.index("preview-row-view-start") < html.index("liveMediaMetaBar")
+    assert html.index("livePlayerHud") < html.index("liveHudSeekBar") < html.index("bufferTimeline") < html.index("liveStageActions")
+    assert html.index("liveStageActions") < html.index("liveWorkProgressWrap") < html.index("liveStatusMessage") < html.index("liveBgmStatusChip")
+    assert html.index("liveBgmStatusChip") < html.index("playerBottomToolbar") < html.index("preview-row-view-start") < html.index("liveMediaMetaBar")
     assert html.index("liveMediaMetaBar") < html.index("preview-row-chapter") < html.index("liveChapterWrap") < html.index("preview-row-view-end") < html.index("study-ctrl-bar")
-    assert html.index("study-ctrl-bar") < html.index("shadowing-ctrl-group") < html.index("ab-loop-group")
+    assert html.index("study-ctrl-bar") < html.index("shadowing-ctrl-group") < html.index("ab-loop-group") < html.index("cp-deck-panel-slot")
     assert "margin-left: auto;\n  justify-content: flex-end;" in css
+    assert ".preview-toolbar-live.cp-deck-subrow" in css
     chapter_css_block = css.split(".preview-row-chapter #liveChapterLabel {", 1)[1].split("}", 1)[0]
     assert "white-space: nowrap;" in chapter_css_block
     hud_css_block = css.split(".cp-hud {", 1)[1].split("}", 1)[0]

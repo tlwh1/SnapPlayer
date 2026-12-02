@@ -148,7 +148,8 @@ def test_index_serves_html() -> None:
     assert 'id="liveSubtitleOverlay"' in viewport_block
     assert 'id="liveHudCaptionPopover"' in viewport_block
     assert 'id="liveHudTtsPopover"' in viewport_block
-    hud_block = resp.text.split('id="livePlayerHud"', 1)[1].split('id="playerBottomToolbar"', 1)[0]
+    hud_block = resp.text.split('id="livePlayerHud"', 1)[1].split('id="playerSplitHandle"', 1)[0]
+    assert 'id="liveHudSeekBar"' in hud_block
     assert 'id="bufferTimeline"' in hud_block
     assert 'id="liveWorkProgressWrap"' in hud_block
     assert 'id="liveHeaderTitle"' in hud_block
@@ -157,11 +158,19 @@ def test_index_serves_html() -> None:
     assert 'id="liveQualityWrap"' in hud_block
     assert 'id="liveHudCaptionGroup"' in hud_block
     assert 'id="liveHudTtsGroup"' in hud_block
-    toolbar_block = resp.text.split('preview-toolbar-live', 1)[1].split('playerTranscriptPanel', 1)[0]
+    assert 'id="playerBottomToolbar"' in hud_block
+    row1_block = hud_block.split('id="liveStageActions"', 1)[1].split('id="playerBottomToolbar"', 1)[0]
+    assert 'id="liveChapterWrap"' not in row1_block
+    assert 'id="fullscreenTranscriptToggleBtn"' not in row1_block
+    toolbar_block = hud_block.split('id="playerBottomToolbar"', 1)[1]
+    assert "cp-deck-subrow" in toolbar_block
     assert "preview-row-single" in toolbar_block
     assert 'id="liveMediaMetaBar"' in toolbar_block
     assert 'id="liveChapterWrap"' in toolbar_block
     assert 'class="study-ctrl-bar"' in toolbar_block
+    assert 'class="cp-deck-panel-slot"' in toolbar_block
+    assert 'id="playerTranscriptToggleBtn"' in toolbar_block
+    assert 'id="fullscreenTranscriptToggleBtn"' in toolbar_block
     assert 'id="liveBgmStatusChip"' not in toolbar_block
     assert 'id="liveQualityWrap"' not in toolbar_block
     assert 'id="liveOverlayMode"' not in toolbar_block
@@ -784,13 +793,14 @@ def test_player_wide_mode_and_transcript_sidebar_ui_contract() -> None:
 
     assert 'id="liveHudWideBtn"' not in html
     assert 'id="wideExitBtn"' not in html
-    assert html.index('id="playerBottomToolbar"') < html.index('id="playerTranscriptToggleBtn"') < html.index('id="playerSplitHandle"')
+    assert html.index('id="playerBottomToolbar"') < html.index('id="playerTranscriptToggleBtn"') < html.index('id="fullscreenTranscriptToggleBtn"') < html.index('id="playerSplitHandle"')
     toggle_snippet = html.split('id="playerTranscriptToggleBtn"', 1)[1].split("</button>", 1)[0]
     assert 'aria-controls="playerTranscriptPanel"' in toggle_snippet
     assert 'aria-expanded="true"' in toggle_snippet
     assert "<span>" not in toggle_snippet
-    hud_controls = html.split('id="liveInlineFullscreenBtn"', 1)[1].split('id="liveHudCaptionPopover"', 1)[0]
-    assert hud_controls.index("fullscreen-transcript-separator") < hud_controls.index('id="fullscreenTranscriptToggleBtn"')
+    panel_slot = html.split('class="cp-deck-panel-slot"', 1)[1].split('id="playerSplitHandle"', 1)[0]
+    assert 'id="playerTranscriptToggleBtn"' in panel_slot
+    assert 'id="fullscreenTranscriptToggleBtn"' in panel_slot
 
     assert ".player-grid.is-wide-mode" in css
     assert ".player-grid.is-wide-mode > .player-transcript-panel" in css

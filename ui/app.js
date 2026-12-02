@@ -9710,9 +9710,11 @@ function setupCustomPlayerHud(video) {
     isSpeedPopoverOpen() ||
     isChapterMenuOpen() ||
     isWorkDetailOpen() ||
+    Boolean(el("channelProfileMenu")?.matches?.(":popover-open")) ||
+    Boolean(el("liveSegRepeatSelect") && document.activeElement === el("liveSegRepeatSelect")) ||
     Boolean(qualitySelect && document.activeElement === qualitySelect);
 
-  const HUD_BOTTOM_HOTZONE_PX = 136;
+  const HUD_BOTTOM_HOTZONE_PX = 152;
   const isFullscreenStage = () =>
     Boolean(
       document.fullscreenElement === stage ||
