@@ -148,11 +148,15 @@ def test_live_session_adaptive_feature_flag_and_heartbeat_transitions(tmp_path: 
         def put(self, *_a: Any, **_kw: Any) -> None:
             return None
 
-    # 1) 기본값(False)에서는 기존 동작 유지
-    assert AppSettings(_env_file=None).enable_adaptive_degradation is False
+    # 1) 기본값(True)에서는 상시 활성화, 명시적 False 지정 시에만 비활성
+    assert AppSettings(_env_file=None).enable_adaptive_degradation is True
     sess_off = LivePlayerSession(
         session_id="adaptive_off",
-        options=LivePlayerOptions(video_path=video, media_duration_sec=120.0),
+        options=LivePlayerOptions(
+            video_path=video,
+            media_duration_sec=120.0,
+            enable_adaptive_degradation=False,
+        ),
         settings=AppSettings(_env_file=None),
         audio_extractor=_NoopExtractor(),
         asr_registry=None,  # type: ignore[arg-type]
@@ -163,13 +167,12 @@ def test_live_session_adaptive_feature_flag_and_heartbeat_transitions(tmp_path: 
     assert hb_off["telemetry"]["adaptive_enabled"] is False
     assert hb_off["telemetry"]["adaptive_state"] == STATE_NORMAL
 
-    # 2) 세션 플래그 활성 시 TTS 버퍼 위급(B=1.5s)에 즉시 EMERGENCY 진입 후 Seek 시 복귀
+    # 2) 세션 기본 활성 시 TTS 버퍼 위급(B=1.5s)에 즉시 EMERGENCY 진입 후 Seek 시 복귀
     sess_on = LivePlayerSession(
         session_id="adaptive_on",
         options=LivePlayerOptions(
             video_path=video,
             media_duration_sec=120.0,
-            enable_adaptive_degradation=True,
         ),
         settings=AppSettings(_env_file=None),
         audio_extractor=_NoopExtractor(),

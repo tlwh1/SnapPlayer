@@ -3345,6 +3345,57 @@ test("전체화면 HUD 내 키보드 초점(Tab/:focus-visible) 유지 시 숨�
   assert.equal(stage.classList.contains("is-hud-hidden"), true);
 });
 
+test("전체화면에서 F·C·B·D·Z·방향키 등 키보드 단축키 입력은 하단 컨트롤바를 깨우지 않고 마우스 이동만 반응한다", () => {
+  const { ctx, docListeners } = bootUiRuntime();
+  ctx.Event = ctx.Event || function (type) { return { type }; };
+  const getEl = (id) => ctx.document.getElementById(id);
+  for (const chkId of ["liveOverlayEnabled", "liveTtsEnabled"]) {
+    const el = getEl(chkId);
+    if (el && !el.dispatchEvent) {
+      el.dispatchEvent = (ev) => { for (const fn of el.listeners.get(ev.type) || []) fn(ev); };
+    }
+  }
+  const stage = getEl("liveVideoStage");
+  const hud = getEl("livePlayerHud");
+  const video = getEl("liveVideo");
+  video.src = "https://example.com/v.mp4";
+  video.getAttribute = (k) => (k === "src" ? "https://example.com/v.mp4" : null);
+  video.paused = false;
+  video.ended = false;
+  video.duration = 120;
+  video.currentTime = 20;
+  hud.contains = () => false;
+  stage.classList.remove("is-empty");
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 720, right: 1280, bottom: 720 });
+  for (const popId of ["liveChapterMenu", "liveHudCaptionPopover", "liveHudTtsPopover", "liveHudSpeedPopover", "liveTtsMixerPopover"]) {
+    getEl(popId).classList.add("hidden");
+  }
+
+  const fireKey = (key, code, extra = {}) => {
+    const evt = { key, code, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault() {}, stopPropagation() {}, ...extra };
+    for (const fn of docListeners.get("keydown") || []) fn(evt);
+  };
+
+  // 1) F 키로 풀화면 진입 시 하단 컨트롤바가 나타나지 않고 즉시 숨김 상태가 유지되어야 함
+  fireKey("f", "KeyF");
+  assert.equal(stage.classList.contains("is-pseudo-fullscreen"), true);
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
+
+  // 2) 풀화면에서 F 진입 직후 정적 리사이즈 합성 mousemove는 무시되며, C/B/Z/방향키도 HUD를 깨우지 않음
+  for (const fn of stage.listeners.get("mousemove") || []) fn({ clientX: 500, clientY: 400, target: stage });
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
+  fireKey("c", "KeyC");
+  fireKey("c", "KeyC");
+  fireKey("b", "KeyB");
+  fireKey("z", "KeyZ");
+  fireKey("ArrowRight", "ArrowRight");
+  assert.equal(stage.classList.contains("is-hud-hidden"), true);
+
+  // 3) 사용자가 실제로 마우스를 8px 이상 움직이면 즉시 하단 HUD가 나타남
+  for (const fn of stage.listeners.get("mousemove") || []) fn({ clientX: 520, clientY: 420, target: stage });
+  assert.equal(stage.classList.contains("is-hud-hidden"), false);
+});
+
 test("좁은 폭 축소용 span(.cp-time-cur/.cp-cc-mode) 존재 시 JS 갱신이 마크업을 보존하고 CSS 2단 데크 줄바꿈 가드를 유지한다", () => {
   const fs = require("fs");
   const { ctx } = bootUiRuntime();

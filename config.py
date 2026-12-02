@@ -172,9 +172,9 @@ class AppSettings(BaseSettings):
     indextts_api_url: str = Field(default="")  # 로컬 IndexTTS 2 / 2.5 HTTP 서버 주소 (예: http://127.0.0.1:7865)
     indextts_model_id: str = Field(default="IndexTeam/IndexTTS-2.5")
     indextts_timeout_sec: float = Field(default=20.0, ge=3.0, le=120.0)
-    enable_isochronous_dubbing: bool = Field(default=False)  # True 시 원어 발화 슬롯 길이에 맞춘 등시성 더빙 활성
-    enable_adaptive_degradation: bool = Field(default=False)  # True 시 버퍼 고갈 예측 기반 4단계 적응 경량화 활성
-    enable_closed_loop_dubbing: bool = Field(default=False)  # True 시 TTS 원시 길이 초과(>=1.35x) 구간 1회 자동 재압축 폐루프 활성
+    enable_isochronous_dubbing: bool = Field(default=True)  # True 시 원어 발화 슬롯 길이에 맞춘 등시성 더빙 활성
+    enable_adaptive_degradation: bool = Field(default=True)  # True 시 버퍼 고갈 예측 기반 4단계 적응 경량화 활성
+    enable_closed_loop_dubbing: bool = Field(default=True)  # True 시 TTS 원시 길이 초과(>=1.35x) 구간 1회 자동 재압축 폐루프 활성
     enable_speaker_gender_onnx: bool = Field(default=True)
     speaker_gender_w2v2_subdir: str = Field(default="w2v2_age_gender_6")
     speaker_gender_w2v2_url: str = Field(

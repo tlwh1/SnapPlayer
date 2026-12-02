@@ -73,6 +73,19 @@ _SINGLE_DIGIT_EN_MAP: dict[str, str] = {
     "9": "나인",
 }
 
+_DIGIT_CODE_KO_MAP: dict[str, str] = {
+    "0": "영",
+    "1": "일",
+    "2": "이",
+    "3": "삼",
+    "4": "사",
+    "5": "오",
+    "6": "육",
+    "7": "칠",
+    "8": "팔",
+    "9": "구",
+}
+
 _ROMAN_NUMERAL_MAP: dict[str, str] = {
     "I": "원",
     "II": "투",
@@ -311,12 +324,67 @@ _ROMAN_CONTEXT_RE = re.compile(
     r"((?:마크|파트|페이즈|시즌|챕터|시리즈|세대|모델|지[원투쓰리포파이브식스세븐에이트나인]|에이[원투쓰리포파이브식스세븐에이트나인]|엠[원투쓰리포파이브식스세븐에이트나인]|알[원투쓰리포파이브식스세븐에이트나인]|엑스\s*\d+|알파|니콘|캐논|소니|후지|[A-Za-z가-힣]+\d+|\d+)\s+)(I|V|X)(?=$|[\s.,?!가-힣])"
 )
 
+# 천체·구역·카탈로그·식별 코드 읽기용 패턴 (단위/해상도/화폐 등 제외)
+_CODE_SUFFIX_UNIT_EXCLUSIONS: frozenset[str] = frozenset(
+    {
+        "GB", "TB", "MB", "KB", "PB", "HZ", "KHZ", "MHZ", "GHZ", "THZ",
+        "FPS", "MM", "CM", "KM", "NM", "UM", "KG", "MG", "ML",
+        "KW", "MW", "GW", "MAH", "KWH", "DB", "MP", "EV", "ND",
+        "AM", "PM", "AD", "BC", "CE", "KRW", "USD", "EUR", "JPY",
+        "RPM", "MPH", "KPH", "KMH", "PSI", "ATM", "LUX", "DPI", "PPI", "NIT", "NITS",
+        "HDR", "SDR", "RGB", "RAW", "LED", "LCD", "OLED", "QLED",
+        "USB", "HDMI", "NVME", "ISO", "ST", "RD", "TH", "PX", "VW", "VH", "EM", "MS",
+    }
+)
+_DIGITS_LETTERS_CODE_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}(\d{{1,6}})([A-Z]{{2,4}})(\d{{0,3}}[A-Z]?){_TOKEN_BOUNDARY_RIGHT}"
+)
+_CELESTIAL_CATALOG_READ_MAP: dict[str, str] = {
+    "TRAPPIST": "트라피스트",
+    "KEPLER": "케플러",
+}
+_CELESTIAL_CATALOG_PREFIX_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}"
+    r"(NGC|IC|UGC|PGC|PSR|SDSS|WISE|OGLE|MOA|HIP|HR|GJ|LHS|LP|WD|TOI|KOI|TIC|KIC|EPIC|GSC|SGR|GRB|SN|GW|WASP|TRAPPIST|K2)"
+    r"[\s\-]?([A-Z]?\d[\dA-Za-z+\-]{0,12})"
+    rf"{_TOKEN_BOUNDARY_RIGHT}"
+)
+_CELESTIAL_HD_STAR_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}(HD)\s*(\d{{4,6}})([b-h]){_TOKEN_BOUNDARY_RIGHT}"
+)
+_SECTOR_CTX_WORDS = r"(?:Sector|구역|섹터|행성|왜소행성|외계행성|소행성|혜성|은하|항성|성운|성단|좌표|코드|번호|카탈로그)"
+_SECTOR_CODE_BODY = r"(?:[A-Z]{1,3}[\s\-]?\d{1,6}(?:\s*[A-Z]{1,4}\d{0,3})?|\d{1,6}(?:\s*[A-Z]{1,4}\d{0,3}))"
+_SECTOR_LEADING_CODE_RE = re.compile(
+    rf"({_SECTOR_CTX_WORDS}\s+)({_SECTOR_CODE_BODY}){_TOKEN_BOUNDARY_RIGHT}"
+)
+_SECTOR_TRAILING_CODE_RE = re.compile(
+    rf"{_TOKEN_BOUNDARY_LEFT}({_SECTOR_CODE_BODY})(?=\s+{_SECTOR_CTX_WORDS})"
+)
+
 _ASCII_WORD_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}([A-Za-z][A-Za-z0-9'\-]{{1,28}})(?=$|[\s.,?!~·/()가-힣])")
 _LATIN_EXTRACT_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9'\-]{1,28}\b")
 
 
 def _spell_letters_ko(letters: str) -> str:
     return "".join(_ALPHA_KO_MAP.get(ch.upper(), ch) for ch in letters)
+
+
+def _spell_digits_ko(digits: str) -> str:
+    return "".join(_DIGIT_CODE_KO_MAP.get(ch, ch) for ch in digits)
+
+
+def _spell_alnum_designation_ko(raw_code: str, *, sep: str = "") -> str:
+    """천체·섹터·식별 코드('184JF', '2024 YR4', 'B1919+21')를 한글 숫자+자모 일대일 독음('일팔사제이에프')으로 변환합니다."""
+    tokens = re.findall(r"\d+|[A-Za-z]+", str(raw_code or ""))
+    if not tokens:
+        return str(raw_code or "")
+    parts: list[str] = []
+    for tok in tokens:
+        if tok.isdigit():
+            parts.append(_spell_digits_ko(tok))
+        else:
+            parts.append(_spell_letters_ko(tok))
+    return sep.join(parts)
 
 
 def _format_model_code_ko(prefix: str, digits: str, suffix: str = "") -> str:
@@ -496,6 +564,59 @@ def _stage_media_and_units(text: str, rules: PronunciationRuleSet) -> str:
     return out
 
 
+def _stage_designations_and_codes(text: str) -> str:
+    """Stage 2.5: 행성·항성·구역·카탈로그 영숫자 기호('184JF', 'TOI-700d', 'NGC 1275')를 한 글자씩 정확히 낭독하도록 변환합니다."""
+    def _replace_catalog(m: re.Match[str]) -> str:
+        prefix = m.group(1)
+        body = m.group(2)
+        pref_ko = _CELESTIAL_CATALOG_READ_MAP.get(prefix.upper()) or (
+            f"{_ALPHA_KO_MAP.get('K', '케이')}{_SINGLE_DIGIT_EN_MAP['2']}"
+            if prefix.upper() == "K2"
+            else _spell_letters_ko(prefix)
+        )
+        # 행성 꼬리 소문자/대문자 분리(예: 189733b -> 일팔구칠삼삼 비, 700d -> 칠영영 디)
+        body_match = re.fullmatch(r"([A-Za-z]?)(\d+(?:[+\-]\d+)?)([A-Za-z]?)", body.strip())
+        if body_match:
+            head_l, nums, tail_l = body_match.groups()
+            seg_parts: list[str] = [pref_ko]
+            if head_l:
+                seg_parts.append(_spell_letters_ko(head_l))
+            seg_parts.append(_spell_alnum_designation_ko(nums, sep=" "))
+            if tail_l:
+                seg_parts.append(_spell_letters_ko(tail_l))
+            return " ".join(p for p in seg_parts if p)
+        return f"{pref_ko} {_spell_alnum_designation_ko(body, sep=' ')}".strip()
+
+    out = sub_with_korean_josa(_CELESTIAL_CATALOG_PREFIX_RE, _replace_catalog, text)
+    out = sub_with_korean_josa(
+        _CELESTIAL_HD_STAR_RE,
+        lambda m: (
+            f"{_spell_letters_ko(m.group(1))} {_spell_digits_ko(m.group(2))}"
+            + (f" {_spell_letters_ko(m.group(3))}" if m.group(3) else "")
+        ),
+        out,
+    )
+    out = sub_with_korean_josa(
+        _SECTOR_LEADING_CODE_RE,
+        lambda m: f"{m.group(1)}{_spell_alnum_designation_ko(m.group(2))}",
+        out,
+    )
+    out = sub_with_korean_josa(
+        _SECTOR_TRAILING_CODE_RE,
+        lambda m: _spell_alnum_designation_ko(m.group(1)),
+        out,
+    )
+
+    def _replace_digits_letters(m: re.Match[str]) -> str:
+        digits, letters, tail = m.group(1), m.group(2), m.group(3) or ""
+        if letters.upper() in _CODE_SUFFIX_UNIT_EXCLUSIONS and not tail:
+            return m.group(0)
+        return _spell_alnum_designation_ko(f"{digits}{letters}{tail}")
+
+    out = sub_with_korean_josa(_DIGITS_LETTERS_CODE_RE, _replace_digits_letters, out)
+    return out
+
+
 def _stage_models_and_romans(text: str, rules: Optional[PronunciationRuleSet] = None) -> str:
     """Stage 3: 모델 코드(Z9, X100VI, Pro2, X-Pro3, X-T5)와 세대 로마 숫자(II, IV)를 구어체로 변환합니다."""
     active_rules = rules or get_pronunciation_rules()
@@ -641,9 +762,10 @@ def normalize_ko_tts_pronunciation(
         merged_custom.update(custom_pronunciations)
     out = _apply_custom_pronunciations(text, merged_custom)
 
-    # Stage 1~4: 기술 표기 · 단위 · 모델명/로마숫자 · 약어/브랜드
+    # Stage 1~4: 기술 표기 · 단위 · 천체/식별 코드 · 모델명/로마숫자 · 약어/브랜드
     out = _stage_compound_tech(out)
     out = _stage_media_and_units(out, active_rules)
+    out = _stage_designations_and_codes(out)
     out = _stage_models_and_romans(out, active_rules)
     out = _stage_acronyms_and_brands(out, active_rules)
 

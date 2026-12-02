@@ -153,3 +153,24 @@ def test_ai_dev_camera_terms_and_decimal_versions_without_lexicon() -> None:
     )
 
 
+def test_celestial_and_sector_alnum_designations_spell_digits_and_letters() -> None:
+    # 1) 사용자 보고 사례: 184JF -> 백팔십사줴이제이에프(X) / 일팔사제이에프(O)
+    assert (
+        normalize_tts_text("우리 탐지기가 방금 184JF 구역에서 이상 현상을 포착했어.")
+        == "우리 탐지기가 방금 일팔사제이에프 구역에서 이상 현상을 포착했어."
+    )
+    assert (
+        normalize_tts_text("Sector 184JF와 2024YR4, 184J 구역 좌표를 확인해.")
+        == "Sector 일팔사제이에프와 이영이사와이알사, 일팔사제이 구역 좌표를 확인해."
+    )
+    assert (
+        normalize_tts_text("TOI-700d, K2-18b, HD 189733b, NGC 1275 관측")
+        == "티오아이 칠영영 디, 케이투 일팔 비, 에이치디 일팔구칠삼삼 비, 엔지씨 일이칠오 관측"
+    )
+
+    # 2) 오탐 방지: 물리 단위·해상도·화폐·HD 영상·일반 숫자는 기존 규칙 보존
+    assert normalize_tts_text("4K 60fps 100GB 35mm HD 1080p 영상과 12 구역 비교") == (
+        "포케이 육십 프레임 백 기가바이트 삼십오 미리 에이치디 천팔십 피 영상과 십이 구역 비교"
+    )
+
+

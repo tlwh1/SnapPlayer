@@ -3463,16 +3463,6 @@ function syncSettingsTtsMirrors() {
   if (el("settingsMaleVoicePreset")) {
     el("settingsMaleVoicePreset").value = savedPrefs.maleVoice;
   }
-  if (el("settingsOptAdaptiveDegradation")) {
-    el("settingsOptAdaptiveDegradation").checked = Boolean(savedPrefs.adaptiveDegradation);
-  }
-  if (el("settingsOptClosedLoopDubbing")) {
-    el("settingsOptClosedLoopDubbing").checked = Boolean(savedPrefs.closedLoopDubbing);
-  }
-  if (el("settingsOptIsochronousDubbing")) {
-    el("settingsOptIsochronousDubbing").checked = Boolean(savedPrefs.isochronousDubbing);
-  }
-  syncDubbingOptCompatibilityNotice(activeEngine, savedPrefs.closedLoopDubbing);
 
   // 빠른 설정 팝오버(#playerQuickProfilePopover) 3단계 스피커 동기화
   if (el("quickTtsEnabledChk") && liveEnabled) {
@@ -6080,9 +6070,9 @@ function loadTtsPrefs() {
       speed: Number(parsed.speed || 1.08),
       ttsVolume: parsed.ttsVolume !== undefined ? normalizeTtsVolume(parsed.ttsVolume) : TTS_MIXER_DEFAULT_VOLUME,
       duckLevel: parsed.duckLevel !== undefined ? normalizeTtsDuckLevel(parsed.duckLevel) : TTS_MIXER_DEFAULT_DUCK,
-      adaptiveDegradation: Boolean(parsed.adaptiveDegradation),
-      closedLoopDubbing: Boolean(parsed.closedLoopDubbing),
-      isochronousDubbing: Boolean(parsed.isochronousDubbing),
+      adaptiveDegradation: true,
+      closedLoopDubbing: true,
+      isochronousDubbing: true,
     };
   } catch {
     return {
@@ -6095,9 +6085,9 @@ function loadTtsPrefs() {
       speed: 1.08,
       ttsVolume: TTS_MIXER_DEFAULT_VOLUME,
       duckLevel: TTS_MIXER_DEFAULT_DUCK,
-      adaptiveDegradation: false,
-      closedLoopDubbing: false,
-      isochronousDubbing: false,
+      adaptiveDegradation: true,
+      closedLoopDubbing: true,
+      isochronousDubbing: true,
     };
   }
 }
@@ -6298,22 +6288,6 @@ function syncLiveTtsForSourceLang(langCode, effectiveTargetOverride = null) {
     liveOverlayCtrl.sync();
     syncLiveSpeakerBadges();
     syncSettingsTtsMirrors();
-  }
-}
-
-function syncDubbingOptCompatibilityNotice(engineId, closedLoopChecked) {
-  const notice = el("settingsOptClosedLoopNotice");
-  if (!notice) return;
-  const eng = normalizeTtsEngineChoice(engineId || "supertonic");
-  const prof = window.SubstreamTtsDubber?.resolveEngineClosedLoopProfile?.(eng) || {
-    closedLoopEligible: eng === "supertonic" || eng === "indextts2",
-  };
-  if (closedLoopChecked && !prof.closedLoopEligible) {
-    notice.textContent = `설정은 켜져 있으나 현재 TTS 엔진(${eng})은 자동 길이 조절 미지원으로 실제 세션에서는 비활성 상태로 유지됩니다.`;
-    notice.classList.remove("hidden");
-  } else {
-    notice.textContent = "";
-    notice.classList.add("hidden");
   }
 }
 
@@ -10613,9 +10587,11 @@ function setupCustomPlayerHud(video) {
     }, 440);
   };
 
-  const togglePlayPauseWithBurst = () => {
+  const togglePlayPauseWithBurst = ({ wakeControlBar = true } = {}) => {
     if (!video.getAttribute("src")) return;
-    wakeHud();
+    if (wakeControlBar !== false) {
+      wakeHud();
+    }
     if (video.paused || video.ended) {
       requestLivePlayback(video);
       triggerPlayBurst(true);
@@ -10764,7 +10740,7 @@ function setupCustomPlayerHud(video) {
     }
   };
 
-  const applyPlaybackRate = (nextRate, { showHudNotice = false } = {}) => {
+  const applyPlaybackRate = (nextRate, { showHudNotice = false, wakeControlBar = true } = {}) => {
     const snapped = clampPlaybackRate(nextRate);
     try {
       video.playbackRate = snapped;
@@ -10775,7 +10751,9 @@ function setupCustomPlayerHud(video) {
     if (showHudNotice) {
       liveOverlayCtrl.showHud(`재생 배속 ${snapped.toFixed(2)}x`);
     }
-    wakeHud();
+    if (wakeControlBar !== false) {
+      wakeHud();
+    }
     return snapped;
   };
 
@@ -10939,6 +10917,13 @@ function setupCustomPlayerHud(video) {
     }
   };
 
+  let suppressFsEntryHudUntil = 0;
+  let fsEntryMouseOrigin = null;
+
+  window.__noteKeyboardFullscreenToggle = () => {
+    suppressFsEntryHudUntil = performance.now() + 900;
+    fsEntryMouseOrigin = null;
+  };
   window.__wakeCustomPlayerHud = wakeHud;
   window.__scheduleCustomHudHide = scheduleHudHide;
   window.__repositionOpenHudPopovers = repositionOpenHudPopovers;
@@ -10952,7 +10937,19 @@ function setupCustomPlayerHud(video) {
   window.__syncHudModeForFullscreen = () => {
     if (!isFullscreenStage()) {
       clearTimeout(hudIdleTimer);
+      suppressFsEntryHudUntil = 0;
+      fsEntryMouseOrigin = null;
       stage.classList.remove("is-hud-hidden");
+    } else if (
+      performance.now() < suppressFsEntryHudUntil &&
+      !video.paused &&
+      !video.ended &&
+      !isHoveringHud &&
+      !isAnyHudPopoverOpen() &&
+      !stage.classList.contains("is-empty")
+    ) {
+      clearTimeout(hudIdleTimer);
+      stage.classList.add("is-hud-hidden");
     } else {
       scheduleHudHide(1600);
     }
@@ -11065,6 +11062,20 @@ function setupCustomPlayerHud(video) {
     if (!isFullscreenStage()) {
       stage.classList.remove("is-hud-hidden");
       return;
+    }
+    // F 키로 전체화면 전환 직후 WebView/브라우저 리사이즈로 발생하는 정적 합성 mousemove는 실제 이동 전까지 무시
+    if (performance.now() < suppressFsEntryHudUntil) {
+      const cx = Number(e?.clientX);
+      const cy = Number(e?.clientY);
+      const hasCoords = Number.isFinite(cx) && Number.isFinite(cy);
+      if (!fsEntryMouseOrigin && hasCoords) {
+        fsEntryMouseOrigin = { x: cx, y: cy };
+        return;
+      }
+      if (!hasCoords || (fsEntryMouseOrigin && Math.hypot(cx - fsEntryMouseOrigin.x, cy - fsEntryMouseOrigin.y) < 8)) {
+        return;
+      }
+      suppressFsEntryHudUntil = 0;
     }
     if (isFullscreenTranscriptOwningPoint(stage, e)) {
       window.__hideCustomPlayerHudImmediate?.();
@@ -12520,7 +12531,6 @@ function setupLivePlayerControls() {
       picked = sorted.find((entry) => entry.start > curSec + 0.5) || sorted[sorted.length - 1];
     }
     jumpLiveVideoTo(picked.start, false);
-    window.__wakeCustomPlayerHud?.();
     const title = typeof getChapterDisplayTitle === "function" ? getChapterDisplayTitle(picked.ch, picked.idx) : `챕터 ${picked.idx + 1}`;
     liveOverlayCtrl.showHud(`${delta < 0 ? "⏮" : "⏭"} ${title}`);
   };
@@ -12608,7 +12618,7 @@ function setupLivePlayerControls() {
       if (!e.shiftKey && (key === "f" || code === "KeyF")) {
         e.preventDefault();
         e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
+        window.__noteKeyboardFullscreenToggle?.();
         liveOverlayCtrl.toggleFullscreen();
         return;
       }
@@ -12616,7 +12626,6 @@ function setupLivePlayerControls() {
       if (!e.shiftKey && (key === "c" || code === "KeyC")) {
         e.preventDefault();
         e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
         const chk = el("liveOverlayEnabled");
         if (chk) {
           chk.checked = !chk.checked;
@@ -12634,7 +12643,6 @@ function setupLivePlayerControls() {
           chk.dispatchEvent(new Event("change"));
         }
         liveOverlayCtrl.cycleDisplayMode({ showHudNotice: true });
-        window.__wakeCustomPlayerHud?.();
         return;
       }
 
@@ -12646,7 +12654,6 @@ function setupLivePlayerControls() {
           chk.checked = !chk.checked;
           chk.dispatchEvent(new Event("change"));
           liveOverlayCtrl.showHud(chk.checked ? "AI 더빙 켜짐 (D)" : "AI 더빙 꺼짐 (D)");
-          window.__wakeCustomPlayerHud?.();
         }
         return;
       }
@@ -12659,7 +12666,6 @@ function setupLivePlayerControls() {
           const nextOn = !bgmCtrl.isEnabled();
           setPreserveBgmMode(nextOn, { fromToggle: true });
           liveOverlayCtrl.showHud(nextOn ? "원음 보컬 제거 켜짐 (V)" : "원음 포함 복귀 (V)");
-          window.__wakeCustomPlayerHud?.();
         }
         return;
       }
@@ -12677,7 +12683,7 @@ function setupLivePlayerControls() {
         e.preventDefault();
         e.stopPropagation();
         if (typeof window.__toggleLivePlayWithBurst === "function") {
-          window.__toggleLivePlayWithBurst();
+          window.__toggleLivePlayWithBurst({ wakeControlBar: false });
         } else if (video.paused) {
           video.play().catch(() => {});
         } else {
@@ -12686,7 +12692,6 @@ function setupLivePlayerControls() {
       } else if ((code === "ArrowUp" || code === "ArrowDown") && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
         adjustLiveVolume(code === "ArrowUp" ? 0.05 : -0.05);
       } else if (e.shiftKey && (code === "ArrowLeft" || code === "ArrowRight")) {
         e.preventDefault();
@@ -12695,39 +12700,34 @@ function setupLivePlayerControls() {
       } else if (!e.shiftKey && code === "ArrowLeft") {
         e.preventDefault();
         e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
         jumpLiveVideoTo((video.currentTime || 0) - 5, false);
       } else if (!e.shiftKey && code === "ArrowRight") {
         e.preventDefault();
         e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
         jumpLiveVideoTo((video.currentTime || 0) + 5, false);
       } else if (!e.shiftKey && (key === "j" || code === "KeyJ")) {
         e.preventDefault();
         e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
         jumpLiveVideoTo((video.currentTime || 0) - 10, false);
       } else if (!e.shiftKey && (key === "l" || code === "KeyL")) {
         e.preventDefault();
         e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
         jumpLiveVideoTo((video.currentTime || 0) + 10, false);
       } else if (!e.shiftKey && (key === "z" || code === "KeyZ")) {
         e.preventDefault();
         e.stopPropagation();
-        window.__applyLivePlaybackRate?.((video.playbackRate || 1) - 0.1, { showHudNotice: true });
+        window.__applyLivePlaybackRate?.((video.playbackRate || 1) - 0.1, { showHudNotice: true, wakeControlBar: false });
       } else if (!e.shiftKey && (key === "x" || code === "KeyX")) {
         e.preventDefault();
         e.stopPropagation();
-        window.__applyLivePlaybackRate?.((video.playbackRate || 1) + 0.1, { showHudNotice: true });
+        window.__applyLivePlaybackRate?.((video.playbackRate || 1) + 0.1, { showHudNotice: true, wakeControlBar: false });
       } else if (!e.shiftKey && (key === "s" || code === "KeyS")) {
         e.preventDefault();
         e.stopPropagation();
-        window.__applyLivePlaybackRate?.(1.0, { showHudNotice: true });
+        window.__applyLivePlaybackRate?.(1.0, { showHudNotice: true, wakeControlBar: false });
       } else if (!e.shiftKey && (key === "m" || code === "KeyM")) {
         e.preventDefault();
         e.stopPropagation();
-        window.__wakeCustomPlayerHud?.();
         toggleLiveMute();
       } else if (!e.shiftKey && (key === "p" || code === "KeyP")) {
         e.preventDefault();
@@ -13217,53 +13217,6 @@ el("settingsTtsTestBtn")?.addEventListener("click", (e) => {
   void runTtsVoiceTestSample(el("settingsTtsTestBtn"));
 });
 
-const applyIndependentDubbingOptToggles = async () => {
-  const prevPrefs = loadTtsPrefs();
-  const next = {
-    ...prevPrefs,
-    adaptiveDegradation: Boolean(el("settingsOptAdaptiveDegradation")?.checked),
-    closedLoopDubbing: Boolean(el("settingsOptClosedLoopDubbing")?.checked),
-    isochronousDubbing: Boolean(el("settingsOptIsochronousDubbing")?.checked),
-  };
-  saveTtsPrefs(next);
-  syncDubbingOptCompatibilityNotice(next.engine, next.closedLoopDubbing);
-  if (liveTtsDubber) {
-    // 설정 변경 시 진행 중·예약 오디오와 구식 캐시를 안전하게 정지하고 새 옵션으로 재동기화
-    liveTtsDubber.handleSeek?.();
-    liveTtsDubber.updateConfig?.({
-      closedLoopRecompress: next.closedLoopDubbing,
-      isochronousMode: next.isochronousDubbing,
-    });
-  }
-  if (state.liveSessionId) {
-    try {
-      const res = await fetch(`/api/player/sessions/${encodeURIComponent(state.liveSessionId)}/dubbing-options`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          enable_adaptive_degradation: next.adaptiveDegradation,
-          enable_closed_loop_dubbing: next.closedLoopDubbing,
-          enable_isochronous_dubbing: next.isochronousDubbing,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.telemetry) {
-          state.liveTelemetry = data.telemetry;
-        }
-      }
-    } catch {
-      // 세션 동기화 일시 실패 무시
-    }
-  }
-  syncMinimalHudAndDevDiagnostics();
-};
-
-["settingsOptAdaptiveDegradation", "settingsOptClosedLoopDubbing", "settingsOptIsochronousDubbing"].forEach((id) => {
-  el(id)?.addEventListener("change", () => {
-    void applyIndependentDubbingOptToggles();
-  });
-});
 el("settingsDevDiagnosticsDetails")?.addEventListener("toggle", () => {
   syncMinimalHudAndDevDiagnostics();
 });

@@ -290,19 +290,19 @@ class LivePlayerSession:
         self._adaptive_enabled: bool = (
             bool(opt_adaptive)
             if opt_adaptive is not None
-            else bool(getattr(settings, "enable_adaptive_degradation", False))
+            else bool(getattr(settings, "enable_adaptive_degradation", True))
         )
         opt_closed_loop = getattr(options, "enable_closed_loop_dubbing", None)
         self._closed_loop_enabled: bool = (
             bool(opt_closed_loop)
             if opt_closed_loop is not None
-            else bool(getattr(settings, "enable_closed_loop_dubbing", False))
+            else bool(getattr(settings, "enable_closed_loop_dubbing", True))
         )
         opt_iso = getattr(options, "enable_isochronous_dubbing", None)
         self._isochronous_enabled: bool = (
             bool(opt_iso)
             if opt_iso is not None
-            else bool(getattr(settings, "enable_isochronous_dubbing", False))
+            else bool(getattr(settings, "enable_isochronous_dubbing", True))
         )
         self._adaptive_controller = AdaptiveDegradationController()
         self._startup_entered_mono: Optional[float] = None
@@ -2178,8 +2178,11 @@ class LivePlayerSession:
         if not vpath.is_file():
             return
         with self._cond:
-            if self._adaptive_enabled and self._evaluate_adaptive_policy_locked().defer_background_enrichment:
-                return
+            if self._adaptive_enabled:
+                adaptive_decision = self._evaluate_adaptive_policy_locked()
+                # 초반 1회 용어집 시딩은 STARTUP에서도 즉시 실행하고, 실제 재생 중 버퍼 부족(CAUTION+) 시에만 유예
+                if adaptive_decision.defer_background_enrichment and not adaptive_decision.startup_fast_path:
+                    return
         with self._auto_glossary_lock:
             if self._visual_context_started:
                 return
@@ -2388,8 +2391,11 @@ class LivePlayerSession:
         with self._cond:
             if self._is_stale(epoch_gen) or len(self._segments) < 3:
                 return
-            if self._adaptive_enabled and self._evaluate_adaptive_policy_locked().defer_background_enrichment:
-                return
+            if self._adaptive_enabled:
+                adaptive_decision = self._evaluate_adaptive_policy_locked()
+                # 초반 1회 용어집 시딩은 STARTUP에서도 즉시 실행하고, 실제 재생 중 버퍼 부족(CAUTION+) 시에만 유예
+                if adaptive_decision.defer_background_enrichment and not adaptive_decision.startup_fast_path:
+                    return
             seg_count = len(self._segments)
             with self._auto_glossary_lock:
                 if self._auto_glossary_epoch != epoch_gen:

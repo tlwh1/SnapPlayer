@@ -131,11 +131,11 @@ def list_tts_voices(engine: Optional[str] = Query(default=None)) -> dict[str, An
         "default_engine": settings.default_tts_engine,
         "default_voice": settings.default_tts_voice,
         "default_speed": settings.default_tts_speed,
-        "closed_loop_dubbing": bool(getattr(settings, "enable_closed_loop_dubbing", False)),
+        "closed_loop_dubbing": bool(getattr(settings, "enable_closed_loop_dubbing", True)),
         "speed_profile": get_engine_speed_profile(
             eff_engine,
             base_speed=settings.default_tts_speed,
-            isochronous_mode=bool(getattr(settings, "enable_isochronous_dubbing", False)),
+            isochronous_mode=bool(getattr(settings, "enable_isochronous_dubbing", True)),
         ),
         "cache": srv.tts_dubbing_service.get_cache_stats(),
     }
@@ -246,9 +246,9 @@ async def synthesize_tts_clip(req: TtsSynthesizeRequest, request: Request) -> Re
     if req.isochronous_mode is not None:
         eff_iso = bool(req.isochronous_mode)
     elif sess is not None:
-        eff_iso = bool(getattr(sess, "_isochronous_enabled", getattr(settings, "enable_isochronous_dubbing", False)))
+        eff_iso = bool(getattr(sess, "_isochronous_enabled", getattr(settings, "enable_isochronous_dubbing", True)))
     else:
-        eff_iso = bool(getattr(settings, "enable_isochronous_dubbing", False))
+        eff_iso = bool(getattr(settings, "enable_isochronous_dubbing", True))
 
     try:
         if clean_engine in ("qwen3", "qwen3_clone"):
