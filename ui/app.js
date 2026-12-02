@@ -2862,7 +2862,7 @@ function setSettingsModalTab(tabId = "subtitles") {
 function syncSettingsControlMirrors() {
   const srcLang = el("playerSourceLang")?.value || "auto";
   const output = el("settingsPlayerTargetLang");
-  if (output) output.value = el("playerTargetLang")?.value || resolveDefaultTargetLang();
+  if (output) output.value = el("playerTargetLang")?.value || "auto";
   const uiLangSel = el("settingsUiLang");
   if (uiLangSel && window.SnapI18n) {
     uiLangSel.value = window.SnapI18n.getUiLangPreference();
@@ -3576,11 +3576,12 @@ function normalizeComparableSubtitleText(text) {
 }
 
 function resolveDefaultTargetLang() {
-  return window.SnapI18n?.getDefaultOutputLang?.() || "ko";
+  return window.SnapI18n?.getDefaultOutputLang?.() || state.systemTargetLang || "ko";
 }
 
 function getEffectiveKoreanTargetLang() {
-  if (el("playerTargetLang")?.dataset.explicit === "true") return "ko";
+  const rawOut = String(el("playerTargetLang")?.value || "auto").trim().toLowerCase();
+  if (rawOut && rawOut !== "auto") return rawOut;
   const enabled = Boolean(el("playerKoreanForeignEnabled")?.checked);
   if (!enabled) return "ko";
   return String(el("playerKoreanForeignLang")?.value || "en").split("-")[0].trim().toLowerCase() || "en";
@@ -3588,12 +3589,14 @@ function getEffectiveKoreanTargetLang() {
 
 function resolvePlayerTargetLangForSource(srcLang) {
   const output = el("playerTargetLang");
-  if (output?.dataset.explicit === "true") return output.value || resolveDefaultTargetLang();
+  const rawOut = String(output?.value || "auto").trim().toLowerCase();
+  if (rawOut && rawOut !== "auto") return rawOut;
   const baseSrc = String(srcLang || "").split("-")[0].trim().toLowerCase();
+  const sysOut = resolveDefaultTargetLang();
   if (baseSrc === "ko") {
-    return getEffectiveKoreanTargetLang();
+    return sysOut === "ko" ? getEffectiveKoreanTargetLang() : sysOut;
   }
-  return resolveDefaultTargetLang();
+  return sysOut;
 }
 
 function syncKoreanForeignUiDisabledState() {
@@ -3782,7 +3785,9 @@ function savePlayerSettings() {
     const payload = {
       asrPreset: el("playerAsrPreset")?.value || "",
       sourceLang: el("playerSourceLang")?.value || "auto",
-      outputLang: el("playerTargetLang")?.dataset.explicit === "true" ? el("playerTargetLang").value : "",
+      outputLang: el("playerTargetLang")?.value === "auto"
+        ? "auto"
+        : (el("playerTargetLang")?.dataset.explicit === "true" ? el("playerTargetLang").value : ""),
       koreanForeignEnabled: Boolean(el("playerKoreanForeignEnabled")?.checked ?? false),
       koreanForeignLang: el("playerKoreanForeignLang")?.value || "en",
       subTranslatedColor: normalizeSubtitleHexColor(el("playerSubColorPicker")?.value),
@@ -3835,11 +3840,12 @@ function loadSavedPlayerSettings() {
     }
     // 기존 수동 '영·유럽어 고속(en + english_fast)' 포함 중복 옵션을 통합 '자동 스마트(auto)'로 일원화
     const output = el("playerTargetLang");
-    if (output && output.options && [...output.options].some(option => option.value === saved.outputLang)) {
+    if (output && saved.outputLang && saved.outputLang !== "auto" && output.options && [...output.options].some(option => option.value === saved.outputLang)) {
       output.value = saved.outputLang;
       output.dataset.explicit = "true";
-    } else if (output && output.dataset.explicit !== "true") {
-      output.value = resolveDefaultTargetLang();
+    } else if (output) {
+      delete output.dataset.explicit;
+      output.value = output.options && [...output.options].some(option => option.value === "auto") ? "auto" : resolveDefaultTargetLang();
     }
     const legacyPreset = saved.asrPreset;
     const shouldMigrateToAuto =
@@ -4051,6 +4057,9 @@ async function loadSystemStatus() {
       }
     }
     state.defaultAsrPreset = (data.defaults && data.defaults.asr_preset) || "accurate_v3";
+    if (data.defaults && data.defaults.system_target_lang) {
+      state.systemTargetLang = String(data.defaults.system_target_lang).trim().toLowerCase();
+    }
     if (data.defaults && data.defaults.source_lang) {
       if (el("sourceLang")) el("sourceLang").value = data.defaults.source_lang;
       if (el("playerSourceLang")) el("playerSourceLang").value = data.defaults.source_lang;
@@ -11462,8 +11471,12 @@ el("quickPlayerSourceLang")?.addEventListener("change", (event) => {
   el("playerSourceLang").dispatchEvent(new Event("change"));
 });
 el("playerTargetLang")?.addEventListener("change", (event) => {
-  event.target.dataset.explicit = "true";
-  if (el("playerKoreanForeignEnabled")) el("playerKoreanForeignEnabled").checked = false;
+  if (String(event.target.value || "").trim().toLowerCase() === "auto") {
+    delete event.target.dataset.explicit;
+  } else {
+    event.target.dataset.explicit = "true";
+    if (el("playerKoreanForeignEnabled")) el("playerKoreanForeignEnabled").checked = false;
+  }
   syncKoreanForeignUiDisabledState();
   onPlayerSettingChanged("retranslate_only");
 });
@@ -11703,7 +11716,9 @@ el("resetPlayerSettingsBtn")?.addEventListener("click", () => {
   }
   if (el("playerSourceLang")) el("playerSourceLang").value = "auto";
   if (el("playerTargetLang")) {
-    el("playerTargetLang").value = resolveDefaultTargetLang();
+    el("playerTargetLang").value = el("playerTargetLang").options && [...el("playerTargetLang").options].some(o => o.value === "auto")
+      ? "auto"
+      : resolveDefaultTargetLang();
     delete el("playerTargetLang").dataset.explicit;
   }
   if (el("playerAutoLangPreset")) el("playerAutoLangPreset").checked = true;
@@ -11756,7 +11771,9 @@ el("playerPreferredRegister")?.addEventListener("change", () => onPlayerSettingC
 el("playerKoreanForeignEnabled")?.addEventListener("change", () => {
   if (el("playerTargetLang")) {
     delete el("playerTargetLang").dataset.explicit;
-    el("playerTargetLang").value = resolveDefaultTargetLang();
+    el("playerTargetLang").value = el("playerTargetLang").options && [...el("playerTargetLang").options].some(o => o.value === "auto")
+      ? "auto"
+      : resolveDefaultTargetLang();
   }
   syncKoreanForeignUiDisabledState();
   const dubber = ensureTtsDubber();
@@ -12157,7 +12174,7 @@ function setupLanguagePreferences() {
   window.addEventListener("snapplayer:langchange", () => {
     const output = el("playerTargetLang");
     if (output && output.dataset.explicit !== "true") {
-      output.value = resolveDefaultTargetLang();
+      output.value = output.options && [...output.options].some(o => o.value === "auto") ? "auto" : resolveDefaultTargetLang();
     }
     syncSettingsControlMirrors();
     updateAboutRuntimeInfo();
@@ -12170,7 +12187,7 @@ function setupLanguagePreferences() {
   i18n.apply(document);
   const output = el("playerTargetLang");
   if (output && output.dataset.explicit !== "true") {
-    output.value = resolveDefaultTargetLang();
+    output.value = output.options && [...output.options].some(o => o.value === "auto") ? "auto" : resolveDefaultTargetLang();
   }
   syncSettingsControlMirrors();
 }
@@ -14087,7 +14104,10 @@ window.SubstreamLexicon?.initLexiconManager?.({
     const raw = String(state.liveDetectedLanguage || el("playerSourceLang")?.value || "en").trim().toLowerCase();
     return raw && raw !== "auto" ? raw : "en";
   },
-  getDefaultTargetLang: () => String(el("playerTargetLang")?.value || resolveDefaultTargetLang()).trim().toLowerCase() || "ko",
+  getDefaultTargetLang: () => {
+    const raw = String(el("playerTargetLang")?.value || "auto").trim().toLowerCase();
+    return (raw && raw !== "auto") ? raw : resolveDefaultTargetLang();
+  },
   getActiveTranslatorModel: () => String(el("playerLlmModel")?.value || "").trim(),
   getTtsOptions: () => ({
     engine: String(el("liveTtsEngine")?.value || el("settingsTtsEngine")?.value || "supertonic"),

@@ -390,7 +390,7 @@ class LivePlayerSession:
             already_probed = self._auto_register_probed
             eff_src = str(source_lang or self.detected_language or self.options.source_lang or "en")
             eff_tgt = self._effective_target_lang(eff_src)
-        if not (eff_tgt or "ko").strip().lower().startswith("ko"):
+        if not (eff_tgt or "ko").strip().lower().startswith(("ko", "ja")):
             return
 
         chosen_segs: list[Any] = list(reference_segments or ())

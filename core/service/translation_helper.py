@@ -10,7 +10,7 @@ import re
 import threading
 from typing import Any, Callable, Optional
 
-from config import AppSettings
+from config import AppSettings, resolve_system_output_lang
 from core.logger import get_logger
 from core.domain.interfaces import TranslationCacheRepositoryInterface, TranslatorInterface
 from core.domain.models import AsrSegment, LivePlayerOptions, PipelineOptions, SubtitleSegment
@@ -193,12 +193,13 @@ _PURE_STAGE_CUE_EN: dict[str, str] = {
 
 def resolve_effective_target_lang(
     source_lang: Optional[str],
-    configured_target_lang: Optional[str] = "ko",
+    configured_target_lang: Optional[str] = "auto",
     korean_target_lang: Optional[str] = "ko",
 ) -> str:
-    """원어(또는 감지 언어)가 한국어일 때 한국어 전용 출력 언어 설정을 반영한 최종 목표 언어를 결정합니다."""
+    """원어(또는 감지 언어) 및 시스템 자동 설정('auto')을 반영한 최종 목표 언어를 결정합니다."""
     src_base = (source_lang or "").split("-")[0].strip().lower()
-    cfg_tgt = (configured_target_lang or "ko").strip().lower() or "ko"
+    raw_tgt = (configured_target_lang or "auto").strip().lower()
+    cfg_tgt = resolve_system_output_lang() if raw_tgt in ("", "auto", "system") else raw_tgt
     ko_tgt = (korean_target_lang or "ko").strip().lower() or "ko"
     if src_base == "ko":
         if cfg_tgt.split("-")[0] != "ko":
@@ -949,8 +950,11 @@ def translate_chunk_with_cache(
         if register_tracker is not None:
             ja_style_tracker = getattr(register_tracker, "_ja_style_tracker", None)
             if ja_style_tracker is None:
+                init_reg = getattr(register_tracker, "preferred_register", "auto")
+                if init_reg == "auto":
+                    init_reg = register_tracker.get_register_hint("") or "auto"
                 ja_style_tracker = SpeakerJapaneseStyleTracker(
-                    preferred_register=getattr(register_tracker, "preferred_register", "auto")
+                    preferred_register=init_reg
                 )
                 setattr(register_tracker, "_ja_style_tracker", ja_style_tracker)
         else:

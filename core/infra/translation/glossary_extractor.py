@@ -15,7 +15,7 @@ from core.infra.translation.prompt_utils import normalize_glossary, resolve_llm_
 
 _LINE_PREFIX_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s*")
 _CODE_FENCE_RE = re.compile(r"^\s*```")
-_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_CJK_RE = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u3400-\u9fff]")
 
 
 def select_glossary_for_source(entries: Iterable[str], source_texts: Iterable[str]) -> list[str]:
@@ -60,7 +60,7 @@ def build_glossary_extraction_prompts(
         f"Extract key recurring proper nouns, character/speaker names, place names, titles, and domain terms "
         f"from the provided {src_name} media context so subtitle translation into {tgt_name} stays consistent.\n"
         "Output rules:\n"
-        "1. Output strictly one entry per line in the exact format: OriginalTerm=TranslatedKorean\n"
+        "1. Output strictly one entry per line in the exact format: OriginalTerm=Translated{tgt_name}\n"
         "2. Only include genuinely specific names, places, organizations, or specialized terms (exclude common words).\n"
         "3. Keep at most {max_entries} high-value entries. If none exist, output NONE.\n"
         "4. Even if ASR transcribes AI/software model codenames or product names in lowercase "

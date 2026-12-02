@@ -50,6 +50,18 @@ test("SnapI18n resolves system auto language to ko on Korean locale and en on gl
 
   const fr = loadI18nHarness("fr-FR");
   assert.equal(fr.i18n.getUiLang(), "en");
+  assert.equal(fr.i18n.getDefaultOutputLang(), "en");
+
+  const ja = loadI18nHarness("ja-JP");
+  assert.equal(ja.i18n.getUiLang(), "en");
+  assert.equal(ja.i18n.resolveSystemOutputLang(), "ja");
+  assert.equal(ja.i18n.getDefaultOutputLang(), "ja");
+
+  const zh = loadI18nHarness("zh-TW");
+  assert.equal(zh.i18n.resolveSystemOutputLang(), "zh");
+  assert.equal(zh.i18n.getDefaultOutputLang(), "zh");
+  assert.equal(ko.i18n.t("lang.systemAuto"), "시스템 언어 (자동)");
+  assert.equal(ja.i18n.t("lang.systemAuto"), "System Language (Auto)");
 });
 
 test("SnapI18n switches UI language, applies DOM translations, and toggles YouTube title mode", () => {

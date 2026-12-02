@@ -338,6 +338,7 @@ def format_cue_hints_block(
         if spk and has_speaker:
             parts.append(f"Speaker {spk}")
         reg = str(h.get("register") or "").strip().lower()
+        is_ja = str(target_lang or "").strip().lower() in ("ja", "jp", "jpn", "japanese", "일본어")
         if is_ko:
             if reg == "polite":
                 parts.append("Register: polite (~해요/~예요체 필수 유지)")
@@ -345,6 +346,12 @@ def format_cue_hints_block(
                 parts.append(
                     "Register: casual (반말 ~어/~야/~지 유지, '나/내·응/아니·보여줄게' 사용, '저/제가/~시-/~요/네(yes)/아니요·보여드릴게'·'당신' 금지)"
                 )
+        elif is_ja and reg in ("polite", "casual"):
+            parts.append(
+                "Register: polite (です/ます調を維持)"
+                if reg == "polite"
+                else "Register: casual (普通体・タメ口を維持)"
+            )
         elif reg in ("polite", "casual"):
             parts.append(f"Tone: {reg}")
         if parts:

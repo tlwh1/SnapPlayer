@@ -374,4 +374,97 @@ def test_supported_language_matrix_matches_ui_options() -> None:
     html = (root / "ui" / "index.html").read_text(encoding="utf-8")
     assert 'value="es" data-i18n="lang.es"' in html
     assert 'value="fr" data-i18n="lang.fr"' in html
+    assert 'value="auto" selected data-i18n="lang.systemAuto"' in html
     assert 'data-i18n="settings.subtitles.supportScope"' in html
+
+
+def test_system_output_lang_auto_resolution_and_multilingual_glossary_and_ja_hints(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import ctypes
+    import pytest
+    from config import AppSettings, resolve_system_output_lang
+    from core.infra.translation.glossary_extractor import (
+        build_glossary_extraction_prompts,
+        select_glossary_for_source,
+    )
+    from core.infra.translation.prompt_utils import format_cue_hints_block
+    from core.infra.translation.register_policy import RegisterDecision, RegisterEvidence
+    from core.service.translation_helper import resolve_effective_target_lang
+
+    # 1) Windows LCID / 환경변수 기반 자동 출력 언어 해석
+    monkeypatch.delenv("SNAPPLAYER_DEFAULT_TARGET_LANG", raising=False)
+    monkeypatch.setattr(ctypes.windll.kernel32, "GetUserDefaultUILanguage", lambda: 0x0411)  # ja-JP
+    assert resolve_system_output_lang() == "ja"
+    assert resolve_effective_target_lang("ko", "auto") == "ja"
+
+    monkeypatch.setattr(ctypes.windll.kernel32, "GetUserDefaultUILanguage", lambda: 0x0804)  # zh-CN
+    assert resolve_system_output_lang() == "zh"
+    assert resolve_effective_target_lang("en", "auto") == "zh"
+
+    monkeypatch.setattr(ctypes.windll.kernel32, "GetUserDefaultUILanguage", lambda: 0x0409)  # en-US
+    assert resolve_system_output_lang() == "en"
+    assert resolve_effective_target_lang("ko", "auto") == "en"
+
+    monkeypatch.setattr(ctypes.windll.kernel32, "GetUserDefaultUILanguage", lambda: 0x0412)  # ko-KR
+    assert resolve_system_output_lang() == "ko"
+    assert resolve_effective_target_lang("en", "auto") == "ko"
+    assert resolve_effective_target_lang("ko", "auto", korean_target_lang="en") == "en"
+    assert AppSettings().default_target_lang == "auto"
+
+    # 2) 다국어 용어집 추출 프롬프트 및 한글 고유명사 매칭
+    sys_prompt, _ = build_glossary_extraction_prompts(
+        "경은 선생님과 이야기 시리즈를 시작합니다.",
+        source_lang="ko",
+        target_lang="ja",
+    )
+    assert "OriginalTerm=TranslatedJapanese" in sys_prompt
+    matched = select_glossary_for_source(
+        ["경은 선생님=キョンウン先生", "무관한 용어=無関係"],
+        ["저하고 경은 선생님이 대화를 나눠요."],
+    )
+    assert matched == ["경은 선생님=キョンウン先生"]
+
+    # 3) 일본어 출력 경어 힌트 및 RegisterTracker 사전 결정 상속
+    ja_hint_block = format_cue_hints_block([{"register": "polite", "max_chars": 18}], 1, target_lang="ja")
+    assert "です/ます調を維持" in ja_hint_block
+
+    tracker = SpeakerRegisterTracker()
+    tracker.apply_auto_decision(
+        RegisterDecision(
+            register="polite",
+            confidence=0.9,
+            lock_session=True,
+            polite_score=3.0,
+            casual_score=0.0,
+            reason="lecture",
+            evidence=RegisterEvidence("ko", 10, "ref", 4.0, "CPS", 0.2, 2, 0, 1, 0, 1, 0, False),
+        )
+    )
+
+    class JaHintCaptureTranslator:
+        def __init__(self):
+            self.seen_hints = []
+
+        def translate_batch(self, texts, *, line_hints=None, **kwargs):
+            self.seen_hints.extend(line_hints or [])
+            return ["私は毎日動画を投稿します。" for _ in texts]
+
+    cap = JaHintCaptureTranslator()
+    translate_chunk_with_cache(
+        [AsrSegment(1, 0.0, 2.0, "저는 매일 영상을 올려요.", language="ko")],
+        cap,
+        SqliteTranslationCache(tmp_path / "ja_pre.db"),
+        source_lang="ko",
+        target_lang="ja",
+        model_cache_key="ja-pre",
+        use_cache=False,
+        context_before=[],
+        register_tracker=tracker,
+    )
+    assert cap.seen_hints[0]["register"] == "polite"
+
+    # 4) pytest 환경에서 모킹 없는 llama-server 실기동 차단 가드
+    tr_unguarded = LlamaCppTranslator(runtime_dir=tmp_path)
+    with pytest.raises(RuntimeError, match="llama-server"):
+        tr_unguarded._start_server(tmp_path / "llama-server.exe", tmp_path / "m.gguf", "cuda")

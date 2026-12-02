@@ -91,7 +91,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--asr-model", default=None, help="사용자 지정 ASR 모델 ID 또는 로컬 경로")
     parser.add_argument("--source-lang", default="ja", help="원본 음성 언어 코드 (기본: ja, 자동감지: auto)")
-    parser.add_argument("--target-lang", default="ko", help="번역 목표 언어 코드 (기본: ko)")
+    parser.add_argument(
+        "--target-lang",
+        default="auto",
+        help="번역 목표 언어 코드 (기본: auto - OS 시스템 언어 자동, 지정 가능: ko/en/ja/zh)",
+    )
     parser.add_argument(
         "--translator",
         choices=["llm_local", "openai_compat", "passthrough"],

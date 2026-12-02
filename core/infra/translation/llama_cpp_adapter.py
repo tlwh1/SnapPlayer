@@ -360,6 +360,15 @@ class LlamaCppTranslator(TranslatorInterface):
             return result
 
     def _start_server(self, exe_path: Path, gguf_path: Path, device: str) -> tuple[httpx.Client, str]:
+        if (
+            os.environ.get("PYTEST_CURRENT_TEST")
+            and os.environ.get("SNAPPLAYER_ALLOW_LIVE_LLAMA_TEST") != "1"
+            and getattr(subprocess.Popen, "__module__", "") == "subprocess"
+        ):
+            raise RuntimeError(
+                "pytest 환경에서는 모킹 없이 실제 llama-server 프로세스를 기동할 수 없습니다 "
+                "(실측 시 SNAPPLAYER_ALLOW_LIVE_LLAMA_TEST=1 설정)."
+            )
         port = _find_free_loopback_port()
         eff_parallel, eff_ctx, eff_fit, eff_ngl, is_hybrid = self._resolve_launch_profile(device)
         total_ctx = eff_ctx * eff_parallel

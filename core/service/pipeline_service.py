@@ -299,7 +299,7 @@ class PipelineService:
         )
         if (
             (getattr(options, "preferred_register", "auto") or "auto").strip().lower() == "auto"
-            and (eff_target_lang or "ko").strip().lower().startswith("ko")
+            and (eff_target_lang or "ko").strip().lower().startswith(("ko", "ja"))
             and segments
         ):
             reg_decision = decide_auto_register_from_media(

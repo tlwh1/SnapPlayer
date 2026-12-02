@@ -21,7 +21,7 @@ from api.schemas import (
     YoutubeAuthConfigUpdateRequest,
 )
 from config import save_runtime_prefs
-from config import APP_VERSION, ASR_PRESETS, BASE_DIR, LANGUAGE_MAP, RECOMMENDED_ASR_PRESET_BY_LANG
+from config import APP_VERSION, ASR_PRESETS, BASE_DIR, LANGUAGE_MAP, RECOMMENDED_ASR_PRESET_BY_LANG, resolve_system_output_lang
 from core.infra.asr.language_detector import build_auto_routing_summary
 from core.infra.code_revision import collect_code_revision, summarize_code_revision
 from core.runtime_env import get_gpu_status
@@ -240,6 +240,7 @@ def system_status() -> dict[str, Any]:
             "auto_smart_ja_preset": settings.auto_smart_ja_preset,
             "source_lang": settings.default_source_lang,
             "target_lang": settings.default_target_lang,
+            "system_target_lang": resolve_system_output_lang(),
             "translator": settings.default_translator,
             "local_llm_model": settings.default_local_llm_model,
             "llm_base_url": settings.llm_base_url,

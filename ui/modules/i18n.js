@@ -56,6 +56,7 @@
       "player.empty.hint": "빈 화면을 클릭하면 최근 본 영상 목록이 열립니다 · 단축키 Ctrl+V",
       "lang.autoRec": "자동 감지 (추천)",
       "lang.autoShort": "자동 감지",
+      "lang.systemAuto": "시스템 언어 (자동)",
       "lang.ko": "한국어",
       "lang.en": "영어",
       "lang.ja": "일본어",
@@ -151,6 +152,7 @@
       "player.empty.hint": "Click the empty canvas to browse recent videos · Shortcut Ctrl+V",
       "lang.autoRec": "Auto Detect (Recommended)",
       "lang.autoShort": "Auto",
+      "lang.systemAuto": "System Language (Auto)",
       "lang.ko": "Korean",
       "lang.en": "English",
       "lang.ja": "Japanese",
@@ -227,6 +229,19 @@
     return primary.startsWith("ko") ? "ko" : "en";
   }
 
+  function resolveSystemOutputLang() {
+    const candidates = Array.isArray(navigator?.languages) && navigator.languages.length
+      ? navigator.languages
+      : [navigator?.language || "en"];
+    for (const raw of candidates) {
+      const code = String(raw || "").trim().toLowerCase().replace("_", "-").split("-")[0];
+      if (code === "ko" || code === "ja" || code === "zh" || code === "en") {
+        return code;
+      }
+    }
+    return "en";
+  }
+
   function getUiLangPreference() {
     const raw = String(readStorage(UI_LANG_KEY, "auto")).trim().toLowerCase();
     return SUPPORTED_UI_LANGS.has(raw) ? raw : "auto";
@@ -238,7 +253,8 @@
   }
 
   function getDefaultOutputLang() {
-    return getUiLang();
+    const pref = getUiLangPreference();
+    return pref === "auto" ? resolveSystemOutputLang() : pref;
   }
 
   function getYoutubeTitleMode() {
@@ -316,6 +332,7 @@
     UI_LANG_KEY,
     YOUTUBE_TITLE_MODE_KEY,
     resolveSystemLang,
+    resolveSystemOutputLang,
     getUiLangPreference,
     getUiLang,
     setUiLang,

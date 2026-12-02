@@ -115,7 +115,7 @@ class AppSettings(BaseSettings):
     default_translator: str = Field(default="llm_local")
     default_local_llm_model: str = Field(default="IndexTeam/Index-Translate-9B-GGUF")
     default_summary_local_llm_model: str = Field(default="unsloth/Qwen3-4B-Instruct-2507-GGUF")
-    default_target_lang: str = Field(default="ko")
+    default_target_lang: str = Field(default="auto")
 
     # OpenAI 호환 LLM 번역 설정 (Ollama / LM Studio / vLLM / DeepSeek 등)
     llm_base_url: str = Field(default="http://localhost:11434/v1")
@@ -484,6 +484,62 @@ LANGUAGE_MAP: dict[str, dict[str, Any]] = {
     "de": {"name": "독일어", "llm_name": "German", "source_supported": True, "target_supported": False, "support_tier": "experimental"},
     "auto": {"name": "자동 감지", "llm_name": "the source language", "source_supported": True, "target_supported": False, "support_tier": "core"},
 }
+
+
+_SUPPORTED_OUTPUT_LANGS: frozenset[str] = frozenset({"ko", "en", "ja", "zh"})
+
+
+def _map_locale_to_output_lang(raw_locale: Optional[str]) -> Optional[str]:
+    low = str(raw_locale or "").strip().lower().replace("_", "-")
+    if not low or low in ("c", "posix", "auto", "system"):
+        return None
+    base = low.split("-")[0].split(".")[0].strip()
+    if base in _SUPPORTED_OUTPUT_LANGS:
+        return base
+    return "en"
+
+
+def resolve_system_output_lang(default: str = "ko") -> str:
+    """Windows/OS 표시 언어를 읽어 지원 출력 언어(ko/en/ja/zh)로 자동 매핑합니다."""
+    env_override = (os.environ.get("SNAPPLAYER_DEFAULT_TARGET_LANG") or "").strip().lower()
+    if env_override in _SUPPORTED_OUTPUT_LANGS:
+        return env_override
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            lcid = int(ctypes.windll.kernel32.GetUserDefaultUILanguage())
+            primary_lang_id = lcid & 0x3FF
+            win_map = {
+                0x12: "ko",  # LANG_KOREAN
+                0x11: "ja",  # LANG_JAPANESE
+                0x04: "zh",  # LANG_CHINESE
+                0x09: "en",  # LANG_ENGLISH
+            }
+            if primary_lang_id in win_map:
+                return win_map[primary_lang_id]
+            if primary_lang_id:
+                return "en"
+        except Exception:
+            pass
+
+    for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        mapped = _map_locale_to_output_lang(os.environ.get(env_key))
+        if mapped:
+            return mapped
+
+    try:
+        import locale
+
+        loc = locale.getlocale()[0]
+        mapped = _map_locale_to_output_lang(loc)
+        if mapped:
+            return mapped
+    except Exception:
+        pass
+
+    return default if default in _SUPPORTED_OUTPUT_LANGS else "ko"
 
 
 def get_supported_language_matrix() -> dict[str, list[dict[str, Any]]]:
