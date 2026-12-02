@@ -155,12 +155,17 @@ class SupertonicTtsAdapter(TtsEngineInterface):
                     None, {"text_ids": ids, "text_mask": mask, "style_dp": style.dp},
                 )
                 duration += float(np.asarray(values).reshape(-1)[0])
-        # Raw predictor output includes silence padding trimmed by TtsDubbingService.trim_silence.
-        # Real Korean clip measurements across 180 segments showed a consistent ~0.99 * 1.08s trim offset.
+        # Raw dp_ort output hits a ~1.34s floor on ultra-short Korean lines (<=6 chars) and pads
+        # ~0.82s silence on short lines (7-12 chars) up to ~1.14s on full sentences (>=15 chars).
         safe_speed = max(0.75, min(1.55, float(speed)))
         gap = max(0, len(chunks) - 1) * 0.12 * min(1.0, safe_speed)
-        corrected = (duration + gap - 0.99 * 1.08) / safe_speed
-        return max(0.35, corrected) if np.isfinite(corrected) else None
+        if len(chunks) == 1 and clean_len <= 6:
+            base_dur = 0.24 + 0.072 * clean_len + 0.30 * max(0.0, duration - 1.38)
+        else:
+            trim_offset = 0.82 + 0.32 * min(1.0, max(0.0, (duration - 2.3) / 1.0))
+            base_dur = duration + gap - trim_offset
+        corrected = base_dur / safe_speed
+        return max(0.32, corrected) if np.isfinite(corrected) else None
 
     def synthesize_waveform(
         self,

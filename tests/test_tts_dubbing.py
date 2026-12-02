@@ -1058,4 +1058,62 @@ def test_compact_internal_pauses_and_single_pass_wsola_avoid_double_stretch(monk
     assert wsola_calls[0][0] == "service"
 
 
+def test_supertonic_duration_prediction_two_regime_calibration(monkeypatch) -> None:
+    """Supertonic-3 길이 예측기가 6자 이하 바닥(floor) 보정과 중·장문 무음 트림 전이를 정확히 반영해야 한다."""
+    import sys
+    import types
+    from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter
+
+    class _FakeDpOrt:
+        def __init__(self, values_map: dict[str, float]) -> None:
+            self._map = values_map
+
+        def run(self, _out, feeds):
+            chunk = feeds["text_ids"][0]
+            return ([np.array([self._map[chunk]], dtype=np.float32)],)
+
+    class _FakeModel:
+        def __init__(self, values_map: dict[str, float]) -> None:
+            self.dp_ort = _FakeDpOrt(values_map)
+
+        @staticmethod
+        def text_processor(chunks, _lang):
+            return chunks, [1] * len(chunks)
+
+    dp_values = {
+        "네.": 1.34,
+        "고마워요.": 1.39,
+        "괜찮으세요?": 1.48,
+        "자리 하나 괜찮을까요?": 2.11,
+        "오늘 영상에서는 병렬 파이프라인을 비교해 볼게요.": 4.31,
+    }
+    adapter = SupertonicTtsAdapter(auto_download=False)
+    adapter._tts = types.SimpleNamespace(
+        voice_style_names=["F1"],
+        get_voice_style=lambda vid: types.SimpleNamespace(dp=vid),
+        model=_FakeModel(dp_values),
+    )
+
+    fake_cfg = types.ModuleType("supertonic.config")
+    fake_cfg.DEFAULT_MAX_CHUNK_LENGTH_KO = 120
+    fake_utils = types.ModuleType("supertonic.utils")
+    fake_utils.chunk_text = lambda text, _limit: [text]
+    monkeypatch.setitem(sys.modules, "supertonic.config", fake_cfg)
+    monkeypatch.setitem(sys.modules, "supertonic.utils", fake_utils)
+
+    d_2 = adapter.predict_korean_duration("네.", voice_id="F1", speed=1.0)
+    d_5 = adapter.predict_korean_duration("고마워요.", voice_id="F1", speed=1.0)
+    d_6 = adapter.predict_korean_duration("괜찮으세요?", voice_id="F1", speed=1.0)
+    d_10 = adapter.predict_korean_duration("자리 하나 괜찮을까요?", voice_id="F1", speed=1.0)
+    d_22 = adapter.predict_korean_duration("오늘 영상에서는 병렬 파이프라인을 비교해 볼게요.", voice_id="F1", speed=1.0)
+
+    assert d_2 is not None and d_5 is not None and d_6 is not None and d_10 is not None and d_22 is not None
+    # dp_ort 1.34~1.39 바닥 구간에서도 2자('네.') < 5자('고마워요.') < 6자('괜찮으세요?') 단조 구분
+    assert 0.35 <= d_2 < d_5 < d_6 < d_10 < d_22
+    assert abs(d_5 - 0.60) < 0.05
+    assert abs(d_10 - 1.29) < 0.05
+    assert abs(d_22 - 3.17) < 0.05
+
+
+
 
