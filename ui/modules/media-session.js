@@ -525,7 +525,25 @@
           }
         } else {
           attachLiveVideo(resolvedPath, mediaMeta);
-          startSessionOpts = { mediaMeta, loadToken };
+          startSessionOpts = {
+            mediaMeta,
+            loadToken,
+            ...(opts.sourceOverride ? { sourceOverride: opts.sourceOverride } : {}),
+            ...(typeof opts.preferTargetSubtitle === "boolean"
+              ? { preferTargetSubtitle: opts.preferTargetSubtitle }
+              : {}),
+            ...(opts.customSubtitlePath ? { customSubtitlePath: opts.customSubtitlePath } : {}),
+            ...(opts.customSubtitleName ? { customSubtitleName: opts.customSubtitleName } : {}),
+            ...(typeof opts.ignoreSavedState === "boolean"
+              ? { ignoreSavedState: opts.ignoreSavedState }
+              : {}),
+            ...(typeof opts.skipSavedRestore === "boolean"
+              ? { skipSavedRestore: opts.skipSavedRestore }
+              : {}),
+            ...(typeof opts.skipModelReadyCheck === "boolean"
+              ? { skipModelReadyCheck: opts.skipModelReadyCheck }
+              : {}),
+          };
         }
       } finally {
         if (loadToken === state.liveLoadToken) {

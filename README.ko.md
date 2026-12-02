@@ -14,9 +14,9 @@
 
 **[Windows 최신 ZIP 다운로드](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1분 설치 · 첫 실행 가이드](docs/SETUP.md)** · **[제품 소개 페이지](https://tlwh1.github.io/SnapPlayer/)**
 
-*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 지원. 대용량 AI 모델을 받기 전에도 로컬 영상+기존 `.srt`/`.smi` 또는 YouTube 자막으로 플레이어·교정 기능을 즉시(`0 GB`) 체험할 수 있으며, 로컬 AI 번들은 선택형(`Lite ~6.82 GB` / `Standard ~11.75 GB`)입니다.*
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 지원. 대용량 AI 모델을 받기 전에도 빈 화면의 **`샘플 체험 (0 GB)`** 버튼(또는 로컬 영상+`.srt`/`.smi`, YouTube 자막)으로 플레이어·교정 기능을 즉시 체험할 수 있으며, 로컬 AI 번들은 선택형(`Lite ~6.82 GB` / `Standard ~11.75 GB`)입니다.*
 
-![SnapPlayer 실시간 자막 플레이어 메인 화면](docs/images/01-player-main.png)
+![SnapPlayer 실시간 자막 플레이어 0 GB 데모 워크플로우: 샘플 체험, 이중 자막, 문장 클릭 이동, 인라인 실시간 교정](docs/images/demo-workflow.gif)
 
 ---
 
@@ -41,7 +41,7 @@ cd SnapPlayer
 ```
 
 ### 모델 다운로드 전에 먼저 체험하기 → 선택형 AI 번들 받기
-- **즉시 체험 (`0 GB`)**: 로컬 `.mp4`/`.mkv`와 기존 `.srt`/`.smi`를 끌어다 놓거나 공식 자막이 있는 YouTube URL을 붙여넣으면 대용량 모델 없이 바로 이중 자막 오버레이, 자막 클릭 이동·인라인 교정, `A-B` 쉐도잉, 사전 검색을 체험할 수 있습니다.
+- **즉시 체험 (`0 GB`)**: 앱 첫 화면의 **`샘플 체험 (0 GB)`** 버튼을 클릭하거나 로컬 `.mp4`/`.mkv`와 기존 `.srt`/`.smi`(또는 공식 자막 YouTube URL)를 열면 대용량 모델 없이 바로 이중 자막 오버레이, 자막 클릭 이동·인라인 교정, `A-B` 쉐도잉, 사전 검색을 체험할 수 있습니다.
 - **로컬 AI 모델 번들 (`더보기 → 모델 관리`)**:
   - **`경량 AI 패키지 (Lite · ~6.82 GB, 4GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`
   - **`표준 AI 패키지 (Standard · ~11.75 GB, 10GB+ VRAM)`**: 위 구성 + `Qwen3-4B-Instruct` 요약 사이드카 + `Index-Translate 9B`

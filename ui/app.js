@@ -9170,13 +9170,35 @@ async function startLiveSession(opts = {}) {
   const useTranslationCache =
     typeof opts.useTranslationCache === "boolean" ? opts.useTranslationCache : true;
   if (state.liveStarting || state.liveResolving) return;
-  const skipModelReadyCheck = Boolean(opts.preferTargetSubtitle);
-  if (!skipModelReadyCheck && !localTranslationModelReady(el("playerTranslatorBackend").value)) return;
   let videoPath = (opts.videoPath || el("playerVideoPath").value).trim();
   if (!videoPath) {
     await showAppAlert("재생할 영상 파일이나 유튜브 주소를 입력해 주세요.", { title: "입력 확인" });
     return;
   }
+  let skipModelReadyCheck = Boolean(opts.skipModelReadyCheck || opts.preferTargetSubtitle);
+  const translatorBackendVal = el("playerTranslatorBackend").value;
+  if (!skipModelReadyCheck && translatorBackendVal === "llm_local") {
+    const selectedModel = state.modelsData?.models?.find((m) => m.model_id === state.localLlmModel);
+    if (selectedModel && selectedModel.installed === false && !isYouTubeUrl(videoPath)) {
+      try {
+        const probeRes = await fetch(
+          `/api/player/subtitle-sources?video_path=${encodeURIComponent(videoPath)}`
+        );
+        if (probeRes.ok) {
+          const probeData = await probeRes.json();
+          if (
+            (Array.isArray(probeData?.sidecars) && probeData.sidecars.length > 0) ||
+            Boolean(probeData?.previous_source)
+          ) {
+            skipModelReadyCheck = true;
+          }
+        }
+      } catch {
+        // 자막 소스 프로브 실패 시 기존 모델 설치 확인 흐름 유지
+      }
+    }
+  }
+  if (!skipModelReadyCheck && !localTranslationModelReady(translatorBackendVal)) return;
   livePlaybackFeedback?.clearLoadFailure();
   if (forceHardsubOcr && systemFfmpegAvailable === false) {
     state.liveStarting = true;
@@ -14797,6 +14819,28 @@ if (el("liveEmptyState")) {
   el("emptyPasteBtn")?.addEventListener("click", (e) => {
     e.stopPropagation();
     void pasteAndStartLiveVideo();
+  });
+  el("emptyDemoBtn")?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    try {
+      const res = await fetch("/api/media/demo-sample");
+      const data = await res.json();
+      if (!res.ok || !data?.path) {
+        throw new Error(data?.detail || "데모 샘플을 준비하지 못했습니다.");
+      }
+      await loadAndStartLiveVideo(data.path, {
+        forceReplace: true,
+        sourceOverride: "sidecar",
+        preferTargetSubtitle: true,
+        customSubtitlePath: data.subtitle_path || undefined,
+        customSubtitleName: "snapplayer-demo.smi",
+        ignoreSavedState: true,
+        skipSavedRestore: true,
+        skipModelReadyCheck: true,
+      });
+    } catch (err) {
+      showToast("샘플 체험 시작 실패", err?.message || "내장 데모 샘플을 열 수 없습니다.", true);
+    }
   });
 }
 

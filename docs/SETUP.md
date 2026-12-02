@@ -46,7 +46,7 @@ py -3.12 -m venv .venv
 
 ## 3. Try in 1 Minute & Optional AI Model Bundles
 
-- **Try Before Downloading Models (`0 GB`)**: Before downloading local AI weights, drag and drop any local `.mp4`/`.mkv` with an existing `.srt` or `.smi` file next to it (or paste a YouTube URL with official captions) to try dual subtitle overlays, sentence-click seeking, inline translation editing, `A-B` shadowing, and `.srt`/`.smi`/`.substream.json` export right away.
+- **Try Before Downloading Models (`0 GB`)**: Before downloading local AI weights, click **`Try Demo Sample (0 GB)`** (`샘플 체험 (0 GB)`) on the empty player canvas, drag and drop any local `.mp4`/`.mkv` with an existing `.srt` or `.smi` file next to it, or paste a YouTube URL with official captions to try dual subtitle overlays, sentence-click seeking, inline translation editing, `A-B` shadowing, and `.srt`/`.smi`/`.substream.json` export right away.
 - **First-Run AI Model Setup**: With empty `data/models/`, SnapPlayer offers a **Model Bundle Onboarding** dialog (also reachable anytime via **More → Model management** / **더보기 → 모델 관리**):
   - **`standard` (Recommended, 10GB+ VRAM, ~11.75 GB)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `Qwen3-4B-Instruct` (summary sidecar), `Index-Translate 9B`.
   - **`lite` (4GB+ VRAM / Low-Spec, ~6.82 GB)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`.

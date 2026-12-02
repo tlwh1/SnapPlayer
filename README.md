@@ -15,9 +15,9 @@
 
 **[Download Windows ZIP (Latest Release)](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1-Minute Setup Guide](docs/SETUP.md)** · **[Product Page](https://tlwh1.github.io/SnapPlayer/)**
 
-*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Try immediately with existing `.srt`/`.smi` files (`0 GB` weights) before optionally downloading local AI bundles (`Lite ~6.82 GB` / `Standard ~11.75 GB`).*
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Click **`Try Demo Sample (0 GB)`** right on the empty canvas (or drop a video + `.srt`/`.smi`) before optionally downloading local AI bundles (`Lite ~6.82 GB` / `Standard ~11.75 GB`).*
 
-![SnapPlayer desktop window showing dual subtitles, synced timeline, and interactive right-hand transcript editor](docs/images/01-player-main.png)
+![SnapPlayer live workflow demo: 0 GB interactive sample, bilingual subtitles, click-to-seek feed, and inline live editing](docs/images/demo-workflow.gif)
 
 ---
 

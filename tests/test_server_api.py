@@ -1201,4 +1201,27 @@ def test_dubbing_optimization_defaults_true_and_ui_options_removed(tmp_path, mon
     assert tel2["generation_id"] == gen_init + 2
 
 
+def test_media_demo_sample_and_zero_gb_bilingual_smi_fastpath(tmp_path, monkeypatch):
+    """0 GB 모델 미설치 상태에서도 /api/media/demo-sample 한/영 .smi가 번역기 없이 즉시 로드되는지 검증."""
+    import server
+    from core.infra.subtitle.extractor import parse_subtitle_file_to_extracted
+
+    monkeypatch.setattr(server.settings, "output_dir", tmp_path / "out")
+    res = client.get("/api/media/demo-sample")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    demo_video = Path(body["path"])
+    demo_smi = Path(body["subtitle_path"])
+    assert demo_video.is_file()
+    assert demo_smi.is_file()
+
+    extracted = parse_subtitle_file_to_extracted(demo_smi, source_lang="en", target_lang="ko")
+    assert extracted is not None
+    assert extracted.already_translated is True
+    assert len(extracted.pretranslated_segments) >= 5
+    assert all(seg.source_text and seg.translated_text for seg in extracted.pretranslated_segments)
+
+
+
 

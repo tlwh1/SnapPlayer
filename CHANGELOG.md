@@ -7,6 +7,11 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ## [Unreleased]
 
+### 추가 (Added)
+- **무모델(`0 GB`) 원클릭 내장 인터랙티브 데모 & README/랜딩 워크플로우 GIF** ([`ui/samples/snapplayer-demo.mp4`](ui/samples/snapplayer-demo.mp4), [`ui/samples/snapplayer-demo.smi`](ui/samples/snapplayer-demo.smi), [`api/routers/media.py`](api/routers/media.py), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/modules/i18n.js`](ui/modules/i18n.js), [`docs/images/demo-workflow.gif`](docs/images/demo-workflow.gif), [`README.md`](README.md), [`README.ko.md`](README.ko.md), [`README.ja.md`](README.ja.md), [`docs/SETUP.md`](docs/SETUP.md), [`docs/index.html`](docs/index.html)):
+  - AI 모델을 다운로드하지 않은 `0 GB` 초기 상태에서도 빈 화면의 **`샘플 체험 (0 GB)`**(`#emptyDemoBtn`) 클릭 또는 기존 한/영 `.smi`/`.srt` 사이드카 포함 로컬 영상 열기 시 모델 설치 모달에 막히지 않고 즉시 이중 자막 오버레이·문장 클릭 이동·인라인 번역 교정·`A-B` 쉐도잉을 체험할 수 있도록 `GET /api/media/demo-sample` 및 사이드카 프리체크 우회를 추가했습니다.
+  - 개인정보·OS 크롬을 배제하고 순수 앱 영역만 담은 실제 워크플로우 GIF(`docs/images/demo-workflow.gif`)를 생성해 다국어 `README`와 GitHub Pages 히어로 섹션에 반영했습니다.
+
 ### 개선 (Improved)
 - **영문 UI(`SnapI18n`) HUD·팝오버·메뉴 전수 보완 & 미디어 세션 경계 모듈화** ([`ui/index.html`](ui/index.html), [`ui/modules/i18n.js`](ui/modules/i18n.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`tests/test_review_p1_p2_ui.cjs`](tests/test_review_p1_p2_ui.cjs)):
   - 상단 빠른 설정·더보기·내보내기 메뉴와 스테이지 자막·더빙·배속 팝오버, 기본 HUD 1·2단 컨트롤까지 `ko`/`en` `data-i18n*` 키 `118`종을 전수 보완하고 HTML-사전 정합성 자동 테스트를 추가했습니다.
