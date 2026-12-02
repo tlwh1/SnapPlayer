@@ -1160,7 +1160,8 @@
       const video = getVideo();
       const isMuted = Boolean(video?.muted);
       const masterVol = Number.isFinite(Number(video?.volume)) ? Number(video.volume) : 1;
-      const shouldDuck = Boolean(enabled && ducked);
+      // 실시간 보컬 제거 중에는 이미 원음 보컬을 억제하므로 더빙 중 원음 감쇠(덕킹)를 이중 적용하지 않는다
+      const shouldDuck = Boolean(enabled && ducked && !realtimeCancel);
       const duckScale = shouldDuck ? Math.max(0, Math.min(1, duckLevel)) : 1;
       const now = ctx.currentTime;
       const tau = immediate ? 0.005 : shouldDuck ? 0.045 : 0.14;

@@ -6,7 +6,7 @@
   <title>SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
-  <link rel="stylesheet" href="/static/style.css?v=20261202_7">
+  <link rel="stylesheet" href="/static/style.css?v=20261202_8">
   <link rel="stylesheet" href="/static/channel-library.css?v=11">
 </head>
 <body>
@@ -511,7 +511,7 @@
                         <span class="tts-mixer-caret" aria-hidden="true">▾</span>
                       </button>
                     </div>
-                    <label class="cp-tts-bgm-toggle" title="원음 보컬만 제거하고 배경음·효과음(BGM/SFX)을 유지한 채 AI 더빙합니다">
+                    <label class="cp-tts-bgm-toggle" title="원음 보컬을 제거해 보컬 충돌이 없으므로 더빙 중에도 배경음(BGM/SFX)을 줄이지 않고 100% 그대로 유지합니다">
                       <input id="liveHudTtsPreserveBgmChk" type="checkbox">
                       <span>원음 보컬 제거 · BGM 유지</span>
                     </label>
@@ -1060,7 +1060,7 @@
           <span>200% 최대</span>
         </div>
       </div>
-      <div class="tts-mixer-channel">
+      <div id="liveTtsDuckingChannel" class="tts-mixer-channel">
         <div class="tts-channel-top">
           <span class="tts-channel-label">
             <span class="tts-channel-dot is-orig"></span>
@@ -1070,8 +1070,8 @@
           <span id="liveTtsDuckingVal" class="tts-channel-val is-orig">15%</span>
         </div>
         <div class="tts-bgm-mode-switch" role="group" aria-label="원음 처리 방식 선택">
-          <button type="button" class="tts-bgm-mode-btn is-active" data-bgm-mode="original" aria-pressed="true" title="원음 목소리와 배경음을 함께 줄여 들려줍니다">원음 포함</button>
-          <button type="button" class="tts-bgm-mode-btn" data-bgm-mode="bgm_only" aria-pressed="false" title="원음 보컬을 제거하고 배경음·효과음(BGM/SFX)만 유지합니다">보컬 제거 · BGM만</button>
+          <button type="button" class="tts-bgm-mode-btn is-active" data-bgm-mode="original" aria-pressed="true" title="원음 목소리와 배경음이 함께 재생되므로 더빙 중 원음 크기를 줄여 보컬 겹침을 방지합니다">원음 포함</button>
+          <button type="button" class="tts-bgm-mode-btn" data-bgm-mode="bgm_only" aria-pressed="false" title="원음 보컬을 이미 제거하므로 더빙 중 배경음 감쇠(덕킹) 없이 BGM·효과음을 100% 그대로 유지합니다">보컬 제거 · BGM만</button>
         </div>
         <div id="liveTtsBgmProgressWrap" class="tts-bgm-progress-wrap hidden">
           <div class="tts-bgm-progress-head">
@@ -1082,7 +1082,7 @@
             <div id="liveTtsBgmProgressFill" class="tts-bgm-progress-fill" style="width: 0%;"></div>
           </div>
         </div>
-        <div class="tts-slider-wrap">
+        <div id="liveTtsDuckingSliderWrap" class="tts-slider-wrap">
           <input id="liveTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="더빙 중 원음 또는 배경음(BGM) 크기 (0~100%)">
         </div>
         <div class="tts-channel-scale">
@@ -1092,7 +1092,7 @@
         </div>
       </div>
     </div>
-    <div id="liveTtsMixerFoot" class="tts-mixer-foot">자막이 없는 구간에서는 원음이 자동으로 100% 복원됩니다 · 슬라이더 위 휠 미세조절</div>
+    <div id="liveTtsMixerFoot" class="tts-mixer-foot">더빙 시 원음 보컬 중복을 막기 위해 원음을 자동 감쇠하며, 자막이 없는 구간에서는 100% 복원됩니다</div>
   </div>
 
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
@@ -1426,7 +1426,7 @@
                         <span class="tts-slider-notch" title="원래 음량 100%"></span>
                       </div>
                     </div>
-                    <div class="tts-mixer-channel">
+                    <div id="settingsTtsDuckingChannel" class="tts-mixer-channel">
                       <div class="tts-channel-top">
                         <span class="tts-channel-label">
                           <span class="tts-channel-dot is-orig"></span>
@@ -1434,7 +1434,7 @@
                         </span>
                         <span id="settingsTtsDuckingVal" class="tts-channel-val is-orig">15%</span>
                       </div>
-                      <div class="tts-slider-wrap">
+                      <div id="settingsTtsDuckingSliderWrap" class="tts-slider-wrap">
                         <input id="settingsTtsDuckingRange" type="range" class="tts-mixer-range is-orig" min="0" max="100" step="5" value="15" aria-label="설정 더빙 중 원음 크기">
                       </div>
                     </div>
@@ -2371,7 +2371,7 @@
   <script src="/static/vendor/hls.min.js?v=1.7.4"></script>
   <script src="/static/player-audio.js?v=20261118_1"></script>
   <script src="/static/auto-scroll-controller.js?v=20261119_1"></script>
-  <script src="/static/tts-dubber.js?v=20261129_1"></script>
+  <script src="/static/tts-dubber.js?v=20261202_1"></script>
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
   <script src="/static/modules/core-state.js?v=20261201_1"></script>
@@ -2384,10 +2384,10 @@
   <script src="/static/modules/lexicon-modal.js?v=20261129_1"></script>
   <script src="/static/modules/saved-and-cache.js?v=20261129_1"></script>
   <script src="/static/modules/summary-modal.js?v=20261129_1"></script>
-  <script src="/static/modules/bgm-preserver.js?v=20261202_1"></script>
+  <script src="/static/modules/bgm-preserver.js?v=20261202_2"></script>
   <script src="/static/modules/clipboard-youtube.js?v=20261130_3"></script>
   <img id="recentThumbnailPreview" class="media-thumbnail-preview hidden" alt="" aria-hidden="true">
-  <script src="/static/app.js?v=20261202_6"></script>
+  <script src="/static/app.js?v=20261202_7"></script>
   <script src="/static/modules/channel-library.js?v=11"></script>
 </body>
 </html>

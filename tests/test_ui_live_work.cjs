@@ -201,6 +201,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
       fullscreenElement: null,
       webkitFullscreenElement: null,
       documentElement: makeMockElement("html"),
+      body: makeMockElement("body"),
     },
     ResizeObserver: function () { return { observe() {} }; },
     AudioContext: function () {
@@ -234,6 +235,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
     "ui/modules/dict-and-vocab.js",
     "ui/modules/saved-and-cache.js",
     "ui/modules/summary-modal.js",
+    "ui/modules/bgm-preserver.js",
     "ui/app.js",
   ];
   const rootDir = path.join(__dirname, "..");
@@ -1378,7 +1380,8 @@ test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel 
   assert.match(appJs, /"quickTtsPreserveBgmChk", "liveHudTtsPreserveBgmChk", "settingsTtsPreserveBgmChk"/);
   assert.match(appJs, /\[data-bgm-mode\]/);
 
-  // 2) bgm-preserver가 더빙 발화 상태·duckLevel에 따라 볼륨을 동적 조절하고 video.muted를 강제하지 않는지 런타임 검증
+  // 2) bgm-preserver가 보컬 제거 스템 재생 시 더빙 중 덕킹(duckLevel)을 적용하지 않고 video.volume을 그대로 유지하는지 런타임 검증
+  let createdAudioEl = null;
   const sandbox = {
     window: {},
     localStorage: { getItem: () => "1", setItem: () => {} },
@@ -1405,6 +1408,7 @@ test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel 
           play: () => { el.paused = false; return Promise.resolve(); },
           pause: () => { el.paused = true; },
         };
+        if (!createdAudioEl) createdAudioEl = el;
         return el;
       },
       body: { appendChild: () => {} },
@@ -1444,18 +1448,48 @@ test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel 
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(ctrl.isActive(), true);
     assert.equal(video.muted, false);
+    assert.ok(createdAudioEl);
+    assert.ok(Math.abs(createdAudioEl.volume - 0.8) < 0.001);
 
-    const bgmEl = sandbox.document.createElement ? null : null; // element volume은 더빙 상태 전환으로 확인
-    // speaking=false -> 90% * 0.8 = 0.72, speaking=true -> duck(0.2) * 0.8 = 0.16
+    // speaking=true 이고 duck=0.15/0.25여도 보컬이 이미 제거되었으므로 BGM 음량은 메인 음량(0.8) 그대로 유지
     speaking = true;
-    duck = 0.25;
+    duck = 0.15;
     ctrl.syncPlayback(false);
+    assert.ok(Math.abs(createdAudioEl.volume - 0.8) < 0.001);
+
     speaking = false;
     ctrl.syncPlayback(false);
+    assert.ok(Math.abs(createdAudioEl.volume - 0.8) < 0.001);
     assert.equal(video.muted, false);
   } finally {
     ctrl.destroy();
   }
+
+  // 3) 실시간 WebAudio 보컬 제거(realtimeCancel) 시에도 tts-dubber가 더빙 덕킹을 이중 적용하지 않는지 계약 확인
+  const dubberJs = fs.readFileSync(path.join(rootDir, "ui/tts-dubber.js"), "utf8");
+  assert.match(dubberJs, /const shouldDuck = Boolean\(enabled && ducked && !realtimeCancel\)/);
+
+  // 4) 믹서 UI에서 보컬 제거 켜짐 시 덕킹 슬라이더 비활성화·'미적용 · 100%'·안내 문구 전환 및 원음 복귀 시 15% 복원 검증
+  const { ctx } = bootUiRuntime();
+  const ttsChk = ctx.document.getElementById("liveTtsEnabled");
+  const duckChannel = ctx.document.getElementById("liveTtsDuckingChannel");
+  const duckRange = ctx.document.getElementById("liveTtsDuckingRange");
+  const duckVal = ctx.document.getElementById("liveTtsDuckingVal");
+  const mixerFoot = ctx.document.getElementById("liveTtsMixerFoot");
+
+  ttsChk.checked = true;
+  ctx.setPreserveBgmMode(true, { fromToggle: false });
+  assert.equal(duckRange.disabled, true);
+  assert.equal(duckRange.value, "100");
+  assert.equal(duckVal.textContent, "미적용 · 100%");
+  assert.equal(duckChannel.classList.contains("is-ducking-bypassed"), true);
+  assert.match(mixerFoot.textContent, /100% 유지/);
+
+  ctx.setPreserveBgmMode(false, { fromToggle: false });
+  assert.equal(duckRange.disabled, false);
+  assert.equal(duckRange.value, "15");
+  assert.equal(duckVal.textContent, "15%");
+  assert.equal(duckChannel.classList.contains("is-ducking-bypassed"), false);
 });
 
 test("SnapPlayerBgmPreserver handles progressive partial preview and seamless upgrade", async () => {

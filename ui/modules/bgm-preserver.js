@@ -263,10 +263,8 @@
         }
       }
 
-      const rawDuck = Number(getDuckLevel());
-      const safeDuck = Number.isFinite(rawDuck) ? Math.max(0, Math.min(1, rawDuck)) : 0.15;
-      const bgmDuckScale = isDubbingSpeaking() ? safeDuck : 0.90;
-      const targetVol = Math.max(0, Math.min(1, Number(video.volume ?? 1.0) * bgmDuckScale));
+      // 보컬 제거 스템은 이미 원음 보컬이 빠져 있으므로 더빙 중 원음 감쇠(덕킹)를 적용하지 않고 메인 음량 그대로 재생한다
+      const targetVol = Math.max(0, Math.min(1, Number(video.volume ?? 1.0)));
       if (Math.abs((audioEl.volume ?? 1.0) - targetVol) > 0.02) {
         audioEl.volume = targetVol;
       }

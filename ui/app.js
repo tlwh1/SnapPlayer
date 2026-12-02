@@ -6343,7 +6343,9 @@ function syncPreserveBgmControls() {
     chip.disabled = !ttsOn;
     chip.setAttribute("aria-pressed", String(ttsOn && wanted));
     chip.classList.remove("is-realtime", "is-partial", "is-ready", "is-error");
-    const toggleHint = wanted ? "원음 보컬 제거 끄기" : "원음 보컬 제거 켜기";
+    const toggleHint = wanted
+      ? "원음 보컬 제거 끄기 (보컬 제거 중 배경음 100% 유지)"
+      : "원음 보컬 제거 켜기 (켜면 더빙 중 배경음을 줄이지 않고 100% 유지)";
     chip.style.setProperty("--bgm-pct", "0%");
     const preparing = wanted && ttsOn && state.liveVideoPath && (phase === "separating" || phase === "partial");
     const chipLabel = !preparing ? "보컬 제거"
@@ -11172,10 +11174,19 @@ function setupLivePlayerControls() {
       const bgmPct = bgmPhase === "ready" ? 100 : Math.max(0, Math.min(100, Math.round(Number(bgmInfo.progressPct || 0))));
       const readout = el("liveTtsMixerReadout");
       if (readout) {
-        const origOrBgmLabel = bgmActive ? "AI BGM" : bgmWanted ? "실시간 BGM" : "원음";
-        readout.textContent = bgmWanted && !bgmActive
-          ? (bgmPct > 0 ? `더빙 ${dubPct}% · 실시간 BGM ${bgmPct}%` : `더빙 ${dubPct}% · 실시간 BGM`)
-          : `더빙 ${dubPct}% · ${origOrBgmLabel} ${duckPct}%`;
+        if (bgmActive) {
+          readout.textContent = `더빙 ${dubPct}% · AI BGM 유지`;
+        } else if (bgmWanted) {
+          readout.textContent = bgmPct > 0 ? `더빙 ${dubPct}% · 실시간 BGM ${bgmPct}%` : `더빙 ${dubPct}% · 실시간 BGM 유지`;
+        } else {
+          readout.textContent = `더빙 ${dubPct}% · 원음 ${duckPct}%`;
+        }
+      }
+      const mixerBtn = el("liveTtsMixerBtn");
+      if (mixerBtn) {
+        mixerBtn.title = bgmWanted
+          ? "더빙 목소리(최대 200%) 조절 · 보컬 제거 중에는 배경음(BGM) 감쇠 없이 100% 유지됩니다"
+          : "더빙 목소리(최대 200%) 및 더빙 중 원음 크기 실시간 음량 믹서";
       }
       if (el("liveTtsDuckingLabel")) {
         el("liveTtsDuckingLabel").textContent = bgmWanted ? "더빙 중 배경음(BGM)" : "더빙 중 원음";
@@ -11216,8 +11227,8 @@ function setupLivePlayerControls() {
       }
       if (el("liveTtsMixerFoot")) {
         el("liveTtsMixerFoot").textContent = bgmWanted
-          ? "원음 보컬은 제거되고 배경음(BGM/SFX)만 유지됩니다 · 더빙 없을 때는 배경음이 90% 재생됩니다"
-          : "자막이 없는 구간에서는 원음이 자동으로 100% 복원됩니다 · 슬라이더 위 휠 미세조절";
+          ? "원음 보컬이 이미 제거되어 보컬 겹침이 없으므로 더빙 중에도 배경음(BGM)을 줄이지 않고 100% 유지합니다"
+          : "더빙 시 원음 보컬 중복을 막기 위해 원음을 자동 감쇠하며, 자막이 없는 구간에서는 100% 복원됩니다";
       }
       const stageMixerBtn = el("liveStageMixerBtn");
       if (stageMixerBtn) {
@@ -11241,28 +11252,65 @@ function setupLivePlayerControls() {
         if (tag) tag.classList.toggle("hidden", !isBoost);
       });
 
+      const duckChannelTip = bgmWanted
+        ? "원음 보컬이 이미 제거되어 더빙 중 배경음 감쇠(덕킹)가 적용되지 않습니다. ('원음 포함' 선택 시 조절 가능)"
+        : "더빙이 말할 때 원음 보컬이 겹치지 않도록 원음 크기를 줄입니다. (0% 음소거 ~ 100% 유지)";
       [
-        ["liveTtsDuckingRange", "liveTtsDuckingVal"],
-        ["settingsTtsDuckingRange", "settingsTtsDuckingVal"],
-      ].forEach(([rangeId, valId]) => {
+        ["liveTtsDuckingChannel", "liveTtsDuckingSliderWrap", "liveTtsDuckingRange", "liveTtsDuckingVal"],
+        ["settingsTtsDuckingChannel", "settingsTtsDuckingSliderWrap", "settingsTtsDuckingRange", "settingsTtsDuckingVal"],
+      ].forEach(([chId, wrapId, rangeId, valId]) => {
+        const ch = el(chId);
+        const wrap = el(wrapId);
         const r = el(rangeId);
         const v = el(valId);
-        if (r) {
-          r.value = String(duckPct);
-          setRangeFill(r, duckPct, false);
+        if (ch) {
+          ch.classList.toggle("is-ducking-bypassed", bgmWanted);
+          ch.title = duckChannelTip;
         }
-        if (v) v.textContent = formatDuckPctText(duckPct);
+        if (wrap) {
+          wrap.title = duckChannelTip;
+        }
+        if (r) {
+          r.disabled = bgmWanted;
+          const displayPct = bgmWanted ? 100 : duckPct;
+          r.value = String(displayPct);
+          setRangeFill(r, displayPct, false);
+          r.title = duckChannelTip;
+        }
+        if (v) {
+          v.classList.toggle("is-bypassed", bgmWanted);
+          v.textContent = bgmWanted ? "미적용 · 100%" : formatDuckPctText(duckPct);
+          v.title = duckChannelTip;
+        }
       });
 
+      const resetBtn = el("liveTtsMixerResetBtn");
+      if (resetBtn) {
+        resetBtn.title = bgmWanted
+          ? "더빙 목소리를 권장값(130%)으로 되돌리기 (보컬 제거 중 배경음 100% 유지)"
+          : "추천 밸런스(더빙 130% · 원음 15%)로 되돌리기";
+      }
+
+      const presetTitles = {
+        dub_only: "더빙 145% · 원음 0% (더빙 음성만 듣기)",
+        balanced: "더빙 130% · 원음 15% (또렷한 더빙 + 현장감)",
+        blend: "더빙 115% · 원음 35% (원어 억양 함께 듣기)",
+        study: "더빙 100% · 원음 65% (어학 리스닝 보조)",
+      };
       document.querySelectorAll("[data-tts-preset]").forEach((btn) => {
         const key = btn.dataset.ttsPreset;
         const preset = TTS_MIXER_PRESETS[key];
         const matched = Boolean(
           preset &&
             Math.abs(preset.ttsVolume - curTtsVolume) < 0.026 &&
-            Math.abs(preset.duckLevel - curDuckLevel) < 0.026
+            (bgmWanted || Math.abs(preset.duckLevel - curDuckLevel) < 0.026)
         );
         btn.classList.toggle("is-active", matched);
+        if (preset) {
+          btn.title = bgmWanted
+            ? `더빙 ${Math.round(preset.ttsVolume * 100)}% 적용 (보컬 제거 중 배경음 100% 유지)`
+            : (presetTitles[key] || btn.title);
+        }
       });
     };
 
@@ -11395,10 +11443,12 @@ function setupLivePlayerControls() {
     });
     el("liveTtsMixerResetBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      applyTtsMixerLevels({
-        nextVolume: TTS_MIXER_DEFAULT_VOLUME,
-        nextDuck: TTS_MIXER_DEFAULT_DUCK,
-      });
+      const bgmWantedNow = Boolean(liveBgmPreserver?.isEnabled?.() && ttsChk.checked);
+      applyTtsMixerLevels(
+        bgmWantedNow
+          ? { nextVolume: TTS_MIXER_DEFAULT_VOLUME }
+          : { nextVolume: TTS_MIXER_DEFAULT_VOLUME, nextDuck: TTS_MIXER_DEFAULT_DUCK }
+      );
     });
     el("liveTtsMixerTestBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -11412,10 +11462,14 @@ function setupLivePlayerControls() {
     const bindMixerRange = (rangeId, onPct, wheelStep = null) => {
       const r = el(rangeId);
       if (!r) return;
-      r.addEventListener("input", () => onPct(Number(r.value) / 100));
+      r.addEventListener("input", () => {
+        if (r.disabled) return;
+        onPct(Number(r.value) / 100);
+      });
       r.addEventListener(
         "wheel",
         (e) => {
+          if (r.disabled) return;
           e.preventDefault();
           const step = Number(wheelStep || r.step || 5);
           const minV = Number(r.min || 0);
@@ -11440,7 +11494,12 @@ function setupLivePlayerControls() {
         e.stopPropagation();
         const preset = TTS_MIXER_PRESETS[btn.dataset.ttsPreset];
         if (!preset) return;
-        applyTtsMixerLevels({ nextVolume: preset.ttsVolume, nextDuck: preset.duckLevel });
+        const bgmWantedNow = Boolean(liveBgmPreserver?.isEnabled?.() && ttsChk.checked);
+        applyTtsMixerLevels(
+          bgmWantedNow
+            ? { nextVolume: preset.ttsVolume }
+            : { nextVolume: preset.ttsVolume, nextDuck: preset.duckLevel }
+        );
       });
     });
 

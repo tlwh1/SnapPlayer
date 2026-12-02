@@ -10790,6 +10790,28 @@ body:not(.desktop-app) .player-grid.is-stacked .live-summary-wrap {
   border-color: rgb(var(--violet-400-rgb) / 0.36);
 }
 
+.tts-channel-val.is-orig.is-bypassed {
+  color: var(--green-200);
+  background: rgb(var(--green-500-rgb) / 0.14);
+  border-color: rgb(var(--green-400-rgb) / 0.36);
+}
+
+.tts-mixer-channel.is-ducking-bypassed .tts-slider-wrap,
+.tts-mixer-channel.is-ducking-bypassed .tts-channel-scale {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.tts-mixer-range:disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.7);
+}
+
+.tts-mixer-range:disabled::-webkit-slider-thumb {
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
 .tts-slider-wrap {
   position: relative;
   display: flex;
