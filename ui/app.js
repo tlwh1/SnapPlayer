@@ -15617,6 +15617,8 @@ window.__snapDevReloadNotice = (message, opts = {}) => {
   if (!raw) return;
   const text = raw === "기존 창에서 서버를 다시 시작합니다."
     ? _tr("devReload.serverRestarting", raw)
+    : raw === "코드를 적용하지 못했습니다. 다시 실행해 주세요."
+    ? _tr("devReload.cancelApplyFail", raw)
     : raw;
   console.info(_tr("devReload.noticeTitle", "코드 새로고침"), text);
   if (typeof showToast === "function") {
@@ -15707,7 +15709,7 @@ window.__snapVerifyDevReloadPayload = (payload, runtime) => {
     ? tr("devReload.bodyServerOnly", payload.message || "서버를 재시작해 백엔드 최신 코드를 적용했습니다.")
     : payload.uiChanged
     ? tr("devReload.bodyUiOnly", payload.message || "화면 코드를 새로 불러와 UI 변경을 적용했습니다.")
-    : (payload.message || tr("devReload.bodyNoChange", "변경된 파일이 없어 현재 화면만 초기화했습니다."));
+    : tr("devReload.bodyNoChange", payload.message || "변경된 파일이 없어 현재 화면만 초기화했습니다.");
   if (payload.launcherChanged) {
     return {
       title: tr("devReload.launcherTitle", "화면 갱신 · 런처 재시작 필요"),

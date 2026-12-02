@@ -915,6 +915,8 @@
     "devReload.bodyServerOnly": "서버를 재시작해 백엔드 최신 코드를 적용했습니다.",
     "devReload.bodyUiOnly": "화면 코드를 새로 불러와 UI 변경을 적용했습니다.",
     "devReload.bodyNoChange": "변경된 파일이 없어 현재 화면만 초기화했습니다.",
+    "devReload.serverRestarting": "기존 창에서 서버를 다시 시작합니다.",
+    "devReload.cancelApplyFail": "코드를 적용하지 못했습니다. 다시 실행해 주세요.",
 
     "shutdown.doneTitle": "안전 종료 완료",
     "shutdown.runningTitle": "SnapPlayer 안전 종료 중…",

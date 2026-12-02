@@ -840,6 +840,20 @@ test("English UI dynamic sync keeps zero Korean leakage, and media-session handl
   assert.equal(devVerdict.title, "Code Update Confirmed");
   assert.equal(/[\uAC00-\uD7A3]/.test(devVerdict.body), false);
   assert.match(devVerdict.body, /UI 437e75 · Server e980a2 · PID 37056/);
+  const noChangeVerdict = ctx.window.__snapVerifyDevReloadPayload(
+    {
+      message: "변경된 파일이 없어 현재 화면만 초기화했습니다.",
+      uiChanged: false,
+      serverChanged: false,
+      launcherChanged: false,
+      nextUiRev: "437e75ab",
+      nextServerRev: "e980a2cd",
+    },
+    { pid: 37056, ui_rev: "437e75ab", server_rev: "e980a2cd", server_restart_needed: false }
+  );
+  assert.equal(noChangeVerdict.title, "Code Update Confirmed");
+  assert.equal(/[\uAC00-\uD7A3]/.test(noChangeVerdict.body), false);
+  assert.match(noChangeVerdict.body, /No changed files detected; refreshed current view\./);
   assert.equal(ctx.SnapI18n.tr("dialog.ok", "확인"), "OK");
   assert.equal(ctx.SnapI18n.tr("toast.resetSettingsTitle", "플레이어 설정 초기화"), "Player Settings Reset");
   assert.equal(ctx.SnapI18n.tr("mod.sumCopyTitle", "요약 복사 완료"), "Summary Copied");

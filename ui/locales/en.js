@@ -915,6 +915,8 @@
     "devReload.bodyServerOnly": "Restarted server with the latest backend code.",
     "devReload.bodyUiOnly": "Reloaded UI assets with the latest changes.",
     "devReload.bodyNoChange": "No changed files detected; refreshed current view.",
+    "devReload.serverRestarting": "Restarting the server in the existing window...",
+    "devReload.cancelApplyFail": "Failed to apply code update. Please try again.",
 
     "shutdown.doneTitle": "Shutdown Complete",
     "shutdown.runningTitle": "Safely Shutting Down SnapPlayer…",
