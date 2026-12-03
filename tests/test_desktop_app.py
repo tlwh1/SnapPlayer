@@ -6,6 +6,8 @@ from copy import deepcopy
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
+
+import pytest
 from fastapi.testclient import TestClient
 
 import desktop_app
@@ -130,6 +132,72 @@ def test_window_bridge_state_and_fullscreen_toggle(monkeypatch, tmp_path: Path) 
 
     bridge.minimize()
     assert session.window.minimized is True
+
+
+@pytest.mark.parametrize("previous_state", ["Normal", "Maximized"])
+def test_youtube_fullscreen_fills_client_and_restores_docked_view(monkeypatch, tmp_path: Path, previous_state: str) -> None:
+    def rect(x, y, width, height):
+        return SimpleNamespace(X=x, Y=y, Width=width, Height=height)
+
+    class Child:
+        Visible = True
+        Bounds = rect(40, 160, 1200, 680)
+
+        def SetBounds(self, *bounds):
+            self.Bounds = rect(*bounds)
+
+        def BringToFront(self):
+            pass
+
+        def Focus(self):
+            self.focused = True
+
+    class Host:
+        WindowState = previous_state
+        ClientSize = rect(0, 0, 1280, 860)
+        Handle = SimpleNamespace(ToInt64=lambda: 0)
+        is_fullscreen = False
+        toggles = 0
+
+        def toggle_fullscreen(self):
+            self.toggles += 1
+            self.is_fullscreen = not self.is_fullscreen
+            self.WindowState = "Maximized" if self.is_fullscreen else "Normal"
+            self.ClientSize = rect(0, 0, 2560, 1440) if self.is_fullscreen else rect(0, 0, 1280, 860)
+
+    host, child = Host(), Child()
+    session = desktop_app.DesktopAppSession(window_state_path=tmp_path / "window_state.json")
+    session.window = SimpleNamespace(native=host)
+    session._yt_home_ctrl = child
+    session._yt_home_visible = True
+    session._yt_home_ready = True
+    script_calls = []
+    session._yt_home_core = SimpleNamespace(ContainsFullScreenElement=True, ExecuteScriptAsync=script_calls.append)
+    monkeypatch.setattr(session, "persist_window_state", lambda: True)
+    monkeypatch.setattr(desktop_app.sys, "platform", "win32")
+
+    assert session._set_youtube_home_fullscreen(host, True) is True
+    assert desktop_app._rect_bounds(child.Bounds) == (0, 0, 2560, 1440)
+    assert child.focused
+    session.sync_youtube_home_browser({"visible": False})
+    assert child.Visible and host.is_fullscreen
+    assert desktop_app.WindowBridge(session).set_fullscreen(False) == {"fullscreen": True}
+
+    session.sync_youtube_home_browser({
+        "visible": True,
+        "x": 30, "y": 100, "width": 2470, "height": 1300,
+        "viewportWidth": 2560, "viewportHeight": 1440,
+    })
+    assert session._set_youtube_home_fullscreen(host, False) is False
+    assert desktop_app._rect_bounds(child.Bounds) == (40, 160, 1200, 680)
+    assert host.WindowState == previous_state
+    assert host.toggles == 2
+
+    assert session._set_youtube_home_fullscreen(host, True) is True
+    session.sync_youtube_home_browser({"visible": False, "exitFullscreen": True})
+    assert not host.is_fullscreen and not child.Visible
+    assert host.WindowState == previous_state
+    assert len(script_calls) == 1 and "document.exitFullscreen()" in script_calls[0]
 
 
 def test_desktop_persistent_profile_and_takeover_flag(tmp_path: Path) -> None:
@@ -508,9 +576,121 @@ def test_youtube_home_url_filter_and_rect_scaling() -> None:
     assert desktop_app._encode_png_data_url(b"abc") == "data:image/png;base64,YWJj"
 
 
-def test_youtube_home_dispatch_deduplicates_and_preserves_main_control_lookup(tmp_path: Path) -> None:
-    """메인 WebView2 탐색 시 자식 YouTube 컨트롤을 건너뛰고 재생 핸드오프를 중복 실행하지 않습니다."""
-    import threading
+def test_youtube_webview_filters_ad_requests_without_blocking_video(monkeypatch) -> None:
+    sdk = ModuleType("Microsoft.Web.WebView2.Core")
+    sdk.CoreWebView2WebResourceContext = SimpleNamespace(All="all contexts")
+    sdk.CoreWebView2WebResourceRequestSourceKinds = SimpleNamespace(All="all sources")
+    monkeypatch.setitem(sys.modules, sdk.__name__, sdk)
+    dotnet_io = ModuleType("System.IO")
+    dotnet_io.MemoryStream = lambda content: content
+    dotnet_text = ModuleType("System.Text")
+    dotnet_text.Encoding = SimpleNamespace(UTF8=SimpleNamespace(GetBytes=lambda value: value.encode("utf-8")))
+    monkeypatch.setitem(sys.modules, dotnet_io.__name__, dotnet_io)
+    monkeypatch.setitem(sys.modules, dotnet_text.__name__, dotnet_text)
+
+    class ResourceRequested:
+        def __iadd__(self, callback):
+            self.callback = callback
+            return self
+
+    rules = []
+    core = SimpleNamespace(
+        AddWebResourceRequestedFilter=lambda *args: rules.append(args),
+        WebResourceRequested=ResourceRequested(),
+        Environment=SimpleNamespace(CreateWebResourceResponse=lambda *args: args),
+    )
+    enabled = True
+    desktop_app._install_youtube_ad_request_filter(core, lambda: enabled)
+    assert ("*://*.doubleclick.net/*", "all contexts", "all sources") in rules
+    assert ("*://www.youtube.com/pagead/*", "all contexts", "all sources") in rules
+    assert ("*://*", "all contexts", "all sources") not in rules
+
+    ad_urls = [
+        "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/",
+        "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+        "https://www.googleadservices.com/pagead/conversion/123/",
+        "https://www.youtube.com/pagead/adview?id=123",
+        "https://www.youtube.com/api/stats/ads?ver=2",
+        "https://youtubei.googleapis.com/youtubei/v1/player/ad_break?prettyPrint=false",
+    ]
+    content_urls = [
+        "https://www.youtube.com/watch?v=abc12345678",
+        "https://www.youtube.com/youtubei/v1/player",
+        "https://www.youtube.com/youtubei/v1/get_watch",
+        "https://www.youtube.com/api/stats/watchtime?v=abc12345678",
+        "https://www.youtube.com/api/stats/ads-elsewhere",
+        "https://rr1---sn.googlevideo.com/videoplayback?id=123",
+        "https://i.ytimg.com/vi/abc12345678/hqdefault.jpg",
+        "https://example.org/?url=https://ad.doubleclick.net/pagead/",
+        "https://googleadservices.com.example.org/pagead/",
+    ]
+    for url in ad_urls + content_urls:
+        args = SimpleNamespace(Request=SimpleNamespace(Uri=url), Response=None)
+        core.WebResourceRequested.callback(core, args)
+        if "/player/ad_break?" in url:
+            assert args.Response == (b"{}", 200, "OK", "Content-Type: application/json\r\nCache-Control: no-store")
+        elif url in ad_urls:
+            assert args.Response == (None, 204, "No Content", "Cache-Control: no-store")
+        else:
+            assert args.Response is None
+    enabled = False
+    args = SimpleNamespace(Request=SimpleNamespace(Uri=ad_urls[-1]), Response=None)
+    core.WebResourceRequested.callback(core, args)
+    assert args.Response is None
+
+
+def test_youtube_ad_filter_retry_keeps_current_child_and_rolls_forward_on_registration(monkeypatch, tmp_path: Path) -> None:
+    system = ModuleType("System")
+    system.Action = lambda handler: handler
+    monkeypatch.setitem(sys.modules, "System", system)
+    loaded = []
+    added = []
+    removed = []
+    completions = []
+
+    def register(script):
+        added.append(script)
+        return SimpleNamespace(
+            IsFaulted=False, IsCanceled=False, Result=f"script-{len(added)}",
+            GetAwaiter=lambda: SimpleNamespace(OnCompleted=completions.append),
+        )
+
+    core = SimpleNamespace(
+        Source="https://www.youtube.com/watch?v=abc12345678",
+        AddScriptToExecuteOnDocumentCreatedAsync=register,
+        RemoveScriptToExecuteOnDocumentCreated=removed.append,
+        Reload=lambda: loaded.append(core.Source),
+    )
+    session = desktop_app.DesktopAppSession(window_state_path=tmp_path / "window-state.json")
+    session._yt_home_core = core
+    session._yt_home_ready = True
+    session._yt_home_script_id = "original"
+    monkeypatch.setattr(session, "_run_on_ui_thread", lambda handler: handler(None))
+
+    session.youtube_home_command("toggle_ad_filter")
+    session.youtube_home_command("toggle_ad_filter")
+    assert len(added) == 1 and added[0].startswith("window.__snapYoutubeDisableAdFilter = true;")
+    assert not loaded and not removed
+    completions.pop()()
+    assert loaded == [core.Source] and removed == ["original"]
+    assert session._yt_home_core is core
+    assert session.get_youtube_home_state()["adFilterEnabled"] is False
+
+    session.youtube_home_command("toggle_ad_filter")
+    core.Source = "https://www.youtube.com/watch?v=late0000000"
+    completions.pop()()
+    assert len(loaded) == 1 and removed[-1] == "script-2"
+    assert session.get_youtube_home_state()["adFilterEnabled"] is False
+
+    session.youtube_home_command("toggle_ad_filter")
+    assert added[-1] == desktop_app._YT_HOME_INJECT_JS
+    completions.pop()()
+    assert loaded[-1] == core.Source and removed[-1] == "script-1"
+    assert session.get_youtube_home_state()["adFilterEnabled"] is True
+
+
+def test_youtube_home_playback_uses_child_and_preserves_main_control_lookup(tmp_path: Path) -> None:
+    import json
     import desktop_app
 
     session = desktop_app.DesktopAppSession(window_state_path=tmp_path / "win_state.json")
@@ -535,22 +715,91 @@ def test_youtube_home_dispatch_deduplicates_and_preserves_main_control_lookup(tm
     found = session._find_main_webview_control(_Native())
     assert found is not None and found.Tag == "main"
 
-    eval_scripts: list[str] = []
-    done = threading.Event()
+    scripts: list[str] = []
+    snapshot = {"id": "dQw4w9WgXcQ", "seconds": 754.25, "playing": False}
 
-    class _Window:
-        def evaluate_js(self, script: str):
-            eval_scripts.append(script)
-            done.set()
+    class _Task:
+        Result = json.dumps(snapshot)
 
-    session.window = _Window()
+        def Wait(self, timeout: int) -> bool:
+            return timeout > 0
+
+    class _Core:
+        def ExecuteScriptAsync(self, script: str) -> _Task:
+            scripts.append(script)
+            return _Task()
+
+    session._run_on_ui_thread = lambda callback: callback(_Native())
+    assert session.youtube_home_playback("restore", {**snapshot, "seconds": float("nan")}) is None
+    assert session.youtube_home_playback("restore", {**snapshot, "requestId": "invalid token!"}) is None
+    assert session.youtube_home_playback("restore", {**snapshot, "requestId": "yt-1"}) is True
+    assert session._yt_home_pending_playback == {**snapshot, "requestId": "yt-1"}
+    assert session._yt_home_pending_url == "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=754s"
+    session.youtube_home_playback("pause", {"requestId": "yt-1"})
+    assert session._yt_home_pending_playback is None
+    assert session.youtube_home_playback("restore", {**snapshot, "requestId": "yt-1"}) is False
+    session._yt_home_core = _Core()
+    assert session.youtube_home_playback("capture", {"id": snapshot["id"]}) == snapshot
+    assert scripts == ['window.__snapYoutubePlayback?.("capture", {"id": "dQw4w9WgXcQ"})']
+
+
+def test_youtube_home_state_versions_native_updates() -> None:
+    session = desktop_app.DesktopAppSession()
+    old = session.get_youtube_home_state()
+    with session._yt_home_lock:
+        session._update_youtube_home_state_locked(url="https://www.youtube.com/watch?v=abc12345678", ready=True)
+    current = session.get_youtube_home_state()
+    assert current["revision"] > old["revision"]
+    assert current["url"].endswith("abc12345678")
+    assert old["ready"] is False and current["ready"] is True
+    with session._yt_home_lock:
+        session._update_youtube_home_state_locked(ready=True)
+    assert session.get_youtube_home_state()["revision"] == current["revision"]
+
+
+def test_youtube_home_recovers_top_level_renderer_and_releases_failed_child(monkeypatch) -> None:
+    session = desktop_app.DesktopAppSession()
+    calls = []
+    child = SimpleNamespace(Visible=True, Dispose=lambda: calls.append("dispose"))
+    native = SimpleNamespace(Controls=SimpleNamespace(Remove=lambda ctrl: calls.append(("remove", ctrl))))
+    session._yt_home_ctrl = child
+    session._yt_home_core = SimpleNamespace(Reload=lambda: calls.append("reload"))
+    session._yt_home_ready = True
     session._yt_home_visible = True
-    assert session._dispatch_youtube_home_video("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is True
-    # 0.45초 이내 동일 영상 중복 전달은 무시되어야 함
-    assert session._dispatch_youtube_home_video("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is True
-    assert session._dispatch_youtube_home_video("https://www.youtube.com/feed/subscriptions") is False
-    assert session._yt_home_visible is False
-    assert done.wait(timeout=2.0)
-    assert len(eval_scripts) == 1
-    assert "__snapHandleEmbeddedYoutubeVideo" in eval_scripts[0]
-    assert "dQw4w9WgXcQ" in eval_scripts[0]
+    monkeypatch.setattr(session, "_push_youtube_home_event", lambda name, payload: calls.append((name, payload)))
+    session._recover_youtube_home_browser(native, child, "RenderProcessExited")
+    assert calls[-1] == "reload"
+    assert session._yt_home_recovering and not child.Visible
+    assert session.get_youtube_home_state()["ready"] is False
+    assert session._yt_home_ctrl is child
+
+    session._recover_youtube_home_browser(native, child, "BrowserProcessExited")
+    assert ("remove", child) in calls and "dispose" in calls
+    assert session._yt_home_ctrl is None and session._yt_home_core is None
+    assert not session._yt_home_initializing and not session._yt_home_recovering
+    assert session.get_youtube_home_state()["errorCode"] == "webview_process_failed"
+    count = len(calls)
+    session._recover_youtube_home_browser(native, child, "RenderProcessExited")
+    assert len(calls) == count
+
+
+def test_youtube_home_state_skips_duplicate_revision_pushes(monkeypatch) -> None:
+    session = desktop_app.DesktopAppSession()
+    pushed: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(session, "_push_youtube_home_event", lambda name, payload: pushed.append((name, payload)))
+
+    session._push_youtube_home_state()
+    assert len(pushed) == 1
+    session._push_youtube_home_state()
+    assert len(pushed) == 1
+
+    with session._yt_home_lock:
+        session._update_youtube_home_state_locked(ready=False)  # no-op change
+    session._push_youtube_home_state()
+    assert len(pushed) == 1
+
+    with session._yt_home_lock:
+        session._update_youtube_home_state_locked(ready=True)
+    session._push_youtube_home_state()
+    assert len(pushed) == 2
+    assert pushed[-1][1]["ready"] is True

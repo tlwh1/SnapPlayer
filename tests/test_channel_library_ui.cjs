@@ -85,10 +85,11 @@ function makeNode(tagName, id = "") {
   return node;
 }
 
-function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, stateOverride = null } = {}) {
+function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, stateOverride = null, resolveMetadata } = {}) {
   const storeMap = new Map(Object.entries(initialStorage || {}));
   const elementsById = new Map();
   const playedPaths = [];
+  const toasts = [];
 
   for (const id of [
     "youtubeHomeView",
@@ -96,17 +97,20 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     "liveMediaMetaAvatar",
     "liveMediaMetaText",
     "openYoutubeExplore",
+    "resumeInYoutubeBtn",
+    "resumeInSnapPlayerBtn",
     "emptyYoutubeBtn",
     "liveVideo",
     "livePairedAudio",
     "liveVideoStage",
     "settingsModal",
+    "playerDownloadsModal",
     "playerOpenMenu",
     "tabPlayerBtn",
   ]) {
     const tag = id.endsWith("Btn") || id === "liveMediaMetaAvatar" || id === "openYoutubeExplore" ? "button" : "div";
     const n = makeNode(tag, id);
-    if (["settingsModal", "playerOpenMenu", "youtubeHomeView"].includes(id)) {
+    if (["settingsModal", "playerDownloadsModal", "playerOpenMenu", "youtubeHomeView"].includes(id)) {
       n.classList.add("hidden");
     }
     elementsById.set(id, n);
@@ -130,7 +134,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
   const homeTipEl = makeNode("span");
   const homeFallback = makeNode("div");
   const homeFallbackMsg = makeNode("p");
-  const homeActionButtons = ["player", "back", "forward", "reload", "home", "subscriptions", "open_external"].map((act) => {
+  const homeActionButtons = ["player", "back", "forward", "reload", "home", "subscriptions", "open_external", "toggle_ad_filter"].map((act) => {
     const b = makeNode("button");
     b.setAttribute("data-home-action", act);
     return b;
@@ -148,6 +152,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     '[data-home-action="player"]': [homeActionButtons[0]],
     '[data-home-action="back"]': [homeActionButtons[1]],
     '[data-home-action="forward"]': [homeActionButtons[2]],
+    '[data-home-action="toggle_ad_filter"]': [homeActionButtons.at(-1)],
   };
 
   let profileMenu = null;
@@ -200,6 +205,8 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     clearTimeout,
     URL,
     URLSearchParams,
+    AbortController,
+    formatClock: (seconds) => String(seconds),
     state: {
       mode: "player",
       liveVideoPath: "",
@@ -211,10 +218,14 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     },
     closeAllToolbarDropdowns() {},
     isYouTubeUrl: (u) => String(u || "").includes("youtube.com"),
-    loadAndStartLiveVideo: (url) => {
+    resolveYouTubeMetadata: resolveMetadata || (async () => ({ title: "Video" })),
+    cancelFirstDubPlaybackGate() {},
+    showToast(message) { toasts.push(message); },
+    loadAndStartLiveVideo: (url, opts) => {
+      sandbox.window.__snapYoutubeHome.leave();
       sandbox.state.liveVideoPath = url;
-      playedPaths.push(url);
-      return Promise.resolve();
+      playedPaths.push({ url, snapshot: { ...opts.youtubePlayback } });
+      return Promise.resolve(true);
     },
   };
 
@@ -239,13 +250,14 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     profileMenu,
     externalOpened,
     playedPaths,
+    toasts,
     sandboxWindow: sandbox.window,
     sandboxDocument: sandbox.document,
     state: sandbox.state,
   };
 }
 
-test("inline YouTube Home stage toggles with player, hides on overlays, plays clicked video, and jumps to channel", async () => {
+test("inline YouTube keeps native navigation and transfers position in both directions on request", async () => {
   const bridgeCalls = [];
   const bridgeCommands = [];
   const homeState = {
@@ -275,6 +287,12 @@ test("inline YouTube Home stage toggles with player, hides on overlays, plays cl
     },
   };
 
+  const snapshot = { id: "abc12345678", seconds: 754.25, playing: false };
+  const playbackCalls = [];
+  pywebviewApi.youtube_home_playback = async (action, payload) => {
+    playbackCalls.push([action, payload && { ...payload }]);
+    return action === "capture" ? snapshot : true;
+  };
   const h = loadInlineYoutubeHarness({ pywebviewApi });
 
   // 1) 초기 기본값(player)에서는 플레이어 대기 화면 유지
@@ -293,24 +311,46 @@ test("inline YouTube Home stage toggles with player, hides on overlays, plays cl
   assert.ok(bridgeCalls.some((p) => p.visible === true && p.x === 41 && p.y === 97 && p.width === 920 && p.height === 610));
 
   // 3) 드롭다운/모달 열림 시 preserveSnapshot=true 와 함께 WebView2 숨김 + 스냅샷 배경 유지 후 닫히면 복귀(비동기 완료 뒤 스냅샷 제거)
-  h.elementsById.get("settingsModal").classList.remove("hidden");
+  h.elementsById.get("playerDownloadsModal").classList.remove("hidden");
   h.sandboxWindow.__snapYoutubeHome.sync();
   assert.deepEqual({ ...bridgeCalls[bridgeCalls.length - 1] }, { visible: false, preserveSnapshot: true });
   assert.equal(h.sandboxWindow.__snapSetYoutubeHomeSnapshot("data:image/png;base64,ZmFrZQ=="), true);
   assert.equal(h.homeSnapshotEl.classList.contains("hidden"), false);
-  h.elementsById.get("settingsModal").classList.add("hidden");
+  h.elementsById.get("playerDownloadsModal").classList.add("hidden");
   h.sandboxWindow.__snapYoutubeHome.sync();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, true);
   assert.equal(h.homeSnapshotEl.classList.contains("hidden"), true);
 
-  // 4) 영상 클릭 콜백 시 탐색 뷰를 숨기고 SnapPlayer 플레이어에서 즉시 재생
-  h.sandboxWindow.__snapHandleEmbeddedYoutubeVideo("https://www.youtube.com/watch?v=abc12345678");
+  const url = "https://www.youtube.com/watch?v=abc12345678";
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, title: "Video" });
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
+  assert.deepEqual(h.playedPaths, []);
+  const aiBtn = h.elementsById.get("resumeInSnapPlayerBtn");
+  assert.equal(aiBtn.classList.contains("hidden"), false);
+  await aiBtn.listeners.get("click")[0]();
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
   assert.equal(h.playerGrid.classList.contains("is-youtube-home"), false);
-  assert.equal(h.state._openedFromYoutubeHome, true);
-  assert.deepEqual(h.playedPaths, ["https://www.youtube.com/watch?v=abc12345678"]);
+  assert.deepEqual(h.playedPaths, [{ url, snapshot }]);
   assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, false);
+
+  const youtubeBtn = h.elementsById.get("resumeInYoutubeBtn");
+  h.sandboxWindow.__snapYoutubeHome.syncPlaybackControls();
+  assert.equal(youtubeBtn.classList.contains("hidden"), false);
+  h.liveVideo.currentTime = 848.5;
+  h.liveVideo.paused = false;
+  const returning = youtubeBtn.listeners.get("click")[0]();
+  assert.equal(h.liveVideo.paused, true);
+  const [action, { requestId, ...target }] = playbackCalls.at(-1);
+  assert.equal(action, "restore");
+  assert.deepEqual(target, { id: snapshot.id, seconds: 848.5, playing: true });
+  await Promise.resolve();
+  h.sandboxWindow.__snapYoutubeRestoreResult({ requestId: "stale", result: "unavailable" });
+  assert.match(h.homeTipEl.textContent, /복원하는 중/);
+  h.sandboxWindow.__snapYoutubeRestoreResult({ requestId, result: "restored" });
+  await returning;
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
+  h.sandboxWindow.__snapYoutubeHome.leave();
 
   // 5) 시청 중 상단 'YouTube 홈' 버튼 클릭 시 영상 일시정지 후 이전 탐색 화면 복귀, '영상으로' 복귀 시 이어재생
   h.liveVideo.paused = false;
@@ -322,7 +362,9 @@ test("inline YouTube Home stage toggles with player, hides on overlays, plays cl
 
   const backToPlayerBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "player");
   backToPlayerBtn.onclick();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.equal(bridgeCalls.at(-1).exitFullscreen, true);
   assert.equal(h.liveVideo.paused, false);
 
   // 6) 채널 아바타 메뉴에서 'SnapPlayer에서 채널 열기' 선택 시 인앱 YouTube 홈으로 채널 URL 이동
@@ -339,6 +381,502 @@ test("inline YouTube Home stage toggles with player, hides on overlays, plays cl
     action: "navigate",
     url: "https://www.youtube.com/@Fireship",
   });
+});
+
+test("canceling handoff aborts preparation and resumes the YouTube video", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const snapshot = { id, seconds: 42.75, playing: true };
+  const calls = [];
+  let requestSignal;
+  const h = loadInlineYoutubeHarness({
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { url, ready: true }; },
+      async youtube_home_playback(action, payload) {
+        calls.push([action, payload && { ...payload }]);
+        return action === "capture" ? snapshot : true;
+      },
+    },
+    resolveMetadata(_url, _quality, { signal }) {
+      requestSignal = signal;
+      return new Promise((resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    },
+  });
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url });
+  const action = h.elementsById.get("resumeInSnapPlayerBtn").listeners.get("click")[0];
+  const preparing = action();
+  await new Promise((resolve) => setImmediate(resolve));
+  await action();
+  await preparing;
+  assert.equal(requestSignal.aborted, true);
+  assert.deepEqual(calls, [["capture", { id }], ["restore", snapshot]]);
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
+  assert.deepEqual(h.playedPaths, []);
+});
+
+test("a delayed native navigation update leaves the active video handoff intact", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  let finishMetadata;
+  const h = loadInlineYoutubeHarness({
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { revision: 1, ready: true }; },
+      async youtube_home_playback(action) {
+        return action === "capture" ? { id, seconds: 11, playing: true } : true;
+      },
+    },
+    resolveMetadata: () => new Promise((resolve) => { finishMetadata = resolve; }),
+  });
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 3, url, ready: true });
+  const opening = h.elementsById.get("resumeInSnapPlayerBtn").listeners.get("click")[0]();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 2, url: "https://www.youtube.com/watch?v=older123456" });
+  assert.equal(h.homeUrlEl.textContent, url);
+  assert.match(h.homeTipEl.textContent, /11에서/);
+  finishMetadata({ title: "Current" });
+  await opening;
+  assert.equal(h.playedPaths[0].url, url);
+});
+
+test("an unsuccessful YouTube restore returns to the previously playing SnapPlayer video", async () => {
+  let requestId;
+  const url = "https://www.youtube.com/watch?v=abc12345678";
+  const h = loadInlineYoutubeHarness({
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { revision: 1, ready: true, url }; },
+      async youtube_home_playback(action, target) {
+        if (action === "restore") requestId = target.requestId;
+        return true;
+      },
+    },
+    stateOverride: { liveVideoPath: url },
+  });
+  h.liveVideo.paused = false;
+  h.liveVideo.currentTime = 42;
+  const returning = h.elementsById.get("resumeInYoutubeBtn").listeners.get("click")[0]();
+  h.sandboxWindow.__snapYoutubeRestoreResult({ requestId, result: "autoplayBlocked" });
+  await returning;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.equal(h.liveVideo.paused, false);
+  assert.equal(h.liveVideo.currentTime, 42);
+  assert.match(h.toasts[0], /자동 재생이 차단/);
+});
+
+test("injected YouTube playback reads only the active content video and confirms actual restoration", async () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const inject = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+  const id = "abc12345678";
+  const source = new URL(`https://www.youtube.com/watch?v=${id}`);
+  const history = { pushState() {} };
+  const originalPushState = history.pushState;
+  let isLive = false;
+  let isAd = false;
+  let keydown;
+  let exits = 0;
+  let autoplayBlocked = false;
+  const messages = [];
+  const video = {
+    paused: false, ended: false, currentTime: 123.45, duration: 150, readyState: 1,
+    pause() { this.paused = true; },
+    play() {
+      if (autoplayBlocked) return Promise.reject(new Error("autoplay blocked"));
+      this.paused = false;
+      return Promise.resolve();
+    },
+  };
+  const sandbox = {
+    window: { addEventListener() {}, chrome: { webview: { postMessage(message) { messages.push({ ...message }); } } } },
+    location: source,
+    history,
+    document: {
+      addEventListener(name, listener) { if (name === "keydown") keydown = listener; },
+      fullscreenElement: null,
+      exitFullscreen() { exits += 1; return Promise.resolve(); },
+      getElementById: () => ({
+        classList: { contains: (name) => name === "ad-showing" && isAd },
+        querySelector: () => video,
+        getVideoData: () => ({ video_id: id, isLive }),
+      }),
+    },
+    sessionStorage: { getItem: () => null, removeItem() {} },
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+  };
+  vm.runInNewContext(inject, sandbox);
+  const playback = sandbox.window.__snapYoutubePlayback;
+  keydown({ key: "Escape" });
+  assert.equal(exits, 0);
+  sandbox.document.fullscreenElement = video;
+  keydown({ key: "Escape" });
+  assert.equal(exits, 1);
+  assert.equal(history.pushState, originalPushState);
+  assert.equal(playback("capture", { id: "other123456" }), null);
+  assert.equal(video.paused, false);
+  assert.deepEqual({ ...playback("capture", { id }) }, { id, seconds: 123.45, playing: true });
+  assert.equal(video.paused, true);
+  assert.equal(playback("restore", { id, seconds: 95.25, playing: false, requestId: "paused" }), true);
+  assert.equal(video.currentTime, 95.25);
+  assert.equal(video.paused, true);
+  assert.deepEqual(messages.at(-1), { type: "playback_restore", requestId: "paused", result: "restored" });
+  autoplayBlocked = true;
+  playback("restore", { id, seconds: 101, playing: true, requestId: "blocked" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(messages.at(-1), { type: "playback_restore", requestId: "blocked", result: "autoplayBlocked" });
+  autoplayBlocked = false;
+  playback("restore", { id, seconds: 102, playing: true, requestId: "playing" });
+  assert.equal(video.paused, false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(messages.at(-1), { type: "playback_restore", requestId: "playing", result: "restored" });
+  isAd = true;
+  assert.equal(playback("capture", { id }), null);
+  isAd = false;
+  isLive = true;
+  assert.equal(playback("capture", { id }), null);
+});
+
+test("YouTube removes ad slots from initial player data and player responses without changing media data", async () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+  const media = {
+    streamingData: { formats: [{ url: "https://media.example.org/videoplayback" }] },
+    videoDetails: { videoId: "abc12345678" },
+    captions: { tracks: [] },
+    playabilityStatus: { status: "OK" },
+  };
+  const adPlayerData = { ...media, adPlacements: [1], playerAds: [2], adSlots: [3] };
+  const body = JSON.stringify(adPlayerData);
+  let responseBody = body;
+  class TestXHR {
+    open() { this.readyState = 1; }
+    get response() { return this.responseType === "json" ? JSON.parse(responseBody) : responseBody; }
+    get responseText() { return responseBody; }
+  }
+  class FixtureResponse extends Response {}
+  const window = {
+    fetch: async () => Object.defineProperties(new Response(responseBody, {
+      status: 201,
+      statusText: "Created",
+      headers: {
+        "content-type": "application/json",
+        "content-length": String(responseBody.length),
+        "content-encoding": "gzip",
+        "x-player-data": "preserved",
+      },
+    }), {
+      url: { value: "https://www.youtube.com/youtubei/v1/player" },
+      type: { value: "basic" },
+      redirected: { value: true },
+    }),
+    Response: FixtureResponse,
+    XMLHttpRequest: TestXHR,
+    addEventListener() {},
+  };
+  const sandbox = {
+    window,
+    location: new URL("https://www.youtube.com/watch?v=abc12345678"),
+    document: { addEventListener() {} },
+    sessionStorage: { getItem: () => null },
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    URL,
+    Headers,
+    Response,
+    ReadableStream,
+    TextDecoder,
+    TextEncoder,
+  };
+  const context = vm.createContext(sandbox);
+  vm.runInContext(script, context);
+
+  sandbox.inlineText = JSON.stringify({
+    adPlacements: ["unrelated wrapper field"],
+    playerResponse: adPlayerData,
+  });
+  assert.deepEqual(structuredClone(vm.runInContext("JSON.parse(inlineText)", context)), {
+    adPlacements: ["unrelated wrapper field"], playerResponse: media,
+  });
+  assert.deepEqual(structuredClone(vm.runInContext("JSON.parse(inlineText, (key, value) => value)", context)), JSON.parse(sandbox.inlineText));
+  const cachedResponse = Object.defineProperty(new FixtureResponse(body), "url", { value: "https://www.youtube.com/youtubei/v1/player" });
+  assert.deepEqual(await cachedResponse.json(), media);
+
+  window.ytInitialPlayerResponse = { ...adPlayerData };
+  assert.deepEqual(window.ytInitialPlayerResponse, media);
+  window.ytplayer = {};
+  window.ytplayer.config = { args: { player_response: body, unchanged: true } };
+  assert.deepEqual(JSON.parse(window.ytplayer.config.args.player_response), media);
+  assert.equal(window.ytplayer.config.args.unchanged, true);
+  responseBody = JSON.stringify({ playerResponse: adPlayerData, unchanged: true });
+  assert.deepEqual(await (await window.fetch("/youtubei/v1/player")).json(), { playerResponse: media, unchanged: true });
+  responseBody = JSON.stringify([{ playerResponse: adPlayerData }, { response: { captions: media.captions } }]);
+  const watchResponse = await window.fetch("/youtubei/v1/get_watch?prettyPrint=false");
+  assert.deepEqual(await new Response(watchResponse.body).json(), [{ playerResponse: media }, { response: { captions: media.captions } }]);
+  const prefetch = {
+    endpoint: { watchEndpoint: { unserializedPrefetchData: { playerResponse: adPlayerData } } },
+  };
+  responseBody = JSON.stringify(prefetch);
+  const xhrPrefetch = new TestXHR();
+  xhrPrefetch.open("POST", "/youtubei/v1/resolve_url");
+  xhrPrefetch.readyState = 4;
+  assert.deepEqual(JSON.parse(xhrPrefetch.responseText).endpoint.watchEndpoint.unserializedPrefetchData.playerResponse, media);
+  assert.deepEqual(await (await window.fetch("https://example.net/youtubei/v1/resolve_url")).json(), prefetch);
+  assert.deepEqual(await (await window.fetch("/youtubei/v1/browse")).json(), prefetch);
+  responseBody = body;
+  const response = await window.fetch(new Request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false"));
+  assert.ok(response instanceof Response);
+  assert.equal(response.status, 201);
+  assert.equal(response.statusText, "Created");
+  assert.equal(response.headers.get("x-player-data"), "preserved");
+  assert.equal(response.headers.get("content-length"), null);
+  assert.equal(response.headers.get("content-encoding"), null);
+  const cloned = response.clone();
+  assert.equal(cloned.url, "https://www.youtube.com/youtubei/v1/player");
+  assert.equal(cloned.type, "basic");
+  assert.equal(cloned.redirected, true);
+  assert.deepEqual(await cloned.json(), media);
+  assert.deepEqual(JSON.parse(await new Response(response.clone().body).text()), media);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(await response.clone().arrayBuffer())), media);
+  assert.deepEqual(JSON.parse(await (await response.clone().blob()).text()), media);
+  assert.equal(response.bodyUsed, false);
+  assert.deepEqual(JSON.parse(await response.text()), media);
+  assert.equal(response.bodyUsed, true);
+  assert.throws(() => response.clone(), TypeError);
+  await assert.rejects(response.arrayBuffer(), TypeError);
+  assert.equal(await (await window.fetch("/youtubei/v1/browse")).text(), body);
+
+  let upstream;
+  const streamWindow = {
+    ...window,
+    __snapYoutubeHomeHooked: false,
+    fetch: async () => new Response(new ReadableStream({ start(controller) { upstream = controller; } })),
+  };
+  vm.runInNewContext(script, { ...sandbox, window: streamWindow });
+  const early = await streamWindow.fetch("/youtubei/v1/get_watch");
+  const reader = early.body.getReader();
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const first = { playerResponse: { ...adPlayerData, title: '눈, " ] \\ 장면' } };
+  const firstClean = { playerResponse: { ...media, title: first.playerResponse.title } };
+  const firstChunk = encoder.encode(")]}'\n" + `[${JSON.stringify(first)},`);
+  const split = firstChunk.indexOf(0xeb) + 1;
+  upstream.enqueue(firstChunk.slice(0, split));
+  upstream.enqueue(firstChunk.slice(split));
+  let flushed = "";
+  const expectedPrefix = ")]}'\n" + `[${JSON.stringify(firstClean)},`;
+  while (flushed.length < expectedPrefix.length) flushed += decoder.decode((await reader.read()).value, { stream: true });
+  assert.equal(flushed, expectedPrefix);
+  upstream.enqueue(encoder.encode('{"tail":true}]'));
+  upstream.close();
+  assert.equal(decoder.decode((await reader.read()).value), '{"tail":true}]');
+  assert.equal((await reader.read()).done, true);
+
+  const request = new TestXHR();
+  request.open("POST", "/youtubei/v1/player");
+  assert.equal(request.responseText, body);
+  request.readyState = 4;
+  assert.deepEqual(JSON.parse(request.responseText), media);
+  request.responseType = "json";
+  assert.deepEqual(request.response, media);
+  request.open("POST", "/youtubei/v1/browse");
+  request.readyState = 4;
+  assert.deepEqual(request.response, adPlayerData);
+
+  const xssiPrefix = ")]}'\r\n";
+  responseBody = xssiPrefix + body;
+  const protectedResponse = await window.fetch("/youtubei/v1/player");
+  const protectedText = await protectedResponse.text();
+  assert.ok(protectedText.startsWith(xssiPrefix));
+  assert.deepEqual(JSON.parse(protectedText.slice(xssiPrefix.length)), media);
+  request.responseType = "";
+  request.open("POST", "/youtubei/v1/player");
+  request.readyState = 4;
+  assert.equal(request.responseText, protectedText);
+
+  responseBody = "\n" + JSON.stringify({ ...media, unrelated: { adSlots: ["keep"] } }) + "\n";
+  assert.equal(await (await window.fetch("/youtubei/v1/player")).text(), responseBody);
+  responseBody = '{"adSlots": [invalid}';
+  assert.equal(await (await window.fetch("/youtubei/v1/player")).text(), responseBody);
+
+  responseBody = body;
+  const retryWindow = { fetch: async () => new Response(body), __snapYoutubeDisableAdFilter: true, addEventListener() {} };
+  vm.runInNewContext(script, { ...sandbox, window: retryWindow });
+  retryWindow.ytInitialPlayerResponse = { ...adPlayerData };
+  assert.deepEqual(retryWindow.ytInitialPlayerResponse, adPlayerData);
+  assert.deepEqual(await (await retryWindow.fetch("/youtubei/v1/player")).json(), adPlayerData);
+  assert.equal(typeof retryWindow.__snapYoutubePlayback, "function");
+});
+
+test("YouTube watch offers an unfiltered reload and reports the active filter mode", async () => {
+  const calls = [];
+  const watch = "https://www.youtube.com/watch?v=abc12345678";
+  const browser = { ready: true, revision: 1, url: watch, adFilterEnabled: true };
+  const h = loadInlineYoutubeHarness({
+    pywebviewApi: {
+      async get_youtube_home_state() { return browser; },
+      async sync_youtube_home_browser() { return browser; },
+      async youtube_home_command(action) {
+        calls.push(action);
+        return { ...browser, adFilterEnabled: false, revision: 2 };
+      },
+    },
+  });
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  await new Promise((resolve) => setImmediate(resolve));
+  const retry = h.homeActionButtons.find((button) => button.dataset.homeAction === "toggle_ad_filter");
+  assert.equal(retry.hidden, false);
+  assert.equal(retry.disabled, false);
+  assert.equal(retry.textContent, "필터 없이 다시 시도");
+  retry.onclick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ["toggle_ad_filter"]);
+  assert.equal(retry.textContent, "광고 필터 다시 켜기");
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ ...browser, revision: 3, url: "https://www.youtube.com/" });
+  assert.equal(retry.hidden, true);
+});
+
+test("YouTube retries a recognized skip button while an ad is active and restores playback audio", () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+  const video = { muted: false, currentTime: 27.5 };
+  const adClasses = new Set();
+  let syncAd;
+  let updateNotices;
+  let style;
+  let skips = 0;
+  let timerId = 0;
+  const timers = new Map();
+  const dismiss = { matches: () => true, closest: () => null, getAttribute: () => null, textContent: "사이트 방문" };
+  const skip = {
+    disabled: true,
+    matches() { return true; },
+    closest() { return null; },
+    getAttribute() { return null; },
+    textContent: "건너뛰기",
+    getClientRects() { return [{}]; },
+    click() { skips += 1; },
+  };
+  const player = {
+    classList: { contains: (name) => adClasses.has(name) },
+    querySelector: () => video,
+    querySelectorAll: () => [dismiss, skip],
+  };
+  vm.runInNewContext(script, {
+    window: { addEventListener() {} },
+    location: new URL("https://www.youtube.com/watch?v=abc12345678"),
+    document: {
+      readyState: "complete",
+      createElement: () => ({}),
+      head: { appendChild(node) { style = node.textContent; } },
+      addEventListener() {},
+      getElementById: () => player,
+      querySelectorAll: () => [],
+    },
+    MutationObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe(target) {
+        if (target === player) syncAd = this.callback;
+        else updateNotices = this.callback;
+      }
+      disconnect() {}
+    },
+    getComputedStyle: () => ({ visibility: "visible" }),
+    sessionStorage: { getItem: () => null },
+    setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    URLSearchParams,
+  });
+
+  assert.match(style, /ytd-ad-slot-renderer/);
+  assert.match(style, /:is\(\.ad-showing, \.ad-interrupting\).*video\s*\{\s*visibility: hidden/);
+  assert.match(style, /\[data-snap-interruption-notice\][\s\S]*?display: none/);
+  for (const text of ["동영상 끊김 현상이 발생하나요?", "Experiencing interruptions? Find out why"]) {
+    const attributes = new Map();
+    const notice = {
+      nodeType: 1, textContent: text, matches: () => true, closest() { return this; },
+      querySelectorAll: () => [], toggleAttribute: (name, enabled) => attributes.set(name, enabled),
+    };
+    updateNotices([{ target: { nodeType: 1, closest: () => null }, addedNodes: [notice] }]);
+    assert.equal(attributes.get("data-snap-interruption-notice"), true);
+    notice.textContent = "재생 중 오류가 발생했습니다";
+    updateNotices([{ target: { nodeType: 3, parentElement: notice }, addedNodes: [] }]);
+    assert.equal(attributes.get("data-snap-interruption-notice"), false);
+  }
+  assert.equal(video.muted, false);
+  adClasses.add("ad-interrupting");
+  syncAd();
+  assert.equal(video.muted, true);
+  assert.equal(skips, 0);
+  skip.disabled = false;
+  syncAd();
+  syncAd();
+  assert.equal(skips, 1);
+  const [[id, retry]] = timers;
+  timers.delete(id);
+  retry();
+  assert.equal(skips, 2);
+  adClasses.clear();
+  syncAd();
+  assert.equal(timers.size, 0);
+  assert.equal(video.muted, false);
+  assert.equal(video.currentTime, 27.5);
+
+  video.muted = true;
+  adClasses.add("ad-showing");
+  syncAd();
+  adClasses.clear();
+  syncAd();
+  assert.equal(video.muted, true);
+});
+
+test("a separate non-skippable pre-roll advances without seeking the content timeline", () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+  let adShowing = false;
+  let sync;
+  const video = { duration: 180, currentTime: 9, currentSrc: "blob:content", readyState: 1, playbackRate: 1.25 };
+  const player = {
+    classList: { contains: (name) => adShowing && name === "ad-showing" },
+    querySelector: () => video,
+    querySelectorAll: () => [],
+  };
+  const window = { addEventListener() {} };
+  vm.runInNewContext(script, {
+    window,
+    location: new URL("https://www.youtube.com/watch?v=abc12345678"),
+    document: { head: { appendChild() {} }, createElement: () => ({}), getElementById: () => player, addEventListener() {}, querySelectorAll: () => [] },
+    MutationObserver: class { constructor(callback) { sync = callback; } observe() {} disconnect() {} },
+    sessionStorage: { getItem: () => null },
+    setTimeout, clearTimeout, URLSearchParams,
+  });
+  window.ytInitialPlayerResponse = { videoDetails: { videoId: "abc12345678", lengthSeconds: "180" } };
+  adShowing = true;
+  sync();
+  assert.equal(video.currentTime, 9);
+  assert.equal(video.playbackRate, 1.25);
+
+  Object.assign(video, {
+    duration: 15, currentTime: 1, currentSrc: "blob:ad",
+    seekable: { length: 1, end: () => 15 },
+    buffered: { length: 1, start: () => 0, end: () => 4 },
+  });
+  sync();
+  assert.equal(video.currentTime, 1);
+  video.buffered = { length: 1, start: () => 0, end: () => 15 };
+  sync();
+  assert.equal(video.currentTime, 14.97);
+  assert.equal(video.playbackRate, 16);
+  assert.equal(video.muted, true);
+
+  adShowing = false;
+  Object.assign(video, { duration: 180, currentTime: 0, currentSrc: "blob:content" });
+  sync();
+  assert.equal(video.currentTime, 0);
+  assert.equal(video.playbackRate, 1.25);
+  assert.ok(!video.muted);
 });
 
 test("startupView preference opens embedded YouTube Home automatically on boot and passkey guard holds", async () => {
@@ -408,7 +946,7 @@ test("startupView preference opens embedded YouTube Home automatically on boot a
   assert.equal(passwordDelegated, true);
 });
 
-test("youtube home guards stale async syncs, ignores closed-home video callbacks, uses localized error codes, and exits desktop-fullscreen cleanly", async () => {
+test("youtube home guards stale async syncs, hides handoff when closed, uses localized errors, and exits fullscreen", async () => {
   let resolveSlowSync = null;
   let seq = 0;
   let fsCleared = false;
@@ -487,9 +1025,240 @@ test("youtube home guards stale async syncs, ignores closed-home video callbacks
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(h.homeUrlEl.textContent, "https://www.youtube.com/results?search_query=latest");
 
-  // 4) 홈을 닫은 뒤 도착한 지연 영상 콜백은 무시되어야 함
+  // 4) Late navigation updates cannot offer a handoff on the closed surface.
   h.sandboxWindow.__snapYoutubeHome.leave({ resumePlayback: false });
   const beforePlayed = h.playedPaths.length;
-  h.sandboxWindow.__snapHandleEmbeddedYoutubeVideo("https://www.youtube.com/watch?v=late9999999");
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url: "https://www.youtube.com/watch?v=late9999999" });
+  assert.equal(h.elementsById.get("resumeInSnapPlayerBtn").classList.contains("hidden"), true);
   assert.equal(h.playedPaths.length, beforePlayed);
+});
+
+test("YouTube response fast paths, multipart/mixed streaming, and XHR caching filter ads with minimal overhead", async () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+  const media = {
+    streamingData: { formats: [{ url: "https://media.example.org/videoplayback" }] },
+    videoDetails: { videoId: "abc12345678", lengthSeconds: "300" },
+  };
+  const adPayload = { ...media, adPlacements: [{ id: "ad1" }], adSlots: [{ id: "slot1" }] };
+  const rawAdJson = JSON.stringify(adPayload);
+  let parseCalls = 0;
+  function countingParse(...args) {
+    parseCalls += 1;
+    return JSON.parse(...args);
+  }
+
+  let mpUpstream;
+  let xhrReads = 0;
+  class CachingXHR {
+    open() { this.readyState = 1; }
+    get responseText() {
+      xhrReads += 1;
+      return rawAdJson;
+    }
+    get response() { return this.responseText; }
+  }
+  const window = {
+    fetch: async (url) => {
+      if (String(url).includes("multipart")) {
+        return new Response(new ReadableStream({ start(c) { mpUpstream = c; } }), {
+          status: 200,
+          headers: { "content-type": "multipart/mixed; boundary=mpBnd" },
+        });
+      }
+      if (String(url).includes("xssi")) {
+        return new Response(")]}'\n" + rawAdJson, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(rawAdJson, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+    Response,
+    XMLHttpRequest: CachingXHR,
+    addEventListener() {},
+  };
+  const context = vm.createContext({
+    window,
+    JSON: { parse: countingParse, stringify: JSON.stringify },
+    location: new URL("https://www.youtube.com/watch?v=abc12345678"),
+    document: { addEventListener() {} },
+    sessionStorage: { getItem: () => null },
+    setTimeout, clearTimeout, URLSearchParams, URL, Headers, Response, ReadableStream, TextDecoder, TextEncoder,
+  });
+  vm.runInContext(script, context);
+
+  // 1) Direct .json() fast path bypasses stream re-encoding and satisfies bodyUsed/clone/arrayBuffer
+  const jsonResp = await window.fetch("/youtubei/v1/player");
+  assert.equal(jsonResp.bodyUsed, false);
+  const jsonPromise = jsonResp.json();
+  assert.equal(jsonResp.bodyUsed, true);
+  assert.throws(() => jsonResp.clone(), TypeError);
+  await assert.rejects(jsonResp.arrayBuffer(), TypeError);
+  assert.deepEqual(await jsonPromise, media);
+
+  // 2) Direct .text() fast path preserves XSSI prefix
+  const textResp = await window.fetch("/youtubei/v1/player?xssi=1");
+  const textOut = await textResp.text();
+  assert.ok(textOut.startsWith(")]}'\n"));
+  assert.deepEqual(JSON.parse(textOut.slice(5)), media);
+
+  // 3) multipart/mixed emits first filtered part before second part arrives, updating Content-Length
+  const mpResp = await window.fetch("/youtubei/v1/get_watch?multipart=1");
+  const mpReader = mpResp.body.getReader();
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const part1 = JSON.stringify({ playerResponse: adPayload });
+  const expectedPart1 = JSON.stringify({ playerResponse: media });
+  mpUpstream.enqueue(enc.encode(`--mpBnd\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(part1)}\r\n\r\n${part1}\r\n--mp`));
+  mpUpstream.enqueue(enc.encode("Bnd\r\n"));
+  let flushedMp = "";
+  while (!flushedMp.includes("--mpBnd\r\nContent-Type")) {
+    flushedMp += dec.decode((await mpReader.read()).value, { stream: true });
+    if (flushedMp.includes(expectedPart1)) break;
+  }
+  assert.ok(flushedMp.includes(expectedPart1));
+  assert.ok(!flushedMp.includes("adPlacements"));
+  assert.ok(flushedMp.includes(`Content-Length: ${Buffer.byteLength(expectedPart1)}`));
+  mpUpstream.enqueue(enc.encode('Content-Type: application/json\r\n\r\n{"next":true}\r\n--mpBnd--\r\n'));
+  mpUpstream.close();
+  while (true) {
+    const { value, done } = await mpReader.read();
+    if (done) break;
+    flushedMp += dec.decode(value, { stream: true });
+  }
+  assert.ok(flushedMp.includes('{"next":true}'));
+
+  // 4) XHR.responseText caches filtered result for repeated reads of the same text
+  const xhr = new CachingXHR();
+  xhr.open("POST", "/youtubei/v1/player");
+  xhr.readyState = 4;
+  parseCalls = 0;
+  const firstRead = xhr.responseText;
+  const secondRead = xhr.responseText;
+  assert.equal(firstRead, secondRead);
+  assert.deepEqual(JSON.parse(firstRead), media);
+  assert.equal(parseCalls, 1);
+  assert.equal(xhrReads, 2);
+});
+
+test("YouTube live DOM observer avoids matches/querySelectorAll on normal nodes and disconnects ad observer", async () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+  const adClasses = new Set();
+  const docCallbacks = [];
+  let adTreeCallback = null;
+  let adTreeDisconnected = 0;
+  let playerClassCallback = null;
+  let toastNode = null;
+  const snackbars = [];
+  const hosts = [];
+  const docListeners = new Map();
+  let getElementByIdCalls = 0;
+
+  const video = { muted: false, currentTime: 5 };
+  const player = {
+    isConnected: true,
+    classList: { contains: (name) => adClasses.has(name) },
+    querySelector: () => video,
+    querySelectorAll: () => [],
+  };
+
+  vm.runInNewContext(script, {
+    window: { addEventListener() {} },
+    location: new URL("https://www.youtube.com/watch?v=abc12345678"),
+    document: {
+      readyState: "complete",
+      createElement: () => ({}),
+      head: { appendChild() {} },
+      addEventListener(type, fn) { docListeners.set(type, fn); },
+      getElementById(id) {
+        if (id === "movie_player") { getElementByIdCalls += 1; return player; }
+        if (id === "toast") return toastNode;
+        return null;
+      },
+      getElementsByTagName(tag) { return tag === "snackbar-view-model" ? snackbars : []; },
+      getElementsByClassName(cls) { return cls === "ytSnackbarContainerHost" ? hosts : []; },
+      querySelectorAll: () => [],
+    },
+    MutationObserver: class {
+      constructor(cb) { this.cb = cb; }
+      observe(target, opts) {
+        if (target === player) {
+          if (opts?.subtree) adTreeCallback = this.cb;
+          else playerClassCallback = this.cb;
+        } else {
+          docCallbacks.push(this.cb);
+        }
+      }
+      disconnect() {
+        if (this.cb === adTreeCallback) adTreeDisconnected += 1;
+      }
+    },
+    queueMicrotask,
+    sessionStorage: { getItem: () => null },
+    setTimeout, clearTimeout, URLSearchParams,
+  });
+
+  // Normal DOM insertion never invokes matches/querySelectorAll on inserted nodes
+  const ordinary = {
+    nodeType: 1, tagName: "DIV",
+    matches() { throw new Error("unexpected matches"); },
+    querySelectorAll() { throw new Error("unexpected querySelectorAll"); },
+  };
+  for (const cb of docCallbacks) cb([{ target: ordinary, addedNodes: [ordinary] }]);
+  await new Promise((r) => queueMicrotask(r));
+
+  // Interruption snackbar detected via live collection
+  const attrs = new Map();
+  const snackbar = {
+    nodeType: 1, tagName: "SNACKBAR-VIEW-MODEL", isConnected: true,
+    textContent: "Experiencing interruptions? Find out why",
+    toggleAttribute: (k, v) => attrs.set(k, v),
+    removeAttribute: (k) => attrs.delete(k),
+  };
+  snackbars.push(snackbar);
+  for (const cb of docCallbacks) cb([]);
+  await new Promise((r) => queueMicrotask(r));
+  assert.equal(attrs.get("data-snap-interruption-notice"), true);
+
+  // timeupdate skips getElementById during normal playback
+  const beforeCalls = getElementByIdCalls;
+  docListeners.get("timeupdate")?.({ type: "timeupdate" });
+  assert.equal(getElementByIdCalls, beforeCalls);
+
+  // Ad start/end toggles adTreeObserver and disconnects on end
+  adClasses.add("ad-showing");
+  playerClassCallback();
+  assert.ok(adTreeCallback);
+  const disconnectsBefore = adTreeDisconnected;
+  adClasses.clear();
+  playerClassCallback();
+  assert.equal(adTreeDisconnected, disconnectsBefore + 1);
+});
+
+test("syncYoutubeHomeBrowser skips redundant native syncs for identical ready payloads", async () => {
+  const calls = [];
+  const h = loadInlineYoutubeHarness({
+    pywebviewApi: {
+      async get_youtube_home_state() { return { supported: true, ready: true, visible: true, url: "https://www.youtube.com/" }; },
+      async sync_youtube_home_browser(payload) {
+        calls.push(payload);
+        return { supported: true, ready: true, visible: Boolean(payload?.visible), url: "https://www.youtube.com/" };
+      },
+      async youtube_home_command() { return {}; },
+    },
+  });
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.length, 1);
+  h.sandboxWindow.__snapYoutubeHome.sync();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.length, 1);
+  h.sandboxWindow.__snapYoutubeHome.leave();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].visible, false);
 });

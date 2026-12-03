@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 import secrets
@@ -17,8 +18,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from collections import deque
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import webview
 
@@ -52,6 +54,10 @@ _YT_BROWSER_HOME_URL = "https://www.youtube.com/"
 _YT_BROWSER_SUBS_URL = "https://www.youtube.com/feed/subscriptions"
 _YT_HOME_CONTROL_TAG = "snapplayer-yt-home-webview"
 _YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YT_HOME_PLAYBACK_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com"})
+_YT_AD_HOSTS = ("doubleclick.net", "googlesyndication.com", "googleadservices.com")
+_YT_AD_BREAK_PATH = "/youtubei/v1/player/ad_break"
+_YT_AD_BREAK_HOSTS = _YT_HOME_PLAYBACK_HOSTS | {"youtubei.googleapis.com"}
 _YT_HOME_ALLOWED_SUFFIXES = (
     "youtube.com",
     "youtu.be",
@@ -140,6 +146,64 @@ def _is_allowed_youtube_browser_url(raw_url: str) -> bool:
     if not host:
         return False
     return any(host == suffix or host.endswith(f".{suffix}") for suffix in _YT_HOME_ALLOWED_SUFFIXES)
+
+
+def _is_youtube_ad_request(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    return (
+        any(host == domain or host.endswith(f".{domain}") for domain in _YT_AD_HOSTS)
+        or (host in _YT_HOME_PLAYBACK_HOSTS and (parsed.path.startswith("/pagead/") or parsed.path == "/api/stats/ads"))
+        or (host in _YT_AD_BREAK_HOSTS and parsed.path == _YT_AD_BREAK_PATH)
+    )
+
+
+def _install_youtube_ad_request_filter(core: Any, enabled: Callable[[], bool] = lambda: True) -> None:
+    from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext as ResourceContext  # type: ignore
+    from System.IO import MemoryStream  # type: ignore
+    from System.Text import Encoding  # type: ignore
+
+    empty_json_bytes = Encoding.UTF8.GetBytes("{}")
+
+    def block_ad_request(_sender: Any, args: Any) -> None:
+        uri = str(args.Request.Uri)
+        if not enabled() or not _is_youtube_ad_request(uri):
+            return
+        if urllib.parse.urlsplit(uri).path == _YT_AD_BREAK_PATH:
+            # Keep the ad-break response decodable as JSON while returning no ad instructions.
+            args.Response = core.Environment.CreateWebResourceResponse(
+                MemoryStream(empty_json_bytes), 200, "OK",
+                "Content-Type: application/json\r\nCache-Control: no-store",
+            )
+        else:
+            args.Response = core.Environment.CreateWebResourceResponse(None, 204, "No Content", "Cache-Control: no-store")
+
+    patterns = []
+    for host in _YT_AD_HOSTS:
+        patterns.extend((f"*://{host}/*", f"*://*.{host}/*"))
+    for host in sorted(_YT_HOME_PLAYBACK_HOSTS):
+        patterns.extend((f"*://{host}/pagead/*", f"*://{host}/api/stats/ads*"))
+    for host in sorted(_YT_AD_BREAK_HOSTS):
+        patterns.append(f"*://{host}{_YT_AD_BREAK_PATH}*")
+    try:
+        from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceRequestSourceKinds as SourceKinds  # type: ignore
+    except ImportError:
+        SourceKinds = None
+
+    core.WebResourceRequested += block_ad_request
+    for pattern in patterns:
+        if SourceKinds is not None:
+            try:
+                core.AddWebResourceRequestedFilter(pattern, ResourceContext.All, SourceKinds.All)
+                continue
+            except Exception:
+                SourceKinds = None
+        core.AddWebResourceRequestedFilter(pattern, ResourceContext.All)
 
 
 def _scale_dom_rect_to_client(payload: Any, client_w: int, client_h: int) -> Optional[tuple[int, int, int, int]]:
@@ -258,28 +322,887 @@ _YT_HOME_INJECT_JS = r"""
     } catch {}
   }
 
-  function extractPlayableHref(rawHref) {
-    if (!rawHref) return "";
-    try {
-      const u = new URL(rawHref, location.origin);
-      const h = u.hostname.toLowerCase();
-      if (h === "youtu.be" && /^\/[A-Za-z0-9_-]{11}/.test(u.pathname)) return u.href;
-      if (!["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(h)) return "";
-      if (u.pathname === "/watch" && /^[A-Za-z0-9_-]{11}$/.test(u.searchParams.get("v") || "")) return u.href;
-      if (/^\/(shorts|live)\/[A-Za-z0-9_-]{11}/.test(u.pathname)) return u.href;
-    } catch {}
-    return "";
-  }
+  if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(location.hostname)) {
+    const resumeKey = "snapplayer.youtubeResume.v1";
+    const filterAds = window.__snapYoutubeDisableAdFilter !== true;
+    delete window.__snapYoutubeDisableAdFilter;
+    let restoreTimer = 0;
+    let pendingRestore = null;
+    const watchId = () => location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") : null;
+    const isShowingAd = (player) => Boolean(
+      player?.classList.contains("ad-showing") || player?.classList.contains("ad-interrupting")
+    );
 
-  function stopStrayVideos() {
+    const playerAdKeys = ["adPlacements", "playerAds", "adSlots"];
+    const playerEnvelopeKeys = [
+      "response", "playerResponse", "embeddedPlayerResponse", "playerConfig", "args", "player_response",
+      "endpoint", "watchEndpoint", "unserializedPrefetchData",
+    ];
+    const contentDurations = new Map();
+    const parseJson = JSON.parse;
+    const containsAdFields = /adPlacements|playerAds|adSlots/;
+
+    // 광고 필드를 실제로 지웠는지 반환해, 변경이 없으면 재직렬화를 건너뜁니다.
+    function prunePlayerAds(data, seen, requirePlayerDetails) {
+      if (!data || typeof data !== "object" || seen.has(data)) return false;
+      seen.add(data);
+      let removed = false;
+      if (Array.isArray(data)) {
+        for (const item of data) removed = prunePlayerAds(item, seen, requirePlayerDetails) || removed;
+        return removed;
+      }
+      const details = data.videoDetails;
+      const seconds = Number(details?.lengthSeconds);
+      const isPlayerData = /^[\w-]{11}$/.test(details?.videoId || "");
+      if (isPlayerData && Number.isFinite(seconds) && seconds > 0 && !details.isLiveContent) {
+        if (!contentDurations.has(details.videoId) && contentDurations.size >= 32) {
+          contentDurations.delete(contentDurations.keys().next().value);
+        }
+        contentDurations.set(details.videoId, seconds);
+      }
+      if (!requirePlayerDetails || isPlayerData) {
+        for (const key of playerAdKeys) {
+          if (key in data) {
+            delete data[key];
+            removed = true;
+          }
+        }
+      }
+      for (const key of playerEnvelopeKeys) {
+        const value = data[key];
+        if (typeof value === "string" && key === "player_response") {
+          const filtered = removePlayerAdsFromText(value, requirePlayerDetails);
+          if (filtered !== value) {
+            data[key] = filtered;
+            removed = true;
+          }
+        } else if (value && typeof value === "object") {
+          removed = prunePlayerAds(value, seen, requirePlayerDetails) || removed;
+        }
+      }
+      return removed;
+    }
+
+    function removePlayerAds(data, seen = new WeakSet(), requirePlayerDetails = false) {
+      prunePlayerAds(data, seen, requirePlayerDetails);
+      return data;
+    }
+
+    function removePlayerAdsFromText(text, requirePlayerDetails = false) {
+      // 광고 필드가 없는 재생 응답은 파싱·재직렬화 없이 원문을 그대로 넘겨 첫 재생을 늦추지 않습니다.
+      // 본영상 길이는 광고가 실제로 보일 때 getPlayerResponse()에서 보충합니다.
+      if (typeof text !== "string" || !containsAdFields.test(text)) return text;
+      try {
+        const prefix = text.match(/^\uFEFF?(?:\)\]\}',?[ \t]*(?:\r?\n)?)?/)[0];
+        const data = parseJson(text.slice(prefix.length));
+        return prunePlayerAds(data, new WeakSet(), requirePlayerDetails) ? prefix + JSON.stringify(data) : text;
+      } catch {
+        return text;
+      }
+    }
+
+    function isPlayerRequest(input) {
+      try {
+        const raw = typeof input === "string" ? input : input?.url;
+        if (typeof raw !== "string" || (!raw.includes("/youtubei/") && !raw.includes("/watch") && !raw.includes("/playlist"))) {
+          return false;
+        }
+        const url = new URL(raw, location.href);
+        return url.protocol === "https:" && (/^\/youtubei\/v\d+\/(?:player|get_watch|resolve_url)$/.test(url.pathname)
+          || url.pathname === "/watch" || url.pathname === "/playlist")
+          && ["youtube.com", "www.youtube.com", "m.youtube.com", "youtubei.googleapis.com"].includes(url.hostname);
+      } catch {
+        return false;
+      }
+    }
+
+    function filterPlayerBody(source, contentType, control) {
+      let reader = null;
+      const getReader = () => (reader ??= source.body.getReader());
+      const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+      const encoder = new TextEncoder();
+      const boundaryMatch = /\bmultipart\/[^;]+;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType || "");
+      const boundary = boundaryMatch ? (boundaryMatch[1] || boundaryMatch[2]) : "";
+      const mpDelim = boundary ? `--${boundary}` : "";
+      const structRe = /["{}[\],]/g;
+      const stringRe = /["\\]/g;
+      let pending = "";
+      let mode = mpDelim ? "mp_preamble" : "prefix";
+      let cursor = 0;
+      let depth = 0;
+      let quoted = false;
+      let escaped = false;
+      const rawChunks = [];
+      const textChunks = [];
+
+      function filterMultipartPart(partText) {
+        if (!containsAdFields.test(partText)) return partText;
+        const hdrMatch = /\r?\n\r?\n/.exec(partText);
+        if (!hdrMatch) return removePlayerAdsFromText(partText);
+        const hdrEnd = hdrMatch.index;
+        const hdrSep = hdrMatch[0];
+        const partHeaders = partText.slice(0, hdrEnd);
+        const partBody = partText.slice(hdrEnd + hdrSep.length);
+        const filteredBody = removePlayerAdsFromText(partBody);
+        if (filteredBody === partBody) return partText;
+        const nextHeaders = partHeaders.replace(
+          /^(content-length\s*:\s*)\d+/im,
+          (_, prefix) => prefix + encoder.encode(filteredBody).byteLength,
+        );
+        return nextHeaders + hdrSep + filteredBody;
+      }
+
+      function consumeMultipart(text, done) {
+        pending += text;
+        let output = "";
+        while (pending.length) {
+          if (mode === "tail") {
+            output += pending;
+            pending = "";
+            break;
+          }
+          if (mode === "mp_preamble") {
+            const idx = pending.indexOf(mpDelim);
+            if (idx < 0) {
+              if (done) {
+                output += pending;
+                pending = "";
+              } else if (pending.length > mpDelim.length) {
+                const safe = pending.length - mpDelim.length;
+                output += pending.slice(0, safe);
+                pending = pending.slice(safe);
+              }
+              break;
+            }
+            const afterIdx = idx + mpDelim.length;
+            if (!done && afterIdx + 2 > pending.length) break;
+            const after = pending.slice(afterIdx);
+            if (after.startsWith("--")) {
+              mode = "tail";
+              output += pending;
+              pending = "";
+              break;
+            }
+            const nlMatch = /^\r?\n/.exec(after);
+            const lineEnd = afterIdx + (nlMatch ? nlMatch[0].length : 0);
+            output += pending.slice(0, lineEnd);
+            pending = pending.slice(lineEnd);
+            mode = "mp_part";
+            continue;
+          }
+          // mode === "mp_part"
+          const nextIdx = pending.indexOf(mpDelim);
+          if (nextIdx < 0) {
+            if (done) {
+              output += filterMultipartPart(pending);
+              pending = "";
+              mode = "tail";
+            }
+            break;
+          }
+          const sepAndDelimEnd = nextIdx + mpDelim.length;
+          if (!done && sepAndDelimEnd + 2 > pending.length) break;
+          let bodyEnd = nextIdx;
+          if (nextIdx >= 2 && pending[nextIdx - 2] === "\r" && pending[nextIdx - 1] === "\n") {
+            bodyEnd = nextIdx - 2;
+          } else if (nextIdx >= 1 && pending[nextIdx - 1] === "\n") {
+            bodyEnd = nextIdx - 1;
+          }
+          output += filterMultipartPart(pending.slice(0, bodyEnd));
+          const after = pending.slice(sepAndDelimEnd);
+          if (after.startsWith("--")) {
+            output += pending.slice(bodyEnd);
+            pending = "";
+            mode = "tail";
+            break;
+          }
+          const nlMatch = /^\r?\n/.exec(after);
+          const nextStart = sepAndDelimEnd + (nlMatch ? nlMatch[0].length : 0);
+          output += pending.slice(bodyEnd, nextStart);
+          pending = pending.slice(nextStart);
+        }
+        return output ? encoder.encode(output) : null;
+      }
+
+      function consume(rawChunk, done) {
+        const text = rawChunk ? decoder.decode(rawChunk, { stream: !done }) : decoder.decode(undefined, { stream: false });
+        if (mpDelim) return consumeMultipart(text, done);
+        if (mode === "document") {
+          if (rawChunk && rawChunk.byteLength) rawChunks.push(rawChunk);
+          if (text) textChunks.push(text);
+          if (!done) return null;
+          const fullText = textChunks.join("");
+          const filtered = containsAdFields.test(fullText) ? removePlayerAdsFromText(fullText) : fullText;
+          if (filtered === fullText) return rawChunks;
+          return encoder.encode(filtered);
+        }
+
+        pending += text;
+        let output = "";
+        if (mode === "prefix") {
+          const start = pending.match(/^\uFEFF?(?:\)\]\}',?[ \t]*\r?\n)?\s*/)[0].length;
+          if (!done && (start === pending.length || (pending[start] === ")" && !pending.includes("\n")))) {
+            if (rawChunk && rawChunk.byteLength) rawChunks.push(rawChunk);
+            return null;
+          }
+          if (pending[start] === "[") {
+            mode = "array";
+            rawChunks.length = 0;
+            output = pending.slice(0, start + 1);
+            pending = pending.slice(start + 1);
+          } else {
+            mode = "document";
+            if (rawChunk && rawChunk.byteLength) rawChunks.push(rawChunk);
+            textChunks.push(pending);
+            pending = "";
+            if (!done) return null;
+            const fullText = textChunks.join("");
+            const filtered = containsAdFields.test(fullText) ? removePlayerAdsFromText(fullText) : fullText;
+            if (filtered === fullText) return rawChunks;
+            return encoder.encode(filtered);
+          }
+        }
+        if (mode === "tail") {
+          output += pending;
+          pending = "";
+          return output ? encoder.encode(output) : null;
+        }
+        let itemStart = 0;
+        while (cursor < pending.length) {
+          if (quoted) {
+            if (escaped) {
+              escaped = false;
+              cursor += 1;
+              continue;
+            }
+            stringRe.lastIndex = cursor;
+            const match = stringRe.exec(pending);
+            if (!match) {
+              cursor = pending.length;
+              break;
+            }
+            if (match[0] === "\\") {
+              escaped = true;
+              cursor = match.index + 1;
+            } else {
+              quoted = false;
+              cursor = match.index + 1;
+            }
+          } else {
+            structRe.lastIndex = cursor;
+            const match = structRe.exec(pending);
+            if (!match) {
+              cursor = pending.length;
+              break;
+            }
+            const char = match[0];
+            cursor = match.index + 1;
+            if (char === '"') {
+              quoted = true;
+            } else if (depth === 0 && (char === "," || char === "]")) {
+              const item = pending.slice(itemStart, match.index);
+              output += (containsAdFields.test(item) ? removePlayerAdsFromText(item) : item) + char;
+              itemStart = cursor;
+              if (char === "]") {
+                mode = "tail";
+                output += pending.slice(itemStart);
+                pending = "";
+                return output ? encoder.encode(output) : null;
+              }
+            } else if (char === "{" || char === "[") {
+              depth += 1;
+            } else if (char === "}" || char === "]") {
+              depth -= 1;
+            }
+          }
+        }
+        pending = pending.slice(itemStart);
+        cursor -= itemStart;
+        if (done && pending) {
+          output += pending;
+          pending = "";
+        }
+        return output ? encoder.encode(output) : null;
+      }
+
+      return new ReadableStream({
+        async pull(controller) {
+          if (control.bypassed) {
+            controller.close();
+            return;
+          }
+          control.started = true;
+          const activeReader = getReader();
+          while (true) {
+            const { value, done } = await activeReader.read();
+            const chunkOut = consume(value, done);
+            if (Array.isArray(chunkOut)) {
+              for (const raw of chunkOut) {
+                if (raw && raw.byteLength) controller.enqueue(raw);
+              }
+            } else if (chunkOut && chunkOut.byteLength) {
+              controller.enqueue(chunkOut);
+            }
+            if (done) controller.close();
+            if (chunkOut || done) return;
+          }
+        },
+        cancel(reason) {
+          if (control.bypassed) return;
+          return getReader().cancel(reason);
+        },
+      }, { highWaterMark: 0 });
+    }
+
+    const filteredResponses = new WeakSet();
+    const responseProto = window.Response?.prototype;
+    const readResponseJson = responseProto?.json;
+    const readResponseText = responseProto?.text;
+    const readResponseArrayBuffer = responseProto?.arrayBuffer;
+
+    function filterPlayerResponse(response) {
+      if (!response.body || !response.ok || response.status === 206) return response;
+      const contentType = response.headers.get("content-type") || "";
+      if (contentType && !/\b(?:json|javascript|text\/plain|multipart\/)\b/i.test(contentType)) return response;
+      if (typeof ReadableStream !== "function") return response;
+      const headers = new Headers(response.headers);
+      for (const key of ["content-encoding", "content-length", "content-md5", "content-digest", "digest"]) {
+        headers.delete(key);
+      }
+      const { status, statusText, url, type, redirected } = response;
+      const control = { started: false, bypassed: false, cloned: false };
+      function withMetadata(result, directSource) {
+        filteredResponses.add(result);
+        const origClone = result.clone.bind(result);
+        const props = {
+          url: { value: url },
+          type: { value: type },
+          redirected: { value: redirected },
+          clone: {
+            value: () => {
+              control.cloned = true;
+              return withMetadata(origClone(), null);
+            },
+          },
+        };
+        // .json()/.text() 직접 호출 시 스트림 재인코딩 없이 원본 응답을 한 번만 디코드합니다.
+        if (directSource && typeof readResponseJson === "function" && typeof readResponseArrayBuffer === "function") {
+          props.json = {
+            configurable: true,
+            value(...args) {
+              if (!control.started && !control.cloned && !this.bodyUsed && !this.body?.locked) {
+                control.bypassed = true;
+                readResponseArrayBuffer.call(this).catch(() => {});
+                return readResponseJson.apply(directSource, args).then((data) => removePlayerAds(data));
+              }
+              return readResponseJson.apply(this, args);
+            },
+          };
+        }
+        if (directSource && typeof readResponseText === "function" && typeof readResponseArrayBuffer === "function") {
+          props.text = {
+            configurable: true,
+            value(...args) {
+              if (!control.started && !control.cloned && !this.bodyUsed && !this.body?.locked) {
+                control.bypassed = true;
+                readResponseArrayBuffer.call(this).catch(() => {});
+                return readResponseText.apply(directSource, args).then((text) => removePlayerAdsFromText(text));
+              }
+              return readResponseText.apply(this, args);
+            },
+          };
+        }
+        return Object.defineProperties(result, props);
+      }
+      // Resolve fetch at headers and release complete array/multipart entries before the response ends.
+      const directSource = /\bmultipart\//i.test(contentType) ? null : response;
+      return withMetadata(new Response(filterPlayerBody(response, contentType, control), { headers, status, statusText }), directSource);
+    }
+
+    function installPlayerAdFilter() {
+      // Inline and prefetched JSON can reach the player without going through this window's fetch.
+      JSON.parse = function (text, reviver) {
+        const data = parseJson.apply(this, arguments);
+        return typeof text === "string" && text.length >= 40 && typeof reviver !== "function" && containsAdFields.test(text)
+          ? removePlayerAds(data, new WeakSet(), true) : data;
+      };
+      if (typeof readResponseJson === "function") {
+        responseProto.json = function (...args) {
+          const reading = readResponseJson.apply(this, args);
+          if (filteredResponses.has(this)) return reading;
+          return this.url && isPlayerRequest(this.url) ? reading.then((data) => removePlayerAds(data)) : reading;
+        };
+      }
+
+      let initial = removePlayerAds(window.ytInitialPlayerResponse);
+      if (Object.getOwnPropertyDescriptor(window, "ytInitialPlayerResponse")?.configurable !== false) {
+        Object.defineProperty(window, "ytInitialPlayerResponse", {
+          configurable: true,
+          enumerable: true,
+          get: () => initial,
+          set: (value) => { initial = removePlayerAds(value); },
+        });
+      }
+
+      const observedPlayers = new WeakSet();
+      function filterPlayerConfig(player) {
+        if (!player || typeof player !== "object" || observedPlayers.has(player)) return player;
+        observedPlayers.add(player);
+        let config = removePlayerAds(player.config);
+        const descriptor = Object.getOwnPropertyDescriptor(player, "config");
+        if (descriptor?.configurable !== false && !descriptor?.get && Object.isExtensible(player)) {
+          Object.defineProperty(player, "config", {
+            configurable: true,
+            enumerable: true,
+            get: () => config,
+            set: (value) => { config = removePlayerAds(value); },
+          });
+        }
+        return player;
+      }
+      let player = filterPlayerConfig(window.ytplayer);
+      if (Object.getOwnPropertyDescriptor(window, "ytplayer")?.configurable !== false) {
+        Object.defineProperty(window, "ytplayer", {
+          configurable: true,
+          enumerable: true,
+          get: () => player,
+          set: (value) => { player = filterPlayerConfig(value); },
+        });
+      } else {
+        window.addEventListener("yt-navigate-finish", () => filterPlayerConfig(window.ytplayer));
+      }
+
+      const fetch = window.fetch;
+      if (typeof fetch === "function") {
+        window.fetch = function (...args) {
+          const request = fetch.apply(this, args);
+          return isPlayerRequest(args[0]) ? request.then(filterPlayerResponse) : request;
+        };
+      }
+
+      const xhr = window.XMLHttpRequest?.prototype;
+      if (!xhr) return;
+      const open = xhr.open;
+      const playerRequests = new WeakSet();
+      xhr.open = function (...args) {
+        const result = open.apply(this, args);
+        if (isPlayerRequest(args[1])) playerRequests.add(this);
+        else playerRequests.delete(this);
+        return result;
+      };
+      // responseText를 여러 번 읽어도 같은 원문은 한 번만 필터링합니다.
+      const filteredXhrText = new WeakMap();
+      for (const property of ["response", "responseText"]) {
+        const descriptor = Object.getOwnPropertyDescriptor(xhr, property);
+        if (!descriptor?.get || !descriptor.configurable) continue;
+        Object.defineProperty(xhr, property, {
+          ...descriptor,
+          get() {
+            const value = descriptor.get.call(this);
+            if (!playerRequests.has(this) || this.readyState !== 4) return value;
+            if (typeof value === "string") {
+              const cached = filteredXhrText.get(this);
+              if (cached?.source === value) return cached.result;
+              const result = removePlayerAdsFromText(value);
+              filteredXhrText.set(this, { source: value, result });
+              return result;
+            }
+            return this.responseType === "json" ? removePlayerAds(value) : value;
+          },
+        });
+      }
+    }
+
+    if (filterAds) installPlayerAdFilter();
+
+    function hideTheaterAmbientLight() {
+      const style = document.createElement("style");
+      style.textContent = `
+        ytd-watch-flexy[theater] #cinematics,
+        ytd-watch-flexy[theater] ytd-cinematic-container-renderer {
+          visibility: hidden !important;
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", hideTheaterAmbientLight, { once: true });
+    } else if (document.head) {
+      hideTheaterAmbientLight();
+    }
+
+    function installAdDisplayFilter() {
+      const style = document.createElement("style");
+      style.textContent = `
+        [data-snap-interruption-notice],
+        .ytSnackbarContainerSnackbarContainer:has(snackbar-view-model[data-snap-interruption-notice]):not(:has(snackbar-view-model:not([data-snap-interruption-notice]))) {
+          display: none !important;
+        }
+        ytd-ad-slot-renderer, ytd-display-ad-renderer, ytd-in-feed-ad-layout-renderer,
+        ytd-promoted-sparkles-web-renderer, ytd-promoted-video-renderer, ytd-reel-ad-renderer,
+        ytd-action-companion-ad-renderer, ytd-companion-slot-renderer,
+        #masthead-ad, #player-ads, .ytp-ad-overlay-container, .ytp-ad-image-overlay,
+        .ytp-ad-text-overlay, .ytp-ad-player-overlay-layout__ad-info-container {
+          display: none !important;
+        }
+        #movie_player:is(.ad-showing, .ad-interrupting) .html5-video-container video {
+          visibility: hidden !important;
+        }
+        #movie_player:is(.ad-showing, .ad-interrupting)::after {
+          content: "Ad hidden";
+          position: absolute;
+          inset: 50% auto auto 50%;
+          transform: translate(-50%, -50%);
+          background: #111;
+          color: #fff;
+          padding: 0.5em 0.8em;
+          border-radius: 0.4em;
+          font: 13px system-ui, sans-serif;
+          pointer-events: none;
+          z-index: 20;
+        }
+        #movie_player:is(.ad-showing, .ad-interrupting):lang(ko)::after { content: "광고 숨김"; }
+        #movie_player:is(.ad-showing, .ad-interrupting):lang(ja)::after { content: "広告を非表示中"; }
+      `;
+      document.head.appendChild(style);
+
+      const noticeSelector = "snackbar-view-model, .ytSnackbarContainerHost, tp-yt-paper-toast#toast";
+      const interruptionNotice = /^(?:동영상\s*끊김\s*현상이\s*발생하나요|Experiencing interruptions)\s*[?？]/iu;
+      function updatePlaybackNotice(notice) {
+        notice.toggleAttribute("data-snap-interruption-notice", interruptionNotice.test(notice.textContent.trim()));
+      }
+
+      const hasLiveCollections = typeof document.getElementsByTagName === "function"
+        && typeof document.getElementsByClassName === "function";
+      if (hasLiveCollections) {
+        const trackedNotices = new Set();
+        function isNoticeElement(node) {
+          if (!node || node.nodeType !== 1) return false;
+          const upper = typeof node.tagName === "string" ? node.tagName.toUpperCase() : "";
+          if (upper === "SNACKBAR-VIEW-MODEL") return true;
+          if (upper === "TP-YT-PAPER-TOAST" && node.id === "toast") return true;
+          return Boolean(node.classList?.contains?.("ytSnackbarContainerHost")
+            && !node.getElementsByTagName?.("snackbar-view-model")?.length);
+        }
+        const noticeObserver = new MutationObserver(() => {
+          for (const notice of trackedNotices) {
+            if (notice.isConnected === false || !isNoticeElement(notice)) {
+              trackedNotices.delete(notice);
+              notice.removeAttribute?.("data-snap-interruption-notice");
+            } else {
+              updatePlaybackNotice(notice);
+            }
+          }
+        });
+        function trackNotice(notice) {
+          if (!notice) return;
+          updatePlaybackNotice(notice);
+          if (trackedNotices.has(notice)) return;
+          trackedNotices.add(notice);
+          noticeObserver.observe(notice, { subtree: true, childList: true, characterData: true });
+        }
+        const liveSnackbars = document.getElementsByTagName("snackbar-view-model");
+        const liveHosts = document.getElementsByClassName("ytSnackbarContainerHost");
+        let noticeScanScheduled = false;
+        function scanNotices() {
+          noticeScanScheduled = false;
+          for (const notice of trackedNotices) {
+            if (notice.isConnected === false || !isNoticeElement(notice)) {
+              trackedNotices.delete(notice);
+              notice.removeAttribute?.("data-snap-interruption-notice");
+            }
+          }
+          for (let i = 0; i < liveSnackbars.length; i += 1) trackNotice(liveSnackbars[i]);
+          for (let i = 0; i < liveHosts.length; i += 1) {
+            const host = liveHosts[i];
+            if (!host.getElementsByTagName?.("snackbar-view-model")?.length) trackNotice(host);
+          }
+          const toast = document.getElementById("toast");
+          if (toast && toast.tagName?.toUpperCase() === "TP-YT-PAPER-TOAST") trackNotice(toast);
+        }
+        // 문서 감시 콜백에서는 O(1) 길이 체크만 수행하고, 실제 알림 요소가 있을 때만 검사합니다.
+        new MutationObserver(() => {
+          if (!trackedNotices.size && !liveSnackbars.length && !liveHosts.length && !document.getElementById("toast")) return;
+          if (typeof queueMicrotask === "function") {
+            if (!noticeScanScheduled) {
+              noticeScanScheduled = true;
+              queueMicrotask(scanNotices);
+            }
+          } else {
+            scanNotices();
+          }
+        }).observe(document, { subtree: true, childList: true });
+        scanNotices();
+      } else {
+        new MutationObserver((changes) => {
+          const seen = new Set();
+          for (const { target, addedNodes } of changes) {
+            const element = target?.nodeType === 1 ? target : target?.parentElement;
+            const existing = typeof element?.closest === "function" ? element.closest(noticeSelector) : null;
+            if (existing) seen.add(existing);
+            for (const node of addedNodes) {
+              if (node?.nodeType !== 1) continue;
+              if (typeof node.matches === "function" && node.matches(noticeSelector)) seen.add(node);
+              if (typeof node.querySelectorAll === "function") node.querySelectorAll(noticeSelector).forEach((n) => seen.add(n));
+            }
+          }
+          for (const notice of seen) updatePlaybackNotice(notice);
+        }).observe(document, { subtree: true, childList: true, characterData: true });
+        document.querySelectorAll(noticeSelector).forEach(updatePlaybackNotice);
+      }
+
+      let watchedPlayer = null;
+      let mutedAd = null;
+      let acceleratedAd = null;
+      let skipButton = null;
+      let skipAttempts = 0;
+      let skipRetry = 0;
+      const skipSelector = ".ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-skip-ad-button";
+      const buttonSelector = 'button, [role="button"]';
+      const skipLabel = /^(?:skip(?:\s+ad(?:vertisement)?s?)?|(?:광고\s*)?건너\s*뛰기|(?:広告を)?スキップ|(?:omitir|saltar)(?:\s+anuncios?)?)$/iu;
+
+      function findSkipButton() {
+        return Array.from(watchedPlayer.querySelectorAll(`${buttonSelector}, ${skipSelector}`)).find((button) => {
+          if (!button.matches(buttonSelector) && button.querySelector(buttonSelector)) return false;
+          if (!button.closest(skipSelector) && ![button.getAttribute("aria-label"), button.title, button.textContent]
+            .some((label) => skipLabel.test(label?.trim().replace(/\s+/g, " ") || ""))) return false;
+          if (button.disabled || button.closest('[hidden], [aria-hidden="true"], [aria-disabled="true"]')
+            || !button.getClientRects().length) return false;
+          const css = getComputedStyle(button);
+          return css.visibility === "visible" && css.pointerEvents !== "none";
+        });
+      }
+
+      function resetSkip() {
+        clearTimeout(skipRetry);
+        skipRetry = 0;
+        skipAttempts = 0;
+        skipButton = null;
+      }
+
+      function advanceSeparateAd(video) {
+        const duration = video?.duration;
+        if (!Number.isFinite(duration) || duration <= 0 || duration > 120 || !video.readyState || video.paused || video.ended) return;
+        const id = watchId();
+        if (id && !contentDurations.has(id)) {
+          removePlayerAds(watchedPlayer.getPlayerResponse?.());
+        }
+        const contentDuration = contentDurations.get(id);
+        // A stitched stream may present the main video's timeline while an ad is active.
+        if (!(duration + Math.max(2, contentDuration * 0.02) < contentDuration)) return;
+        acceleratedAd ??= { video, duration, source: video.currentSrc, rate: video.playbackRate, sought: false };
+        try {
+          // Use the native media timeline only. Never seek the top-level YouTube player.
+          const end = Math.max(0, duration - 0.03);
+          const ranges = video.buffered;
+          const last = (ranges?.length || 0) - 1;
+          // Seeking into an unbuffered ad tail can trigger another media request and stall playback.
+          if (!acceleratedAd.sought && !video.seeking && last >= 0 && ranges.start(last) <= end && ranges.end(last) >= end) {
+            acceleratedAd.sought = true;
+            video.currentTime = end;
+          }
+        } catch { /* The media may reject a seek while switching sources. */ }
+        try {
+          if (video.playbackRate < 16) video.playbackRate = 16;
+        } catch { /* The media may limit playback speed. */ }
+      }
+
+      // 평상시에는 플레이어 class(ad-showing 전환)만 감시하고, 광고 중에만 하위 트리 전체를 감시합니다.
+      // 본영상 재생 중 진행바 style·시간 텍스트가 매 프레임 바뀌어도 콜백이 돌지 않게 합니다.
+      const adTreeOptions = {
+        childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: ["class", "role", "hidden", "disabled", "aria-label", "aria-hidden", "aria-disabled", "style", "title"],
+      };
+      const playerClassObserver = new MutationObserver(syncAd);
+      const adTreeObserver = new MutationObserver(syncAd);
+      let watchingAdTree = false;
+      function watchAdTree(enabled) {
+        if (enabled === watchingAdTree) return;
+        watchingAdTree = enabled;
+        if (enabled) adTreeObserver.observe(watchedPlayer, adTreeOptions);
+        else adTreeObserver.disconnect();
+      }
+
+      function syncAd() {
+        const ad = isShowingAd(watchedPlayer);
+        watchAdTree(ad);
+        const video = ad ? watchedPlayer.querySelector("video.html5-main-video") : null;
+        if (acceleratedAd && (acceleratedAd.video !== video || acceleratedAd.duration !== video.duration
+          || acceleratedAd.source !== video.currentSrc)) {
+          acceleratedAd.video.playbackRate = acceleratedAd.rate;
+          acceleratedAd = null;
+        }
+        if (mutedAd && mutedAd.video !== video) {
+          mutedAd.video.muted = mutedAd.wasMuted;
+          mutedAd = null;
+        }
+        if (video) {
+          mutedAd ??= { video, wasMuted: video.muted };
+          if (!video.muted) video.muted = true;
+        }
+
+        if (!ad) {
+          if (skipButton) resetSkip();
+          return;
+        }
+        if (skipRetry) return;
+        const skip = findSkipButton();
+        if (skip !== skipButton) {
+          resetSkip();
+          skipButton = skip;
+        }
+        if (!skip || skipAttempts >= 4) {
+          advanceSeparateAd(video);
+          return;
+        }
+        skipAttempts += 1;
+        skipRetry = setTimeout(() => {
+          skipRetry = 0;
+          syncAd();
+        }, 300);
+        skip.click();
+      }
+
+      function watchPlayer() {
+        const player = document.getElementById("movie_player");
+        if (player !== watchedPlayer) {
+          playerClassObserver.disconnect();
+          adTreeObserver.disconnect();
+          watchingAdTree = false;
+          resetSkip();
+          watchedPlayer = player;
+          if (player) playerClassObserver.observe(player, { attributes: true, attributeFilter: ["class"] });
+        }
+        syncAd();
+      }
+
+      function onMediaEvent(event) {
+        const type = event?.type;
+        if ((type === "timeupdate" || type === "volumechange")
+          && watchedPlayer && watchedPlayer.isConnected !== false
+          && !isShowingAd(watchedPlayer) && !acceleratedAd && !mutedAd) {
+          return;
+        }
+        watchPlayer();
+      }
+
+      window.addEventListener("yt-navigate-finish", watchPlayer);
+      for (const event of ["loadedmetadata", "durationchange", "play", "volumechange", "timeupdate"]) {
+        document.addEventListener(event, onMediaEvent, true);
+      }
+      watchPlayer();
+    }
+
+    if (filterAds) {
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", installAdDisplayFilter, { once: true });
+      } else if (document.head) {
+        installAdDisplayFilter();
+      }
+    }
+
+    function currentVideo(id) {
+      const player = document.getElementById("movie_player");
+      const data = player?.getVideoData?.();
+      const video = player?.querySelector("video.html5-main-video");
+      if (!id || data?.video_id !== id || data.isLive || data.isLiveContent
+          || isShowingAd(player) || player?.classList.contains("ytp-live")
+          || !video?.readyState || !Number.isFinite(video.duration) || video.duration <= 0) return null;
+      return video;
+    }
+
+    function clearRestore() {
+      clearTimeout(restoreTimer);
+      pendingRestore = null;
+      try { sessionStorage.removeItem(resumeKey); } catch {}
+    }
+
+    function finishRestore(target, result) {
+      if (target !== pendingRestore) return;
+      clearRestore();
+      if (target.requestId) post({ type: "playback_restore", requestId: target.requestId, result });
+    }
+
+    function restorePlayback(target) {
+      if (target !== pendingRestore) return;
+      if (Date.now() > target.expires || watchId() !== target.id) {
+        finishRestore(target, "unavailable");
+        return;
+      }
+      const video = currentVideo(target.id);
+      if (!video) {
+        restoreTimer = setTimeout(() => restorePlayback(target), 200);
+        return;
+      }
+      const seconds = Math.min(target.seconds, Math.max(0, video.duration - 0.05));
+      try {
+        if (target.seekVideo !== video) {
+          video.pause();
+          target.seekVideo = video;
+          if (Math.abs(video.currentTime - seconds) > 0.05) video.currentTime = seconds;
+        }
+        if (video.seeking || Math.abs(video.currentTime - seconds) > 0.25) {
+          restoreTimer = setTimeout(() => restorePlayback(target), 200);
+          return;
+        }
+        if (target.playing) {
+          const playback = video.play();
+          restoreTimer = setTimeout(() => finishRestore(target, "unavailable"), Math.max(0, target.expires - Date.now()));
+          Promise.resolve(playback).then(
+            () => finishRestore(target, currentVideo(target.id) === video && !video.paused ? "restored" : "unavailable"),
+            () => finishRestore(target, "autoplayBlocked"),
+          );
+        } else {
+          video.pause();
+          finishRestore(target, "restored");
+        }
+      } catch {
+        finishRestore(target, "unavailable");
+      }
+    }
+
+    window.__snapYoutubePlayback = (action, target) => {
+      if (action === "pause") {
+        clearRestore();
+        document.querySelectorAll("video").forEach((video) => video.pause());
+        return true;
+      }
+      if (action === "capture") {
+        const id = watchId();
+        if (id !== target?.id) return null;
+        const video = currentVideo(id);
+        if (!video || !Number.isFinite(video.currentTime)) return null;
+        const result = { id, seconds: video.currentTime, playing: !video.paused && !video.ended };
+        video.pause();
+        return result;
+      }
+      if (action !== "restore") return false;
+      clearRestore();
+      target.expires = Date.now() + 20000;
+      pendingRestore = target;
+      if (watchId() === target.id) {
+        restorePlayback(target);
+      } else {
+        try {
+          sessionStorage.setItem(resumeKey, JSON.stringify(target));
+          restoreTimer = setTimeout(() => location.assign(`/watch?v=${target.id}&t=${Math.floor(target.seconds)}s`), 0);
+        } catch {
+          finishRestore(target, "unavailable");
+          return false;
+        }
+      }
+      return true;
+    };
+
     try {
-      document.querySelectorAll("video").forEach((v) => {
-        try { v.pause(); } catch {}
-      });
-    } catch {}
+      pendingRestore = JSON.parse(sessionStorage.getItem(resumeKey));
+      if (pendingRestore) restorePlayback(pendingRestore);
+    } catch { clearRestore(); }
   }
 
   let lastNavSent = 0;
+  let lastNavKey = "";
   function sendNavState() {
     const now = Date.now();
     if (now - lastNavSent < 120) return;
@@ -299,64 +1222,18 @@ _YT_HOME_INJECT_JS = r"""
         payload.loggedIn = false;
       }
     }
+    const navKey = `${payload.url}\0${payload.title}\0${payload.loggedIn}`;
+    if (navKey === lastNavKey) return;
+    lastNavKey = navKey;
     post(payload);
   }
 
-  function handleVideoClick(evt) {
-    if (evt.button === 2) return;
-    const el = evt.target && evt.target.nodeType === 1 ? evt.target : evt.target?.parentElement;
-    if (!el || !el.closest) return;
-    if (el.closest("ytd-menu-renderer, ytd-thumbnail-overlay-toggle-button-renderer, ytd-toggle-button-renderer, [aria-haspopup]")) {
-      return;
+  window.addEventListener("yt-navigate-finish", () => setTimeout(sendNavState, 80));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
     }
-    const anchor = el.closest("a[href]");
-    if (!anchor) return;
-    const videoUrl = extractPlayableHref(anchor.getAttribute("href") || anchor.href);
-    if (!videoUrl) return;
-    evt.preventDefault();
-    evt.stopPropagation();
-    if (typeof evt.stopImmediatePropagation === "function") evt.stopImmediatePropagation();
-    stopStrayVideos();
-    post({ type: "open_video", url: videoUrl });
-  }
-
-  document.addEventListener("click", handleVideoClick, true);
-  document.addEventListener("auxclick", (evt) => {
-    if (evt.button === 1) handleVideoClick(evt);
   }, true);
-
-  window.addEventListener("yt-navigate-start", (evt) => {
-    const raw = evt?.detail?.endpoint?.commandMetadata?.webCommandMetadata?.url || evt?.detail?.url || "";
-    const videoUrl = extractPlayableHref(raw);
-    if (!videoUrl) return;
-    evt.preventDefault();
-    evt.stopPropagation();
-    stopStrayVideos();
-    post({ type: "open_video", url: videoUrl });
-  }, true);
-
-  const origPushState = history.pushState;
-  history.pushState = function (stateArg, titleArg, urlArg) {
-    const videoUrl = urlArg ? extractPlayableHref(String(urlArg)) : "";
-    if (videoUrl) {
-      stopStrayVideos();
-      post({ type: "open_video", url: videoUrl });
-      return;
-    }
-    const out = origPushState.apply(this, arguments);
-    setTimeout(sendNavState, 60);
-    return out;
-  };
-
-  window.addEventListener("yt-navigate-finish", () => {
-    const videoUrl = extractPlayableHref(location.href);
-    if (videoUrl) {
-      stopStrayVideos();
-      post({ type: "open_video", url: videoUrl });
-      return;
-    }
-    setTimeout(sendNavState, 80);
-  });
   window.addEventListener("popstate", () => setTimeout(sendNavState, 60));
   document.addEventListener("DOMContentLoaded", () => {
     setTimeout(sendNavState, 120);
@@ -860,13 +1737,20 @@ class DesktopAppSession:
         self._yt_home_core: Any = None
         self._yt_home_initializing = False
         self._yt_home_ready = False
+        self._yt_home_recovering = False
+        self._yt_home_resize_hooked = False
+        self._yt_home_ad_filter_enabled = True
+        self._yt_home_script_id: Optional[str] = None
         self._yt_home_visible = False
         self._yt_home_pending_rect: Optional[dict[str, Any]] = None
         self._yt_home_pending_url: Optional[str] = None
-        self._yt_home_last_video_url = ""
-        self._yt_home_last_video_at = 0.0
+        self._yt_home_pending_playback: Optional[dict[str, Any]] = None
+        self._yt_home_cancelled_restores: deque[str] = deque(maxlen=16)
+        self._yt_home_fullscreen_restore: Optional[tuple[Any, tuple[int, int, int, int]]] = None
         self._yt_home_capture_seq = 0
+        self._yt_home_pushed_revision: int = -1
         self._yt_home_state: dict[str, Any] = {
+            "revision": 0,
             "supported": sys.platform == "win32",
             "ready": False,
             "visible": False,
@@ -875,6 +1759,7 @@ class DesktopAppSession:
             "canGoBack": False,
             "canGoForward": False,
             "loggedIn": False,
+            "adFilterEnabled": None,
             "error": "",
             "errorCode": "",
         }
@@ -1014,6 +1899,10 @@ class DesktopAppSession:
         def _focus(native: Any) -> None:
             try:
                 native.Activate()
+                if self._yt_home_fullscreen_restore is not None and self._yt_home_ctrl is not None:
+                    self._yt_home_ctrl.BringToFront()
+                    self._yt_home_ctrl.Focus()
+                    return
                 # 부모 Form이 아닌 메인 앱 WebView2 컨트롤만 앞으로/포커스(자식 YouTube 홈 웹뷰 제외)
                 ctrl = self._find_main_webview_control(native)
                 if ctrl is not None:
@@ -1027,7 +1916,7 @@ class DesktopAppSession:
                 pass
 
         self._run_on_ui_thread(_focus)
-        if self.window is not None:
+        if self.window is not None and self._yt_home_fullscreen_restore is None:
             try:
                 self.window.evaluate_js("window.focus();")
             except Exception:
@@ -1066,41 +1955,35 @@ class DesktopAppSession:
 
         self._run_on_ui_thread(_hook)
 
-    def _push_youtube_home_state(self) -> None:
-        """현재 내장 YouTube 홈 브라우저 상태를 메인 UI JavaScript로 비동기 전달합니다."""
-        if self.window is None or self.allow_destroy or self._closing_started:
+    def _update_youtube_home_state_locked(self, **changes: Any) -> None:
+        if any(self._yt_home_state.get(name) != value for name, value in changes.items()):
+            self._yt_home_state.update(changes)
+            self._yt_home_state["revision"] += 1
+
+    def _push_youtube_home_event(self, callback: str, payload: dict[str, Any]) -> None:
+        window = self.window
+        if window is None or self.allow_destroy or self._closing_started:
             return
-        with self._yt_home_lock:
-            payload = dict(self._yt_home_state)
-        js = f"window.__snapUpdateYoutubeHomeState?.({json.dumps(payload, ensure_ascii=False)});"
-        threading.Thread(
-            target=lambda: self.window.evaluate_js(js) if self.window is not None else None,
-            daemon=True,
-            name="yt-home-state-push",
-        ).start()
+        js = f"window.{callback}?.({json.dumps(payload, ensure_ascii=False)});"
 
-    def _dispatch_youtube_home_video(self, raw_url: str) -> bool:
-        """YouTube 웹 탐색 중 선택된 재생 URL을 중복 방지 후 SnapPlayer 플레이어로 넘깁니다."""
-        video_url = _extract_playable_youtube_url(raw_url)
-        if not video_url:
-            return False
-        now = time.monotonic()
-        with self._yt_home_lock:
-            if video_url == self._yt_home_last_video_url and (now - self._yt_home_last_video_at) < 0.45:
-                return True
-            self._yt_home_last_video_url = video_url
-            self._yt_home_last_video_at = now
-        self.sync_youtube_home_browser({"visible": False})
-        if self.window is not None and not self.allow_destroy and not self._closing_started:
-            js = f"window.__snapHandleEmbeddedYoutubeVideo?.({json.dumps(video_url, ensure_ascii=False)});"
-            threading.Thread(
-                target=lambda: self.window.evaluate_js(js) if self.window is not None else None,
-                daemon=True,
-                name="yt-home-open-video",
-            ).start()
-        return True
+        def send() -> None:
+            try:
+                window.evaluate_js(js)
+            except Exception:
+                pass
 
-    def _apply_youtube_home_bounds(self, native: Any) -> None:
+        threading.Thread(target=send, daemon=True, name="yt-home-event").start()
+
+    def _push_youtube_home_state(self) -> None:
+        with self._yt_home_lock:
+            rev = int(self._yt_home_state["revision"])
+            if rev == self._yt_home_pushed_revision:
+                return
+            self._yt_home_pushed_revision = rev
+            snapshot = dict(self._yt_home_state)
+        self._push_youtube_home_event("__snapUpdateYoutubeHomeState", snapshot)
+
+    def _apply_youtube_home_bounds(self, native: Any, *, docked_bounds: Optional[tuple[int, int, int, int]] = None) -> None:
         """WinForms UI 스레드에서 자식 YouTube WebView2 좌표와 표시 여부를 갱신합니다."""
         ctrl = self._yt_home_ctrl
         if ctrl is None:
@@ -1108,14 +1991,18 @@ class DesktopAppSession:
         with self._yt_home_lock:
             visible = bool(self._yt_home_visible)
             pending_rect = dict(self._yt_home_pending_rect) if self._yt_home_pending_rect else None
-        if not visible or self._closing_started or self.allow_destroy:
+        fullscreen = self._yt_home_fullscreen_restore is not None
+        if (not visible and not fullscreen) or not self._yt_home_ready or self._closing_started or self.allow_destroy:
             ctrl.Visible = False
             return
         client = getattr(native, "ClientSize", None)
-        if client is None or pending_rect is None:
-            ctrl.Visible = False
-            return
-        bounds = _scale_dom_rect_to_client(pending_rect, int(client.Width), int(client.Height))
+        bounds = docked_bounds
+        if client is not None:
+            width, height = int(client.Width), int(client.Height)
+            if fullscreen:
+                bounds = (0, 0, width, height)
+            elif bounds is None and pending_rect is not None:
+                bounds = _scale_dom_rect_to_client(pending_rect, width, height)
         if bounds is None:
             ctrl.Visible = False
             return
@@ -1123,6 +2010,95 @@ class DesktopAppSession:
         ctrl.SetBounds(px, py, pw, ph)
         ctrl.Visible = True
         ctrl.BringToFront()
+
+    def _set_youtube_home_fullscreen(self, native: Any, enabled: bool) -> bool:
+        """Match the host window and its child WebView2 to YouTube's HTML fullscreen state."""
+        restore = self._yt_home_fullscreen_restore
+        if enabled == (restore is not None):
+            return enabled
+        if enabled:
+            ctrl = self._yt_home_ctrl
+            with self._yt_home_lock:
+                visible = self._yt_home_visible
+            if (ctrl is None or not visible or self._closing_started or self.allow_destroy
+                    or native.is_fullscreen or self._window_transition is not None):
+                return False
+            self.persist_window_state()
+            self._yt_home_fullscreen_restore = (native.WindowState, _rect_bounds(ctrl.Bounds))
+            try:
+                # pywebview's WinForms toggle uses Screen.Bounds, including the taskbar area.
+                native.toggle_fullscreen()
+            finally:
+                if not native.is_fullscreen:
+                    self._yt_home_fullscreen_restore = None
+            self._apply_youtube_home_bounds(native)
+            if self._yt_home_fullscreen_restore is not None:
+                ctrl.Focus()
+            return self._yt_home_fullscreen_restore is not None
+
+        previous_state, docked_bounds = restore
+        self._yt_home_fullscreen_restore = None
+        if native.is_fullscreen:
+            native.toggle_fullscreen()
+        if str(previous_state) == "Maximized":
+            native.WindowState = previous_state
+        _apply_dwm_win11_frame(native.Handle.ToInt64(), maximized=self._manual_maximized or str(previous_state) == "Maximized")
+        self._apply_youtube_home_bounds(native, docked_bounds=docked_bounds)
+        return False
+
+    def _exit_youtube_home_fullscreen(self, native: Any) -> None:
+        if self._yt_home_fullscreen_restore is None:
+            return
+        self._set_youtube_home_fullscreen(native, False)
+        core = self._yt_home_core
+        if core is not None and core.ContainsFullScreenElement:
+            core.ExecuteScriptAsync("if (document.fullscreenElement) document.exitFullscreen().catch(() => {});")
+
+    def _reset_youtube_home_browser(self, native: Any, code: str, detail: str) -> None:
+        self._set_youtube_home_fullscreen(native, False)
+        ctrl = self._yt_home_ctrl
+        self._yt_home_ctrl = None
+        self._yt_home_core = None
+        self._yt_home_ready = False
+        self._yt_home_initializing = False
+        self._yt_home_recovering = False
+        self._yt_home_ad_filter_enabled = True
+        self._yt_home_script_id = None
+        with self._yt_home_lock:
+            playback = self._yt_home_pending_playback
+            self._yt_home_pending_playback = None
+            if playback:
+                self._yt_home_pending_url = None
+            self._update_youtube_home_state_locked(ready=False, errorCode=code, error=detail, adFilterEnabled=None)
+        if ctrl is not None:
+            try:
+                native.Controls.Remove(ctrl)
+                ctrl.Dispose()
+            except Exception:
+                pass
+        if playback and playback.get("requestId"):
+            self._push_youtube_home_event("__snapYoutubeRestoreResult", {
+                "requestId": playback["requestId"], "result": "unavailable",
+            })
+        self._push_youtube_home_state()
+
+    def _recover_youtube_home_browser(self, native: Any, ctrl: Any, kind: str) -> None:
+        if ctrl is not self._yt_home_ctrl or self._closing_started or self.allow_destroy:
+            return
+        if kind == "RenderProcessExited" and self._yt_home_ready and not self._yt_home_recovering:
+            self._set_youtube_home_fullscreen(native, False)
+            self._yt_home_recovering = True
+            self._yt_home_ready = False
+            with self._yt_home_lock:
+                self._update_youtube_home_state_locked(ready=False)
+            self._apply_youtube_home_bounds(native)
+            self._push_youtube_home_state()
+            try:
+                self._yt_home_core.Reload()
+                return
+            except Exception:
+                pass
+        self._reset_youtube_home_browser(native, "webview_process_failed", kind)
 
     def _ensure_youtube_home_browser(self, native: Any) -> None:
         """메인 WebView2와 동일한 UserDataFolder 환경을 공유하는 자식 YouTube WebView2를 초기화합니다."""
@@ -1134,8 +2110,9 @@ class DesktopAppSession:
         main_core = getattr(main_ctrl, "CoreWebView2", None) if main_ctrl is not None else None
         if main_core is None:
             with self._yt_home_lock:
-                self._yt_home_state["errorCode"] = "main_webview_not_ready"
-                self._yt_home_state["error"] = "메인 WebView2 환경이 아직 준비되지 않았습니다."
+                self._update_youtube_home_state_locked(
+                    ready=False, errorCode="main_webview_not_ready", error="메인 WebView2 환경이 아직 준비되지 않았습니다.",
+                )
             return
 
         self._yt_home_initializing = True
@@ -1143,7 +2120,7 @@ class DesktopAppSession:
             import System.Drawing as Drawing  # type: ignore
             import System.Windows.Forms as WinForms  # type: ignore
             from Microsoft.Web.WebView2.WinForms import WebView2  # type: ignore
-            from System import Uri  # type: ignore
+            from System import Action, Uri  # type: ignore
 
             ctrl = WebView2()
             ctrl.Tag = _YT_HOME_CONTROL_TAG
@@ -1154,26 +2131,23 @@ class DesktopAppSession:
             self._yt_home_ctrl = ctrl
 
             def _refresh_nav_flags(core: Any) -> None:
+                if ctrl is not self._yt_home_ctrl:
+                    return
                 with self._yt_home_lock:
                     src = str(getattr(core, "Source", "") or self._yt_home_state.get("url") or _YT_BROWSER_HOME_URL)
                     title = str(getattr(core, "DocumentTitle", "") or self._yt_home_state.get("title") or "YouTube")
-                    if src and src != "about:blank":
-                        self._yt_home_state["url"] = src
-                    if title:
-                        self._yt_home_state["title"] = title
-                    self._yt_home_state["canGoBack"] = bool(getattr(core, "CanGoBack", False))
-                    self._yt_home_state["canGoForward"] = bool(getattr(core, "CanGoForward", False))
+                    self._update_youtube_home_state_locked(
+                        url=src if src != "about:blank" else self._yt_home_state["url"], title=title,
+                        canGoBack=bool(getattr(core, "CanGoBack", False)), canGoForward=bool(getattr(core, "CanGoForward", False)),
+                    )
                 self._push_youtube_home_state()
 
             def _on_ready(_sender: Any, args: Any) -> None:
-                self._yt_home_initializing = False
+                if ctrl is not self._yt_home_ctrl:
+                    return
                 if not getattr(args, "IsSuccess", False):
                     err = str(getattr(args, "InitializationException", "") or "WebView2 초기화 실패")
-                    with self._yt_home_lock:
-                        self._yt_home_state["errorCode"] = "webview_init_failed"
-                        self._yt_home_state["error"] = err
-                        self._yt_home_state["ready"] = False
-                    self._push_youtube_home_state()
+                    native.BeginInvoke(Action(lambda: self._reset_youtube_home_browser(native, "webview_init_failed", err)))
                     return
                 core = ctrl.CoreWebView2
                 self._yt_home_core = core
@@ -1190,13 +2164,15 @@ class DesktopAppSession:
                         setattr(settings, opt_name, True)
                     except Exception:
                         pass
-                core.AddScriptToExecuteOnDocumentCreatedAsync(_YT_HOME_INJECT_JS)
+                try:
+                    _install_youtube_ad_request_filter(core, lambda: self._yt_home_ad_filter_enabled)
+                except Exception as exc:
+                    # Older WebView2 runtimes can still apply the page's ad display filter.
+                    print(f"[SnapPlayer] YouTube ad request filter unavailable: {exc}", file=sys.stderr)
 
                 def _on_new_window(_s: Any, nw_args: Any) -> None:
                     uri = str(nw_args.get_Uri() or "")
                     nw_args.set_Handled(True)
-                    if self._dispatch_youtube_home_video(uri):
-                        return
                     if _is_allowed_youtube_browser_url(uri):
                         try:
                             core.Navigate(uri)
@@ -1209,52 +2185,75 @@ class DesktopAppSession:
                             pass
 
                 def _on_history_changed(_s: Any, _h_args: Any) -> None:
-                    src = str(getattr(core, "Source", "") or "")
-                    if _extract_playable_youtube_url(src):
-                        try:
-                            core.ExecuteScriptAsync("document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch {} });")
-                        except Exception:
-                            pass
-                        try:
-                            if getattr(core, "CanGoBack", False):
-                                core.GoBack()
-                            else:
-                                core.Navigate(_YT_BROWSER_HOME_URL)
-                        except Exception:
-                            pass
-                        self._dispatch_youtube_home_video(src)
-                        return
                     _refresh_nav_flags(core)
 
                 def _on_title_changed(_s: Any, _t_args: Any) -> None:
                     _refresh_nav_flags(core)
 
+                def _on_fullscreen_changed(_s: Any, _args: Any) -> None:
+                    if ctrl is not self._yt_home_ctrl:
+                        return
+                    enabled = bool(core.ContainsFullScreenElement)
+                    if enabled and not self._set_youtube_home_fullscreen(native, True):
+                        core.ExecuteScriptAsync("document.exitFullscreen().catch(() => {});")
+                    elif not enabled:
+                        self._set_youtube_home_fullscreen(native, False)
+
+                def _on_process_failed(_s: Any, args: Any) -> None:
+                    kind = str(getattr(args, "ProcessFailedKind", ""))
+                    if kind in {"RenderProcessExited", "BrowserProcessExited"}:
+                        native.BeginInvoke(Action(lambda: self._recover_youtube_home_browser(native, ctrl, kind)))
+
                 core.NewWindowRequested += _on_new_window
                 core.HistoryChanged += _on_history_changed
                 core.DocumentTitleChanged += _on_title_changed
+                core.ContainsFullScreenElementChanged += _on_fullscreen_changed
+                core.ProcessFailed += _on_process_failed
 
-                with self._yt_home_lock:
-                    self._yt_home_ready = True
-                    self._yt_home_state["ready"] = True
-                    self._yt_home_state["errorCode"] = ""
-                    self._yt_home_state["error"] = ""
-                    target = self._yt_home_pending_url or _YT_BROWSER_HOME_URL
-                    self._yt_home_pending_url = None
-                self._apply_youtube_home_bounds(native)
-                try:
-                    core.Navigate(target)
-                except Exception:
+                def _open_initial_page(_native: Any) -> None:
+                    if ctrl is not self._yt_home_ctrl or self._closing_started or self.allow_destroy or ctrl.IsDisposed:
+                        return
+                    self._yt_home_initializing = False
+                    with self._yt_home_lock:
+                        self._yt_home_ready = True
+                        self._update_youtube_home_state_locked(
+                            ready=True, errorCode="", error="",
+                            adFilterEnabled=self._yt_home_ad_filter_enabled if self._yt_home_script_id else None,
+                        )
+                        target = self._yt_home_pending_url or self._yt_home_state["url"]
+                        self._yt_home_pending_url = None
+                    self._apply_youtube_home_bounds(native)
                     try:
-                        ctrl.Source = Uri(target)
+                        core.Navigate(target)
                     except Exception:
-                        pass
-                self._push_youtube_home_state()
+                        try:
+                            ctrl.Source = Uri(target)
+                        except Exception:
+                            pass
+                    self._push_youtube_home_state()
+
+                try:
+                    registration = core.AddScriptToExecuteOnDocumentCreatedAsync(_YT_HOME_INJECT_JS)
+                    def _script_registered() -> None:
+                        if registration.IsFaulted:
+                            print(f"[SnapPlayer] YouTube document script unavailable: {registration.Exception}", file=sys.stderr)
+
+                        def _registered(native_window: Any) -> None:
+                            if ctrl is not self._yt_home_ctrl:
+                                return
+                            if not registration.IsFaulted and not registration.IsCanceled:
+                                self._yt_home_script_id = str(registration.Result)
+                            _open_initial_page(native_window)
+
+                        self._run_on_ui_thread(_registered)
+
+                    registration.GetAwaiter().OnCompleted(Action(_script_registered))
+                except Exception as exc:
+                    print(f"[SnapPlayer] YouTube document script unavailable: {exc}", file=sys.stderr)
+                    _open_initial_page(native)
 
             def _on_nav_starting(_sender: Any, nav_args: Any) -> None:
                 uri = str(nav_args.get_Uri() or "")
-                if self._dispatch_youtube_home_video(uri):
-                    nav_args.set_Cancel(True)
-                    return
                 if not _is_allowed_youtube_browser_url(uri):
                     nav_args.set_Cancel(True)
                     if uri.startswith(("https://", "http://")):
@@ -1264,11 +2263,36 @@ class DesktopAppSession:
                             pass
 
             def _on_nav_completed(_sender: Any, _nav_args: Any) -> None:
+                if ctrl is not self._yt_home_ctrl:
+                    return
                 core = getattr(ctrl, "CoreWebView2", None)
                 if core is not None:
+                    if self._yt_home_recovering:
+                        if not getattr(_nav_args, "IsSuccess", False):
+                            native.BeginInvoke(Action(lambda: self._recover_youtube_home_browser(native, ctrl, "ReloadFailed")))
+                            return
+                        self._yt_home_recovering = False
+                        self._yt_home_ready = True
+                        with self._yt_home_lock:
+                            self._update_youtube_home_state_locked(ready=True, errorCode="", error="")
+                        self._apply_youtube_home_bounds(native)
                     _refresh_nav_flags(core)
+                    completed = _extract_playable_youtube_url(str(getattr(core, "Source", "") or ""))
+                    with self._yt_home_lock:
+                        playback = self._yt_home_pending_playback
+                        if not playback or not completed or completed.split("&", 1)[0] != f"https://www.youtube.com/watch?v={playback['id']}":
+                            return
+                        self._yt_home_pending_playback = None
+                    if getattr(_nav_args, "IsSuccess", False):
+                        core.ExecuteScriptAsync(f'window.__snapYoutubePlayback?.("restore", {json.dumps(playback)})')
+                    elif playback.get("requestId"):
+                        self._push_youtube_home_event("__snapYoutubeRestoreResult", {
+                            "requestId": playback["requestId"], "result": "unavailable",
+                        })
 
             def _on_web_message(_sender: Any, msg_args: Any) -> None:
+                if ctrl is not self._yt_home_ctrl:
+                    return
                 try:
                     raw = msg_args.get_WebMessageAsJson()
                     data = json.loads(raw) if raw else None
@@ -1279,35 +2303,44 @@ class DesktopAppSession:
                 if not isinstance(data, dict):
                     return
                 msg_type = str(data.get("type") or "")
-                if msg_type == "open_video":
-                    self._dispatch_youtube_home_video(str(data.get("url") or ""))
-                elif msg_type == "nav_state":
+                if msg_type == "nav_state":
                     core = getattr(ctrl, "CoreWebView2", None)
+                    if core is None:
+                        return
                     with self._yt_home_lock:
-                        url_val = str(data.get("url") or "")
-                        if url_val and not _extract_playable_youtube_url(url_val):
-                            self._yt_home_state["url"] = url_val
-                        title_val = str(data.get("title") or "")
-                        if title_val:
-                            self._yt_home_state["title"] = title_val
-                        if "loggedIn" in data:
-                            self._yt_home_state["loggedIn"] = bool(data.get("loggedIn"))
-                        if core is not None:
-                            self._yt_home_state["canGoBack"] = bool(getattr(core, "CanGoBack", False))
-                            self._yt_home_state["canGoForward"] = bool(getattr(core, "CanGoForward", False))
-                    self._push_youtube_home_state()
+                        url_val = str(getattr(core, "Source", "") or "")
+                        if url_val != data.get("url"):
+                            return
+                        self._update_youtube_home_state_locked(
+                            loggedIn=bool(data.get("loggedIn", self._yt_home_state["loggedIn"])),
+                        )
+                    _refresh_nav_flags(core)
+                elif msg_type == "playback_restore":
+                    try:
+                        host = urllib.parse.urlparse(str(msg_args.Source)).hostname
+                    except (AttributeError, ValueError):
+                        return
+                    request_id = str(data.get("requestId") or "")
+                    result = data.get("result")
+                    if (host in _YT_HOME_PLAYBACK_HOSTS and re.fullmatch(r"[\w-]{1,80}", request_id)
+                            and result in ("restored", "unavailable", "autoplayBlocked")):
+                        self._push_youtube_home_event("__snapYoutubeRestoreResult", {"requestId": request_id, "result": result})
 
             ctrl.CoreWebView2InitializationCompleted += _on_ready
             ctrl.NavigationStarting += _on_nav_starting
             ctrl.NavigationCompleted += _on_nav_completed
             ctrl.WebMessageReceived += _on_web_message
+
+            def _on_client_size_changed(_s: Any, _args: Any) -> None:
+                if self._yt_home_fullscreen_restore is not None:
+                    self._apply_youtube_home_bounds(native)
+
+            if not self._yt_home_resize_hooked:
+                native.ClientSizeChanged += _on_client_size_changed
+                self._yt_home_resize_hooked = True
             ctrl.EnsureCoreWebView2Async(main_core.Environment)
         except Exception as exc:
-            self._yt_home_initializing = False
-            with self._yt_home_lock:
-                self._yt_home_state["errorCode"] = "webview_create_failed"
-                self._yt_home_state["error"] = str(exc) or "WebView2 생성 실패"
-            self._push_youtube_home_state()
+            self._reset_youtube_home_browser(native, "webview_create_failed", str(exc) or "WebView2 생성 실패")
 
     def _capture_and_hide_youtube_home(self, capture_seq: int) -> bool:
         """드롭다운·모달 열림 시 현재 YouTube 프레임을 캡처해 화면에 남긴 뒤 자식 WebView2를 숨깁니다."""
@@ -1406,15 +2439,17 @@ class DesktopAppSession:
         data = payload if isinstance(payload, dict) else {}
         visible = bool(data.get("visible"))
         preserve_snapshot = bool(data.get("preserveSnapshot"))
+        exit_fullscreen = bool(data.get("exitFullscreen")) or preserve_snapshot or self._closing_started
         nav_url = str(data.get("navigateUrl") or "").strip()
         if nav_url and not _is_allowed_youtube_browser_url(nav_url):
             nav_url = ""
 
         with self._yt_home_lock:
+            became_visible = visible and not self._yt_home_visible
             self._yt_home_capture_seq += 1
             capture_seq = self._yt_home_capture_seq
             self._yt_home_visible = visible
-            self._yt_home_state["visible"] = visible
+            self._update_youtube_home_state_locked(visible=visible)
             if visible and all(k in data for k in ("x", "y", "width", "height", "viewportWidth", "viewportHeight")):
                 self._yt_home_pending_rect = {
                     "x": data.get("x"),
@@ -1430,7 +2465,10 @@ class DesktopAppSession:
                 self._yt_home_pending_url = nav_url
 
         def _apply(native: Any) -> None:
-            if visible and self._yt_home_ctrl is None and not self._yt_home_initializing:
+            if not visible and exit_fullscreen:
+                self._exit_youtube_home_fullscreen(native)
+            if (visible and self._yt_home_ctrl is None and not self._yt_home_initializing
+                    and (became_visible or not self.get_youtube_home_state()["errorCode"])):
                 self._ensure_youtube_home_browser(native)
             if not visible and preserve_snapshot and not self._closing_started and not self.allow_destroy:
                 if self._capture_and_hide_youtube_home(capture_seq):
@@ -1449,6 +2487,59 @@ class DesktopAppSession:
         self._run_on_ui_thread(_apply)
         return self.get_youtube_home_state()
 
+    def _toggle_youtube_home_ad_filter(self) -> None:
+        core = self._yt_home_core
+        previous_id = self._yt_home_script_id
+        if core is None or not self._yt_home_ready or not previous_id:
+            return
+        if self._closing_started or self.allow_destroy or self._yt_home_pending_playback:
+            return
+        source = str(core.Source or "")
+        if urllib.parse.urlsplit(source).hostname not in _YT_HOME_PLAYBACK_HOSTS:
+            return
+
+        from System import Action  # type: ignore
+
+        enabled = not self._yt_home_ad_filter_enabled
+        script = _YT_HOME_INJECT_JS if enabled else "window.__snapYoutubeDisableAdFilter = true;\n" + _YT_HOME_INJECT_JS
+        try:
+            registration = core.AddScriptToExecuteOnDocumentCreatedAsync(script)
+        except Exception as exc:
+            print(f"[SnapPlayer] YouTube ad filter switch unavailable: {exc}", file=sys.stderr)
+            return
+        self._yt_home_script_id = None
+
+        def _apply(_native: Any) -> None:
+            if core is not self._yt_home_core or self._closing_started or self.allow_destroy:
+                return
+            self._yt_home_script_id = previous_id
+            if registration.IsFaulted or registration.IsCanceled:
+                return
+            replacement_id = str(registration.Result)
+            try:
+                if str(core.Source or "") != source or not self._yt_home_ready:
+                    core.RemoveScriptToExecuteOnDocumentCreated(replacement_id)
+                    return
+                core.RemoveScriptToExecuteOnDocumentCreated(previous_id)
+            except Exception as exc:
+                try:
+                    core.RemoveScriptToExecuteOnDocumentCreated(replacement_id)
+                except Exception:
+                    pass
+                print(f"[SnapPlayer] YouTube ad filter switch unavailable: {exc}", file=sys.stderr)
+                return
+            self._yt_home_script_id = replacement_id
+            self._yt_home_ad_filter_enabled = enabled
+            with self._yt_home_lock:
+                self._update_youtube_home_state_locked(adFilterEnabled=enabled)
+            self._push_youtube_home_state()
+            try:
+                core.Reload()
+            except Exception:
+                core.Navigate(source)
+
+        registration.GetAwaiter().OnCompleted(Action(lambda: self._run_on_ui_thread(_apply)))
+
     def youtube_home_command(self, action: str, url: str = "") -> dict[str, Any]:
         """내장 YouTube 홈 WebView2의 뒤로/앞으로/새로고침/이동 명령을 실행합니다."""
         act = str(action or "").strip().lower()
@@ -1462,11 +2553,15 @@ class DesktopAppSession:
                 pass
             return self.get_youtube_home_state()
 
+        if act == "toggle_ad_filter":
+            self._run_on_ui_thread(lambda _native: self._toggle_youtube_home_ad_filter())
+            return self.get_youtube_home_state()
+
         def _exec(native: Any) -> None:
             if self._yt_home_ctrl is None and not self._yt_home_initializing:
                 self._ensure_youtube_home_browser(native)
             core = self._yt_home_core
-            if core is None:
+            if core is None or not self._yt_home_ready:
                 if act == "home":
                     with self._yt_home_lock:
                         self._yt_home_pending_url = _YT_BROWSER_HOME_URL
@@ -1489,8 +2584,7 @@ class DesktopAppSession:
                 elif act == "subscriptions":
                     core.Navigate(_YT_BROWSER_SUBS_URL)
                 elif act == "navigate" and target_url and _is_allowed_youtube_browser_url(target_url):
-                    if not self._dispatch_youtube_home_video(target_url):
-                        core.Navigate(target_url)
+                    core.Navigate(target_url)
             except Exception:
                 pass
 
@@ -1500,6 +2594,68 @@ class DesktopAppSession:
     def get_youtube_home_state(self) -> dict[str, Any]:
         with self._yt_home_lock:
             return dict(self._yt_home_state)
+
+    def youtube_home_playback(self, action: str, playback: Optional[dict[str, Any]] = None) -> Any:
+        """Execute the playback command on the child WebView2, then read its JSON result off the UI thread."""
+        if action not in {"pause", "capture", "restore"}:
+            return None
+        data = playback if isinstance(playback, dict) else {}
+        request_id = data.get("requestId")
+        if request_id is not None:
+            if not isinstance(request_id, str) or not re.fullmatch(r"[\w-]{1,80}", request_id):
+                return None
+        target = None
+        if action != "pause":
+            video_id = str(data.get("id") or "")
+            if not _YT_VIDEO_ID_RE.fullmatch(video_id):
+                return None
+            target = {"id": video_id}
+        if action == "restore":
+            seconds = data.get("seconds")
+            if type(seconds) not in (int, float):
+                return None
+            if not 0 <= seconds <= 864000 or not math.isfinite(seconds):
+                return None
+            target.update(seconds=seconds, playing=data.get("playing") is True)
+            if request_id is not None:
+                target["requestId"] = request_id
+
+        def execute(_native: Any) -> Any:
+            core = self._yt_home_core
+            if action == "pause":
+                with self._yt_home_lock:
+                    if request_id is not None:
+                        self._yt_home_cancelled_restores.append(request_id)
+                    if self._yt_home_pending_playback:
+                        self._yt_home_pending_playback = None
+                        self._yt_home_pending_url = None
+            if action == "restore" and target is not None:
+                if request_id in self._yt_home_cancelled_restores:
+                    return False
+                source = str(getattr(core, "Source", "") or "")
+                if not self._yt_home_ready or urllib.parse.urlparse(source).hostname not in _YT_HOME_PLAYBACK_HOSTS:
+                    next_url = f"https://www.youtube.com/watch?v={target['id']}&t={int(target['seconds'])}s"
+                    with self._yt_home_lock:
+                        self._yt_home_pending_playback = target
+                        if not self._yt_home_ready or core is None:
+                            self._yt_home_pending_url = next_url
+                    if self._yt_home_ready and core is not None:
+                        core.Navigate(next_url)
+                    return True
+            if core is None:
+                return None
+            script = f"window.__snapYoutubePlayback?.({json.dumps(action)}, {json.dumps(target)})"
+            return core.ExecuteScriptAsync(script)
+
+        task = self._run_on_ui_thread(execute)
+        if isinstance(task, bool):
+            return task
+        try:
+            if task is not None and task.Wait(3000):
+                return json.loads(str(task.Result))
+        except Exception:
+            pass
+        return None
 
     def _watch_takeover_or_server_exit(self) -> None:
         """새 인스턴스 인계 신호 또는 서버 외부 종료 감지 시 현재 창을 안전하게 자동 닫습니다."""
@@ -2113,6 +3269,8 @@ class WindowBridge:
             return {"fullscreen": False}
         target = bool(enabled)
         current = self._session._is_native_fullscreen()
+        if self._session._yt_home_fullscreen_restore is not None:
+            return {"fullscreen": current}
         if target != current:
             if target:
                 self._session.persist_window_state()
@@ -2360,6 +3518,9 @@ class WindowBridge:
 
     def get_youtube_home_state(self) -> dict[str, Any]:
         return self._session.get_youtube_home_state()
+
+    def youtube_home_playback(self, action: str, playback: Optional[dict[str, Any]] = None) -> Any:
+        return self._session.youtube_home_playback(action, playback)
 
     def request_app_close(self, split_saved: bool = True) -> dict[str, Any]:
         def close() -> None:

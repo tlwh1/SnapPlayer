@@ -4,6 +4,8 @@
   const profile = document.getElementById("liveMediaMetaAvatar");
   const openExploreBtn = document.getElementById("openYoutubeExplore");
   const emptyYoutubeBtn = document.getElementById("emptyYoutubeBtn");
+  const resumeInYoutubeBtn = document.getElementById("resumeInYoutubeBtn");
+  const resumeInSnapPlayerBtn = document.getElementById("resumeInSnapPlayerBtn");
   if (!youtubeHomeView && !profile) return;
 
   const homeUrlEl = youtubeHomeView?.querySelector("[data-home-url]") || null;
@@ -12,6 +14,7 @@
   const homeSnapshotEl = homeStage?.querySelector(".youtube-home-snapshot") || null;
   const homeFallback = homeStage?.querySelector(".youtube-home-fallback") || null;
   const homeFallbackMsg = homeStage?.querySelector("[data-home-fallback-msg]") || null;
+  const homeRetryBtn = document.getElementById("youtubeHomeRetryBtn");
 
   const tr = (key, fallback, vars = null) => {
     if (window.SnapI18n?.tr) return window.SnapI18n.tr(key, fallback, vars);
@@ -25,13 +28,19 @@
   let pausedForBrowse = false;
   let syncReqSeq = 0;
   let browserSessionGen = 0;
+  let handoff = null;
+  let returningToYoutube = null;
+  let youtubeReturnSequence = 0;
+  let lastSyncedHomePayload = "";
   const homeBrowser = {
+    revision: -1,
     ready: false,
     url: "https://www.youtube.com/",
     title: "YouTube",
     canGoBack: false,
     canGoForward: false,
     loggedIn: false,
+    adFilterEnabled: null,
     error: "",
     errorCode: "",
   };
@@ -40,6 +49,138 @@
     return Boolean(
       typeof window !== "undefined" && typeof window.pywebview?.api?.sync_youtube_home_browser === "function"
     );
+  }
+
+  function watchVideoId(rawUrl) {
+    try {
+      const url = new URL(rawUrl);
+      let id = "";
+      if (url.hostname === "youtu.be") id = url.pathname.slice(1);
+      else if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname) && url.pathname === "/watch") {
+        id = url.searchParams.get("v") || "";
+      }
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : "";
+    } catch { return ""; }
+  }
+
+  function sendPlaybackCommand(action, snapshot) {
+    return window.pywebview?.api?.youtube_home_playback?.(action, snapshot)?.catch(() => null);
+  }
+
+  function syncPlaybackControls() {
+    const connected = typeof window.pywebview?.api?.youtube_home_playback === "function";
+    if (resumeInSnapPlayerBtn) {
+      resumeInSnapPlayerBtn.classList.toggle("hidden", !connected || !active || !homeBrowser.ready || Boolean(returningToYoutube) || !watchVideoId(homeBrowser.url));
+      resumeInSnapPlayerBtn.textContent = handoff
+        ? tr("common.cancel", "취소") : tr("yt.handoff.toPlayer", "AI 자막으로 이어보기");
+    }
+    if (resumeInYoutubeBtn) {
+      const available = connected && !active && typeof state !== "undefined" &&
+        !state.liveMediaMeta?.is_live && Boolean(watchVideoId(state.liveVideoPath));
+      resumeInYoutubeBtn.classList.toggle("hidden", !available);
+      resumeInYoutubeBtn.disabled = !available || returningToYoutube || Boolean(state.liveResolving || state.liveStarting);
+    }
+  }
+
+  function cancelHandoff(resume) {
+    if (!handoff) return;
+    const attempt = handoff;
+    handoff = null;
+    attempt.resume = resume;
+    attempt.controller.abort();
+    if (resume && attempt.snapshot) void sendPlaybackCommand("restore", attempt.snapshot);
+    renderHomeBrowser();
+  }
+
+  async function resumeInSnapPlayer() {
+    if (handoff) {
+      cancelHandoff(true);
+      return;
+    }
+    const id = watchVideoId(homeBrowser.url);
+    if (!active || !id) return;
+    const attempt = { id, controller: new AbortController(), snapshot: null, resume: false };
+    handoff = attempt;
+    renderHomeBrowser();
+    const snapshot = await sendPlaybackCommand("capture", { id });
+    const stillOnVideo = active && watchVideoId(homeBrowser.url) === id;
+    if (!snapshot || snapshot.id !== id || !Number.isFinite(snapshot.seconds) || snapshot.seconds < 0) {
+      if (snapshot && active && snapshot.id === watchVideoId(homeBrowser.url)) void sendPlaybackCommand("restore", snapshot);
+      if (handoff === attempt) {
+        cancelHandoff(false);
+        showToast(tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다."), "", true);
+      }
+      return;
+    }
+    if (handoff !== attempt || !stillOnVideo) {
+      if (attempt.resume && stillOnVideo) void sendPlaybackCommand("restore", snapshot);
+      return;
+    }
+    attempt.snapshot = snapshot;
+    renderHomeBrowser();
+    const url = `https://www.youtube.com/watch?v=${id}`;
+    try {
+      if (watchVideoId(state.liveVideoPath) === id && state.liveSessionId && !state.liveModelDirty && !state.liveStarting && !state.liveResolving) {
+        handoff = null;
+        leave();
+        if (!snapshot.playing) document.getElementById("liveVideo")?.pause();
+        jumpLiveVideoTo(snapshot.seconds, snapshot.playing);
+        return;
+      }
+      const mediaMeta = await resolveYouTubeMetadata(url, undefined, { signal: attempt.controller.signal });
+      if (handoff !== attempt || !active) return;
+      if (mediaMeta.is_live) throw new Error(tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다."));
+      handoff = null;
+      const loading = loadAndStartLiveVideo(url, {
+        forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, mediaMeta, youtubePlayback: snapshot,
+      });
+      const loadToken = state.liveLoadToken;
+      if (!await loading && state.liveLoadToken === loadToken && !active) {
+        enter();
+        await sendPlaybackCommand("restore", snapshot);
+      }
+    } catch (error) {
+      if (attempt.controller.signal.aborted) return;
+      if (handoff === attempt) cancelHandoff(true);
+      else if (!active) {
+        enter();
+        await sendPlaybackCommand("restore", snapshot);
+      }
+      showToast(tr("yt.handoff.openFailed", "AI 자막으로 전환하지 못했습니다."), error.message, true);
+    }
+  }
+
+  async function resumeInYoutube() {
+    const video = document.getElementById("liveVideo");
+    const id = watchVideoId(state.liveVideoPath);
+    if (active || returningToYoutube || !id || !video || state.liveMediaMeta?.is_live) return;
+    const snapshot = { id, seconds: Number(video.currentTime || 0), playing: !video.paused && !video.ended };
+    const attempt = { requestId: `yt-${Date.now()}-${++youtubeReturnSequence}` };
+    const completion = new Promise((resolve) => { attempt.resolve = resolve; });
+    returningToYoutube = attempt;
+    syncPlaybackControls();
+    enter();
+    const generation = browserSessionGen;
+    attempt.timer = setTimeout(() => completeYoutubeReturn(attempt, "unavailable"), 22000);
+    void Promise.resolve(sendPlaybackCommand("restore", { ...snapshot, requestId: attempt.requestId })).then((accepted) => {
+      if (!accepted) completeYoutubeReturn(attempt, "unavailable");
+    });
+    const result = await completion;
+    if (active && generation === browserSessionGen && result !== "restored" && result !== "cancelled") {
+      leave({ resumePlayback: true, cancelledRestore: attempt.requestId });
+      const message = result === "autoplayBlocked"
+        ? tr("yt.handoff.youtubeAutoplayBlocked", "YouTube에서 자동 재생이 차단되어 SnapPlayer로 돌아왔습니다.")
+        : tr("yt.handoff.youtubeRestoreFailed", "YouTube에서 재생 위치를 복원하지 못해 SnapPlayer로 돌아왔습니다.");
+      showToast(message, "", true);
+    }
+  }
+
+  function completeYoutubeReturn(attempt, result) {
+    if (attempt !== returningToYoutube) return;
+    returningToYoutube = null;
+    clearTimeout(attempt.timer);
+    attempt.resolve(result);
+    renderHomeBrowser();
   }
 
   function isOverlayVisible(node) {
@@ -56,6 +197,7 @@
       "vocabularyModal",
       "reprocessModal",
       "savedVideosModal",
+      "playerDownloadsModal",
       "lexiconModal",
       "appDialogModal",
       "appShutdownOverlay",
@@ -78,17 +220,26 @@
 
   function applyHomeStatePayload(nextState) {
     if (!nextState || typeof nextState !== "object") return;
-    if ("ready" in nextState) homeBrowser.ready = Boolean(nextState.ready);
+    const revision = nextState.revision;
+    if (homeBrowser.revision >= 0 && (!Number.isSafeInteger(revision) || revision < homeBrowser.revision)) return;
+    if (Number.isSafeInteger(revision)) homeBrowser.revision = revision;
+    if ("ready" in nextState) {
+      homeBrowser.ready = Boolean(nextState.ready);
+      if (!homeBrowser.ready) lastSyncedHomePayload = "";
+    }
     if (nextState.url) homeBrowser.url = String(nextState.url);
     if (nextState.title) homeBrowser.title = String(nextState.title);
     if ("canGoBack" in nextState) homeBrowser.canGoBack = Boolean(nextState.canGoBack);
     if ("canGoForward" in nextState) homeBrowser.canGoForward = Boolean(nextState.canGoForward);
     if ("loggedIn" in nextState) homeBrowser.loggedIn = Boolean(nextState.loggedIn);
+    if ("adFilterEnabled" in nextState) homeBrowser.adFilterEnabled = nextState.adFilterEnabled;
     if ("errorCode" in nextState) homeBrowser.errorCode = String(nextState.errorCode || "");
     if ("error" in nextState) homeBrowser.error = String(nextState.error || "");
+    if (handoff && watchVideoId(homeBrowser.url) !== handoff.id) cancelHandoff(false);
   }
 
   function updateToolbarToggleButton() {
+    syncPlaybackControls();
     if (!openExploreBtn) return;
     openExploreBtn.setAttribute("aria-pressed", active ? "true" : "false");
     const labelSpan = openExploreBtn.querySelector("span");
@@ -123,22 +274,37 @@
     if (homeTipEl) {
       const curUrl = String(homeBrowser.url || "");
       const isAuthFlow = /accounts\.(google|youtube)\./i.test(curUrl);
-      homeTipEl.textContent = isAuthFlow
+      homeTipEl.textContent = returningToYoutube
+        ? tr("yt.handoff.youtubeRestoring", "YouTube 재생 위치를 복원하는 중…")
+        : handoff
+        ? (handoff.snapshot
+          ? tr("yt.handoff.preparingAt", "{time}에서 이어 여는 중…", { time: formatClock(handoff.snapshot.seconds) })
+          : tr("yt.handoff.reading", "재생 위치 확인 중…"))
+        : isAuthFlow
         ? tr("yt.explore.homeAuthTip", "비밀번호·2단계 인증으로 로그인하세요")
         : !homeBrowser.loggedIn
         ? tr("yt.explore.homeLoginHint", "YouTube 한 번 로그인 시 이 창에 유지됩니다")
-        : tr("yt.explore.homeClickPlayTip", "영상 클릭 시 SnapPlayer로 바로 재생");
+        : tr("yt.explore.homeClickPlayTip", "영상을 클릭하면 YouTube에서 재생됩니다.");
     }
     if (youtubeHomeView) {
       const backBtn = youtubeHomeView.querySelector('[data-home-action="back"]');
       const fwdBtn = youtubeHomeView.querySelector('[data-home-action="forward"]');
+      const adFilterBtn = youtubeHomeView.querySelector('[data-home-action="toggle_ad_filter"]');
       if (backBtn) backBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoBack;
       if (fwdBtn) fwdBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoForward;
+      if (adFilterBtn) {
+        adFilterBtn.hidden = !isDesktopHomeSupported() || !watchVideoId(homeBrowser.url) || typeof homeBrowser.adFilterEnabled !== "boolean";
+        adFilterBtn.disabled = !homeBrowser.ready || Boolean(handoff || returningToYoutube);
+        adFilterBtn.textContent = homeBrowser.adFilterEnabled
+          ? tr("yt.explore.adFilterRetry", "필터 없이 다시 시도")
+          : tr("yt.explore.adFilterEnable", "광고 필터 다시 켜기");
+      }
     }
     if (homeFallback) {
       const hideFallback = isDesktopHomeSupported() && homeBrowser.ready && !homeBrowser.error;
       homeFallback.hidden = hideFallback;
     }
+    if (homeRetryBtn) homeRetryBtn.hidden = !isDesktopHomeSupported() || !homeBrowser.errorCode;
     if (homeFallbackMsg) {
       if (!isDesktopHomeSupported()) {
         homeFallbackMsg.textContent = tr(
@@ -191,6 +357,7 @@
       visible: false,
       preserveSnapshot: Boolean(forceVisible === null && overlayBlocking && active),
     };
+    if (forceVisible === false) payload.exitFullscreen = true;
     if (wantVisible && homeStage && typeof homeStage.getBoundingClientRect === "function") {
       const rect = homeStage.getBoundingClientRect();
       const cl = Number(homeStage.clientLeft || 0);
@@ -209,6 +376,12 @@
         };
       }
     }
+    const payloadKey = JSON.stringify(payload);
+    if (forceVisible === null && homeBrowser.ready && payloadKey === lastSyncedHomePayload) {
+      if (wantVisible && !hasOverlappingOverlay()) clearYoutubeHomeSnapshot();
+      return;
+    }
+    lastSyncedHomePayload = payloadKey;
     const reqSeq = ++syncReqSeq;
     const reqGen = browserSessionGen;
     try {
@@ -223,11 +396,15 @@
             }
             if (active) renderHomeBrowser();
           })
-          .catch(() => {});
+          .catch(() => {
+            lastSyncedHomePayload = "";
+          });
       } else if (wantVisible && !hasOverlappingOverlay()) {
         clearYoutubeHomeSnapshot();
       }
-    } catch {}
+    } catch {
+      lastSyncedHomePayload = "";
+    }
   }
 
   function runYoutubeHomeCommand(action, url = "") {
@@ -273,6 +450,7 @@
       try { window.pywebview?.api?.set_fullscreen?.(false)?.catch?.(() => {}); } catch {}
     }
     if (pausePlayback) {
+      if (typeof cancelFirstDubPlaybackGate === "function") cancelFirstDubPlaybackGate();
       const video = document.getElementById("liveVideo");
       const paired = document.getElementById("livePairedAudio");
       const wasPlaying = Boolean(video && !video.paused && !video.ended);
@@ -281,6 +459,7 @@
       try { paired?.pause?.(); } catch {}
     }
     browserSessionGen += 1;
+    lastSyncedHomePayload = "";
     const entrySeq = ++syncReqSeq;
     const entryGen = browserSessionGen;
     active = true;
@@ -308,21 +487,25 @@
     return true;
   }
 
-  function leave({ resumePlayback = false } = {}) {
+  function leave({ resumePlayback = false, cancelledRestore = returningToYoutube?.requestId } = {}) {
+    const pausing = active ? sendPlaybackCommand("pause", cancelledRestore ? { requestId: cancelledRestore } : null) : null;
+    cancelHandoff(false);
     const resume = Boolean(resumePlayback && pausedForBrowse);
     pausedForBrowse = false;
     active = false;
     browserSessionGen += 1;
+    lastSyncedHomePayload = "";
+    if (returningToYoutube) completeYoutubeReturn(returningToYoutube, "cancelled");
     syncReqSeq += 1;
     syncYoutubeHomeBrowser(false);
     youtubeHomeView?.classList.add("hidden");
     playerGrid?.classList.remove("is-youtube-home");
     updateToolbarToggleButton();
     if (resume) {
-      const video = document.getElementById("liveVideo");
-      try {
-        video?.play?.().catch?.(() => {});
-      } catch {}
+      const generation = browserSessionGen;
+      void Promise.resolve(pausing).then(() => {
+        if (!active && generation === browserSessionGen) document.getElementById("liveVideo")?.play?.().catch?.(() => {});
+      });
     }
     return true;
   }
@@ -343,6 +526,10 @@
     if (active) renderHomeBrowser();
   };
 
+  window.__snapYoutubeRestoreResult = ({ requestId, result } = {}) => {
+    if (returningToYoutube && returningToYoutube.requestId === requestId) completeYoutubeReturn(returningToYoutube, result);
+  };
+
   window.__snapSetYoutubeHomeSnapshot = (dataUrl) => {
     const clean = String(dataUrl || "").trim();
     if (!clean || !active || !hasOverlappingOverlay()) {
@@ -355,17 +542,6 @@
     return true;
   };
 
-  window.__snapHandleEmbeddedYoutubeVideo = (videoUrl) => {
-    const clean = String(videoUrl || "").trim();
-    if (!clean || !active) return;
-    if (typeof state !== "undefined" && state) {
-      state._openedFromYoutubeHome = true;
-    }
-    pausedForBrowse = false;
-    leave({ resumePlayback: false });
-    void loadAndStartLiveVideo(clean, { forceReplace: true, fromYoutubeHome: true });
-  };
-
   window.__snapYoutubeHome = {
     isActive: () => active,
     enter,
@@ -374,6 +550,7 @@
     openChannel,
     sync: () => syncYoutubeHomeBrowser(),
     runCommand: runYoutubeHomeCommand,
+    syncPlaybackControls,
   };
 
   // 하단 채널 아바타 클릭 메뉴 (인앱 채널 열기 · 외부 열기)
@@ -509,6 +686,7 @@
       "vocabularyModal",
       "reprocessModal",
       "savedVideosModal",
+      "playerDownloadsModal",
       "lexiconModal",
       "appDialogModal",
       "appShutdownOverlay",
@@ -550,6 +728,8 @@
   if (openExploreBtn) {
     openExploreBtn.onclick = () => toggle();
   }
+  resumeInSnapPlayerBtn?.addEventListener("click", resumeInSnapPlayer);
+  resumeInYoutubeBtn?.addEventListener("click", resumeInYoutube);
   if (emptyYoutubeBtn) {
     emptyYoutubeBtn.onclick = (e) => {
       e?.stopPropagation?.();
@@ -580,6 +760,7 @@
   }
 
   window.addEventListener("pywebviewready", () => {
+    syncPlaybackControls();
     if (active) syncYoutubeHomeBrowser();
     else applyStartupViewPreference();
   });
