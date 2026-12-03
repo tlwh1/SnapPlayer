@@ -169,16 +169,23 @@ def _install_youtube_ad_request_filter(core: Any, enabled: Callable[[], bool] = 
     from System.Text import Encoding  # type: ignore
 
     empty_json_bytes = Encoding.UTF8.GetBytes("{}")
+    ad_status_bytes = Encoding.UTF8.GetBytes("window.google_ad_status = 1;")
 
     def block_ad_request(_sender: Any, args: Any) -> None:
         uri = str(args.Request.Uri)
         if not enabled() or not _is_youtube_ad_request(uri):
             return
-        if urllib.parse.urlsplit(uri).path == _YT_AD_BREAK_PATH:
+        path = urllib.parse.urlsplit(uri).path
+        if path == _YT_AD_BREAK_PATH:
             # Keep the ad-break response decodable as JSON while returning no ad instructions.
             args.Response = core.Environment.CreateWebResourceResponse(
                 MemoryStream(empty_json_bytes), 200, "OK",
                 "Content-Type: application/json\r\nCache-Control: no-store",
+            )
+        elif path == "/instream/ad_status.js":
+            args.Response = core.Environment.CreateWebResourceResponse(
+                MemoryStream(ad_status_bytes), 200, "OK",
+                "Content-Type: application/javascript\r\nCache-Control: no-store",
             )
         else:
             args.Response = core.Environment.CreateWebResourceResponse(None, 204, "No Content", "Cache-Control: no-store")
@@ -340,7 +347,9 @@ _YT_HOME_INJECT_JS = r"""
     ];
     const contentDurations = new Map();
     const parseJson = JSON.parse;
+    const stringifyJson = JSON.stringify;
     const containsAdFields = /adPlacements|playerAds|adSlots/;
+    let onSabrPlayerResponse = null;
 
     // 광고 필드를 실제로 지웠는지 반환해, 변경이 없으면 재직렬화를 건너뜁니다.
     function prunePlayerAds(data, seen, requirePlayerDetails) {
@@ -359,6 +368,9 @@ _YT_HOME_INJECT_JS = r"""
           contentDurations.delete(contentDurations.keys().next().value);
         }
         contentDurations.set(details.videoId, seconds);
+      }
+      if (onSabrPlayerResponse && data.playabilityStatus && typeof data.playabilityStatus === "object") {
+        onSabrPlayerResponse(data, details?.videoId || "");
       }
       if (!requirePlayerDetails || isPlayerData) {
         for (const key of playerAdKeys) {
@@ -395,7 +407,7 @@ _YT_HOME_INJECT_JS = r"""
       try {
         const prefix = text.match(/^\uFEFF?(?:\)\]\}',?[ \t]*(?:\r?\n)?)?/)[0];
         const data = parseJson(text.slice(prefix.length));
-        return prunePlayerAds(data, new WeakSet(), requirePlayerDetails) ? prefix + JSON.stringify(data) : text;
+        return prunePlayerAds(data, new WeakSet(), requirePlayerDetails) ? prefix + stringifyJson(data) : text;
       } catch {
         return text;
       }
@@ -813,7 +825,172 @@ _YT_HOME_INJECT_JS = r"""
       }
     }
 
-    if (filterAds) installPlayerAdFilter();
+    function installSabrDelayRecovery() {
+      try { window.google_ad_status = 1; } catch {}
+
+      const sabrStrategies = [
+        { name: "eafg", params: "eAFgAQ" },
+        { name: "oaeb", params: "oAEBogYBLg" },
+        { name: "8aub", params: "8AUB" },
+        { name: "channel", clientScreen: "CHANNEL" },
+      ];
+      let sabrActiveStrategy = null;
+      let sabrVideoId = "";
+      let sabrAttemptIdx = 0;
+      let sabrReloading = false;
+      let sabrReloadTimer = 0;
+
+      function resetSabrState(nextId = "") {
+        sabrVideoId = nextId;
+        sabrAttemptIdx = 0;
+        sabrReloading = false;
+        sabrActiveStrategy = null;
+        clearTimeout(sabrReloadTimer);
+        sabrReloadTimer = 0;
+      }
+
+      function isPremiumSession() {
+        return window.ytInitialData?.topbar?.desktopTopbarRenderer?.logo?.topbarLogoRenderer?.iconImage?.iconType === "YOUTUBE_PREMIUM_LOGO"
+          || document.getElementById?.("masthead")?.getAttribute?.("logo-type") === "YOUTUBE_PREMIUM_LOGO";
+      }
+
+      function parseWatchStartSeconds(playerResp, vid) {
+        if (pendingRestore && pendingRestore.id === vid && Number.isFinite(pendingRestore.seconds)) {
+          return pendingRestore.seconds;
+        }
+        const cfgStart = Number(playerResp?.playerConfig?.playbackStartConfig?.startSeconds);
+        if (Number.isFinite(cfgStart) && cfgStart > 0) return cfgStart;
+        const rawT = (new URLSearchParams(location.search).get("t") || "").trim();
+        if (!rawT) return 0;
+        if (/^\d+(?:\.\d+)?s?$/i.test(rawT)) return Math.max(0, Number.parseFloat(rawT) || 0);
+        const hms = rawT.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/i);
+        if (hms && (hms[1] || hms[2] || hms[3])) {
+          return (Number(hms[1] || 0) * 3600) + (Number(hms[2] || 0) * 60) + Number(hms[3] || 0);
+        }
+        return 0;
+      }
+
+      function restorePlaylistPanelIfNeeded(player) {
+        if (!location.search.includes("list=") || player?.getPlaylistId?.() !== null) return;
+        const manager = document.querySelector?.("yt-playlist-manager");
+        const data = manager?.getPlaylistData?.();
+        if (!data) return;
+        try {
+          manager.setPlaylistData?.(data);
+          manager.setPlayerPlaybackControlData?.({ playlistPanelRenderer: data });
+        } catch {}
+      }
+
+      function triggerSabrRecovery({ forceUnplayable = false } = {}) {
+        if (location.pathname !== "/watch" || isPremiumSession()) return;
+        const player = document.getElementById("movie_player");
+        if (!player || typeof player.loadVideoById !== "function") return;
+        const resp = player.getPlayerResponse?.();
+        const vid = resp?.videoDetails?.videoId || watchId() || "";
+        if (!vid || resp?.videoDetails?.isLive || resp?.videoDetails?.isLiveContent || player.classList?.contains("ytp-live")) return;
+        const status = resp?.playabilityStatus?.status;
+        if (status === "LOGIN_REQUIRED" || status === "CONTENT_CHECK_REQUIRED"
+          || resp?.playabilityStatus?.errorScreen?.playerErrorMessageRenderer?.playerCaptchaViewModel) {
+          sabrAttemptIdx = sabrStrategies.length;
+          sabrActiveStrategy = null;
+          sabrReloading = false;
+          clearTimeout(sabrReloadTimer);
+          return;
+        }
+        if (vid !== sabrVideoId) resetSabrState(vid);
+        if (sabrReloading || sabrAttemptIdx >= sabrStrategies.length) return;
+        if (!forceUnplayable) {
+          const stats = player.getStatsForNerds?.();
+          const isBuffering = Boolean(player.getPlayerStateObject?.()?.isBuffering || player.getPlayerState?.() === 3);
+          if (stats?.debug_info?.startsWith?.("SSAP, AD")) return;
+          if (!isBuffering || stats?.buffer_health_seconds !== "0.00 s" || stats?.resolution !== "0x0") return;
+        }
+        const strategy = sabrStrategies[sabrAttemptIdx++];
+        sabrReloading = true;
+        sabrActiveStrategy = strategy;
+        const start = parseWatchStartSeconds(resp, vid);
+        try {
+          player.loadVideoById(vid, start);
+        } catch {
+          sabrReloading = false;
+          sabrActiveStrategy = null;
+          return;
+        }
+        clearTimeout(sabrReloadTimer);
+        sabrReloadTimer = setTimeout(() => {
+          sabrReloading = false;
+          sabrActiveStrategy = null;
+          restorePlaylistPanelIfNeeded(document.getElementById("movie_player"));
+        }, 2200);
+      }
+
+      onSabrPlayerResponse = (data, videoId) => {
+        if (!sabrActiveStrategy || (videoId && videoId !== sabrVideoId)) return;
+        const status = data.playabilityStatus?.status;
+        if (status === "OK" && videoId === sabrVideoId) {
+          sabrActiveStrategy = null;
+          sabrReloading = false;
+          clearTimeout(sabrReloadTimer);
+          sabrReloadTimer = 0;
+          setTimeout(() => restorePlaylistPanelIfNeeded(document.getElementById("movie_player")), 300);
+        } else if (status === "LOGIN_REQUIRED" || status === "CONTENT_CHECK_REQUIRED") {
+          sabrAttemptIdx = sabrStrategies.length;
+          sabrActiveStrategy = null;
+          sabrReloading = false;
+          clearTimeout(sabrReloadTimer);
+        } else if (status === "UNPLAYABLE" && !data.playabilityStatus?.errorScreen?.playerErrorMessageRenderer?.playerCaptchaViewModel) {
+          sabrReloading = false;
+          sabrActiveStrategy = null;
+          clearTimeout(sabrReloadTimer);
+          setTimeout(() => triggerSabrRecovery({ forceUnplayable: true }), 0);
+        }
+      };
+
+      JSON.stringify = function (value) {
+        if (sabrActiveStrategy && value && typeof value === "object"
+          && value.context?.client?.clientName === "WEB" && value.videoId && value.playbackContext) {
+          try {
+            const client = { ...value.context.client };
+            if (sabrActiveStrategy.clientScreen) client.clientScreen = sabrActiveStrategy.clientScreen;
+            if (client.configInfo && "appInstallData" in client.configInfo) {
+              client.configInfo = { ...client.configInfo };
+              delete client.configInfo.appInstallData;
+            }
+            const clone = { ...value, context: { ...value.context, client } };
+            if (sabrActiveStrategy.params) clone.params = sabrActiveStrategy.params;
+            const cpc = value.playbackContext.contentPlaybackContext;
+            if (cpc && typeof cpc.referer === "string") {
+              clone.playbackContext = {
+                ...value.playbackContext,
+                contentPlaybackContext: { ...cpc, referer: cpc.referer.replace(/(?:#reloadxhr)?$/, "#reloadxhr") },
+              };
+            }
+            const nextArgs = Array.from(arguments);
+            nextArgs[0] = clone;
+            return stringifyJson.apply(this, nextArgs);
+          } catch {}
+        }
+        return stringifyJson.apply(this, arguments);
+      };
+
+      const origMapHas = window.Map?.prototype?.has;
+      if (typeof origMapHas === "function") {
+        window.Map.prototype.has = function (key) {
+          if (key === "onSnackbarMessage") triggerSabrRecovery();
+          return origMapHas.call(this, key);
+        };
+      }
+
+      window.addEventListener("yt-navigate-finish", () => {
+        const nextId = watchId() || "";
+        if (nextId !== sabrVideoId) resetSabrState(nextId);
+      });
+    }
+
+    if (filterAds) {
+      installPlayerAdFilter();
+      installSabrDelayRecovery();
+    }
 
     function hideTheaterAmbientLight() {
       const style = document.createElement("style");

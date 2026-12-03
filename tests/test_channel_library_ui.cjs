@@ -1262,3 +1262,105 @@ test("syncYoutubeHomeBrowser skips redundant native syncs for identical ready pa
   assert.equal(calls.length, 2);
   assert.equal(calls[1].visible, false);
 });
+
+test("YouTube recovers immediately from SABR initial buffering stall without affecting live, login-gated, or unfiltered playback", async () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+
+  function createHarness({ disableFilter = false, initialLogo = "" } = {}) {
+    class FakeMap extends Map {}
+    const loadCalls = [];
+    let playerResp = {
+      videoDetails: { videoId: "abc12345678", isLive: false },
+      playabilityStatus: { status: "OK" },
+      playerConfig: { playbackStartConfig: { startSeconds: 42 } },
+    };
+    let stats = { buffer_health_seconds: "0.00 s", resolution: "0x0", debug_info: "USDAI, SABR" };
+    let isBuffering = true;
+    let nextFetchPayload = { playabilityStatus: { status: "OK" }, videoDetails: { videoId: "abc12345678" } };
+    const player = {
+      classList: { contains: () => false },
+      getPlayerResponse: () => playerResp,
+      getStatsForNerds: () => stats,
+      getPlayerStateObject: () => ({ isBuffering }),
+      getPlayerState: () => (isBuffering ? 3 : 1),
+      loadVideoById: (id, start) => loadCalls.push({ id, start }),
+    };
+    const windowObj = {
+      Map: FakeMap,
+      addEventListener() {},
+      ytInitialData: initialLogo ? { topbar: { desktopTopbarRenderer: { logo: { topbarLogoRenderer: { iconImage: { iconType: initialLogo } } } } } } : {},
+      fetch: async () => new Response(JSON.stringify(nextFetchPayload), { headers: { "content-type": "application/json" } }),
+      Response,
+      ...(disableFilter ? { __snapYoutubeDisableAdFilter: true } : {}),
+    };
+    const context = vm.createContext({
+      window: windowObj,
+      JSON: { parse: JSON.parse, stringify: JSON.stringify },
+      location: new URL("https://www.youtube.com/watch?v=abc12345678"),
+      document: {
+        addEventListener() {},
+        getElementById: (id) => (id === "movie_player" ? player : null),
+      },
+      sessionStorage: { getItem: () => null },
+      setTimeout, clearTimeout, URLSearchParams, URL, Headers, Response, ReadableStream, TextDecoder, TextEncoder,
+    });
+    vm.runInContext(script, context);
+    return {
+      context,
+      windowObj,
+      FakeMap,
+      loadCalls,
+      setResp: (r) => { playerResp = r; },
+      setStats: (s) => { stats = s; },
+      setBuffering: (b) => { isBuffering = b; },
+      setNextFetchPayload: (p) => { nextFetchPayload = p; },
+      triggerSnackbar: () => new FakeMap().has("onSnackbarMessage"),
+    };
+  }
+
+  // 1) Normal SABR stall triggers recovery, injects params + #reloadxhr without mutating source, handles UNPLAYABLE fallback, and clears on OK
+  const h = createHarness();
+  assert.equal(h.windowObj.google_ad_status, 1);
+  h.triggerSnackbar();
+  assert.deepEqual(h.loadCalls, [{ id: "abc12345678", start: 42 }]);
+  const reqBody = {
+    context: { client: { clientName: "WEB", configInfo: { appInstallData: "keep-orig" } } },
+    videoId: "abc12345678",
+    playbackContext: { contentPlaybackContext: { referer: "https://www.youtube.com/watch?v=abc12345678" } },
+  };
+  const firstSerialized = JSON.parse(vm.runInContext("JSON.stringify", h.context)(reqBody));
+  assert.equal(firstSerialized.params, "eAFgAQ");
+  assert.equal(firstSerialized.playbackContext.contentPlaybackContext.referer.endsWith("#reloadxhr"), true);
+  assert.equal("appInstallData" in firstSerialized.context.client.configInfo, false);
+  assert.equal("params" in reqBody, false);
+  assert.equal(reqBody.context.client.configInfo.appInstallData, "keep-orig");
+
+  // UNPLAYABLE switches to fallback param oAEBogYBLg
+  h.setNextFetchPayload({ playabilityStatus: { status: "UNPLAYABLE" }, videoDetails: { videoId: "abc12345678" } });
+  await (await h.windowObj.fetch("/youtubei/v1/player")).json();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(h.loadCalls.length, 2);
+  const secondSerialized = JSON.parse(vm.runInContext("JSON.stringify", h.context)(reqBody));
+  assert.equal(secondSerialized.params, "oAEBogYBLg");
+
+  // OK response clears active recovery injection
+  h.setNextFetchPayload({ playabilityStatus: { status: "OK" }, videoDetails: { videoId: "abc12345678" } });
+  await (await h.windowObj.fetch("/youtubei/v1/player")).json();
+  const afterOkSerialized = JSON.parse(vm.runInContext("JSON.stringify", h.context)(reqBody));
+  assert.equal("params" in afterOkSerialized, false);
+
+  // 2) Guards: live stream, LOGIN_REQUIRED, SSAP AD, already-playing resolution, Premium, and unfiltered retry
+  for (const setup of [
+    () => { const x = createHarness(); x.setResp({ videoDetails: { videoId: "abc12345678", isLive: true }, playabilityStatus: { status: "OK" } }); return x; },
+    () => { const x = createHarness(); x.setResp({ videoDetails: { videoId: "abc12345678" }, playabilityStatus: { status: "LOGIN_REQUIRED" } }); return x; },
+    () => { const x = createHarness(); x.setStats({ buffer_health_seconds: "0.00 s", resolution: "0x0", debug_info: "SSAP, AD" }); return x; },
+    () => { const x = createHarness(); x.setStats({ buffer_health_seconds: "5.20 s", resolution: "1280x720@30", debug_info: "SABR" }); return x; },
+    () => createHarness({ initialLogo: "YOUTUBE_PREMIUM_LOGO" }),
+    () => createHarness({ disableFilter: true }),
+  ]) {
+    const g = setup();
+    g.triggerSnackbar();
+    assert.equal(g.loadCalls.length, 0);
+  }
+});

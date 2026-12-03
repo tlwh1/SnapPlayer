@@ -607,6 +607,7 @@ def test_youtube_webview_filters_ad_requests_without_blocking_video(monkeypatch)
 
     ad_urls = [
         "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/",
+        "https://static.doubleclick.net/instream/ad_status.js",
         "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
         "https://www.googleadservices.com/pagead/conversion/123/",
         "https://www.youtube.com/pagead/adview?id=123",
@@ -629,6 +630,13 @@ def test_youtube_webview_filters_ad_requests_without_blocking_video(monkeypatch)
         core.WebResourceRequested.callback(core, args)
         if "/player/ad_break?" in url:
             assert args.Response == (b"{}", 200, "OK", "Content-Type: application/json\r\nCache-Control: no-store")
+        elif url.endswith("/instream/ad_status.js"):
+            assert args.Response == (
+                b"window.google_ad_status = 1;",
+                200,
+                "OK",
+                "Content-Type: application/javascript\r\nCache-Control: no-store",
+            )
         elif url in ad_urls:
             assert args.Response == (None, 204, "No Content", "Cache-Control: no-store")
         else:
