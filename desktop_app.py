@@ -876,6 +876,7 @@ class DesktopAppSession:
             "canGoForward": False,
             "loggedIn": False,
             "error": "",
+            "errorCode": "",
         }
 
     def _reload_window_state(self) -> None:
@@ -1133,6 +1134,7 @@ class DesktopAppSession:
         main_core = getattr(main_ctrl, "CoreWebView2", None) if main_ctrl is not None else None
         if main_core is None:
             with self._yt_home_lock:
+                self._yt_home_state["errorCode"] = "main_webview_not_ready"
                 self._yt_home_state["error"] = "메인 WebView2 환경이 아직 준비되지 않았습니다."
             return
 
@@ -1168,6 +1170,7 @@ class DesktopAppSession:
                 if not getattr(args, "IsSuccess", False):
                     err = str(getattr(args, "InitializationException", "") or "WebView2 초기화 실패")
                     with self._yt_home_lock:
+                        self._yt_home_state["errorCode"] = "webview_init_failed"
                         self._yt_home_state["error"] = err
                         self._yt_home_state["ready"] = False
                     self._push_youtube_home_state()
@@ -1233,6 +1236,7 @@ class DesktopAppSession:
                 with self._yt_home_lock:
                     self._yt_home_ready = True
                     self._yt_home_state["ready"] = True
+                    self._yt_home_state["errorCode"] = ""
                     self._yt_home_state["error"] = ""
                     target = self._yt_home_pending_url or _YT_BROWSER_HOME_URL
                     self._yt_home_pending_url = None
@@ -1301,6 +1305,7 @@ class DesktopAppSession:
         except Exception as exc:
             self._yt_home_initializing = False
             with self._yt_home_lock:
+                self._yt_home_state["errorCode"] = "webview_create_failed"
                 self._yt_home_state["error"] = str(exc) or "WebView2 생성 실패"
             self._push_youtube_home_state()
 

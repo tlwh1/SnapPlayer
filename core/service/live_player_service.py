@@ -2932,6 +2932,16 @@ class LivePlayerSession:
                 duration_sec=duration_sec,
             )
 
+    def _can_use_pretranslated_immediately(self, extracted: ExtractedSubtitles) -> bool:
+        """이미 목표 언어(또는 공식 트랙 우선 지정)로 번역된 자막을 번역기 없이 즉시 출력할지 판정합니다."""
+        eff_tgt = self._effective_target_lang(extracted.language).split("-")[0]
+        pre_tgt = (getattr(extracted, "target_language", "") or "ko").split("-")[0]
+        return bool(
+            extracted.already_translated
+            and extracted.pretranslated_segments
+            and (eff_tgt == pre_tgt or bool(getattr(self.options, "prefer_target_subtitle", False)))
+        )
+
     def _try_extract_existing_subtitles(self, video_path: Path) -> Optional[ExtractedSubtitles]:
         """기존 자막 우선 옵션, 외부 SMI/한국어 자막, 또는 하드섭 OCR 옵션 시 추출합니다."""
         if self._retranslate_subtitles is not None:
@@ -3019,11 +3029,7 @@ class LivePlayerSession:
         with self._cond:
             self.subtitle_source_kind = _infer_subtitle_source_kind(extracted.source_label)
             self.subtitle_source_label = extracted.source_label
-        eff_tgt = self._effective_target_lang(extracted.language).split("-")[0]
-        pre_tgt = (getattr(extracted, "target_language", "") or "ko").split("-")[0]
-        if extracted.already_translated and extracted.pretranslated_segments and (
-            eff_tgt == pre_tgt or bool(getattr(self.options, "prefer_target_subtitle", False))
-        ):
+        if self._can_use_pretranslated_immediately(extracted):
             return extracted
         coalesced = coalesce_if_fragmented(extracted.segments, is_auto=bool(extracted.is_auto))
         if len(coalesced) != len(extracted.segments):
@@ -3036,6 +3042,7 @@ class LivePlayerSession:
             return ExtractedSubtitles(
                 segments=coalesced,
                 language=extracted.language,
+                target_language=getattr(extracted, "target_language", "ko"),
                 source_label=extracted.source_label,
                 is_auto=extracted.is_auto,
                 available_languages=extracted.available_languages,
@@ -3050,7 +3057,7 @@ class LivePlayerSession:
         model_cache_key: str,
     ) -> None:
         """기존 자막 세그먼트를 ASR 없이 재생 헤드/선행 버퍼 기준으로 즉시 번역·스트리밍합니다.
-        이미 한국어 번역이 포함된 자막(already_translated=True)이면 번역기 호출 없이 즉시 전체 출력합니다.
+        이미 목표 언어 번역이 포함된 자막(already_translated=True)이면 번역기 호출 없이 즉시 전체 출력합니다.
         """
         segs = extracted.segments
         total_cues = len(segs)
@@ -3079,17 +3086,13 @@ class LivePlayerSession:
             if self.duration_sec <= 0.1:
                 self.duration_sec = max(0.1, float(self.options.media_duration_sec or 0.0), last_cue_end)
 
-        eff_tgt = self._effective_target_lang(extracted.language).split("-")[0]
-        pre_tgt = (getattr(extracted, "target_language", "") or "ko").split("-")[0]
-        if extracted.already_translated and extracted.pretranslated_segments and (
-            eff_tgt == pre_tgt or bool(getattr(self.options, "prefer_target_subtitle", False))
-        ):
-            pre_list = list(extracted.pretranslated_segments)
+        if self._can_use_pretranslated_immediately(extracted):
+            pre_list = list(extracted.pretranslated_segments or [])
             total_pre = len(pre_list)
             self._emit_work_progress(
                 "extract",
                 100,
-                f"기존 한국어 자막 감지({extracted.source_label}) · 오디오 추출 생략",
+                f"기존 목표 언어 자막 감지({extracted.source_label}) · 오디오 추출 생략",
                 chunk_percent=100,
             )
             self._emit_work_progress(
@@ -3102,7 +3105,7 @@ class LivePlayerSession:
             self._emit_work_progress(
                 "translate",
                 100,
-                f"한국어 자막 포함({extracted.source_label}) · 번역 처리 없이 그대로 즉시 출력",
+                f"기존 목표 자막 포함({extracted.source_label}) · 번역 처리 없이 그대로 즉시 출력",
                 chunk_percent=100,
                 asr_detected=total_pre,
             )
@@ -3156,7 +3159,7 @@ class LivePlayerSession:
                         "session_id": self.session_id,
                         "status": self.status.value,
                         "message": (
-                            f"한국어 자막({extracted.source_label}) 번역 없이 즉시 출력 완료 (100% · {len(self._segments)}문장)"
+                            f"기존 자막({extracted.source_label}) 번역 없이 즉시 출력 완료 (100% · {len(self._segments)}문장)"
                         ),
                         "position_sec": round(self.playback_sec, 2),
                         "duration_sec": round(self.duration_sec, 2),
@@ -3650,7 +3653,7 @@ class LivePlayerSession:
             extracted_subs = self._try_extract_existing_subtitles(video_path)
             if extracted_subs is not None:
                 translator = None
-                if not extracted_subs.already_translated:
+                if not self._can_use_pretranslated_immediately(extracted_subs):
                     translator = self._translator_registry.get_translator(
                         PipelineOptions(
                             video_path=video_path,

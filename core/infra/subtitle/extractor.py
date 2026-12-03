@@ -698,6 +698,7 @@ def parse_smi_subtitles(
         return ExtractedSubtitles(
             segments=asr_segs,
             language=companion_lang,
+            target_language=target_base,
             source_label=f"{source_label} ({lang_desc})",
             is_auto=False,
             already_translated=True,
@@ -878,10 +879,16 @@ def extract_embedded_subtitle_segments(
     label = f"내장 자막 ({detected_lang}/{codec}" + (f" · {title})" if title else ")")
 
     if allow_target_lang and detected_lang == target_base:
-        asr_segs, pre_subs = _pair_source_and_target_segments(segments, None)
+        asr_segs, pre_subs = _pair_source_and_target_segments(
+            segments,
+            None,
+            source_lang=target_base,
+            target_lang=target_base,
+        )
         return ExtractedSubtitles(
             segments=asr_segs,
             language=detected_lang,
+            target_language=target_base,
             source_label=label,
             is_auto=False,
             already_translated=True,
@@ -1048,10 +1055,16 @@ def extract_sidecar_subtitle_segments(
                                 )
                                 for s in (parsed_base.pretranslated_segments or [])
                             ]
-                            asr_segs, pre_subs = _pair_source_and_target_segments(target_asr, parsed_src.segments)
+                            asr_segs, pre_subs = _pair_source_and_target_segments(
+                                target_asr,
+                                parsed_src.segments,
+                                source_lang=parsed_src.language,
+                                target_lang=target_base,
+                            )
                             return ExtractedSubtitles(
                                 segments=asr_segs,
                                 language=parsed_src.language,
+                                target_language=target_base,
                                 source_label=f"외부 SMI ({base_smi.name} + {src_smi.name})",
                                 is_auto=False,
                                 already_translated=True,
@@ -1077,10 +1090,16 @@ def extract_sidecar_subtitle_segments(
                                 )
                                 for s in parsed_ko.pretranslated_segments
                             ]
-                            asr_segs, pre_subs = _pair_source_and_target_segments(target_asr, parsed_base.segments)
+                            asr_segs, pre_subs = _pair_source_and_target_segments(
+                                target_asr,
+                                parsed_base.segments,
+                                source_lang=parsed_base.language,
+                                target_lang=target_base,
+                            )
                             return ExtractedSubtitles(
                                 segments=asr_segs,
                                 language=parsed_base.language,
+                                target_language=target_base,
                                 source_label=f"외부 SMI ({ko_smi.name} + {base_smi.name})",
                                 is_auto=False,
                                 already_translated=True,
@@ -1116,10 +1135,16 @@ def extract_sidecar_subtitle_segments(
                                 )
                                 for s in parsed_ko.pretranslated_segments
                             ]
-                            asr_segs, pre_subs = _pair_source_and_target_segments(target_asr, parsed_src.segments)
+                            asr_segs, pre_subs = _pair_source_and_target_segments(
+                                target_asr,
+                                parsed_src.segments,
+                                source_lang=parsed_src.language,
+                                target_lang=target_base,
+                            )
                             return ExtractedSubtitles(
                                 segments=asr_segs,
                                 language=parsed_src.language,
+                                target_language=target_base,
                                 source_label=f"외부 SMI ({ko_smi.name} + {src_smi.name})",
                                 is_auto=False,
                                 already_translated=True,
@@ -1165,10 +1190,17 @@ def extract_sidecar_subtitle_segments(
                             if src_file is not None
                             else None
                         )
-                        asr_segs, pre_subs = _pair_source_and_target_segments(ko_segs, src_segs)
+                        src_lang_out = src_segs[0].language if src_segs else target_base
+                        asr_segs, pre_subs = _pair_source_and_target_segments(
+                            ko_segs,
+                            src_segs,
+                            source_lang=src_lang_out,
+                            target_lang=target_base,
+                        )
                         return ExtractedSubtitles(
                             segments=asr_segs,
-                            language=(src_segs[0].language if src_segs else target_base),
+                            language=src_lang_out,
+                            target_language=target_base,
                             source_label=f"외부 {ext.upper()} ({ko_file.name})",
                             is_auto=False,
                             already_translated=True,
@@ -1182,10 +1214,16 @@ def extract_sidecar_subtitle_segments(
                     segs = parse_subtitle_text_to_asr_segments(txt, language=detected)
                     if segs:
                         if detected == target_base:
-                            asr_segs, pre_subs = _pair_source_and_target_segments(segs, None)
+                            asr_segs, pre_subs = _pair_source_and_target_segments(
+                                segs,
+                                None,
+                                source_lang=target_base,
+                                target_lang=target_base,
+                            )
                             return ExtractedSubtitles(
                                 segments=asr_segs,
                                 language=target_base,
+                                target_language=target_base,
                                 source_label=f"외부 {ext.upper()} ({base_file.name})",
                                 is_auto=False,
                                 already_translated=True,
@@ -1659,6 +1697,7 @@ def parse_subtitle_file_to_extracted(
         return ExtractedSubtitles(
             segments=asr_segs,
             language=target_base,
+            target_language=target_base,
             source_label=f"자막 파일 ({name_label})",
             is_auto=False,
             already_translated=True,

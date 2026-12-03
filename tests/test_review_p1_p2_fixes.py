@@ -1613,5 +1613,213 @@ def test_v052_review_p1_p2_bundle(tmp_path: Path, monkeypatch) -> None:
     assert "에이아이" in normalize_ko_tts_pronunciation("2024 AI 산업")
 
 
+def test_v053_deep_review_p1_p2_and_multilingual_regressions(tmp_path: Path, monkeypatch) -> None:
+    """v0.5.3 심층 리뷰에서 보고된 P1/P2 및 다국어 수량·혼합 언어 결함 회귀 방지 테스트."""
+    import hashlib
+    import threading
+    import time
+    from fastapi.testclient import TestClient
+    import server
+    from config import AppSettings
+    from core.domain.models import SubtitleSegment
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+    from core.infra.subtitle.extractor import parse_smi_subtitles
+    from core.infra.translation.language_profiles import infer_segment_source_lang
+    from core.infra.translation.quantity_check import has_quantity_mismatch
+    from core.service.live.manager import LivePlayerManager
+    from core.service.live_player_service import LivePlayerOptions
+
+    # 1) P1-1: 새 교정 리비전(::rev-) 저장 후 URL/저장 목록 복원 및 ignore_saved_state=True 재작업 시 기존 교정본 보존
+    vid = tmp_path / "rev_preserve_test.mp4"
+    vid.write_bytes(b"fake-video")
+    settings = AppSettings(
+        output_dir=tmp_path / "out",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "state.db",
+        temp_dir=tmp_path / "tmp",
+        models_cache_dir=tmp_path / "models",
+    )
+    settings.ensure_directories()
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+    mgr = LivePlayerManager(settings, state_repo=repo)
+
+    base_sess = mgr.create_session(LivePlayerOptions(video_path=vid, source_lang="en", target_lang="ko"), auto_start=False)
+    base_sess.duration_sec = 20.0
+    base_sess._intervals.add(0.0, 20.0)
+    base_sess._segments = [
+        SubtitleSegment(1, 0.5, 2.0, "Hello world", "원본 교정본", source_lang="en", target_lang="ko"),
+    ]
+    base_sess._has_user_edits = True
+    base_sess._persist_state(is_completed=True)
+    base_key = base_sess._state_key
+
+    # 강제 재작업(ignore_saved_state=True) 시 처리 시작 단계에서 기존 교정본이 선삭제되지 않아야 함
+    rework_sess = mgr.create_session(
+        LivePlayerOptions(video_path=vid, source_lang="en", target_lang="ko", ignore_saved_state=True),
+        auto_start=False,
+    )
+    rework_sess._restore_saved_state()
+    preserved_before_write = repo.load(base_key)
+    assert preserved_before_write is not None
+    assert preserved_before_write.has_user_edits is True
+    assert preserved_before_write.segments[0].translated_text == "원본 교정본"
+
+    # 재작업 세션에서 새 결과 저장 + 첫 수동 편집 시 리비전(::rev-)으로 분리 저장 및 recent_hidden=0 승격
+    rework_sess.detected_language = "en"
+    rework_sess.duration_sec = 20.0
+    rework_sess._intervals.add(0.0, 20.0)
+    rework_sess._segments = [
+        SubtitleSegment(1, 0.5, 2.0, "Hello world", "새 초벌", source_lang="en", target_lang="ko"),
+    ]
+    assert rework_sess._persist_state(is_completed=True) is True
+    time.sleep(0.02)
+    rework_sess.patch_segments([{"index": 1, "translated_text": "새 리비전 교정본"}])
+
+    assert repo.load(base_key).segments[0].translated_text == "원본 교정본"
+    rev_key = f"{base_key}::rev-{rework_sess.session_id}"
+    assert repo.load(rev_key).segments[0].translated_text == "새 리비전 교정본"
+    listed = repo.list_saved_videos(limit=10)
+    assert listed and listed[0]["state_key"] == rev_key
+    latest = repo.load_latest_by_video(str(vid.resolve()))
+    assert latest is not None and latest.state_key == rev_key
+
+    # 2) P1-2: 영어+일본어 이중 SMI (ENCC+JPCC)가 번역기 없이 en->ja / ja->en 모두 0줄 실패 없이 즉시 로드되어야 함
+    smi_vid = tmp_path / "bilingual_en_ja.mp4"
+    smi_vid.write_bytes(b"fake-en-ja")
+    sidecar_smi = tmp_path / "bilingual_en_ja.smi"
+    sidecar_smi.write_text(
+        "<SAMI><HEAD><STYLE><!-- .ENCC{Name:English;lang:en-US;} .JPCC{Name:Japanese;lang:ja-JP;} --></STYLE></HEAD><BODY>\n"
+        "<SYNC Start=1000><P Class=ENCC>Good morning.<SYNC Start=1000><P Class=JPCC>おはようございます。\n"
+        "<SYNC Start=3000><P Class=ENCC>See you soon.<SYNC Start=3000><P Class=JPCC>またすぐ会いましょう。\n"
+        "</BODY></SAMI>\n",
+        encoding="utf-8",
+    )
+    parsed_ja = parse_smi_subtitles(sidecar_smi.read_text(encoding="utf-8"), source_lang="en", target_lang="ja")
+    assert parsed_ja is not None and parsed_ja.already_translated is True and parsed_ja.target_language == "ja"
+
+    for src_l, tgt_l, expected_texts in (
+        ("en", "ja", ["おはようございます。", "またすぐ会いましょう。"]),
+        ("ja", "en", ["Good morning.", "See you soon."]),
+    ):
+        class _FailIfTranslatorCalled:
+            def get_translator(self, *_a, **_kw):
+                raise AssertionError("이중 SMI 즉시 출력에서 번역기가 호출되면 안 됩니다.")
+
+        local_mgr = LivePlayerManager(settings, translator_registry=_FailIfTranslatorCalled(), state_repo=repo)
+        sess = local_mgr.create_session(
+            LivePlayerOptions(
+                video_path=smi_vid,
+                source_lang=src_l,
+                target_lang=tgt_l,
+                prefer_existing_subtitles=True,
+                ignore_saved_state=True,
+            ),
+            auto_start=False,
+        )
+        sess._run_preextracted_subtitles_loop(sess._try_extract_existing_subtitles(smi_vid), None, "k")
+        segs_out = sess.get_segments_sorted()
+        assert len(segs_out) == 2
+        assert [s.translated_text for s in segs_out] == expected_texts
+
+    # 3) P2-1: 동시 SRT export 시 각 artifact_id 가 자기 요청 본문만 독립 반환해야 함
+    exp_vid = tmp_path / "concurrent_exp.mp4"
+    exp_vid.write_bytes(b"fake-exp")
+    exp_sess = mgr.create_session(LivePlayerOptions(video_path=exp_vid, source_lang="en", target_lang="ko"), auto_start=False)
+    exp_sess.duration_sec = 10.0
+    exp_sess._segments = [SubtitleSegment(1, 0.5, 2.0, "Line", "기본", source_lang="en", target_lang="ko")]
+    monkeypatch.setattr(server.player_manager, "get_session", lambda sid: exp_sess if sid == exp_sess.session_id else None)
+    monkeypatch.setattr(server.settings, "temp_dir", tmp_path / "srv_tmp_conc")
+    monkeypatch.setattr(server.settings, "output_dir", tmp_path / "srv_out_conc")
+
+    entered_a = threading.Event()
+    proceed_a = threading.Event()
+    orig_export = server.player_manager.export_session_subtitles
+
+    def _staggered_export(*args, **kwargs):
+        res = orig_export(*args, **kwargs)
+        segs_arg = kwargs.get("edited_segments") or []
+        if segs_arg and segs_arg[0].translated_text == "동시요청_A":
+            entered_a.set()
+            assert proceed_a.wait(timeout=3.0)
+        return res
+
+    monkeypatch.setattr(server.player_manager, "export_session_subtitles", _staggered_export)
+    client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    resp_holder: dict[str, dict] = {}
+
+    def _run_export(tag: str, text_val: str) -> None:
+        r = client.post(
+            f"/api/player/sessions/{exp_sess.session_id}/export",
+            json={
+                "formats": ["srt"],
+                "bilingual": False,
+                "save_next_to_video": True,
+                "segments": [{"index": 1, "start_sec": 0.5, "end_sec": 2.0, "source_text": "Line", "translated_text": text_val}],
+            },
+        )
+        assert r.status_code == 200
+        resp_holder[tag] = r.json()
+
+    t_a = threading.Thread(target=_run_export, args=("A", "동시요청_A"))
+    t_a.start()
+    assert entered_a.wait(timeout=3.0)
+    _run_export("B", "동시요청_B")
+    proceed_a.set()
+    t_a.join(timeout=3.0)
+
+    dl_a = client.get(resp_holder["A"]["download_urls"]["srt"])
+    dl_b = client.get(resp_holder["B"]["download_urls"]["srt"])
+    assert dl_a.status_code == 200 and dl_b.status_code == 200
+    body_a = dl_a.content.decode("utf-8-sig")
+    body_b = dl_b.content.decode("utf-8-sig")
+    assert "동시요청_A" in body_a and "동시요청_B" not in body_a
+    assert "동시요청_B" in body_b and "동시요청_A" not in body_b
+    assert hashlib.sha256(dl_a.content).hexdigest() != hashlib.sha256(dl_b.content).hexdigest()
+
+    # 4) 유럽 로캘 단일 쉼표 수량 검사(독일어 1,250 Kilogramm) 및 영어 우세 청크 내 혼합 단문 판별·번역 호출 보완
+    assert has_quantity_mismatch("1,250 Kilogramm", "1.250 kilograms", "de", "en") is False
+    assert has_quantity_mismatch("1,250 Kilogramm", "1250 kilograms", "de", "en") is True
+    assert infer_segment_source_lang("Je t’aime.", chunk_source_lang="en") == "fr"
+    assert infer_segment_source_lang("Es geht gut.", chunk_source_lang="en") == "de"
+    assert infer_segment_source_lang("Habla más lento.", chunk_source_lang="en") == "es"
+    assert infer_segment_source_lang("What is déjà vu?", chunk_source_lang="en") == "en"
+    assert infer_segment_source_lang("The annual meetup is in Zürich.", chunk_source_lang="en") == "en"
+
+    from core.domain.models import AsrSegment
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+    from core.service.translation_helper import translate_chunk_with_cache
+
+    called_texts: list[str] = []
+
+    class _MixedRecorder:
+        def translate_batch(self, texts, **_kw):
+            called_texts.extend(texts)
+            return [f"EN({t})" for t in texts]
+
+    mixed_en_chunk = [
+        AsrSegment(1, 0.0, 2.0, "Hello everyone, welcome back.", language="en"),
+        AsrSegment(2, 2.0, 4.0, "Je t’aime.", language="en"),
+        AsrSegment(3, 4.0, 6.0, "Es geht gut.", language="en"),
+        AsrSegment(4, 6.0, 8.0, "Habla más lento.", language="en"),
+    ]
+    translated_en_mix = translate_chunk_with_cache(
+        mixed_en_chunk,
+        _MixedRecorder(),
+        SqliteTranslationCache(tmp_path / "mix_en.db"),
+        source_lang="mixed",
+        target_lang="en",
+        model_cache_key="mix-en-k",
+        use_cache=False,
+        context_before=[],
+        default_tier="final",
+    )
+    assert any("Je t’aime." in s for s in called_texts)
+    assert any("Es geht gut." in s for s in called_texts)
+    assert any("Habla más lento." in s for s in called_texts)
+    assert translated_en_mix[0].translated_text == "Hello everyone, welcome back."
+    assert translated_en_mix[1].source_lang == "fr" and translated_en_mix[1].translated_text.startswith("EN(")
+
+
+
 
 

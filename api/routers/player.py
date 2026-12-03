@@ -455,20 +455,37 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
         if req.segments is not None
         else None
     )
-    saved = srv.player_manager.export_session_subtitles(
-        session_id,
-        formats=req.formats,
-        bilingual=req.bilingual,
-        save_next_to_video=req.save_next_to_video,
-        edited_segments=edited,
-        offset_sec=req.offset_sec,
-    )
     artifact_id = uuid.uuid4().hex[:12]
     temp_root = srv.settings.resolve_path(srv.settings.temp_dir)
+    snapshot_dir = temp_root / "export_artifacts" / f"{artifact_id}_stage"
+    snapshot_files: dict[str, Path] = {}
+    export_kwargs: dict[str, Any] = {
+        "formats": req.formats,
+        "bilingual": req.bilingual,
+        "save_next_to_video": req.save_next_to_video,
+        "edited_segments": edited,
+        "offset_sec": req.offset_sec,
+    }
+    import inspect as _inspect
+
+    try:
+        sig = _inspect.signature(srv.player_manager.export_session_subtitles)
+        has_var_kw = any(p.kind == _inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if has_var_kw or "snapshot_dir" in sig.parameters:
+            export_kwargs["snapshot_dir"] = snapshot_dir
+        if has_var_kw or "snapshot_out" in sig.parameters:
+            export_kwargs["snapshot_out"] = snapshot_files
+    except (TypeError, ValueError):
+        pass
+    saved = srv.player_manager.export_session_subtitles(
+        session_id,
+        **export_kwargs,
+    )
     download_urls: dict[str, str] = {}
     for fmt_key, saved_path in saved.items():
         clean_fmt = str(fmt_key or "").strip().lower()
-        p_obj = Path(saved_path)
+        snap_src = snapshot_files.get(clean_fmt)
+        p_obj = snap_src if (snap_src is not None and snap_src.is_file()) else Path(saved_path)
         if p_obj.is_file():
             _store_immutable_artifact(
                 session,
@@ -484,6 +501,7 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
                 f"?bilingual={'true' if req.bilingual else 'false'}"
                 f"&offset_sec={req.offset_sec}&artifact_id={artifact_id}"
             )
+    shutil.rmtree(snapshot_dir, ignore_errors=True)
     if edited is not None:
         export_segs = edited
     elif callable(getattr(session, "get_segments_sorted", None)):

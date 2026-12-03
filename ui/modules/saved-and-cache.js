@@ -571,7 +571,10 @@ function renderSavedVideosList() {
     openBtn.addEventListener("click", () => {
       closeSavedVideosModal();
       closeSettingsModal();
-      loadAndStartLiveVideo(item.video_path);
+      loadAndStartLiveVideo(
+        item.video_path,
+        item?.state_key ? { resumeStateKey: String(item.state_key) } : {}
+      );
     });
 
     const rerunBtn = document.createElement("button");

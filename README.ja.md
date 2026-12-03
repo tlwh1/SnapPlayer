@@ -13,7 +13,7 @@
 
 **[最新の Windows ZIP をダウンロード](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[セットアップガイド](docs/SETUP.md)** · **[公式サイト](https://tlwh1.github.io/SnapPlayer/)**
 
-*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 対応。大容量モデル（`Lite ~6.82 GB` / `Standard ~11.75 GB`）をダウンロードする前でも、ローカル動画＋既存の `.srt`/`.smi` やインライン **`YouTube ホーム`**（公式字幕動画）からすぐに再生・編集機能を試せます。*
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 対応。大容量モデル（`Lite ~6.82 GB` / `Standard ~11.75 GB`）をダウンロードする前でも、既存の `.srt`/`.smi` 付きローカル動画やインライン **`YouTube ホーム`**（対象言語の公式字幕付き動画）からすぐに再生・編集・書き出しを試せます。*
 
 ![SnapPlayer デモワークフロー: 0 GB サンプル再生・対訳字幕・クリックシーク・リアルタイム字幕編集](docs/images/demo-workflow.gif)
 

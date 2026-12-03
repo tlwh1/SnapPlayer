@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 import uuid
@@ -76,6 +77,7 @@ class LivePlayerManager:
         )
         self._session_cls = session_cls
         self._lock = threading.Lock()
+        self._export_lock = threading.Lock()
         self._sessions: dict[str, "LivePlayerSession"] = {}
         self._previous_source_snapshots: dict[str, dict[str, Any]] = {}
         self._dub_duration_predictor: Optional[Callable[[str], Optional[float]]] = None
@@ -717,6 +719,8 @@ class LivePlayerManager:
         save_next_to_video: bool = True,
         edited_segments: Optional[list[SubtitleSegment]] = None,
         offset_sec: float = 0.0,
+        snapshot_dir: Optional[Path] = None,
+        snapshot_out: Optional[dict[str, Path]] = None,
     ) -> dict[str, Path]:
         session = self.get_session(session_id)
         if session is None:
@@ -765,41 +769,65 @@ class LivePlayerManager:
                             break
             out_dir = (base_out_dir / f"{stem}_{source_hash_16[:8]}") if conflicts else candidate_dir
         out_dir.mkdir(parents=True, exist_ok=True)
+        if snapshot_dir is not None:
+            snapshot_dir.mkdir(parents=True, exist_ok=True)
 
-        saved: dict[str, Path] = {}
+        # 동시 export 요청 시 공통 경로 덮어쓰기 레이스를 막기 위해 요청별 불변 스냅샷을 먼저 생성
+        staged_by_fmt: dict[str, tuple[Any, Path]] = {}
         for fmt in formats:
             clean_fmt = fmt.lower().strip()
             writer = get_subtitle_writer(clean_fmt)
-            target = out_dir / f"{stem}.{clean_fmt}"
-            if (
-                save_next_to_video
-                and not is_remote_source
-                and target.exists()
-                and target.resolve() not in session._auto_saved_sidecar_paths
-            ):
-                # 기존 외부 원본 자막 파일이 있으면 덮어쓰지 않고 SnapPlayer 전용 파일명으로 분리 저장
-                candidate = out_dir / f"{stem}.snapplayer.{clean_fmt}"
-                suffix_idx = 2
-                while candidate.exists() and candidate.resolve() not in session._auto_saved_sidecar_paths:
-                    candidate = out_dir / f"{stem}.snapplayer-{suffix_idx}.{clean_fmt}"
-                    suffix_idx += 1
-                target = candidate
-            writer.write(segments, target, bilingual=bilingual, title=stem)
-            session._auto_saved_sidecar_paths.add(target.resolve())
-            saved[clean_fmt] = target
-        backup_out = (
-            out_dir / f"{video_path.stem}.substream.json"
-            if (save_next_to_video and not is_remote_source)
-            else (out_dir / f"{stem}.substream.json")
-        )
-        session._export_portable_backup(force=True, target_path=backup_out)
-        export_cache = getattr(session, "_last_exported_files", None)
-        if not isinstance(export_cache, dict):
-            export_cache = {}
-            session._last_exported_files = export_cache
-        offset_key = round(float(offset_sec), 3)
-        for fmt_key, saved_path in saved.items():
-            export_cache[(fmt_key, bool(bilingual), offset_key)] = saved_path
+            if snapshot_dir is not None:
+                snap_target = snapshot_dir / f"{stem}.{clean_fmt}"
+                writer.write(segments, snap_target, bilingual=bilingual, title=stem)
+                staged_by_fmt[clean_fmt] = (writer, snap_target)
+            else:
+                staged_by_fmt[clean_fmt] = (writer, None)
+
+        export_lock = getattr(self, "_export_lock", None)
+        saved: dict[str, Path] = {}
+        lock_ctx = export_lock if export_lock is not None else self._lock
+        with lock_ctx:
+            for clean_fmt, (writer, snap_target) in staged_by_fmt.items():
+                target = out_dir / f"{stem}.{clean_fmt}"
+                if (
+                    save_next_to_video
+                    and not is_remote_source
+                    and target.exists()
+                    and target.resolve() not in session._auto_saved_sidecar_paths
+                ):
+                    # 기존 외부 원본 자막 파일이 있으면 덮어쓰지 않고 SnapPlayer 전용 파일명으로 분리 저장
+                    candidate = out_dir / f"{stem}.snapplayer.{clean_fmt}"
+                    suffix_idx = 2
+                    while candidate.exists() and candidate.resolve() not in session._auto_saved_sidecar_paths:
+                        candidate = out_dir / f"{stem}.snapplayer-{suffix_idx}.{clean_fmt}"
+                        suffix_idx += 1
+                    target = candidate
+                if snap_target is not None and snap_target.is_file():
+                    if snap_target.name != target.name:
+                        renamed_snap = snap_target.with_name(target.name)
+                        shutil.copy2(snap_target, renamed_snap)
+                        snap_target = renamed_snap
+                    shutil.copy2(snap_target, target)
+                    if snapshot_out is not None:
+                        snapshot_out[clean_fmt] = snap_target
+                else:
+                    writer.write(segments, target, bilingual=bilingual, title=stem)
+                session._auto_saved_sidecar_paths.add(target.resolve())
+                saved[clean_fmt] = target
+            backup_out = (
+                out_dir / f"{video_path.stem}.substream.json"
+                if (save_next_to_video and not is_remote_source)
+                else (out_dir / f"{stem}.substream.json")
+            )
+            session._export_portable_backup(force=True, target_path=backup_out)
+            export_cache = getattr(session, "_last_exported_files", None)
+            if not isinstance(export_cache, dict):
+                export_cache = {}
+                session._last_exported_files = export_cache
+            offset_key = round(float(offset_sec), 3)
+            for fmt_key, saved_path in saved.items():
+                export_cache[(fmt_key, bool(bilingual), offset_key)] = saved_path
         return saved
 
     def mux_session_video(

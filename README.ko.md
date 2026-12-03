@@ -14,7 +14,7 @@
 
 **[Windows 최신 ZIP 다운로드](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1분 설치 · 첫 실행 가이드](docs/SETUP.md)** · **[제품 소개 페이지](https://tlwh1.github.io/SnapPlayer/)**
 
-*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 지원. 대용량 AI 모델을 받기 전에도 로컬 영상+`.srt`/`.smi` 또는 **`YouTube 홈`**(공식 자막 영상)으로 플레이어·교정 기능을 즉시 사용할 수 있으며, 로컬 AI 번들은 선택형(`Lite ~6.82 GB` / `Standard ~11.75 GB`)입니다.*
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 지원. 대용량 AI 모델을 받기 전에도 기존 `.srt`/`.smi`가 있는 로컬 영상이나 **`YouTube 홈`**의 대상 언어 공식 자막 영상으로 플레이어·편집·내보내기를 즉시 사용할 수 있으며, 무자막 영상의 AI 생성은 선택형 번들(`Lite ~6.82 GB` / `Standard ~11.75 GB`) 설치 후 동작합니다.*
 
 ![SnapPlayer 실시간 자막 플레이어 워크플로우: 이중 자막, 문장 클릭 이동, 인라인 실시간 교정](docs/images/demo-workflow.gif)
 

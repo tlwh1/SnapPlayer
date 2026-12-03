@@ -15,7 +15,7 @@
 
 **[Download Windows ZIP (Latest Release)](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1-Minute Setup Guide](docs/SETUP.md)** · **[Product Page](https://tlwh1.github.io/SnapPlayer/)**
 
-*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Drop any local video + `.srt`/`.smi` (or open a YouTube URL via the inline **`YouTube Home`** browser) right away—0 GB of local AI downloads required unless you opt in to offline AI bundles (`Lite ~6.82 GB` / `Standard ~11.75 GB`).*
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Drop any local video + existing `.srt`/`.smi` (or open a YouTube URL with target-language official captions via the inline **`YouTube Home`** browser) right away with 0 GB downloaded; install optional local AI bundles (`Lite ~6.82 GB` / `Standard ~11.75 GB`) when you want offline ASR/translation on any uncaptioned video.*
 
 ![SnapPlayer live workflow demo: bilingual subtitles, click-to-seek feed, and inline live editing](docs/images/demo-workflow.gif)
 

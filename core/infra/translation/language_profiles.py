@@ -270,14 +270,22 @@ _ES_MARKER_WORDS: frozenset[str] = frozenset(
         "casa", "hacer", "hago", "tiene", "tienen", "para", "como", "esta", "este", "esto",
         "ese", "eso", "sin", "con", "todo", "todos", "nada", "algo", "solo", "siempre", "nunca",
         "voy", "vas", "va", "vamos", "van", "al", "del", "cine", "estoy", "estás", "estamos",
-        "soy", "eres", "somos",
+        "soy", "eres", "somos", "mas", "más", "habla", "lento", "buen", "bien", "favor", "claro",
     }
 )
 _FR_MARKER_WORDS: frozenset[str] = frozenset(
-    {"bonjour", "merci", "oui", "pourquoi", "comment", "avec", "dans", "pour", "très", "maintenant", "toujours", "aujourd'hui", "vous", "nous", "mais", "parce", "est", "sont"}
+    {
+        "bonjour", "merci", "oui", "pourquoi", "comment", "avec", "dans", "pour", "très", "maintenant",
+        "toujours", "aujourd'hui", "vous", "nous", "mais", "parce", "est", "sont", "je", "tu", "il",
+        "elle", "t'aime", "aime", "c'est", "pas", "suis", "fait", "salut", "bien",
+    }
 )
 _DE_MARKER_WORDS: frozenset[str] = frozenset(
-    {"danke", "bitte", "guten", "nicht", "warum", "aber", "und", "sehr", "jetzt", "heute", "morgen", "mit", "für", "wir", "sind", "ich", "minuten", "sekunden"}
+    {
+        "danke", "bitte", "guten", "nicht", "warum", "aber", "und", "sehr", "jetzt", "heute", "morgen",
+        "mit", "für", "wir", "sind", "ich", "minuten", "sekunden", "es", "geht", "gut", "das", "ist",
+        "wie", "ein", "eine", "hallo",
+    }
 )
 _EN_FUNCTION_WORDS: frozenset[str] = frozenset(
     {"what", "where", "when", "why", "who", "how", "is", "are", "was", "were", "the", "a", "an", "this", "that", "these", "those", "it", "you", "they", "we", "have", "has", "do", "does", "did", "can", "will", "would"}
@@ -291,7 +299,8 @@ _LATIN_TOKEN_RE = re.compile(r"[a-zà-öø-ÿ']+")
 
 def _infer_non_english_latin_lang(text: str) -> str:
     """라틴 문자권 문장에서 스페인어·프랑스어·독일어의 고유 철자·불용어 단서를 판별합니다."""
-    tokens = _LATIN_TOKEN_RE.findall(text.lower())
+    norm_text = text.lower().replace("’", "'").replace("‘", "'")
+    tokens = _LATIN_TOKEN_RE.findall(norm_text)
     token_set = set(tokens)
     es_hits = len(token_set & _ES_MARKER_WORDS)
     fr_hits = len(token_set & _FR_MARKER_WORDS)
@@ -353,8 +362,8 @@ def infer_segment_source_lang(
     if has_hangul:
         return "ko"
 
-    # 명시적 단일 언어 모드에서는 비한글/비가나(한자·라틴 계열 등)에 대해 메타 태그를 우선 신뢰
-    if chunk_fixed and (not seg_fixed or seg_fixed == chunk_fixed):
+    # 명시적 단일 언어 모드(영어 기본 태그 제외)에서는 비한글/비가나(한자·라틴 계열 등)에 대해 메타 태그를 우선 신뢰
+    if chunk_fixed and chunk_fixed != "en" and (not seg_fixed or seg_fixed == chunk_fixed):
         if seg_fixed:
             return seg_fixed
 
@@ -365,7 +374,7 @@ def infer_segment_source_lang(
     if has_cyrillic:
         return seg_fixed if seg_fixed in ("ru", "uk", "bg") else "ru"
     if has_latin:
-        latin_cue = _infer_non_english_latin_lang(clean) if not chunk_fixed else ""
+        latin_cue = _infer_non_english_latin_lang(clean) if chunk_fixed in ("", "en") else ""
         if latin_cue:
             return latin_cue
         if seg_fixed in _LATIN_LANG_CODES:

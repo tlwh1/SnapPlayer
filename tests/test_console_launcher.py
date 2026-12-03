@@ -285,12 +285,53 @@ def test_restart_from_unlocked_orphan_server_takes_over_current_console(tmp_path
     assert started == [4900]
 
 
-def test_start_snapplayer_bat_console_no_restart_strips_console_flag():
+def test_start_snapplayer_bat_console_no_restart_strips_console_flag(tmp_path: Path):
+    import sys
+
     bat_path = Path(__file__).resolve().parent.parent / "start_snapplayer.bat"
     text = bat_path.read_text(encoding="utf-8")
+    assert 'if /I not "%~1"=="--console" goto launch_desktop' in text
     assert 'set "CONSOLE_RESTART_FLAG=--restart"' in text
-    assert 'if /I "%~1"=="--console"' in text
     assert 'if /I "%~1"=="--no-restart"' in text
     assert "console_launcher.py %CONSOLE_RESTART_FLAG%%CONSOLE_EXTRA_ARGS%" in text
+
+    if sys.platform == "win32":
+        import subprocess
+
+        # Windows CMD 환경에서 실제 .bat 파싱 시 --console --no-restart 가 --restart 를 제거하고 전달하는지 검증
+        (tmp_path / ".venv" / "Scripts").mkdir(parents=True)
+        (tmp_path / ".venv" / "Scripts" / "python.exe").write_text("", encoding="utf-8")
+        (tmp_path / ".venv" / ".snapplayer_installed").write_text("ok\n", encoding="utf-8")
+        probe_bat = tmp_path / "start_snapplayer.bat"
+        probe_text = text.replace(
+            '".venv\\Scripts\\python.exe" -u console_launcher.py %CONSOLE_RESTART_FLAG%%CONSOLE_EXTRA_ARGS%',
+            "echo CMDLINE=%CONSOLE_RESTART_FLAG%%CONSOLE_EXTRA_ARGS%",
+        )
+        probe_bat.write_text(probe_text, encoding="utf-8")
+
+        res_default = subprocess.run(
+            ["cmd", "/c", str(probe_bat), "--console"],
+            cwd=str(tmp_path),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        assert res_default.returncode == 0
+        assert "CMDLINE=--restart" in res_default.stdout
+
+        res_no_restart = subprocess.run(
+            ["cmd", "/c", str(probe_bat), "--console", "--no-restart"],
+            cwd=str(tmp_path),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        assert res_no_restart.returncode == 0
+        assert "CMDLINE= --no-restart" in res_no_restart.stdout
+        assert "--restart" not in res_no_restart.stdout.replace("--no-restart", "")
 
 

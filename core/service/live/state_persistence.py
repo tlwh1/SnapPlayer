@@ -67,13 +67,12 @@ class LiveStatePersistence:
 
     def _should_protect_existing_user_edits_locked(self) -> bool:
         s = self._s
-        if s.options.ignore_saved_state:
-            return False
         if self._pinned_revision_key:
             return True
         rerun_mode = str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
         reprocess_mode = (
             bool(getattr(s.options, "skip_saved_restore", False))
+            or bool(s.options.ignore_saved_state)
             or not bool(s.options.use_saved_state)
             or rerun_mode in ("retranslate_only", "full_asr")
         )
@@ -124,11 +123,7 @@ class LiveStatePersistence:
             return
         rerun_mode = str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
         if s.options.ignore_saved_state or rerun_mode in ("retranslate_only", "full_asr"):
-            if s.options.ignore_saved_state and s._state_repo is not None and s._state_key:
-                try:
-                    s._state_repo.delete(s._state_key)
-                except Exception as exc:
-                    logger.warning("저장 상태 초기화 실패 (%s): %s", s.session_id, exc)
+            # 강제 재작업/재생성 시에도 새 결과를 저장하기 전(또는 기존 교정본이 있을 때) 기존 레코드를 조기 삭제하지 않습니다.
             return
         if not s.options.use_saved_state:
             return
@@ -507,7 +502,11 @@ class LiveStatePersistence:
                         rev_key = self._pinned_revision_key or f"{base_k}::rev-{s.session_id}"
                         self._pinned_revision_key = rev_key
                         rev_snapshot = replace(snapshot, state_key=rev_key)
-                        comp_bytes = s._state_repo.save(rev_snapshot, recent_hidden=True)
+                        # 새 리비전에 사용자 교정이 포함되면 저장 목록·URL 복원에서 최신 교정본으로 다시 열 수 있게 노출
+                        comp_bytes = s._state_repo.save(
+                            rev_snapshot,
+                            recent_hidden=not bool(snapshot.has_user_edits),
+                        )
                     else:
                         comp_bytes = s._state_repo.save(snapshot)
                     s._last_persist_monotonic = time.monotonic()
@@ -525,9 +524,9 @@ class LiveStatePersistence:
                 protect_edits
                 or (
                     not s._has_user_edits
-                    and not s.options.ignore_saved_state
                     and (
                         bool(getattr(s.options, "skip_saved_restore", False))
+                        or bool(s.options.ignore_saved_state)
                         or not bool(s.options.use_saved_state)
                         or str(getattr(s.options, "rerun_mode", "none") or "none").strip().lower()
                         in ("retranslate_only", "full_asr")

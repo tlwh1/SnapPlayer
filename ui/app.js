@@ -3021,6 +3021,43 @@ function createOverlayController(cfg) {
     });
   }
 
+  function exitFullscreen({ restorePlayback = true, overridePlayingIntent = null } = {}) {
+    const stage = cfg.stageEl;
+    if (!stage) return false;
+    const activeFs = document.fullscreenElement || document.webkitFullscreenElement || null;
+    const isCurrentlyFs =
+      activeFs === stage ||
+      activeFs === cfg.videoEl ||
+      stage.classList.contains("is-pseudo-fullscreen") ||
+      document.body.classList.contains("desktop-fullscreen");
+    if (!isCurrentlyFs) return false;
+    if (restorePlayback) {
+      _markFsTransitionGuard(overridePlayingIntent);
+    }
+    stage.classList.remove("is-pseudo-fullscreen");
+    document.body.classList.remove("desktop-fullscreen");
+    if (_isDesktopNativeWindow()) {
+      window.pywebview?.api?.set_fullscreen?.(false)?.catch?.(() => {});
+    }
+    if (activeFs === stage || activeFs === cfg.videoEl) {
+      const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+      if (typeof exitFn === "function") {
+        inFlightFullscreen = true;
+        Promise.resolve(exitFn.call(document))
+          .catch(() => {})
+          .finally(() => {
+            inFlightFullscreen = false;
+            updateFullscreenUi();
+            if (restorePlayback) _restorePlaybackAfterFs();
+          });
+        return true;
+      }
+    }
+    updateFullscreenUi();
+    if (restorePlayback) _restorePlaybackAfterFs();
+    return true;
+  }
+
   function toggleFullscreen(overridePlayingIntent = null) {
     const stage = cfg.stageEl;
     if (!stage) return;
@@ -3032,27 +3069,7 @@ function createOverlayController(cfg) {
       stage.classList.contains("is-pseudo-fullscreen");
 
     if (isCurrentlyFs) {
-      stage.classList.remove("is-pseudo-fullscreen");
-      document.body.classList.remove("desktop-fullscreen");
-      if (_isDesktopNativeWindow()) {
-        window.pywebview?.api?.set_fullscreen?.(false)?.catch?.(() => {});
-      }
-      if (activeFs === stage || activeFs === cfg.videoEl) {
-        const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
-        if (typeof exitFn === "function") {
-          inFlightFullscreen = true;
-          Promise.resolve(exitFn.call(document))
-            .catch(() => {})
-            .finally(() => {
-              inFlightFullscreen = false;
-              updateFullscreenUi();
-              _restorePlaybackAfterFs();
-            });
-          return;
-        }
-      }
-      updateFullscreenUi();
-      _restorePlaybackAfterFs();
+      exitFullscreen({ restorePlayback: true, overridePlayingIntent });
       return;
     }
 
@@ -3362,13 +3379,7 @@ function createOverlayController(cfg) {
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && cfg.stageEl?.classList.contains("is-pseudo-fullscreen")) {
           e.preventDefault();
-          cfg.stageEl.classList.remove("is-pseudo-fullscreen");
-          document.body.classList.remove("desktop-fullscreen");
-          if (_isDesktopNativeWindow()) {
-            window.pywebview?.api?.set_fullscreen?.(false)?.catch?.(() => {});
-          }
-          updateFullscreenUi();
-          _restorePlaybackAfterFs();
+          exitFullscreen({ restorePlayback: true });
         }
       });
       window.addEventListener("resize", applyLayout);
@@ -3379,6 +3390,7 @@ function createOverlayController(cfg) {
     sync,
     bindEvents,
     toggleFullscreen,
+    exitFullscreen,
     nudgePosition,
     setScale,
     adjustScale,
@@ -6091,6 +6103,9 @@ const liveOverlayCtrl = createOverlayController({
     });
   },
 });
+if (typeof window !== "undefined") {
+  window.__snapExitFullscreen = (opts = {}) => liveOverlayCtrl?.exitFullscreen?.(opts);
+}
 
 function updatePlayerTranslatorFields() {
   const mode = el("playerTranslatorBackend").value;
@@ -15406,10 +15421,11 @@ document.addEventListener("keydown", (e) => {
   if (!editingField && e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft") {
     if (!window.__snapYoutubeHome?.isActive?.() && (state._openedFromYoutubeHome || isYouTubeUrl(state.liveVideoPath))) {
       e.preventDefault();
-      if (document.fullscreenElement) {
-        document.exitFullscreen?.().catch?.(() => {});
+      if (typeof window.__snapExitFullscreen === "function") {
+        window.__snapExitFullscreen({ restorePlayback: false });
+      } else {
+        liveOverlayCtrl?.exitFullscreen?.({ restorePlayback: false });
       }
-      el("liveVideoStage")?.classList?.remove?.("is-pseudo-fullscreen");
       window.__snapYoutubeHome?.enter?.({ pausePlayback: true });
       return;
     }
@@ -16168,10 +16184,11 @@ el("playerWorkspace")?.addEventListener("mouseup", (e) => {
   if (window.__snapYoutubeHome?.isActive?.()) return;
   if (state._openedFromYoutubeHome || isYouTubeUrl(state.liveVideoPath)) {
     e.preventDefault();
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch?.(() => {});
+    if (typeof window.__snapExitFullscreen === "function") {
+      window.__snapExitFullscreen({ restorePlayback: false });
+    } else {
+      liveOverlayCtrl?.exitFullscreen?.({ restorePlayback: false });
     }
-    el("liveVideoStage")?.classList?.remove?.("is-pseudo-fullscreen");
     window.__snapYoutubeHome?.enter?.({ pausePlayback: true });
   }
 });

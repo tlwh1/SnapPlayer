@@ -98,14 +98,10 @@ def _number(raw: str, words: dict[str, int], *, lang: str = "") -> Decimal | Non
     is_eu = lang in {"es", "fr", "de"}
     if "," in cleaned and "." not in cleaned:
         parts = cleaned.split(",")
-        # 다중 쉼표("1,200,000")는 천단위 구분자로 제거; 프랑스어 소수점·유럽권 0,xxx·비-3자리 소수는 '.'으로 정규화
+        # 다중 쉼표("1,200,000")는 천단위 구분자로 제거; 유럽권(fr/de/es) 단일 쉼표("1,250", "0,125") 및 비-3자리 소수는 '.'으로 정규화
         if len(parts) > 2 and all(len(p) == 3 for p in parts[1:]):
             cleaned = cleaned.replace(",", "")
-        elif len(parts) == 2 and (
-            lang == "fr"
-            or (is_eu and (len(parts[1]) != 3 or parts[0].lstrip("+-") == "0"))
-            or len(parts[1]) != 3
-        ):
+        elif len(parts) == 2 and (is_eu or len(parts[1]) != 3):
             cleaned = cleaned.replace(",", ".")
         else:
             cleaned = cleaned.replace(",", "")

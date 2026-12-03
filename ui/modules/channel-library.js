@@ -23,6 +23,8 @@
 
   let active = false;
   let pausedForBrowse = false;
+  let syncReqSeq = 0;
+  let browserSessionGen = 0;
   const homeBrowser = {
     ready: false,
     url: "https://www.youtube.com/",
@@ -31,6 +33,7 @@
     canGoForward: false,
     loggedIn: false,
     error: "",
+    errorCode: "",
   };
 
   function isDesktopHomeSupported() {
@@ -81,6 +84,7 @@
     if ("canGoBack" in nextState) homeBrowser.canGoBack = Boolean(nextState.canGoBack);
     if ("canGoForward" in nextState) homeBrowser.canGoForward = Boolean(nextState.canGoForward);
     if ("loggedIn" in nextState) homeBrowser.loggedIn = Boolean(nextState.loggedIn);
+    if ("errorCode" in nextState) homeBrowser.errorCode = String(nextState.errorCode || "");
     if ("error" in nextState) homeBrowser.error = String(nextState.error || "");
   }
 
@@ -136,14 +140,30 @@
       homeFallback.hidden = hideFallback;
     }
     if (homeFallbackMsg) {
-      homeFallbackMsg.textContent = !isDesktopHomeSupported()
-        ? tr(
-            "yt.explore.homeDesktopOnlyMsg",
-            "실제 YouTube 홈 화면 임베드는 SnapPlayer 데스크톱 앱 창에서 지원됩니다. 아래 버튼으로 브라우저에서 열거나 플레이어로 돌아갈 수 있습니다."
-          )
-        : homeBrowser.error
-        ? tr("yt.explore.homeErrorMsg", "YouTube 홈 화면을 불러오지 못했습니다: {err}", { err: homeBrowser.error })
-        : tr("yt.explore.homeLoadingMsg", "YouTube 홈 화면을 불러오는 중...");
+      if (!isDesktopHomeSupported()) {
+        homeFallbackMsg.textContent = tr(
+          "yt.explore.homeDesktopOnlyMsg",
+          "실제 YouTube 홈 화면 임베드는 SnapPlayer 데스크톱 앱 창에서 지원됩니다. 아래 버튼으로 브라우저에서 열거나 플레이어로 돌아갈 수 있습니다."
+        );
+        homeFallbackMsg.removeAttribute?.("title");
+      } else if (homeBrowser.error || homeBrowser.errorCode) {
+        const code = String(homeBrowser.errorCode || "").trim();
+        const codeKey = code ? `yt.explore.homeErrorCode.${code}` : "";
+        const localized =
+          codeKey && typeof window.SnapI18n?.t === "function" ? window.SnapI18n.t(codeKey) : "";
+        homeFallbackMsg.textContent =
+          localized && localized !== codeKey
+            ? localized
+            : tr("yt.explore.homeErrorGeneric", "YouTube 홈 화면을 불러오지 못했습니다.");
+        if (homeBrowser.error) {
+          homeFallbackMsg.title = String(homeBrowser.error);
+        } else {
+          homeFallbackMsg.removeAttribute?.("title");
+        }
+      } else {
+        homeFallbackMsg.textContent = tr("yt.explore.homeLoadingMsg", "YouTube 홈 화면을 불러오는 중...");
+        homeFallbackMsg.removeAttribute?.("title");
+      }
     }
   }
 
@@ -189,11 +209,14 @@
         };
       }
     }
+    const reqSeq = ++syncReqSeq;
+    const reqGen = browserSessionGen;
     try {
       const ret = window.pywebview.api.sync_youtube_home_browser(payload);
       if (ret && typeof ret.then === "function") {
         void ret
           .then((st) => {
+            if (reqSeq !== syncReqSeq || reqGen !== browserSessionGen) return;
             applyHomeStatePayload(st);
             if (wantVisible && active && !hasOverlappingOverlay()) {
               clearYoutubeHomeSnapshot();
@@ -217,11 +240,14 @@
       return;
     }
     if (!isDesktopHomeSupported()) return;
+    const reqSeq = ++syncReqSeq;
+    const reqGen = browserSessionGen;
     try {
       const ret = window.pywebview.api.youtube_home_command(action, url);
       if (ret && typeof ret.then === "function") {
         void ret
           .then((st) => {
+            if (reqSeq !== syncReqSeq || reqGen !== browserSessionGen) return;
             applyHomeStatePayload(st);
             if (active) renderHomeBrowser();
           })
@@ -236,11 +262,15 @@
     if (typeof state !== "undefined" && state.mode === "batch") {
       document.getElementById("tabPlayerBtn")?.click();
     }
-    if (typeof document !== "undefined") {
+    if (typeof window !== "undefined" && typeof window.__snapExitFullscreen === "function") {
+      window.__snapExitFullscreen({ restorePlayback: false });
+    } else if (typeof document !== "undefined") {
       if (document.fullscreenElement) {
         try { document.exitFullscreen?.().catch?.(() => {}); } catch {}
       }
       document.getElementById("liveVideoStage")?.classList?.remove?.("is-pseudo-fullscreen");
+      document.body?.classList?.remove?.("desktop-fullscreen");
+      try { window.pywebview?.api?.set_fullscreen?.(false)?.catch?.(() => {}); } catch {}
     }
     if (pausePlayback) {
       const video = document.getElementById("liveVideo");
@@ -250,6 +280,9 @@
       try { video?.pause?.(); } catch {}
       try { paired?.pause?.(); } catch {}
     }
+    browserSessionGen += 1;
+    const entrySeq = ++syncReqSeq;
+    const entryGen = browserSessionGen;
     active = true;
     youtubeHomeView.classList.remove("hidden");
     playerGrid.classList.add("is-youtube-home");
@@ -260,6 +293,7 @@
         if (ret && typeof ret.then === "function") {
           void ret
             .then((st) => {
+              if (entrySeq !== syncReqSeq || entryGen !== browserSessionGen) return;
               applyHomeStatePayload(st);
               if (active) renderHomeBrowser();
             })
@@ -278,6 +312,8 @@
     const resume = Boolean(resumePlayback && pausedForBrowse);
     pausedForBrowse = false;
     active = false;
+    browserSessionGen += 1;
+    syncReqSeq += 1;
     syncYoutubeHomeBrowser(false);
     youtubeHomeView?.classList.add("hidden");
     playerGrid?.classList.remove("is-youtube-home");
@@ -321,13 +357,13 @@
 
   window.__snapHandleEmbeddedYoutubeVideo = (videoUrl) => {
     const clean = String(videoUrl || "").trim();
-    if (!clean) return;
+    if (!clean || !active) return;
     if (typeof state !== "undefined" && state) {
       state._openedFromYoutubeHome = true;
     }
     pausedForBrowse = false;
     leave({ resumePlayback: false });
-    void loadAndStartLiveVideo(clean, { forceReplace: true });
+    void loadAndStartLiveVideo(clean, { forceReplace: true, fromYoutubeHome: true });
   };
 
   window.__snapYoutubeHome = {

@@ -166,7 +166,13 @@
     }
 
     function inspectYoutubeCreatorChoices(mediaMeta, opts = {}) {
-      if (opts?.skipNativeDubPrompt || opts?.sourceOverride || opts?.rerunMode || opts?.forceHardsubOcr) {
+      if (
+        opts?.resumeStateKey ||
+        opts?.skipNativeDubPrompt ||
+        opts?.sourceOverride ||
+        opts?.rerunMode ||
+        opts?.forceHardsubOcr
+      ) {
         return null;
       }
       const overlayOn = Boolean(el("liveOverlayEnabled")?.checked ?? true);
@@ -403,6 +409,13 @@
       if (!cleanPath) return;
       const forceReplace = Boolean(opts.forceReplace);
       if (!forceReplace && (state.liveStarting || state.liveResolving)) return;
+      const launchedFromHome = Boolean(
+        opts.fromYoutubeHome ||
+          (typeof window !== "undefined" && window.__snapYoutubeHome?.isActive?.())
+      );
+      const wasPlayingBefore = Boolean(
+        !launchedFromHome && el("liveVideo") && !el("liveVideo").paused && !el("liveVideo").ended
+      );
       if (typeof window !== "undefined") {
         window.__snapYoutubeHome?.leave?.({ resumePlayback: false });
       }
@@ -522,6 +535,13 @@
             setLiveStatusBadge(prevBadge);
             if (state.liveSessionId && prevStatusText && el("liveStatusMessage")) {
               el("liveStatusMessage").textContent = prevStatusText;
+            }
+            if (launchedFromHome && typeof window !== "undefined") {
+              window.__snapYoutubeHome?.enter?.({ pausePlayback: false });
+            } else if (wasPlayingBefore && state.liveSessionId) {
+              try {
+                el("liveVideo")?.play?.().catch?.(() => {});
+              } catch {}
             }
             return;
           }
@@ -645,6 +665,7 @@
             ...(opts.targetLangOverride ? { targetLangOverride: opts.targetLangOverride } : {}),
             ...(opts.customSubtitlePath ? { customSubtitlePath: opts.customSubtitlePath } : {}),
             ...(opts.customSubtitleName ? { customSubtitleName: opts.customSubtitleName } : {}),
+            ...(opts.resumeStateKey ? { resumeStateKey: opts.resumeStateKey } : {}),
             ...(typeof opts.ignoreSavedState === "boolean"
               ? { ignoreSavedState: opts.ignoreSavedState }
               : {}),

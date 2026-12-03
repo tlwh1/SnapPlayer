@@ -4,6 +4,7 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
+| [SnapPlayer v0.5.3 심층 리뷰 (2026-12-03)](snapplayer-v0.5.3-deep-review-2026-12-03/index.html) | 2026-12-03 | `3f1903b` 로컬 후보와 공개 v0.5.2 비교, 실제 WebView2 YouTube 홈, 저장 리비전·기존 다국어 자막·GPU 번역 실측 |
 | [SnapPlayer v0.5.2 심층 리뷰 (2026-12-03)](snapplayer-v0.5.2-deep-review-2026-12-03/index.html) | 2026-12-03 | 공개 태그와 `0d07d2b` 비교, 무모델 데모·교정 리비전·내보내기 재검증, GPU 번역과 Windows CI |
 | [SnapPlayer 현재 버전 심층 리뷰 (2026-12-03)](snapplayer-current-deep-review-2026-12-03/index.html) | 2026-12-03 | `1ac6779` 운영 소스와 공개 `v0.5.1` 비교, 교정본 보존·실제 Chromium·다국어 7방향 GPU 측정·CI·공개 성장 점검 |
 | [SnapPlayer v0.5.0 심층 리뷰 (2026-12-02)](snapplayer-v0.5.0-deep-review-2026-12-02/index.html) | 2026-12-02 | `v0.5.0` YouTube 공식 더빙·자막 선택창, 무모델/트랙 필터, 내보내기 정합성, HUD 포커스·혼용 언어 판별 심층 리뷰 (`v0.5.1` 패치 반영) |

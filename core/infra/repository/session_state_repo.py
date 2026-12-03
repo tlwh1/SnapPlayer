@@ -379,7 +379,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
                 SELECT state_key, video_path, duration_sec, is_completed, compressed_bytes, payload_zlib, updated_at
                 FROM session_states
                 WHERE lower(video_path) = lower(?)
-                  AND instr(state_key, '::rev-') = 0
+                  AND (instr(state_key, '::rev-') = 0 OR recent_hidden = 0)
                 ORDER BY is_completed DESC, updated_at DESC
                 LIMIT ?
                 """,

@@ -155,10 +155,12 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
   const docListeners = new Map();
   const winListeners = new Map();
 
+  const bodyNode = makeNode("body", "documentBody");
   const document = {
     hidden: false,
     fullscreenElement: null,
     body: {
+      classList: bodyNode.classList,
       append(node) {
         if (node.id === "channelProfileMenu") profileMenu = node;
       },
@@ -238,6 +240,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     externalOpened,
     playedPaths,
     sandboxWindow: sandbox.window,
+    sandboxDocument: sandbox.document,
     state: sandbox.state,
   };
 }
@@ -403,4 +406,90 @@ test("startupView preference opens embedded YouTube Home automatically on boot a
   await assert.rejects(() => fakeCreds.get({ publicKey: { challenge: new Uint8Array(8) } }), { name: "NotSupportedError" });
   await fakeCreds.get({ password: true });
   assert.equal(passwordDelegated, true);
+});
+
+test("youtube home guards stale async syncs, ignores closed-home video callbacks, uses localized error codes, and exits desktop-fullscreen cleanly", async () => {
+  let resolveSlowSync = null;
+  let seq = 0;
+  let fsCleared = false;
+  const pywebviewApi = {
+    async sync_youtube_home_browser(payload) {
+      seq += 1;
+      const callIdx = seq;
+      if (callIdx === 2) {
+        return await new Promise((r) => {
+          resolveSlowSync = r;
+        });
+      }
+      return {
+        supported: true,
+        ready: false,
+        visible: Boolean(payload?.visible),
+        url: payload?.visible ? "https://www.youtube.com/results?search_query=new" : "https://www.youtube.com/",
+        canGoBack: true,
+        canGoForward: false,
+        errorCode: "webview_init_failed",
+        error: "내부 한국어 오류 원문",
+      };
+    },
+    async youtube_home_command() {
+      return {
+        supported: true,
+        ready: true,
+        visible: true,
+        url: "https://www.youtube.com/results?search_query=latest",
+        canGoBack: true,
+        canGoForward: false,
+      };
+    },
+    async get_youtube_home_state() {
+      return { supported: true, ready: true, visible: true, url: "https://www.youtube.com/" };
+    },
+    async set_fullscreen(v) {
+      if (v === false) fsCleared = true;
+    },
+  };
+
+  const h = loadInlineYoutubeHarness({ pywebviewApi });
+  h.sandboxWindow.SnapI18n = {
+    t: (k) => (k === "yt.explore.homeErrorCode.webview_init_failed" ? "内蔵 WebView2 の初期化に失敗しました。" : k),
+    tr: (k, fb) => fb,
+  };
+  h.sandboxDocument.body.classList.add("desktop-fullscreen");
+  h.elementsById.get("liveVideoStage").classList.add("is-pseudo-fullscreen");
+
+  // 1) enter() 시 body.desktop-fullscreen, pseudo-fullscreen, native set_fullscreen(false) 모두 해제되어야 함
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.enter({ pausePlayback: true }), true);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(h.sandboxDocument.body.classList.contains("desktop-fullscreen"), false);
+  assert.equal(h.elementsById.get("liveVideoStage").classList.contains("is-pseudo-fullscreen"), false);
+  assert.equal(fsCleared, true);
+
+  // 2) 한국어 오류 원문 대신 errorCode 현지화 문구만 본문에 노출되고 원문은 title 진단에 남아야 함
+  await h.sandboxWindow.__snapYoutubeHome.sync();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.homeFallbackMsg.textContent, "内蔵 WebView2 の初期化に失敗しました。");
+  assert.equal(h.homeFallbackMsg.title, "내부 한국어 오류 원문");
+
+  // 3) 늦은 이전 응답(seq 2)이 최신 검색 상태(seq 3)를 되돌리지 않아야 함
+  const slowP = h.sandboxWindow.__snapYoutubeHome.sync();
+  await h.sandboxWindow.__snapYoutubeHome.runCommand("home");
+  await new Promise((r) => setTimeout(r, 10));
+  resolveSlowSync?.({
+    supported: true,
+    ready: true,
+    visible: true,
+    url: "https://www.youtube.com/stale-old-url",
+    canGoBack: false,
+    canGoForward: false,
+  });
+  await slowP;
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.homeUrlEl.textContent, "https://www.youtube.com/results?search_query=latest");
+
+  // 4) 홈을 닫은 뒤 도착한 지연 영상 콜백은 무시되어야 함
+  h.sandboxWindow.__snapYoutubeHome.leave({ resumePlayback: false });
+  const beforePlayed = h.playedPaths.length;
+  h.sandboxWindow.__snapHandleEmbeddedYoutubeVideo("https://www.youtube.com/watch?v=late9999999");
+  assert.equal(h.playedPaths.length, beforePlayed);
 });

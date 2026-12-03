@@ -37,7 +37,7 @@
 ```
 
 > [!WARNING]
-> `--clean` 옵션은 대상 폴더 안의 **`.venv/`와 `data/`를 포함해 기존 내용을 모두 삭제**합니다. 이미 `.venv`·모델·DB가 설치된 기존 설치 폴더(예: `C:\SnapPlayer`)를 업데이트할 때는 새 스테이징 폴더에 먼저 빌드한 뒤 코드·문서만 덮어쓰기(overlay)하고, 절대 기존 설치 폴더에 `--clean`을 직접 실행하지 마세요.
+> `--clean` 옵션은 스테이징 폴더 내부 내용만 초기화하며, [`scripts/build_dist.py`](../scripts/build_dist.py)의 `_is_unsafe_clean_target()` 안전 가드가 **`.git`·`.venv`·`tests`가 있거나 사용자 파일이 들어 있는 `data/` 폴더, 배포 표식 파일(`.snapplayer-dist`)이 없는 기존 설치 폴더**에 대한 `--clean` 실행을 자동 차단합니다. 이미 `.venv`·모델·DB가 설치된 기존 폴더(예: `C:\SnapPlayer`)를 업데이트할 때는 아래처럼 새 스테이징 폴더에 먼저 빌드한 뒤 코드·문서만 덮어쓰기(overlay)하세요.
 
 ### 기존 설치 폴더 무중단 코드 동기화 예시
 
