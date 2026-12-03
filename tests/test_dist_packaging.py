@@ -80,7 +80,7 @@ def test_ensure_runtime_bin_on_path_prepends_directory(tmp_path: Path, monkeypat
     _REGISTERED_RUNTIME_BINS.discard(resolved)
 
 
-def test_build_distribution_bundles_local_oauth_client_without_user_token(tmp_path: Path, monkeypatch) -> None:
+def test_build_distribution_excludes_oauth_secrets_and_user_tokens(tmp_path: Path, monkeypatch) -> None:
     import scripts.build_dist as bd
 
     fake_root = tmp_path / "repo"
@@ -94,11 +94,11 @@ def test_build_distribution_bundles_local_oauth_client_without_user_token(tmp_pa
     (fake_root / "desktop_app.py").write_text("# stub\n", encoding="utf-8")
 
     monkeypatch.setattr(bd, "ROOT_DIR", fake_root)
-    target = tmp_path / "dist_with_oauth"
+    target = tmp_path / "dist_clean"
     summary = bd.build_distribution(target, include_oauth=True)
 
-    assert summary["oauth_bundled"] is True
-    assert (target / "resources" / "youtube-oauth-client.json").is_file()
+    assert summary["oauth_bundled"] is False
+    assert not (target / "resources" / "youtube-oauth-client.json").exists()
     assert not (target / "data" / "webview_profile" / "youtube-account.dpapi").exists()
 
 

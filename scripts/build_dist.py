@@ -125,13 +125,9 @@ def build_distribution(
     if res_dir.is_dir():
         shutil.copytree(res_dir, resolved_target / "resources", ignore=_ignore_filter, dirs_exist_ok=True)
 
+    # 배포 패키지에 기존 OAuth 시크릿 파일이 포함되지 않도록 항상 제외
     bundled_oauth = resolved_target / "resources" / "youtube-oauth-client.json"
-    if include_oauth and not bundled_oauth.is_file():
-        local_oauth = ROOT_DIR / "data" / "youtube-oauth-client.json"
-        if local_oauth.is_file():
-            bundled_oauth.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(local_oauth, bundled_oauth)
-    elif not include_oauth and bundled_oauth.is_file():
+    if bundled_oauth.is_file():
         bundled_oauth.unlink()
 
     for rel_empty in EMPTY_DATA_DIRS:

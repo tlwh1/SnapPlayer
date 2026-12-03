@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
   <link rel="stylesheet" href="/static/style.css?v=20261202_15">
-  <link rel="stylesheet" href="/static/channel-library.css?v=13">
+  <link rel="stylesheet" href="/static/channel-library.css?v=14">
 </head>
 <body>
   <div id="windowResizeEdges" class="window-resize-edges" aria-hidden="true">
@@ -144,8 +144,6 @@
                 <span data-i18n="topbar.open.folderItem">폴더 연속 재생 목록 열기…</span>
               </button>
               <div class="dropdown-menu-divider"></div>
-              <button id="openChannelLibrary" type="button" class="dropdown-action-item" role="menuitem" data-i18n="topbar.open.channelLibrary">채널 라이브러리</button>
-              <div class="dropdown-menu-divider"></div>
               <div class="dropdown-section-label" data-i18n="topbar.open.modeHeader">열기 버튼 기본 동작</div>
               <button type="button" class="dropdown-action-item smart-mode-opt is-active" data-smart-open-mode="smart" role="menuitemradio" aria-checked="true">
                 <span data-i18n="topbar.open.modeSmart">자동 (링크 감지 시 붙여넣기 · 없으면 파일 열기)</span>
@@ -158,9 +156,9 @@
               </button>
             </div>
           </div>
-          <button type="button" aria-haspopup="dialog" class="btn btn-secondary btn-sm youtube-explore-btn" id="openYoutubeExplore" title="YouTube 탐색" aria-label="YouTube 탐색" data-i18n-title="topbar.ytExplore" data-i18n-aria-label="topbar.ytExplore">
+          <button type="button" aria-pressed="false" class="btn btn-secondary btn-sm youtube-explore-btn" id="openYoutubeExplore" title="YouTube 홈 열기 / 플레이어 전환" aria-label="YouTube 홈" data-i18n-title="topbar.ytExploreTitle" data-i18n-aria-label="topbar.ytExplore">
             <i class="youtube-play-mark" aria-hidden="true"></i>
-            <span data-i18n="topbar.ytExplore">YouTube 탐색</span>
+            <span data-i18n="topbar.ytExplore">YouTube 홈</span>
           </button>
           <button type="button" aria-haspopup="dialog" class="btn btn-secondary btn-sm toolbar-settings-btn" id="tabSettingsBtn" title="플레이어 · AI 환경 설정 팝업 열기 (단축키 Ctrl+,)" data-i18n-title="topbar.settingsTitle">
             <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -272,7 +270,6 @@
               <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <div id="playerMoreMenu" class="toolbar-dropdown-menu hidden" role="menu" aria-label="추가 작업 및 옵션" data-i18n-aria-label="menu.more.aria">
-              <button type="button" role="menuitem" class="dropdown-action-item" id="saveCurrentVideoFavorite" data-i18n="menu.more.favorite">☆ 현재 영상 즐겨찾기에 저장</button>
               <button type="button" role="menuitem" class="dropdown-action-item" id="vocabModalBtn" title="저장한 단어 · 문장 단어장 열기 및 Anki/CSV 내보내기" data-i18n-title="menu.more.vocabTitle">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
                 <span data-i18n="menu.more.vocab">단어장</span>
@@ -357,6 +354,30 @@
       <div id="playerGrid" class="player-grid">
         <!-- 좌측: 와이드스크린 영상 + 드래그드롭 + 단일 통합 버퍼/진행 타임라인 + 툴바 -->
         <div class="panel player-stage-panel">
+          <div id="youtubeHomeView" class="youtube-home-view hidden">
+            <div class="youtube-home-tools">
+              <div class="youtube-home-nav">
+                <button type="button" data-home-action="player" class="youtube-home-back-player" title="플레이어 화면으로 돌아가기" data-i18n="yt.explore.backToPlayer" data-i18n-title="yt.explore.backToPlayerTitle">← 플레이어</button>
+                <button type="button" data-home-action="back" title="뒤로" data-i18n-title="yt.explore.homeBackTitle" disabled>◀</button>
+                <button type="button" data-home-action="forward" title="앞으로" data-i18n-title="yt.explore.homeForwardTitle" disabled>▶</button>
+                <button type="button" data-home-action="reload" title="새로고침" data-i18n-title="yt.explore.homeReloadTitle">↻</button>
+                <button type="button" data-home-action="home" data-i18n="yt.explore.homeRootBtn">YouTube 홈</button>
+                <button type="button" data-home-action="subscriptions" data-i18n="yt.explore.homeSubsBtn">구독 피드</button>
+              </div>
+              <span class="youtube-home-url" data-home-url>https://www.youtube.com/</span>
+              <span class="youtube-home-tip" data-i18n="yt.explore.homeClickPlayTip">영상 클릭 시 SnapPlayer로 바로 재생</span>
+              <button type="button" data-home-action="open_external" title="외부 브라우저에서 열기" data-i18n="yt.explore.homeOpenExternal" data-i18n-title="yt.explore.homeOpenExternalTitle">외부 창 ↗</button>
+            </div>
+            <div class="youtube-home-stage">
+              <div class="youtube-home-fallback">
+                <p data-home-fallback-msg data-i18n="yt.explore.homeLoadingMsg">YouTube 홈 화면을 불러오는 중...</p>
+                <div class="youtube-home-fallback-actions">
+                  <button type="button" data-home-action="open_external" data-i18n="yt.explore.homeOpenBrowserBtn">새 탭에서 YouTube 열기 ↗</button>
+                  <button type="button" data-home-action="player" data-i18n="yt.explore.backToPlayer">← 플레이어</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <div id="liveDropZone" class="live-drop-stage-wrap">
             <div id="liveVideoStage" class="video-stage live-video-stage is-empty">
               <div id="liveStageViewport" class="live-stage-viewport">
@@ -389,6 +410,10 @@
                     <button id="emptyPasteBtn" type="button" class="btn btn-secondary btn-sm">
                       <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
                       <span data-i18n="player.empty.pasteLink">링크 붙여넣기</span>
+                    </button>
+                    <button id="emptyYoutubeBtn" type="button" class="btn btn-secondary btn-sm">
+                      <i class="youtube-play-mark" aria-hidden="true"></i>
+                      <span data-i18n="player.empty.youtubeHome">YouTube 홈</span>
                     </button>
                     <button id="emptyDemoBtn" type="button" class="btn btn-secondary btn-sm" title="AI 모델 다운로드 없이(0 GB) 내장 샘플과 기존 자막으로 플레이어를 바로 체험합니다" data-i18n-title="player.empty.trySampleTitle">
                       <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
@@ -1218,8 +1243,17 @@
 
                 </section>
                 <section class="settings-storage-card">
-                  <div class="settings-section-head"><h3 data-i18n="settings.general.ytAccount">YouTube 계정</h3></div>
-                  <button id="openYoutubeAccountSettings" type="button" class="btn btn-secondary btn-sm" data-i18n="settings.general.ytAccountManage">계정 연결 관리</button>
+                  <div class="settings-section-head">
+                    <h3 data-i18n="settings.general.startupSection">시작 화면</h3>
+                  </div>
+                  <div class="field-group">
+                    <label for="settingsStartupView" data-i18n="settings.general.startupLabel">앱 실행 시 첫 화면</label>
+                    <select id="settingsStartupView">
+                      <option value="player" selected data-i18n="settings.general.startupPlayer">플레이어 대기 화면 (기본값)</option>
+                      <option value="youtube" data-i18n="settings.general.startupYoutube">YouTube 홈 화면</option>
+                    </select>
+                    <span class="switch-sub" data-i18n="settings.general.startupDesc">플레이어 화면에서는 파일 끌어다 놓기와 최근 영상을 바로 열 수 있고, YouTube 홈에서는 로그인된 맞춤 피드로 바로 시작합니다.</span>
+                  </div>
                 </section>
           </div>
           <div class="settings-tab-panel is-active" data-settings-panel="subtitles" role="tabpanel">
@@ -2590,9 +2624,9 @@
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
   <script src="/static/modules/core-state.js?v=20261203_2"></script>
-  <script src="/static/locales/ko.js?v=20261203_4"></script>
-  <script src="/static/locales/en.js?v=20261203_4"></script>
-  <script src="/static/locales/ja.js?v=20261203_4"></script>
+  <script src="/static/locales/ko.js?v=20261203_5"></script>
+  <script src="/static/locales/en.js?v=20261203_5"></script>
+  <script src="/static/locales/ja.js?v=20261203_5"></script>
   <script src="/static/modules/i18n.js?v=20261203_3"></script>
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261203_2"></script>
@@ -2604,9 +2638,9 @@
   <script src="/static/modules/summary-modal.js?v=20261203_2"></script>
   <script src="/static/modules/bgm-preserver.js?v=20261203_2"></script>
   <script src="/static/modules/clipboard-youtube.js?v=20261203_2"></script>
-  <script src="/static/modules/media-session.js?v=20261203_2"></script>
+  <script src="/static/modules/media-session.js?v=20261203_3"></script>
   <img id="recentThumbnailPreview" class="media-thumbnail-preview hidden" alt="" aria-hidden="true">
-  <script src="/static/app.js?v=20261203_2"></script>
-  <script src="/static/modules/channel-library.js?v=14"></script>
+  <script src="/static/app.js?v=20261203_5"></script>
+  <script src="/static/modules/channel-library.js?v=15"></script>
 </body>
 </html>

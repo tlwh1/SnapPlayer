@@ -103,7 +103,7 @@ test("SnapI18n switches UI language, applies DOM translations, and toggles YouTu
   h.i18n.setUiLang("en");
   assert.equal(h.docEl.lang, "en");
   assert.equal(h.sampleNode.textContent, "General");
-  assert.equal(h.i18n.t("yt.explore.subAllCount", { count: 39 }), "Subscriptions · All 39 channels");
+  assert.equal(h.i18n.t("yt.explore.viewsLabel", { count: "1.2K" }), "1.2K views");
   assert.equal(h.events.length, 1);
   assert.equal(h.events[0].detail.uiLang, "en");
 

@@ -61,7 +61,6 @@ def test_wheel_package_includes_runtime_and_serves_ui_isolated(tmp_path: Path) -
         "api/routers/__init__.py",
         "api/routers/media.py",
         "api/routers/player.py",
-        "api/routers/youtube_account.py",
         "core/__init__.py",
         "core/logger.py",
         "core/service/live_player_service.py",

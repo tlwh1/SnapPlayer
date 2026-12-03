@@ -3461,6 +3461,10 @@ function syncSettingsControlMirrors() {
   if (ytTitleSel && window.SnapI18n) {
     ytTitleSel.value = window.SnapI18n.getYoutubeTitleMode();
   }
+  const startupSel = el("settingsStartupView");
+  if (startupSel) {
+    startupSel.value = getStartupViewPreference();
+  }
   const quickSource = el("quickPlayerSourceLang");
   if (quickSource && quickSource.options) {
     const srcOpts = el("playerSourceLang")?.options;
@@ -13816,7 +13820,31 @@ function setupLanguagePreferences() {
   syncSettingsControlMirrors();
 }
 
+const STARTUP_VIEW_STORAGE_KEY = "snapplayer.startupView.v1";
+
+function getStartupViewPreference() {
+  try {
+    const saved = String(localStorage.getItem(STARTUP_VIEW_STORAGE_KEY) || "player").trim();
+    return saved === "youtube" ? "youtube" : "player";
+  } catch {
+    return "player";
+  }
+}
+
+function setupStartupViewPreferences() {
+  const sel = el("settingsStartupView");
+  if (!sel) return;
+  sel.value = getStartupViewPreference();
+  sel.addEventListener("change", () => {
+    const next = sel.value === "youtube" ? "youtube" : "player";
+    try {
+      localStorage.setItem(STARTUP_VIEW_STORAGE_KEY, next);
+    } catch {}
+  });
+}
+
 setupLanguagePreferences();
+setupStartupViewPreferences();
 setupYouTubeClipboardPreview();
 
 function triggerLocalVideoBrowse(triggerBtn = null) {
@@ -14622,6 +14650,7 @@ function closeAllToolbarDropdowns(exceptMenuId = "") {
     el(menuId)?.classList.add("hidden");
     el(btnId)?.setAttribute("aria-expanded", "false");
   });
+  window.__snapYoutubeHome?.sync?.();
 }
 
 function getSourceIconForKind(kind) {
@@ -15223,6 +15252,8 @@ async function resetWorkspaceToInitial() {
   if (el("liveStatusMessage")) {
     el("liveStatusMessage").textContent = _tr("status.idleMsg", "영상을 선택하거나 드래그해서 놓으면 즉시 자막을 생성하며 재생합니다.");
   }
+  state._openedFromYoutubeHome = false;
+  window.__snapYoutubeHome?.leave?.({ resumePlayback: false });
 }
 
 el("wideBrandBtn")?.addEventListener("click", () => {
@@ -15370,12 +15401,37 @@ document.addEventListener("keydown", (e) => {
     const settingsModal = el("settingsModal");
     if (settingsModal && !settingsModal.classList.contains("hidden")) {
       closeSettingsModal();
+      return;
+    }
+    const inStageFs = Boolean(
+      document.fullscreenElement || el("liveVideoStage")?.classList?.contains("is-pseudo-fullscreen")
+    );
+    if (!inStageFs && window.__snapYoutubeHome?.isActive?.()) {
+      window.__snapYoutubeHome.leave({ resumePlayback: true });
     }
     return;
   }
   const active = document.activeElement;
   const tag = String(active?.tagName || "").toUpperCase();
   const editingField = tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || active?.isContentEditable;
+  if (!editingField && e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft") {
+    if (!window.__snapYoutubeHome?.isActive?.() && (state._openedFromYoutubeHome || isYouTubeUrl(state.liveVideoPath))) {
+      e.preventDefault();
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch?.(() => {});
+      }
+      el("liveVideoStage")?.classList?.remove?.("is-pseudo-fullscreen");
+      window.__snapYoutubeHome?.enter?.({ pausePlayback: true });
+      return;
+    }
+  }
+  if (!editingField && e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight") {
+    if (window.__snapYoutubeHome?.isActive?.() && state.liveVideoPath) {
+      e.preventDefault();
+      window.__snapYoutubeHome.leave({ resumePlayback: true });
+      return;
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key === ",") {
     e.preventDefault();
     openSettingsModal();
@@ -16118,6 +16174,18 @@ document.addEventListener("scroll", (event) => {
   if (recentThumbnailHover && event.target.contains?.(recentThumbnailHover.slot)) hideRecentThumbnailPreview();
 }, true);
 syncResponsivePlayerLayout();
+el("playerWorkspace")?.addEventListener("mouseup", (e) => {
+  if (e.button !== 3) return;
+  if (window.__snapYoutubeHome?.isActive?.()) return;
+  if (state._openedFromYoutubeHome || isYouTubeUrl(state.liveVideoPath)) {
+    e.preventDefault();
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch?.(() => {});
+    }
+    el("liveVideoStage")?.classList?.remove?.("is-pseudo-fullscreen");
+    window.__snapYoutubeHome?.enter?.({ pausePlayback: true });
+  }
+});
 if (typeof ResizeObserver === "function" && el("liveDropZone")?.parentElement) {
   const playerLayoutObserver = new ResizeObserver(syncResponsivePlayerLayout);
   playerLayoutObserver.observe(el("playerGrid"));

@@ -11,9 +11,7 @@ import subprocess
 import threading
 import time
 import uuid
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -57,7 +55,6 @@ from core.service.translation_helper import translation_cache_identity, translat
 logger = get_logger("substream.server")
 router = APIRouter()
 _clipboard_prepare_slot = threading.Lock()
-_youtube_search_slots = threading.BoundedSemaphore(2)
 
 _PREVIEW_ALLOWED_EXTS = {
     ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".ts", ".m4v", ".webm", ".flv",
@@ -482,105 +479,6 @@ def prepare_clipboard_video(video_id: str = Query(pattern=r"^[A-Za-z0-9_-]{11}$"
         raise HTTPException(status_code=502, detail="재생 경로를 미리 준비하지 못했습니다.") from exc
     finally:
         _clipboard_prepare_slot.release()
-
-
-@lru_cache(maxsize=128)
-def _channel_feed_dates(channel_id: str, _time_slot: int) -> dict[str, str]:
-    """Use the channel's recent upload feed for exact timestamps when available."""
-    try:
-        response = httpx.get(
-            "https://www.youtube.com/feeds/videos.xml",
-            params={"channel_id": channel_id}, timeout=4.0,
-        )
-        response.raise_for_status()
-        root = ET.fromstring(response.content)
-    except (httpx.HTTPError, ET.ParseError):
-        return {}
-    ns = {"atom": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
-    return {
-        video_id: published
-        for entry in root.findall("atom:entry", ns)
-        if (video_id := entry.findtext("yt:videoId", namespaces=ns))
-        and (published := entry.findtext("atom:published", namespaces=ns))
-    }
-
-
-@router.get("/api/media/youtube/channel-uploads")
-def youtube_channel_uploads(
-    channel: str = Query(min_length=2, max_length=150),
-    tab: str = Query(default="videos", pattern=r"^(videos|shorts)$"),
-) -> dict[str, Any]:
-    """Read a bounded public channel listing without resolving individual videos."""
-    import server as srv
-
-    if not re.fullmatch(r"(?:channel/UC[A-Za-z0-9_-]{22}|@[\w.-]{1,100}|(?:user|c)/[\w.-]{1,100})", channel):
-        raise HTTPException(status_code=400, detail="유효한 YouTube 채널 주소가 필요합니다.")
-    url = f"https://www.youtube.com/{quote(channel, safe='/@')}/{tab}"
-    try:
-        result = subprocess.run(
-            [srv.youtube_resolver.resolve_yt_dlp_bin(), "--ignore-config", "--flat-playlist",
-             "--extractor-args", "youtubetab:approximate_date",
-             "--playlist-end", "12", "--dump-single-json", "--no-warnings", "--", url],
-            capture_output=True, encoding="utf-8", errors="replace", timeout=35, check=True,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        data = json.loads(result.stdout)
-        if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-            raise ValueError("Invalid channel listing")
-    except (YouTubeResolveError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail="채널 목록을 가져오지 못했습니다.") from exc
-    channel_id = str(data.get("channel_id") or (channel.removeprefix("channel/") if channel.startswith("channel/") else ""))
-    published = (
-        _channel_feed_dates(channel_id, int(time.time() // 600))
-        if re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel_id) and data["entries"] else {}
-    )
-    entries = []
-    for entry in data["entries"]:
-        if not isinstance(entry, dict) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", str(entry.get("id") or "")):
-            continue
-        item = {key: entry.get(key) for key in ("id", "title", "duration", "view_count", "timestamp", "upload_date")}
-        item["published_at"] = published.get(entry["id"])
-        entries.append(item)
-    return {"entries": entries}
-
-
-@router.get("/api/media/youtube/search")
-def search_youtube_videos(
-    q: str = Query(min_length=1, max_length=150),
-    page: int = Query(default=1, ge=1, le=3),
-) -> dict[str, Any]:
-    """Return one bounded page of public results without fetching individual videos."""
-    import server as srv
-
-    query = q.strip()
-    if not query:
-        raise HTTPException(status_code=400, detail="검색어를 입력하세요.")
-    if not _youtube_search_slots.acquire(blocking=False):
-        raise HTTPException(status_code=429, detail="다른 검색을 처리 중입니다. 잠시 후 다시 시도하세요.")
-    start, end = (page - 1) * 20 + 1, page * 20
-    try:
-        result = subprocess.run(
-            [srv.youtube_resolver.resolve_yt_dlp_bin(), "--ignore-config", "--flat-playlist",
-             "--extractor-args", "youtubetab:approximate_date",
-             "--socket-timeout", "8", "--retries", "1", "--extractor-retries", "1",
-             "--playlist-start", str(start), "--playlist-end", str(end),
-             "--dump-single-json", "--no-warnings", "--", f"ytsearch{end}:{query}"],
-            capture_output=True, encoding="utf-8", errors="replace", timeout=35, check=True,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        data = json.loads(result.stdout)
-        if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
-            raise ValueError("Invalid search results")
-    except (YouTubeResolveError, OSError, subprocess.SubprocessError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail="YouTube 검색 결과를 가져오지 못했습니다.") from exc
-    finally:
-        _youtube_search_slots.release()
-    entries = [
-        {key: entry.get(key) for key in ("id", "title", "channel", "uploader", "duration", "view_count", "timestamp", "upload_date")}
-        for entry in data["entries"][:20]
-        if isinstance(entry, dict) and re.fullmatch(r"[A-Za-z0-9_-]{11}", str(entry.get("id") or ""))
-    ]
-    return {"entries": entries, "has_more": page < 3 and len(data["entries"]) >= 20}
 
 
 @router.get("/api/media/youtube/resolve")

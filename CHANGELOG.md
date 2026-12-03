@@ -7,6 +7,14 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ## [Unreleased]
 
+### 변경 · 정리 (Changed & Removed)
+- **인라인 `YouTube 홈 ↔ 자막 플레이어` 단일 스테이지 융합 및 시작 화면 설정 추가** ([`ui/index.html`](ui/index.html), [`ui/channel-library.css`](ui/channel-library.css), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js), [`ui/locales/ko.js`](ui/locales/ko.js), [`ui/locales/en.js`](ui/locales/en.js), [`ui/locales/ja.js`](ui/locales/ja.js), [`tests/test_channel_library_ui.cjs`](tests/test_channel_library_ui.cjs)):
+  - 별도 모달(`dialog.channel-library`)을 폐지하고, 메인 플레이어 스테이지(`#playerGrid`) 내부에서 `YouTube 홈` 탐색과 AI 자막 재생이 한 화면으로 매끄럽게 전환되도록 통합했습니다.
+  - 영상 시청 중 상단 `YouTube 홈` 버튼·`Alt+←`·마우스 뒤로가기(`button 3`)로 즉시 직전 YouTube 화면(스크롤·검색 결과 보존)으로 돌아가고, `← 영상으로` / `Alt+→`로 이어볼 수 있으며, 채널 프로필 메뉴에서도 `SnapPlayer에서 채널 열기`를 통해 인앱 탐색이 이어집니다.
+  - 상단 드롭다운·모달이 열릴 때 자식 `WebView2`가 팝업을 가리지 않도록 자동 숨김/복원(`MutationObserver`)을 연결했고, **설정 → 일반 → 시작 화면**(`플레이어 대기 화면 (기본값)` / `YouTube 홈 화면`) 및 빈 화면 `YouTube 홈` 1클릭 진입 버튼을 추가했습니다.
+- **중복 YouTube 탐색 탭 및 Google OAuth 구독 피드 백엔드 제거** ([`api/routers/__init__.py`](api/routers/__init__.py), [`api/routers/media.py`](api/routers/media.py), [`scripts/build_dist.py`](scripts/build_dist.py), [`tests/test_dist_packaging.py`](tests/test_dist_packaging.py), [`tests/test_packaging_wheel.py`](tests/test_packaging_wheel.py)):
+  - 내장 `YouTube 홈`이 검색·구독·채널 탐색을 직접 대체함에 따라 중복되던 `즐겨찾기`·`내 구독`·`검색 결과`·`최근 재생` 모달 탭과 백엔드 OAuth·구독피드·채널업로드·유튜브검색 엔드포인트(`api/routers/youtube_account.py`, `core/service/youtube_subscription_feed.py`, `/api/media/youtube/channel-uploads`, `/api/media/youtube/search`)를 제거했습니다(자막 기록·시청 위치 관리는 기존 `#recentVideosMenu`·`#savedVideosModal`이 유지).
+
 ### 추가 (Added)
 - **YouTube 탐색 `홈` 탭 신설 · 내장 WebView2 실탐색 및 SnapPlayer 즉시 재생 연동** ([`desktop_app.py`](desktop_app.py), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`ui/channel-library.css`](ui/channel-library.css), [`ui/index.html`](ui/index.html), [`ui/locales/ko.js`](ui/locales/ko.js), [`ui/locales/en.js`](ui/locales/en.js), [`ui/locales/ja.js`](ui/locales/ja.js), [`tests/test_desktop_app.py`](tests/test_desktop_app.py), [`tests/test_channel_library_ui.cjs`](tests/test_channel_library_ui.cjs)):
   - `YouTube 탐색` 첫 번째 탭으로 실제 `youtube.com` 웹 화면을 도킹하는 **`홈`** 탭을 신설하고, 데스크톱 앱에서 YouTube 계정이 연결·로그인된 상태일 때 `즐겨찾기` 대신 `홈` 화면으로 우선 진입하도록 구성했습니다(기존 `즐겨찾기`·`내 구독`·`최근 재생`·`검색 결과` 탭은 그대로 유지).

@@ -403,6 +403,9 @@
       if (!cleanPath) return;
       const forceReplace = Boolean(opts.forceReplace);
       if (!forceReplace && (state.liveStarting || state.liveResolving)) return;
+      if (typeof window !== "undefined") {
+        window.__snapYoutubeHome?.leave?.({ resumePlayback: false });
+      }
       getLivePlaybackFeedback?.()?.clearLoadFailure();
       getYoutubeClipboardPreview?.()?.dismiss();
 

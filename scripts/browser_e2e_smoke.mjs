@@ -256,17 +256,23 @@ async function run() {
       { timeoutMs: 4000, label: "ArrowRight keyboard seek (+5s)" },
     );
 
-    // 3) YouTube 탐색 모달 열기 및 Escape 닫기 키보드 접근성 확인
+    // 3) YouTube 홈 인라인 스테이지 전환 및 Escape 플레이어 복귀 확인
     await cdp.eval(`document.getElementById("openYoutubeExplore")?.click()`);
     const exploreOpened = await waitFor(
-      () => cdp.eval(`Boolean(document.querySelector("dialog.channel-library")?.open)`),
-      { timeoutMs: 3000, label: "YouTube explore dialog open" },
+      () => cdp.eval(`Boolean(
+        document.getElementById("playerGrid")?.classList.contains("is-youtube-home") &&
+        !document.getElementById("youtubeHomeView")?.classList.contains("hidden")
+      )`),
+      { timeoutMs: 3000, label: "YouTube home inline open" },
     );
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     const exploreClosed = await waitFor(
-      () => cdp.eval(`document.querySelector("dialog.channel-library")?.open === false`),
-      { timeoutMs: 3000, label: "YouTube explore dialog Escape close" },
+      () => cdp.eval(`Boolean(
+        !document.getElementById("playerGrid")?.classList.contains("is-youtube-home") &&
+        document.getElementById("youtubeHomeView")?.classList.contains("hidden")
+      )`),
+      { timeoutMs: 3000, label: "YouTube home inline Escape close" },
     );
 
     // 3.5) 최소 폭/좁은 폭에서도 플레이어 하단 2줄(컨트롤 + 메타/쉐도잉) 유지 검증
