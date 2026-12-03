@@ -1,5 +1,16 @@
 // 공용 로컬 모델 옵션 렌더링 · 설정 필드 연동 · 파일 탐색 · 드래그앤드롭 미디어 해석 모듈
 
+function _mioTr(key, koFallback, vars = null) {
+  if (typeof window !== "undefined" && window.SnapI18n?.tr) {
+    return window.SnapI18n.tr(key, koFallback, vars);
+  }
+  let text = String(koFallback ?? key);
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+  }
+  return text;
+}
+
 function updatePresetDescription() {
   const key = el("asrPreset")?.value;
   const info = key ? state.presets?.[key] : null;
@@ -204,10 +215,10 @@ function _uploadMediaFileWithProgress(file, onProgress) {
       if (xhr.status >= 200 && xhr.status < 300 && data?.path) {
         resolve({ path: data.path, filename: data.filename || file.name });
       } else {
-        reject(new Error(data?.detail || `업로드 실패 (${xhr.status})`));
+        reject(new Error(data?.detail || _mioTr("mediaIo.uploadFail", "업로드 실패 ({status})", { status: xhr.status })));
       }
     };
-    xhr.onerror = () => reject(new Error("네트워크 업로드 오류"));
+    xhr.onerror = () => reject(new Error(_mioTr("mediaIo.uploadNetworkErr", "네트워크 업로드 오류")));
     const form = new FormData();
     form.append("file", file);
     xhr.send(form);
@@ -242,8 +253,8 @@ async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) 
     if (statusEl) {
       statusEl.textContent =
         targetFiles.length > 1
-          ? `로컬 원본 파일 ${targetFiles.length}개 경로 확인 중...`
-          : `로컬 원본 경로 확인 중: ${targetFiles[0].name}`;
+          ? _mioTr("mediaIo.resolvingMany", "로컬 원본 파일 {count}개 경로 확인 중...", { count: targetFiles.length })
+          : _mioTr("mediaIo.resolvingOne", "로컬 원본 경로 확인 중: {name}", { name: targetFiles[0].name });
     }
     const hintPaths = [];
     if (state.liveVideoPath) hintPaths.push(state.liveVideoPath);
@@ -332,8 +343,8 @@ async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) 
       if (statusEl) {
         statusEl.textContent =
           targetFiles.length > 1
-            ? `임시 업로드 중 (${idx + 1}/${targetFiles.length} · ${pct}%): ${file.name}...`
-            : `임시 업로드 중 (${pct}%): ${file.name}...`;
+            ? _mioTr("mediaIo.uploadingMany", "임시 업로드 중 ({idx}/{total} · {pct}%): {name}...", { idx: idx + 1, total: targetFiles.length, pct, name: file.name })
+            : _mioTr("mediaIo.uploadingOne", "임시 업로드 중 ({pct}%): {name}...", { pct, name: file.name });
       }
     });
     out.push({ ...uploaded, direct: false });
@@ -407,20 +418,24 @@ function bindFileDropZone(zoneEl, onUploaded, { allowMultiple = false, onDropUrl
       if (resolvedList.length) {
         if (statusEl) {
           const allDirect = resolvedList.every((item) => item.direct);
+          const actionPrefix = allDirect
+            ? _mioTr("mediaIo.openDirectPrefix", "바로 열기")
+            : _mioTr("mediaIo.loadDonePrefix", "불러오기 완료");
           statusEl.textContent =
             resolvedList.length > 1
-              ? `${allDirect ? "바로 열기" : "불러오기 완료"}: ${resolvedList.length}개 파일`
-              : `${allDirect ? "바로 열기" : "불러오기 완료"}: ${resolvedList[0].filename}`;
+              ? _mioTr("mediaIo.openResultMany", "{prefix}: {count}개 파일", { prefix: actionPrefix, count: resolvedList.length })
+              : _mioTr("mediaIo.openResultOne", "{prefix}: {name}", { prefix: actionPrefix, name: resolvedList[0].filename });
         }
         onUploaded(resolvedList[0].path, resolvedList[0].filename, resolvedList);
         return true;
       }
-      if (statusEl && !String(statusEl.textContent || "").includes("임시 업로드를 건너뛰었습니다")) {
+      const skippedNotice = _mioTr("mediaIo.tempUploadSkippedToken", "임시 업로드를 건너뛰었습니다");
+      if (statusEl && !String(statusEl.textContent || "").includes(skippedNotice)) {
         statusEl.textContent = prevText;
       }
     } catch {
       if (statusEl) {
-        statusEl.textContent = "드래그 파일 열기 실패 — '열기' 버튼을 사용해 주세요.";
+        statusEl.textContent = _mioTr("mediaIo.dropOpenFail", "드래그 파일 열기 실패 — '열기' 버튼을 사용해 주세요.");
       }
     }
     return false;

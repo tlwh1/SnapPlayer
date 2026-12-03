@@ -46,39 +46,56 @@ function loadI18nHarness(navLang = "ko-KR", { includeSelect = false } = {}) {
     },
   };
   sandbox.globalThis = sandbox;
-  for (const rel of ["ui/locales/ko.js", "ui/locales/en.js", "ui/modules/i18n.js"]) {
-    const code = fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
-    vm.runInNewContext(code, sandbox, { filename: path.basename(rel) });
+  const localesDir = path.join(__dirname, "..", "ui", "locales");
+  const localeFiles = fs
+    .readdirSync(localesDir)
+    .filter((f) => f.endsWith(".js"))
+    .sort((a, b) => {
+      const order = { "ko.js": 0, "en.js": 1 };
+      return (order[a] ?? 9) - (order[b] ?? 9) || a.localeCompare(b);
+    });
+  for (const fname of localeFiles) {
+    const code = fs.readFileSync(path.join(localesDir, fname), "utf8");
+    vm.runInNewContext(code, sandbox, { filename: fname });
+  }
+  {
+    const code = fs.readFileSync(path.join(__dirname, "..", "ui", "modules", "i18n.js"), "utf8");
+    vm.runInNewContext(code, sandbox, { filename: "i18n.js" });
   }
   return { i18n: window.SnapI18n, docEl, sampleNode, localeSelectNode, localeSelectOptions, events };
 }
 
-test("SnapI18n resolves system auto language to ko on Korean locale and en on global locales", () => {
+test("SnapI18n resolves system auto language across ko, en, ja, and falls back to en on unregistered locales", () => {
   const ko = loadI18nHarness("ko-KR");
   assert.equal(ko.i18n.getUiLangPreference(), "auto");
   assert.equal(ko.i18n.getUiLang(), "ko");
   assert.equal(ko.i18n.getDefaultOutputLang(), "ko");
   assert.equal(ko.i18n.getPreferredYoutubeTitleLang(), "ko");
+  assert.equal(ko.i18n.getDateLocale(), "ko-KR");
 
   const en = loadI18nHarness("en-US");
   assert.equal(en.i18n.getUiLang(), "en");
   assert.equal(en.i18n.getDefaultOutputLang(), "en");
   assert.equal(en.i18n.getPreferredYoutubeTitleLang(), "en");
+  assert.equal(en.i18n.getDateLocale(), "en-US");
 
   const fr = loadI18nHarness("fr-FR");
   assert.equal(fr.i18n.getUiLang(), "en");
   assert.equal(fr.i18n.getDefaultOutputLang(), "en");
 
   const ja = loadI18nHarness("ja-JP");
-  assert.equal(ja.i18n.getUiLang(), "en");
+  assert.equal(ja.i18n.getUiLang(), "ja");
   assert.equal(ja.i18n.resolveSystemOutputLang(), "ja");
   assert.equal(ja.i18n.getDefaultOutputLang(), "ja");
+  assert.equal(ja.i18n.getDateLocale(), "ja-JP");
 
   const zh = loadI18nHarness("zh-TW");
+  assert.equal(zh.i18n.getUiLang(), "en");
   assert.equal(zh.i18n.resolveSystemOutputLang(), "zh");
   assert.equal(zh.i18n.getDefaultOutputLang(), "zh");
   assert.equal(ko.i18n.t("lang.systemAuto"), "시스템 언어 (자동)");
-  assert.equal(ja.i18n.t("lang.systemAuto"), "System Language (Auto)");
+  assert.equal(en.i18n.t("lang.systemAuto"), "System Language (Auto)");
+  assert.equal(ja.i18n.t("lang.systemAuto"), "システム言語 (自動)");
 });
 
 test("SnapI18n switches UI language, applies DOM translations, and toggles YouTube title mode", () => {
@@ -98,31 +115,61 @@ test("SnapI18n switches UI language, applies DOM translations, and toggles YouTu
   assert.equal(h.i18n.t("about.rev.latest"), "Up to date");
 });
 
-test("SnapI18n registry supports adding new locale packs dynamically with en-first fallback and select population", () => {
-  const koPack = require("../ui/locales/ko.js");
-  const enPack = require("../ui/locales/en.js");
-  const koKeys = Object.keys(koPack.messages).sort();
-  const enKeys = Object.keys(enPack.messages).sort();
-  assert.deepEqual(enKeys, koKeys, "ko and en locale dictionaries must have identical key sets");
+test("all registered locale packs maintain 100% key parity, HTML script loading, and dynamic extensibility", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "ui", "index.html"), "utf8");
+  const localesDir = path.join(__dirname, "..", "ui", "locales");
+  const localeFiles = fs.readdirSync(localesDir).filter((f) => f.endsWith(".js")).sort();
+  assert.ok(localeFiles.includes("ko.js") && localeFiles.includes("en.js") && localeFiles.includes("ja.js"));
 
-  const h = loadI18nHarness("ja-JP", { includeSelect: true });
-  assert.equal(h.i18n.registerLocale("ja", {
-    nativeName: "日本語 (Japanese)",
-    shortName: "日本語",
-    outputDefault: "ja",
+  const koPack = require("../ui/locales/ko.js");
+  const koKeys = Object.keys(koPack.messages).sort();
+  const varRe = /\{[a-zA-Z0-9_]+\}/g;
+  const autonymKeys = new Set([
+    "settings.lang.uiAuto",
+    "settings.lang.uiKo",
+    "settings.subtitles.glossaryPlaceholder",
+  ]);
+
+  for (const fname of localeFiles) {
+    const code = fname.replace(/\.js$/, "");
+    assert.match(html, new RegExp(`/static/locales/${code}\\.js\\?`), `ui/index.html must load ${fname}`);
+    const pack = require(path.join(localesDir, fname));
+    assert.equal(pack.code, code);
+    assert.ok(pack.dateLocale, `Missing dateLocale in ${fname}`);
+    assert.deepEqual(Object.keys(pack.messages).sort(), koKeys, `${fname} must have identical keys to ko.js`);
+    for (const k of koKeys) {
+      const val = String(pack.messages[k] || "");
+      assert.ok(val.trim().length > 0, `Empty translation in ${fname} for key ${k}`);
+      const koVars = (koPack.messages[k].match(varRe) || []).slice().sort();
+      const locVars = (val.match(varRe) || []).slice().sort();
+      assert.deepEqual(locVars, koVars, `Placeholder mismatch in ${fname} key ${k}`);
+      if (code !== "ko" && !autonymKeys.has(k)) {
+        assert.equal(/[\uAC00-\uD7A3]/.test(val), false, `Untranslated Hangul in ${fname} key ${k}: ${val}`);
+      }
+    }
+  }
+
+  const h = loadI18nHarness("es-ES", { includeSelect: true });
+  assert.equal(h.i18n.registerLocale("es", {
+    nativeName: "Español (Spanish)",
+    shortName: "Español",
+    outputDefault: "es",
+    dateLocale: "es-ES",
     messages: {
-      "settings.title": "環境設定",
+      "settings.title": "Preferencias",
     },
   }), true);
-  assert.equal(h.i18n.getUiLang(), "ja");
-  assert.equal(h.i18n.t("settings.title"), "環境設定");
+  assert.equal(h.i18n.getUiLang(), "es");
+  assert.equal(h.i18n.getDateLocale(), "es-ES");
+  assert.equal(h.i18n.t("settings.title"), "Preferencias");
   // 미번역 키는 한국어가 아닌 영어(en)로 우선 폴백되어야 함
   assert.equal(h.i18n.t("menu.more.label"), "More");
 
   h.i18n.apply();
   assert.deepEqual(
     h.localeSelectOptions.map((o) => o.value),
-    ["auto", "ko", "en", "ja"]
+    ["auto", "ko", "en", "ja", "es"]
   );
   assert.equal(h.localeSelectOptions[3].textContent, "日本語 (Japanese)");
+  assert.equal(h.localeSelectOptions[4].textContent, "Español (Spanish)");
 });

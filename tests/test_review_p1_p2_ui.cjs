@@ -101,6 +101,7 @@ function bootApp({ fetchImpl, onDocumentQuerySelector } = {}) {
   getEl("lexiconModal").classList.add("hidden");
   getEl("vocabularyModal").classList.add("hidden");
 
+  const storage = new Map();
   const docListeners = new Map();
   const sandbox = {
     console, setTimeout, clearTimeout,
@@ -134,7 +135,11 @@ function bootApp({ fetchImpl, onDocumentQuerySelector } = {}) {
       return { state: "suspended", createGain: () => ({ gain: { value: 1 }, connect() {} }), destination: {} };
     },
     CustomEvent: function () {},
-    localStorage: { getItem: () => null, setItem() {} },
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
     location: { href: "http://localhost/", origin: "http://localhost", pathname: "/", search: "" },
     history: { state: {}, replaceState() {} },
     requestAnimationFrame: () => 0,
@@ -625,10 +630,11 @@ test("canceling official YouTube modal keeps existing playback session, clipboar
   assert.equal(i18nSandbox.SnapI18n.t("hud.tts.closeLabel"), "Close AI dubbing settings");
 });
 
-test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en dictionaries, and media-session guards stale audio error listeners", () => {
+test("every data-i18n* key in ui/index.html resolves cleanly in ko/en/ja dictionaries, full body has zero unlocalized Hangul, and media-session guards stale audio error listeners", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "ui", "index.html"), "utf8");
   const koLocaleFile = path.join(__dirname, "..", "ui", "locales", "ko.js");
   const enLocaleFile = path.join(__dirname, "..", "ui", "locales", "en.js");
+  const jaLocaleFile = path.join(__dirname, "..", "ui", "locales", "ja.js");
   const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
   const mediaSessionFile = path.join(__dirname, "..", "ui", "modules", "media-session.js");
 
@@ -644,11 +650,13 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
     sb.globalThis = sb;
     vm.runInNewContext(fs.readFileSync(koLocaleFile, "utf8"), sb);
     vm.runInNewContext(fs.readFileSync(enLocaleFile, "utf8"), sb);
+    vm.runInNewContext(fs.readFileSync(jaLocaleFile, "utf8"), sb);
     vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), sb);
     return sb.SnapI18n;
   };
   const i18nKo = runI18n("ko-KR");
   const i18nEn = runI18n("en-US");
+  const i18nJa = runI18n("ja-JP");
 
   const attrKeys = new Set();
   for (const m of html.matchAll(/\bdata-i18n(?:-(?:placeholder|title|aria-label))?="([^"]+)"/g)) {
@@ -658,19 +666,20 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
   for (const key of attrKeys) {
     assert.notEqual(i18nKo.t(key), key, `missing ko translation for ${key}`);
     assert.notEqual(i18nEn.t(key), key, `missing en translation for ${key}`);
+    assert.notEqual(i18nJa.t(key), key, `missing ja translation for ${key}`);
   }
   assert.equal(i18nEn.t("menu.more.label"), "More");
+  assert.equal(i18nJa.t("menu.more.label"), "その他");
   assert.equal(i18nEn.t("menu.export.label"), "Export");
   assert.equal(i18nEn.t("quick.registerLabel"), "Tone / Register");
   assert.equal(i18nEn.t("hud.caption.modeBoth"), "Bilingual");
   assert.equal(i18nEn.t("hud.speed.title"), "Playback Speed");
 
-  // #settingsModal 정적 HTML 텍스트 노드 중 동적/숨김/자칭 제외 전 영역에 data-i18n* 누락 한글이 없어야 함
-  const modalStart = html.indexOf('id="settingsModal"');
-  const modalEnd = html.indexOf('id="modelManagerModal"', modalStart);
-  assert.ok(modalStart > 0 && modalEnd > modalStart);
-  const modalHtml = html.slice(modalStart, modalEnd).replace(/<!--[\s\S]*?-->/g, "");
-  const skipModalIds = new Set([
+  // ui/index.html 전체 정적 HTML 텍스트 노드 중 동적/숨김/자칭 제외 전 영역에 data-i18n* 누락 한글이 없어야 함
+  const bodyStart = html.indexOf("<body");
+  assert.ok(bodyStart > 0);
+  const bodyHtml = html.slice(bodyStart).replace(/<!--[\s\S]*?-->/g, "");
+  const skipDynamicIds = new Set([
     "settingsActiveProfileBadge",
     "settingsPageTitle",
     "pipeSummaryAsr",
@@ -679,8 +688,8 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
     "settingsTtsEngine",
   ]);
   const tagStack = [];
-  const leakedModalHangul = [];
-  for (const tok of modalHtml.matchAll(/<(\/?)([a-zA-Z0-9-]+)([^>]*)>|([^<]+)/g)) {
+  const leakedHtmlHangul = [];
+  for (const tok of bodyHtml.matchAll(/<(\/?)([a-zA-Z0-9-]+)([^>]*)>|([^<]+)/g)) {
     if (tok[2]) {
       const isClose = tok[1] === "/";
       const tag = tok[2].toLowerCase();
@@ -710,16 +719,16 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
       if (tagStack.some((f) => f.tag === "script" || f.tag === "style" || f.ariaHidden || /\bhidden\b|\bsr-only\b/.test(f.cls))) {
         continue;
       }
-      if (tagStack.some((f) => skipModalIds.has(f.id))) continue;
+      if (tagStack.some((f) => skipDynamicIds.has(f.id))) continue;
       const top = tagStack[tagStack.length - 1];
       if (top && top.tag === "option" && top.value === "ko") continue;
       const hasI18n = tagStack.slice(-3).some((f) => f.hasI18n);
       if (!hasI18n) {
-        leakedModalHangul.push(`${top ? top.id || top.tag : "?"}: ${txt.slice(0, 40)}`);
+        leakedHtmlHangul.push(`${top ? top.id || top.tag : "?"}: ${txt.slice(0, 40)}`);
       }
     }
   }
-  assert.deepEqual(leakedModalHangul, []);
+  assert.deepEqual(leakedHtmlHangul, []);
 
   // media-session.js: 새 영상 전환 시 이전 영상의 pairedAudio error 리스너가 해제되고 복귀 호출이 발생하지 않아야 함
   const msSandbox = { window: {}, encodeURIComponent };
@@ -782,14 +791,16 @@ test("every data-i18n* key in ui/index.html resolves cleanly in both ko and en d
 test("English UI dynamic sync keeps zero Korean leakage, and media-session handles B cancel & ?t=78s", async () => {
   const koLocaleFile = path.join(__dirname, "..", "ui", "locales", "ko.js");
   const enLocaleFile = path.join(__dirname, "..", "ui", "locales", "en.js");
+  const jaLocaleFile = path.join(__dirname, "..", "ui", "locales", "ja.js");
   const i18nFile = path.join(__dirname, "..", "ui", "modules", "i18n.js");
   const mediaSessionFile = path.join(__dirname, "..", "ui", "modules", "media-session.js");
 
-  // 1) English UI 상태에서 주요 동적 함수 실행 시 한국어 덮어쓰기 0건 검증
+  // 1) English / Japanese UI 상태에서 주요 동적 함수 실행 시 한국어 덮어쓰기 0건 검증
   const { ctx, state, getEl } = bootApp();
   ctx.window.navigator = { language: "en-US", languages: ["en-US"] };
   vm.runInNewContext(fs.readFileSync(koLocaleFile, "utf8"), ctx);
   vm.runInNewContext(fs.readFileSync(enLocaleFile, "utf8"), ctx);
+  vm.runInNewContext(fs.readFileSync(jaLocaleFile, "utf8"), ctx);
   vm.runInNewContext(fs.readFileSync(i18nFile, "utf8"), ctx);
   ctx.window.SnapI18n = ctx.SnapI18n;
   ctx.SnapI18n.setUiLang("en");
@@ -857,6 +868,41 @@ test("English UI dynamic sync keeps zero Korean leakage, and media-session handl
   assert.equal(ctx.SnapI18n.tr("dialog.ok", "확인"), "OK");
   assert.equal(ctx.SnapI18n.tr("toast.resetSettingsTitle", "플레이어 설정 초기화"), "Player Settings Reset");
   assert.equal(ctx.SnapI18n.tr("mod.sumCopyTitle", "요약 복사 완료"), "Summary Copied");
+
+  // 1-4) Japanese UI 전환 후 주요 동적 동기화 · dev-reload 한국어 누수 0건 검증
+  ctx.SnapI18n.setUiLang("ja");
+  ctx.syncSettingsReapplyBar();
+  ctx.updatePlayerSettingSummary();
+  ctx.syncMinimalHudAndDevDiagnostics();
+  ctx.syncSmartOpenButtonUi("smart");
+  ctx.updateLiveSubtitleSourceBar({ kind: "", label: "", restoredFromSave: false });
+  ctx.syncLiveMediaMetaBar();
+  for (const id of [
+    "settingsDirtyNotice",
+    "playerSettingSummaryText",
+    "liveHudTtsSwitch",
+    "playerSmartOpenLabel",
+    "liveSourceActiveBox",
+    "liveMediaMetaText",
+  ]) {
+    assert.equal(/[\uAC00-\uD7A3]/.test(getEl(id).textContent), false, `Japanese UI leaked Hangul in ${id}`);
+  }
+  assert.equal(getEl("settingsDirtyNotice").textContent, "すべての変更は自動的に保存されます。");
+  assert.equal(ctx.SnapI18n.t("settings.appearance.previewTr"), "でも、ほとんどの方はここでよくミスをしてしまいます。");
+  const jaNoChange = ctx.window.__snapVerifyDevReloadPayload(
+    {
+      message: "변경된 파일이 없어 현재 화면만 초기화했습니다.",
+      uiChanged: false,
+      serverChanged: false,
+      launcherChanged: false,
+      nextUiRev: "437e75ab",
+      nextServerRev: "e980a2cd",
+    },
+    { pid: 37056, ui_rev: "437e75ab", server_rev: "e980a2cd", server_restart_needed: false }
+  );
+  assert.equal(jaNoChange.title, "コード更新を確認");
+  assert.equal(/[\uAC00-\uD7A3]/.test(jaNoChange.body), false);
+  assert.match(jaNoChange.body, /変更ファイルがないため現在の画面のみリフレッシュしました。/);
 
   // 2) YouTube ?t=78s 정규화 후에도 initialStartSec: 78 전달 + B 모달 취소 시 A 원음 복구 유지
   const sessionCalls = [];

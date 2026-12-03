@@ -26,6 +26,7 @@
       nativeName: String(def.nativeName || norm),
       shortName: String(def.shortName || def.nativeName || norm),
       outputDefault: String(def.outputDefault || norm),
+      dateLocale: String(def.dateLocale || (norm === "ko" ? "ko-KR" : norm === "ja" ? "ja-JP" : norm === "en" ? "en-US" : norm)),
       messages: def.messages && typeof def.messages === "object" ? def.messages : {},
     };
     return true;
@@ -114,6 +115,12 @@
     if (pref === "auto") return resolveSystemOutputLang();
     const pack = getRegistry()[pref];
     return pack?.outputDefault || pref;
+  }
+
+  function getDateLocale() {
+    const lang = getUiLang();
+    const pack = getRegistry()[lang];
+    return pack?.dateLocale || (lang === "ko" ? "ko-KR" : lang === "ja" ? "ja-JP" : "en-US");
   }
 
   function getYoutubeTitleMode() {
@@ -298,6 +305,7 @@
     getUiLang,
     setUiLang,
     getDefaultOutputLang,
+    getDateLocale,
     getYoutubeTitleMode,
     setYoutubeTitleMode,
     getPreferredYoutubeTitleLang,

@@ -28,6 +28,7 @@ def test_build_distribution_excludes_runtime_caches_and_includes_launchers(tmp_p
         "ui/index.html",
         "ui/locales/ko.js",
         "ui/locales/en.js",
+        "ui/locales/ja.js",
         "ui/modules/i18n.js",
         "docs/SETUP.md",
         "docs/images/01-player-main.png",

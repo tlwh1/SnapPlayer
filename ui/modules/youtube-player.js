@@ -235,7 +235,9 @@ function syncYouTubeQualityUI(switchingLabel = "") {
   const activeId = state.ytActiveQuality || variants[variants.length - 1]?.id || "";
   const activeVar = variants.find((v) => v.id === activeId);
   const activeLabel = activeVar?.label || activeId;
-  const autoSuffix = activeId ? `자동 · ${activeLabel}` : "자동 · 최적";
+  const autoSuffix = activeId
+    ? _ytTr("yt.qualityAutoNamed", "자동 · {label}", { label: activeLabel })
+    : _ytTr("yt.qualityAutoBest", "자동 · 최적");
   const isHdActive = Number(activeVar?.height || 0) >= 720;
 
   const desiredKeys = ["auto", ...variants.map((v) => v.id)];
@@ -274,7 +276,7 @@ function syncYouTubeQualityUI(switchingLabel = "") {
 
   wrap.classList.toggle("is-hd", isHdActive && !switchingLabel);
   if (switchingLabel) {
-    badge.textContent = `${switchingLabel} 전환 중`;
+    badge.textContent = _ytTr("yt.qualitySwitching", "{label} 전환 중", { label: switchingLabel });
     badge.classList.remove("hidden", "is-hd");
     badge.classList.add("is-switching");
   } else {

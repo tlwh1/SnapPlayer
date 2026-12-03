@@ -3,6 +3,17 @@
   const REMOTE_PREPARE_KEY = "snapplayer.youtubeClipboardRemotePrepare";
   const DESKTOP_NOTICE_KEY = "snapplayer.youtubeClipboardDesktopNotice";
 
+  function _cyTr(key, koFallback, vars = null) {
+    if (typeof window !== "undefined" && window.SnapI18n?.tr) {
+      return window.SnapI18n.tr(key, koFallback, vars);
+    }
+    let text = String(koFallback ?? key);
+    if (vars && typeof vars === "object") {
+      for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+    }
+    return text;
+  }
+
   function findLastYouTubeVideo(text) {
     if (typeof text !== "string" || text.length > 16000) return null;
     let last = null;
@@ -31,7 +42,8 @@
         last = {
           id,
           url: canonicalUrl,
-          label: isShort ? "YouTube Shorts" : "YouTube 영상",
+          isShort,
+          label: isShort ? "YouTube Shorts" : _cyTr("clip.ytVideoLabel", "YouTube 영상"),
         };
       } catch {
         // Malformed links do not qualify for automatic preview.
@@ -94,13 +106,18 @@
       const visible = Boolean(readyToDisplay && enabled && canRead() && canShow());
       panel.classList.toggle("hidden", !visible);
       if (!video || !readyToDisplay) return;
-      const heading = video.title || `${video.label} 링크 감지`;
-      const status = video.playRequested ? "재생 대기 중 · 현재 작업이 끝나면 열어요" : video.status;
+      const labelText = video.isShort ? "YouTube Shorts" : _cyTr("clip.ytVideoLabel", video.label || "YouTube 영상");
+      const heading = video.title || _cyTr("clip.linkDetected", "{label} 링크 감지", { label: labelText });
+      const status = video.playRequested
+        ? _cyTr("clip.waitingPlay", "재생 대기 중 · 현재 작업이 끝나면 열어요")
+        : video.statusKey
+        ? _cyTr(video.statusKey, video.status || "")
+        : video.status;
       const description = video.channel
-        ? `${video.label} · ${video.channel}`
+        ? `${labelText} · ${video.channel}`
         : remoteEnabled
-        ? video.label
-        : `youtu.be/${video.id} · 미리보기 꺼짐 (설정에서 켜기)`;
+        ? labelText
+        : _cyTr("clip.previewOffMeta", "youtu.be/{id} · 미리보기 꺼짐 (설정에서 켜기)", { id: video.id });
       sendNotice(desktopEnabled ? {
         token: video.token,
         videoId: remoteEnabled ? video.id : "",
@@ -129,11 +146,11 @@
       if (detail.textContent !== description) detail.textContent = description;
 
       if (progress) {
-        const displayStatus = status || (!remoteEnabled ? "로컬 링크 감지 · 영상 열기를 누르면 정보를 불러옵니다" : "");
+        const displayStatus = status || (!remoteEnabled ? _cyTr("clip.localDetected", "로컬 링크 감지 · 영상 열기를 누르면 정보를 불러옵니다") : "");
         progress.classList.toggle("hidden", !displayStatus);
         if (progress.textContent !== displayStatus) progress.textContent = displayStatus;
       }
-      openButton.textContent = video.playRequested ? "열기 대기 중" : "영상 열기";
+      openButton.textContent = video.playRequested ? _cyTr("clip.openWaitingBtn", "열기 대기 중") : _cyTr("clip.openBtn", "영상 열기");
     }
 
     async function prepare(video) {
@@ -143,9 +160,10 @@
         return;
       }
       const signal = video.controller.signal;
-      function setStatus(status) {
+      function setStatus(status, statusKey = "") {
         if (candidate !== video) return;
         video.status = status;
+        video.statusKey = statusKey;
         render();
       }
       // 짧은 코얼레싱 지연 후 메타데이터(oEmbed)와 썸네일을 병렬로 선행 조회해 완료 즉시 표시
@@ -189,13 +207,13 @@
           video.previewReady = true;
           video.title = data.title || video.title;
           video.channel = data.channel || video.channel;
-          setStatus("재생 준비 완료");
+          setStatus("재생 준비 완료", "clip.ready");
           return;
         }
       } catch {
         if (!signal.aborted) {
           video.previewReady = true;
-          setStatus("미리 준비하지 못했어요. 영상 열기로 다시 시도할 수 있어요.");
+          setStatus("미리 준비하지 못했어요. 영상 열기로 다시 시도할 수 있어요.", "clip.prepFailed");
         }
       }
     }
@@ -306,6 +324,7 @@
     window.addEventListener("focus", scan);
     window.addEventListener("blur", () => panel.classList.add("hidden"));
     window.addEventListener("pywebviewready", scan);
+    window.addEventListener?.("snapplayer:langchange", render);
     setInterval(scan, 900);
     void scan();
     return { dismiss, scan };

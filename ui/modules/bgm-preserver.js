@@ -14,6 +14,13 @@
   const DRIFT_TOLERANCE_SEC = 0.25;
   const SEEK_COOLDOWN_MS = 380;
 
+  function _bpTr(key, koFallback) {
+    if (typeof window !== "undefined" && window.SnapI18n?.tr) {
+      return window.SnapI18n.tr(key, koFallback);
+    }
+    return String(koFallback ?? key);
+  }
+
   function loadPreserveBgmPref() {
     try {
       return globalScope.localStorage?.getItem(STORAGE_KEY) === "1";
@@ -466,7 +473,7 @@
         }
         if (data.status === "failed") {
           currentPhase = "error";
-          lastError = data.error || "음원 분리 실패";
+          lastError = data.error || _bpTr("mod.bgmSepFail", "음원 분리 실패");
           onStatus(buildStatusPayload());
           releaseAudioAndMute();
           return;
@@ -476,7 +483,7 @@
         pollTimer = setTimeout(() => pollJob(stemId, key), readyUrl ? POLL_INTERVAL_MS : POLL_FAST_MS);
       } catch (err) {
         currentPhase = "error";
-        lastError = err?.message || "상태 조회 실패";
+        lastError = err?.message || _bpTr("mod.bgmPollFail", "상태 조회 실패");
         onStatus(buildStatusPayload());
         releaseAudioAndMute();
       }
@@ -581,7 +588,7 @@
         }
       } catch (err) {
         currentPhase = "error";
-        lastError = err?.message || "음원 분리 요청 실패";
+        lastError = err?.message || _bpTr("mod.bgmStartFail", "음원 분리 요청 실패");
         onStatus(buildStatusPayload());
         releaseAudioAndMute();
       } finally {

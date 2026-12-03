@@ -1,6 +1,17 @@
 (function (root) {
   "use strict";
 
+  function _lxTr(key, koFallback, vars = null) {
+    if (typeof root !== "undefined" && root.SnapI18n?.tr) {
+      return root.SnapI18n.tr(key, koFallback, vars);
+    }
+    let text = String(koFallback ?? key);
+    if (vars && typeof vars === "object") {
+      for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+    }
+    return text;
+  }
+
   let _ctx = null;
   let _editingId = null;
   let _activeIntent = "both"; // "both" | "tts_only" | "subtitle_only"
@@ -10,24 +21,42 @@
   let _previewAudio = null;
   let _previewAudioUrl = null;
   let _itemsCache = [];
+  let _lastAnalytics = null;
 
-  const INTENT_META = {
+  const INTENT_META_SPECS = {
     both: {
+      hintKey: "lex.intentBothHint",
       hint: "자막에 보일 표기와 더빙 발음을 함께 지정합니다.",
+      subKey: "lex.subtitlePlaceholderBoth",
       subPlaceholder: "예: 제미나이 4 (비우면 원문 유지)",
+      ttsKey: "lex.ttsPlaceholderBoth",
       ttsPlaceholder: "예: 제미나이 포 (비우면 자막 그대로)",
     },
     tts_only: {
+      hintKey: "lex.intentTtsHint",
       hint: "화면 자막은 원문(또는 지정 표기) 그대로 두고 TTS 더빙 발음만 교정합니다.",
+      subKey: "lex.subtitlePlaceholderTtsOnly",
       subPlaceholder: "원문 그대로 유지됨",
+      ttsKey: "lex.ttsPlaceholderTtsOnly",
       ttsPlaceholder: "예: 미도스, 앤트로픽 (TTS가 읽을 발음)",
     },
     subtitle_only: {
+      hintKey: "lex.intentSubHint",
       hint: "자막 표기만 교정하고 TTS는 바뀐 자막 표기대로 자연스럽게 읽습니다.",
+      subKey: "lex.subtitlePlaceholderSubOnly",
       subPlaceholder: "예: 광각 렌즈, 제미나이 4",
+      ttsKey: "lex.ttsPlaceholderSubOnly",
       ttsPlaceholder: "자막 표기대로 자동 낭독",
     },
   };
+  function _getIntentMeta(mode) {
+    const spec = INTENT_META_SPECS[mode] || INTENT_META_SPECS.both;
+    return {
+      hint: _lxTr(spec.hintKey, spec.hint),
+      subPlaceholder: _lxTr(spec.subKey, spec.subPlaceholder),
+      ttsPlaceholder: _lxTr(spec.ttsKey, spec.ttsPlaceholder),
+    };
+  }
 
   function el(id) {
     return document.getElementById(id);
@@ -80,7 +109,7 @@
   async function speakTtsSample(text, targetLang = "ko", onStatus = setStatus) {
     const clean = String(text || "").trim();
     if (!clean) {
-      onStatus?.("미리 들을 발음 텍스트를 입력해 주세요.", true);
+      onStatus?.(_lxTr("lex.ttsEmptyErr", "미리 들을 발음 텍스트를 입력해 주세요."), true);
       return;
     }
     stopPreviewAudio();
@@ -92,7 +121,7 @@
       lang: targetLang || "ko",
       speed: Number(ttsOpts.speed || 1.08),
     };
-    onStatus?.(`"${clean}" 발음 합성 중...`);
+    onStatus?.(_lxTr("lex.ttsSynthesizing", "\"{text}\" 발음 합성 중...", { text: clean }));
     try {
       const res = await fetch("/api/tts/synthesize", {
         method: "POST",
@@ -101,19 +130,19 @@
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `TTS 미리듣기 실패 (HTTP ${res.status})`);
+        throw new Error(err.detail || _lxTr("lex.ttsPreviewFailHttp", "TTS 미리듣기 실패 (HTTP {status})", { status: res.status }));
       }
       const blob = await res.blob();
       if (!blob || blob.size < 16) {
-        throw new Error("합성된 오디오가 비어 있습니다.");
+        throw new Error(_lxTr("lex.ttsAudioEmpty", "합성된 오디오가 비어 있습니다."));
       }
       _previewAudioUrl = URL.createObjectURL(blob);
       _previewAudio = new Audio(_previewAudioUrl);
       _previewAudio.onended = () => stopPreviewAudio();
       await _previewAudio.play();
-      onStatus?.(`발음 재생 중: "${clean}"`);
+      onStatus?.(_lxTr("lex.ttsPlaying", "발음 재생 중: \"{text}\"", { text: clean }));
     } catch (err) {
-      onStatus?.(err?.message || "TTS 미리듣기에 실패했습니다.", true);
+      onStatus?.(err?.message || _lxTr("lex.ttsPreviewFail", "TTS 미리듣기에 실패했습니다."), true);
     }
   }
 
@@ -187,7 +216,7 @@
   }
 
   function applyIntentUI(intent) {
-    const mode = INTENT_META[intent] ? intent : "both";
+    const mode = INTENT_META_SPECS[intent] ? intent : "both";
     _activeIntent = mode;
     const tabsWrap = el("lexIntentTabs");
     tabsWrap?.querySelectorAll?.("[data-lex-intent]")?.forEach((btn) => {
@@ -195,7 +224,7 @@
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
     });
-    const meta = INTENT_META[mode];
+    const meta = _getIntentMeta(mode);
     const hintEl = el("lexIntentHint");
     if (hintEl) hintEl.textContent = meta.hint;
     const subWrap = el("lexSubtitleFieldWrap");
@@ -231,7 +260,11 @@
     const labelEl = el("lexContextLabel");
     if (labelEl) {
       const idxText = seg.index != null ? `#${seg.index} ` : "";
-      labelEl.textContent = `${idxText}자막 문맥 · 단어 클릭 시 입력칸 자동 채움 (Shift+클릭 시 오역 금지어 추가)`;
+      labelEl.textContent = _lxTr(
+        "lex.contextFillGuide",
+        "{idx}자막 문맥 · 단어 클릭 시 입력칸 자동 채움 (Shift+클릭 시 오역 금지어 추가)",
+        { idx: idxText }
+      );
     }
     const srcWrap = el("lexContextSrcChips");
     const tgtWrap = el("lexContextTgtChips");
@@ -294,7 +327,11 @@
     }
     applyIntentUI(inferLexiconIntent(prefill));
     const saveBtn = el("lexSaveBtn");
-    if (saveBtn) saveBtn.textContent = _editingId ? "✓ 수정 저장 & 즉시 반영" : "+ 저장 & 즉시 반영";
+    if (saveBtn) {
+      saveBtn.textContent = _editingId
+        ? _lxTr("lex.updateSaveBtn", "✓ 수정 저장 & 즉시 반영")
+        : _lxTr("lex.saveBtn", "+ 저장 & 즉시 반영");
+    }
     el("lexCancelEditBtn")?.classList.toggle("hidden", !_editingId);
     renderContextBanner(_contextSegment);
     schedulePreviewUpdate();
@@ -339,11 +376,19 @@
     const subChg = Number(impact.subtitle_change_count || 0);
     const ttsChg = Number(impact.tts_change_count || 0);
     if (subChg > 0 && ttsChg > 0) {
-      return `이 영상 ${matched}개 매칭 · 자막 ${subChg}개 · TTS ${ttsChg}개 반영`;
+      return _lxTr("lex.impactSubAndTts", "이 영상 {matched}개 매칭 · 자막 {sub}개 · TTS {tts}개 반영", {
+        matched,
+        sub: subChg,
+        tts: ttsChg,
+      });
     }
-    if (subChg > 0) return `이 영상 ${matched}개 매칭 · 자막 ${subChg}개 교정`;
-    if (ttsChg > 0) return `이 영상 ${matched}개 매칭 · TTS ${ttsChg}개 발음 반영`;
-    return `이 영상 ${matched}개 자막 등장`;
+    if (subChg > 0) {
+      return _lxTr("lex.impactSubOnly", "이 영상 {matched}개 매칭 · 자막 {sub}개 교정", { matched, sub: subChg });
+    }
+    if (ttsChg > 0) {
+      return _lxTr("lex.impactTtsOnly", "이 영상 {matched}개 매칭 · TTS {tts}개 발음 반영", { matched, tts: ttsChg });
+    }
+    return _lxTr("lex.impactAppears", "이 영상 {matched}개 자막 등장", { matched });
   }
 
   function schedulePreviewUpdate() {
@@ -360,8 +405,8 @@
     if (!subOutEl || !ttsOutEl) return;
     const form = readFormValues();
     if (!form.source_term && !form.subtitle_target && !form.tts_target) {
-      subOutEl.textContent = "예) 제미나이 4";
-      ttsOutEl.textContent = "예) 제미나이 포";
+      subOutEl.textContent = _lxTr("lex.previewSubExample", "예) 제미나이 4");
+      ttsOutEl.textContent = _lxTr("lex.previewTtsExample", "예) 제미나이 포");
       impactEl?.classList.add("hidden");
       return;
     }
@@ -383,13 +428,14 @@
   function renderAnalytics(analytics) {
     const strip = el("lexiconAnalyticsStrip");
     if (!strip || !analytics) return;
+    _lastAnalytics = analytics;
     const total = Number(analytics.total_entries || 0);
     const ttsCnt = Number(analytics.tts_custom_entries || 0);
     const fbCnt = Number(analytics.feedback_events_count || 0);
     strip.innerHTML =
-      `<span class="pill ok">총 ${total}개 등록</span>` +
-      `<span class="pill">TTS 전용 발음 ${ttsCnt}개</span>` +
-      `<span class="pill">교정 피드백 축적 ${fbCnt}건</span>`;
+      `<span class="pill ok">${escHtml(_lxTr("lex.analyticsTotal", "총 {count}개 등록", { count: total }))}</span>` +
+      `<span class="pill">${escHtml(_lxTr("lex.analyticsTts", "TTS 전용 발음 {count}개", { count: ttsCnt }))}</span>` +
+      `<span class="pill">${escHtml(_lxTr("lex.analyticsFeedback", "교정 피드백 축적 {count}건", { count: fbCnt }))}</span>`;
   }
 
   function renderEntries(items) {
@@ -399,11 +445,22 @@
     if (!_itemsCache.length) {
       listEl.innerHTML =
         `<div class="lexicon-empty">` +
-        `등록된 용어·발음 규칙이 없습니다.<br>` +
-        `<small>상단 <strong>미등록 용어 스캔</strong>을 누르거나 자막 목록에서 <strong>사전+</strong>을 눌러 바로 추가해 보세요.</small>` +
+        `${escHtml(_lxTr("lex.emptyTitle", "등록된 용어·발음 규칙이 없습니다."))}<br>` +
+        `<small>${escHtml(_lxTr("lex.emptyHintPrefix", "상단"))} <strong>${escHtml(_lxTr("lex.scanBtn", "미등록 용어 스캔"))}</strong>${escHtml(_lxTr("lex.emptyHintMid", "을 누르거나 자막 목록에서"))} <strong>${escHtml(_lxTr("dict.addLexBtn", "사전+"))}</strong>${escHtml(_lxTr("lex.emptyHintSuffix", "을 눌러 바로 추가해 보세요."))}</small>` +
         `</div>`;
       return;
     }
+    const scopeMediaLabel = escHtml(_lxTr("lex.scopeMediaChip", "현재 영상"));
+    const scopeGlobalLabel = escHtml(_lxTr("lex.scopeGlobalChip", "전역"));
+    const subBadgeTitle = escHtml(_lxTr("lex.rowSubTitle", "화면 자막 표기"));
+    const subPrefix = escHtml(_lxTr("lex.rowSubPrefix", "자막"));
+    const ttsBadgeTitle = escHtml(_lxTr("lex.rowTtsTitle", "TTS 음성 발음"));
+    const ttsPrefix = escHtml(_lxTr("lex.rowTtsPrefix", "음성"));
+    const speakBtnTitle = escHtml(_lxTr("lex.speakTitle", "TTS 발음 미리듣기"));
+    const speakBtnLabel = escHtml(_lxTr("lex.ttsTestBtn", "듣기"));
+    const toggleBtnTitle = escHtml(_lxTr("lex.toggleTitle", "규칙 켜기/끄기"));
+    const editBtnLabel = escHtml(_lxTr("common.edit", "수정"));
+    const delBtnLabel = escHtml(_lxTr("mod.savedDelBtn", "삭제"));
     listEl.innerHTML = _itemsCache
       .map((item) => {
         const avBadges = (item.avoid_variants || [])
@@ -411,10 +468,13 @@
           .join("");
         const scopeBadge =
           item.scope === "media"
-            ? `<span class="lex-scope-chip is-media">현재 영상</span>`
-            : `<span class="lex-scope-chip">전역</span>`;
+            ? `<span class="lex-scope-chip is-media">${scopeMediaLabel}</span>`
+            : `<span class="lex-scope-chip">${scopeGlobalLabel}</span>`;
         const domainBadge = item.domain_tag ? `<span class="lex-domain-chip">#${escHtml(item.domain_tag)}</span>` : "";
-        const hitBadge = item.hit_count > 0 ? `<span class="lex-hit-chip">${item.hit_count}회 적용</span>` : "";
+        const hitBadge =
+          item.hit_count > 0
+            ? `<span class="lex-hit-chip">${escHtml(_lxTr("lex.hitCount", "{count}회 적용", { count: item.hit_count }))}</span>`
+            : "";
         const ttsDisplay = item.tts_target || item.subtitle_target;
         return (
           `<div class="lexicon-row ${item.enabled ? "" : "is-disabled"}" data-lex-id="${item.id}">` +
@@ -423,17 +483,17 @@
                 `<span class="lex-lang-badge">${escHtml(item.source_lang)} → ${escHtml(item.target_lang)}</span>` +
                 `<strong class="lex-src-term">${escHtml(item.source_term)}</strong>` +
                 `<span class="lex-arrow">→</span>` +
-                `<span class="lex-sub-badge" title="화면 자막 표기">자막 ${escHtml(item.subtitle_target)}</span>` +
-                `<span class="lex-tts-badge" title="TTS 음성 발음">음성 ${escHtml(ttsDisplay)}</span>` +
+                `<span class="lex-sub-badge" title="${subBadgeTitle}">${subPrefix} ${escHtml(item.subtitle_target)}</span>` +
+                `<span class="lex-tts-badge" title="${ttsBadgeTitle}">${ttsPrefix} ${escHtml(ttsDisplay)}</span>` +
                 `${scopeBadge}${domainBadge}${hitBadge}` +
               `</div>` +
               (avBadges ? `<div class="lexicon-row-avoid">${avBadges}</div>` : "") +
             `</div>` +
             `<div class="lexicon-row-actions">` +
-              `<button type="button" class="btn btn-secondary btn-xs lex-speak-btn" data-lex-id="${item.id}" title="TTS 발음 미리듣기">듣기</button>` +
-              `<button type="button" class="btn btn-secondary btn-xs lex-toggle-btn" data-lex-id="${item.id}" title="규칙 켜기/끄기">${item.enabled ? "ON" : "OFF"}</button>` +
-              `<button type="button" class="btn btn-secondary btn-xs lex-edit-btn" data-lex-id="${item.id}">수정</button>` +
-              `<button type="button" class="btn btn-danger btn-xs lex-del-btn" data-lex-id="${item.id}">삭제</button>` +
+              `<button type="button" class="btn btn-secondary btn-xs lex-speak-btn" data-lex-id="${item.id}" title="${speakBtnTitle}">${speakBtnLabel}</button>` +
+              `<button type="button" class="btn btn-secondary btn-xs lex-toggle-btn" data-lex-id="${item.id}" title="${toggleBtnTitle}">${item.enabled ? "ON" : "OFF"}</button>` +
+              `<button type="button" class="btn btn-secondary btn-xs lex-edit-btn" data-lex-id="${item.id}">${editBtnLabel}</button>` +
+              `<button type="button" class="btn btn-danger btn-xs lex-del-btn" data-lex-id="${item.id}">${delBtnLabel}</button>` +
             `</div>` +
           `</div>`
         );
@@ -476,7 +536,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.detail || "사전 저장에 실패했습니다.");
+      throw new Error(data.detail || _lxTr("lex.saveFailErr", "사전 저장에 실패했습니다."));
     }
 
     applySessionEffect(data.applied);
@@ -486,17 +546,17 @@
   async function submitForm() {
     const form = readFormValues();
     if (!form.source_term) {
-      setStatus("원문 용어(예: Gemini 4)를 입력해 주세요.", true);
+      setStatus(_lxTr("lex.errNoSource", "원문 용어(예: Gemini 4)를 입력해 주세요."), true);
       el("lexSourceTermInput")?.focus();
       return;
     }
     if (_activeIntent === "tts_only" && !form.tts_target) {
-      setStatus("TTS 음성 발음(예: 미도스)을 입력해 주세요.", true);
+      setStatus(_lxTr("lex.errNoTts", "TTS 음성 발음(예: 미도스)을 입력해 주세요."), true);
       el("lexTtsTargetInput")?.focus();
       return;
     }
     if (!form.subtitle_target && !form.tts_target) {
-      setStatus("자막 표기 또는 TTS 발음을 입력해 주세요.", true);
+      setStatus(_lxTr("lex.errNoTarget", "자막 표기 또는 TTS 발음을 입력해 주세요."), true);
       el("lexSubtitleTargetInput")?.focus();
       return;
     }
@@ -516,7 +576,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || "사전 저장에 실패했습니다.");
+        throw new Error(data.detail || _lxTr("lex.saveFailErr", "사전 저장에 실패했습니다."));
       }
 
       applySessionEffect(data.applied);
@@ -524,14 +584,14 @@
       const ttsCnt = Array.isArray(data.applied?.tts_invalidate_indices) ? data.applied.tts_invalidate_indices.length : 0;
       const extra =
         updCnt > 0 || ttsCnt > 0
-          ? ` · 현재 영상 자막 ${updCnt}개·TTS ${ttsCnt}개 즉시 반영`
-          : " · 다음 번역·TTS부터 즉시 적용";
-      setStatus(`✓ "${form.source_term}" 저장 완료${extra}`);
+          ? _lxTr("lex.savedAppliedNow", " · 현재 영상 자막 {sub}개·TTS {tts}개 즉시 반영", { sub: updCnt, tts: ttsCnt })
+          : _lxTr("lex.savedAppliedNext", " · 다음 번역·TTS부터 즉시 적용");
+      setStatus(_lxTr("lex.savedDoneStatus", "✓ \"{term}\" 저장 완료{extra}", { term: form.source_term, extra }));
       _contextSegment = null;
       resetForm(null);
       await refreshList();
     } catch (err) {
-      setStatus(err?.message || "사전 저장 중 오류가 발생했습니다.", true);
+      setStatus(err?.message || _lxTr("lex.saveDuringErr", "사전 저장 중 오류가 발생했습니다."), true);
     }
   }
 
@@ -544,12 +604,12 @@
     const segs = getSessionSegmentsPayload() || [];
     if (!sessionId && !segs.length) {
       panel.classList.remove("hidden");
-      if (summaryEl) summaryEl.textContent = "스캔할 자막이 아직 없습니다. 영상을 먼저 실행해 주세요.";
+      if (summaryEl) summaryEl.textContent = _lxTr("lex.scanNoSegs", "스캔할 자막이 아직 없습니다. 영상을 먼저 실행해 주세요.");
       chipsEl.innerHTML = "";
       return;
     }
     panel.classList.remove("hidden");
-    if (summaryEl) summaryEl.textContent = "🔍 현재 영상 자막에서 미등록 용어·고유명사 스캔 중...";
+    if (summaryEl) summaryEl.textContent = _lxTr("lex.scanInProgress", "🔍 현재 영상 자막에서 미등록 용어·고유명사 스캔 중...");
     chipsEl.innerHTML = "";
     try {
       const res = await fetch("/api/lexicon/scan-unhandled", {
@@ -564,22 +624,30 @@
           limit: 24,
         }),
       });
-      if (!res.ok) throw new Error("스캔 실패");
+      if (!res.ok) throw new Error(_lxTr("lex.scanFailErr", "스캔 실패"));
       const data = await res.json();
       const items = Array.isArray(data.items) ? data.items : [];
       if (!items.length) {
         if (summaryEl) {
-          summaryEl.textContent = `✓ 총 ${data.scanned_segments || segs.length}개 자막 점검 완료 · 추가로 등록이 필요한 미처리 영문 용어가 없습니다.`;
+          summaryEl.textContent = _lxTr(
+            "lex.scanNoneFound",
+            "✓ 총 {count}개 자막 점검 완료 · 추가로 등록이 필요한 미처리 영문 용어가 없습니다.",
+            { count: data.scanned_segments || segs.length }
+          );
         }
         return;
       }
       if (summaryEl) {
-        summaryEl.textContent = `미등록 용어·고유명사 후보 ${items.length}개 발견 (클릭하면 아래 폼에 즉시 채워집니다)`;
+        summaryEl.textContent = _lxTr(
+          "lex.scanFoundCount",
+          "미등록 용어·고유명사 후보 {count}개 발견 (클릭하면 아래 폼에 즉시 채워집니다)",
+          { count: items.length }
+        );
       }
       chipsEl.innerHTML = items
         .map(
           (it, idx) =>
-            `<button type="button" class="lex-scan-chip ${it.in_translated ? "is-in-sub" : ""}" data-scan-idx="${idx}" title="예문: ${escHtml(it.sample_source)}">` +
+            `<button type="button" class="lex-scan-chip ${it.in_translated ? "is-in-sub" : ""}" data-scan-idx="${idx}" title="${escHtml(_lxTr("lex.scanSampleTitle", "예문: {sample}", { sample: it.sample_source }))}">` +
               `<span>${escHtml(it.term)}</span>` +
               `<span class="lex-scan-count">×${Number(it.count || 1)}</span>` +
             `</button>`
@@ -587,7 +655,7 @@
         .join("");
       chipsEl._scanItems = items;
     } catch {
-      if (summaryEl) summaryEl.textContent = "미등록 용어 스캔에 실패했습니다.";
+      if (summaryEl) summaryEl.textContent = _lxTr("lex.scanFailedMsg", "미등록 용어 스캔에 실패했습니다.");
     }
   }
 
@@ -664,40 +732,46 @@
 
     const box = document.createElement("div");
     box.className = "lexicon-inline-quickadd";
+    const quickTitle = escHtml(_lxTr("lex.quickTitle", "통합 사전 빠른 등록 (#{idx})", { idx: Number(seg.index || 0) }));
+    const closeTitle = escHtml(_lxTr("settings.closePlain", "닫기"));
+    const closeQuickAria = escHtml(_lxTr("lex.quickCloseAria", "빠른 등록 닫기"));
+    const srcChipTitle = escHtml(_lxTr("lex.quickSrcChipTitle", "클릭: 원문 용어 채우기"));
+    const tgtChipTitle = escHtml(_lxTr("lex.quickTgtChipTitle", "클릭: 자막 표기 / Shift+클릭: 오역 금지어 추가"));
+    const emptyPreviewMsg = _lxTr("lex.quickPreviewEmpty", "단어를 클릭하거나 입력하면 적용 결과를 미리 봅니다.");
     box.innerHTML =
       `<div class="lex-quick-head">` +
-        `<span class="lex-quick-title">통합 사전 빠른 등록 (#${Number(seg.index || 0)})</span>` +
+        `<span class="lex-quick-title">${quickTitle}</span>` +
         `<div class="lex-quick-modes">` +
-          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "both" ? "is-active" : ""}" data-qmode="both">표기+발음</button>` +
-          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "tts_only" ? "is-active" : ""}" data-qmode="tts_only">발음만</button>` +
-          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "subtitle_only" ? "is-active" : ""}" data-qmode="subtitle_only">표기만</button>` +
+          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "both" ? "is-active" : ""}" data-qmode="both">${escHtml(_lxTr("lex.quickModeBoth", "표기+발음"))}</button>` +
+          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "tts_only" ? "is-active" : ""}" data-qmode="tts_only">${escHtml(_lxTr("lex.quickModeTts", "발음만"))}</button>` +
+          `<button type="button" class="lex-quick-mode-btn ${quickIntent === "subtitle_only" ? "is-active" : ""}" data-qmode="subtitle_only">${escHtml(_lxTr("lex.quickModeSub", "표기만"))}</button>` +
         `</div>` +
-        `<button type="button" class="lex-sug-close lex-quick-close" title="닫기" aria-label="빠른 등록 닫기">×</button>` +
+        `<button type="button" class="lex-sug-close lex-quick-close" title="${closeTitle}" aria-label="${closeQuickAria}">×</button>` +
       `</div>` +
       (srcChips.length || tgtChips.length
         ? `<div class="lex-token-chips">` +
             srcChips
-              .map((t) => `<button type="button" class="lex-token-chip" data-qchip="src" data-tok="${escHtml(t)}" title="클릭: 원문 용어 채우기">${escHtml(t)}</button>`)
+              .map((t) => `<button type="button" class="lex-token-chip" data-qchip="src" data-tok="${escHtml(t)}" title="${srcChipTitle}">${escHtml(t)}</button>`)
               .join("") +
             tgtChips
-              .map((t) => `<button type="button" class="lex-token-chip is-tgt" data-qchip="tgt" data-tok="${escHtml(t)}" title="클릭: 자막 표기 / Shift+클릭: 오역 금지어 추가">${escHtml(t)}</button>`)
+              .map((t) => `<button type="button" class="lex-token-chip is-tgt" data-qchip="tgt" data-tok="${escHtml(t)}" title="${tgtChipTitle}">${escHtml(t)}</button>`)
               .join("") +
           `</div>`
         : "") +
       `<div class="lex-quick-fields">` +
-        `<input type="text" class="lex-q-src" value="${escHtml(initSrcTerm)}" placeholder="원문 (위 단어 클릭 또는 입력)" autocomplete="off">` +
-        `<input type="text" class="lex-q-sub ${quickIntent === "tts_only" ? "hidden" : ""}" value="${escHtml(initSubTarget)}" placeholder="자막 표기 (예: 제미나이 4)" autocomplete="off">` +
-        `<input type="text" class="lex-q-tts ${quickIntent === "subtitle_only" ? "hidden" : ""}" value="${escHtml(initTtsTarget)}" placeholder="TTS 발음 (예: 제미나이 포)" autocomplete="off">` +
+        `<input type="text" class="lex-q-src" value="${escHtml(initSrcTerm)}" placeholder="${escHtml(_lxTr("lex.quickSrcPh", "원문 (위 단어 클릭 또는 입력)"))}" autocomplete="off">` +
+        `<input type="text" class="lex-q-sub ${quickIntent === "tts_only" ? "hidden" : ""}" value="${escHtml(initSubTarget)}" placeholder="${escHtml(_lxTr("lex.quickSubPh", "자막 표기 (예: 제미나이 4)"))}" autocomplete="off">` +
+        `<input type="text" class="lex-q-tts ${quickIntent === "subtitle_only" ? "hidden" : ""}" value="${escHtml(initTtsTarget)}" placeholder="${escHtml(_lxTr("lex.quickTtsPh", "TTS 발음 (예: 제미나이 포)"))}" autocomplete="off">` +
       `</div>` +
       `<div class="lex-quick-foot">` +
         `<div class="lex-quick-preview">` +
-          `<span class="lex-q-preview-txt">단어를 클릭하거나 입력하면 적용 결과를 미리 봅니다.</span>` +
+          `<span class="lex-q-preview-txt">${escHtml(emptyPreviewMsg)}</span>` +
           `<span class="lex-impact-badge lex-q-impact hidden"></span>` +
         `</div>` +
         `<div class="lex-quick-actions">` +
-          `<button type="button" class="btn btn-secondary btn-xs lex-q-expand" title="오역 금지어·전체 목록 관리 모달로 열기">상세 모달 ↗</button>` +
-          `<button type="button" class="btn btn-secondary btn-xs lex-q-play" title="TTS 발음 미리듣기">듣기</button>` +
-          `<button type="button" class="btn btn-primary btn-xs lex-q-save">저장 (Enter)</button>` +
+          `<button type="button" class="btn btn-secondary btn-xs lex-q-expand" title="${escHtml(_lxTr("lex.quickExpandTitle", "오역 금지어·전체 목록 관리 모달로 열기"))}">${escHtml(_lxTr("lex.quickExpandBtn", "상세 모달 ↗"))}</button>` +
+          `<button type="button" class="btn btn-secondary btn-xs lex-q-play" title="${escHtml(_lxTr("lex.speakTitle", "TTS 발음 미리듣기"))}">${escHtml(_lxTr("lex.ttsTestBtn", "듣기"))}</button>` +
+          `<button type="button" class="btn btn-primary btn-xs lex-q-save">${escHtml(_lxTr("lex.quickSaveBtn", "저장 (Enter)"))}</button>` +
         `</div>` +
       `</div>`;
 
@@ -727,7 +801,7 @@
       _quickPreviewTimer = setTimeout(async () => {
         const form = buildQuickForm();
         if (!form.source_term && !form.subtitle_target && !form.tts_target) {
-          if (previewTxtEl) previewTxtEl.textContent = "단어를 클릭하거나 입력하면 적용 결과를 미리 봅니다.";
+          if (previewTxtEl) previewTxtEl.textContent = emptyPreviewMsg;
           impactBadge?.classList.add("hidden");
           return;
         }
@@ -735,7 +809,10 @@
           const data = await fetchPreviewForDraft(form, seg);
           if (!data) return;
           if (previewTxtEl) {
-            previewTxtEl.textContent = `자막: ${data.subtitle_after || form.subtitle_target} · 음성: ${data.tts_text || form.tts_target || form.subtitle_target}`;
+            previewTxtEl.textContent = _lxTr("lex.quickPreviewLine", "자막: {sub} · 음성: {tts}", {
+              sub: data.subtitle_after || form.subtitle_target,
+              tts: data.tts_text || form.tts_target || form.subtitle_target,
+            });
           }
           if (impactBadge) {
             const label = formatImpactLabel(data.session_impact);
@@ -783,7 +860,9 @@
             if (!avoidList.some((x) => x.toLowerCase() === tok.toLowerCase())) {
               avoidList.push(tok);
             }
-            if (previewTxtEl) previewTxtEl.textContent = `오역 금지어 추가됨: ${avoidList.join(", ")}`;
+            if (previewTxtEl) {
+              previewTxtEl.textContent = _lxTr("lex.quickAvoidAdded", "오역 금지어 추가됨: {list}", { list: avoidList.join(", ") });
+            }
           } else if (quickIntent === "tts_only" && ttsInput) {
             ttsInput.value = tok;
             ttsInput.focus();
@@ -825,7 +904,7 @@
         _ctx?.showToast?.(tr("mod.lexiconSavedTitle", "통합 사전에 저장됨"), msg);
         box.remove();
       } catch (err) {
-        if (previewTxtEl) previewTxtEl.textContent = err?.message || "저장에 실패했습니다.";
+        if (previewTxtEl) previewTxtEl.textContent = err?.message || _lxTr("lex.quickSaveFail", "저장에 실패했습니다.");
       }
     };
 
@@ -929,18 +1008,19 @@
       const bar = document.createElement("div");
       bar.className = "lexicon-inline-suggest";
       const avText = Array.isArray(sug.avoid_variants) ? sug.avoid_variants.join(", ") : "";
+      const avoidNote = avText ? _lxTr("lex.suggestAvoidNote", " (오역어: {list})", { list: avText }) : "";
       bar.innerHTML =
         `<div class="lex-sug-head">` +
-          `<span class="lex-sug-label">수정한 용어를 통합 사전에 저장할까요?${avText ? ` (오역어: ${escHtml(avText)})` : ""}</span>` +
-          `<button type="button" class="lex-sug-close" title="닫기" aria-label="제안 닫기">×</button>` +
+          `<span class="lex-sug-label">${escHtml(_lxTr("lex.suggestQuestion", "수정한 용어를 통합 사전에 저장할까요?{avoid}", { avoid: avoidNote }))}</span>` +
+          `<button type="button" class="lex-sug-close" title="${escHtml(_lxTr("settings.closePlain", "닫기"))}" aria-label="${escHtml(_lxTr("lex.suggestCloseAria", "제안 닫기"))}">×</button>` +
         `</div>` +
         `<div class="lex-sug-fields">` +
-          `<input type="text" class="lex-sug-src" value="${escHtml(sug.source_term)}" placeholder="원문" title="원문 용어">` +
+          `<input type="text" class="lex-sug-src" value="${escHtml(sug.source_term)}" placeholder="${escHtml(_lxTr("lex.suggestSrcPh", "원문"))}" title="${escHtml(_lxTr("lex.suggestSrcTitle", "원문 용어"))}">` +
           `<span class="lex-sug-arrow">→</span>` +
-          `<input type="text" class="lex-sug-sub" value="${escHtml(sug.subtitle_target)}" placeholder="자막 표기" title="자막 표기">` +
-          `<input type="text" class="lex-sug-tts" value="${escHtml(sug.tts_target || sug.subtitle_target)}" placeholder="TTS 발음" title="TTS 음성 발음">` +
-          `<button type="button" class="btn btn-secondary btn-xs lex-sug-play" title="TTS 발음 미리듣기">듣기</button>` +
-          `<button type="button" class="btn btn-primary btn-xs lex-sug-save">전역 저장</button>` +
+          `<input type="text" class="lex-sug-sub" value="${escHtml(sug.subtitle_target)}" placeholder="${escHtml(_lxTr("lex.rowSubTitle", "자막 표기"))}" title="${escHtml(_lxTr("lex.rowSubTitle", "자막 표기"))}">` +
+          `<input type="text" class="lex-sug-tts" value="${escHtml(sug.tts_target || sug.subtitle_target)}" placeholder="${escHtml(_lxTr("lex.suggestTtsPh", "TTS 발음"))}" title="${escHtml(_lxTr("lex.rowTtsTitle", "TTS 음성 발음"))}">` +
+          `<button type="button" class="btn btn-secondary btn-xs lex-sug-play" title="${escHtml(_lxTr("lex.speakTitle", "TTS 발음 미리듣기"))}">${escHtml(_lxTr("lex.ttsTestBtn", "듣기"))}</button>` +
+          `<button type="button" class="btn btn-primary btn-xs lex-sug-save">${escHtml(_lxTr("lex.suggestGlobalSaveBtn", "전역 저장"))}</button>` +
         `</div>`;
 
       bar.addEventListener("click", (e) => e.stopPropagation());
@@ -976,9 +1056,10 @@
             }
           );
           const updCnt = Array.isArray(saved.applied?.updated_indices) ? saved.applied.updated_indices.length : 0;
+          const fixedNote = updCnt > 0 ? _lxTr("lex.suggestFixedNote", " ({count}개 자막 즉시 교정)", { count: updCnt }) : "";
           _ctx?.showToast?.(
-            "통합 사전에 저장됨",
-            `${srcTerm} → '${subTgt}'${updCnt > 0 ? ` (${updCnt}개 자막 즉시 교정)` : ""}`
+            _lxTr("mod.lexiconSavedTitle", "통합 사전에 저장됨"),
+            `${srcTerm} → '${subTgt}'${fixedNote}`
           );
           bar.remove();
         } catch {
@@ -1118,12 +1199,15 @@
           }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || "가져오기 실패");
+        if (!res.ok) throw new Error(data.detail || _lxTr("lex.importFailErr", "가져오기 실패"));
         applySessionEffect(data.applied);
-        setStatus(`✓ JSON 팩 가져오기 완료 (${data.imported}개 등록, ${data.skipped}개 건너뜀)`);
+        setStatus(_lxTr("lex.importDoneStatus", "✓ JSON 팩 가져오기 완료 ({imported}개 등록, {skipped}개 건너뜀)", {
+          imported: data.imported,
+          skipped: data.skipped,
+        }));
         await refreshList();
       } catch (err) {
-        setStatus(err?.message || "JSON 파일 파싱에 실패했습니다.", true);
+        setStatus(err?.message || _lxTr("lex.importParseErr", "JSON 파일 파싱에 실패했습니다."), true);
       } finally {
         e.target.value = "";
       }
@@ -1165,7 +1249,7 @@
           const qs = sid ? `?apply_to_session_id=${encodeURIComponent(sid)}` : "";
           const res = await fetch(`/api/lexicon/${id}${qs}`, { method: "DELETE" });
           if (res.ok) {
-            setStatus(`"${item.source_term}" 항목을 삭제했습니다.`);
+            setStatus(_lxTr("lex.deletedStatus", "\"{term}\" 항목을 삭제했습니다.", { term: item.source_term }));
             if (_editingId === id) resetForm(null);
             await refreshList();
           }
@@ -1175,6 +1259,18 @@
       }
     });
 
+    root.addEventListener?.("snapplayer:langchange", () => {
+      if (_lastAnalytics) renderAnalytics(_lastAnalytics);
+      applyIntentUI(_activeIntent);
+      renderContextBanner(_contextSegment);
+      renderEntries(_itemsCache);
+      const saveBtn = el("lexSaveBtn");
+      if (saveBtn) {
+        saveBtn.textContent = _editingId
+          ? _lxTr("lex.updateSaveBtn", "✓ 수정 저장 & 즉시 반영")
+          : _lxTr("lex.saveBtn", "+ 저장 & 즉시 반영");
+      }
+    });
   }
 
   root.SubstreamLexicon = {

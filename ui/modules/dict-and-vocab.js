@@ -229,14 +229,17 @@ function _renderDictEntriesIntoBody(entries, emptyMsg, fallbackSwitchTab = null)
   if (!entries.length) {
     const msg = document.createElement("div");
     msg.className = "dict-status-msg";
-    msg.textContent = emptyMsg || "일치하는 사전 항목을 찾지 못했습니다.";
+    msg.textContent = emptyMsg || _dvTr("dict.notFound", "일치하는 사전 항목을 찾지 못했습니다.");
     bodyEl.appendChild(msg);
     if (fallbackSwitchTab) {
       const switchBtn = document.createElement("button");
       switchBtn.type = "button";
       switchBtn.className = "btn btn-secondary btn-xs";
       switchBtn.style.alignSelf = "flex-start";
-      switchBtn.textContent = fallbackSwitchTab === "native" ? "원어 사전 보기 →" : "한국어 사전 보기 →";
+      switchBtn.textContent =
+        fallbackSwitchTab === "native"
+          ? _dvTr("dict.switchToNative", "원어 사전 보기 →")
+          : _dvTr("dict.switchToTranslated", "한국어 사전 보기 →");
       switchBtn.addEventListener("click", () => renderDictActiveTab(fallbackSwitchTab));
       bodyEl.appendChild(switchBtn);
     }
@@ -287,13 +290,13 @@ function renderDictActiveTab(tab, { persist = false } = {}) {
   if (_dictActiveTab === "ko") {
     _renderDictEntriesIntoBody(
       koEntries,
-      _dictLastData.message || "한국어 사전 항목이 없습니다.",
+      _dictLastData.message || _dvTr("dict.emptyTranslated", "한국어 사전 항목이 없습니다."),
       nativeEntries.length ? "native" : null
     );
   } else {
     _renderDictEntriesIntoBody(
       nativeEntries,
-      _dictLastData.message || "원어 사전 항목이 없습니다.",
+      _dictLastData.message || _dvTr("dict.emptyNative", "원어 사전 항목이 없습니다."),
       koEntries.length ? "ko" : null
     );
   }
@@ -319,7 +322,7 @@ async function openDictPopover({ word, lang = "auto", anchorRect, wordEl = null 
   el("dictPopReading").textContent = "";
   el("dictPopMeta").innerHTML = "";
   el("dictLangTabs")?.classList.add("hidden");
-  el("dictPopBody").innerHTML = `<div class="dict-status-msg">사전 검색 중...</div>`;
+  el("dictPopBody").innerHTML = `<div class="dict-status-msg">${escapeHtml(_dvTr("dict.searching", "사전 검색 중..."))}</div>`;
   el("dictPopLinks").innerHTML = "";
   el("dictPopGlossaryRow")?.classList.add("hidden");
   const glossaryInput = el("dictPopGlossaryKo");
@@ -340,7 +343,7 @@ async function openDictPopover({ word, lang = "auto", anchorRect, wordEl = null 
       { signal: ctrl.signal }
     );
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "사전 조회 실패");
+    if (!res.ok) throw new Error(data.detail || _dvTr("dict.lookupFail", "사전 조회 실패"));
     if (_dictAbortCtrl !== ctrl) return;
 
     _dictLastData = data;
@@ -356,7 +359,7 @@ async function openDictPopover({ word, lang = "auto", anchorRect, wordEl = null 
     if (primary && primary.is_common) {
       const b = document.createElement("span");
       b.className = "dict-badge is-common";
-      b.textContent = "상용어";
+      b.textContent = _dvTr("dict.badgeCommon", "상용어");
       metaWrap.appendChild(b);
     }
     if (primary && Array.isArray(primary.jlpt)) {
@@ -370,7 +373,7 @@ async function openDictPopover({ word, lang = "auto", anchorRect, wordEl = null 
     if (data.cached) {
       const b = document.createElement("span");
       b.className = "dict-badge";
-      b.textContent = "캐시";
+      b.textContent = _dvTr("dict.badgeCached", "캐시");
       metaWrap.appendChild(b);
     }
 
@@ -379,7 +382,7 @@ async function openDictPopover({ word, lang = "auto", anchorRect, wordEl = null 
       tabsWrap.classList.toggle("hidden", !(koEntries.length || entries.length));
       const nativeTabBtn = tabsWrap.querySelector('[data-dict-tab="native"]');
       if (nativeTabBtn) {
-        nativeTabBtn.textContent = data.lang === "en" ? "영영" : data.lang === "ja" ? "원어" : "원어";
+        nativeTabBtn.textContent = data.lang === "en" ? _dvTr("dict.tabMonolingual", "영영") : _dvTr("dict.tabNative", "원어");
       }
     }
 
@@ -427,7 +430,7 @@ async function openDictPopover({ word, lang = "auto", anchorRect, wordEl = null 
     _positionDictPopover(pop, anchorRect);
   } catch (err) {
     if (err && err.name === "AbortError") return;
-    el("dictPopBody").innerHTML = `<div class="dict-status-msg">사전 조회 오류: ${escapeHtml(err.message)}</div>`;
+    el("dictPopBody").innerHTML = `<div class="dict-status-msg">${escapeHtml(_dvTr("dict.lookupErr", "사전 조회 오류: {msg}", { msg: err.message }))}</div>`;
     _positionDictPopover(pop, anchorRect);
   }
 }
@@ -617,7 +620,7 @@ async function saveVocabularyEntry(payload) {
       body: JSON.stringify(payload),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "저장 실패");
+    if (!res.ok) throw new Error(data.detail || _dvTr("vocab.saveErr", "저장 실패"));
     if (!el("vocabularyModal")?.classList.contains("hidden")) {
       loadVocabularyList();
     }
@@ -677,15 +680,18 @@ async function loadVocabularyList() {
       `/api/vocabulary?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(lang)}&kind=${encodeURIComponent(kind)}&limit=300`
     );
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "조회 실패");
+    if (!res.ok) throw new Error(data.detail || _dvTr("vocab.fetchErr", "조회 실패"));
     const items = Array.isArray(data.items) ? data.items : [];
     _vocabItemsCache = items;
     if (summaryEl) {
-      summaryEl.textContent = `전체 ${data.total ?? items.length}개 중 ${items.length}개 표시 · Anki 카드로 바로 가져오기 지원`;
+      summaryEl.textContent = _dvTr("vocab.summaryLine", "전체 {total}개 중 {shown}개 표시 · Anki 카드로 바로 가져오기 지원", {
+        total: data.total ?? items.length,
+        shown: items.length,
+      });
     }
     renderVocabularyList(items);
   } catch (err) {
-    listEl.innerHTML = `<div class="empty-transcript">단어장 조회 실패: ${escapeHtml(err.message)}</div>`;
+    listEl.innerHTML = `<div class="empty-transcript">${escapeHtml(_dvTr("vocab.loadFail", "단어장 조회 실패: {msg}", { msg: err.message }))}</div>`;
   }
 }
 
@@ -693,14 +699,14 @@ function renderVocabularyList(items) {
   const listEl = el("vocabList");
   if (!listEl) return;
   if (!items.length) {
-    listEl.innerHTML = `<div class="empty-transcript">저장된 항목이 없습니다. 대본 원문 단어를 클릭하거나 문장 우측 ☆ 버튼을 눌러 추가하세요.</div>`;
+    listEl.innerHTML = `<div class="empty-transcript">${escapeHtml(_dvTr("vocab.empty", "저장된 항목이 없습니다. 대본 원문 단어를 클릭하거나 문장 우측 ☆ 버튼을 눌러 추가하세요."))}</div>`;
     return;
   }
   listEl.innerHTML = "";
   items.forEach((it) => {
     const card = document.createElement("div");
     card.className = "vocab-card";
-    const kindLabel = it.entry_kind === "sentence" ? "문장" : "단어";
+    const kindLabel = it.entry_kind === "sentence" ? _dvTr("vocab.kindSentenceShort", "문장") : _dvTr("vocab.kindWordShort", "단어");
     const posHtml = it.part_of_speech ? `<span class="vocab-kind-pill">${escapeHtml(it.part_of_speech)}</span>` : "";
     const readingHtml = it.reading ? `<span class="vocab-reading">[${escapeHtml(it.reading)}]</span>` : "";
     const jumpLabel = it.media_title
@@ -709,18 +715,25 @@ function renderVocabularyList(items) {
       ? `${it.timestamp_label}`
       : "";
 
+    const jumpTitle = escapeHtml(_dvTr("vocab.jumpTitle", "클릭해 해당 영상 위치로 이동"));
+    const reviewTitle = escapeHtml(_dvTr("vocab.reviewTitle", "복습 완료 (+1)"));
+    const delTitle = escapeHtml(_dvTr("vocab.delBtn", "삭제"));
+    const meaningPh = escapeHtml(_dvTr("vocab.meaningPlaceholder", "한국어 뜻"));
+    const notePh = escapeHtml(_dvTr("vocab.notePlaceholder", "학습 메모 (선택)"));
+    const saveText = escapeHtml(_dvTr("vocab.saveBtn", "저장"));
+
     card.innerHTML = `
       <div class="vocab-card-top">
         <div class="vocab-card-wordline">
-          <span class="vocab-kind-pill">${kindLabel} · ${escapeHtml((it.source_lang || "").toUpperCase())}</span>
+          <span class="vocab-kind-pill">${escapeHtml(kindLabel)} · ${escapeHtml((it.source_lang || "").toUpperCase())}</span>
           <span class="vocab-word-main">${escapeHtml(it.word)}</span>
           ${readingHtml}
           ${posHtml}
         </div>
         <div class="vocab-actions">
-          ${jumpLabel ? `<button type="button" class="vocab-jump-btn" title="클릭해 해당 영상 위치로 이동">${escapeHtml(jumpLabel)}</button>` : ""}
-          <button type="button" class="btn btn-secondary btn-xs vocab-review-btn" title="복습 완료 (+1)">✓ ${it.review_count || 0}</button>
-          <button type="button" class="btn btn-danger btn-xs vocab-del-btn" title="삭제">삭제</button>
+          ${jumpLabel ? `<button type="button" class="vocab-jump-btn" title="${jumpTitle}">${escapeHtml(jumpLabel)}</button>` : ""}
+          <button type="button" class="btn btn-secondary btn-xs vocab-review-btn" title="${reviewTitle}">✓ ${it.review_count || 0}</button>
+          <button type="button" class="btn btn-danger btn-xs vocab-del-btn" title="${delTitle}">${delTitle}</button>
         </div>
       </div>
       ${
@@ -731,9 +744,9 @@ function renderVocabularyList(items) {
           : ""
       }
       <div class="vocab-edit-row">
-        <input type="text" class="vocab-meaning-input" value="${escapeHtml(it.meaning_ko || "")}" placeholder="한국어 뜻">
-        <input type="text" class="vocab-note-input" value="${escapeHtml(it.note || "")}" placeholder="학습 메모 (선택)">
-        <button type="button" class="btn btn-secondary btn-xs vocab-save-btn">저장</button>
+        <input type="text" class="vocab-meaning-input" value="${escapeHtml(it.meaning_ko || "")}" placeholder="${meaningPh}">
+        <input type="text" class="vocab-note-input" value="${escapeHtml(it.note || "")}" placeholder="${notePh}">
+        <button type="button" class="btn btn-secondary btn-xs vocab-save-btn">${saveText}</button>
       </div>
     `;
 

@@ -1,5 +1,16 @@
 // UI 전역 상태(Pub/Sub 스토어 백킹) · DOM 헬퍼 · 공용 포맷 유틸리티
 
+function _csTr(key, koFallback, vars = null) {
+  if (typeof window !== "undefined" && window.SnapI18n?.tr) {
+    return window.SnapI18n.tr(key, koFallback, vars);
+  }
+  let text = String(koFallback ?? key);
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ""));
+  }
+  return text;
+}
+
 const appStore = window.SubstreamStore.createStore({
   mode: "player",
   presets: {},
@@ -160,13 +171,13 @@ function formatClock(sec) {
 
 function formatBufferedSpan(sec) {
   const total = Math.max(0, Math.round(Number(sec) || 0));
-  if (total < 180) return `+${total}초 확보`;
+  if (total < 180) return _csTr("fmt.bufSec", "+{sec}초 확보", { sec: total });
   const totalMin = Math.round(total / 60);
   const hours = Math.floor(totalMin / 60);
   const mins = totalMin % 60;
-  if (hours > 0 && mins > 0) return `+${hours}시간 ${mins}분 확보`;
-  if (hours > 0) return `+${hours}시간 확보`;
-  return `+${mins}분 확보`;
+  if (hours > 0 && mins > 0) return _csTr("fmt.bufHourMin", "+{hours}시간 {mins}분 확보", { hours, mins });
+  if (hours > 0) return _csTr("fmt.bufHour", "+{hours}시간 확보", { hours });
+  return _csTr("fmt.bufMin", "+{mins}분 확보", { mins });
 }
 
 function escapeHtml(text) {
@@ -191,15 +202,25 @@ function formatCompactBytes(bytes) {
 function formatCompactViewCount(count) {
   const num = Number(count || 0);
   if (!Number.isFinite(num) || num <= 0) return "";
+  const notation = _csTr("fmt.viewNotation", "east_asian");
+  const dateLoc = typeof window !== "undefined" && window.SnapI18n?.getDateLocale ? window.SnapI18n.getDateLocale() : "ko-KR";
+  if (notation === "western") {
+    try {
+      const formatted = new Intl.NumberFormat(dateLoc, { notation: "compact", maximumFractionDigits: 1 }).format(Math.round(num));
+      return _csTr("fmt.viewCountCompact", "{val} views", { val: formatted });
+    } catch {
+      return _csTr("fmt.viewCountCompact", "{val} views", { val: Math.round(num).toLocaleString(dateLoc) });
+    }
+  }
   if (num >= 100000000) {
     const v = num / 100000000;
-    return `${v >= 10 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")}억회`;
+    return _csTr("fmt.viewHundredM", "{val}억회", { val: v >= 10 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "") });
   }
   if (num >= 10000) {
     const v = num / 10000;
-    return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")}만회`;
+    return _csTr("fmt.viewTenK", "{val}만회", { val: v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "") });
   }
-  return `${Math.round(num).toLocaleString("ko-KR")}회`;
+  return _csTr("fmt.viewPlain", "{val}회", { val: Math.round(num).toLocaleString(dateLoc) });
 }
 
 function formatUploadDateDot(rawDate) {

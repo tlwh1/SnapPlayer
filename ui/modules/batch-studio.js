@@ -58,11 +58,15 @@ function syncBatchSourceModeUI() {
 
   const srcLabel = el("sourceLangLabel");
   if (srcLabel) {
-    srcLabel.textContent = isOcr ? "화면 자막 언어 (일·영·중·자동)" : "원본 음성 언어";
+    srcLabel.textContent = isOcr
+      ? _bsTr("batch.srcLangOcr", "화면 자막 언어 (일·영·중·자동)")
+      : _bsTr("batch.srcLangSpeech", "원본 음성 언어");
   }
   const startBtn = el("startBtn");
   if (startBtn && !startBtn.disabled) {
-    startBtn.textContent = isOcr ? "하드섭 OCR · 번역 시작" : "자막 생성 시작";
+    startBtn.textContent = isOcr
+      ? _bsTr("batch.startBtnOcr", "하드섭 OCR · 번역 시작")
+      : _bsTr("batch.startBtnDefault", "자막 생성 시작");
   }
 }
 
@@ -116,7 +120,14 @@ function renderLocalModelOptions() {
     entries.forEach((m) => {
       const option = document.createElement("option");
       option.value = m.model_id;
-      option.textContent = `${m.title} · ${m.installed == null ? "기본 설정" : m.installed ? "설치됨" : "다운로드 필요"}`;
+      const localizedTitle = window.SnapI18n?.localizeModel?.(m)?.title || m.title;
+      const stateTag =
+        m.installed == null
+          ? _bsTr("modelMgr.presetDefault", "기본 설정")
+          : m.installed
+          ? _bsTr("modelMgr.installed", "설치됨")
+          : _bsTr("modelMgr.needsDownload", "다운로드 필요");
+      option.textContent = `${localizedTitle} · ${stateTag}`;
       option.disabled = m.installed === false && m.model_id !== state.localLlmModel;
       select.appendChild(option);
     });
@@ -124,7 +135,12 @@ function renderLocalModelOptions() {
   });
   const selected = models.find((m) => m.model_id === state.localLlmModel);
   const size = selected?.installed_gb || selected?.approx_gb;
-  const hint = `${size ? `모델 파일 약 ${size} GB. ` : ""}모델을 바꾸면 다음 자막 작업부터 적용합니다.${selected && !selected.installed ? " 먼저 모델을 다운로드하세요." : ""}`;
+  const sizePart = size ? _bsTr("batch.modelHintSize", "모델 파일 약 {size} GB. ", { size }) : "";
+  const needDlPart = selected && !selected.installed ? _bsTr("batch.modelHintDownload", " 먼저 모델을 다운로드하세요.") : "";
+  const hint = _bsTr("batch.modelHintFull", "{sizePart}모델을 바꾸면 다음 자막 작업부터 적용합니다.{needDlPart}", {
+    sizePart,
+    needDlPart,
+  });
   ["playerLocalModelHint", "batchLocalModelHint"].forEach((id) => { if (el(id)) el(id).textContent = hint; });
   syncTranslationProfileButtons();
   updatePlayerSettingSummary();
@@ -188,7 +204,7 @@ function renderSubtitleRow(seg) {
     row.dataset.index = String(seg.index);
     row.innerHTML = `
       <td>${seg.index}</td>
-      <td class="time-cell"><button type="button" class="time-btn">${formatSec(seg.start_sec)}<br>→ ${formatSec(seg.end_sec)}</button> <button type="button" class="card-lexicon-btn batch-lexicon-btn" title="이 대사의 용어·TTS 발음을 통합 사전에 등록">사전+</button> <button type="button" class="card-star-btn batch-star-btn" title="이 문장을 단어장에 스크랩">☆</button></td>
+      <td class="time-cell"><button type="button" class="time-btn">${formatSec(seg.start_sec)}<br>→ ${formatSec(seg.end_sec)}</button> <button type="button" class="card-lexicon-btn batch-lexicon-btn" title="${escapeHtml(_bsTr("batch.rowLexTitle", "이 대사의 용어·TTS 발음을 통합 사전에 등록"))}">${escapeHtml(_bsTr("dict.addLexBtn", "사전+"))}</button> <button type="button" class="card-star-btn batch-star-btn" title="${escapeHtml(_bsTr("batch.rowStarTitle", "이 문장을 단어장에 스크랩"))}">☆</button></td>
       <td class="src-cell"></td>
       <td><textarea class="ko-editor" rows="2"></textarea></td>
     `;
@@ -242,7 +258,7 @@ function rebuildTable(segments) {
   state.segments = segments.map((s) => ({ ...s }));
   state.activeSegIndex = null;
   if (!state.segments.length) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="4">추출된 자막이 없습니다.</td></tr>';
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="4">${escapeHtml(_bsTr("batch.noSegments", "추출된 자막이 없습니다."))}</td></tr>`;
     if (typeof batchSummaryCtrl?.reset === "function") {
       batchSummaryCtrl.reset();
     }
@@ -252,7 +268,7 @@ function rebuildTable(segments) {
       batchSummaryCtrl.refreshEmptyState();
     }
   }
-  el("segmentCounter").textContent = `${state.segments.length}개 자막`;
+  el("segmentCounter").textContent = _bsTr("batch.segmentCount", "{count}개 자막", { count: state.segments.length });
   syncSubtitleOverlay();
 }
 
@@ -274,8 +290,8 @@ function attachVideoSource(videoPath) {
     rebuildTable([]);
     el("outputBar").classList.add("hidden");
     el("progressBar").style.width = "0%";
-    el("stageBadge").textContent = "대기 중";
-    el("statusMessage").textContent = "새 영상이 선택되었습니다. '자막 생성 시작'을 누르세요.";
+    el("stageBadge").textContent = _bsTr("status.idle", "대기 중");
+    el("statusMessage").textContent = _bsTr("batch.newVideoMsg", "새 영상이 선택되었습니다. '자막 생성 시작'을 누르세요.");
   }
   disableNativeTracks(video);
   box.classList.remove("hidden");
@@ -303,8 +319,8 @@ function renderOutputLinks(jobId, filesMap, linksEl = el("outputLinks")) {
     a.title = path;
     a.textContent =
       fmt === "muxed"
-        ? "병합 영상 다운로드"
-        : `⬇ .${fmt.toUpperCase()} 다운로드`;
+        ? _bsTr("batch.dlMuxed", "병합 영상 다운로드")
+        : _bsTr("batch.dlFmt", "⬇ .{fmt} 다운로드", { fmt: fmt.toUpperCase() });
     linksEl.appendChild(a);
   });
 }
@@ -362,8 +378,8 @@ function attachJobEventSource(jobId, videoPath, { managedByQueue = false } = {})
   state.currentJobId = jobId;
   state.segments = [];
   state.activeSegIndex = null;
-  el("subtitleBody").innerHTML = '<tr class="empty-row"><td colspan="4">음성 분석 시작 중...</td></tr>';
-  el("segmentCounter").textContent = "0개 자막";
+  el("subtitleBody").innerHTML = `<tr class="empty-row"><td colspan="4">${escapeHtml(_bsTr("batch.analyzingSpeech", "음성 분석 시작 중..."))}</td></tr>`;
+  el("segmentCounter").textContent = _bsTr("batch.segmentCount", "{count}개 자막", { count: 0 });
   el("outputBar").classList.add("hidden");
   if (videoPath) attachVideoSource(videoPath);
 
@@ -385,7 +401,7 @@ function attachJobEventSource(jobId, videoPath, { managedByQueue = false } = {})
       else state.segments.push(msg.segment);
       renderSubtitleRow(msg.segment);
       if (msg.segment.speaker) syncBatchSpeakerBadges();
-      el("segmentCounter").textContent = `${state.segments.length}개 자막`;
+      el("segmentCounter").textContent = _bsTr("batch.segmentCount", "{count}개 자막", { count: state.segments.length });
       syncSubtitleOverlay();
     } else if (msg.asr_segment) {
       renderSubtitleRow({
@@ -393,7 +409,7 @@ function attachJobEventSource(jobId, videoPath, { managedByQueue = false } = {})
         start_sec: msg.asr_segment.start_sec,
         end_sec: msg.asr_segment.end_sec,
         source_text: msg.asr_segment.text,
-        translated_text: "(번역 대기 중...)",
+        translated_text: _bsTr("batch.pendingTrans", "(번역 대기 중...)"),
         speaker: msg.asr_segment.speaker || "",
       });
     }
@@ -429,11 +445,11 @@ function attachJobEventSource(jobId, videoPath, { managedByQueue = false } = {})
 
 function _queueStatusLabel(item) {
   const st = item.status || "queued";
-  if (st === "running") return `진행 ${Math.round(Number(item.percent || 0))}%`;
-  if (st === "completed") return "완료";
-  if (st === "failed") return "실패";
-  if (st === "cancelled") return "취소";
-  return "대기";
+  if (st === "running") return _bsTr("batch.queueRunning", "진행 {pct}%", { pct: Math.round(Number(item.percent || 0)) });
+  if (st === "completed") return _bsTr("savedModal.statusDone", "완료");
+  if (st === "failed") return _bsTr("batch.queueFailed", "실패");
+  if (st === "cancelled") return _bsTr("common.cancel", "취소");
+  return _bsTr("batch.queueWaiting", "대기");
 }
 
 function renderBatchQueueUI() {
@@ -455,8 +471,8 @@ function renderBatchQueueUI() {
   const failCount = items.filter((it) => it.status === "failed" || it.status === "cancelled").length;
   if (countPill) {
     countPill.textContent = state.batchQueueLocked
-      ? `${doneCount}/${items.length} 완료`
-      : `${items.length}건 대기`;
+      ? _bsTr("batch.queueCountDone", "{done}/{total} 완료", { done: doneCount, total: items.length })
+      : _bsTr("batch.queueCountPending", "{total}건 대기", { total: items.length });
   }
   if (retryBtn) {
     retryBtn.classList.toggle("hidden", !(state.batchQueueId && !state.batchQueueRunning && failCount > 0));
@@ -480,7 +496,11 @@ function renderBatchQueueUI() {
     titleEl.textContent = `${idx + 1}. ${item.title || item.source}`;
     const subEl = document.createElement("div");
     subEl.className = "batch-queue-item-sub";
-    subEl.textContent = item.error ? item.error : (item.message && item.message !== "대기 중" ? item.message : item.source);
+    subEl.textContent = item.error
+      ? item.error
+      : item.message && item.message !== "대기 중" && item.message !== _bsTr("status.idle", "대기 중")
+      ? item.message
+      : item.source;
     main.append(titleEl, subEl);
 
     const right = document.createElement("div");
@@ -495,7 +515,7 @@ function renderBatchQueueUI() {
       rmBtn.type = "button";
       rmBtn.className = "btn btn-secondary btn-xs";
       rmBtn.textContent = "×";
-      rmBtn.title = "큐에서 제거";
+      rmBtn.title = _bsTr("batch.queueRemoveTitle", "큐에서 제거");
       rmBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         state.batchQueueItems.splice(idx, 1);
@@ -562,7 +582,7 @@ async function expandAndAddSourcesToQueue(rawSources, { clearInput = false } = {
     const key = String(item.source || "").toLowerCase();
     if (!key || existingKeys.has(key)) return;
     existingKeys.add(key);
-    state.batchQueueItems.push({ ...item, status: "queued", percent: 0, message: "대기 중" });
+    state.batchQueueItems.push({ ...item, status: "queued", percent: 0, message: _bsTr("status.idle", "대기 중") });
     addedCount += 1;
   });
   renderBatchQueueUI();
@@ -683,7 +703,7 @@ async function startJob(options = {}) {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "작업 시작 실패");
+      if (!res.ok) throw new Error(data.detail || _bsTr("batch.startFail", "작업 시작 실패"));
       attachJobEventSource(data.job_id, singleInput, { managedByQueue: false });
     } catch (err) {
       await showAppAlert(err.message, { title: _bsTr("mod.batchStartErrTitle", "작업 시작 오류"), tone: "danger" });
@@ -718,7 +738,7 @@ async function startJob(options = {}) {
       body: JSON.stringify(queuePayload),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "일괄 큐 시작 실패");
+    if (!res.ok) throw new Error(data.detail || _bsTr("batch.queueStartFail", "일괄 큐 시작 실패"));
     state.batchQueueItems = data.items || [];
     subscribeBatchQueueStream(data.queue_id);
   } catch (err) {
@@ -891,10 +911,10 @@ function _uploadMediaFileWithProgress(file, onProgress) {
       if (xhr.status >= 200 && xhr.status < 300 && data?.path) {
         resolve({ path: data.path, filename: data.filename || file.name });
       } else {
-        reject(new Error(data?.detail || `업로드 실패 (${xhr.status})`));
+        reject(new Error(data?.detail || _bsTr("mediaIo.uploadFail", "업로드 실패 ({status})", { status: xhr.status })));
       }
     };
-    xhr.onerror = () => reject(new Error("네트워크 업로드 오류"));
+    xhr.onerror = () => reject(new Error(_bsTr("mediaIo.uploadNetworkErr", "네트워크 업로드 오류")));
     const form = new FormData();
     form.append("file", file);
     xhr.send(form);
@@ -929,8 +949,8 @@ async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) 
     if (statusEl) {
       statusEl.textContent =
         targetFiles.length > 1
-          ? `로컬 원본 파일 ${targetFiles.length}개 경로 확인 중...`
-          : `로컬 원본 경로 확인 중: ${targetFiles[0].name}`;
+          ? _bsTr("mediaIo.resolvingMany", "로컬 원본 파일 {count}개 경로 확인 중...", { count: targetFiles.length })
+          : _bsTr("mediaIo.resolvingOne", "로컬 원본 경로 확인 중: {name}", { name: targetFiles[0].name });
     }
     const hintPaths = [];
     if (state.liveVideoPath) hintPaths.push(state.liveVideoPath);
@@ -1020,8 +1040,8 @@ async function resolveOrUploadDroppedFiles(targetFiles, dataTransfer, statusEl) 
       if (statusEl) {
         statusEl.textContent =
           targetFiles.length > 1
-            ? `임시 업로드 중 (${idx + 1}/${targetFiles.length} · ${pct}%): ${file.name}...`
-            : `임시 업로드 중 (${pct}%): ${file.name}...`;
+            ? _bsTr("mediaIo.uploadingMany", "임시 업로드 중 ({idx}/{total} · {pct}%): {name}...", { idx: idx + 1, total: targetFiles.length, pct, name: file.name })
+            : _bsTr("mediaIo.uploadingOne", "임시 업로드 중 ({pct}%): {name}...", { pct, name: file.name });
       }
     });
     out.push({ ...uploaded, direct: false });
@@ -1095,20 +1115,24 @@ function bindFileDropZone(zoneEl, onUploaded, { allowMultiple = false, onDropUrl
       if (resolvedList.length) {
         if (statusEl) {
           const allDirect = resolvedList.every((item) => item.direct);
+          const actionPrefix = allDirect
+            ? _bsTr("mediaIo.openDirectPrefix", "바로 열기")
+            : _bsTr("mediaIo.loadDonePrefix", "불러오기 완료");
           statusEl.textContent =
             resolvedList.length > 1
-              ? `${allDirect ? "바로 열기" : "불러오기 완료"}: ${resolvedList.length}개 파일`
-              : `${allDirect ? "바로 열기" : "불러오기 완료"}: ${resolvedList[0].filename}`;
+              ? _bsTr("mediaIo.openResultMany", "{prefix}: {count}개 파일", { prefix: actionPrefix, count: resolvedList.length })
+              : _bsTr("mediaIo.openResultOne", "{prefix}: {name}", { prefix: actionPrefix, name: resolvedList[0].filename });
         }
         onUploaded(resolvedList[0].path, resolvedList[0].filename, resolvedList);
         return true;
       }
-      if (statusEl && !String(statusEl.textContent || "").includes("임시 업로드를 건너뛰었습니다")) {
+      const skippedNotice = _bsTr("mediaIo.tempUploadSkippedToken", "임시 업로드를 건너뛰었습니다");
+      if (statusEl && !String(statusEl.textContent || "").includes(skippedNotice)) {
         statusEl.textContent = prevText;
       }
     } catch {
       if (statusEl) {
-        statusEl.textContent = "드래그 파일 열기 실패 — '열기' 버튼을 사용해 주세요.";
+        statusEl.textContent = _bsTr("mediaIo.dropOpenFail", "드래그 파일 열기 실패 — '열기' 버튼을 사용해 주세요.");
       }
     }
     return false;

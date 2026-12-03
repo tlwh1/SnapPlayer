@@ -45,7 +45,7 @@
   }
 
   const tr = (key, fallback, vars = null) => {
-    if (window.SnapI18n?.t) return window.SnapI18n.t(key, vars);
+    if (window.SnapI18n?.tr) return window.SnapI18n.tr(key, fallback, vars);
     if (!vars) return fallback;
     let out = fallback;
     for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v ?? ""));
@@ -56,7 +56,8 @@
   const menu = document.createElement("div");
   menu.id = "channelProfileMenu";
   menu.setAttribute("popover", "auto");
-  menu.setAttribute("aria-label", "채널 메뉴");
+  menu.setAttribute("aria-label", tr("channel.menuAria", "채널 메뉴"));
+  menu.setAttribute("data-i18n-aria-label", "channel.menuAria");
   document.body.append(menu);
   const dialog = document.createElement("dialog");
   dialog.className = "channel-library";
@@ -65,12 +66,12 @@
     <header class="youtube-explore-header">
     <h2 id="channelLibraryTitle"><i class="youtube-play-mark" aria-hidden="true"></i><span data-i18n="yt.explore.title">YouTube 탐색</span></h2>
     <form class="youtube-search-form" role="search">
-      <input type="search" aria-label="YouTube 검색어" placeholder="영상 검색" data-i18n-placeholder="yt.explore.searchPlaceholder" maxlength="150" required>
-      <button type="submit" aria-label="검색" data-i18n="yt.explore.searchBtn">검색</button>
+      <input type="search" aria-label="YouTube 검색어" data-i18n-aria-label="yt.explore.searchAria" placeholder="영상 검색" data-i18n-placeholder="yt.explore.searchPlaceholder" maxlength="150" required>
+      <button type="submit" aria-label="검색" data-i18n="yt.explore.searchBtn" data-i18n-aria-label="yt.explore.searchBtn">검색</button>
     </form>
-    <button type="button" data-close aria-label="닫기">×</button>
+    <button type="button" data-close aria-label="닫기" data-i18n-aria-label="settings.closeAria">×</button>
     </header>
-    <nav class="channel-library-tabs youtube-explore-tabs" aria-label="탐색 보기">
+    <nav class="channel-library-tabs youtube-explore-tabs" aria-label="탐색 보기" data-i18n-aria-label="yt.explore.viewTabsAria">
       <button type="button" data-view="favorites" data-i18n="yt.explore.tab.favorites">즐겨찾기</button>
       <button type="button" data-view="subscriptions" data-i18n="yt.explore.tab.subscriptions">내 구독</button>
       <button type="button" data-view="recent" data-i18n="yt.explore.tab.recent">최근 재생</button>
@@ -78,53 +79,53 @@
     </nav>
     <div class="youtube-explore-context">
     <div class="favorite-library-tools" hidden>
-      <div class="channel-library-tabs" aria-label="즐겨찾기 종류">
-        <button type="button" data-shelf="videos">저장한 영상</button>
-        <button type="button" data-shelf="channels">저장한 채널</button>
-        <button type="button" data-shelf="feed">채널 새 영상</button>
+      <div class="channel-library-tabs" aria-label="즐겨찾기 종류" data-i18n-aria-label="yt.explore.favShelfAria">
+        <button type="button" data-shelf="videos" data-i18n="yt.explore.shelfVideos">저장한 영상</button>
+        <button type="button" data-shelf="channels" data-i18n="yt.explore.shelfChannels">저장한 채널</button>
+        <button type="button" data-shelf="feed" data-i18n="yt.explore.shelfFeed">채널 새 영상</button>
       </div>
-      <select data-favorite-group aria-label="즐겨찾기 그룹"></select>
-      <input data-favorite-filter type="search" aria-label="저장 목록 검색" placeholder="저장 목록 검색">
-      <button type="button" data-manage-groups>그룹 관리</button>
+      <select data-favorite-group aria-label="즐겨찾기 그룹" data-i18n-aria-label="yt.explore.favGroupAria"></select>
+      <input data-favorite-filter type="search" aria-label="저장 목록 검색" data-i18n-aria-label="yt.explore.favFilterPlaceholder" placeholder="저장 목록 검색" data-i18n-placeholder="yt.explore.favFilterPlaceholder">
+      <button type="button" data-manage-groups data-i18n="yt.explore.manageGroupsBtn">그룹 관리</button>
     </div>
-    <section class="youtube-account-tools" aria-label="YouTube 계정 연결" hidden>
+    <section class="youtube-account-tools" aria-label="YouTube 계정 연결" data-i18n-aria-label="yt.explore.accountSectionAria" hidden>
       <div class="youtube-account-intro">
         <i class="youtube-play-mark" aria-hidden="true"></i>
-        <h3 data-account-title>YouTube 구독 채널 가져오기</h3>
+        <h3 data-account-title data-i18n="yt.explore.accountTitle">YouTube 구독 채널 가져오기</h3>
         <p data-account-message role="status"></p>
         <div class="youtube-account-actions">
-          <button type="button" data-account-connect hidden>Google 계정으로 연결</button>
-          <button type="button" data-account-retry hidden>연결 상태 다시 확인</button>
-          <a data-account-home href="https://www.youtube.com/feed/subscriptions" target="_blank" rel="noopener noreferrer">브라우저에서 내 구독 열기 ↗</a>
+          <button type="button" data-account-connect hidden data-i18n="yt.explore.accountConnect">Google 계정으로 연결</button>
+          <button type="button" data-account-retry hidden data-i18n="yt.explore.accountRetry">연결 상태 다시 확인</button>
+          <a data-account-home href="https://www.youtube.com/feed/subscriptions" target="_blank" rel="noopener noreferrer" data-i18n="yt.explore.accountOpenBrowser">브라우저에서 내 구독 열기 ↗</a>
         </div>
       </div>
-      <button type="button" data-account-disconnect hidden>연결 해제</button>
-      <button type="button" data-account-sync hidden>구독 목록 갱신</button>
-      <button type="button" data-account-more hidden>구독 채널 더 보기</button>
-      <button type="button" data-account-favorite hidden>즐겨찾기에 추가</button>
+      <button type="button" data-account-disconnect hidden data-i18n="yt.explore.accountDisconnect">연결 해제</button>
+      <button type="button" data-account-sync hidden data-i18n="yt.explore.accountSync">구독 목록 갱신</button>
+      <button type="button" data-account-more hidden data-i18n="yt.explore.accountMore">구독 채널 더 보기</button>
+      <button type="button" data-account-favorite hidden data-i18n="yt.explore.accountAddFav">즐겨찾기에 추가</button>
     </section>
     <div class="channel-library-tools">
-      <select data-channel-select aria-label="채널 선택"></select>
-      <div class="channel-library-tabs" aria-label="영상 종류">
+      <select data-channel-select aria-label="채널 선택" data-i18n-aria-label="yt.explore.channelSelectAria"></select>
+      <div class="channel-library-tabs" aria-label="영상 종류" data-i18n-aria-label="yt.explore.videoTypeAria">
         <button type="button" data-tab="all" data-i18n="yt.explore.filter.all">전체</button>
         <button type="button" data-tab="videos" data-i18n="yt.explore.filter.videos">영상</button>
         <button type="button" data-tab="shorts" data-i18n="yt.explore.filter.shorts">쇼츠</button>
       </div>
-      <select data-sort aria-label="업로드 순서">
+      <select data-sort aria-label="업로드 순서" data-i18n-aria-label="yt.explore.sortAria">
         <option value="newest" data-i18n="yt.explore.sort.newest">최신순</option>
         <option value="oldest" data-i18n="yt.explore.sort.oldest">오래된순</option>
       </select>
       <button type="button" data-refresh data-i18n="yt.explore.refresh">수동 조회</button>
     </div>
     <div class="youtube-search-tools" hidden>
-      <select data-search-sort aria-label="검색 결과 정렬"><option value="relevance">관련도순</option><option value="latest">최신순</option></select>
-      <select data-search-length aria-label="영상 길이"><option value="all">모든 길이</option><option value="short">4분 미만</option><option value="long">20분 이상</option></select>
-      <label title="최근 재생 기록에서 저장 상태를 확인한 영상만 표시"><input type="checkbox" data-search-saved> 저장된 자막만</label>
+      <select data-search-sort aria-label="검색 결과 정렬" data-i18n-aria-label="yt.explore.searchSortAria"><option value="relevance" data-i18n="yt.explore.searchSortRelevance">관련도순</option><option value="latest" data-i18n="yt.explore.sort.newest">최신순</option></select>
+      <select data-search-length aria-label="영상 길이" data-i18n-aria-label="yt.explore.searchLengthAria"><option value="all" data-i18n="yt.explore.searchLenAll">모든 길이</option><option value="short" data-i18n="yt.explore.searchLenShort">4분 미만</option><option value="long" data-i18n="yt.explore.searchLenLong">20분 이상</option></select>
+      <label title="최근 재생 기록에서 저장 상태를 확인한 영상만 표시" data-i18n-title="yt.explore.searchSavedTitle"><input type="checkbox" data-search-saved> <span data-i18n="yt.explore.searchSavedLabel">저장된 자막만</span></label>
     </div>
     </div>
     <p class="channel-library-status" role="status"></p>
     <div class="channel-library-grid"></div>
-    <div class="youtube-search-footer" hidden><button type="button" data-more>더 보기</button></div>`;
+    <div class="youtube-search-footer" hidden><button type="button" data-more data-i18n="yt.explore.loadMore">더 보기</button></div>`;
   document.body.append(dialog);
   const select = dialog.querySelector("[data-channel-select]");
   const sort = dialog.querySelector("[data-sort]");
@@ -211,7 +212,10 @@
   }
 
   function renderGroups() {
-    groupSelect.replaceChildren(new Option("모든 그룹", ""), new Option("그룹 미지정", "ungrouped"));
+    groupSelect.replaceChildren(
+      new Option(tr("yt.explore.allGroups", "모든 그룹"), ""),
+      new Option(tr("yt.explore.ungrouped", "그룹 미지정"), "ungrouped")
+    );
     for (const [key, name] of groups) groupSelect.add(new Option(name, key));
     groupSelect.value = groupFilter;
     for (const control of shelfTools.querySelectorAll("[data-shelf]")) {
@@ -249,7 +253,13 @@
   function validGroupName(input, editing = "") {
     const name = input.value.trim().replace(/\s+/g, " ");
     const duplicate = [...groups].some(([key, existing]) => key !== editing && existing.toLocaleLowerCase() === name.toLocaleLowerCase());
-    input.setCustomValidity(!name ? "그룹 이름을 입력하세요." : duplicate ? "이미 있는 그룹 이름입니다." : "");
+    input.setCustomValidity(
+      !name
+        ? tr("yt.explore.groupErrEmpty", "그룹 이름을 입력하세요.")
+        : duplicate
+        ? tr("yt.explore.groupErrDup", "이미 있는 그룹 이름입니다.")
+        : ""
+    );
     return input.reportValidity() ? name : "";
   }
 
@@ -261,7 +271,9 @@
     const collection = kind === "channel" ? favorites : savedVideos;
     const existing = collection.get(key);
     const name = kind === "channel" ? item.name : item.title;
-    favoriteEditor(existing ? "즐겨찾기 편집" : "즐겨찾기에 저장", (body, close) => {
+    favoriteEditor(
+      existing ? tr("yt.explore.favEditTitle", "즐겨찾기 편집") : tr("yt.explore.favSaveTitle", "즐겨찾기에 저장"),
+      (body, close) => {
       const title = document.createElement("p");
       title.className = "favorite-editor-item";
       title.textContent = name;
@@ -282,9 +294,9 @@
       };
       const create = document.createElement("form");
       create.className = "favorite-editor-row";
-      const input = editorInput("새 그룹 이름");
+      const input = editorInput(tr("yt.explore.newGroupPh", "새 그룹 이름"));
       input.oninput = () => input.setCustomValidity("");
-      const add = button("그룹 만들기", () => {});
+      const add = button(tr("yt.explore.createGroupBtn", "그룹 만들기"), () => {});
       add.type = "submit";
       create.append(input, add);
       create.onsubmit = event => {
@@ -301,7 +313,7 @@
       };
       const actions = document.createElement("div");
       actions.className = "favorite-editor-actions";
-      if (existing) actions.append(button("즐겨찾기에서 제거", () => {
+      if (existing) actions.append(button(tr("yt.explore.favRemoveBtn", "즐겨찾기에서 제거"), () => {
         collection.delete(key);
         if (kind === "channel") {
           for (const type of ["videos", "shorts"]) {
@@ -310,9 +322,9 @@
           }
           if (selected === key && preview?.key !== key) selected = "";
         }
-        finishFavoriteEdit(close, "즐겨찾기에서 제거했습니다.");
+        finishFavoriteEdit(close, tr("yt.explore.favRemovedToast", "즐겨찾기에서 제거했습니다."));
       }));
-      const save = button("저장", () => {
+      const save = button(tr("vocab.saveBtn", "저장"), () => {
         collection.set(key, { ...(existing || {}), ...item, groups: [...checked].filter(id => groups.has(id)), savedAt: existing?.savedAt || Date.now() });
         if (kind === "channel") {
           for (const type of ["videos", "shorts"]) {
@@ -320,10 +332,10 @@
             if (entry) entry.private = false;
           }
         }
-        finishFavoriteEdit(close, "즐겨찾기에 저장했습니다.");
+        finishFavoriteEdit(close, tr("yt.explore.favSavedToast", "즐겨찾기에 저장했습니다."));
       });
       save.className = "favorite-editor-primary";
-      actions.append(button("취소", close), save);
+      actions.append(button(tr("common.cancel", "취소"), close), save);
       updateGroups();
       body.append(title, choices, create, actions);
     });
@@ -342,17 +354,17 @@
 
   function manageGroups() {
     favoriteEditor(
-      typeof window !== "undefined" && window.SnapI18n?.tr ? window.SnapI18n.tr("mod.chGroupsTitle", "즐겨찾기 그룹 관리") : "즐겨찾기 그룹 관리",
+      tr("mod.chGroupsTitle", "즐겨찾기 그룹 관리"),
       (body, close) => {
       const row = document.createElement("form");
       row.className = "favorite-editor-row";
       const picker = document.createElement("select");
-      picker.setAttribute("aria-label", "편집할 그룹");
-      const input = editorInput("그룹 이름");
+      picker.setAttribute("aria-label", tr("yt.explore.editGroupAria", "편집할 그룹"));
+      const input = editorInput(tr("yt.explore.groupNamePh", "그룹 이름"));
       input.oninput = () => input.setCustomValidity("");
-      const save = button("만들기", () => {});
+      const save = button(tr("yt.explore.groupCreateBtn", "만들기"), () => {});
       save.type = "submit";
-      const remove = button("그룹 삭제", () => {
+      const remove = button(tr("yt.explore.groupDeleteBtn", "그룹 삭제"), () => {
         const id = picker.value;
         groups.delete(id);
         for (const collection of [favorites, savedVideos]) {
@@ -360,17 +372,17 @@
         }
         if (groupFilter === id) groupFilter = "";
         selected = "";
-        finishFavoriteEdit(close, "그룹을 삭제했습니다.");
+        finishFavoriteEdit(close, tr("yt.explore.groupDeletedToast", "그룹을 삭제했습니다."));
       });
       const help = document.createElement("p");
-      help.textContent = "그룹을 삭제해도 영상과 채널은 즐겨찾기에 남습니다.";
+      help.textContent = tr("yt.explore.groupDeleteHelp", "그룹을 삭제해도 영상과 채널은 즐겨찾기에 남습니다.");
       const update = () => {
         input.setCustomValidity("");
         input.value = groups.get(picker.value) || "";
-        save.textContent = picker.value ? "이름 저장" : "만들기";
+        save.textContent = picker.value ? tr("yt.explore.groupRenameBtn", "이름 저장") : tr("yt.explore.groupCreateBtn", "만들기");
         remove.hidden = !picker.value;
       };
-      picker.add(new Option("새 그룹", ""));
+      picker.add(new Option(tr("yt.explore.newGroupOption", "새 그룹"), ""));
       for (const [id, name] of groups) picker.add(new Option(name, id));
       if (groups.has(groupFilter)) picker.value = groupFilter;
       picker.onchange = update;
@@ -379,11 +391,11 @@
         const name = validGroupName(input, picker.value);
         if (!name) return;
         groups.set(picker.value || newGroupId(), name);
-        finishFavoriteEdit(close, "그룹을 저장했습니다.");
+        finishFavoriteEdit(close, tr("yt.explore.groupSavedToast", "그룹을 저장했습니다."));
       };
       const actions = document.createElement("div");
       actions.className = "favorite-editor-actions";
-      actions.append(remove, button("닫기", close));
+      actions.append(remove, button(tr("settings.closePlain", "닫기"), close));
       row.append(picker, input, save);
       body.append(row, help, actions);
       update();
@@ -392,7 +404,20 @@
 
   const tabs = () => tab === "all" ? ["videos", "shorts"] : [tab];
   const cacheKey = (channel, type) => channel.key + ":" + type;
-  const relativeTime = new Intl.RelativeTimeFormat("ko", { numeric: "always" });
+  let _relTimeLang = "";
+  let _relTimeFmt = null;
+  function _getRelativeTimeFormatter() {
+    const lang = window.SnapI18n?.getUiLang?.() || "ko";
+    if (!_relTimeFmt || _relTimeLang !== lang) {
+      _relTimeLang = lang;
+      try {
+        _relTimeFmt = new Intl.RelativeTimeFormat(lang, { numeric: "always" });
+      } catch {
+        _relTimeFmt = new Intl.RelativeTimeFormat("ko", { numeric: "always" });
+      }
+    }
+    return _relTimeFmt;
+  }
 
   function uploadTime(item) {
     const exact = Date.parse(item.published_at || "");
@@ -408,11 +433,11 @@
 
   function formatUploadTime(upload, now = Date.now()) {
     const seconds = Math.max(0, (now - upload.milliseconds) / 1000);
-    if (upload.precision === "day" && seconds < 86400) return "오늘";
-    if (seconds < 60) return "방금 전";
+    if (upload.precision === "day" && seconds < 86400) return tr("yt.explore.timeToday", "오늘");
+    if (seconds < 60) return tr("yt.explore.timeJustNow", "방금 전");
     const units = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]];
     const [unit, span] = units.find(([, size]) => seconds >= size);
-    return relativeTime.format(-Math.floor(seconds / span), unit);
+    return _getRelativeTimeFormatter().format(-Math.floor(seconds / span), unit);
   }
 
   function favoriteItems() {
@@ -475,7 +500,7 @@
         row.className = "favorite-channel-card";
         const open = button(channel.name, () => openLibrary(channel));
         open.prepend(avatar(channel));
-        const edit = button("그룹 편집", () => saveFavorite("channel", channel.key, channel));
+        const edit = button(tr("yt.explore.editGroupsBtn", "그룹 편집"), () => saveFavorite("channel", channel.key, channel));
         row.append(open, edit);
         const labels = (channel.groups || []).map(id => groups.get(id)).filter(Boolean);
         if (labels.length) {
@@ -513,7 +538,7 @@
       if (item.type === "shorts") {
         const kind = document.createElement("span");
         kind.className = "youtube-video-kind";
-        kind.textContent = "쇼츠";
+        kind.textContent = tr("yt.explore.filter.shorts", "쇼츠");
         artwork.append(kind);
       }
       if (item.duration > 0) {
@@ -537,9 +562,15 @@
       }
       const detail = document.createElement("small");
       detail.textContent = [
-        item.view_count != null ? "조회수 " + (formatCompactViewCount(item.view_count) || "0회") : "",
-        item.playback_sec > 0 ? formatClock(item.playback_sec) + "부터 이어보기" : "",
-        item.storedSubtitles ? "SnapPlayer 자막 저장됨" : "",
+        item.view_count != null
+          ? tr("yt.explore.viewsLabel", "조회수 {count}", {
+              count: formatCompactViewCount(item.view_count) || tr("yt.explore.viewsZero", "0회"),
+            })
+          : "",
+        item.playback_sec > 0
+          ? tr("yt.explore.resumeFrom", "{clock}부터 이어보기", { clock: formatClock(item.playback_sec) })
+          : "",
+        item.storedSubtitles ? tr("yt.explore.subSavedTag", "SnapPlayer 자막 저장됨") : "",
       ].filter(Boolean).join(" · ");
       if (item.upload) {
         if (detail.textContent) detail.append(" · ");
@@ -547,13 +578,16 @@
         const date = new Date(item.upload.milliseconds);
         time.dateTime = date.toISOString();
         time.dataset.precision = item.upload.precision;
-        time.title = item.upload.precision === "exact" ? date.toLocaleString("ko-KR") :
-          item.upload.precision === "day" ? date.toISOString().slice(0, 10) : "YouTube 목록의 대략적인 시간";
+        time.title = item.upload.precision === "exact"
+          ? date.toLocaleString(window.SnapI18n?.getDateLocale?.() || "ko-KR")
+          : item.upload.precision === "day"
+          ? date.toISOString().slice(0, 10)
+          : tr("yt.explore.approxTime", "YouTube 목록의 대략적인 시간");
         time.textContent = formatUploadTime(item.upload);
         detail.append(time);
       } else if (isShelf && shelf === "feed") {
         if (detail.textContent) detail.append(" · ");
-        detail.append("업로드 시간 미공개");
+        detail.append(tr("yt.explore.uploadUnknown", "업로드 시간 미공개"));
       }
       if (videoShelf) {
         const labels = (item.groups || []).map(id => groups.get(id)).filter(Boolean);
@@ -565,7 +599,7 @@
       const isSaved = savedVideos.has(key);
       const save = button(isSaved ? "★" : "☆", () => saveFavorite("video", key, videoFavorite(item, videoPath)));
       save.className = "youtube-video-save";
-      save.title = isSaved ? "즐겨찾기 편집" : "영상 즐겨찾기에 저장";
+      save.title = isSaved ? tr("yt.explore.favEditTitle", "즐겨찾기 편집") : tr("yt.explore.favVideoTitle", "영상 즐겨찾기에 저장");
       save.setAttribute("aria-label", save.title + ": " + (item.title || item.id));
       save.classList.toggle("is-saved", isSaved);
       wrapper.append(card, save);
@@ -590,16 +624,16 @@
     for (const control of dialog.querySelectorAll("[data-view]")) {
       control.setAttribute("aria-pressed", String(control.dataset.view === view));
     }
-    status.textContent = (videoShelf || channelShelf) && !grid.children.length && shelfFilter.value.trim() ? "검색 조건에 맞는 저장 항목이 없습니다." :
-      channelShelf ? (grid.children.length ? `채널 ${grid.children.length}개` : "저장한 채널이 없습니다.") :
-      videoShelf ? (items.length ? `영상 ${items.length}개` : groupFilter ? "이 그룹에 저장된 영상이 없습니다." : "영상 카드의 별을 눌러 저장하세요. 재생 중에는 더보기에서 저장할 수 있습니다.") :
-      view === "search" ? search.error || (search.loading ? "YouTube 검색 중…" :
-      search.query ? items.length ? `‘${search.query}’ · 영상 ${items.length}개` :
-        search.entries.length ? "필터에 맞는 영상이 없습니다. 필터를 바꾸거나 더 보기를 눌러보세요." : "검색 결과가 없습니다." :
-      "검색어를 입력하고 Enter를 누르세요.") : view === "recent" ?
-      items.length ? `최근 YouTube 영상 ${items.length}개` : "최근 재생한 YouTube 영상이 없습니다." :
-      view === "subscriptions" && !account.channels.size ? "" : message || (items.length ? `영상 ${items.length}개` :
-      channels.length ? "저장된 영상이 없습니다. 수동 조회를 눌러 확인하세요." : "영상 하단의 채널 프로필에서 즐겨찾기를 추가하세요.");
+    status.textContent = (videoShelf || channelShelf) && !grid.children.length && shelfFilter.value.trim() ? tr("yt.explore.statusNoSavedMatch", "검색 조건에 맞는 저장 항목이 없습니다.") :
+      channelShelf ? (grid.children.length ? tr("yt.explore.statusChannelsCount", "채널 {count}개", { count: grid.children.length }) : tr("yt.explore.statusNoChannels", "저장한 채널이 없습니다.")) :
+      videoShelf ? (items.length ? tr("yt.explore.statusVideosCount", "영상 {count}개", { count: items.length }) : groupFilter ? tr("yt.explore.statusNoGroupVideos", "이 그룹에 저장된 영상이 없습니다.") : tr("yt.explore.statusNoSavedVideos", "영상 카드의 별을 눌러 저장하세요. 재생 중에는 더보기에서 저장할 수 있습니다.")) :
+      view === "search" ? search.error || (search.loading ? tr("yt.explore.statusSearching", "YouTube 검색 중…") :
+      search.query ? items.length ? tr("yt.explore.statusSearchCount", "‘{query}’ · 영상 {count}개", { query: search.query, count: items.length }) :
+        search.entries.length ? tr("yt.explore.statusNoFilteredMatch", "필터에 맞는 영상이 없습니다. 필터를 바꾸거나 더 보기를 눌러보세요.") : tr("yt.explore.statusNoResults", "검색 결과가 없습니다.") :
+      tr("yt.explore.statusEnterQuery", "검색어를 입력하고 Enter를 누르세요.")) : view === "recent" ?
+      items.length ? tr("yt.explore.statusRecentCount", "최근 YouTube 영상 {count}개", { count: items.length }) : tr("yt.explore.statusNoRecent", "최근 재생한 YouTube 영상이 없습니다.") :
+      view === "subscriptions" && !account.channels.size ? "" : message || (items.length ? tr("yt.explore.statusVideosCount", "영상 {count}개", { count: items.length }) :
+      channels.length ? tr("yt.explore.statusPressRefresh", "저장된 영상이 없습니다. 수동 조회를 눌러 확인하세요.") : tr("yt.explore.statusAddFromPlayer", "영상 하단의 채널 프로필에서 즐겨찾기를 추가하세요."));
   }
 
   function videoFavorite(item, path) {
@@ -713,7 +747,7 @@
     }
     if (busy || !pending.size) {
       if (manual && !busy) {
-        message = "최근 조회한 목록입니다. 1분 간격으로 다시 조회할 수 있어요.";
+        message = tr("yt.explore.cooldown", "최근 조회한 목록입니다. 1분 간격으로 다시 조회할 수 있어요.");
         render();
       }
       return;
@@ -723,7 +757,7 @@
     try {
       for (const [key, { channel, type }] of pending) {
         attempted.set(key, Date.now());
-        message = `조회 중 · ${channel.name}`;
+        message = tr("yt.explore.lookupChannel", "조회 중 · {name}", { name: channel.name });
         render();
         try {
           const params = new URLSearchParams({ channel: channel.key, tab: type });
@@ -739,7 +773,9 @@
       }
     } finally {
       busy = false;
-      message = failed ? `목록 ${failed}개를 가져오지 못했습니다. 수동 조회로 다시 시도할 수 있습니다.` : "영상 목록을 갱신했습니다.";
+      message = failed
+        ? tr("yt.explore.lookupPartialFail", "목록 {count}개를 가져오지 못했습니다. 수동 조회로 다시 시도할 수 있습니다.", { count: failed })
+        : tr("yt.explore.lookupDone", "영상 목록을 갱신했습니다.");
       render();
     }
   }
@@ -800,7 +836,7 @@
       search.page = page;
       search.hasMore = data.has_more === true && page < 3;
     } catch {
-      search.error = "YouTube 검색을 완료하지 못했습니다. 잠시 뒤 다시 시도하세요.";
+      search.error = tr("yt.explore.searchErr", "YouTube 검색을 완료하지 못했습니다. 잠시 뒤 다시 시도하세요.");
     } finally {
       search.loading = false;
       if (view === "search") render();
@@ -814,21 +850,25 @@
     accountTools.querySelector(".youtube-account-intro").classList.toggle("is-connected", account.connected);
     buttonFor("title").hidden = account.connected;
     buttonFor("message").textContent = account.message || (account.statusError ?
-      "SnapPlayer에서 계정 상태를 확인하지 못했습니다. 잠시 뒤 다시 확인해 주세요." : account.connected ?
-      account.loaded && !account.channels.size ? "구독한 채널이 없습니다." :
-        `${account.channelName || "YouTube"} 연결됨 · 구독 채널 ${account.channels.size}개 불러옴` :
-      account.pending ? "기본 브라우저에서 Google 로그인과 동의를 완료한 뒤 돌아오세요." :
-      !account.checked ? "계정을 연결하면 이곳에서 구독 채널의 새 영상을 볼 수 있습니다. 연결 가능 여부를 확인 중입니다." :
-      account.configured ? "기본 브라우저에서 로그인하면 구독 목록을 읽어옵니다. 검색, 재생, 즐겨찾기는 계정 연결 없이 사용할 수 있습니다." :
-      "이 버전에서는 계정 연결을 사용할 수 없어요. 브라우저에서 YouTube 구독 목록을 바로 열 수 있습니다.");
+      tr("yt.explore.accStatusErr", "SnapPlayer에서 계정 상태를 확인하지 못했습니다. 잠시 뒤 다시 확인해 주세요.") : account.connected ?
+      account.loaded && !account.channels.size ? tr("yt.explore.accNoSubs", "구독한 채널이 없습니다.") :
+        tr("yt.explore.accConnectedMsg", "{name} 연결됨 · 구독 채널 {count}개 불러옴", { name: account.channelName || "YouTube", count: account.channels.size }) :
+      account.pending ? tr("yt.explore.accPendingMsg", "기본 브라우저에서 Google 로그인과 동의를 완료한 뒤 돌아오세요.") :
+      !account.checked ? tr("yt.explore.accCheckingMsg", "계정을 연결하면 이곳에서 구독 채널의 새 영상을 볼 수 있습니다. 연결 가능 여부를 확인 중입니다.") :
+      account.configured ? tr("yt.explore.accReadyMsg", "기본 브라우저에서 로그인하면 구독 목록을 읽어옵니다. 검색, 재생, 즐겨찾기는 계정 연결 없이 사용할 수 있습니다.") :
+      tr("yt.explore.accUnavailableMsg", "이 버전에서는 계정 연결을 사용할 수 없어요. 브라우저에서 YouTube 구독 목록을 바로 열 수 있습니다."));
     buttonFor("connect").hidden = !account.configured || account.connected;
     buttonFor("connect").disabled = account.busy || account.pending;
-    buttonFor("connect").textContent = account.pending ? "브라우저에서 로그인 대기 중" : "Google 계정으로 연결";
+    buttonFor("connect").textContent = account.pending
+      ? tr("yt.explore.accWaitingLogin", "브라우저에서 로그인 대기 중")
+      : tr("yt.explore.accountConnect", "Google 계정으로 연결");
     buttonFor("retry").hidden = !account.statusError;
     buttonFor("retry").disabled = account.checking;
     buttonFor("home").hidden = account.connected || account.pending;
     buttonFor("disconnect").hidden = !account.connected && !account.pending;
-    buttonFor("disconnect").textContent = account.pending ? "연결 취소" : "연결 해제";
+    buttonFor("disconnect").textContent = account.pending
+      ? tr("yt.explore.accCancelConnect", "연결 취소")
+      : tr("yt.explore.accountDisconnect", "연결 해제");
     buttonFor("disconnect").disabled = account.busy;
     buttonFor("sync").hidden = !account.connected;
     buttonFor("sync").disabled = account.busy;
@@ -836,13 +876,15 @@
     buttonFor("more").disabled = account.busy;
     const favorite = buttonFor("favorite");
     favorite.hidden = !account.connected || !account.selected;
-    favorite.textContent = favorites.has(account.selected) ? "즐겨찾기 편집" : "즐겨찾기에 추가";
+    favorite.textContent = favorites.has(account.selected)
+      ? tr("yt.explore.favEditTitle", "즐겨찾기 편집")
+      : tr("yt.explore.accountAddFav", "즐겨찾기에 추가");
   }
 
   async function accountRequest(action, method = "GET") {
     const response = await fetch("/api/youtube-account/" + action, { method, signal: AbortSignal.timeout(24000) });
     const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(data.detail || "계정 요청에 실패했습니다."), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(data.detail || tr("yt.explore.accReqFail", "계정 요청에 실패했습니다.")), { status: response.status });
     return data;
   }
 
@@ -861,7 +903,7 @@
   async function syncSubscriptions({ append = false, refresh = false } = {}) {
     if (!account.connected || account.busy) return;
     account.busy = true;
-    account.message = "구독 목록을 불러오는 중…";
+    account.message = tr("yt.explore.accLoadingSubs", "구독 목록을 불러오는 중…");
     render();
     try {
       const params = new URLSearchParams({ cursor: append ? account.cursor : "", refresh });
@@ -916,7 +958,7 @@
     } catch {
       if (generation !== account.generation) return;
       account.statusError = true;
-      account.message = "계정 연결 상태를 확인하지 못했습니다.";
+      account.message = tr("yt.explore.accCheckErr", "계정 연결 상태를 확인하지 못했습니다.");
       if (view === "subscriptions") render();
     } finally {
       account.checking = false;
@@ -939,7 +981,7 @@
         account.connected = account.pending = false;
         clearSubscriptions();
         account.message = data.revoked ? "" :
-          "앱에서 연결을 해제했습니다. Google 계정에서 앱 권한을 직접 제거할 수 있습니다.";
+          tr("yt.explore.accDisconnectedMsg", "앱에서 연결을 해제했습니다. Google 계정에서 앱 권한을 직접 제거할 수 있습니다.");
       }
     } catch (error) {
       account.message = error.message;
@@ -1004,17 +1046,19 @@
       identity.append(handle);
     }
     heading.append(avatar(channel), identity);
-    const toggle = button(favorites.has(channel.key) ? "채널 즐겨찾기 편집" : "채널 즐겨찾기에 저장", () => {
+    const toggle = button(
+      favorites.has(channel.key) ? tr("yt.explore.chEditFav", "채널 즐겨찾기 편집") : tr("yt.explore.chAddFav", "채널 즐겨찾기에 저장"),
+      () => {
       menu.hidePopover();
       saveFavorite("channel", channel.key, channel);
     });
     toggle.disabled = !channel.key;
-    const home = button("YouTube 채널 홈 ↗", () => {
+    const home = button(tr("yt.explore.chHome", "YouTube 채널 홈 ↗"), () => {
       menu.hidePopover();
       window.open("https://www.youtube.com/" + channel.key, "_blank", "noopener,noreferrer");
     });
     home.disabled = !channel.key;
-    menu.replaceChildren(heading, toggle, home, button("채널 라이브러리", () => {
+    menu.replaceChildren(heading, toggle, home, button(tr("topbar.open.channelLibrary", "채널 라이브러리"), () => {
       menu.hidePopover();
       openLibrary(channel);
     }));
@@ -1061,9 +1105,7 @@
   function saveCurrentVideo() {
     const path = state.liveVideoPath;
     if (!path) {
-      showToast(
-        typeof window !== "undefined" && window.SnapI18n?.tr ? window.SnapI18n.tr("mod.chOpenVideoFirst", "저장할 영상을 먼저 열어주세요.") : "저장할 영상을 먼저 열어주세요."
-      );
+      showToast(tr("mod.chOpenVideoFirst", "저장할 영상을 먼저 열어주세요."));
       return;
     }
     const id = isYouTubeUrl(path) ? extractYouTubeVideoIdClient(path) : "";
@@ -1072,7 +1114,7 @@
       id: id || path,
       type: id ? (isRecentShortsPath(path) ? "shorts" : "videos") : "local",
       title: state.liveMediaTitle || meta.title || path.split(/[\\/]/).pop(),
-      channel: { name: meta.uploader || (id ? "YouTube" : "로컬 파일"), avatar: meta.channel_avatar },
+      channel: { name: meta.uploader || (id ? "YouTube" : tr("mod.localFileLabel", "로컬 파일")), avatar: meta.channel_avatar },
       duration: meta.duration_sec || state.liveDurationSec,
       view_count: meta.view_count,
       upload_date: meta.upload_date,
@@ -1133,6 +1175,7 @@
   }, 30000);
   window.SnapI18n?.apply?.(dialog);
   window.addEventListener("snapplayer:langchange", () => {
+    menu.setAttribute("aria-label", tr("channel.menuAria", "채널 메뉴"));
     window.SnapI18n?.apply?.(dialog);
     if (view === "favorites" || view === "subscriptions") updateChannelOptions();
     render();

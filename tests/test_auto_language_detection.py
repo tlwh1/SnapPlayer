@@ -48,10 +48,12 @@ def test_default_config_and_ui_use_auto_smart_preset(tmp_path: Path) -> None:
     assert data["defaults"]["source_lang"] == "auto"
     assert data["defaults"]["asr_preset"] == "accurate_v3"
 
+    import re
+
     index_html = (Path(__file__).resolve().parent.parent / "ui" / "index.html").read_text(encoding="utf-8")
     assert 'data-lang-profile="en"' not in index_html
     assert 'data-batch-lang-profile="en"' not in index_html
-    assert '<option value="auto" selected>' in index_html
+    assert re.search(r'<option\s+value="auto"\s+selected(?:\s+data-i18n="[^"]+")?\s*>', index_html)
 
 
 def test_vad_probe_skips_leading_silence_and_locks_detected_lang(monkeypatch, tmp_path: Path) -> None:

@@ -25,27 +25,45 @@ function renderSystemCacheStats(stats) {
   const trCount = Number(tr.count || 0);
   const chCount = Number(ch.count || 0);
   const chBytes = Number(ch.compressed_bytes || ch.db_bytes || 0);
-  const chPart = chCount > 0 ? ` · 챕터 ${chCount}건(${formatCompactBytes(chBytes)})` : "";
+  const chPart = chCount > 0 ? _scTr("mod.cacheChaptersPart", " · 챕터 {count}건({size})", { count: chCount, size: formatCompactBytes(chBytes) }) : "";
   summaryEl.textContent =
-    `저장된 작업 ${stCount}건(완료 ${stCompleted}건 · ${formatCompactBytes(stBytes)})` +
-    `${chPart} · 번역 캐시 ${trCount}건 · 버퍼·임시 ${formatCompactBytes(totalBufBytes)}`;
+    _scTr("mod.cacheSavedJobsSummary", "저장된 작업 {count}건(완료 {done}건 · {size})", {
+      count: stCount,
+      done: stCompleted,
+      size: formatCompactBytes(stBytes),
+    }) +
+    _scTr("mod.cacheTransAndBuf", "{chPart} · 번역 캐시 {trCount}건 · 버퍼·임시 {bufSize}", {
+      chPart,
+      trCount,
+      bufSize: formatCompactBytes(totalBufBytes),
+    });
 
   const previewBytes = Number(stats.preview_cache?.bytes || 0);
   const ytBytes = Number(yt.disk_bytes || 0);
   const tempBytes = Number(stats.temp_files?.bytes || 0);
-  const breakdownText =
-    `프리뷰 변환 ${formatCompactBytes(previewBytes)} · 유튜브 ${formatCompactBytes(ytBytes)} · 임시 ${formatCompactBytes(tempBytes)}`;
+  const breakdownText = _scTr(
+    "mod.cacheBreakdownLine",
+    "프리뷰 변환 {preview} · 유튜브 {yt} · 임시 {temp}",
+    {
+      preview: formatCompactBytes(previewBytes),
+      yt: formatCompactBytes(ytBytes),
+      temp: formatCompactBytes(tempBytes),
+    }
+  );
   const breakdownSub = el("cacheBreakdownSub");
   if (breakdownSub) {
-    breakdownSub.textContent = `세부 점유: ${breakdownText}`;
+    breakdownSub.textContent = _scTr("mod.cacheBreakdownSub", "세부 점유: {text}", { text: breakdownText });
   }
   const btnCountEl = el("savedVideosBtnCount");
   if (btnCountEl) {
-    btnCountEl.textContent = stCount > 0 ? `(${stCount}건)` : "";
+    btnCountEl.textContent = stCount > 0 ? _scTr("mod.cacheCountParen", "({count}건)", { count: stCount }) : "";
   }
   const modalBreakdownPill = el("savedStorageBreakdownPill");
   if (modalBreakdownPill) {
-    modalBreakdownPill.textContent = `${breakdownText} · 번역 캐시 ${trCount}건`;
+    modalBreakdownPill.textContent = _scTr("mod.cacheModalBreakdown", "{text} · 번역 캐시 {trCount}건", {
+      text: breakdownText,
+      trCount,
+    });
   }
   const limitMb = Number(yt.limit_mb ?? 1024);
   const limitBytes = Number(yt.limit_bytes ?? limitMb * 1024 * 1024);
@@ -55,7 +73,7 @@ function renderSystemCacheStats(stats) {
     quotaTextEl.textContent =
       limitBytes > 0
         ? `${formatCompactBytes(ytBytes)} / ${formatCompactBytes(limitBytes)} (${usagePct}%)`
-        : `${formatCompactBytes(ytBytes)} / 무제한`;
+        : `${formatCompactBytes(ytBytes)} / ${_scTr("mod.cacheUnlimited", "무제한")}`;
   }
   const quotaBarEl = el("youtubeCacheQuotaBar");
   if (quotaBarEl) {
@@ -93,7 +111,7 @@ async function applyYoutubeCacheLimit() {
       body: JSON.stringify({ youtube_cache_max_mb: limitMb }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "캐시 상한 저장 실패");
+    if (!res.ok) throw new Error(data.detail || _scTr("mod.cacheLimitSaveErr", "캐시 상한 저장 실패"));
 
     if (data.stats) renderSystemCacheStats(data.stats);
     const label = limitMb === 0 ? _scTr("mod.cacheUnlimited", "무제한") : `${(limitMb / 1024).toFixed(1).replace(/\.0$/, "")} GB`;
@@ -119,16 +137,19 @@ async function refreshYoutubeAuthConfig() {
     if (el("ytCookieBrowser") && data.browser) el("ytCookieBrowser").value = data.browser;
     if (badge) {
       badge.textContent = data.has_cookies_file
-        ? `cookies.txt 등록됨 (${formatCompactBytes(data.cookies_file_bytes || 0)})`
+        ? _scTr("mod.ytAuthBadgeCookies", "cookies.txt 등록됨 ({size})", { size: formatCompactBytes(data.cookies_file_bytes || 0) })
         : data.mode === "browser"
-        ? `${data.browser || "firefox"} 브라우저 연동`
+        ? _scTr("mod.ytAuthBadgeBrowser", "{browser} 브라우저 연동", { browser: data.browser || "firefox" })
         : data.mode === "none"
-        ? "쿠키 미사용"
-        : "자동 감지 (cookies.txt 미등록)";
+        ? _scTr("mod.ytAuthBadgeNone", "쿠키 미사용")
+        : _scTr("mod.ytAuthBadgeAuto", "자동 감지 (cookies.txt 미등록)");
     }
     if (el("ytCookiesPathHint") && data.cookies_path) {
-      el("ytCookiesPathHint").textContent =
-        `저장 위치: ${data.cookies_path} · Chrome/Edge 사용자는 확장(Get cookies.txt LOCALLY)으로 내보낸 cookies.txt 등록 시 브라우저 종료 없이 19금 영상 재생 가능`;
+      el("ytCookiesPathHint").textContent = _scTr(
+        "mod.ytAuthPathHint",
+        "저장 위치: {path} · Chrome/Edge 사용자는 확장(Get cookies.txt LOCALLY)으로 내보낸 cookies.txt 등록 시 브라우저 종료 없이 19금 영상 재생 가능",
+        { path: data.cookies_path }
+      );
     }
   } catch {
     // 무시
@@ -153,7 +174,7 @@ async function saveYoutubeAuthConfig({ cookiesContent = null, clearCookiesFile =
       }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "유튜브 인증 설정 저장 실패");
+    if (!res.ok) throw new Error(data.detail || _scTr("mod.ytAuthSaveErr", "유튜브 인증 설정 저장 실패"));
     if (el("ytCookiesPaste") && (pasted || clearCookiesFile)) {
       el("ytCookiesPaste").value = "";
     }
@@ -237,7 +258,7 @@ async function runSystemCacheClear(scope) {
       body: JSON.stringify({ scope, include_downloaded_media: true }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "초기화 요청 실패");
+    if (!res.ok) throw new Error(data.detail || _scTr("mod.cacheClearReqErr", "초기화 요청 실패"));
 
     if (data.stats) {
       renderSystemCacheStats(data.stats);
@@ -333,7 +354,7 @@ function _formatIsoShort(isoStr) {
 function _displayVideoTitle(item) {
   if (item.title && String(item.title).trim()) return String(item.title).trim();
   const raw = String(item.video_path || "").trim();
-  if (!raw) return "제목 없는 영상";
+  if (!raw) return _scTr("mod.savedUntitled", "제목 없는 영상");
   if (item.is_youtube) return raw;
   const normalized = raw.replace(/\\/g, "/");
   return normalized.split("/").pop() || raw;
@@ -360,7 +381,7 @@ function _syncSavedSelectionUI(visibleItems) {
   const delBtn = el("savedVideosDeleteSelectedBtn");
   if (delBtn) {
     delBtn.disabled = totalSelectedCount === 0;
-    delBtn.textContent = `🗑 선택 삭제 (${totalSelectedCount})`;
+    delBtn.textContent = _scTr("savedModal.deleteSelectedBtn", "🗑 선택 삭제 ({count})", { count: totalSelectedCount });
   }
   const selectAllChk = el("savedVideosSelectAllChk");
   if (selectAllChk) {
@@ -377,14 +398,29 @@ function renderSavedVideosList() {
   const incompleteCount = allItems.filter((it) => !it.is_completed).length;
   const incompleteFilterBtn = document.querySelector('#savedVideosModal [data-saved-filter="incomplete"]');
   if (incompleteFilterBtn) {
-    incompleteFilterBtn.textContent = incompleteCount > 0 ? `미완료 (${incompleteCount})` : "미완료";
+    incompleteFilterBtn.textContent =
+      incompleteCount > 0
+        ? _scTr("savedModal.filterIncompleteCount", "미완료 ({count})", { count: incompleteCount })
+        : _scTr("savedModal.filterIncomplete", "미완료");
   }
   const summaryLine = el("savedVideosSummaryLine");
   if (summaryLine) {
     const totalStates = allItems.reduce((acc, it) => acc + Number(it.state_count || 1), 0);
     const totalBytes = allItems.reduce((acc, it) => acc + Number(it.total_compressed_bytes || 0), 0);
-    const incNote = incompleteCount > 0 ? ` (미완료 ${incompleteCount}개)` : " (모두 완료)";
-    summaryLine.textContent = `영상 ${allItems.length}개${incNote} · 저장 작업 ${totalStates}건 (${formatCompactBytes(totalBytes)})`;
+    const incNote =
+      incompleteCount > 0
+        ? _scTr("savedModal.summaryIncNote", " (미완료 {count}개)", { count: incompleteCount })
+        : _scTr("savedModal.summaryAllDone", " (모두 완료)");
+    summaryLine.textContent = _scTr(
+      "savedModal.summaryLine",
+      "영상 {count}개{incNote} · 저장 작업 {states}건 ({size})",
+      {
+        count: allItems.length,
+        incNote,
+        states: totalStates,
+        size: formatCompactBytes(totalBytes),
+      }
+    );
   }
 
   _syncSavedSelectionUI(visible);
@@ -394,8 +430,8 @@ function renderSavedVideosList() {
     const empty = document.createElement("div");
     empty.className = "saved-video-empty";
     empty.textContent = allItems.length
-      ? "검색 또는 필터 조건에 일치하는 영상이 없습니다."
-      : "저장된 영상 작업 기록이 없습니다.";
+      ? _scTr("savedModal.emptyFiltered", "검색 또는 필터 조건에 일치하는 영상이 없습니다.")
+      : _scTr("savedModal.emptyAll", "저장된 영상 작업 기록이 없습니다.");
     listEl.appendChild(empty);
     return;
   }
@@ -411,7 +447,7 @@ function renderSavedVideosList() {
     chk.type = "checkbox";
     chk.className = "saved-video-chk";
     chk.checked = isSelected;
-    chk.setAttribute("aria-label", `${_displayVideoTitle(item)} 선택`);
+    chk.setAttribute("aria-label", _scTr("savedModal.itemSelectAria", "{title} 선택", { title: _displayVideoTitle(item) }));
     chk.addEventListener("change", () => {
       if (chk.checked) savedVideosCtrl.selectedPaths.add(item.video_path);
       else savedVideosCtrl.selectedPaths.delete(item.video_path);
@@ -427,7 +463,7 @@ function renderSavedVideosList() {
 
     const kindBadge = document.createElement("span");
     kindBadge.className = `recent-badge ${item.is_youtube ? "is-youtube" : ""}`;
-    kindBadge.textContent = item.is_youtube ? "YouTube" : "로컬";
+    kindBadge.textContent = item.is_youtube ? "YouTube" : _scTr("savedModal.filterLocal", "로컬");
     titleRow.appendChild(kindBadge);
 
     const covPct = Math.round(Number(item.covered_pct ?? item.progress_pct ?? 0));
@@ -436,31 +472,31 @@ function renderSavedVideosList() {
       statusBadge.className = "saved-mini-pill";
       statusBadge.style.borderColor = "rgb(var(--accent-400-rgb) / 0.5)";
       statusBadge.style.color = "var(--accent-300)";
-      statusBadge.textContent = `처리 중 · 자막 ${covPct}%`;
-      statusBadge.title = "현재 실시간 자막화·번역을 진행 중입니다.";
+      statusBadge.textContent = _scTr("savedModal.statusProcessing", "처리 중 · 자막 {pct}%", { pct: covPct });
+      statusBadge.title = _scTr("savedModal.statusProcessingTitle", "현재 실시간 자막화·번역을 진행 중입니다.");
     } else if (item.is_completed) {
       statusBadge.className = "saved-mini-pill ok";
-      statusBadge.textContent = "완료";
+      statusBadge.textContent = _scTr("savedModal.statusDone", "완료");
     } else {
       statusBadge.className = "saved-mini-pill warn";
-      statusBadge.textContent = `미완료 · 자막 ${covPct}%`;
-      statusBadge.title = "전체 영상 자막이 아직 완료되지 않았습니다. '이어서 처리'를 누르면 남은 구간부터 이어서 작업합니다.";
+      statusBadge.textContent = _scTr("savedModal.statusIncomplete", "미완료 · 자막 {pct}%", { pct: covPct });
+      statusBadge.title = _scTr("savedModal.statusIncompleteTitle", "전체 영상 자막이 아직 완료되지 않았습니다. '이어서 처리'를 누르면 남은 구간부터 이어서 작업합니다.");
     }
     titleRow.appendChild(statusBadge);
 
     if (Number(item.state_count || 1) > 1) {
       const verBadge = document.createElement("span");
       verBadge.className = "saved-mini-pill";
-      verBadge.textContent = `${item.state_count}버전`;
-      verBadge.title = "다른 번역 모델·옵션으로 저장된 작업 기록 개수";
+      verBadge.textContent = _scTr("savedModal.verBadge", "{count}버전", { count: item.state_count });
+      verBadge.title = _scTr("savedModal.verBadgeTitle", "다른 번역 모델·옵션으로 저장된 작업 기록 개수");
       titleRow.appendChild(verBadge);
     }
 
     if (!item.is_completed && item.has_completed_version) {
       const compVerBadge = document.createElement("span");
       compVerBadge.className = "saved-mini-pill ok";
-      compVerBadge.textContent = "이전 완료본 있음";
-      compVerBadge.title = "현재 설정 작업은 미완료 상태이지만, 다른 옵션/모델로 완료된 이전 버전이 있습니다.";
+      compVerBadge.textContent = _scTr("savedModal.prevDoneBadge", "이전 완료본 있음");
+      compVerBadge.title = _scTr("savedModal.prevDoneTitle", "현재 설정 작업은 미완료 상태이지만, 다른 옵션/모델로 완료된 이전 버전이 있습니다.");
       titleRow.appendChild(compVerBadge);
     }
 
@@ -474,15 +510,17 @@ function renderSavedVideosList() {
       );
       const chBadge = document.createElement("span");
       chBadge.className = "saved-mini-pill";
-      chBadge.textContent = chLangs.length ? `📑 챕터 ${chLangs.join("·")}` : `📑 챕터 ${item.chapter_variants.length}`;
-      chBadge.title = "영구 저장된 챕터 트랙(언어) — 영상 열면 중복 처리 없이 즉시 로드됩니다.";
+      chBadge.textContent = chLangs.length
+        ? _scTr("savedModal.chapterBadgeLangs", "📑 챕터 {langs}", { langs: chLangs.join("·") })
+        : _scTr("savedModal.chapterBadgeCount", "📑 챕터 {count}", { count: item.chapter_variants.length });
+      chBadge.title = _scTr("savedModal.chapterBadgeTitle", "영구 저장된 챕터 트랙(언어) — 영상 열면 중복 처리 없이 즉시 로드됩니다.");
       titleRow.appendChild(chBadge);
     }
 
     if (currentPath && item.video_path.toLowerCase() === currentPath) {
       const curBadge = document.createElement("span");
       curBadge.className = "saved-mini-pill ok";
-      curBadge.textContent = "현재 열림";
+      curBadge.textContent = _scTr("savedModal.currentOpenBadge", "현재 열림");
       titleRow.appendChild(curBadge);
     }
 
@@ -498,14 +536,18 @@ function renderSavedVideosList() {
     const durVal = Number(item.duration_sec || 0);
     const covSec = Number(item.covered_sec || 0);
     const pbSec = Number(item.playback_sec || 0);
-    let durText = "재생시간 미상";
+    let durText = _scTr("savedModal.durationUnknown", "재생시간 미상");
     if (durVal > 0) {
       durText = !item.is_completed
-        ? `자막처리 ${formatClock(covSec)}/${formatClock(durVal)} · 시청 ${formatClock(pbSec)}`
-        : `시청 ${formatClock(pbSec)} / ${formatClock(durVal)}`;
+        ? _scTr("savedModal.durPartial", "자막처리 {cov}/{dur} · 시청 {pb}", { cov: formatClock(covSec), dur: formatClock(durVal), pb: formatClock(pbSec) })
+        : _scTr("savedModal.durDone", "시청 {pb} / {dur}", { pb: formatClock(pbSec), dur: formatClock(durVal) });
     }
     const dateText = _formatIsoShort(item.updated_at);
-    metaEl.textContent = `자막 ${Number(item.segment_count || 0)}줄 · ${durText} · ${formatCompactBytes(item.total_compressed_bytes || 0)}${dateText ? ` · ${dateText}` : ""}`;
+    metaEl.textContent = _scTr("savedModal.rowMeta", "자막 {segs}줄 · {dur} · {size}", {
+      segs: Number(item.segment_count || 0),
+      dur: durText,
+      size: formatCompactBytes(item.total_compressed_bytes || 0),
+    }) + (dateText ? ` · ${dateText}` : "");
     info.appendChild(metaEl);
 
     const pathEl = document.createElement("div");
@@ -520,10 +562,12 @@ function renderSavedVideosList() {
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.className = "btn btn-primary btn-xs";
-    openBtn.textContent = !item.is_completed && !item.is_active_processing ? "▶ 이어서 처리" : "▶ 열기";
+    openBtn.textContent = !item.is_completed && !item.is_active_processing
+      ? _scTr("savedModal.resumeBtn", "▶ 이어서 처리")
+      : _scTr("savedModal.openBtn", "▶ 열기");
     openBtn.title = !item.is_completed
-      ? "저장된 자막을 불러오고 미처리 구간부터 이어서 처리합니다"
-      : "저장된 자막으로 바로 이어보기";
+      ? _scTr("savedModal.resumeTitle", "저장된 자막을 불러오고 미처리 구간부터 이어서 처리합니다")
+      : _scTr("savedModal.openTitle", "저장된 자막으로 바로 이어보기");
     openBtn.addEventListener("click", () => {
       closeSavedVideosModal();
       closeSettingsModal();
@@ -534,7 +578,7 @@ function renderSavedVideosList() {
     rerunBtn.type = "button";
     rerunBtn.className = "btn btn-secondary btn-xs";
     rerunBtn.textContent = "↻";
-    rerunBtn.title = "설정 바꿔 다시 작업";
+    rerunBtn.title = _scTr("savedModal.rerunTitle", "설정 바꿔 다시 작업");
     rerunBtn.addEventListener("click", () => {
       closeSavedVideosModal();
       closeSettingsModal();
@@ -544,8 +588,10 @@ function renderSavedVideosList() {
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn btn-secondary btn-xs saved-video-copy-btn";
-    copyBtn.textContent = "복사";
-    copyBtn.title = isYouTubeUrl(item.video_path) ? "유튜브 링크 복사" : "영상 경로 복사";
+    copyBtn.textContent = _scTr("savedModal.copyBtn", "복사");
+    copyBtn.title = isYouTubeUrl(item.video_path)
+      ? _scTr("savedModal.copyYtTitle", "유튜브 링크 복사")
+      : _scTr("savedModal.copyPathTitle", "영상 경로 복사");
     copyBtn.addEventListener("click", () => {
       if (typeof copyMediaLinkWithFeedback === "function") {
         void copyMediaLinkWithFeedback(item.video_path, { triggerBtn: copyBtn });
@@ -557,8 +603,8 @@ function renderSavedVideosList() {
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "btn btn-danger btn-xs";
-    delBtn.textContent = "삭제";
-    delBtn.title = "이 영상의 저장된 작업 상태·자막 기록 삭제";
+    delBtn.textContent = _scTr("mod.savedDelBtn", "삭제");
+    delBtn.title = _scTr("savedModal.delTitle", "이 영상의 저장된 작업 상태·자막 기록 삭제");
     delBtn.addEventListener("click", () => {
       void deleteSavedVideoPaths([item.video_path], _displayVideoTitle(item));
     });
@@ -578,11 +624,11 @@ function renderSavedVideosList() {
 async function loadSavedVideosList() {
   const listEl = el("savedVideosList");
   if (listEl && !savedVideosCtrl.items.length) {
-    listEl.innerHTML = `<div class="saved-video-empty">저장된 영상 목록을 불러오는 중...</div>`;
+    listEl.innerHTML = `<div class="saved-video-empty">${escapeHtml(_scTr("savedModal.loadingList", "저장된 영상 목록을 불러오는 중..."))}</div>`;
   }
   try {
     const res = await fetch("/api/system/saved-videos?limit=200");
-    if (!res.ok) throw new Error("목록 조회 실패");
+    if (!res.ok) throw new Error(_scTr("savedModal.fetchListErr", "목록 조회 실패"));
     const data = await res.json();
     savedVideosCtrl.items = Array.isArray(data.items) ? data.items : [];
     const existingSet = new Set(savedVideosCtrl.items.map((it) => it.video_path));
@@ -593,7 +639,7 @@ async function loadSavedVideosList() {
     renderSavedVideosList();
   } catch (err) {
     if (listEl) {
-      listEl.innerHTML = `<div class="saved-video-empty">목록을 불러오지 못했습니다: ${escapeHtml(err.message || "")}</div>`;
+      listEl.innerHTML = `<div class="saved-video-empty">${escapeHtml(_scTr("savedModal.loadListErr", "목록을 불러오지 못했습니다: {msg}", { msg: err.message || "" }))}</div>`;
     }
   }
 }
@@ -627,7 +673,7 @@ async function deleteSavedVideoPaths(paths, singleTitle = "") {
       body: JSON.stringify({ paths: targets }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "삭제 요청 실패");
+    if (!res.ok) throw new Error(data.detail || _scTr("savedModal.delReqErr", "삭제 요청 실패"));
 
     const delSet = new Set(targets.map((p) => p.toLowerCase()));
     targets.forEach((p) => savedVideosCtrl.selectedPaths.delete(p));
@@ -703,4 +749,11 @@ el("savedVideosSelectAllChk")?.addEventListener("change", (e) => {
 });
 el("savedVideosDeleteSelectedBtn")?.addEventListener("click", () => {
   void deleteSavedVideoPaths(Array.from(savedVideosCtrl.selectedPaths));
+});
+
+window.addEventListener?.("snapplayer:langchange", () => {
+  if (lastSystemCacheStats) renderSystemCacheStats(lastSystemCacheStats);
+  if (!el("savedVideosModal")?.classList.contains("hidden")) {
+    renderSavedVideosList();
+  }
 });

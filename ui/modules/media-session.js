@@ -139,7 +139,7 @@
       return {
         lang: String(matched).trim(),
         lang_base: normTarget,
-        label: YOUTUBE_LANG_LABELS[normTarget] || String(matched).trim(),
+        label: _msTr(`lang.${normTarget}`, YOUTUBE_LANG_LABELS[normTarget] || String(matched).trim()),
         is_auto: false,
       };
     }
@@ -160,7 +160,7 @@
       return {
         lang: String(matched).trim(),
         lang_base: normTarget,
-        label: YOUTUBE_LANG_LABELS[normTarget] || String(matched).trim(),
+        label: _msTr(`lang.${normTarget}`, YOUTUBE_LANG_LABELS[normTarget] || String(matched).trim()),
         is_auto: true,
       };
     }

@@ -157,7 +157,6 @@ function renderModelBundlePanels(data) {
   const lite = bundles.find((b) => b.bundle_id === "lite");
   const bundleState = data?.bundle_state || {};
   const isDownloading = bundleState.state === "downloading";
-  const isEn = (window.SnapI18n?.getUiLang?.() || "ko") !== "ko";
   const vramMb = Number(state.gpu?.total_vram_mb || 0);
   const preferLite = vramMb > 0 && vramMb <= 8700;
   const recommended = preferLite && lite ? lite : (std || lite);
@@ -186,23 +185,31 @@ function renderModelBundlePanels(data) {
     const stdMissing = std?.approx_missing_gb ?? 0;
     const liteMissing = lite?.approx_missing_gb ?? 0;
     const titleText = isDownloading
-      ? (isEn ? "Installing Recommended AI Models..." : "기본 AI 모델 일괄 설치 진행 중")
+      ? _mmTr("modelMgr.bundleDownloadingTitle", "기본 AI 모델 일괄 설치 진행 중")
       : std?.all_installed
-        ? (isEn ? "Default AI Bundle Installed" : "작성자 권장 기본 AI 세팅 설치 완료")
-        : (isEn ? "First-Run Setup: Install Default AI Models" : "처음 실행 안내 · 권장 기본 AI 세팅 일괄 설치");
+        ? _mmTr("modelMgr.bundleInstalledTitle", "작성자 권장 기본 AI 세팅 설치 완료")
+        : _mmTr("modelMgr.bundleSetupTitle", "처음 실행 안내 · 권장 기본 AI 세팅 일괄 설치");
     const vramBadge = vramMb > 0 ? `<span class="pill">GPU ${(vramMb / 1024).toFixed(1)} GB</span>` : "";
     const diskBadge = data?.disk_free_gb != null
-      ? `<span class="pill">${isEn ? "Free" : "여유"} ${data.disk_free_gb} GB</span>`
+      ? `<span class="pill">${escapeHtml(_mmTr("modelMgr.bundleFreeDisk", "여유 {gb} GB", { gb: data.disk_free_gb }))}</span>`
       : "";
+    const recMeta = recommended?.bundle_id === "lite"
+      ? _mmTr("modelMgr.bundleLiteName", "경량(8GB)")
+      : _mmTr("modelMgr.bundleStdName", "표준");
     const descText = isDownloading
       ? escapeHtml(bundleState.message || "")
       : std?.all_installed
-        ? (isEn
-          ? "All 5 core ASR, translation, summary, and language-ID models are ready."
-          : "음성인식(Whisper·Parakeet), 번역(Index-9B), 요약(Qwen3-4B), 언어판별 모델이 모두 준비되었습니다.")
-        : (isEn
-          ? `Recommended: ${recommended?.title || "Standard"} (${recommended?.installed_count || 0}/${recommended?.total_models || 0} installed, ~${recommended?.approx_missing_gb || 0} GB to download).`
-          : `초기 사용을 위해 작성자 기본 모델 묶음을 한 번에 설치할 수 있습니다. (표준 ${std?.installed_count || 0}/${std?.total_models || 5}개 설치됨 · 추가 약 ${stdMissing} GB)`);
+        ? _mmTr("modelMgr.bundleReadyDesc", "음성인식(Whisper·Parakeet), 번역(Index-9B), 요약(Qwen3-4B), 언어판별 모델이 모두 준비되었습니다.")
+        : _mmTr(
+            "modelMgr.bundleSetupDesc",
+            "초기 사용을 위해 작성자 기본 모델 묶음을 한 번에 설치할 수 있습니다. ({name} {installed}/{total}개 설치됨 · 추가 약 {missing} GB)",
+            {
+              name: recommended?.bundle_id ? recMeta : (recommended?.title || recMeta),
+              installed: recommended?.installed_count ?? std?.installed_count ?? 0,
+              total: recommended?.total_models ?? std?.total_models ?? 5,
+              missing: recommended?.approx_missing_gb ?? stdMissing,
+            }
+          );
 
     container.innerHTML = `
       <div class="model-bundle-copy">
@@ -222,8 +229,8 @@ function renderModelBundlePanels(data) {
       stdBtn.className = `btn ${preferLite ? "btn-secondary" : "btn-primary"} btn-xs`;
       stdBtn.disabled = isDownloading;
       stdBtn.textContent = isDownloading && bundleState.bundle_id === "standard"
-        ? (isEn ? "Installing..." : "설치 중...")
-        : (isEn ? `Install Full Bundle (~${stdMissing} GB)` : `표준 풀세팅 일괄 설치 (~${stdMissing} GB)`);
+        ? _mmTr("modelMgr.bundleInstallingBtn", "설치 중...")
+        : _mmTr("modelMgr.bundleInstallFullBtn", "표준 풀세팅 일괄 설치 (~{gb} GB)", { gb: stdMissing });
       stdBtn.addEventListener("click", () => void triggerBundleDownload("standard"));
       actions.appendChild(stdBtn);
     }
@@ -233,8 +240,8 @@ function renderModelBundlePanels(data) {
       liteBtn.className = `btn ${preferLite ? "btn-primary" : "btn-secondary"} btn-xs`;
       liteBtn.disabled = isDownloading;
       liteBtn.textContent = isDownloading && bundleState.bundle_id === "lite"
-        ? (isEn ? "Installing..." : "설치 중...")
-        : (isEn ? `Lite 8GB Bundle (~${liteMissing} GB)` : `8GB 이하 경량 설치 (~${liteMissing} GB)`);
+        ? _mmTr("modelMgr.bundleInstallingBtn", "설치 중...")
+        : _mmTr("modelMgr.bundleInstallLiteBtn", "8GB 이하 경량 설치 (~{gb} GB)", { gb: liteMissing });
       liteBtn.addEventListener("click", () => void triggerBundleDownload("lite"));
       actions.appendChild(liteBtn);
     }
@@ -242,14 +249,14 @@ function renderModelBundlePanels(data) {
       const openMgrBtn = document.createElement("button");
       openMgrBtn.type = "button";
       openMgrBtn.className = "btn btn-secondary btn-xs";
-      openMgrBtn.textContent = isEn ? "Model Manager" : "모델 관리";
+      openMgrBtn.textContent = _mmTr("settings.adv.modelMgrBtn", "모델 관리");
       openMgrBtn.addEventListener("click", openModelManagerModal);
       actions.appendChild(openMgrBtn);
       if (!isDownloading) {
         const laterBtn = document.createElement("button");
         laterBtn.type = "button";
         laterBtn.className = "btn btn-secondary btn-xs";
-        laterBtn.textContent = isEn ? "Later" : "나중에";
+        laterBtn.textContent = _mmTr("modelMgr.bundleLaterBtn", "나중에");
         laterBtn.addEventListener("click", () => {
           try { sessionStorage.setItem("snapplayer.dismissModelBanner", "1"); } catch {}
           container.classList.add("hidden");
