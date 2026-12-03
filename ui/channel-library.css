@@ -442,3 +442,72 @@
 .favorite-editor :is(button, input, select):focus-visible { outline: 2px solid var(--accent-300); outline-offset: 2px; }
 .favorite-editor .favorite-editor-primary { background: var(--accent-600); border-color: var(--accent-500); }
 .favorite-editor button[hidden] { display: none; }
+
+.youtube-home-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+.youtube-home-nav { display: flex; align-items: center; gap: 4px; }
+.channel-library .youtube-home-tools button {
+  padding: 5px 9px;
+  border-radius: var(--r-sm);
+  border-color: var(--explore-rule);
+  background: var(--explore-field);
+  font-size: 12px;
+}
+.youtube-home-url {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--explore-rule);
+  border-radius: var(--r-sm);
+  background: rgb(var(--gray-0-rgb) / 0.03);
+  color: var(--explore-faint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.youtube-home-tip {
+  color: var(--accent-200);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.youtube-home-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 260px;
+  margin-top: 4px;
+  border: 1px solid var(--explore-rule);
+  border-radius: var(--r-md);
+  background: var(--surface-0);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.youtube-home-stage[hidden] { display: none; }
+.youtube-home-fallback {
+  max-width: 440px;
+  padding: 20px;
+  text-align: center;
+  color: var(--explore-faint);
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+.youtube-home-fallback p { margin: 0; font-size: 13px; line-height: 1.55; }
+.youtube-home-fallback-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.youtube-home-fallback button {
+  padding: 7px 14px;
+  border-radius: var(--r-sm);
+  background: var(--accent-600);
+  border-color: transparent;
+  color: var(--gray-0);
+  font-size: 12px;
+}
+@media (max-width: 720px) {
+  .youtube-home-tip { display: none; }
+}

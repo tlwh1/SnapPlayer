@@ -17,6 +17,8 @@
   const savedVideos = new Map(Object.entries(saved.videos || {}));
   const groups = new Map(Object.entries(saved.groups || {}));
   const cache = new Map(Object.entries(saved.cache || {}));
+  let persistedOauthConnected = Boolean(saved.oauthConnected);
+  let persistedHomeLoggedIn = Boolean(saved.homeLoggedIn);
   function persist() {
     try {
       localStorage.setItem(storageKey, JSON.stringify({
@@ -24,6 +26,8 @@
         videos: Object.fromEntries(savedVideos),
         groups: Object.fromEntries(groups),
         cache: Object.fromEntries([...cache].filter(([, entry]) => !entry.private)),
+        oauthConnected: persistedOauthConnected,
+        homeLoggedIn: persistedHomeLoggedIn,
       }));
     } catch {}
   }
@@ -72,12 +76,25 @@
     <button type="button" data-close aria-label="닫기" data-i18n-aria-label="settings.closeAria">×</button>
     </header>
     <nav class="channel-library-tabs youtube-explore-tabs" aria-label="탐색 보기" data-i18n-aria-label="yt.explore.viewTabsAria">
+      <button type="button" data-view="home" data-i18n="yt.explore.tab.home">홈</button>
       <button type="button" data-view="favorites" data-i18n="yt.explore.tab.favorites">즐겨찾기</button>
       <button type="button" data-view="subscriptions" data-i18n="yt.explore.tab.subscriptions">내 구독</button>
       <button type="button" data-view="recent" data-i18n="yt.explore.tab.recent">최근 재생</button>
       <button type="button" data-view="search" data-i18n="yt.explore.tab.search">검색 결과</button>
     </nav>
     <div class="youtube-explore-context">
+    <div class="youtube-home-tools" hidden>
+      <div class="youtube-home-nav">
+        <button type="button" data-home-action="back" title="뒤로" data-i18n-title="yt.explore.homeBackTitle" disabled>◀</button>
+        <button type="button" data-home-action="forward" title="앞으로" data-i18n-title="yt.explore.homeForwardTitle" disabled>▶</button>
+        <button type="button" data-home-action="reload" title="새로고침" data-i18n-title="yt.explore.homeReloadTitle">↻</button>
+        <button type="button" data-home-action="home" data-i18n="yt.explore.homeRootBtn">YouTube 홈</button>
+        <button type="button" data-home-action="subscriptions" data-i18n="yt.explore.homeSubsBtn">구독 피드</button>
+      </div>
+      <span class="youtube-home-url" data-home-url>https://www.youtube.com/</span>
+      <span class="youtube-home-tip" data-i18n="yt.explore.homeClickPlayTip">영상 클릭 시 SnapPlayer로 바로 재생</span>
+      <button type="button" data-home-action="open_external" title="외부 브라우저에서 열기" data-i18n="yt.explore.homeOpenExternal" data-i18n-title="yt.explore.homeOpenExternalTitle">외부 창 ↗</button>
+    </div>
     <div class="favorite-library-tools" hidden>
       <div class="channel-library-tabs" aria-label="즐겨찾기 종류" data-i18n-aria-label="yt.explore.favShelfAria">
         <button type="button" data-shelf="videos" data-i18n="yt.explore.shelfVideos">저장한 영상</button>
@@ -124,6 +141,14 @@
     </div>
     </div>
     <p class="channel-library-status" role="status"></p>
+    <div class="youtube-home-stage" hidden>
+      <div class="youtube-home-fallback">
+        <p data-home-fallback-msg data-i18n="yt.explore.homeLoadingMsg">YouTube 홈 화면을 불러오는 중...</p>
+        <div class="youtube-home-fallback-actions">
+          <button type="button" data-home-action="open_external" data-i18n="yt.explore.homeOpenBrowserBtn">새 탭에서 YouTube 열기 ↗</button>
+        </div>
+      </div>
+    </div>
     <div class="channel-library-grid"></div>
     <div class="youtube-search-footer" hidden><button type="button" data-more data-i18n="yt.explore.loadMore">더 보기</button></div>`;
   document.body.append(dialog);
@@ -139,10 +164,26 @@
   let shelf = savedVideos.size || !favorites.size ? "videos" : "feed";
   let groupFilter = "";
   const searchTools = dialog.querySelector(".youtube-search-tools");
+  const homeTools = dialog.querySelector(".youtube-home-tools");
+  const homeStage = dialog.querySelector(".youtube-home-stage");
+  const homeUrlEl = homeTools?.querySelector("[data-home-url]") || null;
+  const homeFallback = homeStage?.querySelector(".youtube-home-fallback") || null;
+  const homeFallbackMsg = homeStage?.querySelector("[data-home-fallback-msg]") || null;
   const form = dialog.querySelector("form");
   const searchInput = form.querySelector("input");
   const searchSubmit = form.querySelector("button");
   const more = dialog.querySelector("[data-more]");
+  const homeBrowser = {
+    ready: false,
+    url: "https://www.youtube.com/",
+    title: "YouTube",
+    canGoBack: false,
+    canGoForward: false,
+    loggedIn: persistedHomeLoggedIn,
+    error: "",
+  };
+  let hasOpenedExplore = false;
+  let autoHomeSwitchCanceled = false;
   let view = (favorites.size || savedVideos.size) ? "favorites" : "recent";
   const scrollPositions = new Map();
   const searchCache = new Map();
@@ -160,8 +201,136 @@
   let busy = false;
   let message = "";
 
+  function isDesktopHomeSupported() {
+    return Boolean(typeof window !== "undefined" && typeof window.pywebview?.api?.sync_youtube_home_browser === "function");
+  }
+
+  function hasYoutubeAccountSession() {
+    return Boolean(account.connected || homeBrowser.loggedIn || persistedOauthConnected || persistedHomeLoggedIn);
+  }
+
+  function hasOverlappingModal() {
+    if (typeof document === "undefined" || typeof document.getElementById !== "function") return false;
+    for (const modalId of [
+      "settingsModal",
+      "modelManagerModal",
+      "vocabularyModal",
+      "reprocessModal",
+      "savedVideosModal",
+      "lexiconModal",
+      "appDialogModal",
+      "appShutdownOverlay",
+    ]) {
+      const node = document.getElementById(modalId);
+      if (node && !node.classList?.contains?.("hidden")) return true;
+    }
+    return false;
+  }
+
+  function applyHomeStatePayload(nextState) {
+    if (!nextState || typeof nextState !== "object") return;
+    if ("ready" in nextState) homeBrowser.ready = Boolean(nextState.ready);
+    if (nextState.url) homeBrowser.url = String(nextState.url);
+    if (nextState.title) homeBrowser.title = String(nextState.title);
+    if ("canGoBack" in nextState) homeBrowser.canGoBack = Boolean(nextState.canGoBack);
+    if ("canGoForward" in nextState) homeBrowser.canGoForward = Boolean(nextState.canGoForward);
+    if ("loggedIn" in nextState) {
+      homeBrowser.loggedIn = Boolean(nextState.loggedIn);
+      if (homeBrowser.loggedIn && !persistedHomeLoggedIn) {
+        persistedHomeLoggedIn = true;
+        persist();
+      }
+    }
+    if ("error" in nextState) homeBrowser.error = String(nextState.error || "");
+  }
+
+  function renderHomeBrowser() {
+    if (homeUrlEl) {
+      homeUrlEl.textContent = homeBrowser.url || "https://www.youtube.com/";
+      homeUrlEl.title = homeBrowser.title ? `${homeBrowser.title}\n${homeBrowser.url}` : homeBrowser.url;
+    }
+    if (homeTools) {
+      const backBtn = homeTools.querySelector('[data-home-action="back"]');
+      const fwdBtn = homeTools.querySelector('[data-home-action="forward"]');
+      if (backBtn) backBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoBack;
+      if (fwdBtn) fwdBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoForward;
+    }
+    if (homeFallback) {
+      const hideFallback = isDesktopHomeSupported() && homeBrowser.ready && !homeBrowser.error;
+      homeFallback.hidden = hideFallback;
+    }
+    if (homeFallbackMsg) {
+      homeFallbackMsg.textContent = !isDesktopHomeSupported()
+        ? tr("yt.explore.homeDesktopOnlyMsg", "실제 YouTube 홈 화면 임베드는 SnapPlayer 데스크톱 앱 창에서 지원됩니다. 아래 버튼으로 브라우저에서 열거나 다른 탭을 이용해 보세요.")
+        : homeBrowser.error
+        ? tr("yt.explore.homeErrorMsg", "YouTube 홈 화면을 불러오지 못했습니다: {err}", { err: homeBrowser.error })
+        : tr("yt.explore.homeLoadingMsg", "YouTube 홈 화면을 불러오는 중...");
+    }
+  }
+
+  function syncYoutubeHomeBrowser(forceVisible = null) {
+    const wantVisible = forceVisible === null
+      ? Boolean(dialog.open && view === "home" && !document.hidden && !hasOverlappingModal())
+      : Boolean(forceVisible);
+    if (!isDesktopHomeSupported()) return;
+    let payload = { visible: false };
+    if (wantVisible && homeStage && typeof homeStage.getBoundingClientRect === "function") {
+      const rect = homeStage.getBoundingClientRect();
+      if (rect && rect.width >= 48 && rect.height >= 48) {
+        payload = {
+          visible: true,
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+          viewportWidth: window.innerWidth || 1280,
+          viewportHeight: window.innerHeight || 800,
+        };
+      }
+    }
+    try {
+      const ret = window.pywebview.api.sync_youtube_home_browser(payload);
+      if (ret && typeof ret.then === "function") {
+        void ret.then((st) => {
+          applyHomeStatePayload(st);
+          if (view === "home") renderHomeBrowser();
+        }).catch(() => {});
+      }
+    } catch {}
+  }
+
+  function runYoutubeHomeCommand(action, url = "") {
+    if (action === "open_external" && !isDesktopHomeSupported()) {
+      window.open(url || homeBrowser.url || "https://www.youtube.com/", "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (!isDesktopHomeSupported()) return;
+    try {
+      const ret = window.pywebview.api.youtube_home_command(action, url);
+      if (ret && typeof ret.then === "function") {
+        void ret.then((st) => {
+          applyHomeStatePayload(st);
+          if (view === "home") renderHomeBrowser();
+        }).catch(() => {});
+      }
+    } catch {}
+  }
+
+  window.__snapUpdateYoutubeHomeState = (nextState) => {
+    applyHomeStatePayload(nextState);
+    if (view === "home") renderHomeBrowser();
+  };
+
+  window.__snapHandleEmbeddedYoutubeVideo = (videoUrl) => {
+    const clean = String(videoUrl || "").trim();
+    if (!clean) return;
+    closeExplorer();
+    void loadAndStartLiveVideo(clean);
+  };
+
   function closeExplorer() {
     scrollPositions.set(view, grid.scrollTop);
+    syncYoutubeHomeBrowser(false);
     dialog.close();
   }
 
@@ -610,6 +779,16 @@
     for (const control of dialog.querySelectorAll("[data-tab]")) {
       control.setAttribute("aria-pressed", String(control.dataset.tab === tab));
     }
+    const isHome = view === "home";
+    grid.hidden = isHome;
+    if (homeTools) homeTools.hidden = !isHome;
+    if (homeStage) homeStage.hidden = !isHome;
+    if (isHome) {
+      renderHomeBrowser();
+      requestAnimationFrame(() => syncYoutubeHomeBrowser());
+    } else {
+      syncYoutubeHomeBrowser(false);
+    }
     refresh.disabled = busy || !channels.length;
     shelfTools.hidden = !isShelf;
     shelfFilter.hidden = shelf === "feed";
@@ -624,7 +803,8 @@
     for (const control of dialog.querySelectorAll("[data-view]")) {
       control.setAttribute("aria-pressed", String(control.dataset.view === view));
     }
-    status.textContent = (videoShelf || channelShelf) && !grid.children.length && shelfFilter.value.trim() ? tr("yt.explore.statusNoSavedMatch", "검색 조건에 맞는 저장 항목이 없습니다.") :
+    status.textContent = isHome ? "" :
+      (videoShelf || channelShelf) && !grid.children.length && shelfFilter.value.trim() ? tr("yt.explore.statusNoSavedMatch", "검색 조건에 맞는 저장 항목이 없습니다.") :
       channelShelf ? (grid.children.length ? tr("yt.explore.statusChannelsCount", "채널 {count}개", { count: grid.children.length }) : tr("yt.explore.statusNoChannels", "저장한 채널이 없습니다.")) :
       videoShelf ? (items.length ? tr("yt.explore.statusVideosCount", "영상 {count}개", { count: items.length }) : groupFilter ? tr("yt.explore.statusNoGroupVideos", "이 그룹에 저장된 영상이 없습니다.") : tr("yt.explore.statusNoSavedVideos", "영상 카드의 별을 눌러 저장하세요. 재생 중에는 더보기에서 저장할 수 있습니다.")) :
       view === "search" ? search.error || (search.loading ? tr("yt.explore.statusSearching", "YouTube 검색 중…") :
@@ -780,7 +960,8 @@
     }
   }
 
-  function switchView(next) {
+  function switchView(next, { userInitiated = false } = {}) {
+    if (userInitiated) autoHomeSwitchCanceled = true;
     const changed = view !== next;
     if (changed) {
       scrollPositions.set(view, grid.scrollTop);
@@ -790,6 +971,17 @@
     if (view === "favorites" || view === "subscriptions") updateChannelOptions();
     render();
     if (changed) grid.scrollTop = scrollPositions.get(view) || 0;
+    if (view === "home" && isDesktopHomeSupported()) {
+      try {
+        const ret = window.pywebview.api.get_youtube_home_state?.();
+        if (ret && typeof ret.then === "function") {
+          void ret.then((st) => {
+            applyHomeStatePayload(st);
+            if (view === "home") renderHomeBrowser();
+          }).catch(() => {});
+        }
+      } catch {}
+    }
     if (view === "favorites" && shelf === "feed") void lookup();
     if (view === "subscriptions") void checkAccount();
     if (view === "recent" && Date.now() - recentCheckedAt > 30000) {
@@ -810,7 +1002,7 @@
     }
     search.error = "";
     search.loading = true;
-    switchView("search");
+    switchView("search", { userInitiated: true });
     if (!append) {
       grid.scrollTop = 0;
       scrollPositions.set("search", 0);
@@ -950,6 +1142,10 @@
       account.connected = data.connected;
       account.channelName = data.channel_name || "";
       account.message = data.message || "";
+      if (persistedOauthConnected !== Boolean(data.connected)) {
+        persistedOauthConnected = Boolean(data.connected);
+        persist();
+      }
       if (view === "subscriptions") {
         updateChannelOptions();
         render();
@@ -979,6 +1175,8 @@
         account.message = "";
       } else {
         account.connected = account.pending = false;
+        persistedOauthConnected = false;
+        persist();
         clearSubscriptions();
         account.message = data.revoked ? "" :
           tr("yt.explore.accDisconnectedMsg", "앱에서 연결을 해제했습니다. Google 계정에서 앱 권한을 직접 제거할 수 있습니다.");
@@ -1016,7 +1214,37 @@
     select.value = subscriptions ? account.selected : selected;
   }
 
+  async function probeAccountForAutoHome() {
+    if (!isDesktopHomeSupported()) return;
+    try {
+      const homeRet = window.pywebview?.api?.get_youtube_home_state?.();
+      if (homeRet && typeof homeRet.then === "function") {
+        const st = await homeRet.catch(() => null);
+        applyHomeStatePayload(st);
+      }
+    } catch {}
+    if (!account.checked) {
+      try {
+        const data = await accountRequest("status");
+        if (typeof data?.configured === "boolean") {
+          account.checked = true;
+          account.configured = data.configured;
+          account.pending = Boolean(data.pending);
+          account.connected = Boolean(data.connected);
+          account.channelName = data.channel_name || "";
+          account.message = data.message || "";
+          persistedOauthConnected = account.connected;
+          persist();
+        }
+      } catch {}
+    }
+    if (dialog.open && !autoHomeSwitchCanceled && view !== "home" && hasYoutubeAccountSession()) {
+      switchView("home");
+    }
+  }
+
   function openLibrary(channel = null, restore = false) {
+    autoHomeSwitchCanceled = Boolean(channel?.key);
     if (!restore) {
       preview = channel?.key ? channel : null;
       selected = preview?.key || "";
@@ -1024,9 +1252,22 @@
       tab = "all";
       message = "";
     }
+    const isInitialOpen = !hasOpenedExplore;
+    hasOpenedExplore = true;
+    const preferHomeOnEntry = !channel?.key && isDesktopHomeSupported() && hasYoutubeAccountSession();
+    const targetView = channel?.key
+      ? "favorites"
+      : preferHomeOnEntry && (!restore || isInitialOpen)
+      ? "home"
+      : restore
+      ? view
+      : "favorites";
     if (!dialog.open) dialog.showModal();
-    switchView(restore ? view : "favorites");
-    if (restore) grid.scrollTop = scrollPositions.get(view) || 0;
+    switchView(targetView);
+    if (restore && view === targetView) grid.scrollTop = scrollPositions.get(view) || 0;
+    if (!channel?.key && (!restore || isInitialOpen)) {
+      void probeAccountForAutoHome();
+    }
   }
 
   function showProfile(trigger) {
@@ -1092,7 +1333,21 @@
     if (trigger) showProfile(trigger);
   });
   profile.onclick = () => showProfile(profile);
-  window.addEventListener("resize", () => { if (menu.matches(":popover-open")) menu.hidePopover(); });
+  window.addEventListener("resize", () => {
+    if (menu.matches(":popover-open")) menu.hidePopover();
+    if (dialog.open && view === "home") syncYoutubeHomeBrowser();
+  });
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => syncYoutubeHomeBrowser());
+  }
+  if (typeof ResizeObserver === "function" && homeStage) {
+    new ResizeObserver(() => {
+      if (dialog.open && view === "home") syncYoutubeHomeBrowser();
+    }).observe(homeStage);
+  }
+  for (const actionBtn of dialog.querySelectorAll("[data-home-action]")) {
+    actionBtn.onclick = () => runYoutubeHomeCommand(actionBtn.dataset.homeAction);
+  }
   document.getElementById("openChannelLibrary")?.addEventListener("click", () => {
     document.getElementById("playerOpenMenu")?.classList.add("hidden");
     document.getElementById("playerOpenMenuBtn")?.setAttribute("aria-expanded", "false");
@@ -1127,16 +1382,20 @@
   document.getElementById("openYoutubeAccountSettings")?.addEventListener("click", () => {
     closeSettingsModal();
     if (!dialog.open) dialog.showModal();
-    switchView("subscriptions");
+    switchView("subscriptions", { userInitiated: true });
   });
-  dialog.addEventListener("cancel", () => scrollPositions.set(view, grid.scrollTop));
+  dialog.addEventListener("close", () => syncYoutubeHomeBrowser(false));
+  dialog.addEventListener("cancel", () => {
+    scrollPositions.set(view, grid.scrollTop);
+    syncYoutubeHomeBrowser(false);
+  });
   dialog.addEventListener("click", event => {
     if (event.target === dialog) closeExplorer();
   });
   form.addEventListener("submit", event => { event.preventDefault(); void findVideos(); });
   more.addEventListener("click", () => void findVideos(true));
   for (const control of dialog.querySelectorAll("[data-view]")) {
-    control.onclick = () => switchView(control.dataset.view);
+    control.onclick = () => switchView(control.dataset.view, { userInitiated: true });
   }
   searchTools.addEventListener("change", () => { grid.scrollTop = 0; render(); });
   dialog.querySelector("[data-close]").onclick = closeExplorer;

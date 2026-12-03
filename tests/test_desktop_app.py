@@ -456,3 +456,94 @@ def test_launcher_changed_for_refresh_detection(monkeypatch) -> None:
         lambda req, timeout=0.45: _StatusResp(json.dumps({"runtime": {"launcher_restart_needed": False}})),
     )
     assert desktop_app._launcher_changed_for_refresh({"port": 4900}) is False
+
+
+def test_youtube_home_url_filter_and_rect_scaling() -> None:
+    """내장 YouTube 홈 웹뷰가 재생 영상 URL·허용 호스트·DPI 스케일링을 정확히 판별합니다."""
+    import desktop_app
+
+    # 1) 재생 URL 추출/정규화 및 일반 탐색 URL 제외
+    assert desktop_app._extract_playable_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&pp=ygUQ") == (
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    )
+    assert desktop_app._extract_playable_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=78s") == (
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=78s"
+    )
+    assert desktop_app._extract_playable_youtube_url("https://www.youtube.com/shorts/abcdefghijk") == (
+        "https://www.youtube.com/shorts/abcdefghijk"
+    )
+    assert desktop_app._extract_playable_youtube_url("https://youtu.be/abcdefghijk?t=12") == (
+        "https://www.youtube.com/watch?v=abcdefghijk&t=12"
+    )
+    assert desktop_app._extract_playable_youtube_url("https://www.youtube.com/") is None
+    assert desktop_app._extract_playable_youtube_url("https://www.youtube.com/feed/subscriptions") is None
+    assert desktop_app._extract_playable_youtube_url("https://www.youtube.com/@Fireship") is None
+    assert desktop_app._extract_playable_youtube_url("https://www.youtube.com/results?search_query=ai") is None
+    assert desktop_app._extract_playable_youtube_url("https://accounts.google.com/ServiceLogin") is None
+
+    # 2) 내장 웹뷰 허용 도메인 판별 (YouTube + Google 로그인만 허용, 외부 도메인 차단)
+    assert desktop_app._is_allowed_youtube_browser_url("https://www.youtube.com/") is True
+    assert desktop_app._is_allowed_youtube_browser_url("https://accounts.google.com/v3/signin") is True
+    assert desktop_app._is_allowed_youtube_browser_url("https://consent.youtube.com/") is True
+    assert desktop_app._is_allowed_youtube_browser_url("https://github.com/tlwh1/SnapPlayer") is False
+    assert desktop_app._is_allowed_youtube_browser_url("javascript:alert(1)") is False
+
+    # 3) DOM CSS 좌표 -> WinForms DPI 픽셀 좌표 변환 (150% 스케일 기준)
+    assert desktop_app._scale_dom_rect_to_client(
+        {"x": 100, "y": 80, "width": 800, "height": 500, "viewportWidth": 1280, "viewportHeight": 800},
+        1920,
+        1200,
+    ) == (150, 120, 1200, 750)
+    assert desktop_app._scale_dom_rect_to_client(
+        {"x": 0, "y": 0, "width": 20, "height": 20, "viewportWidth": 1280, "viewportHeight": 800},
+        1280,
+        800,
+    ) is None
+
+
+def test_youtube_home_dispatch_deduplicates_and_preserves_main_control_lookup(tmp_path: Path) -> None:
+    """메인 WebView2 탐색 시 자식 YouTube 컨트롤을 건너뛰고 재생 핸드오프를 중복 실행하지 않습니다."""
+    import threading
+    import desktop_app
+
+    session = desktop_app.DesktopAppSession(window_state_path=tmp_path / "win_state.json")
+
+    class _Ctrl:
+        def __init__(self, tag: str):
+            self.Tag = tag
+            self.CoreWebView2 = object()
+
+    class _Collection(list):
+        @property
+        def Count(self) -> int:
+            return len(self)
+
+    class _Native:
+        def __init__(self):
+            self.Controls = _Collection([
+                _Ctrl(desktop_app._YT_HOME_CONTROL_TAG),
+                _Ctrl("main"),
+            ])
+
+    found = session._find_main_webview_control(_Native())
+    assert found is not None and found.Tag == "main"
+
+    eval_scripts: list[str] = []
+    done = threading.Event()
+
+    class _Window:
+        def evaluate_js(self, script: str):
+            eval_scripts.append(script)
+            done.set()
+
+    session.window = _Window()
+    session._yt_home_visible = True
+    assert session._dispatch_youtube_home_video("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is True
+    # 0.45초 이내 동일 영상 중복 전달은 무시되어야 함
+    assert session._dispatch_youtube_home_video("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is True
+    assert session._dispatch_youtube_home_video("https://www.youtube.com/feed/subscriptions") is False
+    assert session._yt_home_visible is False
+    assert done.wait(timeout=2.0)
+    assert len(eval_scripts) == 1
+    assert "__snapHandleEmbeddedYoutubeVideo" in eval_scripts[0]
+    assert "dQw4w9WgXcQ" in eval_scripts[0]

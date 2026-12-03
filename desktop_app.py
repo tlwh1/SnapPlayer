@@ -13,7 +13,9 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import webbrowser
 from pathlib import Path
 from typing import Any, Optional
 
@@ -44,6 +46,235 @@ WINDOW_STATE_PATH = WEBVIEW_PROFILE_DIR / "window_state.json"
 DEFAULT_WIN_WIDTH = 1360
 DEFAULT_WIN_HEIGHT = 860
 MIN_WINDOW_SIZE = (1000, 660)
+
+_YT_BROWSER_HOME_URL = "https://www.youtube.com/"
+_YT_BROWSER_SUBS_URL = "https://www.youtube.com/feed/subscriptions"
+_YT_HOME_CONTROL_TAG = "snapplayer-yt-home-webview"
+_YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YT_HOME_ALLOWED_SUFFIXES = (
+    "youtube.com",
+    "youtu.be",
+    "google.com",
+    "googleapis.com",
+    "gstatic.com",
+    "googleusercontent.com",
+    "ggpht.com",
+    "ytimg.com",
+    "youtube-nocookie.com",
+)
+_YT_HOME_VIDEO_HOSTS = frozenset({
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+})
+
+
+def _extract_playable_youtube_url(raw_url: str) -> Optional[str]:
+    """YouTube 재생 대상 URL(/watch?v=, /shorts/, /live/, youtu.be/)을 판별해 정규화합니다."""
+    clean = str(raw_url or "").strip()
+    if not clean:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(clean)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host not in _YT_HOME_VIDEO_HOSTS:
+        return None
+
+    path_parts = [part for part in (parsed.path or "").split("/") if part]
+    query = urllib.parse.parse_qs(parsed.query or "")
+
+    video_id = ""
+    canonical_base = ""
+    if host == "youtu.be":
+        if path_parts and _YT_VIDEO_ID_RE.fullmatch(path_parts[0]):
+            video_id = path_parts[0]
+            canonical_base = f"https://www.youtube.com/watch?v={video_id}"
+    elif path_parts and path_parts[0] == "watch":
+        candidate = (query.get("v") or [""])[0].strip()
+        if _YT_VIDEO_ID_RE.fullmatch(candidate):
+            video_id = candidate
+            canonical_base = f"https://www.youtube.com/watch?v={video_id}"
+    elif len(path_parts) >= 2 and path_parts[0] in {"shorts", "live", "embed"}:
+        if _YT_VIDEO_ID_RE.fullmatch(path_parts[1]):
+            video_id = path_parts[1]
+            kind = "shorts" if path_parts[0] == "shorts" else "watch"
+            canonical_base = (
+                f"https://www.youtube.com/shorts/{video_id}"
+                if kind == "shorts"
+                else f"https://www.youtube.com/watch?v={video_id}"
+            )
+
+    if not video_id or not canonical_base:
+        return None
+
+    time_val = (query.get("t") or query.get("start") or [""])[0].strip()
+    if time_val:
+        sep = "&" if "?" in canonical_base else "?"
+        return f"{canonical_base}{sep}t={urllib.parse.quote(time_val, safe='')}"
+    return canonical_base
+
+
+def _is_allowed_youtube_browser_url(raw_url: str) -> bool:
+    """내장 YouTube 홈 WebView 안에서 직접 이동을 허용할 도메인인지 검사합니다."""
+    clean = str(raw_url or "").strip()
+    if not clean or clean.lower() == "about:blank":
+        return True
+    try:
+        parsed = urllib.parse.urlparse(clean)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    return any(host == suffix or host.endswith(f".{suffix}") for suffix in _YT_HOME_ALLOWED_SUFFIXES)
+
+
+def _scale_dom_rect_to_client(payload: Any, client_w: int, client_h: int) -> Optional[tuple[int, int, int, int]]:
+    """DOM CSS 좌표(getBoundingClientRect)를 WinForms 디바이스 픽셀 경계로 변환합니다."""
+    if not isinstance(payload, dict) or client_w <= 0 or client_h <= 0:
+        return None
+    try:
+        vw = float(payload.get("viewportWidth") or 0)
+        vh = float(payload.get("viewportHeight") or 0)
+        x = float(payload.get("x") or 0)
+        y = float(payload.get("y") or 0)
+        w = float(payload.get("width") or 0)
+        h = float(payload.get("height") or 0)
+    except (TypeError, ValueError):
+        return None
+    if vw <= 0 or vh <= 0 or w < 48 or h < 48:
+        return None
+    scale_x = client_w / vw
+    scale_y = client_h / vh
+    px = max(0, min(client_w, round(x * scale_x)))
+    py = max(0, min(client_h, round(y * scale_y)))
+    right = max(px, min(client_w, round((x + w) * scale_x)))
+    bottom = max(py, min(client_h, round((y + h) * scale_y)))
+    pw = right - px
+    ph = bottom - py
+    if pw < 48 or ph < 48:
+        return None
+    return (px, py, pw, ph)
+
+
+_YT_HOME_INJECT_JS = r"""
+(() => {
+  if (window.__snapYoutubeHomeHooked) return;
+  window.__snapYoutubeHomeHooked = true;
+
+  function post(payload) {
+    try {
+      window.chrome?.webview?.postMessage?.(payload);
+    } catch {}
+  }
+
+  function extractPlayableHref(rawHref) {
+    if (!rawHref) return "";
+    try {
+      const u = new URL(rawHref, location.origin);
+      const h = u.hostname.toLowerCase();
+      if (h === "youtu.be" && /^\/[A-Za-z0-9_-]{11}/.test(u.pathname)) return u.href;
+      if (!["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(h)) return "";
+      if (u.pathname === "/watch" && /^[A-Za-z0-9_-]{11}$/.test(u.searchParams.get("v") || "")) return u.href;
+      if (/^\/(shorts|live)\/[A-Za-z0-9_-]{11}/.test(u.pathname)) return u.href;
+    } catch {}
+    return "";
+  }
+
+  function stopStrayVideos() {
+    try {
+      document.querySelectorAll("video").forEach((v) => {
+        try { v.pause(); } catch {}
+      });
+    } catch {}
+  }
+
+  let lastNavSent = 0;
+  function sendNavState() {
+    const now = Date.now();
+    if (now - lastNavSent < 120) return;
+    lastNavSent = now;
+    const avatarBtn = document.querySelector("button#avatar-btn, #avatar-btn, ytd-topbar-menu-button-renderer img#img");
+    const hasSignInBtn = Boolean(document.querySelector('a[href*="accounts.google.com/ServiceLogin"], ytd-masthead a[href*="/signin"]'));
+    post({
+      type: "nav_state",
+      url: location.href,
+      title: document.title || "",
+      loggedIn: Boolean(avatarBtn) && !hasSignInBtn,
+    });
+  }
+
+  function handleVideoClick(evt) {
+    if (evt.button === 2) return;
+    const el = evt.target && evt.target.nodeType === 1 ? evt.target : evt.target?.parentElement;
+    if (!el || !el.closest) return;
+    if (el.closest("ytd-menu-renderer, ytd-thumbnail-overlay-toggle-button-renderer, ytd-toggle-button-renderer, [aria-haspopup]")) {
+      return;
+    }
+    const anchor = el.closest("a[href]");
+    if (!anchor) return;
+    const videoUrl = extractPlayableHref(anchor.getAttribute("href") || anchor.href);
+    if (!videoUrl) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    if (typeof evt.stopImmediatePropagation === "function") evt.stopImmediatePropagation();
+    stopStrayVideos();
+    post({ type: "open_video", url: videoUrl });
+  }
+
+  document.addEventListener("click", handleVideoClick, true);
+  document.addEventListener("auxclick", (evt) => {
+    if (evt.button === 1) handleVideoClick(evt);
+  }, true);
+
+  window.addEventListener("yt-navigate-start", (evt) => {
+    const raw = evt?.detail?.endpoint?.commandMetadata?.webCommandMetadata?.url || evt?.detail?.url || "";
+    const videoUrl = extractPlayableHref(raw);
+    if (!videoUrl) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    stopStrayVideos();
+    post({ type: "open_video", url: videoUrl });
+  }, true);
+
+  const origPushState = history.pushState;
+  history.pushState = function (stateArg, titleArg, urlArg) {
+    const videoUrl = urlArg ? extractPlayableHref(String(urlArg)) : "";
+    if (videoUrl) {
+      stopStrayVideos();
+      post({ type: "open_video", url: videoUrl });
+      return;
+    }
+    const out = origPushState.apply(this, arguments);
+    setTimeout(sendNavState, 60);
+    return out;
+  };
+
+  window.addEventListener("yt-navigate-finish", () => {
+    const videoUrl = extractPlayableHref(location.href);
+    if (videoUrl) {
+      stopStrayVideos();
+      post({ type: "open_video", url: videoUrl });
+      return;
+    }
+    setTimeout(sendNavState, 80);
+  });
+  window.addEventListener("popstate", () => setTimeout(sendNavState, 60));
+  document.addEventListener("DOMContentLoaded", () => {
+    setTimeout(sendNavState, 120);
+    setTimeout(sendNavState, 900);
+  });
+  window.addEventListener("load", () => setTimeout(sendNavState, 150));
+})();
+"""
 
 
 def _sanitize_normal_bounds(bounds: Any) -> Optional[tuple[int, int, int, int]]:
@@ -527,6 +758,27 @@ class DesktopAppSession:
         self._reload_window_state()
         self._state_saved_on_close = False
         self._split_save_ok = True
+        self._yt_home_lock = threading.Lock()
+        self._yt_home_ctrl: Any = None
+        self._yt_home_core: Any = None
+        self._yt_home_initializing = False
+        self._yt_home_ready = False
+        self._yt_home_visible = False
+        self._yt_home_pending_rect: Optional[dict[str, Any]] = None
+        self._yt_home_pending_url: Optional[str] = None
+        self._yt_home_last_video_url = ""
+        self._yt_home_last_video_at = 0.0
+        self._yt_home_state: dict[str, Any] = {
+            "supported": sys.platform == "win32",
+            "ready": False,
+            "visible": False,
+            "url": _YT_BROWSER_HOME_URL,
+            "title": "YouTube",
+            "canGoBack": False,
+            "canGoForward": False,
+            "loggedIn": False,
+            "error": "",
+        }
 
     def _reload_window_state(self) -> None:
         saved_window_state = load_window_state(self.window_state_path)
@@ -646,18 +898,32 @@ class DesktopAppSession:
 
         self._run_on_ui_thread(_apply)
 
+    def _find_main_webview_control(self, native: Any) -> Any:
+        """자식 YouTube 홈 웹뷰를 제외한 메인 앱 WebView2 컨트롤을 반환합니다."""
+        controls = getattr(native, "Controls", None)
+        if controls is None:
+            return None
+        for i in range(controls.Count):
+            ctrl = controls[i]
+            if str(getattr(ctrl, "Tag", "") or "") == _YT_HOME_CONTROL_TAG:
+                continue
+            if getattr(ctrl, "CoreWebView2", None) is not None or hasattr(ctrl, "Reload"):
+                return ctrl
+        return None
+
     def _focus_webview(self) -> None:
         def _focus(native: Any) -> None:
             try:
                 native.Activate()
-                # 부모 Form이 아닌 자식 WebView2 컨트롤만 앞으로/포커스(부모 Form 포커스 시 배경 가림 방지)
-                controls = getattr(native, "Controls", None)
-                if controls is not None:
-                    for i in range(controls.Count):
-                        ctrl = controls[i]
-                        ctrl.Visible = True
-                        ctrl.BringToFront()
-                        ctrl.Focus()
+                # 부모 Form이 아닌 메인 앱 WebView2 컨트롤만 앞으로/포커스(자식 YouTube 홈 웹뷰 제외)
+                ctrl = self._find_main_webview_control(native)
+                if ctrl is not None:
+                    ctrl.Visible = True
+                    ctrl.BringToFront()
+                    ctrl.Focus()
+                    yt_ctrl = self._yt_home_ctrl
+                    if yt_ctrl is not None and self._yt_home_visible:
+                        yt_ctrl.BringToFront()
             except Exception:
                 pass
 
@@ -675,34 +941,361 @@ class DesktopAppSession:
 
         def _hook(native: Any) -> None:
             try:
-                controls = getattr(native, "Controls", None)
-                if controls is None:
+                ctrl = self._find_main_webview_control(native)
+                if ctrl is None:
                     return
-                for i in range(controls.Count):
-                    ctrl = controls[i]
-                    core = getattr(ctrl, "CoreWebView2", None)
-                    if core is None:
-                        continue
+                core = getattr(ctrl, "CoreWebView2", None)
+                if core is None:
+                    return
 
-                    def _on_process_failed(_sender: Any, _args: Any) -> None:
-                        if self.allow_destroy or self._closing_started:
-                            return
+                def _on_process_failed(_sender: Any, _args: Any) -> None:
+                    if self.allow_destroy or self._closing_started:
+                        return
+                    try:
+                        ctrl.Reload()
+                    except Exception:
                         try:
-                            ctrl.Reload()
+                            self.window.load_url(target_url)
                         except Exception:
-                            try:
-                                self.window.load_url(target_url)
-                            except Exception:
-                                pass
+                            pass
 
-                    core.ProcessFailed += _on_process_failed
-                    ctrl.Visible = True
-                    ctrl.BringToFront()
-                    break
+                core.ProcessFailed += _on_process_failed
+                ctrl.Visible = True
+                ctrl.BringToFront()
             except Exception:
                 pass
 
         self._run_on_ui_thread(_hook)
+
+    def _push_youtube_home_state(self) -> None:
+        """현재 내장 YouTube 홈 브라우저 상태를 메인 UI JavaScript로 비동기 전달합니다."""
+        if self.window is None or self.allow_destroy or self._closing_started:
+            return
+        with self._yt_home_lock:
+            payload = dict(self._yt_home_state)
+        js = f"window.__snapUpdateYoutubeHomeState?.({json.dumps(payload, ensure_ascii=False)});"
+        threading.Thread(
+            target=lambda: self.window.evaluate_js(js) if self.window is not None else None,
+            daemon=True,
+            name="yt-home-state-push",
+        ).start()
+
+    def _dispatch_youtube_home_video(self, raw_url: str) -> bool:
+        """YouTube 웹 탐색 중 선택된 재생 URL을 중복 방지 후 SnapPlayer 플레이어로 넘깁니다."""
+        video_url = _extract_playable_youtube_url(raw_url)
+        if not video_url:
+            return False
+        now = time.monotonic()
+        with self._yt_home_lock:
+            if video_url == self._yt_home_last_video_url and (now - self._yt_home_last_video_at) < 0.45:
+                return True
+            self._yt_home_last_video_url = video_url
+            self._yt_home_last_video_at = now
+        self.sync_youtube_home_browser({"visible": False})
+        if self.window is not None and not self.allow_destroy and not self._closing_started:
+            js = f"window.__snapHandleEmbeddedYoutubeVideo?.({json.dumps(video_url, ensure_ascii=False)});"
+            threading.Thread(
+                target=lambda: self.window.evaluate_js(js) if self.window is not None else None,
+                daemon=True,
+                name="yt-home-open-video",
+            ).start()
+        return True
+
+    def _apply_youtube_home_bounds(self, native: Any) -> None:
+        """WinForms UI 스레드에서 자식 YouTube WebView2 좌표와 표시 여부를 갱신합니다."""
+        ctrl = self._yt_home_ctrl
+        if ctrl is None:
+            return
+        with self._yt_home_lock:
+            visible = bool(self._yt_home_visible)
+            pending_rect = dict(self._yt_home_pending_rect) if self._yt_home_pending_rect else None
+        if not visible or self._closing_started or self.allow_destroy:
+            ctrl.Visible = False
+            return
+        client = getattr(native, "ClientSize", None)
+        if client is None or pending_rect is None:
+            ctrl.Visible = False
+            return
+        bounds = _scale_dom_rect_to_client(pending_rect, int(client.Width), int(client.Height))
+        if bounds is None:
+            ctrl.Visible = False
+            return
+        px, py, pw, ph = bounds
+        ctrl.SetBounds(px, py, pw, ph)
+        ctrl.Visible = True
+        ctrl.BringToFront()
+
+    def _ensure_youtube_home_browser(self, native: Any) -> None:
+        """메인 WebView2와 동일한 UserDataFolder 환경을 공유하는 자식 YouTube WebView2를 초기화합니다."""
+        if sys.platform != "win32":
+            return
+        if self._yt_home_ctrl is not None or self._yt_home_initializing:
+            return
+        main_ctrl = self._find_main_webview_control(native)
+        main_core = getattr(main_ctrl, "CoreWebView2", None) if main_ctrl is not None else None
+        if main_core is None:
+            with self._yt_home_lock:
+                self._yt_home_state["error"] = "메인 WebView2 환경이 아직 준비되지 않았습니다."
+            return
+
+        self._yt_home_initializing = True
+        try:
+            import System.Drawing as Drawing  # type: ignore
+            import System.Windows.Forms as WinForms  # type: ignore
+            from Microsoft.Web.WebView2.WinForms import WebView2  # type: ignore
+            from System import Uri  # type: ignore
+
+            ctrl = WebView2()
+            ctrl.Tag = _YT_HOME_CONTROL_TAG
+            ctrl.Dock = getattr(WinForms.DockStyle, "None")
+            ctrl.Visible = False
+            ctrl.DefaultBackgroundColor = Drawing.Color.FromArgb(255, 11, 13, 18)
+            native.Controls.Add(ctrl)
+            self._yt_home_ctrl = ctrl
+
+            def _refresh_nav_flags(core: Any) -> None:
+                with self._yt_home_lock:
+                    src = str(getattr(core, "Source", "") or self._yt_home_state.get("url") or _YT_BROWSER_HOME_URL)
+                    title = str(getattr(core, "DocumentTitle", "") or self._yt_home_state.get("title") or "YouTube")
+                    if src and src != "about:blank":
+                        self._yt_home_state["url"] = src
+                    if title:
+                        self._yt_home_state["title"] = title
+                    self._yt_home_state["canGoBack"] = bool(getattr(core, "CanGoBack", False))
+                    self._yt_home_state["canGoForward"] = bool(getattr(core, "CanGoForward", False))
+                self._push_youtube_home_state()
+
+            def _on_ready(_sender: Any, args: Any) -> None:
+                self._yt_home_initializing = False
+                if not getattr(args, "IsSuccess", False):
+                    err = str(getattr(args, "InitializationException", "") or "WebView2 초기화 실패")
+                    with self._yt_home_lock:
+                        self._yt_home_state["error"] = err
+                        self._yt_home_state["ready"] = False
+                    self._push_youtube_home_state()
+                    return
+                core = ctrl.CoreWebView2
+                self._yt_home_core = core
+                settings = core.Settings
+                settings.IsScriptEnabled = True
+                settings.IsWebMessageEnabled = True
+                settings.AreDefaultScriptDialogsEnabled = True
+                settings.IsStatusBarEnabled = False
+                settings.AreDevToolsEnabled = False
+                settings.IsSwipeNavigationEnabled = True
+                settings.IsBuiltInErrorPageEnabled = True
+                core.AddScriptToExecuteOnDocumentCreatedAsync(_YT_HOME_INJECT_JS)
+
+                def _on_new_window(_s: Any, nw_args: Any) -> None:
+                    uri = str(nw_args.get_Uri() or "")
+                    nw_args.set_Handled(True)
+                    if self._dispatch_youtube_home_video(uri):
+                        return
+                    if _is_allowed_youtube_browser_url(uri):
+                        try:
+                            core.Navigate(uri)
+                        except Exception:
+                            pass
+                    elif uri.startswith(("https://", "http://")):
+                        try:
+                            webbrowser.open(uri)
+                        except Exception:
+                            pass
+
+                def _on_history_changed(_s: Any, _h_args: Any) -> None:
+                    src = str(getattr(core, "Source", "") or "")
+                    if _extract_playable_youtube_url(src):
+                        try:
+                            core.ExecuteScriptAsync("document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch {} });")
+                        except Exception:
+                            pass
+                        try:
+                            if getattr(core, "CanGoBack", False):
+                                core.GoBack()
+                            else:
+                                core.Navigate(_YT_BROWSER_HOME_URL)
+                        except Exception:
+                            pass
+                        self._dispatch_youtube_home_video(src)
+                        return
+                    _refresh_nav_flags(core)
+
+                def _on_title_changed(_s: Any, _t_args: Any) -> None:
+                    _refresh_nav_flags(core)
+
+                core.NewWindowRequested += _on_new_window
+                core.HistoryChanged += _on_history_changed
+                core.DocumentTitleChanged += _on_title_changed
+
+                with self._yt_home_lock:
+                    self._yt_home_ready = True
+                    self._yt_home_state["ready"] = True
+                    self._yt_home_state["error"] = ""
+                    target = self._yt_home_pending_url or _YT_BROWSER_HOME_URL
+                    self._yt_home_pending_url = None
+                self._apply_youtube_home_bounds(native)
+                try:
+                    core.Navigate(target)
+                except Exception:
+                    try:
+                        ctrl.Source = Uri(target)
+                    except Exception:
+                        pass
+                self._push_youtube_home_state()
+
+            def _on_nav_starting(_sender: Any, nav_args: Any) -> None:
+                uri = str(nav_args.get_Uri() or "")
+                if self._dispatch_youtube_home_video(uri):
+                    nav_args.set_Cancel(True)
+                    return
+                if not _is_allowed_youtube_browser_url(uri):
+                    nav_args.set_Cancel(True)
+                    if uri.startswith(("https://", "http://")):
+                        try:
+                            webbrowser.open(uri)
+                        except Exception:
+                            pass
+
+            def _on_nav_completed(_sender: Any, _nav_args: Any) -> None:
+                core = getattr(ctrl, "CoreWebView2", None)
+                if core is not None:
+                    _refresh_nav_flags(core)
+
+            def _on_web_message(_sender: Any, msg_args: Any) -> None:
+                try:
+                    raw = msg_args.get_WebMessageAsJson()
+                    data = json.loads(raw) if raw else None
+                    if isinstance(data, str):
+                        data = json.loads(data)
+                except Exception:
+                    return
+                if not isinstance(data, dict):
+                    return
+                msg_type = str(data.get("type") or "")
+                if msg_type == "open_video":
+                    self._dispatch_youtube_home_video(str(data.get("url") or ""))
+                elif msg_type == "nav_state":
+                    core = getattr(ctrl, "CoreWebView2", None)
+                    with self._yt_home_lock:
+                        url_val = str(data.get("url") or "")
+                        if url_val and not _extract_playable_youtube_url(url_val):
+                            self._yt_home_state["url"] = url_val
+                        title_val = str(data.get("title") or "")
+                        if title_val:
+                            self._yt_home_state["title"] = title_val
+                        if "loggedIn" in data:
+                            self._yt_home_state["loggedIn"] = bool(data.get("loggedIn"))
+                        if core is not None:
+                            self._yt_home_state["canGoBack"] = bool(getattr(core, "CanGoBack", False))
+                            self._yt_home_state["canGoForward"] = bool(getattr(core, "CanGoForward", False))
+                    self._push_youtube_home_state()
+
+            ctrl.CoreWebView2InitializationCompleted += _on_ready
+            ctrl.NavigationStarting += _on_nav_starting
+            ctrl.NavigationCompleted += _on_nav_completed
+            ctrl.WebMessageReceived += _on_web_message
+            ctrl.EnsureCoreWebView2Async(main_core.Environment)
+        except Exception as exc:
+            self._yt_home_initializing = False
+            with self._yt_home_lock:
+                self._yt_home_state["error"] = str(exc) or "WebView2 생성 실패"
+            self._push_youtube_home_state()
+
+    def sync_youtube_home_browser(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """내장 YouTube 홈 WebView2의 표시 여부·도킹 좌표·대상 URL을 동기화합니다."""
+        if sys.platform != "win32":
+            return {"supported": False, "ready": False, "visible": False}
+        data = payload if isinstance(payload, dict) else {}
+        visible = bool(data.get("visible"))
+        nav_url = str(data.get("navigateUrl") or "").strip()
+        if nav_url and not _is_allowed_youtube_browser_url(nav_url):
+            nav_url = ""
+
+        with self._yt_home_lock:
+            self._yt_home_visible = visible
+            self._yt_home_state["visible"] = visible
+            if visible and all(k in data for k in ("x", "y", "width", "height", "viewportWidth", "viewportHeight")):
+                self._yt_home_pending_rect = {
+                    "x": data.get("x"),
+                    "y": data.get("y"),
+                    "width": data.get("width"),
+                    "height": data.get("height"),
+                    "viewportWidth": data.get("viewportWidth"),
+                    "viewportHeight": data.get("viewportHeight"),
+                }
+            elif not visible:
+                self._yt_home_pending_rect = None
+            if nav_url:
+                self._yt_home_pending_url = nav_url
+
+        def _apply(native: Any) -> None:
+            if visible and self._yt_home_ctrl is None and not self._yt_home_initializing:
+                self._ensure_youtube_home_browser(native)
+            self._apply_youtube_home_bounds(native)
+            if visible and self._yt_home_ready and self._yt_home_core is not None:
+                with self._yt_home_lock:
+                    target = self._yt_home_pending_url
+                    self._yt_home_pending_url = None
+                if target:
+                    try:
+                        self._yt_home_core.Navigate(target)
+                    except Exception:
+                        pass
+
+        self._run_on_ui_thread(_apply)
+        return self.get_youtube_home_state()
+
+    def youtube_home_command(self, action: str, url: str = "") -> dict[str, Any]:
+        """내장 YouTube 홈 WebView2의 뒤로/앞으로/새로고침/이동 명령을 실행합니다."""
+        act = str(action or "").strip().lower()
+        target_url = str(url or "").strip()
+
+        if act == "open_external":
+            ext_url = target_url if _is_allowed_youtube_browser_url(target_url) else self._yt_home_state.get("url") or _YT_BROWSER_HOME_URL
+            try:
+                webbrowser.open(str(ext_url))
+            except Exception:
+                pass
+            return self.get_youtube_home_state()
+
+        def _exec(native: Any) -> None:
+            if self._yt_home_ctrl is None and not self._yt_home_initializing:
+                self._ensure_youtube_home_browser(native)
+            core = self._yt_home_core
+            if core is None:
+                if act == "home":
+                    with self._yt_home_lock:
+                        self._yt_home_pending_url = _YT_BROWSER_HOME_URL
+                elif act == "subscriptions":
+                    with self._yt_home_lock:
+                        self._yt_home_pending_url = _YT_BROWSER_SUBS_URL
+                elif act == "navigate" and _is_allowed_youtube_browser_url(target_url):
+                    with self._yt_home_lock:
+                        self._yt_home_pending_url = target_url
+                return
+            try:
+                if act == "back" and getattr(core, "CanGoBack", False):
+                    core.GoBack()
+                elif act == "forward" and getattr(core, "CanGoForward", False):
+                    core.GoForward()
+                elif act == "reload":
+                    core.Reload()
+                elif act == "home":
+                    core.Navigate(_YT_BROWSER_HOME_URL)
+                elif act == "subscriptions":
+                    core.Navigate(_YT_BROWSER_SUBS_URL)
+                elif act == "navigate" and target_url and _is_allowed_youtube_browser_url(target_url):
+                    if not self._dispatch_youtube_home_video(target_url):
+                        core.Navigate(target_url)
+            except Exception:
+                pass
+
+        self._run_on_ui_thread(_exec)
+        return self.get_youtube_home_state()
+
+    def get_youtube_home_state(self) -> dict[str, Any]:
+        with self._yt_home_lock:
+            return dict(self._yt_home_state)
 
     def _watch_takeover_or_server_exit(self) -> None:
         """새 인스턴스 인계 신호 또는 서버 외부 종료 감지 시 현재 창을 안전하게 자동 닫습니다."""
@@ -1137,6 +1730,7 @@ class DesktopAppSession:
             if self._closing_started:
                 return
             self._closing_started = True
+        self.sync_youtube_home_browser({"visible": False})
 
         environment_step = {
             "id": "environment",
@@ -1553,6 +2147,15 @@ class WindowBridge:
             return {"ok": True, "text": str(_read_clipboard_text() or "").strip()}
         except Exception:
             return {"ok": False, "text": ""}
+
+    def sync_youtube_home_browser(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        return self._session.sync_youtube_home_browser(payload)
+
+    def youtube_home_command(self, action: str, url: str = "") -> dict[str, Any]:
+        return self._session.youtube_home_command(action, url)
+
+    def get_youtube_home_state(self) -> dict[str, Any]:
+        return self._session.get_youtube_home_state()
 
     def request_app_close(self, split_saved: bool = True) -> dict[str, Any]:
         def close() -> None:

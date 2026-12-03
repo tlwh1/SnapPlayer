@@ -85,19 +85,40 @@ function makeNode(tagName, id = "") {
   return node;
 }
 
-function loadChannelLibraryHarness(fetchImpl) {
-  const storeMap = new Map();
+function loadChannelLibraryHarness(fetchImpl, { pywebviewApi = null, initialStorage = null } = {}) {
+  const storeMap = new Map(Object.entries(initialStorage || {}));
   const elementsById = new Map();
+  const playedPaths = [];
   for (const id of ["liveMediaMetaAvatar", "liveMediaMetaText", "openChannelLibrary", "openYoutubeExplore", "saveCurrentVideoFavorite", "openYoutubeAccountSettings"]) {
     elementsById.set(id, makeNode("button", id));
   }
 
   let dialogNode = null;
-  const viewButtons = ["favorites", "subscriptions", "recent", "search"].map((v) => {
+  const viewButtons = ["home", "favorites", "subscriptions", "recent", "search"].map((v) => {
     const b = makeNode("button");
     b.setAttribute("data-view", v);
     return b;
   });
+  const homeTools = makeNode("div");
+  const homeStage = makeNode("div");
+  homeStage.getBoundingClientRect = () => ({ left: 40, top: 120, width: 920, height: 560 });
+  const homeUrlEl = makeNode("span");
+  const homeFallback = makeNode("div");
+  const homeFallbackMsg = makeNode("p");
+  const homeActionButtons = ["back", "forward", "reload", "home", "subscriptions", "open_external"].map((act) => {
+    const b = makeNode("button");
+    b.setAttribute("data-home-action", act);
+    return b;
+  });
+  homeTools._registry = {
+    "[data-home-url]": [homeUrlEl],
+    '[data-home-action="back"]': [homeActionButtons[0]],
+    '[data-home-action="forward"]': [homeActionButtons[1]],
+  };
+  homeStage._registry = {
+    ".youtube-home-fallback": [homeFallback],
+    "[data-home-fallback-msg]": [homeFallbackMsg],
+  };
   const shelfButtons = ["videos", "channels", "feed"].map((s) => {
     const b = makeNode("button");
     b.setAttribute("data-shelf", s);
@@ -201,6 +222,9 @@ function loadChannelLibraryHarness(fetchImpl) {
             "[data-close]": [closeBtn],
             ".youtube-account-tools": [accountTools],
             ".youtube-search-footer": [searchFooter],
+            ".youtube-home-tools": [homeTools],
+            ".youtube-home-stage": [homeStage],
+            "[data-home-action]": homeActionButtons,
             "[data-view]": viewButtons,
             "[data-tab]": tabButtons,
             "[data-shelf]": shelfButtons,
@@ -214,7 +238,13 @@ function loadChannelLibraryHarness(fetchImpl) {
 
   const sandbox = {
     document,
-    window: { innerWidth: 1280, innerHeight: 800, addEventListener() {}, open() {} },
+    window: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener() {},
+      open() {},
+      ...(pywebviewApi ? { pywebview: { api: pywebviewApi } } : {}),
+    },
     localStorage: {
       getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
       setItem: (k, v) => storeMap.set(k, String(v)),
@@ -222,6 +252,8 @@ function loadChannelLibraryHarness(fetchImpl) {
     Option: function Option(text, value) { return { text, value: value ?? text }; },
     Image: function Image() { return { addEventListener() {} }; },
     MutationObserver: function MutationObserver() { return { observe() {}, disconnect() {} }; },
+    ResizeObserver: function ResizeObserver() { return { observe() {}, disconnect() {} }; },
+    requestAnimationFrame: (fn) => { fn(); return 1; },
     fetch: fetchImpl,
     setTimeout,
     clearTimeout,
@@ -235,7 +267,10 @@ function loadChannelLibraryHarness(fetchImpl) {
     formatClock: (sec) => `${Math.floor(Number(sec || 0) / 60)}:${String(Math.floor(Number(sec || 0) % 60)).padStart(2, "0")}`,
     formatCompactViewCount: (n) => `${n}회`,
     formatUploadTime: () => "방금 전",
-    loadAndStartLiveVideo: () => Promise.resolve(),
+    loadAndStartLiveVideo: (url) => {
+      playedPaths.push(url);
+      return Promise.resolve();
+    },
     isYouTubeUrl: (u) => String(u || "").includes("youtube.com"),
     extractYouTubeVideoIdClient: () => "abcDEF12345",
     recentMediaKey: (u) => `yt:${u}`,
@@ -254,6 +289,12 @@ function loadChannelLibraryHarness(fetchImpl) {
     dialogNode,
     elementsById,
     viewButtons,
+    homeTools,
+    homeStage,
+    homeUrlEl,
+    homeFallback,
+    homeFallbackMsg,
+    homeActionButtons,
     tabButtons,
     channelSelect,
     gridEl,
@@ -266,6 +307,8 @@ function loadChannelLibraryHarness(fetchImpl) {
     searchForm,
     statusEl,
     toasts,
+    playedPaths,
+    sandboxWindow: sandbox.window,
   };
 }
 
@@ -374,4 +417,76 @@ test("subscriptions view fetches all channels in one batch subscription-feed cal
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(harness.gridEl.children.length, 1);
   assert.equal(calls.filter((c) => c.url === "/api/youtube-account/subscription-feed").length, 1);
+});
+
+test("connected account opens embedded YouTube Home tab first, syncs bounds, and hands clicked video to SnapPlayer", async () => {
+  const bridgeCalls = [];
+  const bridgeCommands = [];
+  const homeState = {
+    supported: true,
+    ready: true,
+    visible: false,
+    url: "https://www.youtube.com/",
+    title: "YouTube",
+    canGoBack: false,
+    canGoForward: false,
+    loggedIn: false,
+    error: "",
+  };
+  const pywebviewApi = {
+    async get_youtube_home_state() {
+      return { ...homeState };
+    },
+    async sync_youtube_home_browser(payload) {
+      bridgeCalls.push(payload);
+      homeState.visible = Boolean(payload?.visible);
+      return { ...homeState };
+    },
+    async youtube_home_command(action, url) {
+      bridgeCommands.push({ action, url });
+      return { ...homeState, url: action === "subscriptions" ? "https://www.youtube.com/feed/subscriptions" : homeState.url };
+    },
+  };
+
+  const harness = loadChannelLibraryHarness(
+    async (url) => {
+      if (String(url) === "/api/youtube-account/status") {
+        return { ok: true, async json() { return { configured: true, connected: true, pending: false, message: "", channel_name: "Tester" }; } };
+      }
+      return { ok: true, async json() { return { items: [], entries: [] }; } };
+    },
+    { pywebviewApi }
+  );
+
+  // 1) 계정 연결 상태에서 탐색 열기 시 자동으로 '홈' 탭 진입 및 WebView2 도킹 좌표 동기화
+  harness.elementsById.get("openYoutubeExplore").listeners.get("click")[0]();
+  await new Promise((r) => setTimeout(r, 25));
+
+  const homeBtn = harness.viewButtons.find((b) => b.dataset.view === "home");
+  assert.equal(homeBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(harness.homeTools.hidden, false);
+  assert.equal(harness.homeStage.hidden, false);
+  assert.equal(harness.gridEl.hidden, true);
+  assert.equal(harness.homeFallback.hidden, true);
+  assert.ok(bridgeCalls.some((p) => p.visible === true && p.width === 920 && p.height === 560));
+
+  // 2) 홈 내비게이션 버튼 동작 및 즐겨찾기 탭 전환 시 자식 WebView2 숨김 처리
+  const subsCmdBtn = harness.homeActionButtons.find((b) => b.dataset.homeAction === "subscriptions");
+  subsCmdBtn.onclick();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(bridgeCommands[0], { action: "subscriptions", url: "" });
+
+  const favBtn = harness.viewButtons.find((b) => b.dataset.view === "favorites");
+  favBtn.onclick();
+  assert.equal(harness.homeStage.hidden, true);
+  assert.equal(harness.gridEl.hidden, false);
+  assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, false);
+
+  // 3) 다시 홈 탭에서 유튜브 영상 클릭 콜백 시 탐색 창 닫고 SnapPlayer 플레이어로 즉시 재생
+  homeBtn.onclick();
+  assert.equal(harness.dialogNode.open, true);
+  harness.sandboxWindow.__snapHandleEmbeddedYoutubeVideo("https://www.youtube.com/watch?v=abc12345678");
+  assert.equal(harness.dialogNode.open, false);
+  assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, false);
+  assert.deepEqual(harness.playedPaths, ["https://www.youtube.com/watch?v=abc12345678"]);
 });
