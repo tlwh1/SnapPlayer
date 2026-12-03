@@ -90,16 +90,16 @@
     const labelSpan = openExploreBtn.querySelector("span");
     const hasLoadedVideo = Boolean(typeof state !== "undefined" && state?.liveVideoPath);
     if (active) {
-      if (labelSpan) {
-        labelSpan.textContent = hasLoadedVideo
-          ? tr("yt.explore.backToVideo", "← 영상으로")
-          : tr("yt.explore.backToPlayer", "← 플레이어");
-      }
+      const nextText = hasLoadedVideo
+        ? tr("yt.explore.videoLabel", "영상으로")
+        : tr("yt.explore.playerLabel", "플레이어");
+      if (labelSpan) labelSpan.textContent = nextText;
+      openExploreBtn.setAttribute("aria-label", nextText);
       openExploreBtn.title = tr("yt.explore.backToPlayerTitle", "플레이어 화면으로 돌아가기");
     } else {
-      if (labelSpan) {
-        labelSpan.textContent = tr("topbar.ytExplore", "YouTube 홈");
-      }
+      const nextText = tr("topbar.ytExplore", "YouTube 홈");
+      if (labelSpan) labelSpan.textContent = nextText;
+      openExploreBtn.setAttribute("aria-label", nextText);
       openExploreBtn.title = tr("topbar.ytExploreTitle", "YouTube 홈 열기 / 플레이어 전환");
     }
     const backPlayerBtn = youtubeHomeView?.querySelector('[data-home-action="player"]');

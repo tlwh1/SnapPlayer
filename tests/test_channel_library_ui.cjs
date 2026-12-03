@@ -309,12 +309,13 @@ test("inline YouTube Home stage toggles with player, hides on overlays, plays cl
   assert.deepEqual(h.playedPaths, ["https://www.youtube.com/watch?v=abc12345678"]);
   assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, false);
 
-  // 5) 시청 중 상단 'YouTube 홈' 버튼 클릭 시 영상 일시정지 후 이전 탐색 화면 복귀, '← 영상으로' 복귀 시 이어재생
+  // 5) 시청 중 상단 'YouTube 홈' 버튼 클릭 시 영상 일시정지 후 이전 탐색 화면 복귀, '영상으로' 복귀 시 이어재생
   h.liveVideo.paused = false;
   h.openExploreBtn.onclick();
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
   assert.equal(h.liveVideo.paused, true);
-  assert.equal(h.openExploreLabel.textContent, "← 영상으로");
+  assert.equal(h.openExploreLabel.textContent, "영상으로");
+  assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
 
   const backToPlayerBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "player");
   backToPlayerBtn.onclick();

@@ -94,9 +94,18 @@
 }
 
 .youtube-explore-btn[aria-pressed="true"] {
-  background: var(--surface-3);
+  background: rgb(var(--accent-500-rgb) / 0.14);
   border-color: rgb(var(--accent-400-rgb) / 0.65);
   color: var(--gray-0);
+}
+
+.youtube-explore-btn[aria-pressed="true"]:hover:enabled {
+  background: rgb(var(--accent-500-rgb) / 0.22);
+}
+
+.youtube-explore-btn[aria-pressed="true"] .youtube-play-mark,
+.youtube-explore-btn:not([aria-pressed="true"]) .player-return-mark {
+  display: none;
 }
 
 .youtube-play-mark {
@@ -117,6 +126,26 @@
   border: 3px solid transparent;
   border-right: 0;
   border-left: 5px solid var(--gray-0);
+}
+
+.player-return-mark {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--accent-500);
+}
+
+.player-return-mark::after {
+  content: "";
+  width: 0;
+  height: 0;
+  margin-left: 1.5px;
+  border: 3.5px solid transparent;
+  border-right: 0;
+  border-left: 5.5px solid var(--gray-0);
 }
 
 @media (max-width: 1250px) {
