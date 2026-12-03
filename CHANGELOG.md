@@ -8,9 +8,13 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 ## [0.5.3] - 2026-12-03
 
 ### 추가 · 개선 (Added & Improved)
+- **다운로드 · 내보내기**: 자막 저장과 영상 병합을 시작하면 작업 목록에서 대기·처리 상태와 결과를 확인할 수 있습니다. `더보기`와 `내보내기`에서 목록을 다시 열어 데스크톱 앱은 저장 폴더를 열고, 브라우저는 파일을 다운로드할 수 있습니다.
 - **인라인 `YouTube 홈 ↔ 자막 플레이어` 단일 스테이지 융합 및 내장 WebView2 실탐색** ([`desktop_app.py`](desktop_app.py), [`ui/index.html`](ui/index.html), [`ui/channel-library.css`](ui/channel-library.css), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js), [`tests/test_desktop_app.py`](tests/test_desktop_app.py), [`tests/test_channel_library_ui.cjs`](tests/test_channel_library_ui.cjs)):
   - 별도 `YouTube 탐색` 모달(`dialog.channel-library`)을 폐지하고, 메인 플레이어 스테이지(`#playerGrid`) 내부에서 실제 `youtube.com` 피드·검색 탐색(`#youtubeHomeView`)과 AI 자막 플레이어가 한 화면으로 전환되도록 통합했습니다.
-  - 메인 `WebView2`와 동일 `UserDataFolder`(`data/webview_profile`)를 공유하는 자식 `WebView2` 컨트롤(`sync_youtube_home_browser`)과 SPA·링크 클릭 가로채기(`NavigationStarting` + `HistoryChanged` + `NewWindowRequested`)를 구현해, YouTube에서 영상 클릭 시 즉시 SnapPlayer 플레이어로 재생되고 상단 `YouTube 홈` 버튼·`Alt+←`·마우스 뒤로가기(`button 3`)로 직전 스크롤·검색 위치로 복귀할 수 있습니다.
+  - 메인 `WebView2`와 동일 `UserDataFolder`(`data/webview_profile`)를 공유하는 자식 `WebView2`에서 YouTube 자체 플레이어로 시청할 수 있습니다. 일반 영상은 `AI 자막으로 이어보기`와 `YouTube에서 이어보기`로 재생 위치와 재생·일시정지 상태를 이어받습니다.
+  - YouTube 자체 전체화면은 현재 모니터를 채우며, 전체화면 해제 시 SnapPlayer 창의 이전 크기와 위치로 돌아옵니다.
+  - YouTube 와이드 모드에서 영상 양옆의 앰비언트 조명을 숨깁니다. 광고 브레이크 요청에는 파싱 가능한 빈 JSON을 반환해 본영상 시작이 빈 응답 오류로 지연되는 경로를 줄입니다.
+  - 내장 YouTube에서 본영상 재생 정보와 초기 플레이어 설정의 광고 슬롯 및 광고 전용 요청을 필터링합니다. 재생기에 남은 광고는 건너뛰고, 버튼이 없는 경우 본영상과 분리된 광고 타임라인만 끝으로 이동합니다.
   - 상단 모드 전환 버튼(`#openYoutubeExplore`)이 플레이어 모드에서는 빨간 YouTube 아이콘, YouTube 모드에서는 심플한 파란 원형 재생 아이콘(`.player-return-mark`)으로 대칭 토글되도록 개선하고, 채널 프로필 메뉴에서도 인앱 탐색(`SnapPlayer에서 채널 열기`)을 지원합니다.
   - 상단 드롭다운·모달이 열릴 때 `.youtube-home-stage` 내측 경계(`clientLeft`/`clientTop`)에 맞춰 자식 `WebView2`를 정렬하고 무손실 PNG `CapturePreviewAsync` 스냅샷(`.youtube-home-snapshot`)을 배경에 유지해 경계선 깜빡임이나 흐림 없이 팝업이 겹치도록 개선했습니다.
   - **설정 → 일반 → 시작 화면**(`플레이어 대기 화면 (기본값)` / `YouTube 홈 화면`)과 빈 화면 1클릭 `[YouTube 홈]` 버튼(`#emptyYoutubeBtn`), 내장 WebView2 Google 로그인 시 Windows 보안 패스키(WebAuthn) 팝업 오류 회피 가드(`disableEmbeddedPasskeys`)를 추가했습니다.
@@ -22,6 +26,13 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
   - [`ui/app.js`](ui/app.js)에서 YouTube 트랙 선택·모달 확정·공식 더빙 오디오 전환·세션 교체 진입점(`loadAndStartLiveVideo`)을 독립 [`ui/modules/media-session.js`](ui/modules/media-session.js) 모듈로 분리했습니다.
 
 ### 수정 (Fixed)
+- **내장 YouTube 모드 재생 지연 병목 및 초기 SABR 강제 대기(2~4초) 해결** ([`desktop_app.py`](desktop_app.py), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`tests/test_channel_library_ui.cjs`](tests/test_channel_library_ui.cjs), [`tests/test_desktop_app.py`](tests/test_desktop_app.py)):
+  - **응답·스트림·DOM·IPC 오버헤드 제거**: `Response.json()`/`text()` 직통 고속 경로와 무변경 문서 원본 바이트 직통 전달, `/get_watch` 배열 정규식 점프 스캔·`multipart/mixed` 파트 단위 즉시 방출, `XHR.responseText` 원문 캐싱, 일반 재생 중 `#movie_player` `class` 감시 분리 및 live `HTMLCollection` 기반 O(1) 알림 감시, 호스트(`_push_youtube_home_state` 동일 리비전 중복 푸시 차단)·UI(`syncYoutubeHomeBrowser` 동일 페이로드 생략) 중복 IPC 억제를 적용했습니다.
+  - **SABR 초기 재생 2~4초 지연 복구**: 광고 필터 사용 시 첫 SABR 미디어 요청(`googlevideo.com/videoplayback?rn=1`)이 128B `backoffTimeMs` 스톨을 반환해 본영상 시작이 지연되던 문제를 `/instream/ad_status.js` 200 응답(`window.google_ad_status = 1;`)과 `installSabrDelayRecovery()`(`onSnackbarMessage` 감지 즉시 `eAFgAQ` 등 폴백으로 재요청하며, 라이브·로그인 필요·CAPTCHA·Premium·무필터 재시도는 제외)로 해결했습니다.
+- **작업 트리 심층 리뷰 후속 수정**
+  - 실시간 자막 교정을 겹치는 인식 구간에서 보호하고, SQLite와 포터블 백업에 문장별 언어와 교정 상태를 보존합니다. 장편 자막 복원은 저장한 목록을 그대로 읽으며, 더빙 축약은 문장에 지정된 원어를 우선합니다.
+  - 같은 제목의 서로 다른 영상과 병렬 병합에 별도 경로를 사용합니다. 새 내보내기 다운로드는 재생 세션이나 앱을 종료해도 보존 기간 내에 다시 받을 수 있고, 새로고침 중 완료를 확인하지 못한 작업은 목록에 표시합니다.
+  - YouTube의 이전 화면 알림을 무시하고, 역방향 이어보기는 탐색·재생이 실제 적용된 뒤 완료합니다. 내장 브라우저가 실패하면 다시 열 수 있고, 광고 필터는 재생 응답을 스트림으로 읽는 경우에도 작동합니다.
 - **v0.5.2 리뷰 후속 P1·P2 및 다국어·런처 정밀 보완** ([`core/service/live/state_persistence.py`](core/service/live/state_persistence.py), [`core/service/live_player_service.py`](core/service/live_player_service.py), [`api/routers/player.py`](api/routers/player.py), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js), [`core/infra/translation/quantity_check.py`](core/infra/translation/quantity_check.py), [`core/infra/tts/pronunciation_ko.py`](core/infra/tts/pronunciation_ko.py), [`core/infra/translation/language_profiles.py`](core/infra/translation/language_profiles.py), [`start_snapplayer.bat`](start_snapplayer.bat)):
   - **P1**: 재처리 세션에서 자동저장 전 첫 수동 편집(`patch_segments`) 시에도 기존 `base_key` 사용자 교정본을 덮어쓰지 않도록 리비전 키(`_pinned_revision_key`)를 고정하고, 다른 출력 언어에서 과거 교정본을 이어볼 때 저장 `target_lang`(`_restored_target_lang`)이 변질되지 않도록 보존했습니다.
   - **P2**: 일본어·중국어(`ja`/`zh`) 출력 환경에서도 로컬 번역 모델 없이 기존 한/영 `.smi`/`.srt` 사이드카가 즉시 동작하도록 세션 전용 `sourceLangOverride`/`targetLangOverride` 및 `.smi` 이중 자막 자동 재파싱을 적용했습니다.

@@ -30,6 +30,12 @@
 
 ---
 
+## YouTube 광고 · 재생 지연 회귀 대응
+
+내장 YouTube에서 광고 영상이나 검은 광고 대기 화면이 다시 나오거나, 건너뛰기가 실패하거나, 광고 필터 사용 시 본영상 시작까지 2~4초 이상 지연·버퍼링 스톨이 발생하거나, 광고 필터 변경 뒤 본영상 재생이 멈추면 [`snapplayer-youtube-ad-triage`](.agents/skills/snapplayer-youtube-ad-triage/SKILL.md)를 먼저 읽고 적용합니다.
+
+---
+
 ## 개발자 전용 로컬 관제 대시보드 (배포본 미포함)
 
 - **원클릭 실행**: [`open_dev_dashboard.bat`](open_dev_dashboard.bat) (`http://127.0.0.1:4988/`, 외부 `Origin` 차단, 1화면 무스크롤 요약 + 아코디언 상세 펼치기)
