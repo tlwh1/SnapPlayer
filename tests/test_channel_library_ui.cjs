@@ -489,4 +489,46 @@ test("connected account opens embedded YouTube Home tab first, syncs bounds, and
   assert.equal(harness.dialogNode.open, false);
   assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, false);
   assert.deepEqual(harness.playedPaths, ["https://www.youtube.com/watch?v=abc12345678"]);
+
+  // 4) CSS가 .youtube-home-stage 를 flex: 0 0 auto 로 누르지 않고 전체 높이를 채우는지 검증
+  const css = fs.readFileSync(path.join(__dirname, "..", "ui", "channel-library.css"), "utf8");
+  assert.match(css, /\.channel-library > :not\(\.channel-library-grid\):not\(\.youtube-home-stage\)/);
+  assert.match(css, /\.youtube-home-stage\s*\{[\s\S]*?flex:\s*1 1 0%/);
+
+  // 5) desktop_app.py 의 내장 패스키 차단 주입 스크립트가 PublicKeyCredential / publicKey 호출을 막는지 실행 검증
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const injectMatch = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/);
+  assert.ok(injectMatch);
+  function FakeContainer() {}
+  let passwordDelegated = false;
+  FakeContainer.prototype.get = async (opts) => {
+    passwordDelegated = Boolean(opts?.password);
+    return { id: "pw" };
+  };
+  FakeContainer.prototype.create = async () => ({ id: "pw-created" });
+  const fakeCreds = new FakeContainer();
+  const injectSandbox = {
+    window: {
+      PublicKeyCredential: {
+        isUserVerifyingPlatformAuthenticatorAvailable: async () => true,
+        isConditionalMediationAvailable: async () => true,
+        getClientCapabilities: async () => ({ passkeyPlatformAuthenticator: true }),
+      },
+      CredentialsContainer: FakeContainer,
+      addEventListener() {},
+    },
+    navigator: { credentials: fakeCreds },
+    location: { origin: "https://accounts.google.com", hostname: "accounts.google.com", href: "https://accounts.google.com/v3/signin" },
+    document: { addEventListener() {}, querySelectorAll: () => [] },
+    history: { pushState() {} },
+    DOMException,
+    URL,
+    setTimeout,
+  };
+  vm.runInNewContext(injectMatch[1], injectSandbox, { filename: "yt-home-inject.js" });
+  assert.equal(await injectSandbox.window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(), false);
+  assert.equal(await injectSandbox.window.PublicKeyCredential.isConditionalMediationAvailable(), false);
+  await assert.rejects(() => fakeCreds.get({ publicKey: { challenge: new Uint8Array(8) } }), { name: "NotSupportedError" });
+  await fakeCreds.get({ password: true });
+  assert.equal(passwordDelegated, true);
 });

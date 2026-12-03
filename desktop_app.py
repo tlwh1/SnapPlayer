@@ -55,12 +55,16 @@ _YT_HOME_ALLOWED_SUFFIXES = (
     "youtube.com",
     "youtu.be",
     "google.com",
+    "google.co.kr",
+    "google.co.jp",
+    "google.co.uk",
     "googleapis.com",
     "gstatic.com",
     "googleusercontent.com",
     "ggpht.com",
     "ytimg.com",
     "youtube-nocookie.com",
+    "withyoutube.com",
 )
 _YT_HOME_VIDEO_HOSTS = frozenset({
     "youtube.com",
@@ -170,6 +174,83 @@ _YT_HOME_INJECT_JS = r"""
   if (window.__snapYoutubeHomeHooked) return;
   window.__snapYoutubeHomeHooked = true;
 
+  function disableEmbeddedPasskeys() {
+    try {
+      const pkc = window.PublicKeyCredential;
+      if (pkc) {
+        try {
+          Object.defineProperty(pkc, "isUserVerifyingPlatformAuthenticatorAvailable", {
+            configurable: true,
+            value: () => Promise.resolve(false),
+          });
+        } catch {
+          try { pkc.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false); } catch {}
+        }
+        try {
+          Object.defineProperty(pkc, "isConditionalMediationAvailable", {
+            configurable: true,
+            value: () => Promise.resolve(false),
+          });
+        } catch {
+          try { pkc.isConditionalMediationAvailable = () => Promise.resolve(false); } catch {}
+        }
+        if (typeof pkc.getClientCapabilities === "function") {
+          try {
+            Object.defineProperty(pkc, "getClientCapabilities", {
+              configurable: true,
+              value: () => Promise.resolve({}),
+            });
+          } catch {
+            try { pkc.getClientCapabilities = () => Promise.resolve({}); } catch {}
+          }
+        }
+      }
+    } catch {}
+
+    const rejectPasskey = () =>
+      Promise.reject(new DOMException("Passkey is disabled in embedded browser.", "NotSupportedError"));
+
+    try {
+      const proto = window.CredentialsContainer?.prototype;
+      const targets = [proto, navigator?.credentials].filter(Boolean);
+      for (const target of targets) {
+        if (typeof target.get === "function" && !target.get.__snapWrapped) {
+          const origGet = target.get;
+          const wrappedGet = function (options) {
+            if (options && typeof options === "object" && "publicKey" in options && options.publicKey) {
+              return rejectPasskey();
+            }
+            return origGet.apply(this, arguments);
+          };
+          wrappedGet.__snapWrapped = true;
+          try {
+            Object.defineProperty(target, "get", { configurable: true, writable: true, value: wrappedGet });
+          } catch {
+            try { target.get = wrappedGet; } catch {}
+          }
+        }
+        if (typeof target.create === "function" && !target.create.__snapWrapped) {
+          const origCreate = target.create;
+          const wrappedCreate = function (options) {
+            if (options && typeof options === "object" && "publicKey" in options && options.publicKey) {
+              return rejectPasskey();
+            }
+            return origCreate.apply(this, arguments);
+          };
+          wrappedCreate.__snapWrapped = true;
+          try {
+            Object.defineProperty(target, "create", { configurable: true, writable: true, value: wrappedCreate });
+          } catch {
+            try { target.create = wrappedCreate; } catch {}
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 내장 WebView2의 Windows 보안(WebAuthn/Passkey) 팝업 오류 방지를 위해 즉시 적용
+  disableEmbeddedPasskeys();
+
   function post(payload) {
     try {
       window.chrome?.webview?.postMessage?.(payload);
@@ -202,14 +283,22 @@ _YT_HOME_INJECT_JS = r"""
     const now = Date.now();
     if (now - lastNavSent < 120) return;
     lastNavSent = now;
-    const avatarBtn = document.querySelector("button#avatar-btn, #avatar-btn, ytd-topbar-menu-button-renderer img#img");
-    const hasSignInBtn = Boolean(document.querySelector('a[href*="accounts.google.com/ServiceLogin"], ytd-masthead a[href*="/signin"]'));
-    post({
+    const isYtHost = /(^|\.)youtube\.com$/i.test(location.hostname || "");
+    const payload = {
       type: "nav_state",
       url: location.href,
       title: document.title || "",
-      loggedIn: Boolean(avatarBtn) && !hasSignInBtn,
-    });
+    };
+    if (isYtHost) {
+      const avatarBtn = document.querySelector("button#avatar-btn, #avatar-btn, ytd-topbar-menu-button-renderer img#img");
+      const hasSignInBtn = Boolean(document.querySelector('a[href*="accounts.google.com/ServiceLogin"], ytd-masthead a[href*="/signin"]'));
+      if (avatarBtn && !hasSignInBtn) {
+        payload.loggedIn = true;
+      } else if (hasSignInBtn && !avatarBtn) {
+        payload.loggedIn = false;
+      }
+    }
+    post(payload);
   }
 
   function handleVideoClick(evt) {
@@ -1084,6 +1173,11 @@ class DesktopAppSession:
                 settings.AreDevToolsEnabled = False
                 settings.IsSwipeNavigationEnabled = True
                 settings.IsBuiltInErrorPageEnabled = True
+                for opt_name in ("IsPasswordAutosaveEnabled", "IsGeneralAutofillEnabled"):
+                    try:
+                        setattr(settings, opt_name, True)
+                    except Exception:
+                        pass
                 core.AddScriptToExecuteOnDocumentCreatedAsync(_YT_HOME_INJECT_JS)
 
                 def _on_new_window(_s: Any, nw_args: Any) -> None:

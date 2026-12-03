@@ -113,7 +113,7 @@
 }
 
 .channel-library[open] { display: flex; flex-direction: column; }
-.channel-library > :not(.channel-library-grid) { flex: 0 0 auto; }
+.channel-library > :not(.channel-library-grid):not(.youtube-home-stage) { flex: 0 0 auto; }
 .channel-library::backdrop { background: rgb(var(--gray-1000-rgb) / 0.5); }
 
 .channel-library header, .channel-library-tools, .channel-library-tabs {
@@ -478,8 +478,8 @@
 }
 .youtube-home-stage {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 260px;
+  flex: 1 1 0%;
+  min-height: 220px;
   margin-top: 4px;
   border: 1px solid var(--explore-rule);
   border-radius: var(--r-md);

@@ -167,6 +167,7 @@
   const homeTools = dialog.querySelector(".youtube-home-tools");
   const homeStage = dialog.querySelector(".youtube-home-stage");
   const homeUrlEl = homeTools?.querySelector("[data-home-url]") || null;
+  const homeTipEl = homeTools?.querySelector(".youtube-home-tip") || null;
   const homeFallback = homeStage?.querySelector(".youtube-home-fallback") || null;
   const homeFallbackMsg = homeStage?.querySelector("[data-home-fallback-msg]") || null;
   const form = dialog.querySelector("form");
@@ -236,8 +237,8 @@
     if ("canGoForward" in nextState) homeBrowser.canGoForward = Boolean(nextState.canGoForward);
     if ("loggedIn" in nextState) {
       homeBrowser.loggedIn = Boolean(nextState.loggedIn);
-      if (homeBrowser.loggedIn && !persistedHomeLoggedIn) {
-        persistedHomeLoggedIn = true;
+      if (homeBrowser.loggedIn !== persistedHomeLoggedIn) {
+        persistedHomeLoggedIn = homeBrowser.loggedIn;
         persist();
       }
     }
@@ -248,6 +249,15 @@
     if (homeUrlEl) {
       homeUrlEl.textContent = homeBrowser.url || "https://www.youtube.com/";
       homeUrlEl.title = homeBrowser.title ? `${homeBrowser.title}\n${homeBrowser.url}` : homeBrowser.url;
+    }
+    if (homeTipEl) {
+      const curUrl = String(homeBrowser.url || "");
+      const isAuthFlow = /accounts\.(google|youtube)\./i.test(curUrl);
+      homeTipEl.textContent = isAuthFlow
+        ? tr("yt.explore.homeAuthTip", "패스키 오류 없이 비밀번호·2단계 인증으로 로그인하세요")
+        : !homeBrowser.loggedIn
+        ? tr("yt.explore.homeLoginHint", "내장 브라우저에 한 번 로그인하면 계정이 유지됩니다 (구독 연동과 별개)")
+        : tr("yt.explore.homeClickPlayTip", "영상 클릭 시 SnapPlayer로 바로 재생");
     }
     if (homeTools) {
       const backBtn = homeTools.querySelector('[data-home-action="back"]');

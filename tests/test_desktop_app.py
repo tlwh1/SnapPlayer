@@ -481,12 +481,15 @@ def test_youtube_home_url_filter_and_rect_scaling() -> None:
     assert desktop_app._extract_playable_youtube_url("https://www.youtube.com/results?search_query=ai") is None
     assert desktop_app._extract_playable_youtube_url("https://accounts.google.com/ServiceLogin") is None
 
-    # 2) 내장 웹뷰 허용 도메인 판별 (YouTube + Google 로그인만 허용, 외부 도메인 차단)
+    # 2) 내장 웹뷰 허용 도메인 판별 (YouTube + Google 지역별 로그인만 허용, 외부 도메인 차단)
     assert desktop_app._is_allowed_youtube_browser_url("https://www.youtube.com/") is True
     assert desktop_app._is_allowed_youtube_browser_url("https://accounts.google.com/v3/signin") is True
+    assert desktop_app._is_allowed_youtube_browser_url("https://accounts.google.co.kr/accounts/SetSID") is True
     assert desktop_app._is_allowed_youtube_browser_url("https://consent.youtube.com/") is True
     assert desktop_app._is_allowed_youtube_browser_url("https://github.com/tlwh1/SnapPlayer") is False
     assert desktop_app._is_allowed_youtube_browser_url("javascript:alert(1)") is False
+    assert "disableEmbeddedPasskeys" in desktop_app._YT_HOME_INJECT_JS
+    assert "isConditionalMediationAvailable" in desktop_app._YT_HOME_INJECT_JS
 
     # 3) DOM CSS 좌표 -> WinForms DPI 픽셀 좌표 변환 (150% 스케일 기준)
     assert desktop_app._scale_dom_rect_to_client(
