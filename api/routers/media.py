@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -1245,38 +1244,4 @@ def extract_media_visual_context(req: VisualContextExtractRequest) -> dict[str, 
         "injected": injected,
         "backends": srv.visual_context_service.available_backends(),
         **snapshot.to_dict(),
-    }
-
-
-@router.get("/api/media/demo-sample")
-def prepare_demo_sample_media() -> dict[str, Any]:
-    """AI 모델 다운로드(0 GB) 전 즉시 체험할 수 있는 내장 데모 MP4·이중 SMI 샘플 경로를 준비합니다."""
-    import server as srv
-
-    ui_dir = getattr(srv, "_UI_DIR", None)
-    candidates = [
-        Path(ui_dir) / "samples" if ui_dir else None,
-        BASE_DIR / "ui" / "samples",
-        Path(__file__).resolve().parents[2] / "ui" / "samples",
-    ]
-    sample_dir = next((p for p in candidates if p is not None and (p / "snapplayer-demo.mp4").is_file()), None)
-    if sample_dir is None:
-        raise HTTPException(status_code=404, detail="내장 데모 샘플 파일을 찾을 수 없습니다.")
-
-    src_mp4 = sample_dir / "snapplayer-demo.mp4"
-    src_smi = sample_dir / "snapplayer-demo.smi"
-    demo_out_dir = srv.settings.resolve_path(srv.settings.output_dir) / "demo_sample"
-    demo_out_dir.mkdir(parents=True, exist_ok=True)
-    dest_mp4 = demo_out_dir / "snapplayer-demo.mp4"
-    dest_smi = demo_out_dir / "snapplayer-demo.smi"
-    if not dest_mp4.is_file() or dest_mp4.stat().st_size != src_mp4.stat().st_size:
-        shutil.copy2(src_mp4, dest_mp4)
-    if src_smi.is_file() and (not dest_smi.is_file() or dest_smi.stat().st_size != src_smi.stat().st_size):
-        shutil.copy2(src_smi, dest_smi)
-
-    return {
-        "ok": True,
-        "path": str(dest_mp4.resolve()),
-        "subtitle_path": str(dest_smi.resolve()) if dest_smi.is_file() else "",
-        "title": "SnapPlayer 0 GB Interactive Demo",
     }

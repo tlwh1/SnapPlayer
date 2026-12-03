@@ -15304,30 +15304,6 @@ if (el("liveEmptyState")) {
     e.stopPropagation();
     void pasteAndStartLiveVideo();
   });
-  el("emptyDemoBtn")?.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    try {
-      const res = await fetch("/api/media/demo-sample");
-      const data = await res.json();
-      if (!res.ok || !data?.path) {
-        throw new Error(data?.detail || _tr("toast.demoPrepareFail", "데모 샘플을 준비하지 못했습니다."));
-      }
-      await loadAndStartLiveVideo(data.path, {
-        forceReplace: true,
-        sourceOverride: "sidecar",
-        preferTargetSubtitle: true,
-        sourceLangOverride: "en",
-        targetLangOverride: "ko",
-        customSubtitlePath: data.subtitle_path || undefined,
-        customSubtitleName: "snapplayer-demo.smi",
-        ignoreSavedState: true,
-        skipSavedRestore: true,
-        skipModelReadyCheck: true,
-      });
-    } catch (err) {
-      showToast(_tr("toast.demoFailTitle", "샘플 체험 시작 실패"), err?.message || _tr("toast.demoFailBody", "내장 데모 샘플을 열 수 없습니다."), true);
-    }
-  });
 }
 
 if (el("modelManagerBtn")) {

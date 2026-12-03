@@ -32,8 +32,6 @@ def test_build_distribution_excludes_runtime_caches_and_includes_launchers(tmp_p
         "ui/modules/i18n.js",
         "docs/SETUP.md",
         "docs/images/01-player-main.png",
-        "ui/samples/snapplayer-demo.mp4",
-        "ui/samples/snapplayer-demo.smi",
         "core/service/model_manager_service.py",
     ):
         assert (target / required).exists(), f"Missing in dist: {required}"

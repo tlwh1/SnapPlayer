@@ -1563,9 +1563,18 @@ def test_v052_review_p1_p2_bundle(tmp_path: Path, monkeypatch) -> None:
     reloaded = repo.load(base_key)
     assert reloaded is not None and reloaded.target_lang == "ko"
 
-    # 2) P2 #1: ja 출력 설정 + prefer_target_subtitle=True로 한/영 데모 .smi 로드 시 번역기 호출 없이 5문장 즉시 로드
-    repo_root = Path(__file__).resolve().parent.parent
-    demo_smi = repo_root / "ui" / "samples" / "snapplayer-demo.smi"
+    # 2) P2 #1: ja 출력 설정 + prefer_target_subtitle=True로 한/영 이중 .smi 로드 시 번역기 호출 없이 5문장 즉시 로드
+    demo_smi = tmp_path / "bilingual_sample.smi"
+    demo_smi.write_text(
+        "<SAMI><HEAD><STYLE TYPE=\"text/css\"><!-- .ENCC{Name:English;lang:en-US;} .KRCC{Name:Korean;lang:ko-KR;} --></STYLE></HEAD><BODY>\n"
+        "<SYNC Start=1000><P Class=ENCC>Hello there.<SYNC Start=1000><P Class=KRCC>안녕하세요.\n"
+        "<SYNC Start=3000><P Class=ENCC>Second line.<SYNC Start=3000><P Class=KRCC>두 번째 줄.\n"
+        "<SYNC Start=5000><P Class=ENCC>Third line.<SYNC Start=5000><P Class=KRCC>세 번째 줄.\n"
+        "<SYNC Start=7000><P Class=ENCC>Fourth line.<SYNC Start=7000><P Class=KRCC>네 번째 줄.\n"
+        "<SYNC Start=9000><P Class=ENCC>Fifth line.<SYNC Start=9000><P Class=KRCC>다섯 번째 줄.\n"
+        "</BODY></SAMI>\n",
+        encoding="utf-8",
+    )
     demo_sess = mgr.create_session(
         LivePlayerOptions(
             video_path=vid,
@@ -1573,7 +1582,7 @@ def test_v052_review_p1_p2_bundle(tmp_path: Path, monkeypatch) -> None:
             target_lang="ja",
             prefer_target_subtitle=True,
             custom_subtitle_path=demo_smi,
-            custom_subtitle_name="snapplayer-demo.smi",
+            custom_subtitle_name="bilingual_sample.smi",
         ),
         auto_start=False,
     )

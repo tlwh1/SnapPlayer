@@ -51,6 +51,7 @@ def test_ui_has_no_slop_emojis_and_keeps_empty_stage_actions() -> None:
         assert f'id="{elem_id}"' in index_html, f"빈 화면 액션 버튼 #{elem_id} 이 index.html에 있어야 합니다."
         assert elem_id in app_js, f"#{elem_id} 이벤트 바인딩이 app.js에 있어야 합니다."
     assert 'id="emptySampleBtn"' not in index_html, "3분 샘플 버튼(#emptySampleBtn)은 폐기되어야 합니다."
+    assert 'id="emptyDemoBtn"' not in index_html, "샘플 체험 버튼(#emptyDemoBtn)은 폐기되어야 합니다."
     assert 'id="loadSampleBtn"' not in index_html, "3분 샘플 메뉴(#loadSampleBtn)는 폐기되어야 합니다."
 
 
