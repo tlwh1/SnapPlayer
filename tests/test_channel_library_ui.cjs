@@ -120,6 +120,8 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
   const youtubeHomeView = elementsById.get("youtubeHomeView");
   const homeStage = makeNode("div");
   homeStage.getBoundingClientRect = () => ({ left: 40, top: 96, width: 920, height: 610 });
+  const homeSnapshotEl = makeNode("img");
+  homeSnapshotEl.classList.add("hidden");
   const homeUrlEl = makeNode("span");
   const homeTipEl = makeNode("span");
   const homeFallback = makeNode("div");
@@ -130,6 +132,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     return b;
   });
   homeStage._registry = {
+    ".youtube-home-snapshot": [homeSnapshotEl],
     ".youtube-home-fallback": [homeFallback],
     "[data-home-fallback-msg]": [homeFallbackMsg],
   };
@@ -221,6 +224,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     emptyYoutubeBtn: elementsById.get("emptyYoutubeBtn"),
     liveVideo: elementsById.get("liveVideo"),
     homeStage,
+    homeSnapshotEl,
     homeUrlEl,
     homeTipEl,
     homeFallback,
@@ -281,13 +285,16 @@ test("inline YouTube Home stage toggles with player, hides on overlays, plays cl
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
   assert.ok(bridgeCalls.some((p) => p.visible === true && p.width === 920 && p.height === 610));
 
-  // 3) 드롭다운/모달 열림 시 WebView2 자동 숨김 후 닫히면 복귀
+  // 3) 드롭다운/모달 열림 시 preserveSnapshot=true 와 함께 WebView2 숨김 + 스냅샷 배경 유지 후 닫히면 복귀
   h.elementsById.get("settingsModal").classList.remove("hidden");
   h.sandboxWindow.__snapYoutubeHome.sync();
-  assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, false);
+  assert.deepEqual({ ...bridgeCalls[bridgeCalls.length - 1] }, { visible: false, preserveSnapshot: true });
+  assert.equal(h.sandboxWindow.__snapSetYoutubeHomeSnapshot("data:image/jpeg;base64,ZmFrZQ=="), true);
+  assert.equal(h.homeSnapshotEl.classList.contains("hidden"), false);
   h.elementsById.get("settingsModal").classList.add("hidden");
   h.sandboxWindow.__snapYoutubeHome.sync();
   assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, true);
+  assert.equal(h.homeSnapshotEl.classList.contains("hidden"), true);
 
   // 4) 영상 클릭 콜백 시 탐색 뷰를 숨기고 SnapPlayer 플레이어에서 즉시 재생
   h.sandboxWindow.__snapHandleEmbeddedYoutubeVideo("https://www.youtube.com/watch?v=abc12345678");

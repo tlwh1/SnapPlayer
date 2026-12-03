@@ -9,6 +9,7 @@
   const homeUrlEl = youtubeHomeView?.querySelector("[data-home-url]") || null;
   const homeTipEl = youtubeHomeView?.querySelector(".youtube-home-tip") || null;
   const homeStage = youtubeHomeView?.querySelector(".youtube-home-stage") || null;
+  const homeSnapshotEl = homeStage?.querySelector(".youtube-home-snapshot") || null;
   const homeFallback = homeStage?.querySelector(".youtube-home-fallback") || null;
   const homeFallbackMsg = homeStage?.querySelector("[data-home-fallback-msg]") || null;
 
@@ -146,14 +147,30 @@
     }
   }
 
+  function clearYoutubeHomeSnapshot() {
+    if (!homeSnapshotEl) return;
+    homeSnapshotEl.classList?.add?.("hidden");
+    try {
+      homeSnapshotEl.removeAttribute?.("src");
+    } catch {}
+    homeSnapshotEl.src = "";
+  }
+
   function syncYoutubeHomeBrowser(forceVisible = null) {
     const inPlayerTab = typeof state === "undefined" || state.mode !== "batch";
+    const overlayBlocking = Boolean(active && inPlayerTab && !document.hidden && hasOverlappingOverlay());
     const wantVisible =
       forceVisible === null
-        ? Boolean(active && inPlayerTab && !document.hidden && !hasOverlappingOverlay())
+        ? Boolean(active && inPlayerTab && !document.hidden && !overlayBlocking)
         : Boolean(forceVisible);
+    if (wantVisible || !active) {
+      clearYoutubeHomeSnapshot();
+    }
     if (!isDesktopHomeSupported()) return;
-    let payload = { visible: false };
+    let payload = {
+      visible: false,
+      preserveSnapshot: Boolean(forceVisible === null && overlayBlocking && active),
+    };
     if (wantVisible && homeStage && typeof homeStage.getBoundingClientRect === "function") {
       const rect = homeStage.getBoundingClientRect();
       if (rect && rect.width >= 48 && rect.height >= 48) {
@@ -279,6 +296,18 @@
   window.__snapUpdateYoutubeHomeState = (nextState) => {
     applyHomeStatePayload(nextState);
     if (active) renderHomeBrowser();
+  };
+
+  window.__snapSetYoutubeHomeSnapshot = (dataUrl) => {
+    const clean = String(dataUrl || "").trim();
+    if (!clean || !active || !hasOverlappingOverlay()) {
+      clearYoutubeHomeSnapshot();
+      return false;
+    }
+    if (!homeSnapshotEl) return false;
+    homeSnapshotEl.src = clean;
+    homeSnapshotEl.classList?.remove?.("hidden");
+    return true;
   };
 
   window.__snapHandleEmbeddedYoutubeVideo = (videoUrl) => {

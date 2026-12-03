@@ -228,6 +228,21 @@ body.desktop-app .youtube-home-view {
   place-items: center;
 }
 
+.youtube-home-snapshot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+  user-select: none;
+  pointer-events: auto;
+}
+
+.youtube-home-snapshot.hidden {
+  display: none;
+}
+
 .youtube-home-fallback {
   max-width: 460px;
   padding: 20px;

@@ -15379,6 +15379,19 @@ document.addEventListener("keydown", (e) => {
       closeSettingsModal();
       return;
     }
+    const openMenuIds = [
+      "recentVideosMenu",
+      "playerOpenMenu",
+      "playerMoreMenu",
+      "playerExportMenu",
+      "playerQuickProfilePopover",
+      "liveSourcePopover",
+    ];
+    if (openMenuIds.some((id) => el(id) && !el(id).classList.contains("hidden"))) {
+      closeRecentVideosMenu();
+      closeAllToolbarDropdowns();
+      return;
+    }
     const inStageFs = Boolean(
       document.fullscreenElement || el("liveVideoStage")?.classList?.contains("is-pseudo-fullscreen")
     );

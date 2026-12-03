@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -364,6 +365,13 @@ _YT_HOME_INJECT_JS = r"""
   window.addEventListener("load", () => setTimeout(sendNavState, 150));
 })();
 """
+
+
+def _encode_jpeg_data_url(raw_bytes: bytes) -> str:
+    """JPEG 바이트를 내장 웹뷰 일시 숨김용 Data URL로 직렬화합니다."""
+    if not raw_bytes:
+        return ""
+    return "data:image/jpeg;base64," + base64.b64encode(raw_bytes).decode("ascii")
 
 
 def _sanitize_normal_bounds(bounds: Any) -> Optional[tuple[int, int, int, int]]:
@@ -857,6 +865,7 @@ class DesktopAppSession:
         self._yt_home_pending_url: Optional[str] = None
         self._yt_home_last_video_url = ""
         self._yt_home_last_video_at = 0.0
+        self._yt_home_capture_seq = 0
         self._yt_home_state: dict[str, Any] = {
             "supported": sys.platform == "win32",
             "ready": False,
@@ -1295,17 +1304,110 @@ class DesktopAppSession:
                 self._yt_home_state["error"] = str(exc) or "WebView2 생성 실패"
             self._push_youtube_home_state()
 
+    def _capture_and_hide_youtube_home(self, capture_seq: int) -> bool:
+        """드롭다운·모달 열림 시 현재 YouTube 프레임을 캡처해 화면에 남긴 뒤 자식 WebView2를 숨깁니다."""
+        ctrl = self._yt_home_ctrl
+        core = self._yt_home_core
+        if ctrl is None or core is None or not self._yt_home_ready or not getattr(ctrl, "Visible", False):
+            return False
+        try:
+            import System.IO as IO  # type: ignore
+            from Microsoft.Web.WebView2.Core import CoreWebView2CapturePreviewImageFormat  # type: ignore
+            from System import Action  # type: ignore
+            from System.Threading.Tasks import Task  # type: ignore
+        except Exception:
+            return False
+
+        ms = IO.MemoryStream()
+        done_gate = threading.Event()
+        gate_lock = threading.Lock()
+
+        def _finish_hide(data_url: str) -> None:
+            with self._yt_home_lock:
+                still_hiding = capture_seq == self._yt_home_capture_seq and not self._yt_home_visible
+            if not still_hiding:
+                return
+            if data_url and self.window is not None and not self.allow_destroy and not self._closing_started:
+                try:
+                    self.window.evaluate_js(f"window.__snapSetYoutubeHomeSnapshot?.({json.dumps(data_url)});")
+                    time.sleep(0.025)
+                except Exception:
+                    pass
+            with self._yt_home_lock:
+                still_hiding = capture_seq == self._yt_home_capture_seq and not self._yt_home_visible
+            if not still_hiding:
+                return
+
+            def _apply_hide(_n: Any) -> None:
+                with self._yt_home_lock:
+                    if capture_seq != self._yt_home_capture_seq or self._yt_home_visible:
+                        return
+                if self._yt_home_ctrl is not None:
+                    self._yt_home_ctrl.Visible = False
+
+            self._run_on_ui_thread(_apply_hide)
+
+        def _failsafe() -> None:
+            with gate_lock:
+                if done_gate.is_set():
+                    return
+                done_gate.set()
+            _finish_hide("")
+
+        timer = threading.Timer(0.14, _failsafe)
+        timer.daemon = True
+        timer.start()
+
+        def _on_captured(task: Any) -> None:
+            timer.cancel()
+            try:
+                is_ok = not getattr(task, "IsFaulted", False) and not getattr(task, "IsCanceled", False)
+                raw_bytes = bytes(ms.ToArray()) if is_ok else b""
+            except Exception:
+                raw_bytes = b""
+            finally:
+                try:
+                    ms.Dispose()
+                except Exception:
+                    pass
+            with gate_lock:
+                if done_gate.is_set():
+                    return
+                done_gate.set()
+            data_url = _encode_jpeg_data_url(raw_bytes)
+            threading.Thread(
+                target=_finish_hide,
+                args=(data_url,),
+                daemon=True,
+                name="yt-home-snapshot-hide",
+            ).start()
+
+        try:
+            task = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, ms)
+            task.ContinueWith(Action[Task](_on_captured))
+            return True
+        except Exception:
+            timer.cancel()
+            try:
+                ms.Dispose()
+            except Exception:
+                pass
+            return False
+
     def sync_youtube_home_browser(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         """내장 YouTube 홈 WebView2의 표시 여부·도킹 좌표·대상 URL을 동기화합니다."""
         if sys.platform != "win32":
             return {"supported": False, "ready": False, "visible": False}
         data = payload if isinstance(payload, dict) else {}
         visible = bool(data.get("visible"))
+        preserve_snapshot = bool(data.get("preserveSnapshot"))
         nav_url = str(data.get("navigateUrl") or "").strip()
         if nav_url and not _is_allowed_youtube_browser_url(nav_url):
             nav_url = ""
 
         with self._yt_home_lock:
+            self._yt_home_capture_seq += 1
+            capture_seq = self._yt_home_capture_seq
             self._yt_home_visible = visible
             self._yt_home_state["visible"] = visible
             if visible and all(k in data for k in ("x", "y", "width", "height", "viewportWidth", "viewportHeight")):
@@ -1325,6 +1427,9 @@ class DesktopAppSession:
         def _apply(native: Any) -> None:
             if visible and self._yt_home_ctrl is None and not self._yt_home_initializing:
                 self._ensure_youtube_home_browser(native)
+            if not visible and preserve_snapshot and not self._closing_started and not self.allow_destroy:
+                if self._capture_and_hide_youtube_home(capture_seq):
+                    return
             self._apply_youtube_home_bounds(native)
             if visible and self._yt_home_ready and self._yt_home_core is not None:
                 with self._yt_home_lock:

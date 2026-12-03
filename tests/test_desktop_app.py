@@ -503,6 +503,10 @@ def test_youtube_home_url_filter_and_rect_scaling() -> None:
         800,
     ) is None
 
+    # 4) JPEG 프리뷰 Data URL 인코딩
+    assert desktop_app._encode_jpeg_data_url(b"") == ""
+    assert desktop_app._encode_jpeg_data_url(b"abc") == "data:image/jpeg;base64,YWJj"
+
 
 def test_youtube_home_dispatch_deduplicates_and_preserves_main_control_lookup(tmp_path: Path) -> None:
     """메인 WebView2 탐색 시 자식 YouTube 컨트롤을 건너뛰고 재생 핸드오프를 중복 실행하지 않습니다."""
