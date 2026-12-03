@@ -503,9 +503,9 @@ def test_youtube_home_url_filter_and_rect_scaling() -> None:
         800,
     ) is None
 
-    # 4) JPEG 프리뷰 Data URL 인코딩
-    assert desktop_app._encode_jpeg_data_url(b"") == ""
-    assert desktop_app._encode_jpeg_data_url(b"abc") == "data:image/jpeg;base64,YWJj"
+    # 4) PNG 무손실 프리뷰 Data URL 인코딩
+    assert desktop_app._encode_png_data_url(b"") == ""
+    assert desktop_app._encode_png_data_url(b"abc") == "data:image/png;base64,YWJj"
 
 
 def test_youtube_home_dispatch_deduplicates_and_preserves_main_control_lookup(tmp_path: Path) -> None:

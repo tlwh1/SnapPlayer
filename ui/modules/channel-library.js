@@ -163,7 +163,7 @@
       forceVisible === null
         ? Boolean(active && inPlayerTab && !document.hidden && !overlayBlocking)
         : Boolean(forceVisible);
-    if (wantVisible || !active) {
+    if (!active) {
       clearYoutubeHomeSnapshot();
     }
     if (!isDesktopHomeSupported()) return;
@@ -173,13 +173,17 @@
     };
     if (wantVisible && homeStage && typeof homeStage.getBoundingClientRect === "function") {
       const rect = homeStage.getBoundingClientRect();
-      if (rect && rect.width >= 48 && rect.height >= 48) {
+      const cl = Number(homeStage.clientLeft || 0);
+      const ct = Number(homeStage.clientTop || 0);
+      const cw = Number(homeStage.clientWidth || 0) || Math.max(0, Number(rect?.width || 0) - cl * 2);
+      const ch = Number(homeStage.clientHeight || 0) || Math.max(0, Number(rect?.height || 0) - ct * 2);
+      if (rect && cw >= 48 && ch >= 48) {
         payload = {
           visible: true,
-          x: rect.left,
-          y: rect.top,
-          width: rect.width,
-          height: rect.height,
+          x: rect.left + cl,
+          y: rect.top + ct,
+          width: cw,
+          height: ch,
           viewportWidth: window.innerWidth || 1280,
           viewportHeight: window.innerHeight || 800,
         };
@@ -191,9 +195,14 @@
         void ret
           .then((st) => {
             applyHomeStatePayload(st);
+            if (wantVisible && active && !hasOverlappingOverlay()) {
+              clearYoutubeHomeSnapshot();
+            }
             if (active) renderHomeBrowser();
           })
           .catch(() => {});
+      } else if (wantVisible && !hasOverlappingOverlay()) {
+        clearYoutubeHomeSnapshot();
       }
     } catch {}
   }

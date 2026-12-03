@@ -367,11 +367,11 @@ _YT_HOME_INJECT_JS = r"""
 """
 
 
-def _encode_jpeg_data_url(raw_bytes: bytes) -> str:
-    """JPEG 바이트를 내장 웹뷰 일시 숨김용 Data URL로 직렬화합니다."""
+def _encode_png_data_url(raw_bytes: bytes) -> str:
+    """PNG 바이트를 내장 웹뷰 일시 숨김용 무손실 Data URL로 직렬화합니다."""
     if not raw_bytes:
         return ""
-    return "data:image/jpeg;base64," + base64.b64encode(raw_bytes).decode("ascii")
+    return "data:image/png;base64," + base64.b64encode(raw_bytes).decode("ascii")
 
 
 def _sanitize_normal_bounds(bounds: Any) -> Optional[tuple[int, int, int, int]]:
@@ -1374,7 +1374,7 @@ class DesktopAppSession:
                 if done_gate.is_set():
                     return
                 done_gate.set()
-            data_url = _encode_jpeg_data_url(raw_bytes)
+            data_url = _encode_png_data_url(raw_bytes)
             threading.Thread(
                 target=_finish_hide,
                 args=(data_url,),
@@ -1383,7 +1383,7 @@ class DesktopAppSession:
             ).start()
 
         try:
-            task = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, ms)
+            task = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms)
             task.ContinueWith(Action[Task](_on_captured))
             return True
         except Exception:

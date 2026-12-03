@@ -119,7 +119,11 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
 
   const youtubeHomeView = elementsById.get("youtubeHomeView");
   const homeStage = makeNode("div");
-  homeStage.getBoundingClientRect = () => ({ left: 40, top: 96, width: 920, height: 610 });
+  homeStage.getBoundingClientRect = () => ({ left: 40, top: 96, width: 922, height: 612 });
+  homeStage.clientLeft = 1;
+  homeStage.clientTop = 1;
+  homeStage.clientWidth = 920;
+  homeStage.clientHeight = 610;
   const homeSnapshotEl = makeNode("img");
   homeSnapshotEl.classList.add("hidden");
   const homeUrlEl = makeNode("span");
@@ -283,16 +287,17 @@ test("inline YouTube Home stage toggles with player, hides on overlays, plays cl
   assert.equal(h.playerGrid.classList.contains("is-youtube-home"), true);
   assert.equal(h.youtubeHomeView.classList.contains("hidden"), false);
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
-  assert.ok(bridgeCalls.some((p) => p.visible === true && p.width === 920 && p.height === 610));
+  assert.ok(bridgeCalls.some((p) => p.visible === true && p.x === 41 && p.y === 97 && p.width === 920 && p.height === 610));
 
-  // 3) 드롭다운/모달 열림 시 preserveSnapshot=true 와 함께 WebView2 숨김 + 스냅샷 배경 유지 후 닫히면 복귀
+  // 3) 드롭다운/모달 열림 시 preserveSnapshot=true 와 함께 WebView2 숨김 + 스냅샷 배경 유지 후 닫히면 복귀(비동기 완료 뒤 스냅샷 제거)
   h.elementsById.get("settingsModal").classList.remove("hidden");
   h.sandboxWindow.__snapYoutubeHome.sync();
   assert.deepEqual({ ...bridgeCalls[bridgeCalls.length - 1] }, { visible: false, preserveSnapshot: true });
-  assert.equal(h.sandboxWindow.__snapSetYoutubeHomeSnapshot("data:image/jpeg;base64,ZmFrZQ=="), true);
+  assert.equal(h.sandboxWindow.__snapSetYoutubeHomeSnapshot("data:image/png;base64,ZmFrZQ=="), true);
   assert.equal(h.homeSnapshotEl.classList.contains("hidden"), false);
   h.elementsById.get("settingsModal").classList.add("hidden");
   h.sandboxWindow.__snapYoutubeHome.sync();
+  await new Promise((r) => setTimeout(r, 10));
   assert.equal(bridgeCalls[bridgeCalls.length - 1].visible, true);
   assert.equal(h.homeSnapshotEl.classList.contains("hidden"), true);
 
