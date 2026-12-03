@@ -180,7 +180,7 @@
     <main>
       <section class="hero">
         <div>
-          <span class="badge">Windows Desktop Media Studio · v0.5.2</span>
+          <span class="badge">Windows Desktop Media Studio · v0.5.3</span>
           <h2>Watch Foreign Videos with Live AI Subtitles, Inline Editing &amp; Dubbing</h2>
           <p>
             Open local videos or YouTube links on your Windows PC, navigate sentence-by-sentence in the transcript feed,
@@ -196,11 +196,11 @@
             <a class="btn" href="https://github.com/tlwh1/SnapPlayer/blob/main/docs/SETUP.md" target="_blank" rel="noopener noreferrer">1-Min Setup</a>
           </div>
           <p class="req-note">
-            Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Click <strong>Try Demo Sample (0 GB)</strong> on launch or download optional AI bundles (Lite ~6.82 GB / Standard ~11.75 GB).
+            Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Drop a local video + <code>.srt</code>/<code>.smi</code> or browse <strong>YouTube Home</strong> right away, and opt in to offline AI bundles anytime (Lite ~6.82 GB / Standard ~11.75 GB).
           </p>
         </div>
         <div class="hero-shot">
-          <img src="./images/demo-workflow.gif?v=0.5.2" alt="SnapPlayer animated workflow: 0 GB built-in sample, bilingual subtitles, click-to-seek transcript, and live inline editing">
+          <img src="./images/demo-workflow.gif?v=0.5.3" alt="SnapPlayer animated workflow: bilingual subtitles, click-to-seek transcript, and live inline editing">
         </div>
       </section>
 
@@ -214,30 +214,30 @@
           <p>Run <code>Parakeet ONNX</code>, <code>Faster-Whisper</code>, local GGUF translators, and <code>Supertonic-3</code>/<code>Qwen3-TTS</code> dubbing with <code>HTDemucs</code> BGM separation.</p>
         </article>
         <article class="card">
-          <h3>YouTube Explorer (Optional Sign-In)</h3>
-          <p>Stream playlists via <code>hls.js</code>, localize titles, and optionally connect your YouTube account to view subscribed channels inside the player.</p>
+          <h3>Inline YouTube Home &amp; Multilingual UI</h3>
+          <p>Browse <code>youtube.com</code> inside the main player stage (WebView2), click any video to play immediately, press <code>Alt+&larr;</code> to return, and switch between <code>English</code>, <code>한국어</code>, and <code>日本語</code> UI.</p>
         </article>
         <article class="card">
           <h3>Local-Only Privacy</h3>
-          <p>Source-available evaluation desktop app with no developer backend server. OAuth credentials are encrypted locally on Windows using DPAPI (<code>CryptProtectData</code>).</p>
+          <p>Desktop app with zero developer backend server. Subtitle caches, preferences, and optional WebView2 browsing sessions stay locally inside your PC's <code>data/</code> directory.</p>
         </article>
       </section>
 
       <section class="gallery" aria-label="Workflow Screenshots">
         <figure>
-          <img src="./images/01-player-main.png?v=0.5.2" alt="SnapPlayer main player window with bilingual subtitles and interactive transcript panel">
+          <img src="./images/01-player-main.png?v=0.5.3" alt="SnapPlayer main player window with bilingual subtitles and interactive transcript panel">
           <figcaption>Main player workspace with synced timeline and bilingual transcript feed</figcaption>
         </figure>
         <figure>
-          <img src="./images/02-quick-profile-popover.png?v=0.5.2" alt="Quick profile popover for instant translation and dubbing preset switching">
+          <img src="./images/02-quick-profile-popover.png?v=0.5.3" alt="Quick profile popover for instant translation and dubbing preset switching">
           <figcaption>Toolbar Quick Profile for switching presets and dubbing on the fly</figcaption>
         </figure>
         <figure>
-          <img src="./images/04-settings-dubbing.png?v=0.5.2" alt="AI Dubbing and speaker matching settings tab">
+          <img src="./images/04-settings-dubbing.png?v=0.5.3" alt="AI Dubbing and speaker matching settings tab">
           <figcaption>AI Dubbing, speaker gender matching, and vocal separation controls</figcaption>
         </figure>
         <figure>
-          <img src="./images/05-saved-videos-modal.png?v=0.5.2" alt="Saved videos and portable backup manager modal">
+          <img src="./images/05-saved-videos-modal.png?v=0.5.3" alt="Saved videos and portable backup manager modal">
           <figcaption>Per-video saved subtitle management and portable backup cleanup</figcaption>
         </figure>
       </section>
@@ -247,20 +247,19 @@
         <p>
           1. Download and extract the latest <a href="https://github.com/tlwh1/SnapPlayer/releases/latest" target="_blank" rel="noopener noreferrer">Windows Release ZIP</a> &rarr;
           2. Run <code>install_snapplayer.bat</code> once (creates <code>.venv</code>, CUDA/CPU PyTorch, <code>ffmpeg</code>, and <code>yt-dlp</code>) &rarr;
-          3. Launch <code>start_snapplayer.bat</code>. Drop a local video + existing <code>.srt</code>/<code>.smi</code> to test playback and editing right away before downloading AI model bundles.
+          3. Launch <code>start_snapplayer.bat</code>. Drop a local video + existing <code>.srt</code>/<code>.smi</code> or click <strong>YouTube Home</strong> to try playback and editing right away before downloading AI model bundles.
         </p>
       </section>
 
       <section class="oauth-box">
-        <h3>Google / YouTube API Usage Transparency</h3>
+        <h3>Local-First Data &amp; Optional Network Transparency</h3>
         <p>
-          When a user chooses <strong>YouTube Explorer &rarr; Subscriptions &rarr; Connect Google Account</strong>, SnapPlayer requests the read-only scope:
-          <code>https://www.googleapis.com/auth/youtube.readonly</code>.
+          SnapPlayer runs completely on your Windows PC without any central developer account or telemetry server:
         </p>
         <ul>
-          <li>Used solely to read your channel title and your subscribed YouTube channel list for display inside your local SnapPlayer window.</li>
-          <li>Never modifies, posts, deletes, or uploads anything on your YouTube account.</li>
-          <li>Tokens stay exclusively on your local machine and can be revoked anytime with one click via <strong>Disconnect</strong>.</li>
+          <li>All subtitle caches, portable backups, and optional AI models stay inside your local <code>data/</code> folder.</li>
+          <li>When you use the inline <strong>YouTube Home</strong> view, Microsoft Edge WebView2 keeps your local session under <code>data/webview_profile/</code> with password/2FA fallback.</li>
+          <li>Optional features (YouTube streaming/clipboard thumbnails, Hugging Face downloads, <code>Edge-TTS</code>, dictionaries, external LLM APIs) connect only when used or enabled in Settings.</li>
         </ul>
       </section>
     </main>

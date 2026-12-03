@@ -1,4 +1,7 @@
-# Google OAuth 정식 심사 통과 가이드 (SnapPlayer)
+# [보관용 아카이브] Google OAuth 정식 심사 통과 가이드 (SnapPlayer)
+
+> [!NOTE]
+> **v0.5.3부터 폐기됨**: Google OAuth PKCE 구독 피드 백엔드(`api/routers/youtube_account.py`, `core/service/youtube_subscription_feed.py`)는 내장 Edge WebView2 **인라인 `YouTube 홈`** 단일 스테이지 통합으로 대체되어 제거되었습니다. 이 문서는 기존 GitHub Pages·콘솔 심사 기록 보관용으로만 유지됩니다.
 
 Google Cloud Console(`snapplayer-516311`)의 브랜딩·스코프·앱 정보는 아래 공개 URL 및 문서를 기준으로 구성되었습니다. 전체 GitHub Pages 및 릴리스 절차는 [`DEPLOYMENT.md`](./DEPLOYMENT.md)를 함께 참고하세요.
 

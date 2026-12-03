@@ -1,12 +1,12 @@
 # SnapPlayer
 
-**v0.5.2 · Created by SnapSketch** · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
+**v0.5.3 · Created by SnapSketch** · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Download%20ZIP)](https://github.com/tlwh1/SnapPlayer/releases/latest)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6)
 ![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB)
-![UI](https://img.shields.io/badge/UI-English%20%7C%20%ED%95%9C%EA%B5%AD%EC%96%B4-555)
+![UI](https://img.shields.io/badge/UI-English%20%7C%20%ED%95%9C%EA%B5%AD%EC%96%B4%20%7C%20%E6%97%A5%E6%9C%AC%E8%AA%9E-555)
 ![Status](https://img.shields.io/badge/Status-Active%20Development%20(Pre--1.0)-f59e0b)
 
 > **Watch English, Japanese, and multilingual videos with dual AI subtitles, click any line in the feed to jump or edit translations live, and turn on Korean AI dubbing with background-music preservation — running locally on your Windows PC.**
@@ -15,9 +15,9 @@
 
 **[Download Windows ZIP (Latest Release)](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1-Minute Setup Guide](docs/SETUP.md)** · **[Product Page](https://tlwh1.github.io/SnapPlayer/)**
 
-*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Click **`Try Demo Sample (0 GB)`** right on the empty canvas (or drop a video + `.srt`/`.smi`) before optionally downloading local AI bundles (`Lite ~6.82 GB` / `Standard ~11.75 GB`).*
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 · Drop any local video + `.srt`/`.smi` (or open a YouTube URL via the inline **`YouTube Home`** browser) right away—0 GB of local AI downloads required unless you opt in to offline AI bundles (`Lite ~6.82 GB` / `Standard ~11.75 GB`).*
 
-![SnapPlayer live workflow demo: 0 GB interactive sample, bilingual subtitles, click-to-seek feed, and inline live editing](docs/images/demo-workflow.gif)
+![SnapPlayer live workflow demo: bilingual subtitles, click-to-seek feed, and inline live editing](docs/images/demo-workflow.gif)
 
 ---
 
@@ -29,7 +29,7 @@ Most tools stop at exporting a static `.srt` file. **SnapPlayer keeps watching, 
 - **Edit Inline While Watching**: Fix a mistranslation or speaker tag right in the transcript panel with domain-aware terminology (astronomy, science, camera gear), Whisper split-token repair, mixed-script BPE bleed guards, and live cache sanitization. Edits save immediately to SQLite plus a portable `.substream.json` sidecar next to your video, and export cleanly to `.srt`, `.smi`, or lossless muxed `.mp4`/`.mkv`.
 - **Listen with AI Dubbing + Original BGM**: Turn on local Korean TTS dubbing (`Supertonic-3` CPU ONNX, `Edge-TTS`, `Qwen3-TTS`, or `IndexTTS 2.5`) backed by always-on adaptive buffer stabilization, closed-loop slot compression, WSOLA isochronous timing, alphanumeric designation spelling (`184JF` → Korean letter reading), and real-time WebAudio / `HTDemucs v4` BGM preservation.
 - **Extract Hard-Coded Subtitles (30fps OCR)**: Turn burned-in video subtitles into dual-language `.smi` (`KRCC`+`ENCC`) or `.srt` tracks using local `RapidOCR` or a VLM endpoint.
-- **Browse YouTube & Clipboard Links Safely**: Stream YouTube via `hls.js`, automatically choose between official creator captions/dubbed audio tracks (with manual → auto-generated caption fallback or AI subtitles alongside official audio; `D`/`V` hotkeys for AI dubbing & vocal separation), get wait-until-ready thumbnail popups when copying YouTube URLs (`Play` / `Dismiss`, opt-out anytime), view localized titles, or optionally sign in via read-only Google OAuth PKCE (tokens encrypted locally on Windows DPAPI — zero developer server).
+- **Inline YouTube Home & Clipboard Links**: Browse real `youtube.com` right inside the main player stage (embedded Edge WebView2 sharing your local `data/webview_profile/` login session with password/2FA fallback)—click any video to stream immediately via `hls.js` with official creator captions/dubbed tracks (`D`/`V` hotkeys for AI dubbing & vocal separation), press `Alt+←` or mouse back to return to your scroll position, choose **`Startup Screen`** (`Player` or `YouTube Home`) in Settings, and get optional wait-until-ready clipboard URL popups (`Play` / `Dismiss`).
 
 <details>
 <summary><strong>Preview More Screens (Quick Profile · Settings · AI Dubbing · Saved Jobs)</strong></summary>
@@ -53,7 +53,7 @@ Most tools stop at exporting a static `.srt` file. **SnapPlayer keeps watching, 
 - **Hardware**: NVIDIA CUDA GPU recommended for local Whisper/GGUF LLM acceleration; CPU/no-VRAM paths (`Parakeet v3`, `FireRedVAD`, `Supertonic-3`) also work.
 
 ### Option A — Download Release ZIP (Recommended)
-1. Download the latest archive from **[GitHub Releases](https://github.com/tlwh1/SnapPlayer/releases/latest)** and extract it (e.g., `D:\SnapPlayer`).
+1. Download the latest archive from **[GitHub Releases](https://github.com/tlwh1/SnapPlayer/releases/latest)** and extract it (e.g., `C:\SnapPlayer`).
 2. Run **`install_snapplayer.bat`** once — it creates `.venv`, installs CUDA 12.4 or CPU PyTorch, installs Python dependencies, and prepares `ffmpeg`/`ffprobe`/`yt-dlp` under `data/runtime/bin/`.
 3. Run **`start_snapplayer.bat`** to open the desktop app (`desktop_app.py`).
 
@@ -71,7 +71,7 @@ cd SnapPlayer
    - **Lite Bundle (~6.82 GB, 4GB+ VRAM)**: `VoxLingua107 LID`, `Parakeet-TDT 0.6B v3`, `Whisper Large-v3`, `TranslateGemma E2B`
    - **Standard Bundle (~11.75 GB, 10GB+ VRAM)**: Adds `Index-Translate 9B` and `Qwen3-4B-Instruct` summary sidecar
 
-See **[Windows Setup Guide](docs/SETUP.md)** for manual installation, UI language switching (`English` / `한국어`), `.env` options, and OAuth setup.
+See **[Windows Setup Guide](docs/SETUP.md)** for manual installation, UI language switching (`English` / `한국어` / `日本語`), Startup Screen (`Player` / `YouTube Home`), and `.env` options.
 
 ---
 
@@ -92,7 +92,7 @@ See **[Windows Setup Guide](docs/SETUP.md)** for manual installation, UI languag
 - **Translation & Quality**: `llama.cpp` CUDA (`Index-Translate-9B`, `Gemma-3 12B`, `TranslateGemma E2B`), `Qwen3-4B-Instruct` summary sidecar, Selective Quality Gate, auto glossary extraction, keyframe `RapidOCR`/VLM context seeding
 - **Dubbing & Audio Separation**: `Supertonic-3` (CPU ONNX), `Edge-TTS`, `Qwen3-TTS 0.6B`, `IndexTTS 2.5` + WSOLA time-fitting, `HTDemucs v4` / `BS-RoFormer` / WebAudio 3-band BGM preservation, `CAM++` / `w2v2-L` speaker gender matching
 
-Model weights, SQLite caches, and runtime tools stay inside `data/` and are excluded from Git and release builds. Note that optional features (YouTube streaming/subscriptions, Hugging Face model downloads, `Edge-TTS`, online dictionaries, external OpenAI-compatible APIs) use the network.
+Model weights, SQLite caches, WebView2 browser profile (`data/webview_profile/`), and runtime tools stay inside `data/` and are excluded from Git and release builds. Note that optional features (YouTube streaming/inline home browsing, Hugging Face model downloads, `Edge-TTS`, online dictionaries, external OpenAI-compatible APIs) use the network.
 
 </details>
 
@@ -102,8 +102,8 @@ Model weights, SQLite caches, and runtime tools stay inside `data/` and are excl
 
 | Document | Audience | Summary |
 | :--- | :--- | :--- |
-| [Windows Setup Guide](docs/SETUP.md) | Users · Developers | Prerequisites, ZIP & manual install, first-run model bundles, YouTube OAuth, `--refresh` workflow |
-| [Changelog](CHANGELOG.md) | All | Version history and release notes (`v0.5.2`) |
+| [Windows Setup Guide](docs/SETUP.md) | Users · Developers | Prerequisites, ZIP & manual install, first-run model bundles, inline YouTube Home, `--refresh` workflow |
+| [Changelog](CHANGELOG.md) | All | Version history and release notes (`v0.5.3`) |
 | [Third-Party Notices](THIRD_PARTY_NOTICES.md) | Legal · Distribution | Licenses for bundled assets in `ui/vendor/` and upstream runtime components |
 | [Architecture Guide](https://github.com/tlwh1/SnapPlayer/blob/main/docs/ARCHITECTURE.md) | Contributors · Architects | 5-layer architecture, End-to-End AI pipeline, ABC extension contracts, VRAM budget matrix |
 | [Maintenance Handbook](https://github.com/tlwh1/SnapPlayer/blob/main/docs/MAINTENANCE.md) | Maintainers | Quality rules, option checklist, cross-locale/offline CI guards, troubleshooting |

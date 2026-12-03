@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.2 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
+**v0.5.3 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20Download)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -13,7 +13,7 @@
 
 **[最新の Windows ZIP をダウンロード](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[セットアップガイド](docs/SETUP.md)** · **[公式サイト](https://tlwh1.github.io/SnapPlayer/)**
 
-*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 対応。大容量モデル（`Lite ~6.82 GB` / `Standard ~11.75 GB`）をダウンロードする前に、起動画面の **`Try Demo Sample (0 GB)`** ボタン（または既存の `.srt`/`.smi`、字幕付き YouTube URL）ですぐに視聴・編集機能を試せます。*
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 対応。大容量モデル（`Lite ~6.82 GB` / `Standard ~11.75 GB`）をダウンロードする前でも、ローカル動画＋既存の `.srt`/`.smi` やインライン **`YouTube ホーム`**（公式字幕動画）からすぐに再生・編集機能を試せます。*
 
 ![SnapPlayer デモワークフロー: 0 GB サンプル再生・対訳字幕・クリックシーク・リアルタイム字幕編集](docs/images/demo-workflow.gif)
 
@@ -22,7 +22,7 @@
 - **再生しながら字幕を確認・その場で修正**: 対訳／単一字幕オーバーレイ、非フルスクリーン時の映像・キャンバスドラッグによるウィンドウ移動、キーボード操作を邪魔しないマウス専用フルスクリーン HUD、最小幅対応の 2 段デッキ、`A-B` シャドーイング、SQLite + `.substream.json` 保存と `.srt`/`.smi`/無劣化 MP4 マージ書き出しに対応します。
 - **ローカル AI 音声認識 & 文脈翻訳**: `Parakeet-TDT v3`（VRAM 不要 ONNX）、`Faster-Whisper Large-v3`、`Qwen3-ASR`、`CrisperWhisper 2.0`、`Moonshine v2` とローカル GGUF 翻訳（`Index-Translate-9B`、`Gemma-3 12B`、`TranslateGemma E2B`）を組み合わせ、専門用語・BPE 文字混入ガードで品質を安定化します。
 - **AI 音声吹き替え & BGM 保持**: `Supertonic-3`・`Edge-TTS`・`Qwen3-TTS 0.6B`・`IndexTTS 2.5` に加え、常時有効な適応制御・閉ループ圧縮・WSOLA 等時性調整、天体符号などの英数字 TTS 読み補正、`HTDemucs v4`（20× 高速分離）による BGM 保持と `CAM++`/`w2v2-L` 話者性別マッチングを備えます。
-- **ハードサブ OCR & YouTube・クリップボード連携**: 30fps ハードサブ OCR 抽出（`.smi` / `.srt`）、コピーした YouTube URL のサムネイル付き即時ポップアップ（`再生` / `無視`）、公式吹き替え＋字幕フォールバック選択、`hls.js` ストリーミング、Windows DPAPI ローカル暗号化を用いた任意の Google OAuth 読み取り専用連携に対応します。
+- **インライン `YouTube ホーム ↔ プレーヤー` & クリップボード連携・ハードサブ OCR**: 内蔵 Edge WebView2（ローカル `data/webview_profile/` ログイン保持）で `youtube.com` を閲覧し動画クリックで即座に再生、`Alt+←`/マウス戻るボタンで直前のスクロール位置へ復帰します。また 30fps ハードサブ OCR 抽出（`.smi` / `.srt`）、コピーした YouTube URL のサムネイル付きポップアップ（`再生` / `無視`）、公式吹き替え＋字幕選択、`hls.js` ストリーミング、起動画面・UI言語設定（`日本語` / `한국어` / `English`）に対応します。
 
 ## クイックスタート (Windows 10 / 11)
 

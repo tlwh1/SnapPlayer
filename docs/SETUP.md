@@ -1,6 +1,6 @@
 # Install SnapPlayer on Windows
 
-This guide covers installing, running, updating, and configuring SnapPlayer (`v0.5.2`) on Windows 10/11.  
+This guide covers installing, running, updating, and configuring SnapPlayer (`v0.5.3`) on Windows 10/11.  
 Language: [English README](../README.md) · [한국어 README](../README.ko.md) · [日本語 README](../README.ja.md) · [Download Latest ZIP](https://github.com/tlwh1/SnapPlayer/releases/latest)
 
 ---
@@ -46,11 +46,12 @@ py -3.12 -m venv .venv
 
 ## 3. Try in 1 Minute & Optional AI Model Bundles
 
-- **Try Before Downloading Models (`0 GB`)**: Before downloading local AI weights, click **`Try Demo Sample (0 GB)`** (`샘플 체험 (0 GB)`) on the empty player canvas, drag and drop any local `.mp4`/`.mkv` with an existing `.srt` or `.smi` file next to it, or paste a YouTube URL with official captions to try dual subtitle overlays, sentence-click seeking, inline translation editing, `A-B` shadowing, and `.srt`/`.smi`/`.substream.json` export right away.
+- **Try Before Downloading Models (`0 GB`)**: Before downloading local AI weights, drag and drop any local `.mp4`/`.mkv` with an existing `.srt` or `.smi` file next to it, or click **`YouTube Home`** (`YouTube 홈`) / paste a YouTube URL with official captions to try dual subtitle overlays, sentence-click seeking, inline translation editing, `A-B` shadowing, and `.srt`/`.smi`/`.substream.json` export right away.
 - **First-Run AI Model Setup**: With empty `data/models/`, SnapPlayer offers a **Model Bundle Onboarding** dialog (also reachable anytime via **More → Model management** / **더보기 → 모델 관리**):
   - **`standard` (Recommended, 10GB+ VRAM, ~11.75 GB)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `Qwen3-4B-Instruct` (summary sidecar), `Index-Translate 9B`.
   - **`lite` (4GB+ VRAM / Low-Spec, ~6.82 GB)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`.
-- Open **Settings (`Ctrl+,`) → Advanced → System information** (or **Program Info** / **프로그램 정보**) to verify CUDA availability, VRAM, FFmpeg readiness, app version (`v0.5.2`), and live UI/Server code revision.
+- Open **Settings (`Ctrl+,`) → Advanced → System information** (or **Program Info** / **프로그램 정보**) to verify CUDA availability, VRAM, FFmpeg readiness, app version (`v0.5.3`), and live UI/Server code revision.
+- Switch the UI language anytime under **Settings (`Ctrl+,`) → General → Language & Region** (`auto` / `한국어` / `English` / `日本語`), and choose your preferred startup view under **Settings (`Ctrl+,`) → General → Startup Screen** (**`Player Standby (Default)`** or **`YouTube Home Screen`**).
 - Model weights, SQLite caches, logs, and runtime binaries stay under `data/` (excluded from Git). Large local models can require several gigabytes of disk space.
 
 ---
@@ -64,21 +65,14 @@ py -3.12 -m venv .venv
 
 ---
 
-## 5. Optional YouTube Account Connection
+## 5. Inline YouTube Home & Startup Screen
 
-In a configured build, open **YouTube Explorer → Subscriptions → Connect Google Account** (**YouTube 탐색 → 내 구독 → Google 계정으로 연결**).
+SnapPlayer integrates a live embedded Edge WebView2 **YouTube Home** view (`youtube.com`) directly inside the main player stage (`#youtubeHomeView`):
 
-- OAuth 2.0 PKCE consent opens in your default browser using the read-only scope `https://www.googleapis.com/auth/youtube.readonly`.
-- OAuth tokens stay local at `data/webview_profile/youtube-account.dpapi`, encrypted with Windows DPAPI (`CryptProtectData`).
-- Open **Settings → General → Manage account connection** (**설정 → 일반 → 계정 연결 관리**) or click **Disconnect** anytime to delete the local token and revoke access.
-- YouTube search, video/playlist playback, and local favorites work without signing in.
-
-### For Release Maintainers (OAuth Client Bundling)
-
-1. Enable **YouTube Data API v3** in Google Cloud Console, configure the OAuth consent screen, and create a **Desktop app** OAuth client JSON.
-2. Place it at `data/youtube-oauth-client.json` (gitignored) or point `SNAPPLAYER_YOUTUBE_OAUTH_CLIENT_FILE` to it for local development.
-3. [`scripts/build_dist.py`](https://github.com/tlwh1/SnapPlayer/blob/main/scripts/build_dist.py) automatically copies `data/youtube-oauth-client.json` into `resources/youtube-oauth-client.json` in clean desktop distributions (pass `--no-oauth` for public source archives).
-4. Keep both `data/youtube-oauth-client.json` and `/resources/youtube-oauth-client.json` out of public Git commits (protected by [`.gitignore`](https://github.com/tlwh1/SnapPlayer/blob/main/.gitignore)). See [`OAUTH_VERIFICATION_GUIDE.md`](https://github.com/tlwh1/SnapPlayer/blob/main/docs/OAUTH_VERIFICATION_GUIDE.md) and [`DEPLOYMENT.md`](https://github.com/tlwh1/SnapPlayer/blob/main/docs/DEPLOYMENT.md) for verification and release steps.
+- Click the red YouTube icon in the top bar (or **`YouTube Home`** on the empty canvas) to browse your YouTube home feed, subscriptions, and search inside SnapPlayer.
+- Clicking any video opens it immediately in the SnapPlayer AI subtitle player. Press **`Alt+←`**, your mouse back button, or the top-bar player/YouTube toggle anytime to return to your preserved scroll position.
+- Signing in directly on `youtube.com` inside the app stores your browser session locally under `data/webview_profile/` (with automatic password/2FA fallback so Windows Hello passkey dialogs do not interrupt login). Clear `data/webview_profile/` anytime to reset the session.
+- Under **Settings (`Ctrl+,`) → General → Startup Screen**, choose whether the app opens on **`Player Standby (Default)`** or **`YouTube Home Screen`**.
 
 ---
 
@@ -86,7 +80,7 @@ In a configured build, open **YouTube Explorer → Subscriptions → Connect Goo
 
 Run `start_snapplayer.bat` again while the desktop window is open (`desktop_app.py --refresh`) to apply edits in the same window without losing your flow:
 
-- Closes settings and YouTube Explorer modals cleanly and waits for active playback/subtitle tasks to pause or finish.
+- Closes settings modals cleanly and waits for active playback/subtitle tasks to pause or finish.
 - If only UI or backend Python files changed, restarts the local server automatically in the same window.
 - If `desktop_app.py` itself changed, `_launcher_changed_for_refresh()` detects the launcher update and hands off cleanly to a fresh launcher window automatically without prompting for a manual restart.
 - Use `start_snapplayer.bat --restart` (or `desktop_app.py --restart`) to force a full restart anytime, or `start_snapplayer.bat --console` to run with an attached console (`console_launcher.py`).
@@ -100,4 +94,3 @@ Run `start_snapplayer.bat` again while the desktop window is open (`desktop_app.
 - [Architecture Guide (GitHub)](https://github.com/tlwh1/SnapPlayer/blob/main/docs/ARCHITECTURE.md)
 - [Maintenance Handbook (GitHub)](https://github.com/tlwh1/SnapPlayer/blob/main/docs/MAINTENANCE.md)
 - [Release & Deployment Guide (GitHub)](https://github.com/tlwh1/SnapPlayer/blob/main/docs/DEPLOYMENT.md)
-- [OAuth Verification Guide (GitHub)](https://github.com/tlwh1/SnapPlayer/blob/main/docs/OAUTH_VERIFICATION_GUIDE.md)

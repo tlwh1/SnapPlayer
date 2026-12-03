@@ -8,7 +8,7 @@ Windows에서 처음 실행하는 방법은 [설치 가이드](SETUP.md)를 참�
 ## 공개 전 확인
 
 - 공개할 커밋의 작성자·커미터 이메일을 확인하고, 개인 이메일이 담긴 개발 이력은 비공개로 보관합니다.
-- 공개할 파일에서 사용자 경로, 키, 쿠키, 로컬 DB, OAuth 클라이언트 JSON(`data/youtube-oauth-client.json`, `resources/youtube-oauth-client.json`), 영상과 로그를 확인합니다. 보고서의 첨부 이미지와 내장 미디어도 검토 대상입니다.
+- 공개할 파일에서 사용자 경로, 키, 쿠키, 로컬 DB, `data/webview_profile/` 내장 브라우저 프로필, 영상과 로그를 확인합니다. 보고서의 첨부 이미지와 내장 미디어도 검토 대상입니다.
 - 화면 예시는 직접 제작하거나 공개 사용 권한이 확인된 영상으로 준비합니다. [제3자 라이선스 고지](../THIRD_PARTY_NOTICES.md)를 배포 파일과 함께 유지합니다.
 
 ---
@@ -64,7 +64,8 @@ flowchart LR
 | **3순위 · 키프레임 OCR/VLM 시각 맥락 추출** | [`core/infra/subtitle/visual_context.py`](../core/infra/subtitle/visual_context.py)<br/>[`core/service/visual_context_service.py`](../core/service/visual_context_service.py)<br/>[`api/routers/media.py`](../api/routers/media.py) | `RapidOcrVisualContextExtractor`, `VlmVisualContextExtractor`, `VisualContextService`, `POST /api/media/visual-context` | 로컬 영상 세션 시작 시 비차단 데몬 스레드로 슬라이드·코드 고유명사 추출 → `_effective_asr_hotwords()` / `_effective_glossary()` 자동 병합 |
 | **4순위 · 벡터 WSOLA · Supertonic 2-슬롯 · IndexTTS 2.5 등시성 더빙** | [`core/infra/tts/time_stretch.py`](../core/infra/tts/time_stretch.py)<br/>[`core/infra/tts/supertonic_adapter.py`](../core/infra/tts/supertonic_adapter.py)<br/>[`core/infra/tts/indextts_adapter.py`](../core/infra/tts/indextts_adapter.py)<br/>[`core/service/tts_dubbing_service.py`](../core/service/tts_dubbing_service.py) | `wsola_time_stretch()` (C/SIMD 벡터화 7.9×), `SupertonicTtsAdapter` (`Semaphore(2)`), `IndexTts2Adapter` | `np.cumsum`+`np.correlate` 벡터 WSOLA + 다중코어 2-슬롯 동시 프리페치(`1.87×` 처리량) + 전 엔진 범용 등시성 길이 예산 맞춤(`0.86x~1.42x`) |
 | **다국어(I18n) · 프로그램 정보 · 출력 언어 기본값** | [`ui/modules/i18n.js`](../ui/modules/i18n.js)<br/>[`api/routers/system.py`](../api/routers/system.py)<br/>[`ui/app.js`](../ui/app.js) | `SnapI18n`, `getDefaultOutputLang()`, `GET /api/system/info`, `#settingsAboutPanel` | `auto` → 시스템 로케일(`ko`/`en`) 자동 판별, 프로그램 정보 탭·런타임 진단 다국어 렌더 |
-| **YouTube OAuth · 내 구독 일괄 배치 피드** | [`api/routers/youtube_account.py`](../api/routers/youtube_account.py)<br/>[`core/service/youtube_subscription_feed.py`](../core/service/youtube_subscription_feed.py)<br/>[`ui/modules/channel-library.js`](../ui/modules/channel-library.js) | `start_youtube_oauth()`, DPAPI 토큰 보호, `fetch_subscription_feed()` | `youtube.readonly` PKCE 로컬 암호화 저장, Atom RSS + `videos.list` 1회 배치 조회 |
+| **인라인 `YouTube 홈 ↔ 플레이어` & 클립보드 감지** | [`desktop_app.py`](../desktop_app.py)<br/>[`ui/modules/channel-library.js`](../ui/modules/channel-library.js)<br/>[`ui/modules/clipboard-youtube.js`](../ui/modules/clipboard-youtube.js) | `sync_youtube_home_browser()`, `disableEmbeddedPasskeys()`, `CapturePreviewAsync()` | 단일 스테이지 `YouTube 홈` WebView2 도킹, 영상 클릭 즉시 재생 & `Alt+←` 복귀, 팝업 PNG 스냅샷 보존, `oEmbed` 썸네일 배지 |
+| **확장형 다국어 (`SnapI18n` `ko`/`en`/`ja`)** | [`ui/modules/i18n.js`](../ui/modules/i18n.js)<br/>[`ui/locales/ko.js`](../ui/locales/ko.js)<br/>[`ui/locales/en.js`](../ui/locales/en.js)<br/>[`ui/locales/ja.js`](../ui/locales/ja.js) | `registerLocale()`, `getSupportedLocales()`, `getDateLocale()` | 코어-로케일 분리 레지스트리, `auto` 시스템 언어 감지, `snapplayer:langchange` 실시간 재동기화 |
 | **클린 배포 · 런타임 설치 · 모델 번들 온보딩** | [`scripts/build_dist.py`](../scripts/build_dist.py)<br/>[`scripts/setup_runtime.py`](../scripts/setup_runtime.py)<br/>[`install_snapplayer.bat`](../install_snapplayer.bat)<br/>[`core/service/model_manager_service.py`](../core/service/model_manager_service.py) | `build_distribution()`, `MODEL_BUNDLES` (`standard` / `lite`), `ensure_ffmpeg()`, `ensure_yt_dlp()` | `.venv`·`data/` 제외 경량 배포본 빌드, `nvidia-smi` 기반 CUDA 12.4/CPU 분기, 첫 실행 번들 다운로드 |
 
 ---
@@ -105,8 +106,7 @@ flowchart LR
 | `data/tmp/youtube_cache/.channel_avatars.json` | 유튜브 채널 프로필 아바타 URL 디스크 캐시 (최대 400채널 · 176px 정규화) | 다음 유튜브 재생 시 비동기 자동 재조회 |
 | `data/runtime_prefs.json` | YouTube 캐시 상한 등 런타임 환경설정 영구값 | 기본값(`1024MB`) 복원 |
 | `data/tts_pronunciation_overrides.json` | 사용자 커스텀 TTS 발음 사전 (선택 생성) | 기본 사전(`pronunciation_rules_ko.json`)만 사용 |
-| `data/webview_profile/youtube-account.dpapi` | YouTube OAuth PKCE 토큰 (Windows DPAPI 사용자 계정 암호화) | 내 구독 계정 연결 해제됨 (브라우저 재인증으로 복구) |
-| `data/youtube-oauth-client.json` / `resources/youtube-oauth-client.json` | Google OAuth 데스크톱 클라이언트 설정 (`.gitignore` 제외) | Google 계정 연결 버튼 비활성화 (`SNAPPLAYER_YOUTUBE_OAUTH_CLIENT_FILE` 대체 가능) |
+| `data/webview_profile/` | Edge WebView2 내장 `YouTube 홈` 프로필·로그인 쿠키 (로컬 전용, 배포본 제외) | 재로그인 필요 외 앱 실행 무영향 |
 
 ### 자주 확인하는 트러블슈팅 포인트
 
@@ -125,7 +125,7 @@ flowchart LR
   - HTTP/HF Hub에서 보조 모델을 내려받는 모든 모듈은 [`_is_offline_env()`](../core/infra/asr/speaker_gender_classifier.py)처럼 `HF_HUB_OFFLINE`·`TRANSFORMERS_OFFLINE` 환경변수를 존중해 오프라인/CI 실행 시 즉시 내장 폴백으로 전환해야 합니다.
   - 브라우저 E2E 스모크([`scripts/browser_e2e_smoke.mjs`](../scripts/browser_e2e_smoke.mjs))는 `en-US` 등 비한국어 OS 로케일에서도 `.ko.srt` 픽스처가 동일하게 동작하도록 `#playerTargetLang`을 명시 고정합니다.
 - **버전 관리 SSOT**: 앱 버전은 [`pyproject.toml`](../pyproject.toml)의 `project.version`만 단일 수정하면 [`config.py`](../config.py) `APP_VERSION`, [`server.py`](../server.py), `/api/system/info`, 프로그램 정보 탭에 자동 반영됩니다.
-- **개발자 전용 로컬 관제 대시보드 (배포본 미포함)**: 루트의 [`open_dev_dashboard.bat`](../open_dev_dashboard.bat) 또는 `python scripts/dev_dashboard.py`를 실행하면 `127.0.0.1:4988` 루프백 전용 페이지에서 CI 통과, GitHub Traffic, 릴리스 다운로드, Issues, Pages 헬스, `D:\SnapPlayer` 상태를 한눈에 확인하고 빠른 테스트를 실행할 수 있습니다(`--snapshot build/dev-dashboard/index.html` 정적 스냅샷 지원).
+- **개발자 전용 로컬 관제 대시보드 (배포본 미포함)**: 루트의 [`open_dev_dashboard.bat`](../open_dev_dashboard.bat) 또는 `python scripts/dev_dashboard.py`를 실행하면 `127.0.0.1:4988` 루프백 전용 페이지에서 CI 통과, GitHub Traffic, 릴리스 다운로드, Issues, Pages 헬스, 로컬 워크스페이스 및 실행 중 앱(`:4900`) 상태를 한눈에 확인하고 빠른 테스트를 실행할 수 있습니다(`--snapshot build/dev-dashboard/index.html` 정적 스냅샷 지원).
 
 ---
 
@@ -140,7 +140,7 @@ flowchart LR
 # 2. Python 전체 회귀 테스트 (CI 오프라인 환경 시뮬레이션)
 $env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 
-# 3. JS 문법 검증 (ui/*.js, ui/modules/*.js) + Node 프론트엔드 단위 테스트 (.cjs 전체)
-Get-ChildItem ui\*.js, ui\modules\*.js | ForEach-Object { node --check $_.FullName }
+# 3. JS 문법 검증 (ui/*.js, ui/modules/*.js, ui/locales/*.js) + Node 프론트엔드 단위 테스트 (.cjs 전체)
+Get-ChildItem ui\*.js, ui\modules\*.js, ui\locales\*.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
 ```

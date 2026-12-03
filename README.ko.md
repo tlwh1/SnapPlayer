@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.2 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
+**v0.5.3 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -14,9 +14,9 @@
 
 **[Windows 최신 ZIP 다운로드](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1분 설치 · 첫 실행 가이드](docs/SETUP.md)** · **[제품 소개 페이지](https://tlwh1.github.io/SnapPlayer/)**
 
-*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 지원. 대용량 AI 모델을 받기 전에도 빈 화면의 **`샘플 체험 (0 GB)`** 버튼(또는 로컬 영상+`.srt`/`.smi`, YouTube 자막)으로 플레이어·교정 기능을 즉시 체험할 수 있으며, 로컬 AI 번들은 선택형(`Lite ~6.82 GB` / `Standard ~11.75 GB`)입니다.*
+*Windows 10/11 · Python 3.11/3.12 · Edge WebView2 지원. 대용량 AI 모델을 받기 전에도 로컬 영상+`.srt`/`.smi` 또는 **`YouTube 홈`**(공식 자막 영상)으로 플레이어·교정 기능을 즉시 사용할 수 있으며, 로컬 AI 번들은 선택형(`Lite ~6.82 GB` / `Standard ~11.75 GB`)입니다.*
 
-![SnapPlayer 실시간 자막 플레이어 0 GB 데모 워크플로우: 샘플 체험, 이중 자막, 문장 클릭 이동, 인라인 실시간 교정](docs/images/demo-workflow.gif)
+![SnapPlayer 실시간 자막 플레이어 워크플로우: 이중 자막, 문장 클릭 이동, 인라인 실시간 교정](docs/images/demo-workflow.gif)
 
 ---
 
@@ -28,7 +28,7 @@
 - **하드웨어**: NVIDIA CUDA GPU 권장 (CPU/무VRAM 전용 경로인 `Parakeet v3`, `FireRedVAD`, `Supertonic-3`도 동작)
 
 ### 방법 A — 배포 ZIP으로 바로 실행 (권장)
-1. **[GitHub Releases](https://github.com/tlwh1/SnapPlayer/releases/latest)** 에서 최신 `SnapPlayer-v*-win64-src.zip`을 받아 압축을 풉니다(예: `D:\SnapPlayer`).
+1. **[GitHub Releases](https://github.com/tlwh1/SnapPlayer/releases/latest)** 에서 최신 `SnapPlayer-v*-win64-src.zip`을 받아 압축을 풉니다(예: `C:\SnapPlayer`).
 2. 루트의 [`install_snapplayer.bat`](./install_snapplayer.bat)을 1회 실행하면 `.venv` 생성, NVIDIA CUDA 12.4(또는 CPU) PyTorch 설치, 의존성 설치, `ffmpeg`/`ffprobe`/`yt-dlp` 자동 점검([`scripts/setup_runtime.py`](./scripts/setup_runtime.py))이 한 번에 끝납니다.
 3. [`start_snapplayer.bat`](./start_snapplayer.bat)을 실행해 무콘솔 PyWebView 데스크톱 창을 엽니다(`.venv`가 없으면 첫 실행 시 설치기를 자동 호출합니다).
 
@@ -41,11 +41,11 @@ cd SnapPlayer
 ```
 
 ### 모델 다운로드 전에 먼저 체험하기 → 선택형 AI 번들 받기
-- **즉시 체험 (`0 GB`)**: 앱 첫 화면의 **`샘플 체험 (0 GB)`** 버튼을 클릭하거나 로컬 `.mp4`/`.mkv`와 기존 `.srt`/`.smi`(또는 공식 자막 YouTube URL)를 열면 대용량 모델 없이 바로 이중 자막 오버레이, 자막 클릭 이동·인라인 교정, `A-B` 쉐도잉, 사전 검색을 체험할 수 있습니다.
+- **즉시 시작 (`0 GB`)**: 앱 첫 화면의 **`파일 열기`**, **`링크 붙여넣기`**, **`YouTube 홈`** 버튼으로 로컬 `.mp4`/`.mkv`와 기존 `.srt`/`.smi`(또는 공식 자막 YouTube URL)를 열면 대용량 모델 없이 바로 이중 자막 오버레이, 자막 클릭 이동·인라인 교정, `A-B` 쉐도잉, 사전 검색을 사용할 수 있습니다.
 - **로컬 AI 모델 번들 (`더보기 → 모델 관리`)**:
   - **`경량 AI 패키지 (Lite · ~6.82 GB, 4GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`
   - **`표준 AI 패키지 (Standard · ~11.75 GB, 10GB+ VRAM)`**: 위 구성 + `Qwen3-4B-Instruct` 요약 사이드카 + `Index-Translate 9B`
-- **UI 언어 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반 → 언어 및 지역**에서 `auto`·한국어·English를 전환하고, **프로그램 정보** 탭에서 앱 버전(`v0.5.2`)과 GPU/런타임 상태를 다국어로 확인합니다.
+- **UI 언어 및 시작 화면 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반**에서 UI 언어(`auto`·한국어·English·日本語)와 **시작 화면**(`플레이어 대기 화면` / `YouTube 홈`)을 선택하고, **프로그램 정보** 탭에서 앱 버전(`v0.5.3`)과 GPU/런타임 상태를 다국어로 확인합니다.
 
 ---
 
@@ -79,11 +79,11 @@ cd SnapPlayer
 - **4단계 자막 정밀화 & 도메인·음성 혼입 교정**: 메타데이터 기반 핫워드 자동 시딩(`metadata_context.py`), 미완결 절 합본 투영(`clause_projection.py`), 천문·행성(`Neptune→해왕성` 등)·과학·사진/삼각대 도메인 교정과 **한글+영문 소문자 BPE 혼입(`mixed_script_bleed`)** · Whisper 분절 복구를 포함한 **Selective Quality Gate**(`quality_gate.py`) + 자동 용어집(`auto_glossary`), 참고 자막·발화 속도 기반 자동 말투 일관화(`register_policy.py`)를 적용합니다.
 - **비파괴 편집·백업·내보내기**: 오른쪽 자막 피드 클릭 시 즉시 시크·인라인 편집 가능하며, SQLite(`data/session_states.db`) + 영상 폴더 동반 `.substream.json`에 리비전 보호와 함께 저장됩니다. `.srt`/`.smi` 내보내기 및 FFmpeg 무손실 MP4/MKV 병합을 지원합니다.
 
-### 3. 실시간 선행 자막 · 유튜브 `hls.js` · 클립보드 감지 · 내 구독 조회
+### 3. 실시간 선행 자막 · 유튜브 `hls.js` · 클립보드 감지 · 인라인 YouTube 홈
 - **3분 선행 버퍼(`lookahead_3m`) / 전체(`full`) & 3색 타임라인**: 시청 위치 앞 3분 우선 처리 및 백그라운드 전체 완성.
 - **유튜브 `hls.js`, 공식 더빙·자막 감지 & 클립보드 즉시 알림**:
   - 원어/목표 언어 다국어 공식 더빙 및 유튜버 제작 자막이 있으면 **미처리 공식 재생 / 공식 더빙 + AI 자막 / 앱 직접 AI 생성** 선택창을 제공하며, 공식 더빙 선택 시 일반 자막 → 자동 생성 자막 폴백을 지원합니다.
-  - 백그라운드 클립보드에서 YouTube URL을 복사하면 `oEmbed` + 썸네일을 미리 확보한 뒤 완성된 팝업(`재생` / `무시`)을 띄워 주며(설정에서 끄기 시 무네트워크 로컬 배지 유지), 선택형 Google OAuth PKCE 로그인 시 Windows DPAPI로 토큰을 로컬 암호화해 구독 피드·다국어 제목(`localizations`)을 조회합니다.
+  - **인라인 `YouTube 홈 ↔ 자막 플레이어` 단일 스테이지 통합**: 내장 Edge WebView2가 로컬 `data/webview_profile/` 로그인 세션과 함께 실제 `youtube.com` 홈·구독·검색 화면을 한 창에 표시하며(패스키 오류 방지 비밀번호/2FA 폴백 적용), 영상을 클릭하면 즉시 SnapPlayer 플레이어로 전환되어 재생되고 `Alt+←`·마우스 뒤로가기로 직전 스크롤 위치에 복귀합니다. 백그라운드 클립보드 YouTube URL 복사 시에는 `oEmbed` + 썸네일 팝업(`재생` / `무시`)을 띄워 줍니다(설정에서 끄기 시 무네트워크 로컬 배지 유지).
 
 ### 4. 한국어 AI 더빙(TTS) · 배경음(BGM) 보존 · 화자 분리
 - **5중 TTS & 상시 등시성·폐루프 발화 제어**: `Supertonic-3` (CPU ONNX), `Edge-TTS`, `Qwen3-TTS 0.6B`(원음 클론 포함), `IndexTTS 2.5`를 2열 성우·배속 팝오버에서 바로 전환하며, 적응형 버퍼 안정화 · 폐루프 재압축 · 벡터 WSOLA 등시성 싱크 보정이 기본 상시 동작합니다.
@@ -145,7 +145,7 @@ cd SnapPlayer
 $env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 Get-ChildItem -Path ui -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
-.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.5.2-win64-src.zip --no-oauth
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.5.3-win64-src.zip
 ```
 
 ## 라이선스 및 상용 이용

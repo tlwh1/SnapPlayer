@@ -67,9 +67,9 @@ flowchart TB
 
 | 계층 | 핵심 모듈 | 책임 | 의존 방향 |
 | :--- | :--- | :--- | :--- |
-| **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `modules/{i18n,bgm-preserver,channel-library,clipboard-youtube,media-session,lexicon-modal,store,...}.js` | 플레이어 제어, `SnapI18n` 다국어 UI(`ko`/`en`), 미디어 열기·세션 경계 관리, 클립보드 YouTube 감지·썸네일 팝업, SSE 수신, BGM 스템 동기화, YouTube 탐색·구독, 통합 사전 UI | HTTP/SSE → `api/` |
-| **API (`api/`, `server.py`)** | `api/schemas.py`, `api/routers/{audio,jobs,lexicon,media,player,summary_vocab,system,tts,youtube_account}.py` | Pydantic 요청 검증, 로컬 접근 제어(`LocalAccessMiddleware`), 서비스 싱글턴 조립, OAuth PKCE/DPAPI 계정 라우터 | `api/` → `core/service/` |
-| **Service (`core/service/`)** | `live_player_service.py`, `pipeline_service.py`, `vocal_separation_service.py`, `visual_context_service.py`, `tts_dubbing_service.py`, `lexicon_service.py`, `model_manager_service.py`, `youtube_subscription_feed.py` | 유스케이스 조율, 비동기 작업 코얼레싱, 모델 번들 온보딩, 구독 일괄 피드, 캐시 수명·LRU 관리 | `core/service/` → `core/domain/` + `core/infra/` |
+| **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `locales/{ko,en,ja}.js`, `modules/{i18n,bgm-preserver,channel-library,clipboard-youtube,media-session,lexicon-modal,store,...}.js` | 플레이어 제어, `SnapI18n` 다국어 UI(`ko`/`en`/`ja`), 인라인 `YouTube 홈 ↔ 플레이어` 스테이지 전환, 미디어 열기·세션 경계 관리, 클립보드 YouTube 감지·썸네일 팝업, SSE 수신, BGM 스템 동기화, 통합 사전 UI | HTTP/SSE → `api/` |
+| **API (`api/`, `server.py`)** | `api/schemas.py`, `api/routers/{audio,jobs,lexicon,media,player,summary_vocab,system,tts}.py` | Pydantic 요청 검증, 로컬 접근 제어(`LocalAccessMiddleware`), 서비스 싱글턴 조립 | `api/` → `core/service/` |
+| **Service (`core/service/`)** | `live_player_service.py`, `pipeline_service.py`, `vocal_separation_service.py`, `visual_context_service.py`, `tts_dubbing_service.py`, `lexicon_service.py`, `model_manager_service.py`, `summary_service.py` | 유스케이스 조율, 비동기 작업 코얼레싱, 모델 번들 온보딩, 캐시 수명·LRU 관리 | `core/service/` → `core/domain/` + `core/infra/` |
 | **Domain (`core/domain/`)** | `models.py`, `interfaces.py` | 불변 도메인 모델(`AsrSegment`, `SubtitleSegment`, `VocalSeparationResult`, `VisualContextSnapshot`) 및 ABC 계약 | 외부 프레임워크 무의존 |
 | **Infra (`core/infra/`)** | `asr/`, `translation/`, `tts/`, `subtitle/`, `media/`, `repository/`, `dictionary/` | 외부 모델/엔진 어댑터, SQLite 저장소, FFmpeg/OpenCV/RapidOCR/ONNX/HTTP 연동 | `core/domain/` 구현 |
 
@@ -109,13 +109,13 @@ flowchart TB
 
 ---
 
-## 5. 다국어(I18n) · 선택형 YouTube OAuth · 클린 배포 아키텍처
+## 5. 다국어(I18n) · 인라인 YouTube 홈 · 클린 배포 아키텍처
 
-- **중앙 다국어 인프라 (`SnapI18n` · [`ui/modules/i18n.js`](../ui/modules/i18n.js))**:
-  - 시스템 로케일(`auto` → `ko`/`en`) 및 사용자 선택 언어를 단일 모듈에서 해석해 UI 문구, 기본 출력 번역 언어(`getDefaultOutputLang()`), **프로그램 정보** 탭(`GET /api/system/info`)까지 일관되게 현지화합니다.
-- **선택형 YouTube OAuth PKCE & 1회 일괄 구독 피드**:
-  - [`api/routers/youtube_account.py`](../api/routers/youtube_account.py)가 로컬 Loopback 콜백 기반 OAuth 2.0 PKCE(`youtube.readonly`)를 처리하며, 토큰은 외부 서버 없이 사용자 Windows 계정 범위의 DPAPI(`CryptProtectData`)로 [`data/webview_profile/youtube-account.dpapi`](../docs/privacy.html)에 암호화 저장됩니다.
-  - [`core/service/youtube_subscription_feed.py`](../core/service/youtube_subscription_feed.py)가 구독 채널별 Atom RSS와 Data API v3 `videos.list` 일괄 조회를 결합해 1회 요청으로 최신 업로드 피드 및 공식 다국어 제목(`localizations`)을 제공합니다.
+- **확장형 다국어 인프라 (`SnapI18n` · [`ui/modules/i18n.js`](../ui/modules/i18n.js) · [`ui/locales/{ko,en,ja}.js`](../ui/locales/ko.js))**:
+  - 코어 레지스트리(`registerLocale`, `getSupportedLocales`, `getDateLocale`, `onChange`)와 언어별 로케일 팩(`ko`, `en`, `ja`)을 분리해 시스템 로케일(`auto` → `ko`/`en`/`ja`) 해석, 기본 출력 번역 언어(`getDefaultOutputLang()`), **프로그램 정보** 탭(`GET /api/system/info`)까지 일관되게 현지화합니다.
+- **인라인 `YouTube 홈 ↔ 자막 플레이어` 단일 스테이지 & WebView2 도킹**:
+  - [`desktop_app.py`](../desktop_app.py)가 메인 창과 동일 `WEBVIEW_PROFILE_DIR`(`data/webview_profile`)를 공유하는 자식 Edge `WebView2` 컨트롤(`sync_youtube_home_browser`)을 호스팅하며, 비밀번호·2FA 폴백 가드(`disableEmbeddedPasskeys`)와 팝업·드롭다운 오버레이 시 `CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png)` 스냅샷(`.youtube-home-snapshot`) 보존으로 깜빡임 없는 겹침을 제공합니다.
+  - [`ui/modules/channel-library.js`](../ui/modules/channel-library.js)가 `#playerGrid`와 `#youtubeHomeView`를 한 스테이지에서 전환하고, `/watch`·`/shorts`·`/live` 영상 클릭 즉시 플레이어 세션 전환 및 `Alt+←`·마우스 뒤로가기(`button 3`)로 직전 탐색 위치 복귀, 설정의 시작 화면(`player`/`youtube`)을 제어합니다.
 - **쓰기 가능 데이터 루트 분리 & 클린 배포 (`config.py`, `scripts/build_dist.py`)**:
   - [`config.resolve_app_data_root()`](../config.py#L37-L51)가 소스 체크아웃(`pyproject.toml` 기준), `wheel` 격리 설치(`%LOCALAPPDATA%\SnapPlayer`), `SNAPPLAYER_DATA_DIR` 오버라이드를 자동 구분해 코드 영역과 사용자 데이터(`data/`, `output/`)를 분리합니다.
   - 배포·설치·온보딩 상세 절차는 [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md)를 참고하세요.
