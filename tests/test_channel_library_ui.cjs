@@ -98,6 +98,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     "playerGrid",
     "liveMediaMetaAvatar",
     "liveMediaMetaText",
+    "switchPlayerModeBtn",
     "openYoutubeExplore",
     "resumeInYoutubeBtn",
     "resumeInSnapPlayerBtn",
@@ -118,9 +119,14 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     elementsById.set(id, n);
   }
 
+  const switchPlayerBtn = elementsById.get("switchPlayerModeBtn");
+  const switchPlayerLabel = makeNode("span");
+  switchPlayerLabel.textContent = "플레이어";
+  switchPlayerBtn._registry = { span: [switchPlayerLabel] };
+
   const openExploreBtn = elementsById.get("openYoutubeExplore");
   const openExploreLabel = makeNode("span");
-  openExploreLabel.textContent = "YouTube 홈";
+  openExploreLabel.textContent = "YouTube";
   openExploreBtn._registry = { span: [openExploreLabel] };
 
   const youtubeHomeView = elementsById.get("youtubeHomeView");
@@ -245,6 +251,8 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     playerWorkspace,
     youtubeHomeBar,
     playerGrid: elementsById.get("playerGrid"),
+    switchPlayerBtn,
+    switchPlayerLabel,
     openExploreBtn,
     openExploreLabel,
     emptyYoutubeBtn: elementsById.get("emptyYoutubeBtn"),
@@ -366,8 +374,10 @@ test("inline YouTube keeps native navigation and transfers position in both dire
   h.openExploreBtn.onclick();
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
   assert.equal(h.liveVideo.paused, true);
-  assert.equal(h.openExploreLabel.textContent, "영상으로");
+  assert.equal(h.switchPlayerLabel.textContent, "영상으로");
+  assert.equal(h.openExploreLabel.textContent, "YouTube");
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(h.switchPlayerBtn.getAttribute("aria-pressed"), "false");
 
   const backToPlayerBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "player");
   backToPlayerBtn.onclick();
@@ -1402,8 +1412,25 @@ test("single-row YouTube mode toggles workspace class, handles player overlay ha
   h.sandboxWindow.__snapYoutubeHome.enter();
   await new Promise((r) => setImmediate(r));
   assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), true);
+  assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(h.switchPlayerBtn.getAttribute("aria-pressed"), "false");
   assert.equal(h.homeTipEl.textContent, "Demo Video");
 
+  // Non-watch YouTube Home keeps idle tip blank and adFilter hidden
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 9, url: "https://www.youtube.com/", loggedIn: true, ready: true, adFilterEnabled: true, title: "YouTube" });
+  assert.equal(h.homeTipEl.textContent, "");
+  assert.equal(h.homeActionButtons.find((b) => b.dataset.homeAction === "toggle_ad_filter").hidden, true);
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 10, url: "https://www.youtube.com/watch?v=abc12345678", loggedIn: true, ready: true, adFilterEnabled: true, title: "Demo Video - YouTube" });
+  assert.equal(h.homeActionButtons.find((b) => b.dataset.homeAction === "toggle_ad_filter").hidden, false);
+
+  // Clicking segmented switchPlayerBtn returns to Player mode
+  h.switchPlayerBtn.onclick();
+  assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), false);
+  assert.equal(h.switchPlayerBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "false");
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  await new Promise((r) => setImmediate(r));
   assert.equal(h.sandboxWindow.__snapYoutubeHandoffRequest({ id: "wrong123456" }), false);
   assert.equal(h.sandboxWindow.__snapYoutubeHandoffRequest({ id: "abc12345678" }), true);
   await new Promise((r) => setImmediate(r));
