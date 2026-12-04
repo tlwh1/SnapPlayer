@@ -416,14 +416,16 @@
       const wasPlayingBefore = Boolean(
         !launchedFromHome && el("liveVideo") && !el("liveVideo").paused && !el("liveVideo").ended
       );
-      if (typeof window !== "undefined") {
+      if (!opts.prepareYoutubeHandoff && typeof window !== "undefined") {
         window.__snapYoutubeHome?.leave?.({ resumePlayback: false });
       }
       getLivePlaybackFeedback?.()?.clearLoadFailure();
       getYoutubeClipboardPreview?.()?.dismiss();
 
+      state.liveHandoffPreload?.release();
       const loadToken = (state.liveLoadToken || 0) + 1;
       state.liveLoadToken = loadToken;
+      if (opts.youtubePlayback) state._openedFromYoutubeHome = true;
       if (forceReplace) {
         state.liveStarting = false;
         state.liveResolving = false;
@@ -448,9 +450,9 @@
       }
 
       const isYtTarget = isYouTubeUrl(cleanPath);
-      const requestedStartSec = isYtTarget
-        ? parseYouTubeStartSec(cleanPath)
-        : Math.max(0, Number(opts.initialStartSec || 0));
+      const requestedStartSec = opts.youtubePlayback?.seconds ?? (
+        isYtTarget ? parseYouTubeStartSec(cleanPath) : Math.max(0, Number(opts.initialStartSec || 0))
+      );
       const prevPathInputValue = el("playerVideoPath").value;
       const prevStatusText = el("liveStatusMessage")?.textContent || "";
       const prevBadge = state.liveSessionId ? (state.liveCompleted ? "completed" : "ready") : "idle";
@@ -459,6 +461,7 @@
       let resolvedPath = cleanPath;
       let mediaMeta = null;
       let startSessionOpts = null;
+      let cutover = null;
       let shouldAutoPlayAfterNative = false;
       try {
         if (isYtTarget) {
@@ -476,11 +479,21 @@
             resetClock: !state.liveSessionId,
           });
           try {
-            mediaMeta = await resolveYouTubeMetadata(cleanPath);
+            mediaMeta = opts.mediaMeta || await resolveYouTubeMetadata(cleanPath);
+            if (opts.prepareYoutubeHandoff && mediaMeta.preview_url?.startsWith("/api/media/youtube-stream?")) {
+              const audioUrl = mediaMeta.audio_preview_url;
+              // Let Chromium start decoding from the first bytes of the upstream Range.
+              mediaMeta = {
+                ...mediaMeta, hls_url: "", preview_url: `${mediaMeta.preview_url}&handoff=1`,
+                audio_preview_url: audioUrl?.startsWith("/api/media/youtube-audio?") ? `${audioUrl}&handoff=1` : audioUrl,
+              };
+            }
             if (loadToken !== state.liveLoadToken) {
               return;
             }
-            resolvedPath = mediaMeta.webpage_url || cleanPath;
+            // Keep the Shorts route so the reverse handoff can reopen the feed.
+            resolvedPath = /^https?:\/\/(?:www\.|m\.)?youtube\.com\/shorts\//i.test(cleanPath)
+              ? cleanPath : mediaMeta.webpage_url || cleanPath;
             const curBg = el("liveYoutubeBootBg");
             if (curBg && (curBg.classList.contains("hidden") || !curBg.getAttribute("src") || curBg.naturalWidth === 0)) {
               applyYouTubeBootThumbnail(
@@ -536,7 +549,7 @@
             if (state.liveSessionId && prevStatusText && el("liveStatusMessage")) {
               el("liveStatusMessage").textContent = prevStatusText;
             }
-            if (launchedFromHome && typeof window !== "undefined") {
+            if (launchedFromHome && !opts.youtubePlayback && typeof window !== "undefined") {
               window.__snapYoutubeHome?.enter?.({ pausePlayback: false });
             } else if (wasPlayingBefore && state.liveSessionId) {
               try {
@@ -556,7 +569,7 @@
           rebuildLiveTranscript([]);
         }
         await stopLiveSession(true, { preserveBootUi: isYtTarget });
-        if (loadToken !== state.liveLoadToken) {
+        if (loadToken !== state.liveLoadToken || opts.signal?.aborted) {
           return;
         }
 
@@ -677,6 +690,16 @@
               : {}),
           };
         }
+        if (opts.prepareYoutubeHandoff) {
+          cutover = await opts.prepareYoutubeHandoff({
+            video: el("liveVideo"),
+            audio: state.livePairedAudioActive ? el("livePairedAudio") : null,
+            loadToken,
+          });
+          if (loadToken !== state.liveLoadToken) return false;
+          hideYouTubeBootOverlay();
+          if (!cutover) return false;
+        }
       } finally {
         if (loadToken === state.liveLoadToken) {
           state.liveResolving = false;
@@ -685,10 +708,20 @@
       }
       if (loadToken !== state.liveLoadToken || !startSessionOpts) return;
 
-      await startLiveSession(startSessionOpts);
-      if (shouldAutoPlayAfterNative && loadToken === state.liveLoadToken) {
+      const started = await startLiveSession({
+        ...startSessionOpts,
+        youtubePlayback: cutover || opts.youtubePlayback,
+        ...(cutover ? {
+          playbackAlreadyStarted: true,
+          ...(mediaMeta?.saved_state?.has_saved || !findMatchingYoutubeOfficialSub(mediaMeta)
+            ? {} : { sourceOverride: "sidecar", preferTargetSubtitle: true }),
+        } : {}),
+      });
+      if (shouldAutoPlayAfterNative && !opts.youtubePlayback && loadToken === state.liveLoadToken) {
         el("liveVideo")?.play().catch(() => {});
       }
+      // Subtitle setup can fail after the media has already been handed off.
+      return cutover ? true : started;
     }
 
     return {

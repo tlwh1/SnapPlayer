@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import threading
 import time
@@ -868,6 +869,10 @@ class LivePlayerManager:
             if (save_next_to_video and not is_remote_source)
             else (self._settings.resolve_path(self._settings.output_dir) / stem)
         )
+        if is_remote_source:
+            source_key = recent_media_key(session.options.source_url)
+            source_suffix = hashlib.sha256(source_key.encode("utf-8")).hexdigest()[:16]
+            out_dir = out_dir.with_name(f"{stem}_{source_suffix}")
         mux_res = mux_segments_into_video(
             src_video,
             segments,
@@ -878,5 +883,6 @@ class LivePlayerManager:
             subtitle_lang=session.options.target_lang,
             bilingual=bilingual,
             subtitle_title=f"SubStream AI ({session.options.target_lang})",
+            preserve_existing=True,
         )
         return mux_res.output_path

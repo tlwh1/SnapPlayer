@@ -131,6 +131,15 @@ def _extract_playable_youtube_url(raw_url: str) -> Optional[str]:
     return canonical_base
 
 
+def _youtube_handoff_video_id(url: urllib.parse.ParseResult) -> str:
+    if url.path == "/watch":
+        video_id = urllib.parse.parse_qs(url.query).get("v", [""])[0]
+    else:
+        match = re.fullmatch(r"/shorts/([A-Za-z0-9_-]{11})/?", url.path)
+        video_id = match[1] if match else ""
+    return video_id if _YT_VIDEO_ID_RE.fullmatch(video_id) else ""
+
+
 def _is_allowed_youtube_browser_url(raw_url: str) -> bool:
     """내장 YouTube 홈 WebView 안에서 직접 이동을 허용할 도메인인지 검사합니다."""
     clean = str(raw_url or "").strip()
@@ -336,6 +345,8 @@ _YT_HOME_INJECT_JS = r"""
     let restoreTimer = 0;
     let pendingRestore = null;
     const watchId = () => location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") : null;
+    const shortsId = () => location.pathname.match(/^\/shorts\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+    const playbackId = () => watchId() || shortsId();
     const isShowingAd = (player) => Boolean(
       player?.classList.contains("ad-showing") || player?.classList.contains("ad-interrupting")
     );
@@ -1280,7 +1291,12 @@ _YT_HOME_INJECT_JS = r"""
     }
 
     function currentVideo(id) {
-      const player = document.getElementById("movie_player");
+      // Shorts mounts multiple players while swiping. The page URL and the player's
+      // media identity must agree before any video can be paused, captured or sought.
+      const player = shortsId()
+        ? [...document.querySelectorAll("#shorts-player, ytd-shorts .html5-video-player")]
+          .find((node) => node.getVideoData?.()?.video_id === id && node.getClientRects().length)
+        : document.getElementById("movie_player");
       const data = player?.getVideoData?.();
       const video = player?.querySelector("video.html5-main-video");
       if (!id || data?.video_id !== id || data.isLive || data.isLiveContent
@@ -1303,7 +1319,7 @@ _YT_HOME_INJECT_JS = r"""
 
     function restorePlayback(target) {
       if (target !== pendingRestore) return;
-      if (Date.now() > target.expires || watchId() !== target.id) {
+      if (Date.now() > target.expires || playbackId() !== target.id) {
         finishRestore(target, "unavailable");
         return;
       }
@@ -1342,14 +1358,14 @@ _YT_HOME_INJECT_JS = r"""
     window.__snapYoutubePlayback = (action, target) => {
       if (action === "pause") {
         clearRestore();
-        const id = watchId();
+        const id = playbackId();
         const activeVideo = id ? currentVideo(id) : null;
         const pausedActive = Boolean(activeVideo && !activeVideo.paused && !activeVideo.ended);
         document.querySelectorAll("video").forEach((video) => video.pause());
         return { pausedActive, id: pausedActive ? id : "" };
       }
       if (action === "resume") {
-        const id = watchId();
+        const id = playbackId();
         if (!target?.id || id !== target.id) return false;
         const video = currentVideo(id);
         if (!video || video.ended) return false;
@@ -1358,12 +1374,19 @@ _YT_HOME_INJECT_JS = r"""
         } catch {}
         return true;
       }
-      if (action === "capture") {
-        const id = watchId();
+      if (action === "capture" || action === "inspect") {
+        const id = playbackId();
         if (id !== target?.id) return null;
         const video = currentVideo(id);
         if (!video || !Number.isFinite(video.currentTime)) return null;
         const result = { id, seconds: video.currentTime, playing: !video.paused && !video.ended };
+        if (action === "inspect") {
+          return { ...result, muted: video.muted, rate: video.playbackRate };
+        }
+        if (target.expectedSeconds !== undefined) {
+          if (Math.abs(result.seconds - target.expectedSeconds) > 0.28 || result.playing !== target.playing) return null;
+          result.muted = video.muted;
+        }
         video.pause();
         return result;
       }
@@ -1371,12 +1394,13 @@ _YT_HOME_INJECT_JS = r"""
       clearRestore();
       target.expires = Date.now() + 20000;
       pendingRestore = target;
-      if (watchId() === target.id) {
+      if (playbackId() === target.id && (!target.shorts || shortsId() === target.id)) {
         restorePlayback(target);
       } else {
         try {
           sessionStorage.setItem(resumeKey, JSON.stringify(target));
-          restoreTimer = setTimeout(() => location.assign(`/watch?v=${target.id}&t=${Math.floor(target.seconds)}s`), 0);
+          const address = target.shorts ? `/shorts/${target.id}?` : `/watch?v=${target.id}&`;
+          restoreTimer = setTimeout(() => location.assign(`${address}t=${Math.floor(target.seconds)}s`), 0);
         } catch {
           finishRestore(target, "unavailable");
           return false;
@@ -1432,6 +1456,262 @@ _YT_HOME_INJECT_JS = r"""
   window.addEventListener("load", () => setTimeout(sendNavState, 150));
 })();
 """
+
+
+_YT_HOME_HANDOFF_JS = r"""
+(() => {
+  if (window.top !== window || location.protocol !== "https:"
+      || !["youtube.com", "www.youtube.com", "m.youtube.com"].includes(location.hostname)
+      || !window.chrome?.webview || window.__snapSetYoutubeHandoffControl) return;
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "snapplayer-youtube-handoff";
+  button.className = "ytp-button";
+  button.hidden = true;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [key, value] of Object.entries({ width: 19, height: 19, viewBox: "0 0 20 20", "aria-hidden": "true" })) {
+    svg.setAttribute(key, value);
+  }
+  for (const [tag, attrs] of [
+    ["rect", { width: 20, height: 20, rx: 5, fill: "#3678ed" }],
+    ["path", { d: "M7 4.5v8l7-4z", fill: "#fff" }],
+    ["path", { d: "M6 15h8", stroke: "#fff", "stroke-linecap": "round", "stroke-width": 1.4 }],
+  ]) {
+    const shape = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs)) shape.setAttribute(key, value);
+    svg.append(shape);
+  }
+  const label = document.createElement("span");
+  button.append(svg, label);
+  const spinner = document.createElement("span");
+  spinner.setAttribute("aria-hidden", "true");
+  Object.assign(spinner.style, {
+    width: "13px", height: "13px", flex: "none", boxSizing: "border-box",
+    border: "2px solid #8bbaff66", borderTopColor: "#c3dcff", borderRadius: "50%", display: "none",
+  });
+  button.prepend(spinner);
+  const smallMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const animation = smallMotion ? null : spinner.animate(
+    [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
+    { duration: 900, iterations: Infinity },
+  );
+  animation?.pause();
+  const tooltip = document.createElement("span");
+  tooltip.id = "snapplayer-youtube-handoff-tooltip";
+  tooltip.setAttribute("aria-hidden", "true");
+  const fullscreenSelector = ".ytp-fullscreen-button, button[data-tooltip-target-id='ytp-fullscreen-button']";
+  let control = null;
+  let player = null;
+  let scheduled = false;
+
+  // The watch page can enforce Trusted Types and block injected stylesheets.
+  Object.assign(button.style, {
+    width: "auto", minWidth: "42px", alignItems: "center", justifyContent: "center",
+    gap: "6px", padding: "0 9px", color: "#fff", font: "600 13px system-ui, sans-serif",
+    whiteSpace: "nowrap", verticalAlign: "top", borderRadius: "999px", border: "0", cursor: "pointer",
+    transition: smallMotion
+      ? "" : "background-color 140ms ease, box-shadow 140ms ease",
+  });
+  Object.assign(svg.style, { flex: "none", display: "block" });
+  Object.assign(tooltip.style, {
+    position: "absolute", display: "none", zIndex: "110", pointerEvents: "none",
+    padding: "6px 10px", borderRadius: "8px", border: "1px solid #6398ef",
+    background: "#151f36", color: "#edf4ff", boxShadow: "0 4px 16px #0008",
+    font: "500 12px/1.35 system-ui, sans-serif", boxSizing: "border-box",
+    overflowWrap: "anywhere", textAlign: "center",
+  });
+  let reportedWatchId = "";
+
+  function shortsId() {
+    return location.pathname.match(/^\/shorts\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+  }
+
+  function watchId() {
+    return shortsId() || (location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") : "");
+  }
+
+  function findShortsPlayer(id) {
+    const visible = [...document.querySelectorAll("#shorts-player, ytd-shorts .html5-video-player")]
+      .filter((node) => node.getClientRects().length);
+    return visible.find((node) => node.getVideoData?.()?.video_id === id)
+      || (visible.length === 1 && !visible[0].getVideoData?.()?.video_id ? visible[0] : null);
+  }
+
+  function updateAppearance() {
+    const focus = button.matches(":focus-visible");
+    const highlighted = focus || button.matches(":hover");
+    const floating = button.classList.contains("is-fallback");
+    button.style.backgroundColor = highlighted ? "#244475" : floating ? "#172945ed" : "#19376155";
+    button.style.boxShadow = highlighted ? "inset 0 0 0 1px #76abff" : "inset 0 0 0 1px #5d99f67a";
+    button.style.outline = focus ? "2px solid #a0c5ff" : "";
+    button.style.outlineOffset = focus ? "-2px" : "";
+    const anchor = button.getBoundingClientRect();
+    const status = control?.id === watchId() && control?.busy;
+    tooltip.style.pointerEvents = status ? "auto" : "none";
+    tooltip.style.cursor = status ? "pointer" : "";
+    const hasAnchor = anchor.width > 0 && anchor.height > 0 && button.style.visibility !== "hidden";
+    if (!player || (!status && (!highlighted || !hasAnchor))) {
+      tooltip.style.display = "none";
+      return;
+    }
+    const frame = player.getBoundingClientRect();
+    const notice = status ? `${label.textContent}\n${control.detail || ""}` : label.textContent;
+    if (tooltip.textContent !== notice) tooltip.textContent = notice;
+    tooltip.style.whiteSpace = "pre-line";
+    if (!tooltip.isConnected) player.append(tooltip);
+    tooltip.style.maxWidth = `${Math.max(0, Math.min(240, frame.width - 16))}px`;
+    tooltip.style.display = "block";
+    const inShortsRail = Boolean(shortsId()) && button.parentElement !== player;
+    const left = !hasAnchor ? frame.width - tooltip.offsetWidth - 12 : inShortsRail
+      ? anchor.left - frame.left - tooltip.offsetWidth - 8
+      : anchor.left - frame.left + (anchor.width - tooltip.offsetWidth) / 2;
+    tooltip.style.left = `${Math.max(8, Math.min(left, frame.width - tooltip.offsetWidth - 8))}px`;
+    const top = !hasAnchor ? frame.height - tooltip.offsetHeight - 64 : inShortsRail
+      ? anchor.top - frame.top + (anchor.height - tooltip.offsetHeight) / 2
+      : anchor.top - frame.top - tooltip.offsetHeight - 8;
+    tooltip.style.top = `${Math.max(8, top)}px`;
+  }
+
+  function render() {
+    const id = watchId();
+    button.hidden = !/^[A-Za-z0-9_-]{11}$/.test(id || "");
+    const current = control?.id === id;
+    const busy = current && control.busy;
+    const unavailable = !busy && (player?.classList.contains("ad-showing") || player?.classList.contains("ytp-live"));
+    button.style.display = button.hidden || unavailable ? "none" : "inline-flex";
+    button.style.visibility = !busy && !shortsId() && button.classList.contains("is-fallback") && player?.classList.contains("ytp-autohide")
+      && document.activeElement !== button ? "hidden" : "";
+    if (button.hidden) {
+      tooltip.style.display = "none";
+      return;
+    }
+    const lang = document.documentElement.lang.split("-")[0];
+    const fallback = { ko: "AI 자막으로 이어보기", ja: "AI字幕で続きを見る" };
+    const text = (current || !control?.busy ? control?.label : "") || fallback[lang] || "Continue with AI subtitles";
+    button.setAttribute("aria-label", busy && control.detail ? `${text} ${control.detail}` : text);
+    spinner.style.display = busy ? "block" : "none";
+    svg.style.display = busy ? "none" : "block";
+    if (busy) animation?.play();
+    else animation?.pause();
+    if (label.textContent !== text) label.textContent = text;
+    updateAppearance();
+  }
+
+  const resize = new ResizeObserver(() => {
+    label.style.display = shortsId() || (player?.clientWidth || 0) <= 900 ? "none" : "";
+    if (shortsId() && button.classList.contains("is-fallback")) scheduleMount();
+    updateAppearance();
+  });
+
+  const playerStateObserver = new MutationObserver(() => {
+    render();
+    if (!reportedWatchId) scheduleMount();
+  });
+
+  function mount() {
+    scheduled = false;
+    const short = shortsId();
+    const nextPlayer = short ? findShortsPlayer(short)
+      : watchId() && document.querySelector("#movie_player, .html5-video-player");
+    if (!nextPlayer) {
+      button.remove();
+      tooltip.remove();
+      resize.disconnect();
+      playerStateObserver.disconnect();
+      player = null;
+      reportedWatchId = "";
+      return;
+    }
+    if (player !== nextPlayer) {
+      resize.disconnect();
+      playerStateObserver.disconnect();
+      tooltip.remove();
+      player = nextPlayer;
+      resize.observe(player);
+      playerStateObserver.observe(player, { attributes: true, attributeFilter: ["class"] });
+    }
+    const fullscreen = !short && player.querySelector(fullscreenSelector);
+    const reel = short && player.closest("ytd-reel-video-renderer");
+    const shortsPage = short && player.closest("ytd-shorts");
+    const rail = short && (reel?.querySelector("#actions-inner") || shortsPage?.querySelector("#actions-inner")
+      || reel?.querySelector("#actions") || shortsPage?.querySelector("#actions"));
+    const floating = !fullscreen && !rail;
+    const frame = short ? player.getBoundingClientRect() : null;
+    const dock = floating && frame && frame.right + 62 <= innerWidth && frame.top >= 0 && frame.top + 112 <= innerHeight;
+    button.classList.toggle("is-fallback", floating);
+    label.style.display = short || player.clientWidth <= 900 ? "none" : "";
+    Object.assign(button.style, {
+      position: dock ? "fixed" : floating ? "absolute" : short ? "relative" : "", zIndex: floating ? "60" : "",
+      left: dock ? `${frame.right + 12}px` : "",
+      right: floating && !dock ? "12px" : "", bottom: floating && !short ? "56px" : "",
+      top: dock ? `${frame.top + 68}px` : floating && short ? "68px" : "",
+      width: short ? "42px" : "auto", height: short ? "42px" : floating ? "36px" : "",
+      margin: rail ? "0 auto 8px" : "",
+    });
+    if (fullscreen) {
+      if (button.nextElementSibling !== fullscreen) fullscreen.before(button);
+    } else if (rail) {
+      if (button.parentElement !== rail) rail.prepend(button);
+    } else if (dock) {
+      if (button.parentElement !== document.body) document.body.append(button);
+    } else if (button.parentElement !== player) {
+      player.append(button);
+    }
+    render();
+    const id = watchId();
+    if (!button.hidden && button.isConnected && button.getBoundingClientRect().width > 0 && reportedWatchId !== id) {
+      reportedWatchId = id;
+      window.chrome.webview.postMessage({ type: "handoff_control", action: "mounted", id });
+    }
+  }
+
+  function scheduleMount() {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(mount);
+  }
+
+  window.__snapSetYoutubeHandoffControl = (next) => {
+    if (!next || (control && next.revision < control.revision)) return;
+    control = next;
+    if (next.confirmMount) reportedWatchId = "";
+    render();
+    scheduleMount();
+  };
+  function activate(event) {
+    const id = watchId();
+    if (!event.isTrusted || button.hidden || !id) return;
+    event.stopPropagation();
+    window.chrome.webview.postMessage({ type: "handoff_control", action: "activate", id });
+  }
+  button.addEventListener("click", activate);
+  tooltip.addEventListener("click", (event) => {
+    if (control?.id === watchId() && control?.busy) activate(event);
+  });
+  button.addEventListener("focus", render);
+  button.addEventListener("blur", render);
+  button.addEventListener("pointerenter", updateAppearance);
+  button.addEventListener("pointerleave", updateAppearance);
+  document.addEventListener("yt-navigate-finish", scheduleMount);
+  window.addEventListener("scroll", () => {
+    if (shortsId() && button.classList.contains("is-fallback")) scheduleMount();
+  }, { capture: true, passive: true });
+  document.addEventListener("loadedmetadata", () => {
+    if (shortsId()) scheduleMount();
+  }, true);
+  new MutationObserver(() => {
+    const id = watchId();
+    if ((!id && button.isConnected)
+        || (id && (!button.isConnected || id !== reportedWatchId || button.classList.contains("is-fallback")
+        || (!shortsId() && !button.nextElementSibling?.matches(fullscreenSelector))))) scheduleMount();
+  }).observe(document, { childList: true, subtree: true });
+
+  scheduleMount();
+  window.chrome.webview.postMessage({ type: "handoff_control", action: "ready" });
+})();
+"""
+_YT_HOME_INJECT_JS += _YT_HOME_HANDOFF_JS
 
 
 def _encode_png_data_url(raw_bytes: bytes) -> str:
@@ -2461,10 +2741,11 @@ class DesktopAppSession:
                             self._update_youtube_home_state_locked(ready=True, errorCode="", error="")
                         self._apply_youtube_home_bounds(native)
                     _refresh_nav_flags(core)
-                    completed = _extract_playable_youtube_url(str(getattr(core, "Source", "") or ""))
+                    completed = urllib.parse.urlparse(str(getattr(core, "Source", "") or ""))
                     with self._yt_home_lock:
                         playback = self._yt_home_pending_playback
-                        if not playback or not completed or completed.split("&", 1)[0] != f"https://www.youtube.com/watch?v={playback['id']}":
+                        if (not playback or _youtube_handoff_video_id(completed) != playback["id"]
+                                or (playback.get("shorts") and not completed.path.startswith("/shorts/"))):
                             return
                         self._yt_home_pending_playback = None
                     if getattr(_nav_args, "IsSuccess", False):
@@ -2499,6 +2780,27 @@ class DesktopAppSession:
                             loggedIn=bool(data.get("loggedIn", self._yt_home_state["loggedIn"])),
                         )
                     _refresh_nav_flags(core)
+                elif msg_type == "handoff_control":
+                    core = getattr(ctrl, "CoreWebView2", None)
+                    source = str(getattr(core, "Source", "") or "")
+                    try:
+                        sender = urllib.parse.urlparse(str(msg_args.Source))
+                        current = urllib.parse.urlparse(source)
+                    except (AttributeError, ValueError):
+                        return
+                    if (sender.scheme != "https" or current.scheme != "https"
+                            or sender.hostname != current.hostname or sender.hostname not in _YT_HOME_PLAYBACK_HOSTS):
+                        return
+                    action = data.get("action")
+                    if action == "ready":
+                        self._push_youtube_home_event("__snapYoutubeHandoffEvent", {"action": "ready"})
+                    elif action in ("activate", "mounted"):
+                        video_id = _youtube_handoff_video_id(current)
+                        if video_id and video_id == data.get("id"):
+                            _refresh_nav_flags(core)
+                            self._push_youtube_home_event("__snapYoutubeHandoffEvent", {
+                                "action": action, "id": video_id, "browser": self.get_youtube_home_state(),
+                            })
                 elif msg_type == "playback_restore":
                     try:
                         host = urllib.parse.urlparse(str(msg_args.Source)).hostname
@@ -2822,9 +3124,36 @@ class DesktopAppSession:
         with self._yt_home_lock:
             return dict(self._yt_home_state)
 
+    def sync_youtube_handoff_control(self, control: dict[str, Any]) -> None:
+        if not isinstance(control, dict):
+            return
+        video_id = str(control.get("id") or "")
+        label = str(control.get("label") or "")[:120]
+        if video_id and (not _YT_VIDEO_ID_RE.fullmatch(video_id) or not label):
+            return
+        revision = control.get("revision")
+        if type(revision) is not int or not 0 < revision < 2**53:
+            return
+        payload = {
+            "id": video_id, "label": label, "busy": control.get("busy") is True, "revision": revision,
+            "confirmMount": control.get("confirmMount") is True,
+            "detail": str(control.get("detail") or "")[:160],
+        }
+
+        def apply(_native: Any) -> None:
+            core = self._yt_home_core
+            if core is None:
+                return
+            try:
+                core.ExecuteScriptAsync(f"window.__snapSetYoutubeHandoffControl?.({json.dumps(payload)});")
+            except Exception:
+                pass
+
+        self._run_on_ui_thread(apply)
+
     def youtube_home_playback(self, action: str, playback: Optional[dict[str, Any]] = None) -> Any:
         """Execute the playback command on the child WebView2, then read its JSON result off the UI thread."""
-        if action not in {"pause", "capture", "restore", "resume"}:
+        if action not in {"pause", "capture", "inspect", "restore", "resume"}:
             return None
         data = playback if isinstance(playback, dict) else {}
         request_id = data.get("requestId")
@@ -2837,6 +3166,12 @@ class DesktopAppSession:
             if not _YT_VIDEO_ID_RE.fullmatch(video_id):
                 return None
             target = {"id": video_id}
+        if action == "capture" and "expectedSeconds" in data:
+            expected = data["expectedSeconds"]
+            if (type(expected) not in (float, int) or not math.isfinite(expected)
+                    or not 0 <= expected <= 864000 or type(data.get("playing")) is not bool):
+                return None
+            target.update(expectedSeconds=expected, playing=data["playing"])
         if action == "restore":
             seconds = data.get("seconds")
             if type(seconds) not in (int, float):
@@ -2844,6 +3179,8 @@ class DesktopAppSession:
             if not 0 <= seconds <= 864000 or not math.isfinite(seconds):
                 return None
             target.update(seconds=seconds, playing=data.get("playing") is True)
+            if data.get("shorts") is True:
+                target["shorts"] = True
             if request_id is not None:
                 target["requestId"] = request_id
 
@@ -2861,7 +3198,8 @@ class DesktopAppSession:
                     return False
                 source = str(getattr(core, "Source", "") or "")
                 if not self._yt_home_ready or urllib.parse.urlparse(source).hostname not in _YT_HOME_PLAYBACK_HOSTS:
-                    next_url = f"https://www.youtube.com/watch?v={target['id']}&t={int(target['seconds'])}s"
+                    address = f"/shorts/{target['id']}?" if target.get("shorts") else f"/watch?v={target['id']}&"
+                    next_url = f"https://www.youtube.com{address}t={int(target['seconds'])}s"
                     with self._yt_home_lock:
                         self._yt_home_pending_playback = target
                         if not self._yt_home_ready or core is None:
@@ -3748,6 +4086,9 @@ class WindowBridge:
 
     def youtube_home_playback(self, action: str, playback: Optional[dict[str, Any]] = None) -> Any:
         return self._session.youtube_home_playback(action, playback)
+
+    def sync_youtube_handoff_control(self, control: dict[str, Any]) -> None:
+        self._session.sync_youtube_handoff_control(control)
 
     def request_app_close(self, split_saved: bool = True) -> dict[str, Any]:
         def close() -> None:

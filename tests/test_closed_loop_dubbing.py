@@ -240,6 +240,36 @@ def test_condense_dub_endpoint_accepts_verified_candidate(monkeypatch) -> None:
     assert tr.calls == 1
 
 
+def test_condense_dub_endpoint_prefers_explicit_cue_language(monkeypatch) -> None:
+    import asyncio
+
+    from api.routers.tts import condense_dubbing_text_endpoint
+    from api.schemas import TtsCondenseDubRequest
+    from core.service import translation_helper
+
+    session = _StubSession(generation_id=7)
+    translator = _StubTranslator("20분 남았어요.", translator_id="llm_local", is_loaded=True)
+    monkeypatch.setattr(srv.player_manager, "get_session", lambda _sid: session)
+    monkeypatch.setattr(srv.player_manager._translator_registry, "get_translator", lambda _opts: translator)
+    observed = []
+
+    def collect(**kwargs):
+        observed.append(kwargs["source_lang"])
+        return {"accepted": True}
+
+    monkeypatch.setattr(translation_helper, "condense_dubbing_candidate", collect)
+    payload = {
+        "source_text": "Il reste 20 minutes.",
+        "current_text": "20분이 남았습니다.",
+        "slot_budget_sec": 1.5,
+        "raw_duration_sec": 3.0,
+        "session_id": "mixed-session",
+    }
+    for data in ({**payload, "source_lang": "fr"}, payload, {**payload, "source_lang": "mixed"}):
+        assert asyncio.run(condense_dubbing_text_endpoint(TtsCondenseDubRequest(**data)))["accepted"]
+    assert observed == ["fr", "en", "en"]
+
+
 def test_predicted_dub_checks_gain_and_avoids_translation_for_fitting_cues(monkeypatch) -> None:
     import asyncio
 

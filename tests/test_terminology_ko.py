@@ -470,7 +470,7 @@ def test_astronomy_planets_science_hydrogen_and_hum_interjection() -> None:
     )
 
     # 3) Mm-hmm / 음음 -> 음... 및 TTS 장음 정규화('으음.')
-    assert lookup_short_utterance_translation("Mm-hmm.", source_lang="en", target_lang="ko", register="casual") == "음..."
+    assert lookup_short_utterance_translation("Mm-hmm.", source_lang="en", target_lang="ko", register="casual") is None
     assert correct_korean_translation_calques("Mm-hmm.", "음음.") == "음..."
     assert normalize_tts_text("음...", lang="ko") == "으음."
     assert normalize_tts_text("음음.", lang="ko") == "으음."

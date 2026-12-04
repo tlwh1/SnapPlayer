@@ -105,6 +105,7 @@ def test_translate_many_parallel_batches_subgroups_preserves_context_and_retries
         source_lang="ja",
         target_lang="ko",
         context_before=["PREV_0"],
+        context_after=["AFTER_BATCH"],
     )
 
     assert len(out) == 25
@@ -112,6 +113,9 @@ def test_translate_many_parallel_batches_subgroups_preserves_context_and_retries
     assert len(batch_waves[0]) == 3
     # 첫 번째 서브그룹 마지막 줄(J_12)이 두 번째 서브그룹 문맥으로 전달되어야 함
     assert "J_12" in batch_waves[0][1]
+    assert "J_13" in batch_waves[0][0]
+    assert "AFTER_BATCH" not in batch_waves[0][0]
+    assert "AFTER_BATCH" in batch_waves[0][-1]
     assert out[0] == "번역_1"
     assert out[12] == "단건_1"
     assert out[24] == "번역_1"

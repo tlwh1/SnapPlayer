@@ -269,19 +269,24 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
         ]
         segments: list[SubtitleSegment] = []
         raw_tiers = data.get("tiers") if isinstance(data.get("tiers"), dict) else {}
+        saved_indices = data.get("indices") if isinstance(data.get("indices"), dict) else {}
+        saved_languages = data.get("segment_languages") if isinstance(data.get("segment_languages"), dict) else {}
         for idx, item in enumerate(data.get("seg") or [], start=1):
             if not isinstance(item, (list, tuple)) or len(item) < 4:
                 continue
-            seg_tier = str(raw_tiers.get(str(idx - 1)) or "final").strip() or "final"
+            row = str(idx - 1)
+            seg_tier = str(raw_tiers.get(row) or "final").strip() or "final"
+            languages = saved_languages.get(row)
+            seg_source, seg_target = languages if isinstance(languages, list) and len(languages) == 2 else (src_lang, tgt_lang)
             segments.append(
                 SubtitleSegment(
-                    index=idx,
+                    index=int(saved_indices.get(row, idx)),
                     start_sec=float(item[0]),
                     end_sec=float(item[1]),
                     source_text=str(item[2]),
                     translated_text=str(item[3]),
-                    source_lang=src_lang,
-                    target_lang=tgt_lang,
+                    source_lang=str(seg_source or src_lang),
+                    target_lang=str(seg_target or tgt_lang),
                     tier=seg_tier,
                     speaker=str(item[4]) if len(item) >= 5 and item[4] else "",
                     speaker_gender=str(item[5]) if len(item) >= 6 and item[5] else "",
@@ -293,6 +298,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             )
 
         has_user_edits = bool(data.get("ue", False))
+        edited = data.get("edited_indices")
         if not has_user_edits and any(is_glued_latin_subtitle(seg.source_text) for seg in segments):
             return None
 
@@ -313,6 +319,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             has_user_edits=has_user_edits,
             subtitle_source_kind=str(data.get("sk") or "").strip(),
             subtitle_source_label=str(data.get("slb") or "").strip(),
+            user_edited_indices=frozenset(edited) if isinstance(edited, list) else None,
         )
 
     def load(self, state_key: str) -> Optional[SavedSessionState]:
@@ -451,6 +458,18 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             compact["t"] = str(state.media_title).strip()
         if getattr(state, "has_user_edits", False):
             compact["ue"] = True
+        if state.user_edited_indices is not None:
+            compact["edited_indices"] = sorted(state.user_edited_indices)
+        saved_indices = {str(i): int(seg.index) for i, seg in enumerate(state.segments) if seg.index != i + 1}
+        if saved_indices:
+            compact["indices"] = saved_indices
+        saved_languages = {
+            str(i): [seg.source_lang, seg.target_lang]
+            for i, seg in enumerate(state.segments)
+            if (seg.source_lang, seg.target_lang) != (state.source_lang, state.target_lang)
+        }
+        if saved_languages:
+            compact["segment_languages"] = saved_languages
         if getattr(state, "subtitle_source_kind", ""):
             compact["sk"] = str(state.subtitle_source_kind).strip()
         if getattr(state, "subtitle_source_label", ""):

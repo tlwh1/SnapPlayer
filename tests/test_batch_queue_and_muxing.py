@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,7 @@ from core.service.batch_queue_service import (
     BatchQueueManager,
     expand_batch_sources,
 )
+from core.service.live.manager import LivePlayerManager
 
 
 def _create_sample_mp4(target: Path) -> None:
@@ -133,6 +135,53 @@ def test_mux_segments_into_mp4_and_mkv_real_ffmpeg(tmp_path: Path):
     sub_mkv = [s for s in mkv_streams if s.get("codec_type") == "subtitle"]
     assert len(sub_mkv) == 1
     assert sub_mkv[0].get("codec_name") == "subrip"
+
+
+def test_player_mux_keeps_same_title_and_parallel_outputs_separate(tmp_path: Path):
+    src = tmp_path / "sample.mp4"
+    _create_sample_mp4(src)
+    settings = load_settings().model_copy(update={
+        "output_dir": tmp_path / "output",
+        "cache_db_path": tmp_path / "translation.db",
+        "session_state_db_path": tmp_path / "session.db",
+    })
+    manager = LivePlayerManager(settings)
+
+    def create_session(video_id: str) -> str:
+        return manager.create_session(LivePlayerOptions(
+            video_path=src, media_title="Shared title", target_lang="ko",
+            source_url=f"https://www.youtube.com/watch?v={video_id}",
+        ), auto_start=False).session_id
+
+    def mux(session_id: str, text: str) -> Path:
+        return manager.mux_session_video(session_id, container="mp4", edited_segments=[
+            SubtitleSegment(index=1, start_sec=0.1, end_sec=1.2, source_text="Hello", translated_text=text),
+        ])
+
+    def subtitles(result: Path) -> str:
+        proc = subprocess.run([settings.ffmpeg_bin, "-v", "error", "-i", str(result), "-map", "0:s:0", "-f", "srt", "-"],
+                              capture_output=True, text=True, encoding="utf-8", check=True)
+        return proc.stdout
+
+    first_id = create_session("aaaaaaaaaaa")
+    second_id = create_session("bbbbbbbbbbb")
+    first = mux(first_id, "First output")
+    original = first.read_bytes()
+    second = mux(second_id, "Second output")
+    assert first.parent != second.parent
+    assert first.read_bytes() == original
+    assert "Second output" in subtitles(second)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        submitted = [(text, pool.submit(mux, first_id, text)) for text in ("Concurrent A", "Concurrent B")]
+        results = {text: result.result(timeout=20) for text, result in submitted}
+    assert len({first, *results.values()}) == 3
+    assert first.read_bytes() == original
+    for text, output in results.items():
+        content = subtitles(output)
+        assert text in content
+        assert all(other not in content for other in results if other != text)
+    assert not list(first.parent.glob(".snapplayer-*"))
 
 
 def test_youtube_playlist_detection_and_expansion(monkeypatch):
@@ -291,6 +340,11 @@ def test_api_mux_job_and_batch_queue_endpoints(tmp_path: Path, monkeypatch):
     pdl_resp = client.get("/api/player/sessions/ps01/download-muxed?container=mkv")
     assert pdl_resp.status_code == 200
     assert len(pdl_resp.content) > 1000
+    download_url = pmux_resp.json()["download_url"]
+    monkeypatch.setattr(server.player_manager, "get_session", lambda _sid: None)
+    assert client.head(download_url).status_code == 200
+    assert client.get(download_url).content == pdl_resp.content
+    assert client.head(download_url.replace("/ps01/", "/different-session/")).status_code == 410
 
     # 4. /api/batch-queues 생성 + 조회 + 취소 테스트
     monkeypatch.setattr(server, "_run_queued_job_item", lambda qs, it, _tpl: (

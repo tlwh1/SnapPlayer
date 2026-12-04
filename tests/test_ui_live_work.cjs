@@ -90,7 +90,9 @@ function makeMockElement(id = "") {
       }
     },
     appendChild(child) { this.children.push(child); },
-    replaceChildren() { this.children = []; },
+    replaceChildren(...nodes) {
+      this.children = nodes.flatMap((node) => node.id === "fragment" ? node.children : [node]);
+    },
     insertBefore() {},
     focus() {},
     blur() {},
@@ -134,7 +136,6 @@ function bootUiRuntime({ fetchImpl } = {}) {
     "liveWorkMetaBox",
     "liveWorkPercent",
     "liveWorkFill",
-    "bufferFallbackFill",
     "bufferTimeline",
     "liveWorkSteps",
     "liveMediaMetaBar",
@@ -148,6 +149,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
   getOrCreateEl("playerSourceLang").value = "auto";
   getOrCreateEl("playerTranslatorBackend").value = "llm_local";
   getOrCreateEl("playerAsrPreset").value = "accurate_v3";
+  getOrCreateEl("playerDownloadsModal").classList.add("hidden");
 
   let nowMs = 1000;
   const timers = new Set();
@@ -252,6 +254,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
     "ui/modules/summary-modal.js",
     "ui/modules/bgm-preserver.js",
     "ui/modules/media-session.js",
+    "ui/modules/player-exports.js",
     "ui/app.js",
   ];
   const rootDir = path.join(__dirname, "..");
@@ -261,6 +264,51 @@ function bootUiRuntime({ fetchImpl } = {}) {
   vm.runInContext("window.__testState = state;", ctx);
   return { ctx, state: ctx.__testState, elements, timers, docListeners };
 }
+
+test("타임라인은 이어보기부터 준비된 자막과 실제 처리 구간만 표시한다", () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  const video = elements.get("liveVideo");
+  video.duration = 200;
+  video.currentTime = 80;
+  state.liveIntervals = [{ start_sec: 80, end_sec: 88 }, { start_sec: 199.8, end_sec: 250 }];
+  state.liveActiveChunk = { start_sec: 88, end_sec: 100 };
+  ctx.renderBufferMap();
+
+  const covered = elements.get("bufferCoveredLayer").children;
+  assert.equal(covered.length, 2);
+  assert.equal(covered[0].style.left, "40%");
+  assert.equal(covered[0].style.width, "4%");
+  assert.ok(Math.abs(parseFloat(covered[1].style.width) - 0.1) < 1e-6);
+  assert.equal(ctx.subtitleStatusAt(40, 200), "자막 미처리");
+  assert.equal(ctx.subtitleStatusAt(80, 200), "자막 준비됨");
+  assert.equal(ctx.subtitleStatusAt(88, 200), "자막 처리 중");
+
+  video.duration = NaN;
+  state.liveDurationSec = 0;
+  ctx.renderBufferMap();
+  assert.equal(elements.get("bufferCoveredLayer").children.length, 0);
+  assert.equal(elements.get("bufferActiveLayer").children.length, 0);
+});
+
+test("늦게 도착한 재생 응답이 최신 자막 범위나 다른 영상의 처리바를 되돌리지 않는다", async () => {
+  let resolveResponse;
+  const { ctx, state } = bootUiRuntime({ fetchImpl: () => new Promise((resolve) => { resolveResponse = resolve; }) });
+  state.liveSessionId = "old";
+  state.liveIntervals = [{ start_sec: 80, end_sec: 88 }];
+  let pending = ctx.sendLiveHeartbeat();
+  const current = [{ start_sec: 80, end_sec: 96 }];
+  state.liveIntervals = current;
+  resolveResponse({ ok: true, json: async () => ({ covered_intervals: [{ start_sec: 80, end_sec: 88 }] }) });
+  await pending;
+  assert.equal(state.liveIntervals, current);
+
+  pending = ctx.sendLiveHeartbeat();
+  state.liveSessionId = "new";
+  state.liveIntervals = [];
+  resolveResponse({ ok: true, json: async () => ({ covered_intervals: current }) });
+  await pending;
+  assert.equal(state.liveIntervals.length, 0);
+});
 
 test("setLiveWorkProgress and syncLiveWorkUI render elapsedSec/chunkPct and hover tooltips without ReferenceError", () => {
   const { ctx, state, elements, timers } = bootUiRuntime();
@@ -341,21 +389,33 @@ test("startLiveSession reaches POST /api/player/sessions cleanly and always rese
   ctx.showToast = (title, desc) => { toastCalls.push({ title, desc }); };
   elements.get("playerVideoPath").value = "https://www.youtube.com/watch?v=ZmAApzHc8Mo&t=148s";
 
-  await ctx.startLiveSession({
-    mediaMeta: {
-      video_id: "ZmAApzHc8Mo",
-      webpage_url: "https://www.youtube.com/watch?v=ZmAApzHc8Mo",
-      stream_url: "/api/youtube/media/ZmAApzHc8Mo",
-      title: "Tamron 35-150mm",
-      duration_sec: 884,
-      chapters: [],
-    },
-  });
+  const mediaMeta = {
+    video_id: "ZmAApzHc8Mo",
+    webpage_url: "https://www.youtube.com/watch?v=ZmAApzHc8Mo",
+    stream_url: "/api/youtube/media/ZmAApzHc8Mo",
+    title: "Tamron 35-150mm",
+    duration_sec: 884,
+    chapters: [],
+  };
+  await ctx.startLiveSession({ mediaMeta });
 
   const postCall = fetchCalls.find((c) => c.url === "/api/player/sessions" && c.method === "POST");
   assert.ok(postCall, "POST /api/player/sessions must be invoked after setLiveWorkProgress");
   assert.equal(state.liveSessionId, "sess_test_1");
   assert.equal(state.liveStarting, false);
+
+  const video = elements.get("liveVideo");
+  video.readyState = 1;
+  video.currentTime = 148;
+  state.liveCompleted = true;
+  let playbackStarted = false;
+  ctx.startFirstDubGatedPlayback = () => { playbackStarted = true; };
+  assert.equal(await ctx.startLiveSession({ mediaMeta, youtubePlayback: { seconds: 0, playing: false } }), true);
+  const posts = fetchCalls.filter((c) => c.url === "/api/player/sessions" && c.method === "POST");
+  assert.equal(posts.length, 2);
+  assert.equal(JSON.parse(posts.at(-1).body).start_sec, 0);
+  assert.equal(video.currentTime, 0);
+  assert.equal(playbackStarted, false);
 });
 
 test("startLiveSession resets state.liveStarting even if pre-fetch setup throws", async () => {
@@ -745,7 +805,7 @@ test("renderAutoRoutingBar and summary chips display live auto-routed ASR model 
   ctx.updatePlayerSettingSummary();
 
   assert.match(ctx.document.getElementById("playerSettingSummaryText").textContent, /자동 \(영어\) · Parakeet 무VRAM/);
-  assert.match(ctx.document.getElementById("playerQuickProfileChipText").textContent, /영어(?:\s*→\s*한국어)? · 더빙 끔/);
+  assert.equal(ctx.document.getElementById("playerQuickProfileChipText").textContent, "영어 → 한국어");
   assert.match(ctx.document.getElementById("playerQuickProfileBtn").title, /en-orig/);
 });
 
@@ -1383,7 +1443,7 @@ test("liveOverlayCtrl marks active playing subtitle blue (.active-seg) and last-
   assertExclusive(null, null);
 });
 
-test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel during dubbing, and updates mixer labels", async () => {
+test("SnapPlayerBgmPreserver keeps ready accompaniment between dub lines and updates mixer labels", async () => {
   const rootDir = path.resolve(__dirname, "..");
   const appJs = fs.readFileSync(path.join(rootDir, "ui/app.js"), "utf8");
   const bgmJs = fs.readFileSync(path.join(rootDir, "ui/modules/bgm-preserver.js"), "utf8");
@@ -1447,34 +1507,33 @@ test("SnapPlayerBgmPreserver auto-starts on new media/session, tracks duckLevel 
   sandbox.window = sandbox;
   vm.runInNewContext(bgmJs, sandbox);
 
-  let speaking = false;
-  let duck = 0.2;
   const video = { muted: false, volume: 0.8, playbackRate: 1.0, currentTime: 5.0, paused: false, ended: false, readyState: 4 };
   const ctrl = sandbox.SnapPlayerBgmPreserver.createBgmPreserver({
     getVideo: () => video,
     getSessionId: () => "sess_1",
     getVideoPath: () => "C:\\video\\demo.mp4",
     isTtsEnabled: () => true,
-    isDubbingSpeaking: () => speaking,
-    getDuckLevel: () => duck,
   });
 
   try {
     ctrl.syncState();
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(ctrl.isActive(), true);
+    assert.equal(createdAudioEl.muted, false);
     assert.equal(video.muted, false);
+    createdAudioEl.readyState = 1;
+    ctrl.syncPlayback();
+    assert.equal(ctrl.isActive(), false);
+    assert.equal(createdAudioEl.muted, true);
     assert.ok(createdAudioEl);
     assert.ok(Math.abs(createdAudioEl.volume - 0.8) < 0.001);
 
-    // speaking=true 이고 duck=0.15/0.25여도 보컬이 이미 제거되었으므로 BGM 음량은 메인 음량(0.8) 그대로 유지
-    speaking = true;
-    duck = 0.15;
+    createdAudioEl.readyState = 4;
+    video.currentTime = 5.2;
+    createdAudioEl.currentTime = 5.2;
     ctrl.syncPlayback(false);
-    assert.ok(Math.abs(createdAudioEl.volume - 0.8) < 0.001);
-
-    speaking = false;
-    ctrl.syncPlayback(false);
+    assert.equal(ctrl.isActive(), true);
+    assert.equal(createdAudioEl.muted, false);
     assert.ok(Math.abs(createdAudioEl.volume - 0.8) < 0.001);
     assert.equal(video.muted, false);
   } finally {
@@ -2238,11 +2297,12 @@ test("the player bar BGM toggle can be switched off and back on and respects its
   assert.equal(chip.classList.contains("hidden"), true);
 });
 
-test("the player work action switches between preparing, stopping, and reprocessing", () => {
+test("active work stays in the toolbar and reprocessing is available from More", () => {
   const { ctx, state, elements } = bootUiRuntime();
   const button = elements.get("playerWorkActionBtn");
   const { document } = ctx;
   const label = document.getElementById("playerWorkActionLabel");
+  const reprocess = document.getElementById("playerReprocessBtn");
   const actions = [];
   ctx.stopLiveSession = (notify) => actions.push(["stop", notify]);
   ctx.openReprocessModal = () => actions.push(["reprocess"]);
@@ -2266,8 +2326,9 @@ test("the player work action switches between preparing, stopping, and reprocess
   click();
   state.liveCompleted = true;
   ctx.syncPlayerWorkAction();
-  assert.equal(label.textContent, "재작업");
-  click();
+  assert.equal(button.classList.contains("hidden"), true);
+  assert.equal(reprocess.disabled, false);
+  reprocess.listeners.get("click")[0]();
   assert.deepEqual(actions, [["stop", true], ["reprocess"]]);
 });
 
@@ -2309,6 +2370,33 @@ test("player splitter resizes by pointer and keyboard, persists the ratio, and r
   fire("dblclick");
   assert.equal(handle.getAttribute("aria-valuenow"), "30");
   assert.equal(storage.has(storageKey), false);
+});
+
+test("opening a local file skips startup dubbing wait and plays after a late preview source", async () => {
+  let previewReady;
+  const { ctx, elements, state } = bootUiRuntime({
+    fetchImpl: () => new Promise((resolve) => { previewReady = resolve; }),
+  });
+  const video = elements.get("liveVideo");
+  state.liveVideoPath = "test.mp4";
+  state.livePreviewPrepToken = 1;
+  state.liveSessionId = "session";
+  elements.get("liveTtsEnabled").checked = true;
+  let plays = 0;
+  video.play = async () => { plays++; };
+  Object.defineProperty(video, "src", {
+    set: (src) => video.setAttribute("src", src),
+    get: () => video.getAttribute("src"),
+  });
+  const preparing = ctx.prepareAndAttachLocalPreview(video, state.liveVideoPath, 1);
+  ctx.startFirstDubGatedPlayback({ video, sessionId: "session" });
+  assert.equal(state.liveStartupMetrics.gateReason, "local_playback_first");
+  assert.equal(plays, 0);
+  assert.equal(state.livePendingPreviewPlay, true);
+  previewReady({ ok: true, json: async () => ({ state: "ready" }) });
+  await preparing;
+  assert.equal(plays, 1);
+  assert.equal(state.livePendingPreviewPlay, false);
 });
 
 test("playback feedback offers a retry after a stall and clears on real progress", () => {
@@ -2481,7 +2569,7 @@ test("vertical player layout requires a 16:9 video and room for controls and sub
   assert.equal(ctx.canStackPlayerLayout({ ...layout, width: 1160, height: 1200 }), false);
 });
 
-test("subtitle sizing isolates normal and wide from fullscreen and restores each default", () => {
+test("subtitle sizing scales with the rendered image and shares the user setting across layouts", () => {
   const lsStore = new Map();
   const { ctx, elements, docListeners } = bootUiRuntime();
   ctx.window.localStorage = {
@@ -2489,31 +2577,17 @@ test("subtitle sizing isolates normal and wide from fullscreen and restores each
     setItem: (k, v) => lsStore.set(k, String(v)),
   };
 
-  // 아선형 감쇠 보정 검증: 영상 폭/높이가 크게 늘어나도 선형(1.5x~2.0x) 폭발 대신 완만히 증가(<=1.32x)
-  const damped = ctx.computeDampedWideSubtitleScale({
-    baseWidth: 840,
-    baseHeight: 472.5,
-    wideWidth: 1280,
-    wideHeight: 720,
-    videoAspect: 16 / 9,
-  });
-  assert.ok(damped > 1.2 && damped <= 1.32, `unexpected damped wide scale: ${damped}`);
+  const scale = ctx.computeVideoSubtitleScale;
+  assert.equal(scale(1040, 520, 2), 1);
+  assert.equal(scale(1040, 900, 2), 1, "letterboxing does not enlarge subtitles");
+  assert.ok(scale(2080, 1040, 2) > 1.4 && scale(2080, 1040, 2) < 1.65);
+  assert.equal(scale(3840, 2160), 1.65);
+  assert.equal(scale(220, 150), 0.75);
 
-  const capped = ctx.computeDampedWideSubtitleScale({
-    baseWidth: 500,
-    baseHeight: 281.25,
-    wideWidth: 1800,
-    wideHeight: 1012.5,
-    videoAspect: 16 / 9,
-  });
-  assert.equal(capped, 1.32);
-
-  // 1세트(기본·와이드 공용) vs 2세트(전체화면 전용) 독립 저장 검증
   const stage = ctx.document.getElementById("liveVideoStage");
   const overlay = ctx.document.getElementById("liveSubtitleOverlay");
   const slider = ctx.document.getElementById("liveSubSizeSlider");
   const pctBtn = ctx.document.getElementById("liveSubSizePctBtn");
-  const sizeLabel = ctx.document.getElementById("liveSubSizeLabel");
   ctx.document.fullscreenElement = null;
 
   const fireSlider = (pct) => {
@@ -2528,31 +2602,20 @@ test("subtitle sizing isolates normal and wide from fullscreen and restores each
   assert.equal(pctBtn.textContent, "149%");
   fireSlider(140);
   assert.equal(pctBtn.textContent, "140%");
-  assert.equal(sizeLabel.textContent, "크기·기본");
-
-  // 와이드 전환 시 1세트(140%) 그대로 유지
   ctx.setPlayerWideMode(true, { persist: false, focusScroll: false });
   fireFsChange();
   assert.equal(pctBtn.textContent, "140%");
-  assert.equal(sizeLabel.textContent, "크기·와이드");
 
-  // 전체화면 진입 시 독립 기본값 148%로 전환
   stage.classList.add("is-pseudo-fullscreen");
-  ctx.syncWideModeSubtitleScale();
-  fireFsChange();
-  assert.equal(pctBtn.textContent, "148%");
-  assert.equal(sizeLabel.textContent, "크기·전체화면");
-
-  fireSlider(115);
-  assert.equal(pctBtn.textContent, "115%");
-  pctBtn.listeners.get("click")[0]();
-  assert.equal(slider.value, "148");
-
-  // 전체화면 종료 시 1세트(140%) 손상 없이 유지
-  stage.classList.remove("is-pseudo-fullscreen");
   fireFsChange();
   assert.equal(pctBtn.textContent, "140%");
-  assert.equal(slider.value, "140");
+  fireSlider(115);
+  assert.equal(pctBtn.textContent, "115%");
+
+  stage.classList.remove("is-pseudo-fullscreen");
+  fireFsChange();
+  assert.equal(pctBtn.textContent, "115%");
+  assert.equal(slider.value, "115");
   pctBtn.listeners.get("click")[0]();
   assert.equal(slider.value, "149");
   assert.ok(overlay);

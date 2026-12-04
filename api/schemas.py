@@ -168,6 +168,7 @@ class CreatePlayerSessionRequest(BaseModel):
     max_line_chars: int = 22
     use_translation_cache: bool = True
     start_sec: float = 0.0
+    playback_handoff: bool = False
     buffer_mode: str = "full"
     lookahead_sec: float = 0.0
     first_chunk_sec: float = 18.0

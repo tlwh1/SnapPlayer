@@ -8,6 +8,7 @@ from typing import Any, Callable, Optional
 
 from config import save_runtime_prefs
 from core.infra.media.youtube_resolver import extract_youtube_video_id
+from core.infra.subtitle.export_artifacts import PLAYER_ARTIFACT_BUCKETS
 
 
 VALID_CACHE_SCOPES = frozenset({"state", "buffer", "translation", "all"})
@@ -138,7 +139,7 @@ class StorageCacheService:
 
     def _collect_protected_temp_names(self) -> tuple[set[str], tuple[str, ...]]:
         """실행 중인 세션·배치 작업 및 콘솔 소유권 파일은 정리 대상에서 제외합니다."""
-        skip_dirs = {self._preview_dir().name}
+        skip_dirs = {self._preview_dir().name, *PLAYER_ARTIFACT_BUCKETS}
         get_active_sids = getattr(self._player_manager, "get_active_session_ids", None)
         if callable(get_active_sids):
             for sid in get_active_sids():

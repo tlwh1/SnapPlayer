@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import shutil
+import inspect
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
 from api.schemas import (
@@ -31,6 +31,7 @@ from core.infra.subtitle.extractor import (
     SUPPORTED_SUBTITLE_EXTENSIONS,
     probe_available_subtitle_sources,
 )
+from core.infra.subtitle.export_artifacts import locate_player_artifact, store_player_artifacts
 from core.infra.subtitle.writers import get_subtitle_writer
 
 
@@ -191,6 +192,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         max_line_chars=req.max_line_chars,
         use_translation_cache=req.use_translation_cache,
         start_sec=max(0.0, float(req.start_sec)),
+        playback_handoff=req.playback_handoff,
         buffer_mode=buffer_mode,
         lookahead_sec=lookahead,
         first_chunk_sec=max(8.0, float(req.first_chunk_sec)),
@@ -396,42 +398,11 @@ def retranslate_player_segments(session_id: str, req: RetranslateSegmentsRequest
     return result
 
 
-def _store_immutable_artifact(
-    session: Any,
-    attr_name: str,
-    key: Any,
-    src_path: Path,
-    *,
-    temp_dir: Path,
-    bucket: str,
-    artifact_id: str,
-    prefer_hardlink: bool = False,
-) -> Path:
-    """요청 당시의 자막·병합 산출물을 불변 스냅샷으로 보존해 후속 요청 덮어쓰기를 방지합니다."""
-    dest_dir = temp_dir / bucket / artifact_id
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest_path = dest_dir / src_path.name
-    if prefer_hardlink:
-        try:
-            os.link(src_path, dest_path)
-        except OSError:
-            shutil.copy2(src_path, dest_path)
-    else:
-        shutil.copy2(src_path, dest_path)
-    store = getattr(session, attr_name, None)
-    if not isinstance(store, dict):
-        store = {}
-        setattr(session, attr_name, store)
-    if len(store) >= 32:
-        oldest_key = next(iter(store))
-        old_entry = store.pop(oldest_key, None)
-        if isinstance(old_entry, tuple) and old_entry:
-            try:
-                Path(old_entry[0]).unlink(missing_ok=True)
-            except OSError:
-                pass
-    store[key] = (dest_path, src_path.name)
-    return dest_path
+def _download_player_artifact(temp_dir: Path, bucket: str, session_id: str, artifact_id: str, kind: str) -> FileResponse:
+    path = locate_player_artifact(temp_dir, bucket, session_id, artifact_id, kind)
+    if path is None:
+        raise HTTPException(status_code=410, detail="만료되었거나 존재하지 않는 다운로드입니다.")
+    return FileResponse(path, filename=path.name, media_type="application/octet-stream")
 
 
 @router.post("/api/player/sessions/{session_id}/export")
@@ -457,8 +428,8 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
     )
     artifact_id = uuid.uuid4().hex[:12]
     temp_root = srv.settings.resolve_path(srv.settings.temp_dir)
-    snapshot_dir = temp_root / "export_artifacts" / f"{artifact_id}_stage"
-    snapshot_files: dict[str, Path] = {}
+    export_root = temp_root / "export_artifacts"
+    export_root.mkdir(parents=True, exist_ok=True)
     export_kwargs: dict[str, Any] = {
         "formats": req.formats,
         "bilingual": req.bilingual,
@@ -466,42 +437,33 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
         "edited_segments": edited,
         "offset_sec": req.offset_sec,
     }
-    import inspect as _inspect
-
-    try:
-        sig = _inspect.signature(srv.player_manager.export_session_subtitles)
-        has_var_kw = any(p.kind == _inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-        if has_var_kw or "snapshot_dir" in sig.parameters:
-            export_kwargs["snapshot_dir"] = snapshot_dir
-        if has_var_kw or "snapshot_out" in sig.parameters:
-            export_kwargs["snapshot_out"] = snapshot_files
-    except (TypeError, ValueError):
-        pass
-    saved = srv.player_manager.export_session_subtitles(
-        session_id,
-        **export_kwargs,
-    )
-    download_urls: dict[str, str] = {}
-    for fmt_key, saved_path in saved.items():
-        clean_fmt = str(fmt_key or "").strip().lower()
-        snap_src = snapshot_files.get(clean_fmt)
-        p_obj = snap_src if (snap_src is not None and snap_src.is_file()) else Path(saved_path)
-        if p_obj.is_file():
-            _store_immutable_artifact(
-                session,
-                "_exported_artifacts",
-                (artifact_id, clean_fmt),
-                p_obj,
-                temp_dir=temp_root,
-                bucket="export_artifacts",
-                artifact_id=f"{artifact_id}_{clean_fmt}",
-            )
-            download_urls[clean_fmt] = (
-                f"/api/player/sessions/{session_id}/download/{quote(clean_fmt)}"
-                f"?bilingual={'true' if req.bilingual else 'false'}"
-                f"&offset_sec={req.offset_sec}&artifact_id={artifact_id}"
-            )
-    shutil.rmtree(snapshot_dir, ignore_errors=True)
+    with TemporaryDirectory(prefix=".pending-export-", dir=export_root) as stage:
+        snapshot_files: dict[str, Path] = {}
+        export = srv.player_manager.export_session_subtitles
+        try:
+            sig = inspect.signature(export)
+            has_var_kw = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
+            if has_var_kw or "snapshot_dir" in sig.parameters:
+                export_kwargs["snapshot_dir"] = Path(stage)
+            if has_var_kw or "snapshot_out" in sig.parameters:
+                export_kwargs["snapshot_out"] = snapshot_files
+        except (TypeError, ValueError):
+            pass
+        saved = export(session_id, **export_kwargs)
+        snapshots = {}
+        for fmt, saved_path in saved.items():
+            clean_fmt = str(fmt).strip().lower()
+            source = snapshot_files.get(clean_fmt, Path(saved_path))
+            if source.is_file():
+                snapshots[clean_fmt] = source
+        artifacts = store_player_artifacts(temp_root, "export_artifacts", session_id, artifact_id, snapshots)
+    download_urls = {
+        fmt: (
+            f"/api/player/sessions/{session_id}/download/{quote(fmt)}"
+            f"?bilingual={'true' if req.bilingual else 'false'}&offset_sec={req.offset_sec}&artifact_id={artifact_id}"
+        )
+        for fmt in artifacts
+    }
     if edited is not None:
         export_segs = edited
     elif callable(getattr(session, "get_segments_sorted", None)):
@@ -516,8 +478,10 @@ def export_player_subtitles(session_id: str, req: PlayerExportRequest) -> dict[s
     }
 
 
+@router.head("/api/player/sessions/{session_id}/download/{fmt}", include_in_schema=False)
 @router.get("/api/player/sessions/{session_id}/download/{fmt}")
 def download_player_subtitle(
+    request: Request,
     session_id: str,
     fmt: str,
     bilingual: bool = Query(default=False),
@@ -527,31 +491,24 @@ def download_player_subtitle(
     """실시간 플레이어 세션 자막을 파일 다운로드 응답(.smi / .srt 등)으로 제공합니다."""
     import server as srv
 
+    clean_aid = str(artifact_id or "").strip()
+    if request.method == "HEAD" and not clean_aid:
+        raise HTTPException(status_code=400, detail="artifact_id is required to check a download.")
     clean_fmt = fmt.lower().strip()
     try:
         get_subtitle_writer(clean_fmt)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    if clean_aid:
+        temp_root = srv.settings.resolve_path(srv.settings.temp_dir)
+        return _download_player_artifact(temp_root, "export_artifacts", session_id, clean_aid, clean_fmt)
+
     try:
         cache_key = (clean_fmt, bool(bilingual), round(float(offset_sec), 3))
         session = srv.player_manager.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail=f"플레이어 세션을 찾을 수 없습니다: {session_id}")
-        artifacts = getattr(session, "_exported_artifacts", None)
-        clean_aid = str(artifact_id or "").strip()
-        if clean_aid:
-            entry = artifacts.get((clean_aid, clean_fmt)) if isinstance(artifacts, dict) else None
-            if isinstance(entry, tuple) and len(entry) >= 2 and Path(entry[0]).is_file():
-                return FileResponse(
-                    path=str(entry[0]),
-                    filename=str(entry[1]),
-                    media_type="application/octet-stream",
-                )
-            raise HTTPException(
-                status_code=410,
-                detail=f"만료되었거나 존재하지 않는 자막 다운로드 ID입니다: {clean_aid}",
-            )
         cached_exports = getattr(session, "_last_exported_files", None)
         target = cached_exports.get(cache_key) if isinstance(cached_exports, dict) else None
         if target is None or not Path(target).is_file():
@@ -613,14 +570,13 @@ async def mux_player_video_endpoint(session_id: str, req: PlayerMuxRequest) -> d
 
     artifact_id = uuid.uuid4().hex[:12]
     temp_root = srv.settings.resolve_path(srv.settings.temp_dir)
-    artifact_path = _store_immutable_artifact(
-        session,
-        "_muxed_artifacts",
+    artifacts = await asyncio.to_thread(
+        store_player_artifacts,
+        temp_root,
+        "mux_artifacts",
+        session_id,
         artifact_id,
-        Path(muxed_path),
-        temp_dir=temp_root,
-        bucket="mux_artifacts",
-        artifact_id=artifact_id,
+        {"video": Path(muxed_path)},
         prefer_hardlink=True,
     )
     last_muxed = getattr(session, "_last_muxed_files", None)
@@ -632,7 +588,7 @@ async def mux_player_video_endpoint(session_id: str, req: PlayerMuxRequest) -> d
         bool(req.bilingual),
         round(float(req.offset_sec), 3),
     )
-    last_muxed[mux_cache_key] = (artifact_path, Path(muxed_path).name)
+    last_muxed[mux_cache_key] = (artifacts["video"], Path(muxed_path).name)
 
     return {
         "output_path": str(muxed_path),
@@ -646,8 +602,10 @@ async def mux_player_video_endpoint(session_id: str, req: PlayerMuxRequest) -> d
     }
 
 
+@router.head("/api/player/sessions/{session_id}/download-muxed", include_in_schema=False)
 @router.get("/api/player/sessions/{session_id}/download-muxed")
 async def download_player_muxed_video(
+    request: Request,
     session_id: str,
     container: str = Query(default="auto"),
     bilingual: bool = Query(default=False),
@@ -657,22 +615,15 @@ async def download_player_muxed_video(
     """무손실 자막 병합이 완료된 영상을 브라우저 파일 다운로드로 제공합니다."""
     import server as srv
 
-    session = srv.player_manager.get_session(session_id)
     clean_aid = str(artifact_id or "").strip()
+    if request.method == "HEAD" and not clean_aid:
+        raise HTTPException(status_code=400, detail="artifact_id is required to check a download.")
+    if clean_aid:
+        temp_root = srv.settings.resolve_path(srv.settings.temp_dir)
+        return await asyncio.to_thread(_download_player_artifact, temp_root, "mux_artifacts", session_id, clean_aid, "video")
+
+    session = srv.player_manager.get_session(session_id)
     if session is not None:
-        artifacts = getattr(session, "_muxed_artifacts", None)
-        if clean_aid:
-            entry = artifacts.get(clean_aid) if isinstance(artifacts, dict) else None
-            if isinstance(entry, tuple) and len(entry) >= 2 and Path(entry[0]).is_file():
-                return FileResponse(
-                    path=str(entry[0]),
-                    filename=str(entry[1]),
-                    media_type="application/octet-stream",
-                )
-            raise HTTPException(
-                status_code=410,
-                detail=f"만료되었거나 존재하지 않는 영상 병합 다운로드 ID입니다: {clean_aid}",
-            )
         last_muxed = getattr(session, "_last_muxed_files", None)
         mux_cache_key = (
             str(container or "auto").strip().lower(),

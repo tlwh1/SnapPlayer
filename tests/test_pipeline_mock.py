@@ -66,6 +66,7 @@ class CountingTranslator(TranslatorInterface):
 
     def __init__(self) -> None:
         self.call_count = 0
+        self.following_lines: list[list[str]] = []
 
     def translate_batch(
         self,
@@ -74,8 +75,10 @@ class CountingTranslator(TranslatorInterface):
         source_lang: str,
         target_lang: str,
         context_before: Optional[list[str]] = None,
+        context_after: Optional[list[str]] = None,
     ) -> list[str]:
         self.call_count += len(texts)
+        self.following_lines.append(list(context_after or []))
         mapping = {
             "はじめまして。": "처음 뵙겠습니다.",
             "よろしくお願いします。": "잘 부탁드립니다.",
@@ -135,3 +138,12 @@ def test_pipeline_filters_hallucinations_generates_srt_smi_and_uses_cache(tmp_pa
     result2 = service.run(options)
     assert len(result2.segments) == 2
     assert translator.call_count == 2
+
+    # 전체 전사가 준비된 경로에서는 다음 배치의 원문을 참고용으로만 제공한다.
+    options.unload_asr_before_translate = True
+    options.translate_batch_size = 1
+    options.use_translation_cache = False
+    translator.following_lines.clear()
+    result = service.run(options)
+    assert translator.following_lines == [["よろしくお願いします。"], []]
+    assert [sub.source_text for sub in result.segments] == ["はじめまして。", "よろしくお願いします。"]

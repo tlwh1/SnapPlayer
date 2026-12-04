@@ -391,11 +391,11 @@ async def condense_dubbing_text_endpoint(req: TtsCondenseDubRequest) -> dict[str
     if raw_duration is None:
         raise HTTPException(status_code=422, detail="raw_duration_sec or prediction_voice_id is required")
 
-    src_lang = (
-        str(getattr(sess, "detected_language", "") or req.source_lang or "en").strip()
-        if sess is not None
-        else (req.source_lang or "en")
-    )
+    requested_source = req.source_lang.strip()
+    if "source_lang" in req.model_fields_set and requested_source.lower() not in ("", "auto", "mixed"):
+        src_lang = requested_source
+    else:
+        src_lang = str(getattr(sess, "detected_language", "") or requested_source or "en").strip()
     glossary = sess._effective_glossary() if sess is not None else ""
     expected_reg = req.expected_register
     if expected_reg is None and sess is not None and hasattr(sess, "_register_tracker"):

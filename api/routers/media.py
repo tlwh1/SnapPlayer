@@ -282,6 +282,7 @@ async def _proxy_upstream_media(
     select_headers: Any,
     fallback_media_type: str = "video/mp4",
     local_fallback: Any = None,
+    low_latency: bool = False,
 ) -> Response:
     """HTML5 `<video>`/`<audio>` Range 시크, 선행 블록 병렬 프리패치, Keep-Alive 풀, 403/410 URL 갱신 프록시."""
     import server as srv
@@ -297,6 +298,7 @@ async def _proxy_upstream_media(
         refresh_info=lambda: srv.youtube_resolver.resolve(url_for_refresh, force_refresh=True),
         fallback_media_type=fallback_media_type,
         local_fallback=(lambda: local_fallback(url_for_refresh)) if local_fallback is not None else None,
+        low_latency=low_latency,
     )
 
 
@@ -1009,6 +1011,7 @@ async def stream_youtube_audio(
     request: Request,
     url: str = Query(...),
     audio_lang: str = Query(default=""),
+    handoff: bool = False,
 ) -> Response:
     """유튜브 원어 또는 지정 더빙 언어 오디오 트랙을 로컬 캐시·Keep-Alive·Range 프록시로 스트리밍합니다."""
     import server as srv
@@ -1062,6 +1065,7 @@ async def stream_youtube_audio(
         select_headers=lambda si: getattr(si, "audio_headers", None) or si.http_headers,
         fallback_media_type=fallback_type,
         local_fallback=srv.youtube_resolver.ensure_local_audio,
+        low_latency=handoff,
     )
 
 
@@ -1070,6 +1074,7 @@ async def stream_youtube_media(
     request: Request,
     url: str = Query(...),
     quality: str = Query(default="auto"),
+    handoff: bool = False,
 ) -> Response:
     """HTML5 `<video>` Range 시크, 선행 블록 병렬 캐시 및 선택 화질 전환을 지원하는 유튜브 스트림 프록시."""
     import server as srv
@@ -1116,6 +1121,7 @@ async def stream_youtube_media(
         select_headers=_select_headers,
         fallback_media_type=fallback_mime,
         local_fallback=srv.youtube_resolver.ensure_local_playback,
+        low_latency=handoff,
     )
 
 

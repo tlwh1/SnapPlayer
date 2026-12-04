@@ -136,7 +136,8 @@ def test_index_serves_html() -> None:
     assert 'id="wjavPill"' not in resp.text
     assert 'id="playerSettingSummaryBtn"' in resp.text
     assert 'id="liveStageMuteBtn"' in resp.text
-    assert 'id="livePipBtn"' in resp.text
+    assert 'id="liveVideoContextMenu"' in resp.text
+    assert 'id="livePipMenuBtn"' in resp.text
     assert 'id="liveSearchToggleBtn"' in resp.text
     assert 'id="liveSearchBar"' in resp.text
     assert 'id="liveHudCaptionGroup"' in resp.text
@@ -570,6 +571,10 @@ def test_speaker_donor_recovery_and_inline_toggle_ui_contract(tmp_path) -> None:
                     speaker_gender="female",
                     voice_id="F1",
                 ),
+                SubtitleSegment(
+                    index=3, start_sec=11.0, end_sec=13.0, source_text="Take care.",
+                    translated_text="잘 지내.", speaker="S2", speaker_gender="female", voice_id="F1",
+                ),
             ],
             is_completed=True,
         )
@@ -609,6 +614,10 @@ def test_speaker_donor_recovery_and_inline_toggle_ui_contract(tmp_path) -> None:
                     source_text="Come on.",
                     translated_text="어서 가자니까.",
                 ),
+                SubtitleSegment(
+                    index=3, start_sec=11.0, end_sec=13.0, source_text="Take care.",
+                    translated_text="몸조심해.", speaker="S3", speaker_gender="male", voice_id="M3",
+                ),
             ],
             is_completed=True,
             has_user_edits=True,
@@ -632,6 +641,8 @@ def test_speaker_donor_recovery_and_inline_toggle_ui_contract(tmp_path) -> None:
     assert reopened._segments[0].speaker_gender == "male"
     assert reopened._segments[1].speaker == "S2"
     assert reopened._segments[1].speaker_gender == "female"
+    assigned = reopened._segments[2]
+    assert (assigned.speaker, assigned.speaker_gender, assigned.voice_id) == ("S3", "male", "M3")
 
     # 팝업 제거, 인라인 화자/성별 토글, 되돌리기 버튼 및 Enter/blur 커밋 확인
     root = Path(__file__).resolve().parents[1]
@@ -640,7 +651,9 @@ def test_speaker_donor_recovery_and_inline_toggle_ui_contract(tmp_path) -> None:
     assert 'id="liveSpeakerPopover"' not in html
     assert 'id="liveUndoEditBtn"' in html
     assert 'id="playerMoreMenuBtn"' in html
-    assert 'id="playerExportMenuBtn"' in html
+    more_menu = html.split('id="playerMoreMenu"', 1)[1].split('class="toolbar-end-anchor"', 1)[0]
+    assert 'id="playerExportSrtBtn"' in more_menu
+    assert 'id="playerReprocessBtn"' in more_menu
     assert "inlineSpeakerToggleCtrl" in js
     assert "closeAllToolbarDropdowns" in js
     assert "speakerPopoverCtrl" not in js
@@ -825,7 +838,7 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
     js = (ui_dir / "app.js").read_text(encoding="utf-8")
 
     # 실시간 플레이어는 네이티브 controls 및 하단 중복 skip/view 라인 대신 자체 HUD 사용
-    assert '<video id="liveVideo" preload="metadata" playsinline></video>' in html
+    assert '<video id="liveVideo" preload="metadata" playsinline tabindex="0"></video>' in html
     assert "skip-btn-group" not in html
     assert "stage-view-actions" not in html
     for elem_id in (
@@ -844,7 +857,8 @@ def test_custom_player_hud_and_fullscreen_sync_contract() -> None:
         "liveHudSpeedUpBtn",
         "liveHudSpeedResetBtn",
         "liveHudSpeedCloseBtn",
-        "livePipBtn",
+        "liveVideoContextMenu",
+        "livePipMenuBtn",
         "playerTranscriptToggleBtn",
         "fullscreenTranscriptToggleBtn",
         "fullscreenTranscriptDock",

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass
+from errno import EMLINK, ENOSYS, EOPNOTSUPP, EPERM
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Optional
 
 from core.domain.models import SubtitleSegment
@@ -90,6 +93,36 @@ def build_default_mux_output_path(
     return (output_dir / candidate_name), sub_codec
 
 
+def _publish_mux_output(staged: Path, target: Path, *, preserve_existing: bool) -> Path:
+    if not preserve_existing:
+        return staged.replace(target)
+
+    candidate = target
+    number = 2
+    while True:
+        try:
+            if os.name == "nt":
+                staged.rename(candidate)
+            else:
+                try:
+                    os.link(staged, candidate)
+                except OSError as exc:
+                    if exc.errno not in {EMLINK, ENOSYS, EOPNOTSUPP, EPERM}:
+                        raise
+                    # Filesystems without hard links can still reserve a name without overwriting it.
+                    with candidate.open("xb"):
+                        pass
+                    try:
+                        staged.replace(candidate)
+                    except OSError:
+                        candidate.unlink(missing_ok=True)
+                        raise
+            return candidate
+        except FileExistsError:
+            candidate = target.with_name(f"{target.stem}-{number}{target.suffix}")
+            number += 1
+
+
 def mux_subtitle_into_video(
     video_path: Path,
     subtitle_path: Path,
@@ -99,6 +132,7 @@ def mux_subtitle_into_video(
     container: str = "auto",
     subtitle_lang: str = "ko",
     subtitle_title: str = "SubStream AI",
+    preserve_existing: bool = False,
 ) -> SubtitleMuxResult:
     """재인코딩 없이(`-c:v copy -c:a copy`) 영상에 자막 트랙을 무손실 병합합니다."""
     src_video = Path(video_path).resolve()
@@ -119,9 +153,6 @@ def mux_subtitle_into_video(
         out_target = out_target.with_name(f"{out_target.stem}_sub{ext}")
 
     out_target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_output = out_target.with_name(f".{out_target.stem}.mux.tmp{ext}")
-    if tmp_output.exists():
-        tmp_output.unlink(missing_ok=True)
 
     iso_lang = resolve_iso639_2_language(subtitle_lang)
     cmd = [
@@ -155,22 +186,21 @@ def mux_subtitle_into_video(
     ]
     if ext in _MP4_COMPAT_EXTS:
         cmd.extend(["-movflags", "+faststart"])
-    cmd.append(str(tmp_output))
-
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if proc.returncode != 0 or not tmp_output.is_file() or tmp_output.stat().st_size == 0:
-        tmp_output.unlink(missing_ok=True)
-        detail = (proc.stderr or proc.stdout or "알 수 없는 FFmpeg 오류").strip()
-        raise RuntimeError(f"영상+자막 무손실 병합 실패: {detail}")
-
-    tmp_output.replace(out_target)
+    with TemporaryDirectory(prefix=".snapplayer-mux-", dir=out_target.parent) as work_dir:
+        tmp_output = Path(work_dir) / f"video{ext}"
+        cmd.append(str(tmp_output))
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if proc.returncode != 0 or not tmp_output.is_file() or tmp_output.stat().st_size == 0:
+            detail = (proc.stderr or proc.stdout or "알 수 없는 FFmpeg 오류").strip()
+            raise RuntimeError(f"영상+자막 무손실 병합 실패: {detail}")
+        out_target = _publish_mux_output(tmp_output, out_target, preserve_existing=preserve_existing)
     logger.info(
         "영상+자막 무손실 병합 완료: video=%s, sub=%s -> %s (codec=%s)",
         src_video.name,
@@ -199,6 +229,7 @@ def mux_segments_into_video(
     bilingual: bool = False,
     subtitle_title: str = "SubStream AI",
     include_speaker: bool = True,
+    preserve_existing: bool = False,
 ) -> SubtitleMuxResult:
     """자막 세그먼트 목록(또는 기존 .srt)을 이용해 영상과 무손실 병합 파일을 생성합니다."""
     if not segments and (existing_srt_path is None or not Path(existing_srt_path).is_file()):
@@ -214,29 +245,28 @@ def mux_segments_into_video(
         requested_container=container,
     )
 
-    temp_srt: Optional[Path] = None
     srt_path = Path(existing_srt_path).resolve() if existing_srt_path else None
-    if srt_path is None or not srt_path.is_file():
-        temp_srt = out_dir / f".{(stem or src_video.stem)}.mux.tmp.srt"
-        get_subtitle_writer("srt").write(
-            segments,
-            temp_srt,
-            bilingual=bilingual,
-            title=stem or src_video.stem,
-            include_speaker=include_speaker,
-        )
-        srt_path = temp_srt
-
-    try:
+    def mux(subtitle: Path) -> SubtitleMuxResult:
         return mux_subtitle_into_video(
             src_video,
-            srt_path,
+            subtitle,
             target_path,
             ffmpeg_bin=ffmpeg_bin,
             container=container,
             subtitle_lang=subtitle_lang,
             subtitle_title=subtitle_title,
+            preserve_existing=preserve_existing,
         )
-    finally:
-        if temp_srt is not None:
-            temp_srt.unlink(missing_ok=True)
+
+    if srt_path is not None and srt_path.is_file():
+        return mux(srt_path)
+    with TemporaryDirectory(prefix=".snapplayer-srt-", dir=out_dir) as work_dir:
+        srt_path = Path(work_dir) / "subtitles.srt"
+        get_subtitle_writer("srt").write(
+            segments,
+            srt_path,
+            bilingual=bilingual,
+            title=stem or src_video.stem,
+            include_speaker=include_speaker,
+        )
+        return mux(srt_path)

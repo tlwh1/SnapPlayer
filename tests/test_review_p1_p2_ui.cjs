@@ -97,6 +97,7 @@ function bootApp({ fetchImpl, onDocumentQuerySelector } = {}) {
   getEl("modelManagerModal").classList.add("hidden");
   getEl("savedVideosModal").classList.add("hidden");
   getEl("appDialogModal").classList.add("hidden");
+  getEl("playerDownloadsModal").classList.add("hidden");
   getEl("reprocessModal").classList.add("hidden");
   getEl("lexiconModal").classList.add("hidden");
   getEl("vocabularyModal").classList.add("hidden");
@@ -164,6 +165,7 @@ function bootApp({ fetchImpl, onDocumentQuerySelector } = {}) {
     "ui/modules/saved-and-cache.js",
     "ui/modules/summary-modal.js",
     "ui/modules/media-session.js",
+    "ui/modules/player-exports.js",
     "ui/app.js",
   ]) {
     vm.runInContext(fs.readFileSync(path.join(root, rel), "utf8"), ctx, { filename: rel });

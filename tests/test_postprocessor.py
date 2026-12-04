@@ -58,12 +58,12 @@ def test_filter_asr_segments_drops_consecutive_duplicates_and_reindexes() -> Non
         AsrSegment(index=3, start_sec=3.1, end_sec=4.0, text="元気ですか"),
         AsrSegment(index=4, start_sec=4.1, end_sec=5.0, text="元気ですか"),
         AsrSegment(index=5, start_sec=5.1, end_sec=6.0, text="元気ですか"),
-        AsrSegment(index=6, start_sec=6.1, end_sec=7.0, text="元気ですか"),
+        AsrSegment(index=6, start_sec=5.12, end_sec=6.0, text="元気ですか"),
     ]
     filtered = filter_asr_segments(raw, enable_hallucination_filter=True)
-    # 1("こんにちは") + 3,4("元気ですか" 최대 2회까지 허용 후 5,6 제거)
-    assert [s.text for s in filtered] == ["こんにちは", "元気ですか", "元気ですか"]
-    assert [s.index for s in filtered] == [1, 2, 3]
+    assert [s.text for s in filtered] == ["こんにちは", "元気ですか", "元気ですか", "元気ですか"]
+    assert [s.start_sec for s in filtered] == [0.0, 3.1, 4.1, 5.1]
+    assert [s.index for s in filtered] == [1, 2, 3, 4]
 
 
 def test_wrap_korean_subtitle_balances_two_lines() -> None:

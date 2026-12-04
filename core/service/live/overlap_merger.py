@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Set
 from dataclasses import replace
 from difflib import SequenceMatcher
 from typing import Any, Optional, Sequence
@@ -71,6 +72,12 @@ def _analyze_overlap_duplicate(
     ex_e = float(existing.end_sec)
     start_diff = abs(ex_s - cand_start)
     overlap_sec = min(ex_e, cand_end) - max(ex_s, cand_start)
+    seam_gap = cand_start - ex_e
+    sequentially_disjoint = cand_start >= ex_e - 0.04 or ex_s >= cand_end - 0.04
+    timing_matches = overlap_sec > 0.04 or start_diff <= 0.55 or (not sequentially_disjoint and overlap_sec > -0.15)
+    # Distant cues cannot match any of the duplicate or seam rules below.
+    if start_diff > 1.5 and not timing_matches and not -0.10 <= seam_gap <= 0.45:
+        return False, False
 
     ex_clean, ex_words = _dup_tokens_and_compact(existing.source_text)
     cand_clean, cand_words = _dup_tokens_and_compact(cand.source_text)
@@ -107,8 +114,7 @@ def _analyze_overlap_duplicate(
 
     # 2) 시간대가 실제로 겹치거나(>=0.04초) 시작 시점이 거의 동일한 유사 발화
     # (비겹침 순차 문장이 기능어 'It's'/'I' 공유만으로 오인 삭제되는 현상 방지)
-    sequentially_disjoint = cand_start >= ex_e - 0.04 or ex_s >= cand_end - 0.04
-    if overlap_sec > 0.04 or start_diff <= 0.55 or (not sequentially_disjoint and overlap_sec > -0.15):
+    if timing_matches:
         ex_content = {w for w in ex_words if w not in _DUP_STOPWORDS and len(w) >= 2}
         cand_content = {w for w in cand_words if w not in _DUP_STOPWORDS and len(w) >= 2}
         if ex_content and cand_content:
@@ -172,7 +178,6 @@ def _analyze_overlap_duplicate(
         return True, cand_is_fuller
 
     # 4) 청크 이음매에서 직전 문장 꼬리(3+단어)를 그대로 반복한 짧은 꼬리 파편 차단
-    seam_gap = cand_start - ex_e
     if -0.10 <= seam_gap <= 0.45 and len(ex_words) >= 4 and 2 <= len(cand_words) <= 8:
         tail_set = set(ex_words[-6:])
         head_words = cand_words[: min(5, len(cand_words))]
@@ -191,6 +196,7 @@ def merge_candidate_segments(
     candidates: list[SubtitleSegment],
     *,
     updated_out: Optional[list[SubtitleSegment]] = None,
+    protected_indices: Set[int] = frozenset(),
 ) -> tuple[list[SubtitleSegment], int]:
     """후보 세그먼트 목록을 기존 `segments`에 병합하고 `(신규 추가 목록, 갱신된 next_seg_id)`를 반환합니다."""
     added: list[SubtitleSegment] = []
@@ -212,7 +218,7 @@ def merge_candidate_segments(
             is_dup, should_replace = _analyze_overlap_duplicate(existing, cand, start, end)
             if is_dup:
                 duplicate = True
-                if should_replace:
+                if should_replace and existing.index not in protected_indices:
                     replace_target = existing
                 break
 
@@ -230,6 +236,8 @@ def merge_candidate_segments(
                 replace_target.end_sec = merged_end
                 replace_target.source_text = cand.source_text
                 replace_target.translated_text = cand.translated_text
+                replace_target.source_lang = cand.source_lang
+                replace_target.target_lang = cand.target_lang
                 replace_target.translation_cache_key = cand.translation_cache_key
                 if getattr(cand, "dub_text", ""):
                     replace_target.dub_text = cand.dub_text
@@ -259,6 +267,11 @@ def merge_candidate_segments(
         # 인접 세그먼트와 타임라인이 겹치지 않도록 클리핑(0.02초 안전 간격 확보)
         for existing in segments:
             if existing.start_sec <= start < existing.end_sec:
+                if existing.index in protected_indices:
+                    start = round(existing.end_sec + 0.02, 3)
+                    if end <= start + 0.05:
+                        break
+                    continue
                 clipped_end = round(
                     max(existing.start_sec + 0.20, min(existing.end_sec, start - 0.02)),
                     3,
@@ -271,7 +284,10 @@ def merge_candidate_segments(
                 if start <= existing.end_sec:
                     start = round(existing.end_sec + 0.02, 3)
             elif start < existing.start_sec < end:
-                end = round(max(start + 0.20, existing.start_sec - 0.02), 3)
+                latest_end = existing.start_sec - 0.02
+                end = round(latest_end if existing.index in protected_indices else max(start + 0.20, latest_end), 3)
+                if end <= start + 0.05:
+                    break
 
         if end <= start + 0.05:
             continue

@@ -544,7 +544,7 @@ async function refreshYouTubeStreamStats() {
 }
 
 async function evaluateAdaptiveYouTubeQuality() {
-  if (state.ytHlsInstance) return;
+  if (state.ytHlsInstance || state.liveHandoffPreload) return;
   if (state.ytQualityPref !== "auto" || state.ytQualitySwitching) return;
   const video = el("liveVideo");
   const variants = Array.isArray(state.ytQualities) ? state.ytQualities : [];

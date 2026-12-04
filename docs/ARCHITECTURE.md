@@ -67,7 +67,7 @@ flowchart TB
 
 | 계층 | 핵심 모듈 | 책임 | 의존 방향 |
 | :--- | :--- | :--- | :--- |
-| **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `locales/{ko,en,ja}.js`, `modules/{i18n,bgm-preserver,channel-library,clipboard-youtube,media-session,lexicon-modal,store,...}.js` | 플레이어 제어, `SnapI18n` 다국어 UI(`ko`/`en`/`ja`), 인라인 `YouTube 홈 ↔ 플레이어` 스테이지 전환, 미디어 열기·세션 경계 관리, 클립보드 YouTube 감지·썸네일 팝업, SSE 수신, BGM 스템 동기화, 통합 사전 UI | HTTP/SSE → `api/` |
+| **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `locales/{ko,en,ja}.js`, `modules/{i18n,bgm-preserver,channel-library,clipboard-youtube,media-session,player-exports,lexicon-modal,store,...}.js` | 플레이어 제어, `SnapI18n` 다국어 UI(`ko`/`en`/`ja`), 인라인 `YouTube 홈 ↔ 플레이어` 스테이지 전환, 미디어 열기·세션 경계·내보내기 대기열 관리, 클립보드 YouTube 감지·썸네일 팝업, SSE 수신, BGM 스템 동기화, 통합 사전 UI | HTTP/SSE → `api/` |
 | **API (`api/`, `server.py`)** | `api/schemas.py`, `api/routers/{audio,jobs,lexicon,media,player,summary_vocab,system,tts}.py` | Pydantic 요청 검증, 로컬 접근 제어(`LocalAccessMiddleware`), 서비스 싱글턴 조립 | `api/` → `core/service/` |
 | **Service (`core/service/`)** | `live_player_service.py`, `pipeline_service.py`, `vocal_separation_service.py`, `visual_context_service.py`, `tts_dubbing_service.py`, `lexicon_service.py`, `model_manager_service.py`, `summary_service.py` | 유스케이스 조율, 비동기 작업 코얼레싱, 모델 번들 온보딩, 캐시 수명·LRU 관리 | `core/service/` → `core/domain/` + `core/infra/` |
 | **Domain (`core/domain/`)** | `models.py`, `interfaces.py` | 불변 도메인 모델(`AsrSegment`, `SubtitleSegment`, `VocalSeparationResult`, `VisualContextSnapshot`) 및 ABC 계약 | 외부 프레임워크 무의존 |
@@ -115,7 +115,9 @@ flowchart TB
   - 코어 레지스트리(`registerLocale`, `getSupportedLocales`, `getDateLocale`, `onChange`)와 언어별 로케일 팩(`ko`, `en`, `ja`)을 분리해 시스템 로케일(`auto` → `ko`/`en`/`ja`) 해석, 기본 출력 번역 언어(`getDefaultOutputLang()`), **프로그램 정보** 탭(`GET /api/system/info`)까지 일관되게 현지화합니다.
 - **인라인 `YouTube 홈 ↔ 자막 플레이어` 단일 스테이지 & WebView2 도킹**:
   - [`desktop_app.py`](../desktop_app.py)가 메인 창과 동일 `WEBVIEW_PROFILE_DIR`(`data/webview_profile`)를 공유하는 자식 Edge `WebView2` 컨트롤(`sync_youtube_home_browser`)을 호스팅하며, 비밀번호·2FA 폴백 가드(`disableEmbeddedPasskeys`)와 팝업·드롭다운 오버레이 시 `CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png)` 스냅샷(`.youtube-home-snapshot`) 보존으로 깜빡임 없는 겹침을 제공합니다.
-  - [`ui/modules/channel-library.js`](../ui/modules/channel-library.js)가 `#playerGrid`와 `#youtubeHomeView`를 한 스테이지에서 전환하고, `/watch`·`/shorts`·`/live` 영상 클릭 즉시 플레이어 세션 전환 및 `Alt+←`·마우스 뒤로가기(`button 3`)로 직전 탐색 위치 복귀, 설정의 시작 화면(`player`/`youtube`)을 제어합니다.
+  - [`ui/modules/channel-library.js`](../ui/modules/channel-library.js)가 `#showPlayerModeBtn`과 `#openYoutubeExplore`로 같은 스테이지의 플레이어와 YouTube 화면을 전환합니다. 두 화면은 각자의 재생 상태를 유지합니다. 이어보기 요청은 자식 WebView2의 `#snapplayer-youtube-handoff`에서 `handoff_control` 메시지로 전달하고, 일반 플레이어에서는 `#resumeInYoutubeBtn`을 사용합니다. 일반 영상은 하단 조작부, 쇼츠는 영상 옆 조작 버튼 열에서 이어보기를 실행합니다. 이 모듈은 `Alt+←`·마우스 뒤로가기와 시작 화면(`player`/`youtube`)도 제어합니다.
+  - 이어보기는 원본을 재생하면서 대상 영상과 오디오를 음소거로 준비한 뒤 재생 위치를 맞춰 전환합니다. 전환 직후의 재생 위치를 자막 세션의 시작 시각으로 넘겨 첫 8초 구간을 우선 처리합니다. 처리바는 세션이 전달한 `covered_intervals`를 파란 구간으로 표시합니다.
+  - [`ui/modules/bgm-preserver.js`](../ui/modules/bgm-preserver.js)는 현재 재생 시각의 반주가 로드되고 영상과 동기화되면 반주로 전환합니다. 첫 반주가 준비되기 전에는 원음을 유지하고, 전환한 반주는 더빙 구간 사이에도 계속 재생합니다.
 - **쓰기 가능 데이터 루트 분리 & 클린 배포 (`config.py`, `scripts/build_dist.py`)**:
   - [`config.resolve_app_data_root()`](../config.py#L37-L51)가 소스 체크아웃(`pyproject.toml` 기준), `wheel` 격리 설치(`%LOCALAPPDATA%\SnapPlayer`), `SNAPPLAYER_DATA_DIR` 오버라이드를 자동 구분해 코드 영역과 사용자 데이터(`data/`, `output/`)를 분리합니다.
   - 배포·설치·온보딩 상세 절차는 [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md)를 참고하세요.

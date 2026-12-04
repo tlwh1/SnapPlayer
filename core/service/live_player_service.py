@@ -99,6 +99,7 @@ from core.infra.subtitle.extractor import (
 from core.infra.subtitle.postprocessor import (
     is_hallucinated_text,
     is_low_confidence_filler,
+    RepeatedSpeechFilter,
     normalize_repetitions,
     wrap_korean_subtitle,
 )
@@ -485,11 +486,7 @@ class LivePlayerSession:
             if not snap.intervals and self.duration_sec > 0 and snap.segments:
                 self._intervals.add(0.0, self.duration_sec)
                 self._asr_intervals.add(0.0, self.duration_sec)
-            self._segments = []
-            self._next_seg_id = 1
-            self._merge_and_collect_new_locked(self._persistence.segments_for_restore(snap))
-            if self._segments:
-                self._next_seg_id = max(int(s.index) for s in self._segments) + 1
+            self._persistence.restore_segments_locked(snap)
             self.subtitle_source_kind = str(getattr(snap, "subtitle_source_kind", "") or "").strip() or "saved"
             self.subtitle_source_label = (
                 str(getattr(snap, "subtitle_source_label", "") or "").strip()
@@ -1071,6 +1068,7 @@ class LivePlayerSession:
     def update_edited_segments(self, segments: list[SubtitleSegment]) -> None:
         with self._cond:
             self._segments = sorted(segments, key=lambda s: (s.start_sec, s.end_sec))
+            self._next_seg_id = max((seg.index for seg in self._segments), default=0) + 1
             self._has_user_edits = True
             for s in self._segments:
                 idx = int(s.index)
@@ -1457,15 +1455,18 @@ class LivePlayerSession:
         if self.is_paused or idle_state in ("paused", "completed", "buffer_full"):
             return LIFECYCLE_PAUSED
         t_now = float(now_mono) if now_mono is not None else time.monotonic()
-        if self.playback_sec <= 0.5 and (
-            len(self._segments) == 0
-            or tr_buf < 3.0
-            or (self._tts_active and (self._tts_buffer_sec or 0.0) <= 0.05)
-        ):
+        waiting_for_start = (
+            (self._epoch_chunk_index < 2 and tr_buf < 3.0) if self.options.playback_handoff
+            else self.playback_sec <= 0.5 and (
+                len(self._segments) == 0
+                or tr_buf < 3.0
+                or (self._tts_active and (self._tts_buffer_sec or 0.0) <= 0.05)
+            )
+        )
+        if waiting_for_start:
             entered = getattr(self, "_startup_entered_mono", None)
             if entered is None:
-                self._startup_entered_mono = t_now
-                return LIFECYCLE_STARTUP
+                self._startup_entered_mono = entered = t_now
             if (t_now - entered) <= 25.0:
                 return LIFECYCLE_STARTUP
         self._startup_entered_mono = None
@@ -1719,6 +1720,7 @@ class LivePlayerSession:
                     self.playback_sec,
                     self._horizon_locked(),
                     extra_covered=extra_covered,
+                    min_gap_sec=0.25,
                 ),
                 False,
             )
@@ -1727,16 +1729,18 @@ class LivePlayerSession:
             self.playback_sec,
             max(self.playback_sec, self.duration_sec),
             extra_covered=extra_covered,
+            min_gap_sec=0.25,
         )
-        if fwd is not None and (fwd[1] - fwd[0]) >= 0.25:
+        if fwd is not None:
             return fwd, False
 
         back = self._intervals.next_uncovered_from(
             0.0,
             self.playback_sec,
             extra_covered=extra_covered,
+            min_gap_sec=0.25,
         )
-        if back is not None and (back[1] - back[0]) >= 0.25:
+        if back is not None:
             return back, True
 
         return None, False
@@ -1972,6 +1976,7 @@ class LivePlayerSession:
             self._next_seg_id,
             candidates,
             updated_out=updated_out,
+            protected_indices=self._user_edited_indices,
         )
         return added
 
@@ -4276,8 +4281,7 @@ class LivePlayerSession:
             pending_batch: list[AsrSegment] = []
             pending_started_at: Optional[float] = None
             pending_chars: int = 0
-            prev_text = ""
-            consecutive_same = 0
+            repeat_filter = RepeatedSpeechFilter()
             with self._cond:
                 has_word_anchor = self._word_boundary.has_continuous_anchor(plan.chunk_start)
                 is_final_chunk = self._is_chunk_tail_final_locked(plan)
@@ -4296,7 +4300,6 @@ class LivePlayerSession:
                 return max(covered_ahead, inflight_ahead), paused, pb
 
             def normalize_segment(seg: AsrSegment, seq_index: int) -> Optional[AsrSegment]:
-                nonlocal prev_text, consecutive_same
                 g_start = extract_start + float(seg.start_sec)
                 g_end = extract_start + float(seg.end_sec)
                 use_word_ssot = bool(getattr(seg, "words", None)) and has_word_anchor
@@ -4317,13 +4320,8 @@ class LivePlayerSession:
                     ):
                         return None
                     text = normalize_repetitions(text)
-                    if text == prev_text:
-                        consecutive_same += 1
-                        if consecutive_same >= 2:
-                            return None
-                    else:
-                        consecutive_same = 0
-                    prev_text = text
+                    if repeat_filter.is_duplicate(text, seg):
+                        return None
                 speaker_label = ""
                 speaker_gender = ""
                 speaker_voice_id = ""
@@ -4920,7 +4918,7 @@ class LivePlayerSession:
                 done_msg = (
                     f"구간 완료 ({range_txt} · 대사 없음, 다음 구간 탐색)"
                     if chunk_emitted_count == 0
-                    else f"선행 자막 확보: {plan.chunk_end:.0f}초 지점까지 처리 ({cur_label})"
+                    else f"자막 처리 완료 ({range_txt} · {cur_label})"
                 )
                 gpu = get_gpu_status()
                 self._publish_locked(

@@ -135,6 +135,7 @@ from core.infra.media.youtube_resolver import YouTubeResolver
 from core.infra.repository.chapter_repo import SqliteChapterRepository
 from core.infra.repository.lexicon_repo import SqliteLexiconRepository
 from core.infra.repository.summary_repo import SqliteSummaryRepository
+from core.infra.subtitle.export_artifacts import prune_player_artifacts
 from core.infra.translation.registry import TranslatorRegistry
 from core.infra.tts.pronunciation_ko import SessionPronunciationResolver
 from core.infra.tts.registry import TtsEngineRegistry
@@ -706,6 +707,7 @@ def _prune_startup_caches() -> None:
     """서버 시작 시 잔여 유튜브 영상(.mp4) 캐시와 유휴 세션 임시 WAV 폴더를 정리합니다."""
     youtube_resolver.prune_disk_cache(purge_video_files=True)
     tmp_root = settings.resolve_path(settings.temp_dir)
+    prune_player_artifacts(tmp_root)
     if tmp_root.is_dir():
         active_dirs = {f"live_{sid}" for sid in player_manager.get_active_session_ids()}
         for entry in list(tmp_root.iterdir()):

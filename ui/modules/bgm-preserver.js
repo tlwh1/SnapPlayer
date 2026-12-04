@@ -42,8 +42,6 @@
     const getSessionId = opts.getSessionId || (() => "");
     const getVideoPath = opts.getVideoPath || (() => "");
     const isTtsEnabled = opts.isTtsEnabled || (() => false);
-    const isDubbingSpeaking = opts.isDubbingSpeaking || (() => false);
-    const getDuckLevel = opts.getDuckLevel || (() => 0.15);
     const onStatus = opts.onStatus || (() => {});
     const onRestoreRouting = opts.onRestoreRouting || (() => {});
 
@@ -66,11 +64,30 @@
     let currentPhase = "idle";
     let lastError = "";
     let stemActive = false;
+    let stemRouted = false;
+    let playingSpan = null;
     let pollTimer = null;
     let syncTimer = null;
     let destroyed = false;
     let lastSeekAtMs = 0;
     let startingInFlightKey = "";
+
+    function bindAudioReadiness(element) {
+      if (element.dataset.bgmBound) return;
+      element.dataset.bgmBound = "1";
+      for (const event of ["loadedmetadata", "canplay", "playing"]) {
+        element.addEventListener(event, () => {
+          if (audioEl === element) syncPlayback(event === "loadedmetadata");
+        });
+      }
+      for (const event of ["waiting", "seeking", "error", "ended"]) {
+        element.addEventListener(event, () => {
+          if (audioEl !== element) return;
+          element.muted = true;
+          routeStem(false);
+        });
+      }
+    }
 
     function buildStatusPayload(extra = {}) {
       return {
@@ -126,15 +143,7 @@
         existing.style.display = "none";
         document.body.appendChild(existing);
       }
-      if (!existing.dataset.bgmBound) {
-        existing.dataset.bgmBound = "1";
-        existing.addEventListener("loadedmetadata", () => {
-          if (audioEl === existing) syncPlayback(true);
-        });
-        existing.addEventListener("canplay", () => {
-          if (audioEl === existing) syncPlayback(false);
-        });
-      }
+      bindAudioReadiness(existing);
       audioEl = existing;
       return audioEl;
     }
@@ -151,15 +160,7 @@
         document.body.appendChild(existing);
       }
       if (existing === audioEl) return null;
-      if (!existing.dataset.bgmBound) {
-        existing.dataset.bgmBound = "1";
-        existing.addEventListener("loadedmetadata", () => {
-          if (audioEl === existing) syncPlayback(true);
-        });
-        existing.addEventListener("canplay", () => {
-          if (audioEl === existing) syncPlayback(false);
-        });
-      }
+      bindAudioReadiness(existing);
       standbyAudioEl = existing;
       return standbyAudioEl;
     }
@@ -222,22 +223,27 @@
           // ignore
         }
       }
-      if (stemActive) {
-        stemActive = false;
-        onRestoreRouting();
-      }
+      stemActive = false;
+      routeStem(false);
+    }
+
+    function routeStem(next) {
+      if (stemRouted === next) return;
+      stemRouted = next;
+      onRestoreRouting();
     }
 
     function syncPlayback(forceSeek = false) {
       if (!enabled || !isTtsEnabled() || !readyUrl || !audioEl) return;
       const video = getVideo();
-      if (!video) return;
+      if (!video || !playingSpan) return;
 
       const videoTime = Number(video.currentTime || 0);
-      if (readyIsPartial) {
-        const endBound = readyEndSec > readyStartSec + 1.0 ? readyEndSec - 0.08 : readyEndSec;
+      const { partial, startSec, endSec } = playingSpan;
+      if (partial) {
+        const endBound = endSec > startSec + 1.0 ? endSec - 0.12 : endSec;
         const inWindow =
-          videoTime >= readyStartSec - 0.15 && (readyEndSec <= readyStartSec || videoTime <= endBound);
+          videoTime >= startSec && (endSec <= startSec || videoTime <= endBound);
         if (!inWindow) {
           if (!audioEl.paused) {
             try {
@@ -248,8 +254,8 @@
           }
           if (stemActive) {
             stemActive = false;
-            onRestoreRouting();
           }
+          routeStem(false);
           return;
         }
         if (!stemActive) {
@@ -259,7 +265,7 @@
       }
 
       // 마스터 음소거·볼륨 UI(video.muted / video.volume)는 건드리지 않고 그대로 추종하여 TTS 성우 음성과 공존
-      audioEl.muted = Boolean(video.muted);
+      audioEl.muted = Boolean(video.muted || !stemRouted);
 
       const targetRate = Number(video.playbackRate || 1.0);
       if (Math.abs((audioEl.playbackRate || 1.0) - targetRate) > 0.01) {
@@ -276,7 +282,7 @@
         audioEl.volume = targetVol;
       }
 
-      const targetTime = Math.max(0, readyIsPartial ? videoTime - readyStartSec : videoTime);
+      const targetTime = Math.max(0, partial ? videoTime - startSec : videoTime);
       const audioReady = audioEl.readyState === undefined || Number(audioEl.readyState) >= 1;
       const isSeeking = Boolean(audioEl.seeking);
       const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -302,8 +308,16 @@
           audioEl.pause();
         }
       } else if (audioEl.paused && audioReady) {
-        audioEl.play().catch(() => {});
+        const started = audioEl;
+        void started.play().then(() => {
+          if (started === audioEl) syncPlayback();
+        }).catch(() => {});
       }
+      const aligned = Math.abs(Number(audioEl.currentTime || 0) - targetTime) <= DRIFT_TOLERANCE_SEC;
+      const ready = Boolean(videoReadyToPlay && !video.paused && !video.ended && !audioEl.paused &&
+        !audioEl.seeking && !audioEl.ended && (audioEl.readyState === undefined || audioEl.readyState >= 3) && aligned);
+      audioEl.muted = Boolean(video.muted || !ready);
+      routeStem(ready);
     }
 
     function activateReadyStem(url, backendId, meta = {}) {
@@ -332,6 +346,7 @@
       }
       const el = ensureAudioElement();
       if (!el) return;
+      const nextSpan = { partial: readyIsPartial, startSec: readyStartSec, endSec: readyEndSec };
       const isNewSrc = el.getAttribute("src") !== url;
       const prevSrc = el.getAttribute("src");
       const standby =
@@ -347,7 +362,7 @@
       );
 
       if (canDoubleBuffer) {
-        // 기존 리비전 재생을 유지한 채 보조 <audio>에 새 리비전을 선로딩 후 0ms 무중단 스왑
+        // 기존 스템을 유지하면서 보조 <audio>에 다음 리비전을 준비한다.
         const myToken = ++swapToken;
         const commitSwap = () => {
           standby.removeEventListener("canplay", commitSwap);
@@ -362,7 +377,7 @@
           }
           const video = getVideo();
           const videoTime = Number(video?.currentTime || 0);
-          const targetTime = Math.max(0, readyIsPartial ? videoTime - readyStartSec : videoTime);
+          const targetTime = Math.max(0, nextSpan.partial ? videoTime - nextSpan.startSec : videoTime);
           try {
             if (Number.isFinite(targetTime)) standby.currentTime = targetTime;
             standby.muted = Boolean(video?.muted);
@@ -372,7 +387,10 @@
             // ignore
           }
           const oldEl = audioEl;
+          routeStem(false);
+          standby.muted = true;
           audioEl = standby;
+          playingSpan = nextSpan;
           standbyAudioEl = oldEl;
           lastSeekAtMs = 0;
           if (video && !video.paused && !video.ended) {
@@ -397,6 +415,8 @@
         standby.load();
       } else if (isNewSrc) {
         swapToken += 1;
+        routeStem(false);
+        playingSpan = nextSpan;
         lastSeekAtMs = 0;
         el.src = url;
         el.load();
@@ -632,6 +652,7 @@
       currentPhase = "idle";
       lastError = "";
       releaseAudioAndMute();
+      playingSpan = null;
       for (const node of [audioEl, standbyAudioEl]) {
         if (!node) continue;
         node.removeAttribute("src");
@@ -646,7 +667,7 @@
 
     return {
       isEnabled: () => enabled,
-      isActive: () => Boolean(enabled && isTtsEnabled() && stemActive && readyUrl),
+      isActive: () => Boolean(enabled && isTtsEnabled() && stemRouted && readyUrl),
       getProgressInfo: () => buildStatusPayload(),
       setEnabled,
       syncState: () => {

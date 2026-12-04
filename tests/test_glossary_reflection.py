@@ -131,8 +131,10 @@ def test_openai_compat_glossary_and_reflection(monkeypatch: Any) -> None:
         source_lang="ja",
         target_lang="ko",
         glossary="ケンジ=켄지",
+        context_after=["また会えてよかった。"],
     )
     assert draft == ["겐지, 건강했어?"]
+    assert "また会えてよかった。" in calls[0][1]
     assert "ケンジ=켄지" in calls[0][1]
 
     refined = tr.refine_batch(
@@ -141,8 +143,10 @@ def test_openai_compat_glossary_and_reflection(monkeypatch: Any) -> None:
         source_lang="ja",
         target_lang="ko",
         glossary="ケンジ=켄지",
+        context_after=["また会えてよかった。"],
     )
     assert refined == ["켄지, 잘 지냈어?"]
+    assert "また会えてよかった。" in calls[1][1]
     assert "ケンジ=켄지" in calls[1][1]
 
     # 불일치 응답 시 초벌 유지

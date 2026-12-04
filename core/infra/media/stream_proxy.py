@@ -579,6 +579,7 @@ class UpstreamMediaStreamProxy:
         refresh_info: Optional[Callable[[], Any]] = None,
         fallback_media_type: str = "video/mp4",
         local_fallback: Optional[Callable[[], Any]] = None,
+        low_latency: bool = False,
     ) -> Response:
         """브라우저 Range 요청을 Keep-Alive + 2MiB 선행 블록 캐시 파이프라인으로 서빙합니다."""
         # 단위 테스트 등에서 httpx.AsyncClient가 모의 객체로 교체된 경우 기존 1:1 패스스루 유지
@@ -601,7 +602,7 @@ class UpstreamMediaStreamProxy:
         is_small_probe = req_end is not None and (req_end - req_start + 1) <= self.small_probe_bytes
         stream_holder: dict[str, Any] = {"info": info}
 
-        if is_suffix or is_small_probe:
+        if low_latency or is_suffix or is_small_probe:
             return await self._passthrough_stream(
                 request,
                 cache_key=cache_key,
@@ -610,7 +611,7 @@ class UpstreamMediaStreamProxy:
                 select_headers=select_headers,
                 refresh_info=refresh_info,
                 fallback_media_type=fallback_media_type,
-                local_fallback=local_fallback,
+                local_fallback=None if low_latency else local_fallback,
                 use_pooled_client=True,
             )
 

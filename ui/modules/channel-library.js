@@ -4,10 +4,11 @@
   const youtubeHomeBar = document.getElementById("youtubeHomeBar");
   const playerGrid = document.getElementById("playerGrid");
   const profile = document.getElementById("liveMediaMetaAvatar");
+  const playerModeBtn = document.getElementById("showPlayerModeBtn");
   const openExploreBtn = document.getElementById("openYoutubeExplore");
   const emptyYoutubeBtn = document.getElementById("emptyYoutubeBtn");
+  const handoffFallbackBtn = document.getElementById("youtubeHandoffFallbackBtn");
   const resumeInYoutubeBtn = document.getElementById("resumeInYoutubeBtn");
-  const resumeInSnapPlayerBtn = document.getElementById("resumeInSnapPlayerBtn");
   if (!youtubeHomeView && !profile) return;
 
   const homeUrlEl = youtubeHomeBar?.querySelector("[data-home-url]") || youtubeHomeView?.querySelector("[data-home-url]") || null;
@@ -34,6 +35,11 @@
   let syncReqSeq = 0;
   let browserSessionGen = 0;
   let handoff = null;
+  let nativeHandoffKey = "";
+  let nativeHandoffRevision = 0;
+  let mountedHandoffId = "";
+  let fallbackWatchId = "";
+  let handoffFallbackTimer = null;
   let returningToYoutube = null;
   let youtubeReturnSequence = 0;
   let lastSyncedHomePayload = "";
@@ -61,8 +67,10 @@
       const url = new URL(rawUrl);
       let id = "";
       if (url.hostname === "youtu.be") id = url.pathname.slice(1);
-      else if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname) && url.pathname === "/watch") {
-        id = url.searchParams.get("v") || "";
+      else if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname)) {
+        id = url.pathname === "/watch"
+          ? url.searchParams.get("v") || ""
+          : url.pathname.match(/^\/shorts\/([A-Za-z0-9_-]{11})\/?$/)?.[1] || "";
       }
       return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : "";
     } catch { return ""; }
@@ -74,11 +82,8 @@
 
   function syncPlaybackControls() {
     const connected = typeof window.pywebview?.api?.youtube_home_playback === "function";
-    if (resumeInSnapPlayerBtn) {
-      resumeInSnapPlayerBtn.classList.toggle("hidden", !connected || !active || !homeBrowser.ready || Boolean(returningToYoutube) || !watchVideoId(homeBrowser.url));
-      resumeInSnapPlayerBtn.textContent = handoff
-        ? tr("common.cancel", "취소") : tr("yt.handoff.toPlayer", "AI 자막으로 이어보기");
-    }
+    syncNativeHandoffControl();
+    syncHandoffFallback();
     if (resumeInYoutubeBtn) {
       const available = connected && !active && typeof state !== "undefined" &&
         !state.liveMediaMeta?.is_live && Boolean(watchVideoId(state.liveVideoPath));
@@ -87,73 +92,264 @@
     }
   }
 
-  function cancelHandoff(resume) {
+  function nativeHandoffId() {
+    return active && homeBrowser.ready && !returningToYoutube
+      && typeof window.pywebview?.api?.youtube_home_playback === "function"
+      ? watchVideoId(homeBrowser.url) : "";
+  }
+
+  function handoffFeedback() {
+    const stage = handoff?.phase;
+    if (stage === "buffer") return tr("yt.handoff.buffering", "영상·소리 준비 중…");
+    if (stage === "sync") return tr("yt.handoff.syncing", "재생 위치 맞추는 중…");
+    return stage ? tr("yt.handoff.preparingAt", "재생을 유지하며 이어보기 준비 중…")
+      : tr("yt.handoff.toPlayer", "AI 자막으로 이어보기");
+  }
+
+  function handoffHelp() {
+    return tr("yt.handoff.continues", "현재 영상은 계속 볼 수 있어요 · 누르면 취소");
+  }
+
+  function syncNativeHandoffControl(force = false) {
+    const api = window.pywebview?.api;
+    if (typeof api?.sync_youtube_handoff_control !== "function") return;
+    const payload = {
+      id: nativeHandoffId(),
+      label: handoffFeedback(),
+      detail: handoff ? handoffHelp() : "",
+      busy: Boolean(handoff),
+    };
+    const key = JSON.stringify(payload);
+    if (!force && key === nativeHandoffKey) return;
+    nativeHandoffKey = key;
+    nativeHandoffRevision = Math.max(Date.now(), nativeHandoffRevision + 1);
+    void Promise.resolve(api.sync_youtube_handoff_control({ ...payload, revision: nativeHandoffRevision, confirmMount: force })).catch(() => {
+      if (nativeHandoffKey === key) nativeHandoffKey = "";
+    });
+  }
+
+  function syncHandoffFallback() {
+    if (!handoffFallbackBtn) return;
+    const id = nativeHandoffId();
+    const watchNeedsFallback = Boolean(id && id !== mountedHandoffId);
+    const modernBridge = typeof window.pywebview?.api?.sync_youtube_handoff_control === "function";
+    if (!watchNeedsFallback || fallbackWatchId !== id) {
+      clearTimeout(handoffFallbackTimer);
+      handoffFallbackTimer = null;
+      fallbackWatchId = watchNeedsFallback ? id : "";
+      handoffFallbackBtn.classList.add("hidden");
+    }
+    const label = handoffFallbackBtn.querySelector("[data-handoff-label]");
+    const text = handoffFeedback();
+    if (label) {
+      if (label.textContent !== text) label.textContent = text;
+    }
+    handoffFallbackBtn.classList.toggle("is-handoff-busy", Boolean(handoff));
+    const hint = handoff ? `${text}\n${handoffHelp()}` : text;
+    if (handoffFallbackBtn.getAttribute("data-tooltip") !== hint) handoffFallbackBtn.title = hint;
+    handoffFallbackBtn.setAttribute("aria-label", hint);
+    if (!watchNeedsFallback) return;
+    if (!modernBridge) {
+      handoffFallbackBtn.classList.remove("hidden");
+    } else if (handoffFallbackTimer === null && handoffFallbackBtn.classList.contains("hidden")) {
+      handoffFallbackTimer = setTimeout(() => {
+        handoffFallbackTimer = null;
+        if (nativeHandoffId() === id && mountedHandoffId !== id) handoffFallbackBtn.classList.remove("hidden");
+      }, 1200);
+    }
+  }
+
+  window.__snapYoutubeHandoffEvent = (event) => {
+    if (event?.browser) {
+      applyHomeStatePayload(event.browser);
+      if (active) renderHomeBrowser();
+    }
+    if (event?.action === "ready") {
+      mountedHandoffId = "";
+      syncNativeHandoffControl(true);
+      syncHandoffFallback();
+    }
+    if (event?.action === "mounted" && event.id) {
+      mountedHandoffId = event.id;
+      syncHandoffFallback();
+    }
+    if (event?.action === "activate" && event.id && event.id === nativeHandoffId()) return resumeInSnapPlayer();
+  };
+
+  function cancelHandoff() {
     if (!handoff) return;
     const attempt = handoff;
     handoff = null;
-    attempt.resume = resume;
     attempt.controller.abort();
-    if (resume && attempt.snapshot) void sendPlaybackCommand("restore", attempt.snapshot);
     renderHomeBrowser();
+  }
+
+  async function prepareHandoffPlayback(attempt, { video, audio, loadToken }, shorts) {
+    const deadline = performance.now() + 12000;
+    const current = () => handoff === attempt && active && !attempt.controller.signal.aborted &&
+      state.liveLoadToken === loadToken && watchVideoId(homeBrowser.url) === attempt.id;
+    const waitFor = async (ready) => {
+      while (current() && performance.now() < deadline) {
+        if (video?.error || audio?.error) return false;
+        if (ready()) return true;
+        await new Promise((resolve) => setTimeout(resolve, 32));
+      }
+      return false;
+    };
+    if (!video || !current()) return null;
+
+    const originalMuted = video.muted;
+    const originalRate = video.playbackRate;
+    const originalPreload = video.preload;
+    const preload = {
+      release() {
+        if (state.liveHandoffPreload !== preload) return;
+        playerWorkspace?.classList.remove("is-handoff-staging");
+        video.preload = originalPreload;
+        if (!committed) {
+          video.pause();
+          video.muted = originalMuted;
+          video.playbackRate = originalRate;
+          if (audio) { audio.pause(); audio.muted = originalMuted; }
+        }
+        state.liveHandoffPreload = null;
+      },
+    };
+    state.liveHandoffPreload = preload;
+    playerWorkspace?.classList.add("is-handoff-staging");
+    attempt.phase = "buffer";
+    renderHomeBrowser();
+    let committed = false;
+    let seekLead = 0.08;
+    try {
+      video.muted = true;
+      if (audio) audio.muted = true;
+      video.preload = "auto";
+      // Chromium may defer loading a hidden element indefinitely until play is requested.
+      // Keep the standby muted until the remote player has acknowledged the cutover.
+      if (video.readyState < 1) void video.play().catch(() => {});
+      const audioReady = typeof ensureTtsDubber === "function"
+        ? ensureTtsDubber()?.preparePlaybackAudio?.() : null;
+      if (!await waitFor(() => video.readyState >= 1 && (!audio || audio.readyState >= 1))) return null;
+      video.pause();
+      while (current() && performance.now() < deadline) {
+        const source = await sendPlaybackCommand("inspect", { id: attempt.id });
+        if (!current() || !source || source.id !== attempt.id || !Number.isFinite(source.seconds)) return null;
+        const sourceRate = Number.isFinite(source.rate) && source.rate > 0 ? source.rate : 1;
+        video.playbackRate = sourceRate;
+
+        const sampledAt = performance.now();
+        const position = Math.min(source.seconds + (source.playing ? seekLead * video.playbackRate : 0),
+          Math.max(0, (video.duration || Infinity) - 0.03));
+        const drift = source.seconds - video.currentTime;
+        if (!video.paused && source.playing && Math.abs(drift) > 0.12 && Math.abs(drift) <= 2) {
+          // Correction while muted avoids repeated CDN range seeks around the cutover.
+          video.playbackRate = sourceRate * (drift > 0 ? 1.5 : 0.5);
+          await new Promise((resolve) => setTimeout(resolve, 160));
+          continue;
+        }
+        if ((video.paused || !source.playing || Math.abs(drift) > 2) &&
+            Math.abs(video.currentTime - position) > 0.08) video.currentTime = position;
+        if (!await waitFor(() => !video.seeking && video.readyState >= (source.playing ? 3 : 2) &&
+          (!audio || (!audio.seeking && audio.readyState >= (source.playing ? 3 : 2))))) return null;
+
+        if (source.playing) {
+          const start = video.currentTime;
+          let refused = false;
+          void Promise.resolve(video.play()).catch(() => { refused = true; });
+          if (!await waitFor(() => refused || (!video.paused && video.readyState >= 3 &&
+            video.currentTime > start + 0.02 && (!audioReady || audioReady()) &&
+            (!audio || (!audio.paused && audio.readyState >= 3 &&
+              Math.abs(audio.currentTime - video.currentTime) < 0.25))))) return null;
+          if (refused) return null;
+        } else {
+          video.pause();
+        }
+
+        // The child WebView pauses only if it still matches the running standby.
+        if (attempt.phase !== "sync") {
+          attempt.phase = "sync";
+          renderHomeBrowser();
+        }
+        const cutover = await sendPlaybackCommand("capture", {
+          id: attempt.id, expectedSeconds: video.currentTime, playing: source.playing,
+        });
+        if (!current()) {
+          if (cutover && active && watchVideoId(homeBrowser.url) === attempt.id) {
+            void sendPlaybackCommand("restore", shorts ? { ...cutover, shorts: true } : cutover);
+          }
+          return null;
+        }
+        if (!cutover) {
+          seekLead = Math.min(1.25, (performance.now() - sampledAt) / 1000);
+          continue;
+        }
+
+        committed = true;
+        handoff = null;
+        state.liveHandoffDubFloor = video.currentTime;
+        state.liveHandoffDryAudio = true;
+        video.playbackRate = sourceRate;
+        video.muted = Boolean(originalMuted || cutover.muted);
+        if (audio) {
+          audio.playbackRate = sourceRate;
+          audio.muted = video.muted;
+        }
+        leave({ keepYoutubeResume: false, alreadyPaused: true });
+        return { ...cutover, seconds: video.currentTime, ...(shorts ? { shorts: true } : {}) };
+      }
+      return null;
+    } finally {
+      preload.release();
+    }
   }
 
   async function resumeInSnapPlayer() {
     if (handoff) {
-      cancelHandoff(true);
+      cancelHandoff();
       return;
     }
     const id = watchVideoId(homeBrowser.url);
     if (!active || !id) return;
-    const attempt = { id, controller: new AbortController(), snapshot: null, resume: false };
+    const shorts = new URL(homeBrowser.url).pathname.startsWith("/shorts/");
+    const attempt = { id, controller: new AbortController(), phase: "resolve" };
     handoff = attempt;
     renderHomeBrowser();
-    const snapshot = await sendPlaybackCommand("capture", { id });
-    const stillOnVideo = active && watchVideoId(homeBrowser.url) === id;
-    if (!snapshot || snapshot.id !== id || !Number.isFinite(snapshot.seconds) || snapshot.seconds < 0) {
-      if (snapshot && active && snapshot.id === watchVideoId(homeBrowser.url)) void sendPlaybackCommand("restore", snapshot);
-      if (handoff === attempt) {
-        cancelHandoff(false);
-        showToast(tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다."), "", true);
-      }
-      return;
-    }
-    if (handoff !== attempt || !stillOnVideo) {
-      if (attempt.resume && stillOnVideo) void sendPlaybackCommand("restore", snapshot);
-      return;
-    }
-    attempt.snapshot = snapshot;
-    renderHomeBrowser();
-    const url = `https://www.youtube.com/watch?v=${id}`;
+
     try {
-      if (watchVideoId(state.liveVideoPath) === id && state.liveSessionId && !state.liveModelDirty && !state.liveStarting && !state.liveResolving) {
-        handoff = null;
-        leave({ keepYoutubeResume: false });
-        if (!snapshot.playing) document.getElementById("liveVideo")?.pause();
-        jumpLiveVideoTo(snapshot.seconds, snapshot.playing);
+      const initial = await sendPlaybackCommand("inspect", { id });
+      if (handoff !== attempt || !active) return;
+      if (!initial || initial.id !== id || !Number.isFinite(initial.seconds) || initial.seconds < 0) {
+        showToast(tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다."), "", true);
         return;
       }
-      const mediaMeta = await resolveYouTubeMetadata(url, undefined, { signal: attempt.controller.signal });
-      if (handoff !== attempt || !active) return;
-      if (mediaMeta.is_live) throw new Error(tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다."));
-      handoff = null;
-      youtubeResumeToken += 1;
-      youtubeResumePromise = null;
-      const loading = loadAndStartLiveVideo(url, {
-        forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, mediaMeta, youtubePlayback: snapshot,
-      });
-      const loadToken = state.liveLoadToken;
-      if (!await loading && state.liveLoadToken === loadToken && !active) {
-        enter();
-        await sendPlaybackCommand("restore", snapshot);
+      const url = shorts ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
+      const prepare = (target) => prepareHandoffPlayback(attempt, target, shorts);
+      const video = document.getElementById("liveVideo");
+      const paired = document.getElementById("livePairedAudio");
+      let started;
+      if (video && watchVideoId(state.liveVideoPath) === id && state.liveSessionId &&
+          !state.liveModelDirty && !state.liveStarting && !state.liveResolving) {
+        started = await prepare({ video, audio: state.livePairedAudioActive ? paired : null, loadToken: state.liveLoadToken });
+        if (started && typeof notifyLiveSeekImmediate === "function") notifyLiveSeekImmediate(started.seconds);
+      } else {
+        const mediaMeta = await resolveYouTubeMetadata(url, undefined, { signal: attempt.controller.signal });
+        if (handoff !== attempt || !active) return;
+        if (mediaMeta.is_live) throw new Error(tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다."));
+        started = await loadAndStartLiveVideo(url, {
+          forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, mediaMeta, youtubePlayback: initial,
+          prepareYoutubeHandoff: prepare, signal: attempt.controller.signal, skipNativeDubPrompt: true,
+        });
+      }
+      if (!started && !attempt.controller.signal.aborted) {
+        showToast(tr("yt.handoff.openFailed", "AI 자막으로 전환하지 못했습니다."), "", true);
       }
     } catch (error) {
-      if (attempt.controller.signal.aborted) return;
-      if (handoff === attempt) cancelHandoff(true);
-      else if (!active) {
-        enter();
-        await sendPlaybackCommand("restore", snapshot);
+      if (!attempt.controller.signal.aborted) {
+        showToast(tr("yt.handoff.openFailed", "AI 자막으로 전환하지 못했습니다."), error.message, true);
       }
-      showToast(tr("yt.handoff.openFailed", "AI 자막으로 전환하지 못했습니다."), error.message, true);
+    } finally {
+      if (handoff === attempt) cancelHandoff();
     }
   }
 
@@ -162,6 +358,7 @@
     const id = watchVideoId(state.liveVideoPath);
     if (active || returningToYoutube || !id || !video || state.liveMediaMeta?.is_live) return;
     const snapshot = { id, seconds: Number(video.currentTime || 0), playing: !video.paused && !video.ended };
+    if (new URL(state.liveVideoPath).pathname.startsWith("/shorts/")) snapshot.shorts = true;
     const attempt = { requestId: `yt-${Date.now()}-${++youtubeReturnSequence}` };
     const completion = new Promise((resolve) => { attempt.resolve = resolve; });
     returningToYoutube = attempt;
@@ -210,7 +407,6 @@
       "appShutdownOverlay",
       "playerOpenMenu",
       "playerMoreMenu",
-      "playerExportMenu",
       "playerQuickProfilePopover",
       "liveSourcePopover",
       "recentVideosMenu",
@@ -242,35 +438,13 @@
     if ("adFilterEnabled" in nextState) homeBrowser.adFilterEnabled = nextState.adFilterEnabled;
     if ("errorCode" in nextState) homeBrowser.errorCode = String(nextState.errorCode || "");
     if ("error" in nextState) homeBrowser.error = String(nextState.error || "");
-    if (handoff && watchVideoId(homeBrowser.url) !== handoff.id) cancelHandoff(false);
+    if (handoff && watchVideoId(homeBrowser.url) !== handoff.id) cancelHandoff();
   }
 
   function updateToolbarToggleButton() {
     syncPlaybackControls();
-    const hasLoadedVideo = Boolean(typeof state !== "undefined" && state?.liveVideoPath);
-    if (openExploreBtn) {
-      openExploreBtn.setAttribute("aria-pressed", active ? "true" : "false");
-      const labelSpan = openExploreBtn.querySelector("span");
-      if (active) {
-        const nextText = hasLoadedVideo
-          ? tr("yt.explore.videoLabel", "영상으로")
-          : tr("yt.explore.playerLabel", "플레이어");
-        if (labelSpan) labelSpan.textContent = nextText;
-        openExploreBtn.setAttribute("aria-label", nextText);
-        openExploreBtn.title = tr("yt.explore.backToPlayerTitle", "플레이어 화면으로 돌아가기");
-      } else {
-        const nextText = tr("topbar.ytExploreShort", "YouTube");
-        if (labelSpan) labelSpan.textContent = nextText;
-        openExploreBtn.setAttribute("aria-label", tr("topbar.ytExplore", "YouTube 홈"));
-        openExploreBtn.title = tr("topbar.ytExploreTitle", "YouTube 홈 열기 / 플레이어 전환");
-      }
-    }
-    const backPlayerBtn = youtubeHomeView?.querySelector('[data-home-action="player"]');
-    if (backPlayerBtn) {
-      backPlayerBtn.textContent = hasLoadedVideo
-        ? tr("yt.explore.backToVideo", "← 영상으로")
-        : tr("yt.explore.backToPlayer", "← 플레이어");
-    }
+    playerModeBtn?.setAttribute("aria-pressed", active ? "false" : "true");
+    openExploreBtn?.setAttribute("aria-pressed", active ? "true" : "false");
   }
 
   function queryHomeAction(selector) {
@@ -291,15 +465,13 @@
       homeTipEl.textContent = returningToYoutube
         ? tr("yt.handoff.youtubeRestoring", "YouTube 재생 위치를 복원하는 중…")
         : handoff
-        ? (handoff.snapshot
-          ? tr("yt.handoff.preparingAt", "{time}에서 이어 여는 중…", { time: formatClock(handoff.snapshot.seconds) })
-          : tr("yt.handoff.reading", "재생 위치 확인 중…"))
+        ? handoffFeedback()
         : isAuthFlow
         ? tr("yt.explore.homeAuthTip", "비밀번호·2단계 인증으로 로그인하세요")
-        : !homeBrowser.loggedIn
-        ? tr("yt.explore.homeLoginHint", "YouTube 한 번 로그인 시 이 창에 유지됩니다")
         : isWatch && cleanTitle
         ? cleanTitle
+        : !homeBrowser.loggedIn
+        ? tr("yt.explore.homeLoginHint", "YouTube 한 번 로그인 시 이 창에 유지됩니다")
         : "";
       homeTipEl.title = homeBrowser.title ? `${homeBrowser.title}\n${curUrl}` : curUrl;
     }
@@ -310,14 +482,15 @@
     if (backBtn) backBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoBack;
     if (fwdBtn) fwdBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoForward;
     if (adFilterBtn) {
-      adFilterBtn.hidden = !isDesktopHomeSupported() || !watchVideoId(homeBrowser.url) || typeof homeBrowser.adFilterEnabled !== "boolean";
+      adFilterBtn.hidden = !isDesktopHomeSupported() || !watchVideoId(curUrl)
+        || new URL(curUrl).pathname !== "/watch" || typeof homeBrowser.adFilterEnabled !== "boolean";
       adFilterBtn.disabled = !homeBrowser.ready || Boolean(handoff || returningToYoutube);
       const filterOn = Boolean(homeBrowser.adFilterEnabled);
       adFilterBtn.classList?.toggle?.("is-filter-on", filterOn);
       adFilterBtn.classList?.toggle?.("is-filter-off", !filterOn);
       adFilterBtn.setAttribute?.("aria-pressed", filterOn ? "true" : "false");
       adFilterBtn.textContent = filterOn
-        ? tr("yt.explore.adFilterRetry", "🛡 필터 ON")
+        ? tr("yt.explore.adFilterRetry", "필터 ON")
         : tr("yt.explore.adFilterEnable", "필터 OFF");
       adFilterBtn.title = filterOn
         ? tr("yt.explore.adFilterRetryTitle", "광고 필터 적용 중 · 클릭 시 필터 끄고 새로고침")
@@ -473,6 +646,7 @@
 
   function enter({ url = "", pausePlayback = true } = {}) {
     if (!youtubeHomeView || !playerGrid) return false;
+    document.getElementById("liveVideoContextMenu")?.hidePopover?.();
     const pendingResumeCheck = !url && !returningToYoutube && !handoff ? youtubeResumePromise : null;
     const resumeGen = ++youtubeResumeToken;
     youtubeResumePromise = null;
@@ -541,11 +715,11 @@
     return true;
   }
 
-  function leave({ resumePlayback = false, cancelledRestore = returningToYoutube?.requestId, keepYoutubeResume = true } = {}) {
-    const pausing = active ? sendPlaybackCommand("pause", cancelledRestore ? { requestId: cancelledRestore } : null) : null;
+  function leave({ resumePlayback = false, cancelledRestore = returningToYoutube?.requestId, keepYoutubeResume = true, alreadyPaused = false } = {}) {
+    const pausing = active && !alreadyPaused ? sendPlaybackCommand("pause", cancelledRestore ? { requestId: cancelledRestore } : null) : null;
     youtubeResumeToken += 1;
     youtubeResumePromise = (active && keepYoutubeResume && !cancelledRestore && !handoff) ? pausing : null;
-    cancelHandoff(false);
+    cancelHandoff();
     const resume = Boolean(resumePlayback && pausedForBrowse);
     pausedForBrowse = false;
     active = false;
@@ -749,7 +923,6 @@
       "appShutdownOverlay",
       "playerOpenMenu",
       "playerMoreMenu",
-      "playerExportMenu",
       "playerQuickProfilePopover",
       "liveSourcePopover",
       "recentVideosMenu",
@@ -784,10 +957,13 @@
     }
   }
   if (openExploreBtn) {
-    openExploreBtn.onclick = () => toggle();
+    openExploreBtn.onclick = () => !active && enter();
   }
-  resumeInSnapPlayerBtn?.addEventListener("click", resumeInSnapPlayer);
+  if (playerModeBtn) {
+    playerModeBtn.onclick = () => active && leave({ resumePlayback: true });
+  }
   resumeInYoutubeBtn?.addEventListener("click", resumeInYoutube);
+  handoffFallbackBtn?.addEventListener("click", resumeInSnapPlayer);
   if (emptyYoutubeBtn) {
     emptyYoutubeBtn.onclick = (e) => {
       e?.stopPropagation?.();

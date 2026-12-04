@@ -189,12 +189,15 @@ class IntervalTracker:
         start_pos_sec: float,
         horizon_sec: float,
         extra_covered: Optional[tuple[float, float]] = None,
+        *,
+        min_gap_sec: float = 0.0,
     ) -> Optional[tuple[float, float]]:
         """start_pos_sec 이후 [start_pos_sec, horizon_sec) 내에서 가장 먼저 처리할 미처리 구간 경계를 반환합니다.
 
         반환값 `(uncovered_start, limit_end)` 에서 `limit_end`는 `horizon_sec` 또는 다음 이미 처리된 구간의 시작입니다.
         전체가 이미 커버되었으면 `None`을 반환합니다.
         `extra_covered` 가 주어지면 상태를 변경하지 않고 해당 진행 중 구간까지 합산해 다음 미처리 구간을 시뮬레이션합니다.
+        `min_gap_sec`보다 짧은 빈 구간은 건너뛰고 다음 구간을 찾습니다.
         """
         cursor = max(0.0, float(start_pos_sec))
         limit = max(cursor, float(horizon_sec))
@@ -217,14 +220,14 @@ class IntervalTracker:
         for s, e in intervals:
             if e <= cursor + 0.05:
                 continue
-            if s <= cursor + 0.05:
-                cursor = e
-                if cursor >= limit - 0.05:
-                    return None
-            else:
-                return (cursor, min(limit, s))
+            gap_end = min(limit, s)
+            if gap_end > cursor + 0.05 and gap_end - cursor >= min_gap_sec:
+                return (cursor, gap_end)
+            cursor = e
+            if cursor >= limit - 0.05:
+                return None
 
-        return (cursor, limit) if cursor < limit - 0.05 else None
+        return (cursor, limit) if cursor < limit - 0.05 and limit - cursor >= min_gap_sec else None
 
     def buffered_ahead(self, position_sec: float) -> float:
         """현재 재생 위치부터 끊김 없이 확보된 전방 자막 길이(초)를 반환합니다."""

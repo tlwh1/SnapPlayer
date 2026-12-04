@@ -16,6 +16,7 @@ from config import LANGUAGE_MAP
 from core.domain.interfaces import TranslatorInterface
 from core.infra.translation.prompt_utils import (
     format_cue_hints_block,
+    format_lookahead_context_block,
     normalize_glossary,
     sanitize_translated_subtitle_text,
     clean_translation_response,
@@ -107,6 +108,7 @@ class OpenAICompatTranslator(TranslatorInterface):
         source_lang: str,
         target_lang: str,
         context_before: Optional[list[str]] = None,
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
     ) -> list[str]:
@@ -143,6 +145,7 @@ class OpenAICompatTranslator(TranslatorInterface):
         user_prompt = (
             f"{glossary_block}"
             f"{context_block}"
+            f"{format_lookahead_context_block(context_after)}"
             f"{term_block}"
             f"{hints_block}"
             f"[번역할 대사 목록 ({len(texts)}개)]\n"
@@ -167,11 +170,12 @@ class OpenAICompatTranslator(TranslatorInterface):
         )
         if norm_glossary:
             single_sys += f"\n용어집:\n{norm_glossary}"
-        for line in texts:
+        for index, line in enumerate(texts):
             if not line.strip():
                 results.append("")
                 continue
-            out = self._call_llm(single_sys, line)
+            after = (texts[index + 1 : index + 3] + (context_after or []))[:2]
+            out = self._call_llm(single_sys, f"{format_lookahead_context_block(after)}{line}")
             cleaned_out = sanitize_translated_subtitle_text(out)
             results.append(cleaned_out)
         return results
@@ -184,6 +188,7 @@ class OpenAICompatTranslator(TranslatorInterface):
         source_lang: str,
         target_lang: str,
         context_before: Optional[list[str]] = None,
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
     ) -> list[str]:
@@ -215,6 +220,7 @@ class OpenAICompatTranslator(TranslatorInterface):
         user_prompt = (
             f"{glossary_block}"
             f"{context_block}"
+            f"{format_lookahead_context_block(context_after)}"
             f"{hints_block}"
             f"[검수할 원문/초벌 목록 ({len(pairs)}개)]\n"
             f"{json.dumps(pairs, ensure_ascii=False)}"

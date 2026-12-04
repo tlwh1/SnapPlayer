@@ -54,6 +54,7 @@ from core.infra.subtitle.extractor import (
 from core.infra.subtitle.postprocessor import (
     is_hallucinated_text,
     is_low_confidence_filler,
+    RepeatedSpeechFilter,
     normalize_repetitions,
     postprocess_subtitle_segments,
 )
@@ -149,6 +150,7 @@ class PipelineService:
         model_cache_key: str,
         use_cache: bool,
         context_before: list[str],
+        context_after: Optional[list[str]] = None,
         max_line_chars: int = 22,
         glossary: str = "",
         reflection_pass: bool = False,
@@ -166,6 +168,7 @@ class PipelineService:
             model_cache_key=model_cache_key,
             use_cache=use_cache,
             context_before=context_before,
+            context_after=context_after,
             max_line_chars=max_line_chars,
             glossary=glossary,
             reflection_pass=reflection_pass,
@@ -349,7 +352,8 @@ class PipelineService:
         )
         for start_idx in range(0, len(segments), batch_size):
             check_cancelled()
-            chunk = segments[start_idx : start_idx + batch_size]
+            end_idx = start_idx + batch_size
+            chunk = segments[start_idx:end_idx]
             batch_sub = self._translate_chunk_with_cache(
                 chunk,
                 translator,
@@ -358,6 +362,7 @@ class PipelineService:
                 model_cache_key=translator_model_key,
                 use_cache=options.use_translation_cache,
                 context_before=context_history,
+                context_after=[seg.text for seg in segments[end_idx : end_idx + 2]],
                 max_line_chars=options.max_line_chars,
                 glossary=eff_glossary,
                 reflection_pass=options.reflection_pass,
@@ -646,8 +651,7 @@ class PipelineService:
                 or ""
             )
 
-            prev_text = ""
-            consecutive_same = 0
+            repeat_filter = RepeatedSpeechFilter()
             speaker_clusterer: Optional[OnlineSpeakerClusterer] = (
                 OnlineSpeakerClusterer(
                     models_cache_dir=self._settings.resolve_path(self._settings.models_cache_dir),
@@ -678,14 +682,9 @@ class PipelineService:
                             hallucination_dropped += 1
                             continue
                         text = normalize_repetitions(text)
-                        if text == prev_text:
-                            consecutive_same += 1
-                            if consecutive_same >= 2:
-                                hallucination_dropped += 1
-                                continue
-                        else:
-                            consecutive_same = 0
-                        prev_text = text
+                        if repeat_filter.is_duplicate(text, seg):
+                            hallucination_dropped += 1
+                            continue
 
                     emitted_seg_count += 1
                     emitted_speech_chars += len(text)

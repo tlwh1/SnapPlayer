@@ -104,6 +104,27 @@ def normalize_repetitions(text: str) -> str:
     return cleaned
 
 
+class RepeatedSpeechFilter:
+    """인접한 동일 전사가 같은 오디오 구간을 대부분 공유할 때만 중복으로 처리합니다."""
+
+    def __init__(self) -> None:
+        self.previous: tuple[str, float, float, str] | None = None
+
+    def is_duplicate(self, text: str, segment: AsrSegment) -> bool:
+        start, end = segment.start_sec, segment.end_sec
+        if self.previous is not None:
+            prior_text, prior_start, prior_end, speaker = self.previous
+            overlap = min(end, prior_end) - max(start, prior_start)
+            span = max(end, prior_end) - min(start, prior_start)
+            if (
+                text == prior_text and span > 0 and overlap >= 0.8 * span
+                and not (speaker and segment.speaker and speaker != segment.speaker)
+            ):
+                return True
+        self.previous = (text, start, end, segment.speaker)
+        return False
+
+
 def filter_asr_segments(
     segments: Iterable[AsrSegment],
     *,
@@ -111,8 +132,7 @@ def filter_asr_segments(
 ) -> list[AsrSegment]:
     """ASR 세그먼트 목록에서 환각/중복/비정상 구간을 제거하고 인덱스를 재정렬합니다."""
     filtered: list[AsrSegment] = []
-    prev_text = ""
-    consecutive_same = 0
+    repeat_filter = RepeatedSpeechFilter()
 
     for seg in segments:
         raw_text = seg.text.strip()
@@ -127,13 +147,8 @@ def filter_asr_segments(
             ):
                 continue
             raw_text = normalize_repetitions(clean_colloquial_asr_text(raw_text))
-            if raw_text == prev_text:
-                consecutive_same += 1
-                if consecutive_same >= 2:
-                    continue
-            else:
-                consecutive_same = 0
-            prev_text = raw_text
+            if repeat_filter.is_duplicate(raw_text, seg):
+                continue
 
         filtered.append(
             AsrSegment(

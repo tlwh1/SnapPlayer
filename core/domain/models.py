@@ -288,6 +288,7 @@ class LivePlayerOptions:
     max_line_chars: int = 22
     use_translation_cache: bool = True
     start_sec: float = 0.0
+    playback_handoff: bool = False
     buffer_mode: Optional[str] = None
     lookahead_sec: float = 0.0
     first_chunk_sec: float = 18.0
@@ -372,6 +373,7 @@ class SavedSessionState:
     has_user_edits: bool = False
     subtitle_source_kind: str = ""
     subtitle_source_label: str = ""
+    user_edited_indices: Optional[frozenset[int]] = None
 
 
 @dataclass

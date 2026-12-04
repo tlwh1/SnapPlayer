@@ -1596,10 +1596,11 @@ def test_v052_review_p1_p2_bundle(tmp_path: Path, monkeypatch) -> None:
     client = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
     monkeypatch.setattr(server.player_manager, "get_session", lambda sid: orig_sess if sid == "art-sess" else None)
     monkeypatch.setattr(server.settings, "temp_dir", tmp_path / "srv_tmp")
-    r_sub_410 = client.get("/api/player/sessions/art-sess/download/srt?artifact_id=expired123")
-    assert r_sub_410.status_code == 410
-    r_mux_410 = client.get("/api/player/sessions/art-sess/download-muxed?container=mp4&artifact_id=expired123")
-    assert r_mux_410.status_code == 410
+    for endpoint in ("download/srt", "download-muxed"):
+        url = f"/api/player/sessions/art-sess/{endpoint}"
+        assert client.get(f"{url}?artifact_id=expired123").status_code == 410
+        assert client.head(f"{url}?artifact_id=expired123").status_code == 410
+        assert client.head(url).status_code == 400
 
     # 4) P2 #5 & 다국어·TTS 독음 정밀화
     assert has_quantity_mismatch("0,125 kg", "0.125 kg", "fr", "en") is False

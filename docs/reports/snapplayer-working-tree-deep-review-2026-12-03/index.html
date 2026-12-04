@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="2026년 12월 3일 SnapPlayer 작업 트리 심층 리뷰. YouTube 전환, 전체화면, 광고 필터, 내보내기, 자막·더빙 기반을 검증했습니다.">
+  <title>SnapPlayer 작업 트리 심층 리뷰 · 2026-12-03</title>
+  <style>
+    :root { color-scheme: light; --paper: #f7f7f0; --ink: #182421; --muted: #465a54; --line: #cdd8d1; --accent: #0d6353; --panel: #fff; --p1: #9a3223; }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 1.2rem; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.72 system-ui, "Malgun Gothic", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: .2rem; border-radius: .15rem; }
+    code { font: .93em/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    p { margin: .55rem 0; }
+    h1, h2, h3 { margin: 0; line-height: 1.25; text-wrap: balance; }
+    h1 { font-size: clamp(2.3rem, 6vw, 4.35rem); letter-spacing: -.055em; }
+    h2 { font-size: clamp(1.56rem, 4vw, 2.12rem); letter-spacing: -.035em; }
+    h3 { font-size: 1.14rem; letter-spacing: -.015em; }
+    .wrap { width: min(100% - 2rem, 70rem); margin-inline: auto; }
+    header { color: #f4fbf7; background: #142e29; border-bottom: .3rem solid #7abb9e; }
+    header .wrap { padding-block: clamp(2.6rem, 7vw, 5.25rem) 2.35rem; }
+    .date { color: #bce3ce; margin: 0 0 1rem; font-size: .92rem; font-weight: 650; }
+    .lead { max-width: 45rem; margin: 1.25rem 0 0; color: #e6f5ed; font-size: clamp(1rem, 2.8vw, 1.2rem); }
+    .metadata { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: 1.1rem 0 0; color: #bce3ce; font-size: .88rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .35rem 1.3rem; padding-block: 1rem; border-bottom: 1px solid var(--line); font-size: .93rem; }
+    main { padding-bottom: 4rem; }
+    section { margin-top: clamp(2.4rem, 5vw, 3.65rem); }
+    h2 + p, h2 + div, h2 + ol { margin-top: .9rem; }
+    .intro { max-width: 53rem; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+    .card, .finding { min-width: 0; border: 1px solid var(--line); background: var(--panel); padding: 1.05rem 1.12rem; border-radius: .55rem; }
+    .card p { color: var(--muted); }
+    .findings { display: grid; gap: .85rem; margin-top: 1rem; }
+    .finding { padding: 1.2rem; border-left: .25rem solid var(--accent); }
+    .finding.high { border-left-color: var(--p1); }
+    .finding .type { display: block; font-size: .82rem; font-weight: 720; color: var(--accent); margin-bottom: .45rem; }
+    .finding.high .type { color: var(--p1); }
+    .refs { margin-top: .7rem; color: var(--muted); font-size: .85rem; }
+    .refs a { display: inline-block; margin-right: .6rem; }
+    .table { overflow-x: auto; border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); }
+    table { border-collapse: collapse; width: 100%; min-width: 38rem; }
+    th, td { padding: .78rem .9rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    th { background: #e6efe8; font-size: .9rem; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody td:first-child { font-weight: 650; }
+    .flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; list-style: none; padding: 0; }
+    .flow li { padding: .8rem .95rem; background: #e6efe8; border-radius: .45rem; }
+    .flow strong { display: block; margin-bottom: .12rem; }
+    .priority { padding-left: 1.4rem; }
+    .priority li { padding: .25rem 0 .45rem .25rem; }
+    footer { padding: 1.2rem 0 1.8rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .87rem; }
+    @media (max-width: 720px) { .grid, .flow { grid-template-columns: 1fr; } }
+    @media print { :root { --paper: #fff; } header { background: #fff; color: var(--ink); } .date, .lead, .metadata { color: var(--ink); } .wrap { width: 100%; } nav { display: none; } .finding, .card, tr { break-inside: avoid; } a { color: #174636; } .table { overflow: visible; } table { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="date"><time datetime="2026-12-03">2026년 12월 3일</time> · 한국 시간</p>
+      <h1>SnapPlayer<br>작업 트리 심층 리뷰</h1>
+      <p class="lead">YouTube 자체 플레이어에서 시청하다 AI 자막으로 옮기고, 편집한 자막과 병합 영상을 꺼낼 수 있게 됐습니다. 배포 전에 막아야 할 손실을 두 건 재현했습니다. 같은 제목의 병합 영상이 덮어써지고, 실시간 자막을 교정한 뒤 도착한 ASR 구간이 수동 교정을 바꿉니다.</p>
+      <p class="metadata"><span>앱 버전 0.5.3</span><span><code>main</code> · <code>d58371a</code>와 작업 트리 변경분</span><span>마지막 로컬 태그 <code>v0.5.2</code></span></p>
+    </div>
+  </header>
+  <div class="wrap">
+    <nav aria-label="보고서 목차">
+      <a href="#overview">제품 총평</a>
+      <a href="#findings">재현한 결함</a>
+      <a href="#coverage">검증 범위</a>
+      <a href="#release">배포 판단</a>
+      <a href="#plan">개선 순서</a>
+    </nav>
+    <main>
+      <section id="overview">
+        <h2>제품 총평</h2>
+        <p class="intro">SnapPlayer의 장점은 시청 중 필요해진 작업을 영상에서 계속할 수 있다는 점입니다. 일반 영상은 내장 YouTube에서 시작하고, AI 자막으로 전환한 뒤 문장 단위로 이동하거나 교정할 수 있습니다. 결과는 플레이어의 내보내기 목록에서 확인할 수 있습니다.</p>
+        <ol class="flow" aria-label="현재 사용 흐름">
+          <li><strong>YouTube에서 시청</strong>검색·구독·자체 플레이어·모니터 전체화면</li>
+          <li><strong>AI 자막으로 이어보기</strong>현재 시점 전달·자막 생성 또는 복원·교정</li>
+          <li><strong>파일로 꺼내기</strong>SMI·SRT 저장 또는 영상 병합·결과 목록</li>
+        </ol>
+        <div class="grid">
+          <article class="card">
+            <h3>첫 시청과 화면 전환</h3>
+            <p>YouTube 영상 클릭이 자체 플레이어에 남고, AI 자막은 사용자가 선택할 때 시작됩니다. 전환 준비 중 취소하면 같은 재생 위치를 복원하는 모의 테스트가 있습니다. 전체화면의 창 복원도 WinForms 모의 테스트에 포함됩니다.</p>
+            <p class="refs"><a href="../../../tests/test_channel_library_ui.cjs">전환·취소 · 256–404행</a><a href="../../../tests/test_desktop_app.py">전체화면 · 138–200행</a></p>
+          </article>
+          <article class="card">
+            <h3>저장 결과의 접근성</h3>
+            <p>내보내기 버튼을 누르면 대기와 처리 상태가 바로 뜨고, 동일한 목록을 더보기에서도 열 수 있습니다. Chromium에서 SMI·SRT·병합 MP4의 실제 파일 다운로드와 새로고침 뒤 목록 복원을 확인했습니다.</p>
+            <p class="refs"><a href="../../../ui/index.html">두 메뉴 진입점 · 278, 338행</a><a href="../../../scripts/browser_e2e_smoke.mjs">다운로드 실측 · 105행</a></p>
+          </article>
+          <article class="card">
+            <h3>로컬 자막과 작업 보존</h3>
+            <p>기존 외부 자막을 보존하면서 다른 이름으로 내보내는 검사, SQLite에 저장한 교정 리비전을 다시 여는 검사, 실제 Chromium의 3,000행 자막 렌더 검사가 있습니다. 이번 리뷰에서는 실시간 구간 병합과 혼합 언어 저장에서 별개의 손실을 찾았습니다.</p>
+            <p class="refs"><a href="../../../tests/test_review_p1_p2_fixes.py">기존 자막 보존 · 571행, 리비전 · 1258행</a><a href="../../../tests/test_browser_e2e.py">로컬 재생·대용량 자막 · 49행</a></p>
+          </article>
+        </div>
+        <p class="refs"><a href="../../../ui/modules/channel-library.js">YouTube와 AI 자막 전환</a><a href="../../../ui/modules/player-exports.js">내보내기 UI</a><a href="../../../CHANGELOG.md">0.5.3 변경 이력</a></p>
+      </section>
+
+      <section id="findings">
+        <h2>재현한 결함과 검증이 필요한 경계</h2>
+        <p class="intro">P1은 사용자 산출물 손실 또는 대표 사용 흐름의 심각한 중단에 해당합니다. P2는 복구 가능한 실패, 상태 불일치, 운영상 부담입니다. 각 항목에 실제로 사용한 검증 방법을 표시했습니다.</p>
+        <div class="findings">
+          <article class="finding high" id="mux-overwrite">
+            <span class="type">P1 · 실제 FFmpeg 재현</span>
+            <h3>제목이 같은 YouTube 영상을 병합하면 이전 결과 파일이 덮어써집니다</h3>
+            <p>서로 다른 YouTube ID와 같은 제목 <code>Shared title</code>을 붙인 1초짜리 합성 MP4 두 개를 현재 병합 서비스에 차례로 넣었습니다. 두 작업 모두 <code>Shared title/Shared title_sub.mp4</code>를 반환했습니다. 두 번째 작업 뒤 같은 경로의 해시 앞 16자리가 <code>dbab1edbe58412be</code>에서 <code>14b1c9aedb28a950</code>으로 바뀌었습니다.</p>
+            <p>같은 경로의 두 요청을 겹치게 실행한 별도 실험에서는 첫 번째 MP4에 두 번째 요청의 자막 <code>GREEN INPUT</code>이 들어갔습니다. 첫 번째 작업이 공유 임시 SRT를 지운 뒤 두 번째 작업이 실패했습니다. 한 창의 직렬 처리로는 여러 탭이나 API 호출의 충돌을 막을 수 없습니다.</p>
+            <p>데스크톱 기록 두 건에서 폴더를 열어도 같은 파일만 보입니다. 브라우저용 사본은 생성에 성공한 경우 요청 당시 바이트를 보존할 수 있습니다. 영상 ID를 포함한 저장 경로와 작업별 임시 파일을 쓰고, 목록의 각 항목은 실제 완료 경로를 가리켜야 합니다.</p>
+            <p class="refs"><a href="../../../core/service/live/manager.py">출력 디렉터리 · 858–871행</a><a href="../../../core/infra/subtitle/muxer.py">임시 파일·최종 교체 · 111–124, 167–173, 217–242행</a><a href="../../../api/routers/player.py">병합 사본 · 622–633행</a></p>
+          </article>
+          <article class="finding high" id="live-edit-overwrite">
+            <span class="type">P1 · 실제 병합 코드와 임시 SQLite 재현</span>
+            <h3>실시간 자막을 교정한 뒤 늦은 인식 구간이 교정본을 바꿉니다</h3>
+            <p><code>0.5–2.0초</code> 자막을 <code>MANUAL-EDIT</code>로 수정했고 저장 성공을 확인했습니다. 이후 <code>0.6–2.7초</code>에 겹치는 더 긴 문장을 실제 라이브 구간 병합과 자동저장에 넣자, 같은 자막 ID로 <code>AI-REPLACEMENT</code>가 발행되고 SQLite에도 저장됐습니다. 행에는 여전히 사용자 편집 표시가 남았습니다.</p>
+            <p>교정 시 기록한 자막 ID가 겹침 병합에 전달되지 않습니다. 편집한 필드와 타이밍은 이후 구간 처리에서도 지켜야 하며, 재시작 뒤에도 해당 자막을 식별할 수 있어야 합니다. 완성된 자막만 교정하는 검사는 이 경우를 놓칩니다.</p>
+            <p class="refs"><a href="../../../core/service/live_player_service.py">교정 ID · 1205–1209행, 병합 호출 · 1964–1975, 4448–4460행</a><a href="../../../core/service/live/overlap_merger.py">겹친 후보 교체 · 210–241행</a></p>
+          </article>
+          <article class="finding" id="download-expiry">
+            <span class="type">P2 · HTTP 200 → 404 재현</span>
+            <h3>브라우저에 내보내기 기록이 남아도 파일을 다시 받을 수 없습니다</h3>
+            <p>실제 서버의 산출물 등록과 다운로드 검사에 같은 ID를 넣었을 때 처음에는 <code>200</code>이었고, 런타임 세션이 없어지자 결과 파일과 사본이 디스크에 남아 있는데도 <code>404</code>로 바뀌었습니다. 최근 20건은 브라우저에 보존되지만, 링크의 파일 등록 정보는 플레이어 세션에만 있고 기본 보존 한도는 8개 세션입니다.</p>
+            <p>특히 YouTube 결과는 일반 브라우저에서 서버 경로를 보여주지 않으므로 재시작 뒤 목록의 의미가 줄어듭니다. 대기 항목도 창 안에만 있어 작업 시작 전 새로고침하면 사라집니다. 다운로드 수명을 결과 수명과 맞추고, 대기가 창에 묶여 있는 동안에는 새로고침의 영향을 안내하는 편이 정확합니다.</p>
+            <p class="refs"><a href="../../../ui/modules/player-exports.js">기록·만료·경로 표시 · 21–35, 93–103, 142–155행</a><a href="../../../api/routers/player.py">세션별 다운로드 조회 · 541–558, 666–684행</a><a href="../../../config.py">기본 보존 세션 수 · 142행</a></p>
+          </article>
+          <article class="finding" id="artifact-storage">
+            <span class="type">P2 · 저장 경로와 호출 스레드 추적</span>
+            <h3>병합 파일 사본이 쌓이고, 다른 드라이브에서는 큰 복사가 요청 처리를 막을 수 있습니다</h3>
+            <p>병합 뒤 임시 버킷에 사본을 보관합니다. 하드링크가 불가능하면 <code>shutil.copy2</code>로 복사하는데, FFmpeg는 작업 스레드로 보냈어도 이 복사는 비동기 라우트의 이벤트 루프에서 실행됩니다. 드라이브가 다른 대용량 파일을 내보낼 때 진행 확인과 다른 API 응답이 늦어질 수 있습니다. 이 지연 규모는 실측하지 않았습니다.</p>
+            <p>시작 시 정리에서 자막·병합 산출물 버킷은 빠져 있고 수동 버퍼 비우기로는 지울 수 있습니다. 사본을 생성하는 스레드와 만료 정책을 함께 정하고, 두 드라이브의 대용량 파일에서 응답성과 저장소 회수를 확인합니다.</p>
+            <p class="refs"><a href="../../../api/routers/player.py">하드링크·복사 · 411–430행, 비동기 병합 · 603–629행</a><a href="../../../server.py">시작 시 정리 · 705–713행</a><a href="../../../core/service/storage_cache_service.py">수동 버퍼 정리 · 288–293행</a></p>
+          </article>
+          <article class="finding" id="late-youtube-state">
+            <span class="type">P2 · Node 모의 순서 재현</span>
+            <h3>늦게 도착한 이전 YouTube 상태가 현재 AI 전환을 취소합니다</h3>
+            <p>영상 B에서 AI 전환을 시작해 재생이 멈춘 동안 이전 영상 A의 네이티브 알림을 뒤늦게 보냈습니다. 주소가 A로 되돌아가고 전환이 취소됐으며, B는 일시정지로 남았습니다. 브리지 요청의 응답에는 순서 검사가 있지만, 네이티브가 별도로 보내는 상태에는 같은 검사가 없습니다.</p>
+            <p>네이티브에서 보낸 상태에 단조 증가하는 번호를 부여하고, 두 전달 경로 모두에서 이전 상태를 거부해야 합니다. 최신 영상 B의 전환이 완료되고 A의 지연 메시지가 화면이나 재생 여부를 바꾸지 않는 것을 검사합니다.</p>
+            <p class="refs"><a href="../../../desktop_app.py">네이티브 상태 전송 · 1321–1331행</a><a href="../../../ui/modules/channel-library.js">상태 적용 · 203–213, 343–351, 475–477행</a></p>
+          </article>
+          <article class="finding" id="youtube-return">
+            <span class="type">P2 · Node 모의 타임아웃 재현</span>
+            <h3>YouTube로 돌아갈 때 재생 위치가 적용되기 전에 성공으로 처리합니다</h3>
+            <p>대상 영상이 끝내 준비되지 않는 테스트에서 네이티브 요청은 즉시 <code>true</code>를 반환했습니다. 20초 뒤 재시도는 알림 없이 사라졌습니다. 재생 호출이 브라우저에서 거부돼도 같은 경로에 오류가 전달되지 않아, 시청자는 위치나 재생 상태가 풀렸는지 알기 어렵습니다.</p>
+            <p>전환 요청 접수와 위치·재생 적용 완료를 구분합니다. 준비 지연, 다른 영상으로 이동, 자동재생 거절을 각각 확인하고 실패한 경우 현재 위치를 유지한 채 다시 시도하거나 기존 플레이어로 돌아가는 동작을 제공할 수 있습니다.</p>
+            <p class="refs"><a href="../../../desktop_app.py">재생 위치 적용과 재시도 · 529–542, 560–569행</a><a href="../../../ui/modules/channel-library.js">복귀 흐름 · 148–160행</a></p>
+          </article>
+          <article class="finding" id="webview-recovery">
+            <span class="type">P2 · 코드 및 WebView2 동작 문서 확인</span>
+            <h3>내장 YouTube 초기화 실패나 렌더러 장애에서 자체 복구가 어렵습니다</h3>
+            <p>초기화 실패 뒤 자식 컨트롤 참조가 남고, 화면을 다시 열 때는 참조가 비어야 새 컨트롤을 만듭니다. 프로세스 장애 콜백은 전체화면 해제만 처리합니다. 오류 표시 후 화면 재진입이나 새로고침으로 복구할 수 없는 경우가 생깁니다. 실제 Windows 렌더러 장애는 이번 리뷰에서 강제로 만들지 않았습니다.</p>
+            <p>실패한 자식 컨트롤을 정리하고 다시 초기화하는 동작을 추가합니다. Microsoft가 구분하는 렌더러 종료와 공유 브라우저 프로세스 종료에 맞춰 새로고침 또는 컨트롤 재생성을 선택합니다.</p>
+            <p class="refs"><a href="../../../desktop_app.py">초기화와 장애 처리 · 1408–1454, 1503–1510, 1603–1609행</a><a href="https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-related-events">Microsoft WebView2 복구 문서</a></p>
+          </article>
+          <article class="finding" id="ads-limits">
+            <span class="type">P2 · 현재 주입 스크립트의 입력별 재현</span>
+            <h3>광고 슬롯 선제 제거가 적용되는 응답 형식이 제한적입니다</h3>
+            <p>같은 합성 응답을 초기 재생 변수와 <code>Response.json()</code>으로 받으면 광고 슬롯이 제거됐고 본영상 스트림 정보는 유지됐습니다. <code>Response.body</code> 스트림으로 읽거나 JSON 앞에 XSSI 방지 접두사가 있는 텍스트로 읽으면 광고 슬롯이 각각 한 건 남았습니다. 이 결과는 구현 범위를 보여 주며, 실제 YouTube가 현재 그 형식을 보낸다는 뜻은 아닙니다.</p>
+            <p>이전 사용자 캡처는 광고 화면은 가려졌지만 한국어 건너뛰기 버튼이 남았던 상태입니다. 이후 버튼 이름 감지와 재시도가 추가되어 모의 검사에서 첫 클릭이 무시된 뒤 다시 누르는 동작을 확인했습니다. 실제 광고 삽입 유형과 계정별 재생은 별도 검증이 필요합니다. 문제가 생길 때 내장 YouTube에 한해 필터를 잠시 끄고 재시도할 수 있으면 원인 구분이 쉬워집니다.</p>
+            <p class="refs"><a href="../../../desktop_app.py">응답 처리 · 314–390행, 버튼 감지 · 436–483행</a><a href="../../../tests/test_channel_library_ui.cjs">광고 응답·건너뛰기 검사 · 467행 이후</a></p>
+          </article>
+          <article class="finding" id="source-language">
+            <span class="type">P2 · 임시 SQLite와 포터블 백업 왕복 재현</span>
+            <h3>혼합 언어 영상의 문장별 원어가 저장 후 하나로 합쳐집니다</h3>
+            <p>영어가 세션 기본값인 영상에 프랑스어 첫 문장과 영어 두 번째 문장을 저장했습니다. SQLite와 포터블 백업 모두 복원 뒤 두 문장이 영어 태그로 돌아왔습니다. 같은 텍스트를 실제 SMI 작성기로 내보내자 원래 <code>FRCC/KRCC</code>였던 트랙이 복원 뒤 <code>ENCC/KRCC</code>로 바뀌었습니다.</p>
+            <p>복원 전에도 유사한 문제가 있습니다. 프랑스어로 명시한 더빙 축약 요청이 활성 영어 세션에서는 품질 검사에 영어로 전달됐습니다. 자막 단위 원어를 저장하고, 값이 빠져 있을 때만 세션 값을 사용합니다. 저장·복원·더빙·내보내기에서 같은 혼합 대사를 검증합니다.</p>
+            <p class="refs"><a href="../../../core/infra/repository/session_state_repo.py">SQLite 저장·복원 · 406–452, 274–298행</a><a href="../../../core/infra/subtitle/portable_backup.py">포터블 백업 · 238–256, 443–455행</a><a href="../../../core/infra/subtitle/writers.py">SMI 트랙 · 145–164행</a><a href="../../../api/routers/tts.py">더빙 축약 원어 선택 · 394–398, 434–444행</a></p>
+          </article>
+          <article class="finding" id="restore-scaling">
+            <span class="type">P2 · 로컬 CPU 합성 자막 실측</span>
+            <h3>장편의 자막 복원은 자막 수가 늘수록 비교 비용이 가파르게 증가합니다</h3>
+            <p>서로 겹치지 않는 합성 자막을 현재 병합 함수의 빈 목록에 넣었습니다. 이 환경에서 300개는 0.181초, 600개는 0.794초, 1,200개는 3.002초였습니다. 리스트를 복원할 때도 이 함수가 사용되고, 시간상 멀리 떨어진 문장까지 토큰을 만들어 비교합니다.</p>
+            <p>실제 장편 영상과 다른 기기의 지연 시간은 따로 측정해야 합니다. 복원에서 이미 정렬된 자막은 한 번에 구성하고, 이후 구간 병합은 시간상 가까운 후보만 비교하는 방식이 적합합니다. 기존 Chromium 3,000행 검사는 브라우저 렌더를 측정하며 이 서버 비용을 재현하지 않습니다.</p>
+            <p class="refs"><a href="../../../core/service/live/overlap_merger.py">후보 비교 · 59–77, 210–212행</a><a href="../../../core/service/live/state_persistence.py">복원 목록 전달 · 237–243행</a><a href="../../../scripts/browser_e2e_smoke.mjs">3,000행 브라우저 렌더 검사</a></p>
+          </article>
+        </div>
+      </section>
+
+      <section id="coverage">
+        <h2>검증 범위</h2>
+        <div class="table" tabindex="0" role="region" aria-label="검증 결과 표">
+          <table>
+            <thead><tr><th scope="col">검사</th><th scope="col">이번 결과</th><th scope="col">범위</th></tr></thead>
+            <tbody>
+              <tr><td>JS 전체</td><td>162개 통과</td><td>Node 22.18.0. 모의 YouTube 브리지, 광고 응답, 한국어 버튼 재시도, UI·로캘·더빙 회귀.</td></tr>
+              <tr><td>Python 전체</td><td>689개 통과</td><td>Python 3.12.10. 패키징 의존성의 <code>pkg_resources</code> 폐기 예고 경고 1건.</td></tr>
+              <tr><td>Chromium·FFmpeg</td><td>로컬 MP4 재생, 자막 목록 렌더, 실제 내보내기 통과</td><td>합성 영상과 로컬 서버로 SMI·SRT·MP4의 실제 다운로드 바이트 일치 및 새로고침 후 기록을 검증.</td></tr>
+              <tr><td>YouTube 네이티브 경로</td><td>별도 실기기 확인 필요</td><td>회원 프로필·실제 광고, 다중 모니터 실창 복원, WebView2 장애 강제 복구는 이번 리뷰에서 실행하지 않음.</td></tr>
+              <tr><td>GPU·장시간 시청</td><td>새 실측 없음</td><td>현재 GPU 메모리, 발화 동기, 원음 혼합과 장시간 재생 품질은 자동 테스트 통과 수치에서 추론하지 않음.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="refs"><a href="../../../.github/workflows/ci.yml">저장소의 전체 회귀 검사 명령</a><a href="../../../tests/test_browser_e2e.py">브라우저 진입점 · 49행</a><a href="../../../scripts/browser_e2e_smoke.mjs">내보내기 바이트 검사 · 105행</a></p>
+      </section>
+
+      <section id="release">
+        <h2>배포 판단</h2>
+        <p class="intro">이번 대상은 <code>d58371a</code>와 그 위의 미커밋 코드입니다. <code>pyproject.toml</code>과 문서는 0.5.3을 가리키고, 현재 저장소에서 확인한 마지막 태그는 <code>v0.5.2</code>입니다. 공개 GitHub Release의 최신 자산과 해시는 이 작업에서 조회하지 않았습니다.</p>
+        <p class="intro">교정과 병합 산출물을 보존하는 두 P1을 해결한 뒤 Windows 새 프로필에서 설치, 모델 없이 로컬 영상과 기존 자막 열기, 한 문장 교정, SRT 저장까지 이어서 검증할 것을 권합니다. 현재 작업 트리에서 시험 ZIP을 만들고 197개 항목의 무결성을 검사했습니다. 새 내보내기 모듈과 런처가 포함됐고, 이번 리뷰와 내부 운영 문서는 패키지 대상에서 제외됩니다. 실제 설치 성공과 공개 게시 여부는 이번 검증 범위 밖입니다.</p>
+        <p class="refs"><a href="../../../pyproject.toml">버전 · 3행</a><a href="../../../docs/DEPLOYMENT.md">배포 절차</a><a href="../snapplayer-v0.5.3-deep-review-2026-12-03/index.html">이전 0.5.3 심층 리뷰</a></p>
+      </section>
+
+      <section id="plan">
+        <h2>개선 순서와 합격 조건</h2>
+        <ol class="priority">
+          <li><strong>교정과 결과 파일 보존.</strong> 활성 자막 교정 뒤 겹친 구간을 받아도 편집한 값이 화면과 SQLite에 남고, 같은 제목의 두 영상과 병렬 병합에서 각 결과의 해시·자막이 요청별로 유지됩니다.</li>
+          <li><strong>내보내기 기록과 파일 수명 정리.</strong> 앱을 재시작하거나 플레이어 세션 보존 한도를 넘겨도 받기로 한 파일을 꺼낼 수 있습니다. 만료된 사본은 자동 정리되고 다른 드라이브의 대용량 복사 중에도 API가 응답합니다.</li>
+          <li><strong>YouTube 전환의 완료와 복구 확인.</strong> 늦은 이전 알림이 현재 영상과 일시정지 상태를 바꾸지 않습니다. 실제 WebView2에서 양방향 전환, 재생 실패, 전체화면 해제, 다른 DPI 모니터, 초기화 복구를 같은 시청 구간으로 확인합니다.</li>
+          <li><strong>언어 보존, 장편 복원, 배포 재현.</strong> 혼합 언어 자막의 원어 태그가 SQLite와 백업을 왕복하고, 서로 다른 언어의 대표 문장을 재번역·내보냅니다. 3,000행과 10,000행을 저장한 뒤 서버 복원 시간을 재고, 테스트에 사용한 ZIP과 설치 안내가 같은 빌드를 가리키는지 확인합니다.</li>
+        </ol>
+      </section>
+    </main>
+  </div>
+  <footer><div class="wrap">SnapPlayer · 2026-12-03 작업 트리 리뷰</div></footer>
+</body>
+</html>

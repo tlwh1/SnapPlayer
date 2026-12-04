@@ -102,6 +102,60 @@ async function waitFor(fn, { timeoutMs = 15000, intervalMs = 100, label = "condi
   throw new Error(`Timeout waiting for ${label} (last=${JSON.stringify(lastVal)})`);
 }
 
+async function checkPlayerExports(cdp, downloadDir) {
+  const queued = await cdp.eval(`(() => {
+    for (const id of ["playerExportSmiBtn", "playerExportSrtBtn", "playerMuxVideoBtn"]) {
+      el("playerMoreMenuBtn").click();
+      el(id).click();
+      if (el("playerDownloadsModal").classList.contains("hidden")) throw new Error("Export did not open the queue");
+      el("closePlayerDownloadsBtn").click();
+    }
+    el("playerMoreMenuBtn").click();
+    el("playerMoreDownloadsBtn").click();
+    return Array.from(el("playerDownloadsList").children, (row) => row.dataset.state);
+  })()`);
+  if (queued.join(",") !== "working,queued,queued") {
+    throw new Error(`Unexpected export queue: ${JSON.stringify(queued)}`);
+  }
+  const files = await waitFor(() => cdp.eval(`(() => {
+    const list = el("playerDownloadsList");
+    const failed = list.querySelector('[data-state="failed"]');
+    if (failed) throw new Error(failed.innerText);
+    const files = Array.from(list.querySelectorAll('[data-state="done"] .export-queue-path'), (node) => node.textContent);
+    return files.length === 3 ? files : null;
+  })()`), { label: "SMI, SRT and muxed video saved" });
+  if (files.some((file) => !fs.statSync(file).size)) throw new Error("Export produced an empty file");
+  await cdp.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir });
+  for (const ext of [".smi", ".srt", ".mp4"]) {
+    const saved = files.find((file) => file.endsWith(ext));
+    if (!saved) throw new Error(`Saved ${ext} not listed`);
+    const filename = path.basename(saved);
+    await cdp.eval(`Array.from(el("playerDownloadsList").children)
+      .find((row) => row.querySelector(".export-queue-filename")?.textContent === ${JSON.stringify(filename)})
+      .querySelector(".export-queue-actions .btn-primary").click()`);
+    const downloaded = path.join(downloadDir, filename);
+    await waitFor(() => fs.existsSync(downloaded) && fs.readFileSync(downloaded).equals(fs.readFileSync(saved)), {
+      label: `browser downloaded the exported ${ext}`,
+    });
+  }
+
+  const openedPath = await cdp.eval(`(async () => {
+    let openedPath = "";
+    window.pywebview = { api: { open_export_folder: async (file) => { openedPath = file; return true; } } };
+    try {
+      el("closePlayerDownloadsBtn").click();
+      el("playerMoreMenuBtn").click();
+      el("playerMoreDownloadsBtn").click();
+      el("playerDownloadsList").querySelector(".export-queue-actions .btn-primary").click();
+      el("closePlayerDownloadsBtn").click();
+    } finally {
+      delete window.pywebview;
+    }
+    return openedPath;
+  })()`);
+  if (!files.includes(openedPath)) throw new Error("Desktop folder action did not use the saved file path");
+}
+
 async function run() {
   const args = parseArgs(process.argv.slice(2));
   const baseUrl = args.url;
@@ -242,6 +296,56 @@ async function run() {
       { timeoutMs: 5000, label: "first subtitle overlay" },
     );
 
+    const wheelControls = await cdp.eval(`(() => {
+      const video = el("liveVideo");
+      const originalVolume = video.volume;
+      const originalRate = video.playbackRate;
+      const originalSize = liveOverlayCtrl.getScalePercent();
+      const wheel = (id, options) => el(id).dispatchEvent(new WheelEvent("wheel", {
+        bubbles: true, cancelable: true, deltaY: 120, ...options,
+      }));
+      applyLiveMasterVolumePct(50);
+      wheel("liveVideo");
+      const videoChangesVolume = Math.abs(video.volume - 0.45) < 0.001;
+      for (let i = 0; i < 3; i++) wheel("liveVideo", { deltaY: -16 });
+      const trackpadAccumulates = Math.abs(video.volume - 0.50) < 0.001;
+      const horizontalScroll = wheel("liveVideo", { deltaX: 120, deltaY: 4 });
+      const transcriptScroll = wheel("liveTranscriptWrap");
+      wheel("liveSubtitleOverlay");
+      wheel("liveHudSpeedBtn");
+      const otherControlsKeepTheirOwnActions = Math.abs(video.volume - 0.50) < 0.001 &&
+        video.playbackRate !== originalRate && liveOverlayCtrl.getScalePercent() !== originalSize;
+      applyLiveMasterVolumePct(originalVolume * 100);
+      window.__applyLivePlaybackRate(originalRate);
+      liveOverlayCtrl.setScale(originalSize / 100, { showFeedback: false });
+      return { videoChangesVolume, trackpadAccumulates, horizontalScroll, transcriptScroll, otherControlsKeepTheirOwnActions };
+    })()`);
+    if (Object.values(wheelControls).some((value) => !value)) {
+      throw new Error(`Invalid wheel controls: ${JSON.stringify(wheelControls)}`);
+    }
+
+    const videoMenu = await cdp.eval(`(() => {
+      const video = el("liveVideo");
+      const menu = el("liveVideoContextMenu");
+      video.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1,
+      }));
+      const { right, bottom } = menu.getBoundingClientRect();
+      const handoff = el("resumeInYoutubeBtn");
+      const result = {
+        open: menu.matches(":popover-open"),
+        insideViewport: right <= innerWidth && bottom <= innerHeight,
+        pip: !el("livePipMenuBtn").hidden === Boolean(document.pictureInPictureEnabled && video.requestPictureInPicture),
+        scoped: el("liveCopyTimestampMenuBtn").hidden && !el("liveCopySubtitleMenuBtn").hidden && !el("liveReplaySubtitleMenuBtn").hidden,
+        handoffBeforeFullscreen: handoff.nextElementSibling?.classList.contains("cp-fullscreen-actions"),
+      };
+      menu.hidePopover();
+      return result;
+    })()`);
+    if (Object.values(videoMenu).some((value) => !value)) {
+      throw new Error(`Invalid video context menu or handoff placement: ${JSON.stringify(videoMenu)}`);
+    }
+
     await cdp.eval(`(() => {
       document.activeElement?.blur?.();
       document.getElementById("liveVideo")?.focus();
@@ -255,6 +359,8 @@ async function run() {
       })()`),
       { timeoutMs: 4000, label: "ArrowRight keyboard seek (+5s)" },
     );
+
+    await checkPlayerExports(cdp, path.join(profileDir, "export-test-downloads"));
 
     // 3) YouTube 홈 인라인 스테이지 전환 및 Escape 플레이어 복귀 확인
     await cdp.eval(`document.getElementById("openYoutubeExplore")?.click()`);
@@ -391,6 +497,34 @@ async function run() {
     if (benchMs.count < 3000) {
       throw new Error(`Expected 3000 feed items, got ${benchMs.count}`);
     }
+    await cdp.eval(`(() => {
+      const originalFetch = window.fetch;
+      window.fetch = (url, options) => {
+        if (String(url).endsWith("/export") && options?.method === "POST") return new Promise(() => {});
+        return originalFetch(url, options);
+      };
+      el("playerMoreMenuBtn").click();
+      el("playerExportSrtBtn").click();
+      el("closePlayerDownloadsBtn").click();
+      el("playerMoreMenuBtn").click();
+      el("playerExportSmiBtn").click();
+      const active = [...el("playerDownloadsList").children].map((row) => row.dataset.state);
+      if (active[0] !== "working" || active[1] !== "queued") throw new Error("Expected two unfinished exports before reload");
+    })()`);
+    await cdp.send("Page.reload");
+    await waitFor(() => cdp.eval(`(() => {
+      if (document.readyState !== "complete" || typeof playerExports === "undefined") return false;
+      el("playerMoreMenuBtn").click();
+      el("playerMoreDownloadsBtn").click();
+      const list = el("playerDownloadsList");
+      if (list.querySelectorAll('[data-state="done"]').length !== 3) {
+        throw new Error("Export history did not survive reload");
+      }
+      if (list.querySelectorAll('[data-state="interrupted"]').length !== 2) {
+        throw new Error("Unfinished exports should be visible after reload");
+      }
+      return true;
+    })()`), { label: "export history after reload" });
     if (pageExceptions.length || serverErrors.length) {
       throw new Error(`Runtime errors: exceptions=${JSON.stringify(pageExceptions)} server=${JSON.stringify(serverErrors)}`);
     }

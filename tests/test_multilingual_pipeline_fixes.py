@@ -712,16 +712,18 @@ def test_short_utterance_bypass_and_concise_dubbing_gap_budget(tmp_path) -> None
 
     assert lookup_short_utterance_translation("Hi.", source_lang="en", target_lang="ko", register="polite") == "안녕하세요."
     assert lookup_short_utterance_translation("Yes.", source_lang="en", target_lang="ko", register="casual") == "응."
+    for ambiguous in ("Bye.", "Goodbye.", "Okay?", "Cool.", "Hey?", "Yes?!"):
+        assert lookup_short_utterance_translation(ambiguous, source_lang="en", target_lang="ko") is None
     assert lookup_short_utterance_translation("Right.", source_lang="en", target_lang="ko", register="polite") is None
-    assert lookup_short_utterance_translation("Okay.", source_lang="en", target_lang="ko", register="polite") == "알겠어요."
+    assert lookup_short_utterance_translation("Okay.", source_lang="en", target_lang="ko", register="polite") is None
     # 일본어 전각 문장부호(？/！/。) 포함 단문 바이패스 및 어조 분기
     assert lookup_short_utterance_translation("はい？", source_lang="ja", target_lang="ko", register="polite") == "네?"
     assert lookup_short_utterance_translation("はい？", source_lang="ja", target_lang="ko", register="casual") == "응?"
     assert lookup_short_utterance_translation("ありがとう！", source_lang="ja", target_lang="ko", register="polite") == "고마워요."
     assert lookup_short_utterance_translation("なるほど！", source_lang="ja", target_lang="ko", register="casual") == "그렇구나."
-    assert lookup_short_utterance_translation("すみません？", source_lang="ja", target_lang="ko", register="polite") == "저기요?"
+    assert lookup_short_utterance_translation("すみません？", source_lang="ja", target_lang="ko", register="polite") is None
     # 사용자 용어집과 충돌 시 바이패스 양보
-    assert lookup_short_utterance_translation("Cool.", source_lang="en", target_lang="ko", glossary="Cool=쿨") is None
+    assert lookup_short_utterance_translation("Hi.", source_lang="en", target_lang="ko", glossary="Hi=하이") is None
 
     segs = [
         AsrSegment(1, 0.0, 0.45, "Hi.", language="en"),
@@ -755,8 +757,9 @@ def test_short_utterance_bypass_and_concise_dubbing_gap_budget(tmp_path) -> None
     )
     assert len(res) == 4
     assert res[0].translated_text == "안녕하세요."
-    assert res[1].translated_text == "알겠어요."
+    assert res[1].translated_text
     assert calls == [[
+        "Okay.",
         "Let us inspect how dubbing hints adapt to trailing silence.",
         "End line.",
     ]]

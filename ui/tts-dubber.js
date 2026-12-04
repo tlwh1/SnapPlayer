@@ -838,6 +838,9 @@
       return timeline;
     }
     const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
+    const getPlaybackFloor = options.getPlaybackFloor || (() => null);
+    const isPlaybackStaged = options.isPlaybackStaged || (() => false);
+    let begunHandoffFloor = null;
     const getSessionId = options.getSessionId || (() => "");
     const getGenerationId = options.getGenerationId || (() => null);
     const onStatus = options.onStatus || (() => {});
@@ -2085,7 +2088,17 @@
         baseVideoRate: Number(segMeta?.baseVideoRate || curVidRate),
         segVoice: activeVoiceLabel,
       };
-      setDucked(true);
+      const handoffFloor = getPlaybackFloor();
+      if (Number.isFinite(handoffFloor) && begunHandoffFloor !== handoffFloor) {
+        begunHandoffFloor = handoffFloor;
+        if (delaySec > 0.004) {
+          setTimeout(() => { if (activeSource === src) setDucked(true); }, delaySec * 1000);
+        } else {
+          setDucked(true);
+        }
+      } else {
+        setDucked(true);
+      }
       const statusTxt = activeVoiceLabel ? `더빙 중 · ${activeVoiceLabel}` : "더빙 재생 중";
       emitStatus(statusTxt, "speaking");
       notifySpeakingSegment();
@@ -2185,6 +2198,10 @@
     function tick() {
       applyGainTargets(false);
       if (!enabled) return;
+      if (isPlaybackStaged()) {
+        if (activeSource) stopActivePlayback(true);
+        return;
+      }
       const video = getVideo();
       if (!video) return;
       const t = Number(video.currentTime || 0);
@@ -2270,6 +2287,9 @@
       if (idx < 0) return;
 
       let seg = segments[idx];
+      const handoffFloor = getPlaybackFloor();
+      if (Number.isFinite(handoffFloor) && begunHandoffFloor !== handoffFloor &&
+          getSegmentSyncStart(seg, offsetSec) < Math.max(handoffFloor, t - 0.18)) return;
       let text = resolveEffectiveTtsText(segments, idx, offsetSec);
       if (!text) return;
 
@@ -2601,6 +2621,7 @@
     }
 
     function resetMedia() {
+      begunHandoffFloor = null;
       planned = null;
       pausedResume = null;
       stopActivePlayback(true);
@@ -2880,6 +2901,11 @@
       updateConfig,
       resetMedia,
       syncMediaRouting: () => applyGainTargets(false),
+      preparePlaybackAudio: () => {
+        const ctx = ensureAudioGraph(Boolean(isPairedAudioActive()));
+        if (ctx?.state === "suspended") void ctx.resume().catch(() => {});
+        return () => !ctx || ctx.state === "running";
+      },
       playTestSample,
       setSpeakerOverride,
       clearSpeakerOverrides,

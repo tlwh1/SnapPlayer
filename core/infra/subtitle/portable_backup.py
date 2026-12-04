@@ -221,7 +221,8 @@ def save_substream_backup(
     preserve_existing_user_edits: bool = False,
 ) -> Path:
     """세션의 자막·화자·성별·성우·발화 타이밍 메타데이터를 `.substream.json`으로 원자 저장합니다."""
-    edited_set = {int(idx) for idx in (user_edited_indices or ())}
+    raw_edited = state.user_edited_indices if user_edited_indices is None else user_edited_indices
+    edited_set = {int(idx) for idx in (raw_edited or ())}
     speakers: dict[str, dict[str, str]] = {}
     seg_items: list[dict[str, Any]] = []
 
@@ -243,6 +244,10 @@ def save_substream_backup(
             "source_text": str(seg.source_text or ""),
             "translated_text": str(seg.translated_text or ""),
         }
+        if seg.source_lang and seg.source_lang != state.source_lang:
+            seg_payload["source_lang"] = seg.source_lang
+        if seg.target_lang and seg.target_lang != state.target_lang:
+            seg_payload["target_lang"] = seg.target_lang
         onset = getattr(seg, "speech_onset_sec", None)
         if onset is not None:
             seg_payload["speech_onset_sec"] = round(float(onset), 3)
@@ -447,8 +452,8 @@ def load_substream_backup(
                 end_sec=round(end_sec, 3),
                 source_text=str(item.get("source_text") or ""),
                 translated_text=str(item.get("translated_text") or ""),
-                source_lang=src_lang,
-                target_lang=tgt_lang,
+                source_lang=str(item.get("source_lang") or src_lang),
+                target_lang=str(item.get("target_lang") or tgt_lang),
                 tier=seg_tier,
                 speaker=spk,
                 speaker_gender=gender,
@@ -499,5 +504,6 @@ def load_substream_backup(
         has_user_edits=has_edits,
         subtitle_source_kind=str(media.get("subtitle_source_kind") or "").strip(),
         subtitle_source_label=str(media.get("subtitle_source_label") or "").strip(),
+        user_edited_indices=frozenset(edited_indices) if edited_indices else None,
     )
     return state, edited_indices

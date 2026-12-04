@@ -254,6 +254,11 @@ def test_p31b_startup_seeking_paused_lifecycle_separation(tmp_path: Path) -> Non
     assert hb_prog["telemetry"]["lifecycle"] == LIFECYCLE_PLAYING
     assert hb_prog["telemetry"]["startup_fast_path"] is False
 
+    sess.options.playback_handoff = True
+    hb_handoff = sess.heartbeat(60.0, paused=False, tts_active=True, tts_buffer_sec=0.0, tts_production_rate=None)
+    assert hb_handoff["telemetry"]["lifecycle"] == LIFECYCLE_STARTUP
+    assert hb_handoff["telemetry"]["startup_fast_path"] is True
+
     sess_stall = LivePlayerSession(
         session_id="startup_timeout",
         options=LivePlayerOptions(video_path=video, media_duration_sec=120.0, enable_adaptive_degradation=True),

@@ -343,14 +343,14 @@ def test_lazy_llm_spawn_skips_same_language_silent_and_short_bypass_clips(tmp_pa
     assert warm_silent is False
     assert tr_silent == 0
 
-    # 3) O(1) 단문 바이패스만 있는 클립("Okay.", "Thank you.")은 9B LLM을 기동하지 않음
+    # 3) O(1) 단문 바이패스만 있는 클립("Yes.", "Thank you.")은 9B LLM을 기동하지 않음
     warm_bypass, tr_bypass = _run_lazy_warmup_probe(
         tmp_path / "bypass",
         source_lang="en",
         target_lang="ko",
         detected_lang="en",
         asr_segments=[
-            AsrSegment(index=1, start_sec=0.2, end_sec=0.7, text="Okay.", language="en"),
+            AsrSegment(index=1, start_sec=0.2, end_sec=0.7, text="Yes.", language="en"),
             AsrSegment(index=2, start_sec=1.1, end_sec=1.7, text="Thank you.", language="en"),
         ],
     )

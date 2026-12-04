@@ -1970,6 +1970,8 @@ def translate_chunk_with_cache(
                 source_lang=seg_src_eff, target_lang=target_lang,
                 model_cache_key=model_cache_key, use_cache=use_cache,
                 context_before=context_before, max_line_chars=max_line_chars,
+                context_after=([s.text for s in asr_chunk[idx + 1 : idx + 3]] + clean_ctx_after)[:2],
+                media_context=media_context,
                 glossary=norm_glossary, reflection_pass=reflection_pass,
                 selective_reflection=selective_reflection,
                 on_partial_translated=on_partial_translated,

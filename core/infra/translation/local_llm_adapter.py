@@ -192,6 +192,7 @@ class LocalLlmTranslator(TranslatorInterface):
         src_name: str,
         tgt_name: str,
         context_before: Optional[list[str]],
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
     ) -> list[str]:
@@ -203,6 +204,7 @@ class LocalLlmTranslator(TranslatorInterface):
             src_name=src_name,
             tgt_name=tgt_name,
             context_before=context_before,
+            context_after=context_after,
             glossary=glossary,
             line_hints=line_hints,
         )
@@ -223,6 +225,7 @@ class LocalLlmTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=context_before,
+                context_after=(lines[mid : mid + 2] + (context_after or []))[:2],
                 glossary=glossary,
                 line_hints=left_hints,
             )
@@ -235,6 +238,7 @@ class LocalLlmTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=right_ctx,
+                context_after=context_after,
                 glossary=glossary,
                 line_hints=right_hints,
             )
@@ -254,6 +258,7 @@ class LocalLlmTranslator(TranslatorInterface):
         src_name: str,
         tgt_name: str,
         context_before: Optional[list[str]],
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
     ) -> list[str]:
@@ -265,6 +270,7 @@ class LocalLlmTranslator(TranslatorInterface):
             src_name=src_name,
             tgt_name=tgt_name,
             context_before=context_before,
+            context_after=context_after,
             glossary=glossary,
             line_hints=line_hints,
         )
@@ -288,6 +294,7 @@ class LocalLlmTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=context_before,
+                context_after=(source_lines[mid : mid + 2] + (context_after or []))[:2],
                 glossary=glossary,
                 line_hints=left_hints,
             )
@@ -301,6 +308,7 @@ class LocalLlmTranslator(TranslatorInterface):
                 src_name=src_name,
                 tgt_name=tgt_name,
                 context_before=right_ctx,
+                context_after=context_after,
                 glossary=glossary,
                 line_hints=right_hints,
             )
@@ -328,6 +336,7 @@ class LocalLlmTranslator(TranslatorInterface):
         source_lang: str,
         target_lang: str,
         context_before: Optional[list[str]] = None,
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
     ) -> list[str]:
@@ -351,6 +360,7 @@ class LocalLlmTranslator(TranslatorInterface):
                     src_name=src_name,
                     tgt_name=tgt_name,
                     context_before=context_before,
+                    context_after=context_after,
                     glossary=glossary,
                     line_hints=batch_hints,
                 )
@@ -360,6 +370,7 @@ class LocalLlmTranslator(TranslatorInterface):
                     src_name=src_name,
                     tgt_name=tgt_name,
                     context_before=context_before,
+                    context_after=context_after,
                     glossary=glossary,
                     line_hints=batch_hints,
                 )
@@ -377,6 +388,7 @@ class LocalLlmTranslator(TranslatorInterface):
         source_lang: str,
         target_lang: str,
         context_before: Optional[list[str]] = None,
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
     ) -> list[str]:
@@ -409,6 +421,7 @@ class LocalLlmTranslator(TranslatorInterface):
                         src_name=src_name,
                         tgt_name=tgt_name,
                         context_before=ctx,
+                        context_after=(src_inputs[start + len(s_grp) : start + len(s_grp) + 2] + (context_after or []))[:2],
                         glossary=glossary,
                         line_hints=h_grp,
                     )
@@ -426,30 +439,34 @@ class LocalLlmTranslator(TranslatorInterface):
         src_name: str,
         tgt_name: str,
         context_before: Optional[list[str]],
+        context_after: Optional[list[str]] = None,
         glossary: Optional[str] = None,
         line_hints: Optional[list[dict[str, Any]]] = None,
     ) -> list[str]:
         """다수의 자막 문장을 서브그룹으로 분할한 뒤 최대 N개씩 병렬 추론해 메모리 대역폭 병목을 해소합니다."""
         base_ctx = list(context_before or [])
         has_hints = bool(line_hints and len(line_hints) == len(lines))
-        subgroups: list[tuple[list[str], list[str], Optional[list[dict[str, Any]]]]] = []
+        subgroups: list[tuple[list[str], list[str], list[str], Optional[list[dict[str, Any]]]]] = []
         for start in range(0, len(lines), self._group_size):
             grp = lines[start : start + self._group_size]
             h_grp = line_hints[start : start + self._group_size] if has_hints and line_hints else None
             ctx = (base_ctx + lines[:start])[-3:]
-            subgroups.append((grp, ctx, h_grp))
+            end = start + len(grp)
+            after = (lines[end : end + 2] + (context_after or []))[:2]
+            subgroups.append((grp, ctx, after, h_grp))
 
         results: list[str] = []
         for w_start in range(0, len(subgroups), self._parallel_groups):
             wave = subgroups[w_start : w_start + self._parallel_groups]
             if len(wave) == 1:
-                grp, ctx, h_grp = wave[0]
+                grp, ctx, after, h_grp = wave[0]
                 results.extend(
                     self._translate_group(
                         grp,
                         src_name=src_name,
                         tgt_name=tgt_name,
                         context_before=ctx,
+                        context_after=after,
                         glossary=glossary,
                         line_hints=h_grp,
                     )
@@ -462,12 +479,13 @@ class LocalLlmTranslator(TranslatorInterface):
                     src_name=src_name,
                     tgt_name=tgt_name,
                     context_before=ctx,
+                    context_after=after,
                     glossary=glossary,
                     line_hints=h_grp,
                 )
-                for grp, ctx, h_grp in wave
+                for grp, ctx, after, h_grp in wave
             ]
-            max_grp_len = max(len(grp) for grp, _, _ in wave)
+            max_grp_len = max(len(grp) for grp, _, _, _ in wave)
             max_tokens = min(600, max(128, max_grp_len * 48))
 
             raw_outputs: Optional[list[str]] = None
@@ -478,20 +496,21 @@ class LocalLlmTranslator(TranslatorInterface):
                 release_cuda_memory()
 
             if raw_outputs is None or len(raw_outputs) != len(wave):
-                for grp, ctx, h_grp in wave:
+                for grp, ctx, after, h_grp in wave:
                     results.extend(
                         self._translate_group(
                             grp,
                             src_name=src_name,
                             tgt_name=tgt_name,
                             context_before=ctx,
+                            context_after=after,
                             glossary=glossary,
                             line_hints=h_grp,
                         )
                     )
                 continue
 
-            for (grp, ctx, h_grp), raw in zip(wave, raw_outputs):
+            for (grp, ctx, after, h_grp), raw in zip(wave, raw_outputs):
                 parsed = self._parse_numbered_output(raw, len(grp))
                 if parsed is not None:
                     results.extend(parsed)
@@ -502,6 +521,7 @@ class LocalLlmTranslator(TranslatorInterface):
                             src_name=src_name,
                             tgt_name=tgt_name,
                             context_before=ctx,
+                            context_after=after,
                             glossary=glossary,
                             line_hints=h_grp,
                         )

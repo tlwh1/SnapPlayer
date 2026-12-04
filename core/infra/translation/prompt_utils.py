@@ -1073,7 +1073,7 @@ def format_lookahead_context_block(context_after: Optional[list[str]], max_items
         return ""
     rows = "\n".join(f"- [NEXT LINE - DO NOT TRANSLATE OR BORROW] {ln}" for ln in next_lines)
     return (
-        "[Next Context (Read-Only Lookahead) - use ONLY to understand dangling clauses/part-of-speech; NEVER translate or pull nouns from here]\n"
+        "[Next Context (Read-Only Lookahead) - use ONLY to resolve meaning, conversational intent, and unfinished clauses; NEVER translate or pull nouns from here]\n"
         f"{rows}\n\n"
     )
 

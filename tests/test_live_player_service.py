@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
+import pytest
+
 from config import AppSettings
 from core.domain.interfaces import AsrEngineInterface, AudioExtractorInterface, TranslatorInterface
 from core.domain.models import (
@@ -177,6 +179,11 @@ def test_interval_tracker_merges_and_finds_gaps() -> None:
     assert tracker.next_uncovered_from(0.0, 45.0) is None
     assert tracker.next_uncovered_from(125.0, 200.0) == (150.0, 200.0)
 
+    tracker.add(50.125, 60.0)
+    assert tracker.next_uncovered_from(50.0, 200.0) == (50.0, 50.125)
+    assert tracker.next_uncovered_from(50.0, 200.0, min_gap_sec=0.25) == (60.0, 120.0)
+    assert tracker.next_uncovered_from(50.0, 59.0, min_gap_sec=0.25) is None
+
 
 def test_out_of_order_translation_does_not_cover_missing_cues_or_reorder_context(tmp_path: Path) -> None:
     video = tmp_path / "parallel.mp4"
@@ -251,10 +258,11 @@ def test_live_player_adaptive_batches_bounded_lookahead_and_seek_skip(tmp_path: 
         batch_schedule=[2, 4, 8],
         use_translation_cache=False,
     )
-    session = manager.create_session(options)
+    session = manager.create_session(options, auto_start=False)
     _, evt_q = session.subscribe_with_snapshot()
 
     try:
+        session.start()
         # 1) 0초부터 lookahead(60초)까지만 선행 작업 후 자동 대기(PAUSED_LOOKAHEAD) 전환 확인
         assert _wait_until(lambda: session.status == LiveSessionStatus.PAUSED_LOOKAHEAD)
         phases: set[str] = set()
@@ -452,7 +460,10 @@ def test_work_progress_is_monotonic_and_hysteresis_blocks_micro_chunks(tmp_path:
         manager.stop_session(session.session_id)
 
 
-def test_full_buffer_mode_prioritizes_forward_then_backfills_and_completes(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("playback_handoff", "first_chunk_sec"), [(False, 20.0), (True, 8.0)])
+def test_full_buffer_mode_prioritizes_forward_then_backfills_and_completes(
+    tmp_path: Path, playback_handoff: bool, first_chunk_sec: float,
+) -> None:
     video = tmp_path / "full_mode_mock.mp4"
     video.write_bytes(b"fake")
 
@@ -479,9 +490,10 @@ def test_full_buffer_mode_prioritizes_forward_then_backfills_and_completes(tmp_p
     options = LivePlayerOptions(
         video_path=video,
         start_sec=60.0,
+        playback_handoff=playback_handoff,
         buffer_mode="full",
         lookahead_sec=0.0,
-        first_chunk_sec=20.0,
+        first_chunk_sec=first_chunk_sec,
         chunk_sec=30.0,
         chunk_overlap_sec=0.0,
         batch_schedule=[2, 4, 8],
@@ -507,7 +519,7 @@ def test_full_buffer_mode_prioritizes_forward_then_backfills_and_completes(tmp_p
         assert completed_events[-1]["buffer_mode"] == "full"
 
         # 첫 추출은 반드시 60초(전방)부터 시작하고, 나중 추출은 0초(백필)를 채워 전체 [0, 120] 완성해야 함
-        assert extractor.extracted_ranges[0][0] == 60.0
+        assert extractor.extracted_ranges[0] == (60.0, 60.0 + first_chunk_sec)
         assert any(s < 1.0 for s, _e in extractor.extracted_ranges)
         assert session._intervals.as_tuples() == [(0.0, 120.0)]
     finally:
@@ -1576,6 +1588,59 @@ def test_merge_preserves_long_preceding_cue_when_short_next_cue_arrives_first() 
     assert "stepping things up" in added_prev[0].source_text
     assert added_prev[0].end_sec == 85.39
     assert len(segments) == 2
+
+
+@pytest.mark.parametrize("restore_from_portable", [False, True])
+def test_live_merge_and_restore_preserve_manual_cue_and_mixed_languages(tmp_path: Path, restore_from_portable: bool) -> None:
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+
+    settings = AppSettings(
+        output_dir=tmp_path / "output",
+        temp_dir=tmp_path / "temp",
+        models_cache_dir=tmp_path / "models",
+        cache_db_path=tmp_path / "cache.db",
+        session_state_db_path=tmp_path / "states.db",
+    )
+    settings.ensure_directories()
+    repo = SqliteSessionStateRepository(settings.session_state_db_path)
+    media = tmp_path / "mixed.mp4"
+    media.write_bytes(b"fixture")
+    manager = LivePlayerManager(settings, state_repo=repo)
+    options = LivePlayerOptions(video_path=media, source_lang="en", target_lang="ko")
+    session = manager.create_session(options, auto_start=False)
+    session.duration_sec = 20.0
+    session._segments = [
+        SubtitleSegment(7, 0.5, 2.0, "Bonjour tout le monde", "기존 번역", "fr", "ko"),
+        SubtitleSegment(2, 4.0, 5.0, "Somewhere else", "다른 곳", "en", "ko"),
+    ]
+    session._next_seg_id = 8
+    assert session.patch_segments([{"index": 7, "translated_text": "직접 고친 번역"}])["persisted"]
+    duplicate = SubtitleSegment(0, 0.6, 2.7, "Bonjour tout le monde et bienvenue", "AI 교체", "fr", "ko")
+    overlap = SubtitleSegment(0, 1.9, 3.3, "A separate remark", "별개 발언", "en", "ko")
+
+    def merge(session, candidate):
+        updated = []
+        with session._cond:
+            added = session._merge_and_collect_new_locked([candidate], updated_out=updated)
+        assert not updated
+        return added
+
+    assert not merge(session, duplicate)
+    late, = merge(session, overlap)
+    assert late.start_sec == 2.02
+    assert session._persist_state(is_completed=False)
+    manager.stop_session(session.session_id)
+    if restore_from_portable:
+        repo.delete(session._state_key)
+
+    restored = manager.create_session(options, auto_start=False)
+    assert restored.restored_from_save
+    assert restored._user_edited_indices == {7}
+    assert [(cue.index, cue.source_lang) for cue in restored._segments] == [(7, "fr"), (8, "en"), (2, "en")]
+    assert not merge(restored, duplicate)
+    cue = restored._segments[0]
+    assert (cue.start_sec, cue.end_sec, cue.translated_text) == (0.5, 2.0, "직접 고친 번역")
+    assert restored._next_seg_id == 9
 
 
 

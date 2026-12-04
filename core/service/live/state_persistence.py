@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Iterable, Optional
 
 from core.domain.models import LiveSessionStatus, SavedSessionState, SubtitleSegment
 from core.infra.media.youtube_formats import extract_youtube_video_id
@@ -116,6 +116,47 @@ class LiveStatePersistence:
             normalized.append(replace(seg, translated_text=text) if text != seg.translated_text else seg)
         return normalized
 
+    def restore_segments_locked(self, saved: SavedSessionState) -> bool:
+        """Restore committed cues directly, keeping the saved IDs used to protect manual edits."""
+        s = self._s
+        segments = self.segments_for_restore(saved)
+        segments.sort(key=lambda seg: (seg.start_sec, seg.end_sec))
+        edited = saved.user_edited_indices
+        # Older snapshots mark the session as edited without identifying the affected cues.
+        if edited is None and saved.has_user_edits:
+            edited = frozenset(seg.index for seg in segments)
+        edited = edited or frozenset()
+        restored: list[SubtitleSegment] = []
+        restored_edits: set[int] = set()
+        used_indices: set[int] = set()
+        next_id = max((seg.index for seg in segments), default=0) + 1
+        changed = False
+        for seg in segments:
+            index = seg.index
+            if index <= 0 or index in used_indices:
+                index = max(1, next_id)
+                next_id = index + 1
+                changed = True
+            if seg.index in edited:
+                restored_edits.add(index)
+                source, translated = seg.source_text, seg.translated_text
+            else:
+                source = sanitize_translated_subtitle_text(seg.source_text)
+                translated = "\n".join(filter(None, (
+                    sanitize_translated_subtitle_text(line)
+                    for line in str(seg.translated_text or "").splitlines()
+                )))
+                changed |= source != seg.source_text or translated != seg.translated_text
+                if not source and not translated:
+                    continue
+            used_indices.add(index)
+            restored.append(replace(seg, index=index, source_text=source or seg.source_text, translated_text=translated))
+        s._segments = restored
+        s._next_seg_id = max(used_indices, default=0) + 1
+        s._user_edited_indices = restored_edits
+        s._has_user_edits = bool(saved.has_user_edits or restored_edits)
+        return changed
+
     def restore_saved_state(self) -> None:
         """저장된 DB 작업 상태 또는 영상 폴더의 `.substream.json` 백업을 자동 복원합니다."""
         s = self._s
@@ -147,7 +188,6 @@ class LiveStatePersistence:
                     logger.warning("저장 상태 로드 실패 (%s): %s", s.session_id, exc)
 
         backup_state: Optional[SavedSessionState] = None
-        backup_edited_indices: set[int] = set()
         can_use_local_backup = (
             not s.options.source_url
             and s.options.subtitle_extractor is None
@@ -163,7 +203,7 @@ class LiveStatePersistence:
                 expected_input_profile=build_subtitle_input_profile(s.options),
             )
             if loaded_backup is not None:
-                backup_state, backup_edited_indices = loaded_backup
+                backup_state, _ = loaded_backup
 
         # 사용자가 교정한 이력이나 포터블 백업(.substream.json)이 있으면 외부 .smi/.srt보다 우선 복원
         if backup_state is None and (saved is None or not saved.has_user_edits):
@@ -217,7 +257,7 @@ class LiveStatePersistence:
 
         s.duration_sec = max(0.0, float(effective_saved.duration_sec))
         saved_pb = max(0.0, float(getattr(effective_saved, "playback_sec", 0.0) or 0.0))
-        if float(s.options.start_sec or 0.0) <= 0.0 and saved_pb > 0.0:
+        if not s.options.playback_handoff and float(s.options.start_sec or 0.0) <= 0.0 and saved_pb > 0.0:
             if s.duration_sec > 0.0 and saved_pb >= max(0.0, s.duration_sec - 2.0) and s.duration_sec >= 15.0:
                 s.playback_sec = 0.0
             else:
@@ -238,47 +278,17 @@ class LiveStatePersistence:
             s._intervals.add(iv_s, iv_e)
             if hasattr(s, "_asr_intervals"):
                 s._asr_intervals.add(iv_s, iv_e)
-        s._segments = []
-        s._next_seg_id = 1
-        s._merge_and_collect_new_locked(self.segments_for_restore(effective_saved))
-        sanitized_restored = False
-        if s._segments:
-            kept_segs: list[SubtitleSegment] = []
-            for seg in s._segments:
-                clean_src = sanitize_translated_subtitle_text(seg.source_text)
-                clean_trn_lines = [
-                    sanitize_translated_subtitle_text(line)
-                    for line in str(seg.translated_text or "").splitlines()
-                ]
-                clean_trn = "\n".join(line for line in clean_trn_lines if line)
-                if clean_src != seg.source_text or clean_trn != seg.translated_text:
-                    sanitized_restored = True
-                if not clean_src and not clean_trn:
-                    sanitized_restored = True
-                    continue
-                kept_segs.append(
-                    replace(
-                        seg,
-                        index=len(kept_segs) + 1,
-                        source_text=clean_src or seg.source_text,
-                        translated_text=clean_trn,
-                    )
-                    if (clean_src != seg.source_text or clean_trn != seg.translated_text or len(kept_segs) + 1 != seg.index)
-                    else seg
-                )
-            s._segments = kept_segs
+        sanitized_restored = self.restore_segments_locked(effective_saved)
         if restored_from_portable:
-            s._user_edited_indices.update(backup_edited_indices)
             logger.info(
                 "포터블 백업(.substream.json)에서 자막·화자 상태 즉시 복원 (%s · %d문장)",
                 s.session_id,
                 len(s._segments),
             )
-        elif backup_state is not None and backup_edited_indices:
-            s._user_edited_indices.update(backup_edited_indices)
 
         donor_enriched = 0
         if s._segments:
+            # Donor enrichment fills vacant speaker fields and leaves assigned speakers intact.
             donor_enriched = s._enrich_segments_with_speaker_donor(
                 s._segments,
                 extra_donor=backup_state,
@@ -290,7 +300,6 @@ class LiveStatePersistence:
                     sum(1 for seg in s._segments if getattr(seg, "speaker", "")),
                 )
         if s._segments:
-            s._next_seg_id = max(int(seg.index) for seg in s._segments) + 1
             s._register_tracker.resolve_batch_targets(
                 [getattr(seg, "speaker", "") for seg in s._segments],
                 [seg.source_text for seg in s._segments],
@@ -314,9 +323,6 @@ class LiveStatePersistence:
             str(getattr(effective_saved, "subtitle_source_label", "") or "").strip()
             or "저장된 자막 (출처 미기록)"
         )
-        s._has_user_edits = bool(
-            getattr(effective_saved, "has_user_edits", False) or s._user_edited_indices
-        )
         s.saved_compressed_bytes = int(getattr(effective_saved, "compressed_bytes", 0) or 0)
 
         fully_covered = bool(effective_saved.is_completed) or (
@@ -339,7 +345,7 @@ class LiveStatePersistence:
 
     def build_saved_state_locked(self, *, is_completed: Optional[bool] = None) -> SavedSessionState:
         s = self._s
-        segments = list(s._segments)
+        segments = [replace(seg) for seg in s._segments]
         dur = float(s.duration_sec or 0.0)
         if dur <= 0.0 and segments:
             dur = max((float(seg.end_sec) for seg in segments), default=0.0)
@@ -374,6 +380,7 @@ class LiveStatePersistence:
             has_user_edits=bool(s._has_user_edits),
             subtitle_source_kind=str(getattr(s, "subtitle_source_kind", "") or "").strip(),
             subtitle_source_label=str(getattr(s, "subtitle_source_label", "") or "").strip(),
+            user_edited_indices=frozenset(s._user_edited_indices),
         )
 
     def export_portable_backup(
@@ -479,6 +486,8 @@ class LiveStatePersistence:
                         round(float(seg.end_sec), 3),
                         seg.source_text,
                         seg.translated_text,
+                        seg.source_lang,
+                        seg.target_lang,
                         getattr(seg, "tier", "final"),
                         getattr(seg, "speaker", ""),
                         getattr(seg, "speaker_gender", ""),

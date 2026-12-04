@@ -99,8 +99,9 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     "liveMediaMetaAvatar",
     "liveMediaMetaText",
     "openYoutubeExplore",
+    "showPlayerModeBtn",
     "resumeInYoutubeBtn",
-    "resumeInSnapPlayerBtn",
+    "youtubeHandoffFallbackBtn",
     "emptyYoutubeBtn",
     "liveVideo",
     "livePairedAudio",
@@ -112,16 +113,14 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
   ]) {
     const tag = id.endsWith("Btn") || id === "liveMediaMetaAvatar" || id === "openYoutubeExplore" ? "button" : "div";
     const n = makeNode(tag, id);
-    if (["settingsModal", "playerDownloadsModal", "playerOpenMenu", "youtubeHomeView"].includes(id)) {
+    if (["settingsModal", "playerDownloadsModal", "playerOpenMenu", "youtubeHomeView", "youtubeHandoffFallbackBtn"].includes(id)) {
       n.classList.add("hidden");
     }
     elementsById.set(id, n);
   }
 
   const openExploreBtn = elementsById.get("openYoutubeExplore");
-  const openExploreLabel = makeNode("span");
-  openExploreLabel.textContent = "YouTube";
-  openExploreBtn._registry = { span: [openExploreLabel] };
+  const playerModeBtn = elementsById.get("showPlayerModeBtn");
 
   const youtubeHomeView = elementsById.get("youtubeHomeView");
   const playerWorkspace = elementsById.get("playerWorkspace");
@@ -213,6 +212,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     URL,
     URLSearchParams,
     AbortController,
+    performance,
     formatClock: (seconds) => String(seconds),
     state: {
       mode: "player",
@@ -228,11 +228,17 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     resolveYouTubeMetadata: resolveMetadata || (async () => ({ title: "Video" })),
     cancelFirstDubPlaybackGate() {},
     showToast(message) { toasts.push(message); },
-    loadAndStartLiveVideo: (url, opts) => {
-      sandbox.window.__snapYoutubeHome.leave();
+    loadAndStartLiveVideo: async (url, opts) => {
+      const video = elementsById.get("liveVideo");
+      video.readyState = 4;
+      video.currentTime = 0;
+      video.playbackRate = 1;
+      video.play = async () => { video.paused = false; video.currentTime += 0.04; };
+      const cut = await opts.prepareYoutubeHandoff({ video, audio: null, loadToken: sandbox.state.liveLoadToken });
+      if (!cut) return false;
       sandbox.state.liveVideoPath = url;
-      playedPaths.push({ url, snapshot: { ...opts.youtubePlayback } });
-      return Promise.resolve(true);
+      playedPaths.push({ url, snapshot: { ...cut } });
+      return true;
     },
   };
 
@@ -246,7 +252,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     youtubeHomeBar,
     playerGrid: elementsById.get("playerGrid"),
     openExploreBtn,
-    openExploreLabel,
+    playerModeBtn,
     emptyYoutubeBtn: elementsById.get("emptyYoutubeBtn"),
     liveVideo: elementsById.get("liveVideo"),
     homeStage,
@@ -269,6 +275,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
 test("inline YouTube keeps native navigation and transfers position in both directions on request", async () => {
   const bridgeCalls = [];
   const bridgeCommands = [];
+  const nativeControls = [];
   const homeState = {
     supported: true,
     ready: true,
@@ -282,6 +289,7 @@ test("inline YouTube keeps native navigation and transfers position in both dire
   };
   const pywebviewApi = {
     async get_youtube_home_state() { return { ...homeState }; },
+    async sync_youtube_handoff_control(control) { nativeControls.push({ ...control }); },
     async sync_youtube_home_browser(payload) {
       bridgeCalls.push(payload);
       homeState.visible = Boolean(payload?.visible);
@@ -300,7 +308,7 @@ test("inline YouTube keeps native navigation and transfers position in both dire
   const playbackCalls = [];
   pywebviewApi.youtube_home_playback = async (action, payload) => {
     playbackCalls.push([action, payload && { ...payload }]);
-    return action === "capture" ? snapshot : true;
+    return action === "inspect" || action === "capture" ? snapshot : true;
   };
   const h = loadInlineYoutubeHarness({ pywebviewApi });
 
@@ -335,9 +343,12 @@ test("inline YouTube keeps native navigation and transfers position in both dire
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, title: "Video" });
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
   assert.deepEqual(h.playedPaths, []);
-  const aiBtn = h.elementsById.get("resumeInSnapPlayerBtn");
-  assert.equal(aiBtn.classList.contains("hidden"), false);
-  await aiBtn.listeners.get("click")[0]();
+  assert.equal(nativeControls.at(-1).id, snapshot.id);
+  const revision = nativeControls.at(-1).revision;
+  h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "ready" });
+  assert.ok(nativeControls.at(-1).revision > revision);
+  assert.equal(h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id: "wrong123456" }), undefined);
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id: snapshot.id });
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
   assert.equal(h.playerGrid.classList.contains("is-youtube-home"), false);
   assert.deepEqual(h.playedPaths, [{ url, snapshot }]);
@@ -366,11 +377,10 @@ test("inline YouTube keeps native navigation and transfers position in both dire
   h.openExploreBtn.onclick();
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
   assert.equal(h.liveVideo.paused, true);
-  assert.equal(h.openExploreLabel.textContent, "영상으로");
+  assert.equal(h.playerModeBtn.getAttribute("aria-pressed"), "false");
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
 
-  const backToPlayerBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "player");
-  backToPlayerBtn.onclick();
+  h.playerModeBtn.onclick();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
   assert.equal(bridgeCalls.at(-1).exitFullscreen, true);
@@ -392,7 +402,54 @@ test("inline YouTube keeps native navigation and transfers position in both dire
   });
 });
 
-test("canceling handoff aborts preparation and resumes the YouTube video", async () => {
+test("a watch page offers a toolbar handoff when the old launcher cannot mount the in-video button", () => {
+  const id = "abc12345678";
+  const h = loadInlineYoutubeHarness({
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true }; },
+      async youtube_home_playback() { return null; },
+    },
+  });
+  const button = h.elementsById.get("youtubeHandoffFallbackBtn");
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url: `https://www.youtube.com/watch?v=${id}`, ready: true });
+  assert.equal(button.classList.contains("hidden"), false);
+  h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "mounted", id });
+  assert.equal(button.classList.contains("hidden"), true);
+  h.sandboxWindow.__snapYoutubeHome.leave();
+  assert.equal(button.classList.contains("hidden"), true);
+});
+
+test("Shorts handoff preserves the route and resumes the same video in both directions", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/shorts/${id}`;
+  const snapshot = { id, seconds: 5.5, playing: false };
+  let reverseTarget;
+  const h = loadInlineYoutubeHarness({
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { url, ready: true }; },
+      async youtube_home_playback(action, target) {
+        if (action === "inspect" || action === "capture") return { ...snapshot };
+        if (action === "restore") reverseTarget = { ...target };
+        return true;
+      },
+    },
+  });
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+  assert.deepEqual(h.playedPaths, [{ url, snapshot: { ...snapshot, shorts: true } }]);
+
+  h.liveVideo.currentTime = 7.25;
+  h.liveVideo.paused = false;
+  const returning = h.elementsById.get("resumeInYoutubeBtn").listeners.get("click")[0]();
+  const { requestId, ...playback } = reverseTarget;
+  assert.deepEqual(playback, { id, seconds: 7.25, playing: true, shorts: true });
+  h.sandboxWindow.__snapYoutubeRestoreResult({ requestId, result: "restored" });
+  await returning;
+});
+
+test("canceling handoff aborts preparation while YouTube keeps playing", async () => {
   const id = "abc12345678";
   const url = `https://www.youtube.com/watch?v=${id}`;
   const snapshot = { id, seconds: 42.75, playing: true };
@@ -403,7 +460,7 @@ test("canceling handoff aborts preparation and resumes the YouTube video", async
       async sync_youtube_home_browser() { return { url, ready: true }; },
       async youtube_home_playback(action, payload) {
         calls.push([action, payload && { ...payload }]);
-        return action === "capture" ? snapshot : true;
+        return action === "inspect" || action === "capture" ? snapshot : true;
       },
     },
     resolveMetadata(_url, _quality, { signal }) {
@@ -412,14 +469,14 @@ test("canceling handoff aborts preparation and resumes the YouTube video", async
     },
   });
   h.sandboxWindow.__snapYoutubeHome.enter();
-  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url });
-  const action = h.elementsById.get("resumeInSnapPlayerBtn").listeners.get("click")[0];
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  const action = () => h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
   const preparing = action();
   await new Promise((resolve) => setImmediate(resolve));
   await action();
   await preparing;
   assert.equal(requestSignal.aborted, true);
-  assert.deepEqual(calls, [["capture", { id }], ["restore", snapshot]]);
+  assert.deepEqual(calls, [["inspect", { id }]]);
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
   assert.deepEqual(h.playedPaths, []);
 });
@@ -432,20 +489,20 @@ test("a delayed native navigation update leaves the active video handoff intact"
     pywebviewApi: {
       async sync_youtube_home_browser() { return { revision: 1, ready: true }; },
       async youtube_home_playback(action) {
-        return action === "capture" ? { id, seconds: 11, playing: true } : true;
+        return action === "inspect" || action === "capture" ? { id, seconds: 11, playing: true } : true;
       },
     },
     resolveMetadata: () => new Promise((resolve) => { finishMetadata = resolve; }),
   });
   h.sandboxWindow.__snapYoutubeHome.enter();
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 3, url, ready: true });
-  const opening = h.elementsById.get("resumeInSnapPlayerBtn").listeners.get("click")[0]();
+  const opening = h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
   await new Promise((resolve) => setImmediate(resolve));
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 2, url: "https://www.youtube.com/watch?v=older123456" });
   const extBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "open_external");
   assert.ok(h.homeTipEl.title.includes(url));
   assert.ok(extBtn.title.includes(url));
-  assert.match(h.homeTipEl.textContent, /11에서/);
+  assert.match(h.homeTipEl.textContent, /이어보기 준비 중/);
   finishMetadata({ title: "Current" });
   await opening;
   assert.equal(h.playedPaths[0].url, url);
@@ -527,6 +584,10 @@ test("injected YouTube playback reads only the active content video and confirms
   assert.equal(history.pushState, originalPushState);
   assert.equal(playback("capture", { id: "other123456" }), null);
   assert.equal(video.paused, false);
+  assert.equal(playback("inspect", { id }).seconds, 123.45);
+  assert.equal(video.paused, false);
+  assert.equal(playback("capture", { id, expectedSeconds: 122, playing: true }), null);
+  assert.equal(video.paused, false);
   assert.deepEqual({ ...playback("capture", { id }) }, { id, seconds: 123.45, playing: true });
   assert.equal(video.paused, true);
   assert.equal(playback("restore", { id, seconds: 95.25, playing: false, requestId: "paused" }), true);
@@ -547,6 +608,21 @@ test("injected YouTube playback reads only the active content video and confirms
   isAd = false;
   isLive = true;
   assert.equal(playback("capture", { id }), null);
+
+  source.pathname = `/shorts/${id}`;
+  isLive = false;
+  video.paused = false;
+  video.currentTime = 3.25;
+  const adjacent = { ...video, currentTime: 9 };
+  sandbox.document.querySelectorAll = () => [["other123456", adjacent], [id, video]].map(([videoId, item]) => ({
+    getVideoData: () => ({ video_id: videoId }),
+    getClientRects: () => [1],
+    classList: { contains: () => false },
+    querySelector: () => item,
+  }));
+  assert.equal(playback("capture", { id: "other123456" }), null);
+  assert.deepEqual({ ...playback("capture", { id }) }, { id, seconds: 3.25, playing: true });
+  assert.equal(adjacent.paused, false);
 });
 
 test("YouTube removes ad slots from initial player data and player responses without changing media data", async () => {
@@ -740,7 +816,7 @@ test("YouTube watch offers an unfiltered reload and reports the active filter mo
   const retry = h.homeActionButtons.find((button) => button.dataset.homeAction === "toggle_ad_filter");
   assert.equal(retry.hidden, false);
   assert.equal(retry.disabled, false);
-  assert.equal(retry.textContent, "🛡 필터 ON");
+  assert.equal(retry.textContent, "필터 ON");
   assert.equal(retry.classList.contains("is-filter-on"), true);
   assert.equal(retry.classList.contains("is-filter-off"), false);
   assert.equal(retry.getAttribute("aria-pressed"), "true");
@@ -1048,7 +1124,7 @@ test("youtube home guards stale async syncs, hides handoff when closed, uses loc
   h.sandboxWindow.__snapYoutubeHome.leave({ resumePlayback: false });
   const beforePlayed = h.playedPaths.length;
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ url: "https://www.youtube.com/watch?v=late9999999" });
-  assert.equal(h.elementsById.get("resumeInSnapPlayerBtn").classList.contains("hidden"), true);
+  assert.equal(h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id: "late9999999" }), undefined);
   assert.equal(h.playedPaths.length, beforePlayed);
 });
 
@@ -1384,7 +1460,7 @@ test("YouTube recovers immediately from SABR initial buffering stall without aff
   }
 });
 
-test("single-row YouTube toggle keeps workspace class, auto-resumes playback on return, and removes overlay handoff button", async () => {
+test("separate mode buttons preserve the workspace and its playback on return", async () => {
   const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
   assert.equal(desktopPy.includes("installPlayerHandoffButton"), false);
   assert.equal(desktopPy.includes("handoff_to_player"), false);
@@ -1416,7 +1492,9 @@ test("single-row YouTube toggle keeps workspace class, auto-resumes playback on 
   await new Promise((r) => setImmediate(r));
   assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), true);
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
-  assert.equal(h.openExploreLabel.textContent, "플레이어");
+  assert.equal(h.playerModeBtn.getAttribute("aria-pressed"), "false");
+  h.openExploreBtn.onclick();
+  assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), true);
   assert.equal(h.homeTipEl.textContent, "Demo Video");
 
   // External browser command always passes current watch URL cleanly
@@ -1424,7 +1502,7 @@ test("single-row YouTube toggle keeps workspace class, auto-resumes playback on 
   assert.deepEqual(externalCommands, ["https://www.youtube.com/watch?v=abc12345678"]);
 
   // Leaving YouTube while playing pauses video, and returning resumes it automatically
-  h.openExploreBtn.onclick();
+  h.playerModeBtn.onclick();
   assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), false);
   await new Promise((r) => setImmediate(r));
   h.openExploreBtn.onclick();
@@ -1434,7 +1512,7 @@ test("single-row YouTube toggle keeps workspace class, auto-resumes playback on 
   // Leaving YouTube when already paused does not auto-resume on return
   playbackActions.length = 0;
   wasPlayingInYoutube = false;
-  h.openExploreBtn.onclick();
+  h.playerModeBtn.onclick();
   await new Promise((r) => setImmediate(r));
   h.openExploreBtn.onclick();
   await new Promise((r) => setTimeout(r, 15));
@@ -1447,9 +1525,9 @@ test("single-row YouTube toggle keeps workspace class, auto-resumes playback on 
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 10, url: "https://www.youtube.com/watch?v=abc12345678", loggedIn: true, ready: true, adFilterEnabled: true, title: "Demo Video - YouTube" });
   assert.equal(h.homeActionButtons.find((b) => b.dataset.homeAction === "toggle_ad_filter").hidden, false);
 
-  // Clicking single toggle button returns to Player mode
-  h.openExploreBtn.onclick();
+  // The Player button returns to Player mode, even after navigation in YouTube.
+  h.playerModeBtn.onclick();
   assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), false);
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "false");
-  assert.equal(h.openExploreLabel.textContent, "YouTube");
+  assert.equal(h.playerModeBtn.getAttribute("aria-pressed"), "true");
 });
