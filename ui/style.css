@@ -11644,7 +11644,7 @@ body:not(.desktop-app) .player-grid.is-stacked .live-summary-wrap {
   top: -9999px;
   z-index: var(--tooltip-z);
   max-width: min(var(--tooltip-max-width), calc(100vw - 16px));
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-radius: var(--tooltip-radius);
   border: 1px solid var(--tooltip-border);
   background: var(--tooltip-bg);
@@ -11653,7 +11653,7 @@ body:not(.desktop-app) .player-grid.is-stacked .live-summary-wrap {
   backdrop-filter: blur(10px);
   font-size: var(--tooltip-font-size);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.35;
   letter-spacing: 0.01em;
   pointer-events: none;
   opacity: 0;

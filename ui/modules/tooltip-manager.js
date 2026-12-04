@@ -52,6 +52,7 @@
 
   /**
    * 앵커 요소와 툴팁 크기·뷰포트 경계를 기준으로 최적 위치와 화살표 좌표를 계산합니다.
+   * blockedRect가 전달되면 네이티브 자식 WebView2 등 가림 영역을 피하도록 우선 상단·좌우에 배치합니다.
    */
   function computeTooltipPosition({
     anchorRect,
@@ -60,6 +61,7 @@
     placement = "top",
     gap = 9,
     margin = 8,
+    blockedRect = null,
   }) {
     const vw = Math.max(120, Number(viewport?.width || 0));
     const vh = Math.max(120, Number(viewport?.height || 0));
@@ -75,43 +77,71 @@
     const acx = ax + aw / 2;
     const acy = ay + ah / 2;
 
+    const hasBlockedBelow = Boolean(
+      blockedRect &&
+      Number.isFinite(Number(blockedRect.top)) &&
+      Number(blockedRect.height || 0) > 0 &&
+      ab <= Number(blockedRect.top) + 8
+    );
+
+    const effMargin = hasBlockedBelow ? Math.min(margin, 4) : margin;
+    const effGap = hasBlockedBelow ? Math.min(gap, 6) : gap;
+
     let chosen = VALID_PLACEMENTS.has(placement) ? placement : "top";
 
-    const spaceTop = ay - margin;
-    const spaceBottom = vh - ab - margin;
-    const spaceLeft = ax - margin;
-    const spaceRight = vw - ar - margin;
+    const spaceTop = ay - effMargin;
+    const spaceBottom = (hasBlockedBelow ? Number(blockedRect.top) - 2 : vh - effMargin) - ab;
+    const spaceLeft = ax - effMargin;
+    const spaceRight = vw - ar - effMargin;
 
-    if (chosen === "top" && spaceTop < th + gap && spaceBottom > spaceTop) {
-      chosen = "bottom";
-    } else if (chosen === "bottom" && spaceBottom < th + gap && spaceTop > spaceBottom) {
-      chosen = "top";
-    } else if (chosen === "left" && spaceLeft < tw + gap && spaceRight > spaceLeft) {
-      chosen = "right";
-    } else if (chosen === "right" && spaceRight < tw + gap && spaceLeft > spaceRight) {
-      chosen = "left";
+    if (hasBlockedBelow) {
+      if (spaceTop >= th + effGap) {
+        chosen = "top";
+      } else if (chosen !== "left" && chosen !== "right") {
+        chosen = spaceLeft >= spaceRight ? "left" : "right";
+      }
+      if (chosen === "left" && spaceLeft < tw + effGap && spaceRight >= tw + effGap) {
+        chosen = "right";
+      } else if (chosen === "right" && spaceRight < tw + effGap && spaceLeft >= tw + effGap) {
+        chosen = "left";
+      }
+      if ((chosen === "left" || chosen === "right") && spaceLeft < tw + effGap && spaceRight < tw + effGap) {
+        chosen = "top";
+      }
+    } else {
+      if (chosen === "top" && spaceTop < th + effGap && spaceBottom > spaceTop) {
+        chosen = "bottom";
+      } else if (chosen === "bottom" && spaceBottom < th + effGap && spaceTop > spaceBottom) {
+        chosen = "top";
+      } else if (chosen === "left" && spaceLeft < tw + effGap && spaceRight > spaceLeft) {
+        chosen = "right";
+      } else if (chosen === "right" && spaceRight < tw + effGap && spaceLeft > spaceRight) {
+        chosen = "left";
+      }
     }
 
     let left = 0;
     let top = 0;
     if (chosen === "top") {
       left = acx - tw / 2;
-      top = ay - th - gap;
+      top = ay - th - effGap;
     } else if (chosen === "bottom") {
       left = acx - tw / 2;
-      top = ab + gap;
+      top = ab + effGap;
     } else if (chosen === "left") {
-      left = ax - tw - gap;
+      left = ax - tw - effGap;
       top = acy - th / 2;
     } else {
-      left = ar + gap;
+      left = ar + effGap;
       top = acy - th / 2;
     }
 
-    const maxLeft = Math.max(margin, vw - tw - margin);
-    const maxTop = Math.max(margin, vh - th - margin);
-    left = Math.max(margin, Math.min(maxLeft, left));
-    top = Math.max(margin, Math.min(maxTop, top));
+    const maxLeft = Math.max(effMargin, vw - tw - effMargin);
+    const upperBoundY = hasBlockedBelow
+      ? Math.max(effMargin, Number(blockedRect.top) - th - 2)
+      : Math.max(effMargin, vh - th - effMargin);
+    left = Math.max(effMargin, Math.min(maxLeft, left));
+    top = Math.max(effMargin, Math.min(upperBoundY, top));
 
     const arrowMin = 10;
     const arrowMaxX = Math.max(arrowMin, tw - 10);
@@ -126,6 +156,20 @@
       arrowLeft: Math.round(arrowLeft),
       arrowTop: Math.round(arrowTop),
     };
+  }
+
+  function getOccludedOverlayRect(doc) {
+    const ws = doc?.getElementById?.("playerWorkspace");
+    if (!ws?.classList?.contains?.("is-youtube-home")) return null;
+    const stage = doc?.querySelector?.("#youtubeHomeView .youtube-home-stage");
+    if (!stage || typeof stage.getBoundingClientRect !== "function") return null;
+    const snapshot = stage.querySelector?.(".youtube-home-snapshot");
+    if (snapshot && !snapshot.classList?.contains?.("hidden")) return null;
+    const fallback = stage.querySelector?.(".youtube-home-fallback");
+    if (fallback && !fallback.hidden) return null;
+    const rect = stage.getBoundingClientRect();
+    if (!rect || rect.width < 48 || rect.height < 48) return null;
+    return rect;
   }
 
   /**
@@ -254,6 +298,7 @@
         },
         viewport: { width: vw, height: vh },
         placement: preferred,
+        blockedRect: getOccludedOverlayRect(doc),
       });
 
       portalEl.dataset.placement = pos.placement;

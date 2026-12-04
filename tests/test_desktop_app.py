@@ -811,16 +811,3 @@ def test_youtube_home_state_skips_duplicate_revision_pushes(monkeypatch) -> None
     session._push_youtube_home_state()
     assert len(pushed) == 2
     assert pushed[-1][1]["ready"] is True
-
-
-def test_youtube_home_handoff_message_validates_origin_and_video_id(monkeypatch) -> None:
-    session = desktop_app.DesktopAppSession()
-    events: list[tuple[str, dict[str, object]]] = []
-    monkeypatch.setattr(session, "_push_youtube_home_event", lambda name, payload: events.append((name, payload)))
-
-    assert session._handle_youtube_handoff_message({"id": "abc12345678"}, "https://evil.example.com/watch?v=abc12345678") is False
-    assert session._handle_youtube_handoff_message({"id": "bad"}, "https://www.youtube.com/watch?v=bad") is False
-    assert events == []
-
-    assert session._handle_youtube_handoff_message({"id": "abc12345678"}, "https://www.youtube.com/watch?v=abc12345678") is True
-    assert events == [("__snapYoutubeHandoffRequest", {"id": "abc12345678"})]

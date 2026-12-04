@@ -1881,8 +1881,6 @@
     "topbar.work.reprocessTitle": "Reprocess current video",
     "topbar.work.stop": "Stop",
     "topbar.work.stopTitle": "Stop current subtitle generation",
-    "topbar.modePlayerTitle": "Switch to AI Subtitle Player",
-    "topbar.modeSwitchAria": "Switch workspace mode",
     "topbar.ytExplore": "YouTube Home",
     "topbar.ytExploreShort": "YouTube",
     "topbar.ytExploreTitle": "Toggle YouTube Home / Player",

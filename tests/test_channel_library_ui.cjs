@@ -98,7 +98,6 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     "playerGrid",
     "liveMediaMetaAvatar",
     "liveMediaMetaText",
-    "switchPlayerModeBtn",
     "openYoutubeExplore",
     "resumeInYoutubeBtn",
     "resumeInSnapPlayerBtn",
@@ -118,11 +117,6 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     }
     elementsById.set(id, n);
   }
-
-  const switchPlayerBtn = elementsById.get("switchPlayerModeBtn");
-  const switchPlayerLabel = makeNode("span");
-  switchPlayerLabel.textContent = "플레이어";
-  switchPlayerBtn._registry = { span: [switchPlayerLabel] };
 
   const openExploreBtn = elementsById.get("openYoutubeExplore");
   const openExploreLabel = makeNode("span");
@@ -251,8 +245,6 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     playerWorkspace,
     youtubeHomeBar,
     playerGrid: elementsById.get("playerGrid"),
-    switchPlayerBtn,
-    switchPlayerLabel,
     openExploreBtn,
     openExploreLabel,
     emptyYoutubeBtn: elementsById.get("emptyYoutubeBtn"),
@@ -374,10 +366,8 @@ test("inline YouTube keeps native navigation and transfers position in both dire
   h.openExploreBtn.onclick();
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
   assert.equal(h.liveVideo.paused, true);
-  assert.equal(h.switchPlayerLabel.textContent, "영상으로");
-  assert.equal(h.openExploreLabel.textContent, "YouTube");
+  assert.equal(h.openExploreLabel.textContent, "영상으로");
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
-  assert.equal(h.switchPlayerBtn.getAttribute("aria-pressed"), "false");
 
   const backToPlayerBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "player");
   backToPlayerBtn.onclick();
@@ -1388,32 +1378,27 @@ test("YouTube recovers immediately from SABR initial buffering stall without aff
   }
 });
 
-test("single-row YouTube mode toggles workspace class, handles player overlay handoff requests, and injects .ytp-right-controls button", async () => {
+test("single-row YouTube toggle keeps workspace class, hides ad filter on Home, and removes in-player handoff button", async () => {
   const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
-  const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+  assert.equal(desktopPy.includes("installPlayerHandoffButton"), false);
+  assert.equal(desktopPy.includes("handoff_to_player"), false);
 
-  // 1) UI single-row workspace class and __snapYoutubeHandoffRequest
   const h = loadInlineYoutubeHarness({
     pywebviewApi: {
       async get_youtube_home_state() {
-        return { supported: true, ready: true, visible: true, loggedIn: true, url: "https://www.youtube.com/watch?v=abc12345678", title: "Demo Video - YouTube" };
+        return { supported: true, ready: true, visible: true, loggedIn: true, adFilterEnabled: true, url: "https://www.youtube.com/watch?v=abc12345678", title: "Demo Video - YouTube" };
       },
       async sync_youtube_home_browser() {
-        return { supported: true, ready: true, visible: true, loggedIn: true, url: "https://www.youtube.com/watch?v=abc12345678", title: "Demo Video - YouTube" };
-      },
-      async youtube_home_playback(action) {
-        if (action === "capture") return { id: "abc12345678", seconds: 19, playing: true };
-        return true;
+        return { supported: true, ready: true, visible: true, loggedIn: true, adFilterEnabled: true, url: "https://www.youtube.com/watch?v=abc12345678", title: "Demo Video - YouTube" };
       },
     },
-    resolveMetadata: async () => ({ title: "Demo Video", is_live: false }),
   });
 
   h.sandboxWindow.__snapYoutubeHome.enter();
   await new Promise((r) => setImmediate(r));
   assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), true);
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
-  assert.equal(h.switchPlayerBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(h.openExploreLabel.textContent, "플레이어");
   assert.equal(h.homeTipEl.textContent, "Demo Video");
 
   // Non-watch YouTube Home keeps idle tip blank and adFilter hidden
@@ -1423,71 +1408,9 @@ test("single-row YouTube mode toggles workspace class, handles player overlay ha
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 10, url: "https://www.youtube.com/watch?v=abc12345678", loggedIn: true, ready: true, adFilterEnabled: true, title: "Demo Video - YouTube" });
   assert.equal(h.homeActionButtons.find((b) => b.dataset.homeAction === "toggle_ad_filter").hidden, false);
 
-  // Clicking segmented switchPlayerBtn returns to Player mode
-  h.switchPlayerBtn.onclick();
+  // Clicking single toggle button returns to Player mode
+  h.openExploreBtn.onclick();
   assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), false);
-  assert.equal(h.switchPlayerBtn.getAttribute("aria-pressed"), "true");
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "false");
-
-  h.sandboxWindow.__snapYoutubeHome.enter();
-  await new Promise((r) => setImmediate(r));
-  assert.equal(h.sandboxWindow.__snapYoutubeHandoffRequest({ id: "wrong123456" }), false);
-  assert.equal(h.sandboxWindow.__snapYoutubeHandoffRequest({ id: "abc12345678" }), true);
-  await new Promise((r) => setImmediate(r));
-  assert.equal(h.playedPaths.length, 1);
-  assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), false);
-
-  // 2) Injected .ytp-right-controls overlay button sends handoff_to_player and hides on ads/live/home
-  const controlsChildren = [];
-  const controls = {
-    tagName: "DIV",
-    prepend(node) { controlsChildren.unshift(node); },
-    contains(node) { return controlsChildren.includes(node); },
-  };
-  const adClasses = new Set();
-  let isLive = false;
-  const player = {
-    classList: { contains: (name) => adClasses.has(name) || (isLive && name === "ytp-live") },
-    querySelector: (sel) => (sel === ".ytp-right-controls" ? controls : null),
-    querySelectorAll: () => [],
-    getVideoData: () => ({ video_id: "abc12345678", isLive }),
-  };
-  const messages = [];
-  const listeners = new Map();
-  const loc = new URL("https://www.youtube.com/watch?v=abc12345678");
-  vm.runInNewContext(script, {
-    window: {
-      __snapYoutubeDisableAdFilter: true,
-      addEventListener(name, fn) { listeners.set(name, [...(listeners.get(name) || []), fn]); },
-      chrome: { webview: { postMessage(msg) { messages.push(msg); } } },
-    },
-    location: loc,
-    document: {
-      readyState: "complete",
-      documentElement: { lang: "ko" },
-      head: { appendChild() {} },
-      createElement: (tag) => makeNode(tag),
-      getElementById: (id) => (id === "movie_player" ? player : null),
-      addEventListener(name, fn) { listeners.set(name, [...(listeners.get(name) || []), fn]); },
-      querySelector: () => null,
-      querySelectorAll: () => [],
-    },
-    sessionStorage: { getItem: () => null },
-    setTimeout: () => 0, clearTimeout() {}, URLSearchParams, URL,
-  });
-
-  const btn = controlsChildren[0];
-  assert.ok(btn);
-  assert.equal(btn.hidden, false);
-  assert.equal(btn.children[1].textContent, "AI 자막");
-  btn.listeners.get("click")[0]({ preventDefault() {}, stopPropagation() {} });
-  assert.deepEqual({ ...messages.at(-1) }, { type: "handoff_to_player", id: "abc12345678" });
-
-  adClasses.add("ad-showing");
-  for (const fn of listeners.get("play") || []) fn();
-  assert.equal(btn.hidden, true);
-  adClasses.clear();
-  isLive = true;
-  for (const fn of listeners.get("yt-navigate-finish") || []) fn();
-  assert.equal(btn.hidden, true);
+  assert.equal(h.openExploreLabel.textContent, "YouTube");
 });

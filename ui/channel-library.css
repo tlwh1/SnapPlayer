@@ -88,63 +88,34 @@
   opacity: 0.55;
 }
 
-.mode-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 34px;
-  padding: 3px;
-  box-sizing: border-box;
+.youtube-explore-btn {
   flex: 0 0 auto;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
-  background: var(--surface-0);
-}
-
-.mode-switch-opt {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
+  min-width: 96px;
+  padding-inline: 10px;
   white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.14s, border-color 0.14s, color 0.14s;
 }
 
-.mode-switch-opt:hover:enabled {
-  color: var(--gray-50);
-  background: rgb(var(--gray-0-rgb) / 0.05);
-}
-
-.mode-switch-opt.is-active,
-.mode-switch-opt[aria-pressed="true"] {
-  background: rgb(var(--accent-500-rgb) / 0.22);
-  border-color: rgb(var(--accent-400-rgb) / 0.58);
+.youtube-explore-btn[aria-pressed="true"] {
+  background: rgb(var(--accent-500-rgb) / 0.16);
+  border-color: rgb(var(--accent-400-rgb) / 0.65);
   color: var(--gray-0);
 }
 
-.mode-switch-opt.youtube-explore-btn.is-active,
-.mode-switch-opt.youtube-explore-btn[aria-pressed="true"] {
-  background: rgb(var(--red-500-rgb) / 0.16);
-  border-color: rgb(var(--red-400-rgb) / 0.52);
-  color: var(--gray-0);
+.youtube-explore-btn[aria-pressed="true"]:hover:enabled {
+  background: rgb(var(--accent-500-rgb) / 0.24);
+}
+
+.youtube-explore-btn[aria-pressed="true"] .youtube-play-mark,
+.youtube-explore-btn:not([aria-pressed="true"]) .player-return-mark {
+  display: none;
 }
 
 .youtube-play-mark {
   display: inline-grid;
   flex: 0 0 auto;
   place-items: center;
-  width: 16px;
-  height: 11px;
+  width: 17px;
+  height: 12px;
   border-radius: var(--r-xs);
   background: var(--red-500);
 }
@@ -163,8 +134,8 @@
   display: inline-grid;
   flex: 0 0 auto;
   place-items: center;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   background: var(--accent-500);
 }
@@ -174,16 +145,17 @@
   width: 0;
   height: 0;
   margin-left: 1.5px;
-  border: 3px solid transparent;
+  border: 3.5px solid transparent;
   border-right: 0;
-  border-left: 5px solid var(--gray-0);
+  border-left: 5.5px solid var(--gray-0);
 }
 
 @media (max-width: 720px) {
-  .mode-switch-opt {
-    padding: 0 7px;
+  .youtube-explore-btn {
+    min-width: 0;
+    padding-inline: 8px;
   }
-  .mode-switch-opt span {
+  .youtube-explore-btn span {
     display: none;
   }
 }

@@ -4,7 +4,6 @@
   const youtubeHomeBar = document.getElementById("youtubeHomeBar");
   const playerGrid = document.getElementById("playerGrid");
   const profile = document.getElementById("liveMediaMetaAvatar");
-  const switchPlayerBtn = document.getElementById("switchPlayerModeBtn");
   const openExploreBtn = document.getElementById("openYoutubeExplore");
   const emptyYoutubeBtn = document.getElementById("emptyYoutubeBtn");
   const resumeInYoutubeBtn = document.getElementById("resumeInYoutubeBtn");
@@ -244,29 +243,10 @@
   function updateToolbarToggleButton() {
     syncPlaybackControls();
     const hasLoadedVideo = Boolean(typeof state !== "undefined" && state?.liveVideoPath);
-    if (switchPlayerBtn) {
-      switchPlayerBtn.classList?.toggle?.("is-active", !active);
-      switchPlayerBtn.setAttribute("aria-pressed", active ? "false" : "true");
-      const playerText = hasLoadedVideo
-        ? tr("yt.explore.videoLabel", "영상으로")
-        : tr("yt.explore.playerLabel", "플레이어");
-      const playerSpan = switchPlayerBtn.querySelector("span");
-      if (playerSpan) playerSpan.textContent = playerText;
-      switchPlayerBtn.setAttribute("aria-label", playerText);
-      switchPlayerBtn.title = active
-        ? tr("yt.explore.backToPlayerTitle", "플레이어 화면으로 돌아가기")
-        : tr("topbar.modePlayerTitle", "AI 자막 플레이어 화면으로 전환");
-    }
     if (openExploreBtn) {
       openExploreBtn.setAttribute("aria-pressed", active ? "true" : "false");
-      openExploreBtn.classList?.toggle?.("is-active", active);
       const labelSpan = openExploreBtn.querySelector("span");
-      if (switchPlayerBtn) {
-        const ytShort = tr("topbar.ytExploreShort", "YouTube");
-        if (labelSpan) labelSpan.textContent = ytShort;
-        openExploreBtn.setAttribute("aria-label", tr("topbar.ytExplore", "YouTube 홈"));
-        openExploreBtn.title = tr("topbar.ytExploreTitle", "YouTube 홈 열기 / 플레이어 전환");
-      } else if (active) {
+      if (active) {
         const nextText = hasLoadedVideo
           ? tr("yt.explore.videoLabel", "영상으로")
           : tr("yt.explore.playerLabel", "플레이어");
@@ -274,9 +254,9 @@
         openExploreBtn.setAttribute("aria-label", nextText);
         openExploreBtn.title = tr("yt.explore.backToPlayerTitle", "플레이어 화면으로 돌아가기");
       } else {
-        const nextText = tr("topbar.ytExplore", "YouTube 홈");
+        const nextText = tr("topbar.ytExploreShort", "YouTube");
         if (labelSpan) labelSpan.textContent = nextText;
-        openExploreBtn.setAttribute("aria-label", nextText);
+        openExploreBtn.setAttribute("aria-label", tr("topbar.ytExplore", "YouTube 홈"));
         openExploreBtn.title = tr("topbar.ytExploreTitle", "YouTube 홈 열기 / 플레이어 전환");
       }
     }
@@ -570,14 +550,6 @@
     if (returningToYoutube && returningToYoutube.requestId === requestId) completeYoutubeReturn(returningToYoutube, result);
   };
 
-  window.__snapYoutubeHandoffRequest = ({ id } = {}) => {
-    if (!active || returningToYoutube || handoff) return false;
-    const curId = watchVideoId(homeBrowser.url);
-    if (!curId || (id && curId !== id)) return false;
-    void resumeInSnapPlayer();
-    return true;
-  };
-
   window.__snapSetYoutubeHomeSnapshot = (dataUrl) => {
     const clean = String(dataUrl || "").trim();
     if (!clean || !active || !hasOverlappingOverlay()) {
@@ -774,19 +746,8 @@
       actionBtn.onclick = () => runYoutubeHomeCommand(actionBtn.dataset.homeAction);
     }
   }
-  if (switchPlayerBtn) {
-    switchPlayerBtn.onclick = () => {
-      if (active) leave({ resumePlayback: true });
-    };
-  }
   if (openExploreBtn) {
-    openExploreBtn.onclick = () => {
-      if (switchPlayerBtn) {
-        if (!active) enter();
-      } else {
-        toggle();
-      }
-    };
+    openExploreBtn.onclick = () => toggle();
   }
   resumeInSnapPlayerBtn?.addEventListener("click", resumeInSnapPlayer);
   resumeInYoutubeBtn?.addEventListener("click", resumeInYoutube);

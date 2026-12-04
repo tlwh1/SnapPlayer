@@ -1881,8 +1881,6 @@
     "topbar.work.reprocessTitle": "現在の動画を再処理",
     "topbar.work.stop": "停止",
     "topbar.work.stopTitle": "現在の字幕処理を停止",
-    "topbar.modePlayerTitle": "AI字幕プレーヤー画面に切替",
-    "topbar.modeSwitchAria": "画面モード切替",
     "topbar.ytExplore": "YouTube ホーム",
     "topbar.ytExploreShort": "YouTube",
     "topbar.ytExploreTitle": "YouTube ホーム / プレーヤー切替",

@@ -118,6 +118,28 @@ test("computeTooltipPosition flips top->bottom near upper edge and clamps horizo
   assert.equal(rightEdgeClamp.placement, "top");
   assert.equal(rightEdgeClamp.left, 800 - 160 - 8);
   assert.equal(rightEdgeClamp.arrowLeft, 760 + 16 - rightEdgeClamp.left);
+
+  // When a native WebView2 overlay (blockedRect) sits below a top-bar button, avoid flipping downward into it
+  const blockedTopKeep = computeTooltipPosition({
+    anchorRect: { left: 260, top: 50, width: 35, height: 34 },
+    tooltipSize: { width: 100, height: 28 },
+    viewport: { width: 1000, height: 660 },
+    placement: "top",
+    blockedRect: { left: 24, top: 90, width: 952, height: 550 },
+  });
+  assert.equal(blockedTopKeep.placement, "top");
+  assert.ok(blockedTopKeep.top + 28 <= 88);
+
+  // Multi-line tall tooltip in top-bar falls back sideways (never downwards into blockedRect)
+  const blockedSideFallback = computeTooltipPosition({
+    anchorRect: { left: 890, top: 50, width: 32, height: 34 },
+    tooltipSize: { width: 220, height: 48 },
+    viewport: { width: 1000, height: 660 },
+    placement: "top",
+    blockedRect: { left: 24, top: 90, width: 952, height: 550 },
+  });
+  assert.equal(blockedSideFallback.placement, "left");
+  assert.ok(blockedSideFallback.top + 48 <= 88);
 });
 
 test("createTooltipManager manages portal, tone, aria-describedby, fullscreen host, and setThemeTokens", () => {

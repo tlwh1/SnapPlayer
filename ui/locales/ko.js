@@ -1881,8 +1881,6 @@
     "topbar.work.reprocessTitle": "현재 영상 다시 작업",
     "topbar.work.stop": "중단",
     "topbar.work.stopTitle": "현재 자막 작업 중단",
-    "topbar.modePlayerTitle": "AI 자막 플레이어 화면으로 전환",
-    "topbar.modeSwitchAria": "화면 모드 전환",
     "topbar.ytExplore": "YouTube 홈",
     "topbar.ytExploreShort": "YouTube",
     "topbar.ytExploreTitle": "YouTube 홈 열기 / 플레이어 전환",
