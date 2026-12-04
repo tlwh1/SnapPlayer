@@ -740,11 +740,17 @@ test("YouTube watch offers an unfiltered reload and reports the active filter mo
   const retry = h.homeActionButtons.find((button) => button.dataset.homeAction === "toggle_ad_filter");
   assert.equal(retry.hidden, false);
   assert.equal(retry.disabled, false);
-  assert.equal(retry.textContent, "필터 끄기");
+  assert.equal(retry.textContent, "🛡 필터 ON");
+  assert.equal(retry.classList.contains("is-filter-on"), true);
+  assert.equal(retry.classList.contains("is-filter-off"), false);
+  assert.equal(retry.getAttribute("aria-pressed"), "true");
   retry.onclick();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, ["toggle_ad_filter"]);
-  assert.equal(retry.textContent, "필터 켜기");
+  assert.equal(retry.textContent, "필터 OFF");
+  assert.equal(retry.classList.contains("is-filter-off"), true);
+  assert.equal(retry.classList.contains("is-filter-on"), false);
+  assert.equal(retry.getAttribute("aria-pressed"), "false");
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ ...browser, revision: 3, url: "https://www.youtube.com/" });
   assert.equal(retry.hidden, true);
 });
@@ -1378,11 +1384,14 @@ test("YouTube recovers immediately from SABR initial buffering stall without aff
   }
 });
 
-test("single-row YouTube toggle keeps workspace class, hides ad filter on Home, and removes in-player handoff button", async () => {
+test("single-row YouTube toggle keeps workspace class, auto-resumes playback on return, and removes overlay handoff button", async () => {
   const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
   assert.equal(desktopPy.includes("installPlayerHandoffButton"), false);
   assert.equal(desktopPy.includes("handoff_to_player"), false);
 
+  const playbackActions = [];
+  const externalCommands = [];
+  let wasPlayingInYoutube = true;
   const h = loadInlineYoutubeHarness({
     pywebviewApi: {
       async get_youtube_home_state() {
@@ -1390,6 +1399,15 @@ test("single-row YouTube toggle keeps workspace class, hides ad filter on Home, 
       },
       async sync_youtube_home_browser() {
         return { supported: true, ready: true, visible: true, loggedIn: true, adFilterEnabled: true, url: "https://www.youtube.com/watch?v=abc12345678", title: "Demo Video - YouTube" };
+      },
+      async youtube_home_command(action, url) {
+        if (action === "open_external") externalCommands.push(url);
+        return { supported: true, ready: true, visible: true, loggedIn: true, adFilterEnabled: true, url: "https://www.youtube.com/watch?v=abc12345678", title: "Demo Video - YouTube" };
+      },
+      async youtube_home_playback(action, payload) {
+        playbackActions.push({ action, payload });
+        if (action === "pause") return { pausedActive: wasPlayingInYoutube, id: wasPlayingInYoutube ? "abc12345678" : "" };
+        return true;
       },
     },
   });
@@ -1400,6 +1418,27 @@ test("single-row YouTube toggle keeps workspace class, hides ad filter on Home, 
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "true");
   assert.equal(h.openExploreLabel.textContent, "플레이어");
   assert.equal(h.homeTipEl.textContent, "Demo Video");
+
+  // External browser command always passes current watch URL cleanly
+  h.homeActionButtons.find((b) => b.dataset.homeAction === "open_external").onclick();
+  assert.deepEqual(externalCommands, ["https://www.youtube.com/watch?v=abc12345678"]);
+
+  // Leaving YouTube while playing pauses video, and returning resumes it automatically
+  h.openExploreBtn.onclick();
+  assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), false);
+  await new Promise((r) => setImmediate(r));
+  h.openExploreBtn.onclick();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(playbackActions.some((e) => e.action === "resume" && e.payload?.id === "abc12345678"), true);
+
+  // Leaving YouTube when already paused does not auto-resume on return
+  playbackActions.length = 0;
+  wasPlayingInYoutube = false;
+  h.openExploreBtn.onclick();
+  await new Promise((r) => setImmediate(r));
+  h.openExploreBtn.onclick();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(playbackActions.some((e) => e.action === "resume"), false);
 
   // Non-watch YouTube Home keeps idle tip blank and adFilter hidden
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 9, url: "https://www.youtube.com/", loggedIn: true, ready: true, adFilterEnabled: true, title: "YouTube" });

@@ -748,7 +748,31 @@ def test_youtube_home_playback_uses_child_and_preserves_main_control_lookup(tmp_
     assert session.youtube_home_playback("restore", {**snapshot, "requestId": "yt-1"}) is False
     session._yt_home_core = _Core()
     assert session.youtube_home_playback("capture", {"id": snapshot["id"]}) == snapshot
-    assert scripts == ['window.__snapYoutubePlayback?.("capture", {"id": "dQw4w9WgXcQ"})']
+    assert session.youtube_home_playback("resume", {"id": snapshot["id"]}) == snapshot
+    assert scripts == [
+        'window.__snapYoutubePlayback?.("capture", {"id": "dQw4w9WgXcQ"})',
+        'window.__snapYoutubePlayback?.("resume", {"id": "dQw4w9WgXcQ"})',
+    ]
+
+
+def test_youtube_home_open_external_validates_http_url_and_ignores_local_paths(monkeypatch) -> None:
+    session = desktop_app.DesktopAppSession()
+    opened: list[str] = []
+    monkeypatch.setattr(session, "_open_external_url", lambda url: opened.append(url) or True)
+
+    with session._yt_home_lock:
+        session._yt_home_state["url"] = "C:\\Users\\test\\Desktop"  # local path must never be opened
+    session.youtube_home_command("open_external", "")
+    assert opened == ["https://www.youtube.com/"]
+
+    session.youtube_home_command("open_external", "file:///C:/Windows")
+    assert opened[-1] == "https://www.youtube.com/"
+
+    session.youtube_home_command("open_external", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert opened[-1] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+    assert desktop_app.DesktopAppSession._open_external_url(session, "C:\\Windows") is False
+    assert desktop_app.DesktopAppSession._open_external_url(session, "about:blank") is False
 
 
 def test_youtube_home_state_versions_native_updates() -> None:

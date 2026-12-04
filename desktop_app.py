@@ -1342,7 +1342,20 @@ _YT_HOME_INJECT_JS = r"""
     window.__snapYoutubePlayback = (action, target) => {
       if (action === "pause") {
         clearRestore();
+        const id = watchId();
+        const activeVideo = id ? currentVideo(id) : null;
+        const pausedActive = Boolean(activeVideo && !activeVideo.paused && !activeVideo.ended);
         document.querySelectorAll("video").forEach((video) => video.pause());
+        return { pausedActive, id: pausedActive ? id : "" };
+      }
+      if (action === "resume") {
+        const id = watchId();
+        if (!target?.id || id !== target.id) return false;
+        const video = currentVideo(id);
+        if (!video || video.ended) return false;
+        try {
+          video.play()?.catch?.(() => {});
+        } catch {}
         return true;
       }
       if (action === "capture") {
@@ -2356,10 +2369,7 @@ class DesktopAppSession:
                         except Exception:
                             pass
                     elif uri.startswith(("https://", "http://")):
-                        try:
-                            webbrowser.open(uri)
-                        except Exception:
-                            pass
+                        self._open_external_url(uri)
 
                 def _on_history_changed(_s: Any, _h_args: Any) -> None:
                     _refresh_nav_flags(core)
@@ -2434,10 +2444,7 @@ class DesktopAppSession:
                 if not _is_allowed_youtube_browser_url(uri):
                     nav_args.set_Cancel(True)
                     if uri.startswith(("https://", "http://")):
-                        try:
-                            webbrowser.open(uri)
-                        except Exception:
-                            pass
+                        self._open_external_url(uri)
 
             def _on_nav_completed(_sender: Any, _nav_args: Any) -> None:
                 if ctrl is not self._yt_home_ctrl:
@@ -2717,17 +2724,60 @@ class DesktopAppSession:
 
         registration.GetAwaiter().OnCompleted(Action(lambda: self._run_on_ui_thread(_apply)))
 
+    def _open_external_url(self, url: str) -> bool:
+        """외부 HTTP(S) URL을 탐색기가 아닌 OS 기본 웹 브라우저로 엽니다."""
+        clean_url = str(url or "").strip()
+        try:
+            parsed = urllib.parse.urlparse(clean_url)
+        except ValueError:
+            return False
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            return False
+
+        def _launch(_native: Any = None) -> bool:
+            if sys.platform == "win32":
+                try:
+                    from System.Diagnostics import Process, ProcessStartInfo  # type: ignore
+
+                    psi = ProcessStartInfo(clean_url)
+                    psi.UseShellExecute = True
+                    psi.Verb = "open"
+                    Process.Start(psi)
+                    return True
+                except Exception:
+                    pass
+                try:
+                    import ctypes
+
+                    rc = int(ctypes.windll.shell32.ShellExecuteW(None, "open", clean_url, None, None, 1))
+                    if rc > 32:
+                        return True
+                except Exception:
+                    pass
+            try:
+                return bool(webbrowser.open(clean_url, new=2))
+            except Exception:
+                return False
+
+        if sys.platform == "win32" and getattr(self.window, "native", None) is not None:
+            return bool(self._run_on_ui_thread(_launch))
+        return _launch()
+
     def youtube_home_command(self, action: str, url: str = "") -> dict[str, Any]:
         """내장 YouTube 홈 WebView2의 뒤로/앞으로/새로고침/이동 명령을 실행합니다."""
         act = str(action or "").strip().lower()
         target_url = str(url or "").strip()
 
         if act == "open_external":
-            ext_url = target_url if _is_allowed_youtube_browser_url(target_url) else self._yt_home_state.get("url") or _YT_BROWSER_HOME_URL
-            try:
-                webbrowser.open(str(ext_url))
-            except Exception:
-                pass
+            with self._yt_home_lock:
+                state_url = str(self._yt_home_state.get("url") or "").strip()
+            if target_url and target_url.lower() != "about:blank" and _is_allowed_youtube_browser_url(target_url):
+                ext_url = target_url
+            elif state_url and state_url.lower() != "about:blank" and _is_allowed_youtube_browser_url(state_url):
+                ext_url = state_url
+            else:
+                ext_url = _YT_BROWSER_HOME_URL
+            self._open_external_url(ext_url)
             return self.get_youtube_home_state()
 
         if act == "toggle_ad_filter":
@@ -2774,7 +2824,7 @@ class DesktopAppSession:
 
     def youtube_home_playback(self, action: str, playback: Optional[dict[str, Any]] = None) -> Any:
         """Execute the playback command on the child WebView2, then read its JSON result off the UI thread."""
-        if action not in {"pause", "capture", "restore"}:
+        if action not in {"pause", "capture", "restore", "resume"}:
             return None
         data = playback if isinstance(playback, dict) else {}
         request_id = data.get("requestId")

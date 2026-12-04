@@ -70,7 +70,7 @@ py -3.12 -m venv .venv
 SnapPlayer integrates a live embedded Edge WebView2 **YouTube Home** view (`youtube.com`) directly inside the main player stage (`#youtubeHomeView`):
 
 - Click the red YouTube icon in the top bar (or **`YouTube Home`** on the empty canvas) to browse your YouTube home feed, subscriptions, and search inside SnapPlayer.
-- Videos play directly inside the embedded YouTube player in a clean single-row top bar with built-in ad filtering and initial playback delay recovery (plus **`Filter off`** / **`Filter on`** on watch pages). Click **`Continue with AI subtitles`** / **`Continue on YouTube`** to hand off playback position and play/pause state in either direction, or press **`Alt+←`** / mouse back to return to your preserved scroll position.
+- Videos play directly inside the embedded YouTube player in a clean single-row top bar with built-in ad filtering and initial playback delay recovery (plus **`🛡 Filter ON`** / **`Filter OFF`** on watch pages), and automatically resume when switching back to YouTube after a temporary hop to Player mode. Click **`Continue with AI subtitles`** / **`Continue on YouTube`** to hand off playback position and play/pause state in either direction, or press **`Alt+←`** / mouse back to return to your preserved scroll position.
 - Signing in directly on `youtube.com` inside the app stores your browser session locally under `data/webview_profile/` (with automatic password/2FA fallback so Windows Hello passkey dialogs do not interrupt login). Clear `data/webview_profile/` anytime to reset the session.
 - Under **Settings (`Ctrl+,`) → General → Startup Screen**, choose whether the app opens on **`Player Standby (Default)`** or **`YouTube Home Screen`**.
 

@@ -11,8 +11,9 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 - **다운로드 · 내보내기**: 자막 저장과 영상 병합을 시작하면 작업 목록에서 대기·처리 상태와 결과를 확인할 수 있습니다. `더보기`와 `내보내기`에서 목록을 다시 열어 데스크톱 앱은 저장 폴더를 열고, 브라우저는 파일을 다운로드할 수 있습니다.
 - **인라인 `YouTube 홈 ↔ 자막 플레이어` 단일 스테이지 융합 및 내장 WebView2 실탐색** ([`desktop_app.py`](desktop_app.py), [`ui/index.html`](ui/index.html), [`ui/channel-library.css`](ui/channel-library.css), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js), [`tests/test_desktop_app.py`](tests/test_desktop_app.py), [`tests/test_channel_library_ui.cjs`](tests/test_channel_library_ui.cjs)):
   - 별도 `YouTube 탐색` 모달(`dialog.channel-library`)을 폐지하고, 메인 플레이어 스테이지(`#playerGrid`) 내부에서 실제 `youtube.com` 피드·검색 탐색(`#youtubeHomeView`)과 AI 자막 플레이어가 한 화면으로 전환되도록 통합했습니다.
-  - **YouTube 모드 1줄 통합 툴바**: YouTube 홈 모드 진입 시(`#playerWorkspace.is-youtube-home`) 플레이어 전용 상단 컨트롤을 접고 `#youtubeHomeBar`(`◀` · `▶` · `↻` · `홈` · 영상 제목/상태 · `AI 자막으로 이어보기` · `필터 끄기`/`필터 켜기` · `↗`)를 최상단 1줄에 통합해 중복 2줄 툴바와 읽기 전용 URL 상자를 제거했습니다.
-  - 메인 `WebView2`와 동일 `UserDataFolder`(`data/webview_profile`)를 공유하는 자식 `WebView2`에서 YouTube 자체 플레이어로 시청할 수 있습니다. 일반 영상은 `AI 자막으로 이어보기`와 `YouTube에서 이어보기`로 재생 위치와 재생·일시정지 상태를 이어받습니다.
+  - **YouTube 모드 1줄 통합 툴바**: YouTube 홈 모드 진입 시(`#playerWorkspace.is-youtube-home`) 플레이어 전용 상단 컨트롤을 접고 `#youtubeHomeBar`(`◀` · `▶` · `↻` · `홈` · 영상 제목/상태 · `AI 자막으로 이어보기` · `🛡 필터 ON`/`필터 OFF` · `↗`)를 최상단 1줄에 통합해 중복 2줄 툴바와 읽기 전용 URL 상자를 제거했습니다.
+  - 메인 `WebView2`와 동일 `UserDataFolder`(`data/webview_profile`)를 공유하는 자식 `WebView2`에서 YouTube 자체 플레이어로 시청할 수 있으며, YouTube 재생 중 플레이어 화면으로 전환했다가 다시 YouTube로 돌아오면 자동으로 이어서 재생합니다. 일반 영상은 `AI 자막으로 이어보기`와 `YouTube에서 이어보기`로 재생 위치와 재생·일시정지 상태를 이어받습니다.
+  - 외부 브라우저 열기(`↗`)가 WinForms STA 스레드에서 OS 기본 웹 브라우저(`UseShellExecute` / `open`)를 직접 실행하도록 개선하고 URL 검증을 강화했습니다.
   - YouTube 자체 전체화면은 현재 모니터를 채우며, 전체화면 해제 시 SnapPlayer 창의 이전 크기와 위치로 돌아옵니다.
   - YouTube 와이드 모드에서 영상 양옆의 앰비언트 조명을 숨깁니다. 광고 브레이크 요청에는 파싱 가능한 빈 JSON을 반환해 본영상 시작이 빈 응답 오류로 지연되는 경로를 줄입니다.
   - 내장 YouTube에서 본영상 재생 정보와 초기 플레이어 설정의 광고 슬롯 및 광고 전용 요청을 필터링합니다. 재생기에 남은 광고는 건너뛰고, 버튼이 없는 경우 본영상과 분리된 광고 타임라인만 끝으로 이동합니다.

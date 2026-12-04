@@ -283,6 +283,32 @@ body.desktop-app .youtube-home-view {
   background: rgb(var(--accent-500-rgb) / 0.34);
 }
 
+.youtube-home-tools .youtube-home-adfilter.is-filter-on {
+  background: rgb(var(--green-500-rgb) / 0.16);
+  border-color: rgb(var(--green-400-rgb) / 0.62);
+  color: var(--green-200);
+  font-weight: 600;
+}
+
+.youtube-home-tools .youtube-home-adfilter.is-filter-on:hover:enabled {
+  background: rgb(var(--green-500-rgb) / 0.24);
+  border-color: rgb(var(--green-300-rgb) / 0.72);
+}
+
+.youtube-home-tools .youtube-home-adfilter.is-filter-off {
+  background: transparent;
+  border-color: var(--line-1);
+  color: var(--text-2);
+  opacity: 0.72;
+}
+
+.youtube-home-tools .youtube-home-adfilter.is-filter-off:hover:enabled {
+  opacity: 1;
+  background: var(--surface-3);
+  border-color: var(--line-2);
+  color: var(--gray-100);
+}
+
 .youtube-resume-btn {
   display: inline-flex;
   align-items: center;

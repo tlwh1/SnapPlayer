@@ -28,6 +28,9 @@
 
   let active = false;
   let pausedForBrowse = false;
+  let youtubeResumePromise = null;
+  let youtubeResumeToken = 0;
+  let syncInFlightPromise = null;
   let syncReqSeq = 0;
   let browserSessionGen = 0;
   let handoff = null;
@@ -124,7 +127,7 @@
     try {
       if (watchVideoId(state.liveVideoPath) === id && state.liveSessionId && !state.liveModelDirty && !state.liveStarting && !state.liveResolving) {
         handoff = null;
-        leave();
+        leave({ keepYoutubeResume: false });
         if (!snapshot.playing) document.getElementById("liveVideo")?.pause();
         jumpLiveVideoTo(snapshot.seconds, snapshot.playing);
         return;
@@ -133,6 +136,8 @@
       if (handoff !== attempt || !active) return;
       if (mediaMeta.is_live) throw new Error(tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다."));
       handoff = null;
+      youtubeResumeToken += 1;
+      youtubeResumePromise = null;
       const loading = loadAndStartLiveVideo(url, {
         forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, mediaMeta, youtubePlayback: snapshot,
       });
@@ -307,12 +312,16 @@
     if (adFilterBtn) {
       adFilterBtn.hidden = !isDesktopHomeSupported() || !watchVideoId(homeBrowser.url) || typeof homeBrowser.adFilterEnabled !== "boolean";
       adFilterBtn.disabled = !homeBrowser.ready || Boolean(handoff || returningToYoutube);
-      adFilterBtn.textContent = homeBrowser.adFilterEnabled
-        ? tr("yt.explore.adFilterRetry", "필터 끄기")
-        : tr("yt.explore.adFilterEnable", "필터 켜기");
-      adFilterBtn.title = homeBrowser.adFilterEnabled
-        ? tr("yt.explore.adFilterRetryTitle", "광고 필터를 끄고 새로고침")
-        : tr("yt.explore.adFilterEnableTitle", "광고 필터를 다시 켜고 새로고침");
+      const filterOn = Boolean(homeBrowser.adFilterEnabled);
+      adFilterBtn.classList?.toggle?.("is-filter-on", filterOn);
+      adFilterBtn.classList?.toggle?.("is-filter-off", !filterOn);
+      adFilterBtn.setAttribute?.("aria-pressed", filterOn ? "true" : "false");
+      adFilterBtn.textContent = filterOn
+        ? tr("yt.explore.adFilterRetry", "🛡 필터 ON")
+        : tr("yt.explore.adFilterEnable", "필터 OFF");
+      adFilterBtn.title = filterOn
+        ? tr("yt.explore.adFilterRetryTitle", "광고 필터 적용 중 · 클릭 시 필터 끄고 새로고침")
+        : tr("yt.explore.adFilterEnableTitle", "광고 필터 꺼짐 · 클릭 시 다시 켜고 새로고침");
     }
     if (extBtn) {
       const extBase = tr("yt.explore.homeOpenExternalTitle", "외부 브라우저에서 열기");
@@ -397,6 +406,7 @@
     const payloadKey = JSON.stringify(payload);
     if (forceVisible === null && homeBrowser.ready && payloadKey === lastSyncedHomePayload) {
       if (wantVisible && !hasOverlappingOverlay()) clearYoutubeHomeSnapshot();
+      syncInFlightPromise = null;
       return;
     }
     lastSyncedHomePayload = payloadKey;
@@ -405,7 +415,7 @@
     try {
       const ret = window.pywebview.api.sync_youtube_home_browser(payload);
       if (ret && typeof ret.then === "function") {
-        void ret
+        const tracked = ret
           .then((st) => {
             if (reqSeq !== syncReqSeq || reqGen !== browserSessionGen) return;
             applyHomeStatePayload(st);
@@ -417,10 +427,16 @@
           .catch(() => {
             lastSyncedHomePayload = "";
           });
-      } else if (wantVisible && !hasOverlappingOverlay()) {
+        syncInFlightPromise = tracked;
+        void tracked;
+        return;
+      }
+      syncInFlightPromise = null;
+      if (wantVisible && !hasOverlappingOverlay()) {
         clearYoutubeHomeSnapshot();
       }
     } catch {
+      syncInFlightPromise = null;
       lastSyncedHomePayload = "";
     }
   }
@@ -430,9 +446,13 @@
       leave({ resumePlayback: true });
       return;
     }
-    if (action === "open_external" && !isDesktopHomeSupported()) {
-      window.open(url || homeBrowser.url || "https://www.youtube.com/", "_blank", "noopener,noreferrer");
-      return;
+    if (action === "open_external") {
+      const targetUrl = url || homeBrowser.url || "https://www.youtube.com/";
+      if (!isDesktopHomeSupported()) {
+        window.open(targetUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
+      url = targetUrl;
     }
     if (!isDesktopHomeSupported()) return;
     const reqSeq = ++syncReqSeq;
@@ -453,6 +473,9 @@
 
   function enter({ url = "", pausePlayback = true } = {}) {
     if (!youtubeHomeView || !playerGrid) return false;
+    const pendingResumeCheck = !url && !returningToYoutube && !handoff ? youtubeResumePromise : null;
+    const resumeGen = ++youtubeResumeToken;
+    youtubeResumePromise = null;
     if (typeof closeAllToolbarDropdowns === "function") closeAllToolbarDropdowns();
     if (typeof state !== "undefined" && state.mode === "batch") {
       document.getElementById("tabPlayerBtn")?.click();
@@ -502,12 +525,26 @@
     if (url) {
       runYoutubeHomeCommand("navigate", url);
     }
-    requestAnimationFrame(() => syncYoutubeHomeBrowser());
+    requestAnimationFrame(() => {
+      syncYoutubeHomeBrowser();
+      const syncDone = syncInFlightPromise;
+      if (!pendingResumeCheck) return;
+      void Promise.all([Promise.resolve(pendingResumeCheck), Promise.resolve(syncDone)])
+        .then(([pauseInfo]) => {
+          if (!active || resumeGen !== youtubeResumeToken || handoff || returningToYoutube) return;
+          const targetId = String(pauseInfo?.id || "");
+          if (!pauseInfo?.pausedActive || !targetId || watchVideoId(homeBrowser.url) !== targetId) return;
+          void sendPlaybackCommand("resume", { id: targetId });
+        })
+        .catch(() => {});
+    });
     return true;
   }
 
-  function leave({ resumePlayback = false, cancelledRestore = returningToYoutube?.requestId } = {}) {
+  function leave({ resumePlayback = false, cancelledRestore = returningToYoutube?.requestId, keepYoutubeResume = true } = {}) {
     const pausing = active ? sendPlaybackCommand("pause", cancelledRestore ? { requestId: cancelledRestore } : null) : null;
+    youtubeResumeToken += 1;
+    youtubeResumePromise = (active && keepYoutubeResume && !cancelledRestore && !handoff) ? pausing : null;
     cancelHandoff(false);
     const resume = Boolean(resumePlayback && pausedForBrowse);
     pausedForBrowse = false;
