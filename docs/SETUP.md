@@ -1,6 +1,6 @@
 # Install SnapPlayer on Windows
 
-This guide covers installing, running, updating, and configuring SnapPlayer (`v0.5.3`) on Windows 10/11.  
+This guide covers installing, running, updating, and configuring SnapPlayer (`v0.5.4`) on Windows 10/11.  
 Language: [English README](../README.md) · [한국어 README](../README.ko.md) · [日本語 README](../README.ja.md) · [Download Latest ZIP](https://github.com/tlwh1/SnapPlayer/releases/latest)
 
 ---
@@ -46,11 +46,11 @@ py -3.12 -m venv .venv
 
 ## 3. Try in 1 Minute & Optional AI Model Bundles
 
-- **Try Before Downloading Models (`0 GB`)**: Before downloading local AI weights, drag and drop any local `.mp4`/`.mkv` with an existing `.srt` or `.smi` file next to it, or click **`YouTube Home`** (`YouTube 홈`) / paste a YouTube URL with official captions to try dual subtitle overlays, sentence-click seeking, inline translation editing, `A-B` shadowing, and `.srt`/`.smi`/`.substream.json` export right away.
+- **Try Before Downloading Models**. Open an `.mp4` or `.mkv` with a matching `.srt` or `.smi` file, or paste a YouTube URL with official captions into Player mode. You can try dual subtitles, sentence-click seeking, inline editing, and A–B shadowing before installing AI models.
 - **First-Run AI Model Setup**: With empty `data/models/`, SnapPlayer offers a **Model Bundle Onboarding** dialog (also reachable anytime via **More → Model management** / **더보기 → 모델 관리**):
   - **`standard` (Recommended, 10GB+ VRAM, ~11.75 GB)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `Qwen3-4B-Instruct` (summary sidecar), `Index-Translate 9B`.
   - **`lite` (4GB+ VRAM / Low-Spec, ~6.82 GB)**: `VoxLingua107 LID`, `Parakeet-TDT v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`.
-- Open **Settings (`Ctrl+,`) → Advanced → System information** (or **Program Info** / **프로그램 정보**) to verify CUDA availability, VRAM, FFmpeg readiness, app version (`v0.5.3`), and live UI/Server code revision.
+- Open **Settings (`Ctrl+,`) → Advanced → System information** (or **Program Info** / **프로그램 정보**) to verify CUDA availability, VRAM, FFmpeg readiness, app version (`v0.5.4`), and live UI/Server code revision.
 - Switch the UI language anytime under **Settings (`Ctrl+,`) → General → Language & Region** (`auto` / `한국어` / `English` / `日本語`), and choose your preferred startup view under **Settings (`Ctrl+,`) → General → Startup Screen** (**`Player Standby (Default)`** or **`YouTube Home Screen`**).
 - Model weights, SQLite caches, logs, and runtime binaries stay under `data/` (excluded from Git). Large local models can require several gigabytes of disk space.
 
@@ -65,12 +65,14 @@ py -3.12 -m venv .venv
 
 ---
 
-## 5. Inline YouTube Home & Startup Screen
+## 5. Switch Modes, Continue Playback, and Export
 
-SnapPlayer integrates a live embedded Edge WebView2 **YouTube Home** view (`youtube.com`) directly inside the main player stage (`#youtubeHomeView`):
-
-- Click the red YouTube icon in the top bar (or **`YouTube Home`** on the empty canvas) to browse your YouTube home feed, subscriptions, and search inside SnapPlayer.
-- Videos play directly inside the embedded YouTube player in a clean single-row top bar with built-in ad filtering and initial playback delay recovery (plus **`🛡 Filter ON`** / **`Filter OFF`** on watch pages), and automatically resume when switching back to YouTube after a temporary hop to Player mode. Click **`Continue with AI subtitles`** / **`Continue on YouTube`** to hand off playback position and play/pause state in either direction, or press **`Alt+←`** / mouse back to return to your preserved scroll position.
+- **Switch views** with **Player** or **YouTube** at the top left. Each view keeps its own video and position. In **YouTube**, Edge WebView2 handles the home feed, subscriptions, and search. Watch pages show **Filter ON** or **Filter OFF**.
+- **Continue the same video** with **Continue with AI subtitles** in YouTube mode or **Continue on YouTube** in Player mode. On standard videos, both controls sit immediately left of the fullscreen button. In Shorts, the blue icon appears in the action column to the right of the video. These actions transfer the video, playback position, and play/pause state. When continuing with AI subtitles, YouTube keeps playing until the Player is ready at the matching position. Playback starts with the original audio. Captions, dubbing, and vocal removal join as they become available. The buttons appear for supported YouTube videos. In a narrow video, the button displays only its icon. If YouTube uses a different control layout, the button sits just above the lower-right controls. When SnapPlayer cannot place the control inside the video, it appears beside the title in the top bar. Use `Alt+←` or the mouse Back button to return to your previous YouTube browsing position.
+- **Subtitle size** uses one setting across the default window, resized and maximized windows, Wide, and Full Screen. The text grows with the height of the displayed image, with a minimum and maximum size. Subtitle position can still be adjusted independently in Full Screen.
+- **Wheel volume** works over the video in Player mode. Scroll over subtitle text on the video to resize it, over playback speed to adjust speed, or over the transcript panel to browse lines. The embedded YouTube page keeps its normal scrolling.
+- **Video actions** are available by right-clicking the video in Player mode or focusing the video and pressing `Shift+F10`. Use the menu for Picture-in-Picture, copying a YouTube link at the current position, copying an active subtitle, or replaying the active line. `P` also toggles Picture-in-Picture.
+- **Reprocess or export subtitles** from **More** in Player mode. Choose **Reprocess subtitles…** to open the reprocessing dialog. Under **Export**, choose `.SMI`, `.SRT`, or lossless video muxing. Open **More → Downloads & Exports** to see queued jobs and results, open saved files' folders in the desktop app, or download files in the browser.
 - Signing in directly on `youtube.com` inside the app stores your browser session locally under `data/webview_profile/` (with automatic password/2FA fallback so Windows Hello passkey dialogs do not interrupt login). Clear `data/webview_profile/` anytime to reset the session.
 - Under **Settings (`Ctrl+,`) → General → Startup Screen**, choose whether the app opens on **`Player Standby (Default)`** or **`YouTube Home Screen`**.
 

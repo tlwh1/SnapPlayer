@@ -5,6 +5,32 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## [0.5.4] - 2026-12-05
+
+### 추가 · 개선 (Added & Improved)
+- **YouTube ↔ 플레이어 양방향 이어보기 고도화** ([`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/modules/bgm-preserver.js`](ui/modules/bgm-preserver.js), [`desktop_app.py`](desktop_app.py), [`api/routers/media.py`](api/routers/media.py), [`api/routers/player.py`](api/routers/player.py)):
+  - YouTube에서 **AI 자막으로 이어보기**를 누르면 버튼 옆에 준비, 영상·소리 로딩, 재생 위치 맞추기 상태를 표시합니다. 준비 중에도 YouTube에서 시청할 수 있고 같은 버튼으로 취소할 수 있습니다.
+  - 일반 플레이어는 현재 시점을 재생할 수 있을 때 화면과 소리를 넘겨받습니다. 보컬 제거를 켜면 첫 반주가 준비될 때까지 원음이 재생되고, 반주로 전환한 뒤에는 더빙이 비는 구간에도 보컬 제거가 유지됩니다. 이어보기에 실패하면 YouTube 재생을 유지합니다.
+  - 이어보기 직후 화면에 표시된 재생 위치부터 짧은 구간을 먼저 자막 처리하고, 준비 중 표시에도 자막 작업 시작 시각을 보여줍니다.
+  - YouTube 쇼츠 조작 버튼 열에 파란 이어보기 아이콘을 추가했습니다. 일반 플레이어로 옮길 때 재생 위치를 전달하고, YouTube로 돌아갈 때는 같은 쇼츠를 엽니다.
+  - YouTube 조작부 구조가 다르면 이어보기를 영상 오른쪽 하단의 조작부 위에 표시하고, 영상 안에 버튼을 표시하지 못하면 상단 영상 제목 옆에서 같은 기능을 사용할 수 있습니다.
+- **플레이어 조작 · 우클릭 메뉴 · 처리바 · 자막 크기 통일** ([`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`ui/style.css`](ui/style.css), [`ui/locales/ko.js`](ui/locales/ko.js), [`ui/locales/en.js`](ui/locales/en.js), [`ui/locales/ja.js`](ui/locales/ja.js)):
+  - 좌상단 **플레이어**·**YouTube**로 각 모드의 시청 화면에 돌아갑니다. 영상과 재생 위치는 두 모드의 영상 하단에서 **AI 자막으로 이어보기** 또는 **YouTube에서 이어보기**로 전달합니다. 두 버튼은 전체화면 왼쪽에 있습니다.
+  - 재생 위치는 회색으로, 자막이 준비된 실제 구간은 파란색으로 표시합니다. 현재 위치 마커는 처리바 위에 표시하고 마우스를 올리면 해당 위치의 자막 처리 상태를 볼 수 있습니다.
+  - 일반 플레이어에서 영상 위로 마우스 휠을 돌리면 볼륨이 조절됩니다. 자막과 배속 버튼의 휠 동작과 자막 패널 스크롤은 그대로 사용할 수 있습니다.
+  - 일반 플레이어 영상 우클릭 메뉴(`#liveVideoContextMenu` · `Shift+F10`)에서 작은 창(PiP), 현재 시점 링크 복사, 현재 자막 복사, 문장 다시 듣기를 사용할 수 있습니다.
+  - **더보기**에 자막 재작업, 자막 저장, 영상 병합과 다운로드 목록을 모았습니다. 번역 버튼에는 언어 쌍을 표시하고, 자막 작업 중에는 상단에서 중단할 수 있습니다.
+  - 기본 창, 크기 조절·최대화, 와이드, 전체화면에서 자막 크기 설정을 공유합니다. 자막은 검은 여백을 제외한 실제 영상 높이에 맞춰 완만하게 커집니다.
+  - 자막 패널 구분선과 여백을 절반으로 줄이고 드래그 영역은 유지했으며, 조작부 글자 크기와 강조를 정리해 YouTube 필터가 켜지면 녹색 점을 표시하고 자막 피드에서는 현재 줄과 포커스가 있는 줄의 편집 도구를 강조합니다.
+
+### 수정 (Fixed)
+- **로컬 재생 준비·포커스 테두리 및 UI 계약 테스트 동기화** ([`ui/app.js`](ui/app.js), [`ui/style.css`](ui/style.css), [`tests/test_server_api.py`](tests/test_server_api.py)):
+  - 로컬 파일을 열면 영상이 준비되는 대로 재생하며 미리보기 준비가 늦어도 재생 요청을 유지하고, 더빙 준비 중에는 원래 영상부터 재생합니다.
+  - YouTube처럼 영상과 오디오를 따로 불러올 때 볼륨 조절부 전체에 표시되던 파란 테두리를 없앴습니다.
+  - PiP 우클릭 메뉴(`#livePipMenuBtn`) 및 `<video id="liveVideo">` `tabindex="0"` 전환에 맞춰 [`tests/test_server_api.py`](tests/test_server_api.py) 계약을 동기화했습니다.
+
+---
+
 ## [0.5.3] - 2026-12-03
 
 ### 추가 · 개선 (Added & Improved)

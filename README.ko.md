@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.3 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
+**v0.5.4 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -45,7 +45,7 @@ cd SnapPlayer
 - **로컬 AI 모델 번들 (`더보기 → 모델 관리`)**:
   - **`경량 AI 패키지 (Lite · ~6.82 GB, 4GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`
   - **`표준 AI 패키지 (Standard · ~11.75 GB, 10GB+ VRAM)`**: 위 구성 + `Qwen3-4B-Instruct` 요약 사이드카 + `Index-Translate 9B`
-- **UI 언어 및 시작 화면 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반**에서 UI 언어(`auto`·한국어·English·日本語)와 **시작 화면**(`플레이어 대기 화면` / `YouTube 홈`)을 선택하고, **프로그램 정보** 탭에서 앱 버전(`v0.5.3`)과 GPU/런타임 상태를 다국어로 확인합니다.
+- **UI 언어 및 시작 화면 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반**에서 UI 언어(`auto`·한국어·English·日本語)와 **시작 화면**(`플레이어 대기 화면` / `YouTube 홈`)을 선택하고, **프로그램 정보** 탭에서 앱 버전(`v0.5.4`)과 GPU/런타임 상태를 다국어로 확인합니다.
 
 ---
 
@@ -77,17 +77,18 @@ cd SnapPlayer
 
 ### 2. 자막 품질 고도화 · 실시간 교정 · 포터블 백업
 - **4단계 자막 정밀화 & 도메인·음성 혼입 교정**: 메타데이터 기반 핫워드 자동 시딩(`metadata_context.py`), 미완결 절 합본 투영(`clause_projection.py`), 천문·행성(`Neptune→해왕성` 등)·과학·사진/삼각대 도메인 교정과 **한글+영문 소문자 BPE 혼입(`mixed_script_bleed`)** · Whisper 분절 복구를 포함한 **Selective Quality Gate**(`quality_gate.py`) + 자동 용어집(`auto_glossary`), 참고 자막·발화 속도 기반 자동 말투 일관화(`register_policy.py`)를 적용합니다.
-- **비파괴 편집·백업·내보내기**: 오른쪽 자막 피드 클릭 시 즉시 시크·인라인 편집 가능하며, SQLite(`data/session_states.db`) + 영상 폴더 동반 `.substream.json`에 리비전 보호와 함께 저장됩니다. `.srt`/`.smi` 내보내기 및 FFmpeg 무손실 MP4/MKV 병합을 지원합니다.
+- **비파괴 편집·백업·내보내기**. 오른쪽 자막 피드에서 재생 위치를 이동하거나 문장을 교정할 수 있습니다. 교정본은 SQLite(`data/session_states.db`)와 영상 폴더의 `.substream.json`에 저장됩니다. **더보기 → 내보내기**에서 `.srt`·`.smi` 저장이나 영상과 자막의 무손실 병합을 시작하고, **더보기 → 다운로드 · 내보내기**에서 작업 상태와 결과를 확인합니다.
 
 ### 3. 실시간 선행 자막 · 유튜브 `hls.js` · 클립보드 감지 · 인라인 YouTube 홈
-- **3분 선행 버퍼(`lookahead_3m`) / 전체(`full`) & 3색 타임라인**: 시청 위치 앞 3분 우선 처리 및 백그라운드 전체 완성.
+- **자막 처리바**. 일반 플레이어는 현재 재생 위치 앞의 자막을 먼저 처리하고, 남은 구간은 백그라운드에서 채웁니다. 파란색은 자막이 준비된 구간, 초록색은 처리 중인 구간입니다. 회색은 재생 위치를 나타냅니다. 처리바에 마우스를 올리면 해당 시점의 자막 상태를 볼 수 있습니다.
 - **유튜브 `hls.js`, 공식 더빙·자막 감지 & 클립보드 즉시 알림**:
   - 원어/목표 언어 다국어 공식 더빙 및 유튜버 제작 자막이 있으면 **미처리 공식 재생 / 공식 더빙 + AI 자막 / 앱 직접 AI 생성** 선택창을 제공하며, 공식 더빙 선택 시 일반 자막 → 자동 생성 자막 폴백을 지원합니다.
-  - **인라인 `YouTube 홈 ↔ 자막 플레이어` 1줄 통합 스테이지**: 내장 Edge WebView2가 로컬 `data/webview_profile/` 로그인 세션과 함께 1줄 통합 상단 바(`#youtubeHomeBar`) 아래에서 실제 `youtube.com` 홈·구독·검색 화면과 자체 플레이어 재생을 한 창에 제공하며(패스키 오류 방지 비밀번호/2FA 폴백, 광고 필터·초기 재생 지연 복구·`🛡 필터 ON`/`필터 OFF` 상태 토글, 플레이어 전환 후 복귀 시 자동 이어재생, 기본 브라우저 외부 열기 적용), **`AI 자막으로 이어보기`** ↔ **`YouTube에서 이어보기`**로 재생 위치와 재생·일시정지 상태를 양방향으로 이어받거나 `Alt+←`·마우스 뒤로가기로 직전 스크롤 위치에 복귀합니다. 백그라운드 클립보드 YouTube URL 복사 시에는 `oEmbed` + 썸네일 팝업(`재생` / `무시`)을 띄워 줍니다(설정에서 끄기 시 무네트워크 로컬 배지 유지).
+  - **플레이어와 YouTube 모드 전환**. 좌상단의 **플레이어** 또는 **YouTube**를 눌러 각 모드에서 보던 화면으로 돌아갑니다. 현재 영상과 재생 위치를 넘기려면 영상 하단의 **AI 자막으로 이어보기** 또는 **YouTube에서 이어보기**를 누릅니다. 쇼츠에서는 영상 옆 조작 버튼 열에 파란 이어보기 아이콘이 있습니다. 전환 준비 중에도 YouTube 재생은 계속되며, 대기 안내를 누르면 취소할 수 있습니다. 일반 플레이어에서는 영상 우클릭으로 작은 창(PiP), 현재 시점 링크 복사, 자막 복사, 문장 다시 듣기에 접근할 수 있습니다.
+  - **내장 YouTube와 클립보드**. Edge WebView2에서 YouTube 홈·구독·검색을 이용하고, 시청 페이지에서 **필터 ON / 필터 OFF**를 바꿀 수 있습니다. 로그인 세션은 로컬 `data/webview_profile/`에 저장됩니다. YouTube 링크를 복사하면 **재생** 또는 **무시**를 선택하는 팝업을 띄울 수 있습니다.
 
 ### 4. 한국어 AI 더빙(TTS) · 배경음(BGM) 보존 · 화자 분리
 - **5중 TTS & 상시 등시성·폐루프 발화 제어**: `Supertonic-3` (CPU ONNX), `Edge-TTS`, `Qwen3-TTS 0.6B`(원음 클론 포함), `IndexTTS 2.5`를 2열 성우·배속 팝오버에서 바로 전환하며, 적응형 버퍼 안정화 · 폐루프 재압축 · 벡터 WSOLA 등시성 싱크 보정이 기본 상시 동작합니다.
-- **0ms + HTDemucs v4 (20× 실시간) BGM 보존**: 토글 즉시 WebAudio 3밴드 필터가 보컬을 낮추고, 백그라운드에서 `HTDemucs v4`가 롤링 분리 스템을 생성해 더블 버퍼로 무중단 승격합니다.
+- **보컬 제거와 배경음 보존**. 분리된 반주가 준비되면 더빙이 쉬는 구간에도 반주를 계속 재생합니다. YouTube에서 이어보기로 들어올 때는 첫 반주가 준비될 때까지 원음을 재생합니다. 이후 현재 위치의 반주를 불러오는 동안에는 Web Audio 필터로 보컬을 줄입니다.
 - **ArrivalOrderSpeakerCache & 천체·고유명사 TTS 발음 정규화**: 청크 경계·스킵 구간에서도 `CAM++` 선비교로 남/여 성우를 일관 매칭하며, 통합 사전(`data/lexicon.db`) · 감탄사(`Mm-hmm→음...` 장음화) · 행성/천체 영숫자 기호(`184JF→일팔사제이에프` 등) 읽기 규칙으로 어색한 발음을 자동 교정합니다.
 
 ### 5. 키프레임 OCR/VLM 맥락 추출 · 30fps 하드섭 OCR · 사전/단어장
@@ -124,6 +125,7 @@ cd SnapPlayer
 ### 주요 단축키
 - **`Ctrl + ,`** / **`?`**: 환경 설정 모달 / 단축키 안내 열기 (검색·카테고리 필터 지원)
 - **`Space` / `K`**: 재생·일시정지 · **`←` / `→` (`J` / `L`)**: 5초(10초) 이동 · **`↑` / `↓` / `M`**: 음량 5% / 음소거
+- 일반 플레이어에서는 영상 위나 볼륨 조절부에서 마우스 휠로 음량을 조절할 수 있습니다.
 - **`F` / `마우스 휠 클릭`** / **`T` / `P`**: 전체화면 / 와이드 모드 / PiP
 - **`C` / `B` / `D` / `V`**: 자막 토글 / 자막 모드 순환 / AI 더빙 토글 / 보컬 제거 토글
 - **`Z` / `X` / `S`** · **`/`**: 배속 -0.1x / +0.1x / 1.0x 초기화 · 자막 피드 검색
@@ -145,7 +147,7 @@ cd SnapPlayer
 $env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 Get-ChildItem -Path ui -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
-.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.5.3-win64-src.zip
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.5.4-win64-src.zip
 ```
 
 ## 라이선스 및 상용 이용

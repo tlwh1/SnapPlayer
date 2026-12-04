@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.3 · Created by SnapSketch** · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
+**v0.5.4 · Created by SnapSketch** · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Download%20ZIP)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -26,10 +26,11 @@
 Most tools stop at exporting a static `.srt` file. **SnapPlayer keeps watching, fixing, listening, and exporting in one desktop window:**
 
 - **Watch & Navigate by Sentence**: Bilingual/monolingual subtitle overlays (`C` / `B`), unified 2-row responsive player deck (stays strictly 2 rows down to minimum window width with prioritized channel metadata), window drag-to-move directly from the video or empty canvas outside fullscreen, mouse-only fullscreen HUD reveal (keyboard shortcuts stay unobtrusive), floating fullscreen sidebar, middle-click fullscreen toggle, `A-B` shadowing loops (`[`/`]`/`N`), `Z`/`X`/`S` speed hotkeys, and persistent chapter timelines.
-- **Edit Inline While Watching**: Fix a mistranslation or speaker tag right in the transcript panel with domain-aware terminology (astronomy, science, camera gear), Whisper split-token repair, mixed-script BPE bleed guards, and live cache sanitization. Edits save immediately to SQLite plus a portable `.substream.json` sidecar next to your video, and export cleanly to `.srt`, `.smi`, or lossless muxed `.mp4`/`.mkv`.
+- **Edit Inline While Watching**: Fix a mistranslation or speaker tag right in the transcript panel with domain-aware terminology (astronomy, science, camera gear), Whisper split-token repair, mixed-script BPE bleed guards, and live cache sanitization. Edits save immediately to SQLite plus a portable `.substream.json` sidecar next to your video. Use **More → Export** to save `.srt` or `.smi` subtitles or mux them into an `.mp4`/`.mkv` without re-encoding.
 - **Listen with AI Dubbing + Original BGM**: Turn on local Korean TTS dubbing (`Supertonic-3` CPU ONNX, `Edge-TTS`, `Qwen3-TTS`, or `IndexTTS 2.5`) backed by always-on adaptive buffer stabilization, closed-loop slot compression, WSOLA isochronous timing, alphanumeric designation spelling (`184JF` → Korean letter reading), and real-time WebAudio / `HTDemucs v4` BGM preservation.
 - **Extract Hard-Coded Subtitles (30fps OCR)**: Turn burned-in video subtitles into dual-language `.smi` (`KRCC`+`ENCC`) or `.srt` tracks using local `RapidOCR` or a VLM endpoint.
-- **Inline YouTube Home & Clipboard Links**: Browse and watch `youtube.com` directly inside the main player stage under a unified single-row toolbar (embedded Edge WebView2 sharing your local `data/webview_profile/` login session with password/2FA fallback, built-in ad filtering with initial playback delay recovery, **`🛡 Filter ON`** / **`Filter OFF`** status badge, automatic resume when returning to YouTube, and default web browser launch)—hand off playback position in either direction via **`Continue with AI subtitles`** / **`Continue on YouTube`** to stream with official creator captions/dubbed tracks (`D`/`V` hotkeys for AI dubbing & vocal separation), press `Alt+←` or mouse back to return to your scroll position, choose **`Startup Screen`** (`Player` or `YouTube Home`) in Settings, and get optional wait-until-ready clipboard URL popups (`Play` / `Dismiss`).
+- **Player and YouTube modes**. Use **Player** and **YouTube** at the top left to return to what you were watching in each view. To transfer the video and playback position, use **Continue with AI subtitles** or **Continue on YouTube** near the fullscreen button. For Shorts, use the blue icon alongside the video controls. YouTube keeps playing during preparation, and you can click the status message to cancel. Right-click a video in Player to open Picture-in-Picture, copy the current timestamp link or subtitle, or replay the current line. The embedded Edge WebView2 view supports YouTube browsing, local sign-in, and **Filter ON / Filter OFF** on watch pages. Copying a YouTube link can open a playback prompt with **Play** and **Dismiss**.
+- **Playback controls**. In Player, scroll over the video or volume control to change the volume. On the timeline, blue marks subtitle-ready ranges, green marks the range being processed, and gray shows playback progress. Hover over the timeline to check the subtitle status at a specific time.
 
 <details>
 <summary><strong>Preview More Screens (Quick Profile · Settings · AI Dubbing · Saved Jobs)</strong></summary>
@@ -103,7 +104,7 @@ Model weights, SQLite caches, WebView2 browser profile (`data/webview_profile/`)
 | Document | Audience | Summary |
 | :--- | :--- | :--- |
 | [Windows Setup Guide](docs/SETUP.md) | Users · Developers | Prerequisites, ZIP & manual install, first-run model bundles, inline YouTube Home, `--refresh` workflow |
-| [Changelog](CHANGELOG.md) | All | Version history and release notes (`v0.5.3`) |
+| [Changelog](CHANGELOG.md) | All | Version history and release notes (`v0.5.4`) |
 | [Third-Party Notices](THIRD_PARTY_NOTICES.md) | Legal · Distribution | Licenses for bundled assets in `ui/vendor/` and upstream runtime components |
 | [Architecture Guide](https://github.com/tlwh1/SnapPlayer/blob/main/docs/ARCHITECTURE.md) | Contributors · Architects | 5-layer architecture, End-to-End AI pipeline, ABC extension contracts, VRAM budget matrix |
 | [Maintenance Handbook](https://github.com/tlwh1/SnapPlayer/blob/main/docs/MAINTENANCE.md) | Maintainers | Quality rules, option checklist, cross-locale/offline CI guards, troubleshooting |

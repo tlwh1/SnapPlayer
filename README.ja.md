@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.3 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
+**v0.5.4 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20Download)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -19,10 +19,12 @@
 
 ## 主なできること
 
-- **再生しながら字幕を確認・その場で修正**: 対訳／単一字幕オーバーレイ、非フルスクリーン時の映像・キャンバスドラッグによるウィンドウ移動、キーボード操作を邪魔しないマウス専用フルスクリーン HUD、最小幅対応の 2 段デッキ、`A-B` シャドーイング、SQLite + `.substream.json` 保存と `.srt`/`.smi`/無劣化 MP4 マージ書き出しに対応します。
+- **再生しながら字幕を確認・その場で修正**: 対訳／単一字幕オーバーレイ、非フルスクリーン時の映像・キャンバスドラッグによるウィンドウ移動、キーボード操作を邪魔しないマウス専用フルスクリーン HUD、最小幅対応の 2 段デッキ、`A-B` シャドーイング、SQLite と `.substream.json` への保存に対応します。**その他 → 書き出し**から `.srt`・`.smi` の保存や、再エンコードなしの MP4／MKV への字幕結合ができます。
 - **ローカル AI 音声認識 & 文脈翻訳**: `Parakeet-TDT v3`（VRAM 不要 ONNX）、`Faster-Whisper Large-v3`、`Qwen3-ASR`、`CrisperWhisper 2.0`、`Moonshine v2` とローカル GGUF 翻訳（`Index-Translate-9B`、`Gemma-3 12B`、`TranslateGemma E2B`）を組み合わせ、専門用語・BPE 文字混入ガードで品質を安定化します。
 - **AI 音声吹き替え & BGM 保持**: `Supertonic-3`・`Edge-TTS`・`Qwen3-TTS 0.6B`・`IndexTTS 2.5` に加え、常時有効な適応制御・閉ループ圧縮・WSOLA 等時性調整、天体符号などの英数字 TTS 読み補正、`HTDemucs v4`（20× 高速分離）による BGM 保持と `CAM++`/`w2v2-L` 話者性別マッチングを備えます。
-- **インライン `YouTube ホーム ↔ プレーヤー` & クリップボード連携・ハードサブ OCR**: 内蔵 Edge WebView2（ローカル `data/webview_profile/` ログイン保持、1行統合ツールバー、内蔵広告フィルタ・初期再生遅延リカバリ・**`🛡 フィルタON`** / **`フィルタOFF`** 状態表示、モード往復時の自動再生再開、既定ブラウザ起動対応）で `youtube.com` の閲覧から再生までシームレスに行え、**`AI字幕で続きを見る`** ↔ **`YouTubeで続きを見る`** で再生位置を双方向に引き継ぎ、`Alt+←`/マウス戻るボタンで直前のスクロール位置へ復帰します。また 30fps ハードサブ OCR 抽出（`.smi` / `.srt`）、コピーした YouTube URL のサムネイル付きポップアップ（`再生` / `無視`）、公式吹き替え＋字幕選択、`hls.js` ストリーミング、起動画面・UI言語設定（`日本語` / `한국어` / `English`）に対応します。
+- **プレーヤーと YouTube の切り替え**。左上の **プレーヤー** と **YouTube** で、それぞれの視聴画面に戻れます。動画と再生位置を引き継ぐには、全画面ボタンの近くにある **AI字幕で続きを見る** または **YouTube で続きを見る** を選びます。ショート動画では映像の横にある青いアイコンを使います。切り替えの準備中も YouTube は再生を続け、案内をクリックするとキャンセルできます。プレーヤーでは動画を右クリックして、小窓（PiP）、現在の時点のリンクや字幕のコピー、台詞の再生を選べます。
+- **再生操作**。プレーヤーの動画上や音量コントロール上でホイールを回すと音量を調整できます。タイムラインの青は字幕の準備が済んだ区間、緑は処理中の区間、グレーは再生の進み具合を示します。カーソルを合わせると、その位置の字幕処理状況を確認できます。
+- **内蔵 YouTube、クリップボード、ハードサブ OCR**。Edge WebView2 で YouTube を閲覧でき、視聴ページで **フィルタON / フィルタOFF** を切り替えられます。ログイン状態は `data/webview_profile/` に保存されます。YouTube リンクのコピー時には **再生** ／ **無視** の確認を表示でき、30fps のハードサブ抽出（`.smi`・`.srt`）にも対応します。
 
 ## クイックスタート (Windows 10 / 11)
 
