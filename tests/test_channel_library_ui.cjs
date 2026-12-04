@@ -93,6 +93,8 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
 
   for (const id of [
     "youtubeHomeView",
+    "playerWorkspace",
+    "youtubeHomeBar",
     "playerGrid",
     "liveMediaMetaAvatar",
     "liveMediaMetaText",
@@ -122,6 +124,8 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
   openExploreBtn._registry = { span: [openExploreLabel] };
 
   const youtubeHomeView = elementsById.get("youtubeHomeView");
+  const playerWorkspace = elementsById.get("playerWorkspace");
+  const youtubeHomeBar = elementsById.get("youtubeHomeBar");
   const homeStage = makeNode("div");
   homeStage.getBoundingClientRect = () => ({ left: 40, top: 96, width: 922, height: 612 });
   homeStage.clientLeft = 1;
@@ -134,7 +138,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
   const homeTipEl = makeNode("span");
   const homeFallback = makeNode("div");
   const homeFallbackMsg = makeNode("p");
-  const homeActionButtons = ["player", "back", "forward", "reload", "home", "subscriptions", "open_external", "toggle_ad_filter"].map((act) => {
+  const homeActionButtons = ["player", "back", "forward", "reload", "home", "open_external", "toggle_ad_filter"].map((act) => {
     const b = makeNode("button");
     b.setAttribute("data-home-action", act);
     return b;
@@ -144,15 +148,18 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     ".youtube-home-fallback": [homeFallback],
     "[data-home-fallback-msg]": [homeFallbackMsg],
   };
-  youtubeHomeView._registry = {
-    "[data-home-url]": [homeUrlEl],
+  youtubeHomeBar._registry = {
     ".youtube-home-tip": [homeTipEl],
-    ".youtube-home-stage": [homeStage],
-    "[data-home-action]": homeActionButtons,
-    '[data-home-action="player"]': [homeActionButtons[0]],
+    "[data-home-action]": homeActionButtons.slice(1),
     '[data-home-action="back"]': [homeActionButtons[1]],
     '[data-home-action="forward"]': [homeActionButtons[2]],
-    '[data-home-action="toggle_ad_filter"]': [homeActionButtons.at(-1)],
+    '[data-home-action="open_external"]': [homeActionButtons[5]],
+    '[data-home-action="toggle_ad_filter"]': [homeActionButtons[6]],
+  };
+  youtubeHomeView._registry = {
+    ".youtube-home-stage": [homeStage],
+    "[data-home-action]": [homeActionButtons[0]],
+    '[data-home-action="player"]': [homeActionButtons[0]],
   };
 
   let profileMenu = null;
@@ -235,6 +242,8 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
   return {
     elementsById,
     youtubeHomeView,
+    playerWorkspace,
+    youtubeHomeBar,
     playerGrid: elementsById.get("playerGrid"),
     openExploreBtn,
     openExploreLabel,
@@ -433,7 +442,9 @@ test("a delayed native navigation update leaves the active video handoff intact"
   const opening = h.elementsById.get("resumeInSnapPlayerBtn").listeners.get("click")[0]();
   await new Promise((resolve) => setImmediate(resolve));
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 2, url: "https://www.youtube.com/watch?v=older123456" });
-  assert.equal(h.homeUrlEl.textContent, url);
+  const extBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "open_external");
+  assert.ok(h.homeTipEl.title.includes(url));
+  assert.ok(extBtn.title.includes(url));
   assert.match(h.homeTipEl.textContent, /11에서/);
   finishMetadata({ title: "Current" });
   await opening;
@@ -729,11 +740,11 @@ test("YouTube watch offers an unfiltered reload and reports the active filter mo
   const retry = h.homeActionButtons.find((button) => button.dataset.homeAction === "toggle_ad_filter");
   assert.equal(retry.hidden, false);
   assert.equal(retry.disabled, false);
-  assert.equal(retry.textContent, "필터 없이 다시 시도");
+  assert.equal(retry.textContent, "필터 끄기");
   retry.onclick();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, ["toggle_ad_filter"]);
-  assert.equal(retry.textContent, "광고 필터 다시 켜기");
+  assert.equal(retry.textContent, "필터 켜기");
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ ...browser, revision: 3, url: "https://www.youtube.com/" });
   assert.equal(retry.hidden, true);
 });
@@ -1023,7 +1034,9 @@ test("youtube home guards stale async syncs, hides handoff when closed, uses loc
   });
   await slowP;
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(h.homeUrlEl.textContent, "https://www.youtube.com/results?search_query=latest");
+  const extBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "open_external");
+  assert.ok(h.homeTipEl.title.includes("https://www.youtube.com/results?search_query=latest"));
+  assert.ok(extBtn.title.includes("https://www.youtube.com/results?search_query=latest"));
 
   // 4) Late navigation updates cannot offer a handoff on the closed surface.
   h.sandboxWindow.__snapYoutubeHome.leave({ resumePlayback: false });
@@ -1350,7 +1363,7 @@ test("YouTube recovers immediately from SABR initial buffering stall without aff
   const afterOkSerialized = JSON.parse(vm.runInContext("JSON.stringify", h.context)(reqBody));
   assert.equal("params" in afterOkSerialized, false);
 
-  // 2) Guards: live stream, LOGIN_REQUIRED, SSAP AD, already-playing resolution, Premium, and unfiltered retry
+  // Guards: live stream, LOGIN_REQUIRED, SSAP AD, already-playing resolution, Premium, and unfiltered retry
   for (const setup of [
     () => { const x = createHarness(); x.setResp({ videoDetails: { videoId: "abc12345678", isLive: true }, playabilityStatus: { status: "OK" } }); return x; },
     () => { const x = createHarness(); x.setResp({ videoDetails: { videoId: "abc12345678" }, playabilityStatus: { status: "LOGIN_REQUIRED" } }); return x; },
@@ -1363,4 +1376,91 @@ test("YouTube recovers immediately from SABR initial buffering stall without aff
     g.triggerSnackbar();
     assert.equal(g.loadCalls.length, 0);
   }
+});
+
+test("single-row YouTube mode toggles workspace class, handles player overlay handoff requests, and injects .ytp-right-controls button", async () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
+
+  // 1) UI single-row workspace class and __snapYoutubeHandoffRequest
+  const h = loadInlineYoutubeHarness({
+    pywebviewApi: {
+      async get_youtube_home_state() {
+        return { supported: true, ready: true, visible: true, loggedIn: true, url: "https://www.youtube.com/watch?v=abc12345678", title: "Demo Video - YouTube" };
+      },
+      async sync_youtube_home_browser() {
+        return { supported: true, ready: true, visible: true, loggedIn: true, url: "https://www.youtube.com/watch?v=abc12345678", title: "Demo Video - YouTube" };
+      },
+      async youtube_home_playback(action) {
+        if (action === "capture") return { id: "abc12345678", seconds: 19, playing: true };
+        return true;
+      },
+    },
+    resolveMetadata: async () => ({ title: "Demo Video", is_live: false }),
+  });
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), true);
+  assert.equal(h.homeTipEl.textContent, "Demo Video");
+
+  assert.equal(h.sandboxWindow.__snapYoutubeHandoffRequest({ id: "wrong123456" }), false);
+  assert.equal(h.sandboxWindow.__snapYoutubeHandoffRequest({ id: "abc12345678" }), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.playedPaths.length, 1);
+  assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), false);
+
+  // 2) Injected .ytp-right-controls overlay button sends handoff_to_player and hides on ads/live/home
+  const controlsChildren = [];
+  const controls = {
+    tagName: "DIV",
+    prepend(node) { controlsChildren.unshift(node); },
+    contains(node) { return controlsChildren.includes(node); },
+  };
+  const adClasses = new Set();
+  let isLive = false;
+  const player = {
+    classList: { contains: (name) => adClasses.has(name) || (isLive && name === "ytp-live") },
+    querySelector: (sel) => (sel === ".ytp-right-controls" ? controls : null),
+    querySelectorAll: () => [],
+    getVideoData: () => ({ video_id: "abc12345678", isLive }),
+  };
+  const messages = [];
+  const listeners = new Map();
+  const loc = new URL("https://www.youtube.com/watch?v=abc12345678");
+  vm.runInNewContext(script, {
+    window: {
+      __snapYoutubeDisableAdFilter: true,
+      addEventListener(name, fn) { listeners.set(name, [...(listeners.get(name) || []), fn]); },
+      chrome: { webview: { postMessage(msg) { messages.push(msg); } } },
+    },
+    location: loc,
+    document: {
+      readyState: "complete",
+      documentElement: { lang: "ko" },
+      head: { appendChild() {} },
+      createElement: (tag) => makeNode(tag),
+      getElementById: (id) => (id === "movie_player" ? player : null),
+      addEventListener(name, fn) { listeners.set(name, [...(listeners.get(name) || []), fn]); },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    sessionStorage: { getItem: () => null },
+    setTimeout: () => 0, clearTimeout() {}, URLSearchParams, URL,
+  });
+
+  const btn = controlsChildren[0];
+  assert.ok(btn);
+  assert.equal(btn.hidden, false);
+  assert.equal(btn.children[1].textContent, "AI 자막");
+  btn.listeners.get("click")[0]({ preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual({ ...messages.at(-1) }, { type: "handoff_to_player", id: "abc12345678" });
+
+  adClasses.add("ad-showing");
+  for (const fn of listeners.get("play") || []) fn();
+  assert.equal(btn.hidden, true);
+  adClasses.clear();
+  isLive = true;
+  for (const fn of listeners.get("yt-navigate-finish") || []) fn();
+  assert.equal(btn.hidden, true);
 });

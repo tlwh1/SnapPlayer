@@ -339,6 +339,7 @@ _YT_HOME_INJECT_JS = r"""
     const isShowingAd = (player) => Boolean(
       player?.classList.contains("ad-showing") || player?.classList.contains("ad-interrupting")
     );
+    let syncHandoffButton = () => {};
 
     const playerAdKeys = ["adPlacements", "playerAds", "adSlots"];
     const playerEnvelopeKeys = [
@@ -1005,8 +1006,10 @@ _YT_HOME_INJECT_JS = r"""
 
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", hideTheaterAmbientLight, { once: true });
+      document.addEventListener("DOMContentLoaded", installPlayerHandoffButton, { once: true });
     } else if (document.head) {
       hideTheaterAmbientLight();
+      installPlayerHandoffButton();
     }
 
     function installAdDisplayFilter() {
@@ -1204,6 +1207,7 @@ _YT_HOME_INJECT_JS = r"""
       function syncAd() {
         const ad = isShowingAd(watchedPlayer);
         watchAdTree(ad);
+        syncHandoffButton(ad);
         const video = ad ? watchedPlayer.querySelector("video.html5-main-video") : null;
         if (acceleratedAd && (acceleratedAd.video !== video || acceleratedAd.duration !== video.duration
           || acceleratedAd.source !== video.currentSrc)) {
@@ -1277,6 +1281,111 @@ _YT_HOME_INJECT_JS = r"""
       } else if (document.head) {
         installAdDisplayFilter();
       }
+    }
+
+    function installPlayerHandoffButton() {
+      if (!document.head || typeof document.createElement !== "function") return;
+      const style = document.createElement("style");
+      style.textContent = `
+        .ytp-right-controls .snap-yt-ai-handoff-btn {
+          display: inline-flex !important;
+          align-items: center;
+          gap: 5px;
+          width: auto !important;
+          height: 26px !important;
+          padding: 0 10px !important;
+          margin: 0 6px 0 0 !important;
+          align-self: center;
+          border-radius: 999px;
+          border: 1px solid rgba(127, 176, 255, 0.85);
+          background: rgba(47, 111, 235, 0.92);
+          color: #ffffff;
+          font: 700 12px/1 system-ui, -apple-system, sans-serif;
+          letter-spacing: -0.01em;
+          vertical-align: middle;
+          white-space: nowrap;
+          text-shadow: none;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38);
+          cursor: pointer;
+          transition: background 0.15s ease;
+        }
+        .ytp-right-controls .snap-yt-ai-handoff-btn:hover {
+          background: #3b7cf0;
+        }
+        .ytp-right-controls .snap-yt-ai-handoff-btn[hidden] {
+          display: none !important;
+        }
+        .ytp-right-controls .snap-yt-ai-handoff-dot {
+          display: inline-grid;
+          place-items: center;
+          width: 12px;
+          height: 12px;
+          border-radius: 50%;
+          background: rgba(255, 255, 255, 0.22);
+          flex-shrink: 0;
+        }
+        .ytp-right-controls .snap-yt-ai-handoff-dot::after {
+          content: "";
+          width: 0;
+          height: 0;
+          margin-left: 1.5px;
+          border: 3px solid transparent;
+          border-right: 0;
+          border-left: 5px solid #ffffff;
+        }
+      `;
+      document.head.appendChild(style);
+
+      let handoffBtn = null;
+      function resolveButtonLabels() {
+        const lang = String(document.documentElement?.lang || "").toLowerCase();
+        if (lang.startsWith("ko")) return { label: "AI 자막", title: "SnapPlayer AI 자막으로 이어보기" };
+        if (lang.startsWith("ja")) return { label: "AI字幕", title: "SnapPlayer AI字幕で続きを見る" };
+        return { label: "AI Subtitles", title: "Continue with SnapPlayer AI subtitles" };
+      }
+
+      syncHandoffButton = (forcedAd = null) => {
+        const player = document.getElementById("movie_player");
+        const id = watchId();
+        const data = player?.getVideoData?.();
+        const isLive = Boolean(data?.isLive || data?.isLiveContent || player?.classList?.contains("ytp-live"));
+        const adActive = forcedAd === null ? isShowingAd(player) : Boolean(forcedAd);
+        const show = Boolean(id && player && !isLive && !adActive);
+        const controls = player?.querySelector?.(".ytp-right-controls");
+        if (controls && typeof controls.prepend === "function" && controls.tagName !== "VIDEO") {
+          if (!handoffBtn || !controls.contains?.(handoffBtn)) {
+            const btn = document.createElement("button");
+            if (btn && typeof btn.addEventListener === "function") {
+              btn.type = "button";
+              btn.className = "ytp-button snap-yt-ai-handoff-btn";
+              const dot = document.createElement("span");
+              dot.className = "snap-yt-ai-handoff-dot";
+              dot.setAttribute?.("aria-hidden", "true");
+              const text = document.createElement("span");
+              const { label, title } = resolveButtonLabels();
+              text.textContent = label;
+              btn.title = title;
+              btn.setAttribute?.("aria-label", title);
+              btn.append?.(dot, text);
+              btn.addEventListener("click", (event) => {
+                event.preventDefault?.();
+                event.stopPropagation?.();
+                const currentId = watchId();
+                if (currentId) post({ type: "handoff_to_player", id: currentId });
+              });
+              controls.prepend(btn);
+              handoffBtn = btn;
+            }
+          }
+        }
+        if (handoffBtn) handoffBtn.hidden = !show;
+      };
+
+      window.addEventListener("yt-navigate-finish", () => syncHandoffButton());
+      for (const event of ["loadedmetadata", "durationchange", "play"]) {
+        document.addEventListener(event, () => syncHandoffButton(), true);
+      }
+      syncHandoffButton();
     }
 
     function currentVideo(id) {
@@ -1391,8 +1500,8 @@ _YT_HOME_INJECT_JS = r"""
       title: document.title || "",
     };
     if (isYtHost) {
-      const avatarBtn = document.querySelector("button#avatar-btn, #avatar-btn, ytd-topbar-menu-button-renderer img#img");
-      const hasSignInBtn = Boolean(document.querySelector('a[href*="accounts.google.com/ServiceLogin"], ytd-masthead a[href*="/signin"]'));
+      const avatarBtn = document.querySelector?.("button#avatar-btn, #avatar-btn, ytd-topbar-menu-button-renderer img#img");
+      const hasSignInBtn = Boolean(document.querySelector?.('a[href*="accounts.google.com/ServiceLogin"], ytd-masthead a[href*="/signin"]'));
       if (avatarBtn && !hasSignInBtn) {
         payload.loggedIn = true;
       } else if (hasSignInBtn && !avatarBtn) {
@@ -2160,6 +2269,17 @@ class DesktopAppSession:
             snapshot = dict(self._yt_home_state)
         self._push_youtube_home_event("__snapUpdateYoutubeHomeState", snapshot)
 
+    def _handle_youtube_handoff_message(self, data: dict[str, Any], source_url: str) -> bool:
+        try:
+            host = urllib.parse.urlparse(str(source_url or "")).hostname
+        except ValueError:
+            return False
+        video_id = str(data.get("id") or "")
+        if host not in _YT_HOME_PLAYBACK_HOSTS or not _YT_VIDEO_ID_RE.fullmatch(video_id):
+            return False
+        self._push_youtube_home_event("__snapYoutubeHandoffRequest", {"id": video_id})
+        return True
+
     def _apply_youtube_home_bounds(self, native: Any, *, docked_bounds: Optional[tuple[int, int, int, int]] = None) -> None:
         """WinForms UI 스레드에서 자식 YouTube WebView2 좌표와 표시 여부를 갱신합니다."""
         ctrl = self._yt_home_ctrl
@@ -2502,6 +2622,8 @@ class DesktopAppSession:
                     if (host in _YT_HOME_PLAYBACK_HOSTS and re.fullmatch(r"[\w-]{1,80}", request_id)
                             and result in ("restored", "unavailable", "autoplayBlocked")):
                         self._push_youtube_home_event("__snapYoutubeRestoreResult", {"requestId": request_id, "result": result})
+                elif msg_type == "handoff_to_player":
+                    self._handle_youtube_handoff_message(data, str(getattr(msg_args, "Source", "") or ""))
 
             ctrl.CoreWebView2InitializationCompleted += _on_ready
             ctrl.NavigationStarting += _on_nav_starting

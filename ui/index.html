@@ -6,8 +6,8 @@
   <title data-i18n="app.docTitle">SnapPlayer — 실시간 AI 자막 플레이어</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg?v=20261113_5">
   <link rel="stylesheet" href="/static/tokens.css?v=20261129_3">
-  <link rel="stylesheet" href="/static/style.css?v=20261202_15">
-  <link rel="stylesheet" href="/static/channel-library.css?v=17">
+  <link rel="stylesheet" href="/static/style.css?v=20261203_1">
+  <link rel="stylesheet" href="/static/channel-library.css?v=20">
 </head>
 <body>
   <div id="windowResizeEdges" class="window-resize-edges" aria-hidden="true">
@@ -161,6 +161,26 @@
             <i class="player-return-mark" aria-hidden="true"></i>
             <span data-i18n="topbar.ytExplore">YouTube 홈</span>
           </button>
+          <button type="button" id="resumeInYoutubeBtn" class="btn btn-secondary btn-sm youtube-resume-btn hidden" title="YouTube에서 이어보기" aria-label="YouTube에서 이어보기" data-i18n-title="yt.handoff.toYoutube" data-i18n-aria-label="yt.handoff.toYoutube">
+            <i class="youtube-play-mark" aria-hidden="true"></i>
+            <span data-i18n="yt.handoff.toYoutube">YouTube에서 이어보기</span>
+          </button>
+          <div id="youtubeHomeBar" class="youtube-home-tools">
+            <span class="toolbar-group-sep youtube-home-sep" aria-hidden="true"></span>
+            <div class="youtube-home-nav">
+              <button type="button" data-home-action="back" class="btn btn-secondary btn-sm youtube-home-icon-btn" title="뒤로" aria-label="뒤로" data-i18n-title="yt.explore.homeBackTitle" data-i18n-aria-label="yt.explore.homeBackTitle" disabled>◀</button>
+              <button type="button" data-home-action="forward" class="btn btn-secondary btn-sm youtube-home-icon-btn" title="앞으로" aria-label="앞으로" data-i18n-title="yt.explore.homeForwardTitle" data-i18n-aria-label="yt.explore.homeForwardTitle" disabled>▶</button>
+              <button type="button" data-home-action="reload" class="btn btn-secondary btn-sm youtube-home-icon-btn" title="새로고침" aria-label="새로고침" data-i18n-title="yt.explore.homeReloadTitle" data-i18n-aria-label="yt.explore.homeReloadTitle">↻</button>
+              <button type="button" data-home-action="home" class="btn btn-secondary btn-sm" title="YouTube 홈" data-i18n="yt.explore.homeRootBtn" data-i18n-title="yt.explore.homeRootTitle">홈</button>
+            </div>
+            <span class="youtube-home-tip" data-i18n="yt.explore.homeClickPlayTip" role="status">영상을 클릭하면 YouTube에서 재생됩니다.</span>
+            <div class="youtube-home-actions">
+              <button type="button" id="resumeInSnapPlayerBtn" class="btn btn-secondary btn-sm youtube-home-handoff hidden" data-i18n="yt.handoff.toPlayer">AI 자막으로 이어보기</button>
+              <button type="button" data-home-action="toggle_ad_filter" class="btn btn-secondary btn-sm" title="광고 필터를 끄고 새로고침" data-i18n="yt.explore.adFilterRetry" data-i18n-title="yt.explore.adFilterRetryTitle" hidden>필터 끄기</button>
+              <button type="button" data-home-action="open_external" class="btn btn-secondary btn-sm youtube-home-icon-btn" title="외부 브라우저에서 열기" aria-label="외부 브라우저에서 열기" data-i18n-title="yt.explore.homeOpenExternalTitle" data-i18n-aria-label="yt.explore.homeOpenExternalTitle">↗</button>
+            </div>
+            <span class="toolbar-group-sep youtube-home-sep" aria-hidden="true"></span>
+          </div>
           <button type="button" aria-haspopup="dialog" class="btn btn-secondary btn-sm toolbar-settings-btn" id="tabSettingsBtn" title="플레이어 · AI 환경 설정 팝업 열기 (단축키 Ctrl+,)" data-i18n-title="topbar.settingsTitle">
             <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span data-i18n="topbar.settings">설정</span>
@@ -271,6 +291,11 @@
               <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <div id="playerMoreMenu" class="toolbar-dropdown-menu hidden" role="menu" aria-label="추가 작업 및 옵션" data-i18n-aria-label="menu.more.aria">
+              <button type="button" role="menuitem" class="dropdown-action-item" id="playerMoreDownloadsBtn" aria-haspopup="dialog" aria-controls="playerDownloadsModal">
+                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M12 3v12m-5-5 5 5 5-5"/></svg>
+                <span data-i18n="exportQueue.title">다운로드 · 내보내기</span>
+              </button>
+              <div class="dropdown-menu-divider"></div>
               <button type="button" role="menuitem" class="dropdown-action-item" id="vocabModalBtn" title="저장한 단어 · 문장 단어장 열기 및 Anki/CSV 내보내기" data-i18n-title="menu.more.vocabTitle">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
                 <span data-i18n="menu.more.vocab">단어장</span>
@@ -304,30 +329,32 @@
           </div>
 
           <div class="toolbar-popover-wrap export-menu-wrap">
-            <button id="playerExportMenuBtn" type="button" class="btn btn-secondary btn-sm toolbar-menu-btn export-menu-btn" disabled aria-haspopup="true" aria-expanded="false" title="자막(.SMI/.SRT) 저장 및 영상 무손실 병합" data-i18n-title="menu.export.title">
+            <button id="playerExportMenuBtn" type="button" class="btn btn-secondary btn-sm toolbar-menu-btn export-menu-btn" aria-haspopup="true" aria-expanded="false" title="자막(.SMI/.SRT) 저장 및 영상 무손실 병합" data-i18n-title="menu.export.title">
               <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span data-i18n="menu.export.label">내보내기</span>
+              <span id="playerExportPendingCount" class="export-queue-count hidden"></span>
               <svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <div id="playerExportMenu" class="toolbar-dropdown-menu hidden" role="menu" aria-label="자막 및 영상 내보내기" data-i18n-aria-label="menu.export.aria">
-              <button id="playerExportSmiBtn" type="button" class="dropdown-action-item export-btn" disabled role="menuitem" title="영상과 같은 폴더에 .SMI 자막 저장" data-i18n-title="menu.export.smiTitle">
+              <div id="playerExportDestination" class="export-destination" role="none" data-i18n="exportQueue.needSubtitles">자막이 준비되면 내보낼 수 있습니다.</div>
+              <button id="playerExportSmiBtn" type="button" class="dropdown-action-item export-btn" disabled role="menuitem">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span data-i18n="menu.export.smi">.SMI 자막 저장</span>
               </button>
-              <button id="playerExportSrtBtn" type="button" class="dropdown-action-item export-btn" disabled role="menuitem" title="영상과 같은 폴더에 .SRT 자막 저장" data-i18n-title="menu.export.srtTitle">
+              <button id="playerExportSrtBtn" type="button" class="dropdown-action-item export-btn" disabled role="menuitem">
                 <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span data-i18n="menu.export.srt">.SRT 자막 저장</span>
               </button>
-                <button id="playerMuxVideoBtn" type="button" class="dropdown-action-item export-btn" disabled role="menuitem" title="현재 자막을 원본 영상에 재인코딩 없이 무손실 병합 저장 (.mp4/.mkv)" data-i18n-title="menu.export.muxTitle">
-                  <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3V9z"/></svg>
-                  <span data-i18n="menu.export.mux">영상+자막 무손실 병합 (.mp4/.mkv)</span>
-                </button>
-                <div id="playerExportResult" class="export-result hidden" role="none">
-                  <div id="playerExportMessage" role="status"></div>
-                  <div id="playerExportPath" class="export-result-path"></div>
-                  <button id="playerExportLocationBtn" type="button" class="btn btn-secondary btn-xs hidden" role="menuitem" data-i18n="menu.export.openFolder">폴더 열기</button>
-                </div>
-              </div>
+              <button id="playerMuxVideoBtn" type="button" class="dropdown-action-item export-btn" disabled role="menuitem" title="현재 자막을 원본 영상에 재인코딩 없이 무손실 병합 저장 (.mp4/.mkv)" data-i18n-title="menu.export.muxTitle">
+                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3V9z"/></svg>
+                <span data-i18n="menu.export.mux">영상+자막 무손실 병합 (.mp4/.mkv)</span>
+              </button>
+              <div class="dropdown-menu-divider"></div>
+              <button id="playerExportDownloadsBtn" type="button" class="dropdown-action-item" role="menuitem" aria-haspopup="dialog" aria-controls="playerDownloadsModal">
+                <svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+                <span data-i18n="exportQueue.title">다운로드 · 내보내기</span>
+              </button>
+            </div>
             </div>
           </div>
         </div>
@@ -356,24 +383,12 @@
         <!-- 좌측: 와이드스크린 영상 + 드래그드롭 + 단일 통합 버퍼/진행 타임라인 + 툴바 -->
         <div class="panel player-stage-panel">
           <div id="youtubeHomeView" class="youtube-home-view hidden">
-            <div class="youtube-home-tools">
-              <div class="youtube-home-nav">
-                <button type="button" data-home-action="player" class="youtube-home-back-player" title="플레이어 화면으로 돌아가기" data-i18n="yt.explore.backToPlayer" data-i18n-title="yt.explore.backToPlayerTitle">← 플레이어</button>
-                <button type="button" data-home-action="back" title="뒤로" data-i18n-title="yt.explore.homeBackTitle" disabled>◀</button>
-                <button type="button" data-home-action="forward" title="앞으로" data-i18n-title="yt.explore.homeForwardTitle" disabled>▶</button>
-                <button type="button" data-home-action="reload" title="새로고침" data-i18n-title="yt.explore.homeReloadTitle">↻</button>
-                <button type="button" data-home-action="home" data-i18n="yt.explore.homeRootBtn">YouTube 홈</button>
-                <button type="button" data-home-action="subscriptions" data-i18n="yt.explore.homeSubsBtn">구독 피드</button>
-              </div>
-              <span class="youtube-home-url" data-home-url>https://www.youtube.com/</span>
-              <span class="youtube-home-tip" data-i18n="yt.explore.homeClickPlayTip">영상 클릭 시 SnapPlayer로 바로 재생</span>
-              <button type="button" data-home-action="open_external" title="외부 브라우저에서 열기" data-i18n="yt.explore.homeOpenExternal" data-i18n-title="yt.explore.homeOpenExternalTitle">외부 창 ↗</button>
-            </div>
             <div class="youtube-home-stage">
               <img class="youtube-home-snapshot hidden" alt="" aria-hidden="true">
               <div class="youtube-home-fallback">
                 <p data-home-fallback-msg data-i18n="yt.explore.homeLoadingMsg">YouTube 홈 화면을 불러오는 중...</p>
                 <div class="youtube-home-fallback-actions">
+                  <button type="button" data-home-action="reload" id="youtubeHomeRetryBtn" data-i18n="yt.explore.homeRetry" hidden>다시 시도</button>
                   <button type="button" data-home-action="open_external" data-i18n="yt.explore.homeOpenBrowserBtn">새 탭에서 YouTube 열기 ↗</button>
                   <button type="button" data-home-action="player" data-i18n="yt.explore.backToPlayer">← 플레이어</button>
                 </div>
@@ -2361,6 +2376,18 @@
     </div>
   </div>
 
+  <div id="playerDownloadsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="playerDownloadsTitle">
+    <div class="modal-dialog export-queue-dialog">
+      <div class="modal-head">
+        <h2 id="playerDownloadsTitle" data-i18n="exportQueue.title">다운로드 · 내보내기</h2>
+        <button id="closePlayerDownloadsBtn" type="button" class="btn btn-secondary btn-xs" data-i18n="settings.close">✕ 닫기</button>
+      </div>
+      <p id="playerDownloadsEmpty" class="export-queue-empty" data-i18n="exportQueue.empty">아직 내보낸 파일이 없습니다. 플레이어의 내보내기 메뉴에서 자막이나 영상을 저장해 보세요.</p>
+      <ul id="playerDownloadsList" class="export-queue-list hidden"></ul>
+      <div id="playerDownloadsAnnouncement" class="sr-only" role="status"></div>
+    </div>
+  </div>
+
   <!-- 저장된 영상 · 자막 작업 개별 관리 모달 -->
   <div id="savedVideosModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="savedVideosModalTitle">
     <div class="modal-dialog modal-dialog-wide saved-videos-dialog">
@@ -2622,9 +2649,9 @@
   <script src="/static/overlay-speaker.js?v=20261118_2"></script>
   <script src="/static/modules/store.js?v=20261119_1"></script>
   <script src="/static/modules/core-state.js?v=20261203_2"></script>
-  <script src="/static/locales/ko.js?v=20261203_7"></script>
-  <script src="/static/locales/en.js?v=20261203_7"></script>
-  <script src="/static/locales/ja.js?v=20261203_7"></script>
+  <script src="/static/locales/ko.js?v=20261204_1"></script>
+  <script src="/static/locales/en.js?v=20261204_1"></script>
+  <script src="/static/locales/ja.js?v=20261204_1"></script>
   <script src="/static/modules/i18n.js?v=20261203_3"></script>
   <script src="/static/modules/tooltip-manager.js?v=20261119_1"></script>
   <script src="/static/modules/youtube-player.js?v=20261203_2"></script>
@@ -2636,9 +2663,10 @@
   <script src="/static/modules/summary-modal.js?v=20261203_2"></script>
   <script src="/static/modules/bgm-preserver.js?v=20261203_2"></script>
   <script src="/static/modules/clipboard-youtube.js?v=20261203_2"></script>
-  <script src="/static/modules/media-session.js?v=20261203_3"></script>
+  <script src="/static/modules/media-session.js?v=20261203_4"></script>
+  <script src="/static/modules/player-exports.js?v=20261203_2"></script>
   <img id="recentThumbnailPreview" class="media-thumbnail-preview hidden" alt="" aria-hidden="true">
-  <script src="/static/app.js?v=20261203_7"></script>
-  <script src="/static/modules/channel-library.js?v=18"></script>
+  <script src="/static/app.js?v=20261203_9"></script>
+  <script src="/static/modules/channel-library.js?v=24"></script>
 </body>
 </html>

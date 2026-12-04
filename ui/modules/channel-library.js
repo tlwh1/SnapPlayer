@@ -1,5 +1,7 @@
 (() => {
   const youtubeHomeView = document.getElementById("youtubeHomeView");
+  const playerWorkspace = document.getElementById("playerWorkspace");
+  const youtubeHomeBar = document.getElementById("youtubeHomeBar");
   const playerGrid = document.getElementById("playerGrid");
   const profile = document.getElementById("liveMediaMetaAvatar");
   const openExploreBtn = document.getElementById("openYoutubeExplore");
@@ -8,8 +10,8 @@
   const resumeInSnapPlayerBtn = document.getElementById("resumeInSnapPlayerBtn");
   if (!youtubeHomeView && !profile) return;
 
-  const homeUrlEl = youtubeHomeView?.querySelector("[data-home-url]") || null;
-  const homeTipEl = youtubeHomeView?.querySelector(".youtube-home-tip") || null;
+  const homeUrlEl = youtubeHomeBar?.querySelector("[data-home-url]") || youtubeHomeView?.querySelector("[data-home-url]") || null;
+  const homeTipEl = youtubeHomeBar?.querySelector(".youtube-home-tip") || youtubeHomeView?.querySelector(".youtube-home-tip") || null;
   const homeStage = youtubeHomeView?.querySelector(".youtube-home-stage") || null;
   const homeSnapshotEl = homeStage?.querySelector(".youtube-home-snapshot") || null;
   const homeFallback = homeStage?.querySelector(".youtube-home-fallback") || null;
@@ -265,15 +267,21 @@
     }
   }
 
+  function queryHomeAction(selector) {
+    return youtubeHomeBar?.querySelector(selector) || youtubeHomeView?.querySelector(selector) || null;
+  }
+
   function renderHomeBrowser() {
     updateToolbarToggleButton();
+    const curUrl = String(homeBrowser.url || "https://www.youtube.com/");
     if (homeUrlEl) {
-      homeUrlEl.textContent = homeBrowser.url || "https://www.youtube.com/";
-      homeUrlEl.title = homeBrowser.title ? `${homeBrowser.title}\n${homeBrowser.url}` : homeBrowser.url;
+      homeUrlEl.textContent = curUrl;
+      homeUrlEl.title = homeBrowser.title ? `${homeBrowser.title}\n${curUrl}` : curUrl;
     }
     if (homeTipEl) {
-      const curUrl = String(homeBrowser.url || "");
       const isAuthFlow = /accounts\.(google|youtube)\./i.test(curUrl);
+      const isWatch = Boolean(watchVideoId(curUrl));
+      const cleanTitle = String(homeBrowser.title || "").replace(/\s*[-–|·]\s*YouTube\s*$/i, "").trim();
       homeTipEl.textContent = returningToYoutube
         ? tr("yt.handoff.youtubeRestoring", "YouTube 재생 위치를 복원하는 중…")
         : handoff
@@ -284,21 +292,30 @@
         ? tr("yt.explore.homeAuthTip", "비밀번호·2단계 인증으로 로그인하세요")
         : !homeBrowser.loggedIn
         ? tr("yt.explore.homeLoginHint", "YouTube 한 번 로그인 시 이 창에 유지됩니다")
+        : isWatch && cleanTitle
+        ? cleanTitle
         : tr("yt.explore.homeClickPlayTip", "영상을 클릭하면 YouTube에서 재생됩니다.");
+      homeTipEl.title = homeBrowser.title ? `${homeBrowser.title}\n${curUrl}` : curUrl;
     }
-    if (youtubeHomeView) {
-      const backBtn = youtubeHomeView.querySelector('[data-home-action="back"]');
-      const fwdBtn = youtubeHomeView.querySelector('[data-home-action="forward"]');
-      const adFilterBtn = youtubeHomeView.querySelector('[data-home-action="toggle_ad_filter"]');
-      if (backBtn) backBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoBack;
-      if (fwdBtn) fwdBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoForward;
-      if (adFilterBtn) {
-        adFilterBtn.hidden = !isDesktopHomeSupported() || !watchVideoId(homeBrowser.url) || typeof homeBrowser.adFilterEnabled !== "boolean";
-        adFilterBtn.disabled = !homeBrowser.ready || Boolean(handoff || returningToYoutube);
-        adFilterBtn.textContent = homeBrowser.adFilterEnabled
-          ? tr("yt.explore.adFilterRetry", "필터 없이 다시 시도")
-          : tr("yt.explore.adFilterEnable", "광고 필터 다시 켜기");
-      }
+    const backBtn = queryHomeAction('[data-home-action="back"]');
+    const fwdBtn = queryHomeAction('[data-home-action="forward"]');
+    const adFilterBtn = queryHomeAction('[data-home-action="toggle_ad_filter"]');
+    const extBtn = queryHomeAction('[data-home-action="open_external"]');
+    if (backBtn) backBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoBack;
+    if (fwdBtn) fwdBtn.disabled = !isDesktopHomeSupported() || !homeBrowser.canGoForward;
+    if (adFilterBtn) {
+      adFilterBtn.hidden = !isDesktopHomeSupported() || !watchVideoId(homeBrowser.url) || typeof homeBrowser.adFilterEnabled !== "boolean";
+      adFilterBtn.disabled = !homeBrowser.ready || Boolean(handoff || returningToYoutube);
+      adFilterBtn.textContent = homeBrowser.adFilterEnabled
+        ? tr("yt.explore.adFilterRetry", "필터 끄기")
+        : tr("yt.explore.adFilterEnable", "필터 켜기");
+      adFilterBtn.title = homeBrowser.adFilterEnabled
+        ? tr("yt.explore.adFilterRetryTitle", "광고 필터를 끄고 새로고침")
+        : tr("yt.explore.adFilterEnableTitle", "광고 필터를 다시 켜고 새로고침");
+    }
+    if (extBtn) {
+      const extBase = tr("yt.explore.homeOpenExternalTitle", "외부 브라우저에서 열기");
+      extBtn.title = curUrl ? `${extBase}\n${curUrl}` : extBase;
     }
     if (homeFallback) {
       const hideFallback = isDesktopHomeSupported() && homeBrowser.ready && !homeBrowser.error;
@@ -464,6 +481,7 @@
     const entryGen = browserSessionGen;
     active = true;
     youtubeHomeView.classList.remove("hidden");
+    playerWorkspace?.classList?.add?.("is-youtube-home");
     playerGrid.classList.add("is-youtube-home");
     renderHomeBrowser();
     if (isDesktopHomeSupported()) {
@@ -499,6 +517,7 @@
     syncReqSeq += 1;
     syncYoutubeHomeBrowser(false);
     youtubeHomeView?.classList.add("hidden");
+    playerWorkspace?.classList?.remove?.("is-youtube-home");
     playerGrid?.classList.remove("is-youtube-home");
     updateToolbarToggleButton();
     if (resume) {
@@ -528,6 +547,14 @@
 
   window.__snapYoutubeRestoreResult = ({ requestId, result } = {}) => {
     if (returningToYoutube && returningToYoutube.requestId === requestId) completeYoutubeReturn(returningToYoutube, result);
+  };
+
+  window.__snapYoutubeHandoffRequest = ({ id } = {}) => {
+    if (!active || returningToYoutube || handoff) return false;
+    const curId = watchVideoId(homeBrowser.url);
+    if (!curId || (id && curId !== id)) return false;
+    void resumeInSnapPlayer();
+    return true;
   };
 
   window.__snapSetYoutubeHomeSnapshot = (dataUrl) => {
@@ -720,8 +747,9 @@
       if (active) syncYoutubeHomeBrowser();
     }).observe(homeStage);
   }
-  if (youtubeHomeView) {
-    for (const actionBtn of youtubeHomeView.querySelectorAll("[data-home-action]")) {
+  for (const scope of [youtubeHomeBar, youtubeHomeView]) {
+    if (!scope) continue;
+    for (const actionBtn of scope.querySelectorAll("[data-home-action]")) {
       actionBtn.onclick = () => runYoutubeHomeCommand(actionBtn.dataset.homeAction);
     }
   }
@@ -737,10 +765,12 @@
     };
   }
 
+  window.SnapI18n?.apply?.(youtubeHomeBar);
   window.SnapI18n?.apply?.(youtubeHomeView);
   updateToolbarToggleButton();
   window.addEventListener("snapplayer:langchange", () => {
     menu.setAttribute("aria-label", tr("channel.menuAria", "채널 메뉴"));
+    if (youtubeHomeBar) window.SnapI18n?.apply?.(youtubeHomeBar);
     if (youtubeHomeView) window.SnapI18n?.apply?.(youtubeHomeView);
     renderHomeBrowser();
   });
