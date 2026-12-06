@@ -8,7 +8,7 @@ import inspect
 import json
 import re
 import threading
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 from config import AppSettings, resolve_system_output_lang
 from core.logger import get_logger
@@ -20,6 +20,8 @@ from core.infra.subtitle.postprocessor import wrap_korean_subtitle
 from core.infra.translation.clause_projection import (
     ClauseTranslationItem,
     build_clause_merge_plan,
+    can_merge_clause_pair,
+    is_split_english_quantity_pair,
     project_merged_text_pair,
 )
 from core.infra.translation.language_profiles import (
@@ -42,6 +44,8 @@ from core.infra.translation.short_utterance_bypass import lookup_short_utterance
 from core.infra.translation.terminology_ko import (
     correct_korean_translation_calques,
     extract_custom_glossary_keys,
+    prefer_contextual_product_glossary,
+    repair_contextual_asr_terms,
 )
 from core.infra.translation.domain_context import format_topic_context_block
 from core.infra.translation.glossary_extractor import merge_glossary_text
@@ -71,8 +75,6 @@ from core.infra.translation.register_consistency import (
     normalize_casual_address,
 )
 from core.infra.translation.scheduling import BACKGROUND, LIVE, WorkCancelled
-from core.infra.translation.terminology_ko import correct_korean_translation_calques
-
 
 logger = get_logger("substream.translation.recovery")
 
@@ -375,7 +377,7 @@ def repair_korean_bleed_candidate(
     work_priority: int = LIVE,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Optional[str]:
-    """한자·일본어 가나가 잔존한 한국어 번역문에 대해 핀포인트 순수 한글 교정 후보를 1개 생성합니다."""
+    """외국 문자 혼입이 남은 한국어 번역문을 원문 기준으로 교정합니다."""
     if cancel_check is not None and cancel_check():
         return None
     sanitized = sanitize_korean_mixed_script_bleed(corrupted_text, target_lang=target_lang)
@@ -916,7 +918,10 @@ def _find_safe_long_split_index(
     is_english = (seg.language or source_lang or "").lower().split("-", 1)[0] == "en"
     candidates = [
         pos for pos in range(max(1, len(words) // 3), min(len(words), len(words) * 2 // 3 + 1))
-        if not is_english or not splits_english_quantity(words[pos - 1].text, words[pos].text)
+        if not is_english or not splits_english_quantity(
+            " ".join(word.text.strip() for word in words[max(0, pos - 3):pos]),
+            " ".join(word.text.strip() for word in words[pos:pos + 3]),
+        )
     ]
     if not candidates:
         return None
@@ -952,6 +957,7 @@ def translate_chunk_with_cache(
     context_before: list[str],
     max_line_chars: int = 22,
     glossary: Optional[str] = None,
+    explicit_glossary: Optional[str] = None,
     context_after: Optional[list[str]] = None,
     reflection_pass: bool = False,
     selective_reflection: bool = False,
@@ -964,6 +970,8 @@ def translate_chunk_with_cache(
     timing_fit: bool = False,
     video_title: str = "",
     media_context: str = "",
+    topic_premise: str = "",
+    dynamic_word_senses: Optional[Sequence[str]] = None,
     term_ledger: Optional[SessionTermLedger] = None,
     merge_clause_pairs: bool = False,
     work_priority: int = LIVE,
@@ -1008,12 +1016,28 @@ def translate_chunk_with_cache(
             return seg_source_langs[c_idx]
         return source_lang
 
+    batch_src_context = " ".join(filter(None, (video_title, media_context, *(seg.text for seg in asr_chunk))))
+    repaired_segments = []
+    for idx, seg in enumerate(asr_chunk):
+        corrected = repair_contextual_asr_terms(seg.text, source_lang=_seg_src_lang(idx), context=batch_src_context)
+        repaired_segments.append(replace(seg, text=corrected) if corrected != seg.text else seg)
+    asr_chunk = repaired_segments
     norm_glossary = normalize_glossary(glossary)
+    if explicit_glossary is None:
+        explicit_glossary = norm_glossary
     chunk_src_texts = [
         repair_asr_subword_splits(s.text, source_lang=_seg_src_lang(idx)) if getattr(s, "text", None) else ""
         for idx, s in enumerate(asr_chunk)
     ]
     non_empty_chunk_srcs = [t for t in chunk_src_texts if t]
+    norm_glossary = prefer_contextual_product_glossary(
+        non_empty_chunk_srcs,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        context=batch_src_context,
+        glossary=norm_glossary,
+        explicit_glossary=explicit_glossary,
+    )
     if term_ledger is not None and non_empty_chunk_srcs:
         ledger_block = term_ledger.format_glossary_for_source(
             non_empty_chunk_srcs,
@@ -1026,14 +1050,22 @@ def translate_chunk_with_cache(
                 [ln for ln in ledger_block.splitlines() if ln.strip()],
                 max_entries=40,
             )
+    clean_ctx_after = [str(c or "").strip() for c in (context_after or []) if str(c or "").strip()][:2]
+    recent_ctx_sources = [
+        str(c or "").split("->", 1)[0].split("=>", 1)[0].strip()
+        for c in (context_before or [])[-6:]
+        if str(c or "").strip()
+    ]
     tgt_lang_label = resolve_llm_language_name(target_lang, default="Korean")
     topic_context = format_topic_context_block(
         video_title=video_title,
         media_context=media_context,
         source_lines=chunk_src_texts,
+        window_context_lines=[*recent_ctx_sources, *clean_ctx_after],
         target_lang=tgt_lang_label,
+        topic_premise=topic_premise,
+        dynamic_word_senses=tuple(dynamic_word_senses or ()),
     )
-    clean_ctx_after = [str(c or "").strip() for c in (context_after or []) if str(c or "").strip()][:2]
     spk_regs = register_tracker.snapshot_hints() if register_tracker is not None else None
     dub_aware_hints = bool(concise_dubbing or dub_duration_predictor is not None)
     all_hints = build_asr_line_hints(
@@ -1049,13 +1081,22 @@ def translate_chunk_with_cache(
         source_lang=source_lang, target_lang=target_lang,
         topic_context=topic_context, context_after=clean_ctx_after,
     )
+    quantity_pairs = [
+        (idx - 1, idx) for idx in range(1, len(asr_chunk))
+        if merge_clause_pairs and normalize_lang_code(target_lang, default="ko") == "ko"
+        and _seg_src_lang(idx - 1) == _seg_src_lang(idx) == "en"
+        and is_split_english_quantity_pair(asr_chunk[idx - 1], asr_chunk[idx])
+        and can_merge_clause_pair(asr_chunk[idx - 1], asr_chunk[idx])
+    ]
+    quantity_indices = {idx for pair in quantity_pairs for idx in pair}
+    for idx in quantity_indices:
+        storage_keys[idx] += "|paired-quantity"
     translated_map: dict[int, str] = {}
     hit_indices: set[int] = set()
     preset_indices: set[int] = set()
     unresolved_indices: set[int] = set()
     degraded_indices: set[int] = set()
     missing_indices: list[int] = []
-    missing_texts: list[str] = []
     emitted_lock = threading.Lock()
     register_lock = threading.Lock()
     emitted_indices: set[int] = set()
@@ -1073,16 +1114,6 @@ def translate_chunk_with_cache(
                 setattr(register_tracker, "_ja_style_tracker", ja_style_tracker)
         else:
             ja_style_tracker = SpeakerJapaneseStyleTracker()
-    batch_src_context = " ".join(
-        part
-        for part in (
-            str(video_title or "").strip(),
-            str(media_context or "").strip(),
-            *chunk_src_texts,
-        )
-        if part
-    )
-
     def _apply_calque_fix(indices: list[int], texts: list[str]) -> list[str]:
         return [
             correct_korean_translation_calques(
@@ -1092,6 +1123,7 @@ def translate_chunk_with_cache(
                 target_lang=target_lang,
                 batch_source_context=batch_src_context,
                 custom_glossary=norm_glossary,
+                explicit_glossary=explicit_glossary,
             )
             for c_idx, txt in zip(indices, texts)
         ]
@@ -1282,9 +1314,11 @@ def translate_chunk_with_cache(
                         target_lang=target_lang,
                         batch_source_context=batch_src_context,
                         custom_glossary=norm_glossary,
+                        explicit_glossary=explicit_glossary,
                     )
                     needs_number_review = (
                         (selective_reflection or reflection_pass or defer_cache_write)
+                        and idx not in quantity_indices
                         and has_quantity_mismatch(seg.text, sanitized_cached, seg_src, target_lang)
                     )
                     if not needs_number_review and not has_target_script_bleed(sanitized_cached, target_lang=target_lang):
@@ -1294,7 +1328,22 @@ def translate_chunk_with_cache(
                         hit_indices.add(idx)
                         continue
         missing_indices.append(idx)
-        missing_texts.append(repair_asr_subword_splits(seg.text, source_lang=seg_src))
+
+    # A cached half cannot stand in for a translated quantity whose number and unit cross the cue boundary.
+    for left, right in quantity_pairs:
+        if left in hit_indices and right in hit_indices and not has_quantity_mismatch(
+            f"{asr_chunk[left].text} {asr_chunk[right].text}",
+            f"{translated_map[left]} {translated_map[right]}",
+            "en",
+            target_lang,
+        ):
+            continue
+        for idx in (left, right):
+            if idx in hit_indices:
+                hit_indices.remove(idx)
+                translated_map.pop(idx)
+                missing_indices.append(idx)
+    missing_indices.sort()
 
     if hit_indices and register_tracker is not None:
         sorted_hits = sorted(hit_indices)
@@ -1305,7 +1354,7 @@ def translate_chunk_with_cache(
     if (hit_indices or preset_indices) and on_partial_translated is not None:
         _emit_if_ready(sorted(hit_indices | preset_indices))
 
-    if missing_texts:
+    if missing_indices:
         missing_langs = {
             seg_source_langs[i]
             for i in missing_indices
@@ -1973,6 +2022,7 @@ def translate_chunk_with_cache(
                 context_after=([s.text for s in asr_chunk[idx + 1 : idx + 3]] + clean_ctx_after)[:2],
                 media_context=media_context,
                 glossary=norm_glossary, reflection_pass=reflection_pass,
+                explicit_glossary=explicit_glossary,
                 selective_reflection=selective_reflection,
                 on_partial_translated=on_partial_translated,
                 default_tier=default_tier,
@@ -1980,6 +2030,8 @@ def translate_chunk_with_cache(
                 register_tracker=register_tracker,
                 concise_dubbing=concise_dubbing,
                 video_title=video_title,
+                topic_premise=topic_premise,
+                dynamic_word_senses=dynamic_word_senses,
                 work_priority=work_priority, cancel_check=cancel_check,
                 allow_unresolved_fallback=allow_unresolved_fallback,
             )

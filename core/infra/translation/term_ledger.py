@@ -39,7 +39,43 @@ _EN_STOPWORDS: frozenset[str] = _CAP_STOPWORDS | frozenset(
         "make", "made", "get", "got", "go", "going", "know", "see",
         "look", "looks", "keep", "let", "turn", "put", "take", "very",
         "just", "only", "also", "more", "than", "far", "around", "about",
+        "need", "needs", "needed", "want", "wants", "wanted", "remove", "removed",
+        "thing", "things", "way", "ways", "really", "actually", "super", "kind",
+        "feel", "feels", "felt", "happy", "good", "great", "nice", "pretty",
+        "comfortable", "stopped", "stop", "start", "started", "use", "using",
+        "used", "try", "trying", "tried", "come", "comes", "coming", "right",
+        "left", "different", "better", "best", "worst", "awful", "huge", "big",
+        "little", "small", "whole", "doesn", "don", "didn", "isn", "aren",
+        "wasn", "weren", "couldn", "wouldn", "shouldn", "haven", "hasn",
+        "someone", "something", "anything", "everything", "nothing", "people",
     }
+)
+
+_JA_KATAKANA_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "ホント", "マジ", "ヤバイ", "ダメ", "コト", "モノ", "コレ", "ソレ", "アレ",
+        "ココ", "ソコ", "アソコ", "メッチャ", "チョット", "トコトコ", "ブーン", "パーッ",
+        "パンパン", "グッ", "チャント", "マズ", "ヤッパリ", "タブン", "ホントウ",
+    }
+)
+
+_JA_KANJI_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "今日", "明日", "昨日", "自分", "本当", "最初", "最後", "場所", "時間", "状態",
+        "感じ", "今回", "次回", "一番", "二番", "程度", "以上", "以下", "全部", "注意",
+        "確認", "説明", "動画", "紹介", "解説", "方法", "理由", "意味", "問題", "必要",
+        "可能", "簡単", "普通", "実際", "基本", "中央", "付近", "方面", "方向", "部分",
+        "全体", "料理", "教室", "先生", "主婦", "必見", "完成", "練習", "大丈夫",
+    }
+)
+
+_JA_KATAKANA_TERM_RE = re.compile(r"[\u30a1-\u30f6ー]{3,16}")
+_CJK_KANJI_COMPOUND_RE = re.compile(r"[\u4e00-\u9fff]{2,8}")
+_CJK_ANY_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_KO_PREDICATE_ENDING_RE = re.compile(
+    r"(?:해야|하게|하지|하고|하면|해서|하니|하죠|해요|합니다|된다|돼요|됩니다|되는|된|"
+    r"다고|라고|였다|었다|았다|겠다|었어|았어|겠어|네요|군요|어요|아요|이요|지요|죠|"
+    r"않아|않고|않는|없다|없어|있는|없는|좋은|나쁜|같은|다른|싶어|싶다)$"
 )
 
 _KO_STOPWORDS: frozenset[str] = frozenset(
@@ -132,6 +168,17 @@ def _extract_source_term_candidates(text: str) -> list[tuple[str, bool]]:
             continue
         _add(f"{w1} {w2}", False)
 
+    # 5) 일본어/CJK 가타카나 전문어 및 한자 복합명사 (예: エクスカリバー, 一般お客様証, 開拓予定地)
+    if _CJK_ANY_RE.search(src):
+        for m in _JA_KATAKANA_TERM_RE.finditer(src):
+            tok = m.group(0)
+            if tok not in _JA_KATAKANA_STOPWORDS and not tok.startswith("ー"):
+                _add(tok, True)
+        for m in _CJK_KANJI_COMPOUND_RE.finditer(src):
+            tok = m.group(0)
+            if tok not in _JA_KANJI_STOPWORDS and len(tok) >= 3:
+                _add(tok, True)
+
     return out
 
 
@@ -145,17 +192,19 @@ def _token_forms(raw_tok: str) -> list[str]:
     clean = raw_tok.strip()
     if not clean or clean in _KO_STOPWORDS or not re.search(r"[가-힣]", clean):
         return []
+    if _KO_PREDICATE_ENDING_RE.search(clean):
+        return []
     forms: list[str] = []
     # 1) 명백한 조사 제거 우선 ('을/를/은/는/이/가/의/에서/까지...')
     strict = _KO_STRICT_PARTICLE_RE.sub("", clean) if len(clean) >= 3 else clean
-    if len(strict) >= 2 and strict not in _KO_STOPWORDS:
+    if len(strict) >= 2 and strict not in _KO_STOPWORDS and not _KO_PREDICATE_ENDING_RE.search(strict):
         forms.append(strict)
     # 2) 원형 토큰도 병행 보존해 '헤일로'(로 끝나는 외래어/명사)가 '헤일로를'의 strict('헤일로')와 정확히 교차 일치하게 함
     if clean != strict and len(clean) >= 2 and clean not in _KO_STOPWORDS:
         forms.append(clean)
     # 3) 보조적 부사격 '으로/로/에/도/만' 제거 형태도 추가 후보로 허용
     soft = _KO_TRAIL_PARTICLE_RE.sub("", clean) if len(clean) >= 3 else clean
-    if len(soft) >= 2 and soft not in _KO_STOPWORDS and soft not in forms:
+    if len(soft) >= 2 and soft not in _KO_STOPWORDS and soft not in forms and not _KO_PREDICATE_ENDING_RE.search(soft):
         forms.append(soft)
     return forms
 
@@ -254,9 +303,10 @@ class SessionTermLedger:
                     if len(obs.samples) < 8:
                         obs.samples.append((src, ko))
 
-                    # 최소 2회 이상 등장(복수 발화 교차 일치) 시 공통 한국어 핵심 구를 원장에 잠금
-                    if len(obs.samples) >= 2 and len(self._locked) < self._max_locked:
-                        committed_ko = self._infer_shared_korean_term(obs.samples)
+                    # 고유명사·복합어·CJK 전문어는 2회, 일반 바이그램은 오탐 방지를 위해 3회 이상 공출현 시 잠금
+                    min_samples = 2 if obs.priority else 3
+                    if len(obs.samples) >= min_samples and len(self._locked) < self._max_locked:
+                        committed_ko = self._infer_shared_korean_term(obs.samples, min_count=min_samples)
                         if committed_ko:
                             pair = (obs.display_term, committed_ko)
                             self._locked[key] = pair
@@ -264,24 +314,40 @@ class SessionTermLedger:
         return newly_locked
 
     @staticmethod
-    def _infer_shared_korean_term(samples: list[tuple[str, str]]) -> str:
+    def _infer_shared_korean_term(samples: list[tuple[str, str]], *, min_count: int = 2) -> str:
         """동일 원어 용어가 포함된 복수 번역문에서 공통 출현한 가장 구체적인 한국어 구를 선택합니다."""
-        if len(samples) < 2:
+        if len(samples) < min_count:
             return ""
         # 최근·초기 발화 전반에서 각 2~14자 n-gram의 출현 문장 수 집계
         counts: dict[str, int] = {}
         for _, ko_line in samples:
             for ng in set(_extract_ko_ngrams(ko_line)):
                 counts[ng] = counts.get(ng, 0) + 1
-        shared = [(ng, cnt) for ng, cnt in counts.items() if cnt >= 2]
+        shared = [(ng, cnt) for ng, cnt in counts.items() if cnt >= min_count]
         if not shared:
             return ""
-        # 동률일 경우 더 구체적인 복합명사(어절 2개 / 길이 긴 것) 우선 선택
-        shared.sort(key=lambda item: (item[1], " " in item[0], len(item[0])), reverse=True)
+        # 동률일 경우 조사가 덜 붙은 깔끔한 명사구(어절 2개, 조사 미부착, 길이) 우선 선택
+        shared.sort(
+            key=lambda item: (
+                item[1],
+                " " in item[0],
+                not bool(_KO_STRICT_PARTICLE_RE.search(item[0].split()[-1])),
+                len(item[0]),
+            ),
+            reverse=True,
+        )
         best_ng, best_cnt = shared[0]
-        if best_cnt < 2 or len(best_ng) < 2:
+        if best_cnt < min_count or len(best_ng) < 2:
             return ""
         return best_ng
+
+    @staticmethod
+    def _matches_source_blob(key: str, src_blob: str) -> bool:
+        if not src_blob:
+            return True
+        if _CJK_ANY_RE.search(key):
+            return key in src_blob
+        return bool(re.search(rf"(?<!\w){re.escape(key)}(?:s|es)?(?!\w)", src_blob))
 
     def format_glossary_for_source(
         self,
@@ -304,7 +370,7 @@ class SessionTermLedger:
         for key, (canon_src, ko_term) in entries:
             if key in existing_keys:
                 continue
-            if not src_blob or re.search(rf"(?<!\w){re.escape(key)}(?:s|es)?(?!\w)", src_blob):
+            if self._matches_source_blob(key, src_blob):
                 matched_lines.append(f"{canon_src}={ko_term}")
                 if len(matched_lines) >= max_entries:
                     break
@@ -317,6 +383,6 @@ class SessionTermLedger:
         with self._lock:
             entries = list(self._locked.items())
         for key, pair in entries:
-            if not src_blob or re.search(rf"(?<!\w){re.escape(key)}(?:s|es)?(?!\w)", src_blob):
+            if self._matches_source_blob(key, src_blob):
                 matched.append(pair)
         return matched

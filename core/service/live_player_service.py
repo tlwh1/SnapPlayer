@@ -114,6 +114,7 @@ from core.infra.subtitle.portable_backup import (
 from core.infra.subtitle.writers import get_subtitle_writer
 from core.infra.translation.glossary_extractor import (
     extract_glossary_with_translator,
+    extract_topic_guidance_with_translator,
     merge_glossary_text,
     select_glossary_for_source,
 )
@@ -257,6 +258,7 @@ class LivePlayerSession:
         )
         self._lang_lock_tracker = ChunkLanguageLockTracker(locked_language=self._locked_source_lang)
         self._active_asr_backend: str = options.asr_backend
+        self._active_asr_engine: Optional[tuple[str, Any]] = None
         self._active_asr_preset: str = options.asr_preset
         _init_preset_meta = ASR_PRESETS.get(options.asr_preset, {})
         self._active_asr_label: str = str(
@@ -340,6 +342,8 @@ class LivePlayerSession:
         self._auto_glossary_thread: Optional[threading.Thread] = None
         self._auto_glossary_text: str = ""
         self._auto_glossary_hotwords: str = ""
+        self._topic_premise: str = ""
+        self._dynamic_word_senses: list[str] = []
         self._auto_glossary_epoch: int = -1
         self._auto_glossary_mid_epoch: int = -1
         self._term_ledger = SessionTermLedger()
@@ -1356,6 +1360,8 @@ class LivePlayerSession:
                 register_tracker=self._register_tracker,
                 concise_dubbing=bool(getattr(self.options, "concise_dubbing", False)),
                 video_title=str(getattr(self.options, "media_title", "") or ""),
+                topic_premise=self._topic_premise,
+                dynamic_word_senses=tuple(self._dynamic_word_senses),
                 allow_unresolved_fallback=False,
             )
         except Exception as exc:
@@ -2445,19 +2451,21 @@ class LivePlayerSession:
             if self._is_stale(epoch_gen):
                 return
             try:
-                candidates, merged_text, _ = extract_glossary_with_translator(
+                guidance, merged_text, _ = extract_topic_guidance_with_translator(
                     translator,
                     sample_text=sample_text,
                     title=title_ctx,
+                    media_context=str(getattr(self.options, "media_context", "") or ""),
                     source_lang=src_lang or "en",
                     target_lang=tgt_lang or "ko",
                     existing_glossary=base_glossary,
-                    max_entries=10,
+                    max_glossary=10,
                 )
+                candidates = guidance.glossary_entries
             except Exception as exc:
                 logger.debug("백그라운드 자동 용어집 추출 생략: %s", exc)
                 return
-            if not candidates or self._is_stale(epoch_gen):
+            if (not candidates and not guidance.topic_premise and not guidance.word_senses) or self._is_stale(epoch_gen):
                 return
             hw_terms = [
                 re.sub(r"[\"'`()\[\]{}<>!?.,:;]+", " ", entry.split("=", 1)[0]).strip()
@@ -2475,6 +2483,11 @@ class LivePlayerSession:
                     if self._auto_glossary_epoch != epoch_gen:
                         return
                     self._auto_glossary_text = "\n".join(candidates)
+                if guidance.topic_premise:
+                    self._topic_premise = guidance.topic_premise
+                if guidance.word_senses:
+                    merged_senses = list(dict.fromkeys([*self._dynamic_word_senses, *guidance.word_senses]))[:12]
+                    self._dynamic_word_senses = merged_senses
                 auto_text = self._auto_glossary_text
                 existing_hw = [h.strip() for h in self._auto_glossary_hotwords.split(",") if h.strip()]
                 merged_hw = list(dict.fromkeys([*existing_hw, *hw_terms]))[:10]
@@ -2537,11 +2550,16 @@ class LivePlayerSession:
                     "target_lang": tgt_lang,
                     "context_before": context_copy,
                 }
+                with self._auto_glossary_lock:
+                    cur_premise = self._topic_premise
+                    cur_senses = tuple(self._dynamic_word_senses)
                 tier2_topic = format_topic_context_block(
                     video_title=str(getattr(self.options, "media_title", "") or ""),
                     media_context=str(getattr(self.options, "media_context", "") or ""),
                     source_lines=src_texts,
                     target_lang=tgt_lang,
+                    topic_premise=cur_premise,
+                    dynamic_word_senses=cur_senses,
                 )
                 if storage_prefix and _supports_kwarg(refine_fn, "glossary"):
                     refine_kwargs["glossary"] = storage_prefix
@@ -2733,6 +2751,7 @@ class LivePlayerSession:
                             target_lang=tgt_lang,
                             batch_source_context=tier2_batch_ctx,
                             custom_glossary=storage_prefix,
+                            explicit_glossary=self.options.glossary,
                         )
                         cleaned = wrap_korean_subtitle(
                             (calque_fixed_ref or orig_sub.translated_text or orig_sub.source_text).strip(),
@@ -3508,6 +3527,7 @@ class LivePlayerSession:
                     context_before=context_copy,
                     max_line_chars=self.options.max_line_chars,
                     glossary=self._effective_glossary(source_texts=[seg.text for seg in batch_segs]),
+                    explicit_glossary=self.options.glossary,
                     reflection_pass=self.options.reflection_pass,
                     selective_reflection=(
                         not bool(self.options.reflection_pass)
@@ -3519,6 +3539,8 @@ class LivePlayerSession:
                     timing_fit=bool(getattr(self.options, "timing_fit", True)),
                     video_title=str(getattr(self.options, "media_title", "") or ""),
                     media_context=str(getattr(self.options, "media_context", "") or ""),
+                    topic_premise=self._topic_premise,
+                    dynamic_word_senses=tuple(self._dynamic_word_senses),
                     term_ledger=self._term_ledger,
                     merge_clause_pairs=True,
                     cancel_check=lambda: self._is_stale(epoch_gen),
@@ -3725,29 +3747,8 @@ class LivePlayerSession:
                     chunk_percent=6,
                 )
 
-            # 자동 스마트 모드(source_lang=auto + accurate_v3) 시 유튜브 원어 트랙/메타데이터로 0ms 사전 언어 판별
-            if is_auto_asr_routing_eligible(self.options) and not self._auto_route_resolved:
-                decision = probe_initial_asr_route(
-                    self.options,
-                    settings=self._settings,
-                    use_youtube_info=True,
-                    use_audio_lid=False,
-                )
-                if decision is not None and self._apply_auto_asr_route(decision):
-                    logger.info(
-                        "LivePlayerSession %s: 초반 메타 언어 인지(%s · %s) → %s (%s) 무스왑 자동 선택",
-                        self.session_id,
-                        decision.detected_language,
-                        decision.detail,
-                        decision.asr_preset,
-                        decision.asr_backend,
-                    )
-
-            asr_engine = (
-                self._asr_registry.get_engine(self._active_asr_backend)
-                if self._auto_route_resolved
-                else None
-            )
+            if self._auto_route_resolved:
+                self._get_active_asr_engine()
             translator = self._translator_registry.get_translator(
                 PipelineOptions(
                     video_path=video_path,
@@ -3956,7 +3957,6 @@ class LivePlayerSession:
                             video_path=video_path,
                             temp_dir=temp_dir,
                             audio_filter=audio_filter,
-                            asr_engine=asr_engine,
                             translator=translator,
                             model_cache_key=model_cache_key,
                         )
@@ -3974,12 +3974,7 @@ class LivePlayerSession:
                                 chunk_exc,
                             )
                             self._force_single_stream_asr = True
-                            active_asr_for_unload = asr_engine
-                            if active_asr_for_unload is None:
-                                try:
-                                    active_asr_for_unload = self._asr_registry.get_engine(self._active_asr_backend)
-                                except Exception:
-                                    active_asr_for_unload = None
+                            active_asr_for_unload = self._active_asr_engine[1] if self._active_asr_engine else None
                             for eng in (translator, active_asr_for_unload):
                                 if eng is None:
                                     continue
@@ -4028,6 +4023,12 @@ class LivePlayerSession:
                 ignore_errors=True,
             )
 
+    def _get_active_asr_engine(self) -> Any:
+        backend = self._active_asr_backend
+        if self._active_asr_engine is None or self._active_asr_engine[0] != backend:
+            self._active_asr_engine = (backend, self._asr_registry.get_engine(backend))
+        return self._active_asr_engine[1]
+
     def _process_chunk(
         self,
         *,
@@ -4035,7 +4036,6 @@ class LivePlayerSession:
         video_path: Path,
         temp_dir: Path,
         audio_filter: Optional[str],
-        asr_engine: Any,
         translator: Any,
         model_cache_key: str,
     ) -> None:
@@ -4154,13 +4154,13 @@ class LivePlayerSession:
                     else 1
                 )
             )
-            # 자동 스마트 모드에서 메타데이터로 확정되지 않았다면, 첫 발화 WAV 추출 직후 무VRAM CPU ONNX LID 실행
+            # Confirm the selected audio before choosing an ASR engine, with video metadata as a fallback.
             if is_auto_asr_routing_eligible(self.options) and not self._auto_route_resolved:
                 decision = probe_initial_asr_route(
                     self.options,
                     wav_path=wav_path,
                     settings=self._settings,
-                    use_youtube_info=False,
+                    use_youtube_info=True,
                     use_audio_lid=True,
                     lid_detector_getter=get_shared_language_detector,
                 )
@@ -4179,8 +4179,7 @@ class LivePlayerSession:
                 active_asr_backend = self._active_asr_backend
                 active_asr_preset = self._active_asr_preset
 
-            if asr_engine is None or getattr(asr_engine, "engine_id", "") != active_asr_backend:
-                asr_engine = self._asr_registry.get_engine(active_asr_backend)
+            asr_engine = self._get_active_asr_engine()
 
             # Whisper consumes hotwords as decoder text. Feeding its own inferred
             # glossary back into later chunks can replace dialogue with that list.
@@ -4522,6 +4521,7 @@ class LivePlayerSession:
                         context_before=context_copy,
                         max_line_chars=self.options.max_line_chars,
                         glossary=self._effective_glossary(source_texts=[seg.text for seg in batch_segs]),
+                        explicit_glossary=self.options.glossary,
                         reflection_pass=False if tier2_async else self.options.reflection_pass,
                         selective_reflection=(
                             not tier2_async
@@ -4537,6 +4537,8 @@ class LivePlayerSession:
                         timing_fit=bool(getattr(self.options, "timing_fit", True)),
                         video_title=str(getattr(self.options, "media_title", "") or ""),
                         media_context=str(getattr(self.options, "media_context", "") or ""),
+                        topic_premise=self._topic_premise,
+                        dynamic_word_senses=tuple(self._dynamic_word_senses),
                         term_ledger=self._term_ledger,
                         merge_clause_pairs=True,
                         cancel_check=lambda: self._is_stale(plan.epoch_gen),

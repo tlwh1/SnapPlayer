@@ -20,6 +20,7 @@ import re
 from typing import Iterable, Optional
 
 from core.infra.korean_josa import sub_with_korean_josa
+from core.infra.translation.quantity_check import correct_explicit_en_ko_clock_period
 from core.infra.translation.script_bleed_ko import sanitize_korean_mixed_script_bleed
 
 
@@ -34,6 +35,7 @@ class TerminologyRule:
     src_context_pattern: Optional[re.Pattern[str]] = None
     negative_src_context_pattern: Optional[re.Pattern[str]] = None
     prompt_note: str = ""
+    consistent_product_name: bool = False
 
 
 _CAMERA_CTX_RE = re.compile(
@@ -88,6 +90,18 @@ _AI_MODEL_CTX_RE = re.compile(
     r"agents?|orchestrator|model\s*cards?|benchmarks?|lineup|flagship|ide|tokens?|"
     r"coding\s*agents?|mid[\s\-]?tier|context\s*window|three\.?js|antigravity)\b",
     re.IGNORECASE,
+)
+_CHATGPT_DOT_CTX_RE = re.compile(r"\b(?:chatgpt\s+dots?|dots?\s+(?:inside|in|for|from)\s+chatgpt)\b", re.IGNORECASE)
+_CODEX_CONTEXT_RE = re.compile(r"\b(?:chatgpt|openai|codex)\b", re.IGNORECASE)
+_CODEX_ALIAS_RE = re.compile(
+    r"(?:(?P<app>\b(?:chatgpt|openai)(?:\s*[,/]\s*|\s+(?:and|or)\s+))\bcodec\b"
+    r"|(?<!audio )(?<!video )\bcodec\b(?=\s+(?:sessions?|workspaces?|cli|agent)\b))",
+    re.IGNORECASE,
+)
+_SPLIT_MCP_RE = re.compile(r"\bM(?:\s+C\s*P|C\s+P)\b")
+_DOT_NAME_RE = (
+    r"(?<!connect the )(?<!connecting the )(?<!red )(?<!blue )(?<!dotted )\bdots?\b"
+    r"(?![ -]+(?:product|matrix|notation|com|files?|pattern|plot)\b)"
 )
 _CHEMISTRY_NEG_CTX_RE = re.compile(
     r"\b(?:atom|atoms|atomic|molecule|molecules|molecular|chemistry|chemical|"
@@ -149,6 +163,7 @@ def _rule(
     src_context_pattern: Optional[re.Pattern[str]] = None,
     negative_src_context_pattern: Optional[re.Pattern[str]] = None,
     prompt_note: str = "",
+    consistent_product_name: bool = False,
 ) -> TerminologyRule:
     return TerminologyRule(
         term=term,
@@ -158,10 +173,81 @@ def _rule(
         src_context_pattern=src_context_pattern,
         negative_src_context_pattern=negative_src_context_pattern,
         prompt_note=prompt_note,
+        consistent_product_name=consistent_product_name,
     )
 
 
 _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
+    _rule(
+        "Dot",
+        "닷",
+        _DOT_NAME_RE,
+        r"(?<![A-Za-z가-힣])(?:[\"'“‘]?(?i:dots?)[\"'”’]?|도트|도츠|닷츠)(?![A-Za-z])",
+        src_context_pattern=_CHATGPT_DOT_CTX_RE,
+        prompt_note="ChatGPT's agent feature; keep one name throughout",
+        consistent_product_name=True,
+    ),
+    _rule(
+        "Slack",
+        "슬랙",
+        r"\b(?:Slack\s+(?:messages?|channels?|workspace)|(?:read|check|on|in|from|via)\s+(?:the\s+)?Slack)\b",
+        r"(?<![A-Za-z])Slack(?![A-Za-z])",
+        prompt_note="the workplace chat application",
+        consistent_product_name=True,
+    ),
+    _rule(
+        "401(k)",
+        "401(k) 퇴직연금",
+        r"(?<![A-Za-z0-9])401\s*\(\s*k\s*\)",
+        r"401\s*(?:\(\s*k\s*\)|k|케이)\s+플랜",
+        prompt_note="US employer retirement savings plan; retain the identifier",
+    ),
+    _rule(
+        "Tesla coil",
+        "테슬라 코일",
+        r"\bTesla\s+coils?\b",
+        r"고환\s*코일",
+    ),
+    _rule(
+        "electronic zapping",
+        "지지직거리는",
+        r"\belectronic\s+zapping\b",
+        r"전자적인\s+지지직(?:거리는|하는)",
+        prompt_note="use a natural Korean sound description",
+    ),
+    _rule(
+        "cleverly secured from",
+        "용케 구해 낸",
+        r"\bcleverly\s+secured\s+from\b",
+        r"영리하게\s*구한",
+        prompt_note="they managed to obtain it from somewhere",
+    ),
+    _rule(
+        "army surplus store",
+        "군용품점",
+        r"\b(?:army|military)\s+surplus\s+(?:store|shop)s?\b",
+        r"(?:군대|군용|군)\s*(?:surplus|서플러스|잉여(?:품)?)\s*(?:가게|매장|상점)",
+    ),
+    _rule(
+        "footage aside",
+        "일단 제쳐 두고",
+        r"\b(?:footage|shots?|clips?|scenes?)\s+aside\b",
+        r"(?:(?:일단|잠깐)\s*)?(?<![A-Za-z])aside\s*(?:하고|해\s*두고)",
+    ),
+    _rule(
+        "epic footage",
+        "멋진",
+        r"\bepic\s+(?:(?:slow[ -]mo(?:tion)?|action)\s+)?(?:footage|shots?|clips?)\b",
+        r"에픽한(?=\s)",
+        prompt_note="praise the shots naturally, e.g. 엄청 멋진 장면",
+    ),
+    _rule(
+        "empty hook",
+        "관심을 끌려고 하는 빈말",
+        r"\bempty\s+hook\b",
+        r"빈\s*말장난",
+        prompt_note="a line said only to grab attention",
+    ),
     _rule(
         "Sleeping Beauty",
         "잠자는 미녀",
@@ -1001,10 +1087,41 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         r"^(?:음음+|응응+|흠흠+)[.!]?$",
         prompt_note="spoken humming interjection -> 음... (single sustained sound for dubbing)",
     ),
+    _rule(
+        "penetrating fluid",
+        "침투 윤활유",
+        r"\bpenetrating\s+(?:fluid|oil)\b",
+        r"침투성\s*(?:유액|유체|액체)",
+        src_context_pattern=re.compile(r"\b(?:bolt|nut|wrench|breaker\s+bar|rust|rusted|suspension|hub|bearing|strut|car|truck)\b", re.IGNORECASE),
+        prompt_note="침투 윤활유 / 방청 윤활제 (automotive maintenance, NOT 침투성 유체/유액)",
+    ),
+    _rule(
+        "socket (ASR sock)",
+        "소켓",
+        r"\bsock\b(?=\s+(?:that\s+fits|on\s+the|for\s+the)\b)",
+        r"(?<![가-힣])양말",
+        src_context_pattern=re.compile(r"\b(?:hub|bearing|bolt|nut|wrench|ratchet|hammer|strut|vise|suspension)\b", re.IGNORECASE),
+        prompt_note="소켓 (Whisper 'socket' misrecognition in workshop context, NOT 양말)",
+    ),
+    _rule(
+        "smear (climbing)",
+        "스미어링",
+        r"\bflat\s+smear(?:\s+working)?\b|\bsmear\s+on\s+it\b",
+        r"(?:바르는\s*느낌|문질러\s*붙이)",
+        src_context_pattern=re.compile(r"\b(?:climb|climbing|hold|holds|heel|toe|rubber|volume|wall|footwork)\b", re.IGNORECASE),
+        prompt_note="스미어링 (rock climbing footwork, NOT 바르다)",
+    ),
 )
 
 
 _BUILTIN_JA_KO_RULES: tuple[TerminologyRule, ...] = (
+    _rule(
+        "何とかして",
+        "좀 어떻게 해",
+        r"何とかして",
+        r"좀\s+어떻게\s+좀\s+해",
+        prompt_note="a single colloquial request",
+    ),
     _rule(
         "腕を上げたので",
         "실력이 늘었으니",
@@ -1041,6 +1158,16 @@ def _builtin_rules_for_source(source_lang: Optional[str]) -> tuple[TerminologyRu
     return ()
 
 
+def repair_contextual_asr_terms(text: str, *, source_lang: str, context: str) -> str:
+    """Correct ambiguous English product homophones only when the source supports that reading."""
+    if not is_english_or_auto_source(source_lang) or not _CODEX_CONTEXT_RE.search(context):
+        return text
+    recovered = _CODEX_ALIAS_RE.sub(lambda match: (match["app"] or "") + "Codex", text)
+    if _CHATGPT_DOT_CTX_RE.search(context) or re.search(r"\b(?:agents?|codex|tools?|skills?)\b", context, re.IGNORECASE):
+        recovered = _SPLIT_MCP_RE.sub("MCP", recovered)
+    return recovered
+
+
 def extract_custom_glossary_keys(glossary: Optional[str]) -> set[str]:
     """사용자 용어집(`원어=번역`)에서 소문자 키 집합을 추출합니다."""
     keys: set[str] = set()
@@ -1074,6 +1201,47 @@ def _rule_context_matches(rule: TerminologyRule, combined_source: str) -> bool:
     if rule.src_context_pattern is not None and not rule.src_context_pattern.search(combined_source):
         return False
     return True
+
+
+def prefer_contextual_product_glossary(
+    lines: list[str],
+    *,
+    source_lang: str,
+    target_lang: str,
+    context: str,
+    glossary: str,
+    explicit_glossary: Optional[str],
+) -> str:
+    """Put verified names in the translation prompt before a model can omit or paraphrase them."""
+    if not is_korean_target_lang(target_lang):
+        return glossary
+    source = "\n".join(lines)
+    explicit_keys = extract_custom_glossary_keys(glossary if explicit_glossary is None else explicit_glossary)
+    candidates = [(rule, match.group()) for rule in _builtin_rules_for_source(source_lang)
+                  if rule.consistent_product_name and _rule_context_matches(rule, context)
+                  and not _is_overridden_by_glossary(rule, explicit_keys)
+                  and (match := rule.src_pattern.search(source))]
+    if not candidates:
+        return glossary
+
+    from core.service.lexicon_service import get_default_lexicon_service
+
+    lexicon = get_default_lexicon_service()
+    if lexicon is not None:
+        hints, _ = lexicon.extract_prompt_hints(lines, source_lang=source_lang, target_lang=target_lang, max_entries=16)
+        lexicon_keys = extract_custom_glossary_keys("\n".join(hints))
+        candidates = [(rule, term) for rule, term in candidates if not _is_overridden_by_glossary(rule, lexicon_keys)]
+    if not candidates:
+        return glossary
+
+    # Retain other entries and replace only generated aliases for the matched products.
+    retained = [line for line in glossary.splitlines() if not any(
+        _is_overridden_by_glossary(rule, {line.partition("=")[0].strip().casefold()}) for rule, _ in candidates
+    )]
+    preferred = [f"{rule.term}={rule.preferred_ko}" for rule, _ in candidates]
+    preferred.extend(f"{term}={rule.preferred_ko}" for rule, term in candidates
+                     if term.isalpha() and term.casefold() != rule.term.casefold())
+    return "\n".join([*preferred, *retained])
 
 
 def extract_matching_terminology_hints(
@@ -1178,6 +1346,7 @@ def correct_korean_translation_calques(
     target_lang: Optional[str] = "ko",
     batch_source_context: str = "",
     custom_glossary: Optional[str] = None,
+    explicit_glossary: Optional[str] = None,
 ) -> str:
     """원문과 번역문을 대조해 사용자 사전과 내장 한국어 직역 교정 규칙을 적용합니다."""
     src = str(source_text or "").strip()
@@ -1191,6 +1360,7 @@ def correct_korean_translation_calques(
         else tgt
     )
     custom_keys = extract_custom_glossary_keys(custom_glossary)
+    explicit_keys = custom_keys if explicit_glossary is None else extract_custom_glossary_keys(explicit_glossary)
 
     # 1) 사용자 통합 사전(Lexicon) 결정적 교정 최우선 적용 (모든 언어쌍 지원)
     try:
@@ -1217,6 +1387,7 @@ def correct_korean_translation_calques(
             key = lh.split("=", 1)[0].strip().lower()
             if key:
                 custom_keys.add(key)
+                explicit_keys.add(key)
 
     if not is_korean_target_lang(target_lang):
         return fixed
@@ -1238,7 +1409,7 @@ def correct_korean_translation_calques(
     for rule in _builtin_rules_for_source(source_lang):
         if rule.calque_pattern is None:
             continue
-        if _is_overridden_by_glossary(rule, custom_keys):
+        if _is_overridden_by_glossary(rule, explicit_keys if rule.consistent_product_name else custom_keys):
             continue
         if not rule.src_pattern.search(src):
             continue
@@ -1250,4 +1421,6 @@ def correct_korean_translation_calques(
                 lambda _m, rep=rule.preferred_ko: rep,
                 fixed,
             )
+    if str(source_lang or "").strip().lower().split("-")[0] in {"en", "eng", "english"}:
+        fixed = correct_explicit_en_ko_clock_period(src, fixed) or fixed
     return fixed

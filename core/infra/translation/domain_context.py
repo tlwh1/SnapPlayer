@@ -151,7 +151,8 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
         label_ko="요리·레시피",
         keywords_re=re.compile(
             r"\b(?:cook|cooking|recipe|chef|steak|pan\s+sauce|simmer|saut[eé]|sear|boil|"
-            r"reduce|stock|broth|season|butter|garlic|skillet|oven|bake|roast|marinate|dough)\b",
+            r"reduce|stock|broth|season|butter|garlic|skillet|oven|bake|roast|marinate|dough)\b|"
+            r"(?:だし巻き|玉子焼き|出汁|だし|料理|レシピ|フライパン|仕込み|中火|強火|弱火|油を|菜箸|お玉|卵焼き|天ぷら)",
             re.IGNORECASE,
         ),
         anchors=(
@@ -161,6 +162,9 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
             _anchor("rest", r"\brest(?:ing|ed|s)?\b", "레스팅하다/그대로 두어 육즙 가두기(NEVER '휴식')"),
             _anchor("fold in", r"\bfold(?:\s+\w+){0,2}\s+in\b|\bfold\s+in\b", "거품·소스가 꺼지지 않게 살살 섞다"),
             _anchor("render", r"\brender(?:ing|ed|s)?\b", "기름을 녹여 빼다"),
+            _anchor("だし巻き玉子", r"だし巻き(?:玉子|卵)?", "다시마키(일식 계란말이)"),
+            _anchor("出汁", r"出汁", "다시(일식 육수)"),
+            _anchor("油をひく", r"油(?:を)?(?:ひ|引)い?て", "기름을 두르다"),
         ),
         style_hint_ko="Use authentic Korean culinary phrasing (졸이다, 육수, 밑간/간하다, 레스팅).",
     ),
@@ -231,17 +235,82 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
         label_ko="게임·e스포츠",
         keywords_re=re.compile(
             r"\b(?:game|gaming|gameplay|boss|dps|nerf|buff|cooldown|meta|aggro|"
-            r"mob|loot|spawn|esports|multiplayer|speedrun|quest|rpg|fps)\b",
+            r"mob|loot|spawn|esports|multiplayer|speedrun|quest|rpg|fps)\b|"
+            r"(?:ビルド|中ボス|ボス戦|ダンジョン|攻略|拠点|ワープ|スキル|ダメージ|武器|装備|周回|解放)",
             re.IGNORECASE,
         ),
         anchors=(
-            _anchor("build", r"\bbuilds?\b", "빌드(스킬·장비 세팅)"),
+            _anchor("build", r"\bbuilds?\b|ビルド", "빌드(스킬·장비 세팅)"),
             _anchor("nerf", r"\bnerf(?:ed|s|ing)?\b", "너프/하향"),
             _anchor("buff", r"\bbuff(?:ed|s|ing)?\b", "버프/상향"),
             _anchor("aggro", r"\baggro\b", "어그로"),
             _anchor("mob", r"\bmobs?\b", "몹/몬스터"),
+            _anchor("居合", r"居合", "발도/거합(무기 스킬 문맥)"),
+            _anchor("ワープポイント", r"ワープ|ワークポインター", "워프 포인트(거점 이동 지점)"),
         ),
-        style_hint_ko="Use natural Korean gamer phrasing (빌드, 너프/버프, 쿨타임, 몹).",
+        style_hint_ko="Use natural Korean gamer phrasing (빌드, 너프/버프, 쿨타임, 몹, 워프 포인트, 발도).",
+    ),
+    DomainProfile(
+        domain_id="automotive_mechanical",
+        label_en="Automotive Repair & Mechanics",
+        label_ko="자동차·기계 정비",
+        keywords_re=re.compile(
+            r"\b(?:suspension|strut|struts|control\s+arm|ball\s+joint|pinch\s+bolt|hub\s+bearing|"
+            r"knuckle|axle|torque|caliper|rotor|brake|wrench|ratchet|socket|breaker\s+bar|"
+            r"slide\s+hammer|penetrating\s+fluid|fastener|fasteners|bushing|tie\s+rod|vise)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("penetrating fluid", r"\bpenetrating\s+(?:fluid|oil)\b", "침투 윤활유/방청 윤활제"),
+            _anchor("break loose", r"\bbreak(?:ing|s)?\s+(?:it\s+|them\s+)?loose\b", "고착된 볼트를 처음 힘주어 풀다"),
+            _anchor("strut", r"\bstruts?\b", "스트럿(서스펜션 쇼크 어셈블리)"),
+            _anchor("sock/socket", r"\b(?:socket|sock)\b(?=\s+(?:that\s+fits|on\s+the|wrench))", "소켓(자동차 정비 공구 복스알)"),
+            _anchor("fastener", r"\bfasteners?\b", "체결 부품/고정 볼트"),
+            _anchor("seat", r"\bseat(?:s|ed|ing)?\b", "제자리에 밀착·안착시키다"),
+        ),
+        style_hint_ko="Use authentic Korean automotive workshop terminology (침투 윤활유, 스트럿, 로어 컨트롤 암, 소켓, 체결 볼트).",
+    ),
+    DomainProfile(
+        domain_id="legal_courtroom",
+        label_en="Law, Courtroom & Legal Analysis",
+        label_ko="법률·재판 분석",
+        keywords_re=re.compile(
+            r"\b(?:cross[\s\-]?examination|defense\s+attorney|prosecutor|prosecution|plaintiff|"
+            r"defendant|courtroom|judge|jury|jurors|witness|testimony|objection|sustained|"
+            r"overruled|verdict|trial|affidavit|deposition|impeach|hearsay|evidence|murdered)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("cross-examination", r"\bcross[\s\-]?examination\b", "반대신문(NEVER '교차 검사')"),
+            _anchor("sustained", r"\bsustained\b", "이의 인용/받아들임"),
+            _anchor("overruled", r"\boverruled\b", "이의 기각"),
+            _anchor("record", r"\b(?:the\s+)?record\b", "공판 조서/법정 기록"),
+            _anchor("leading", r"\bleading(?:\s+question)?\b", "유도신문"),
+            _anchor("solidified", r"\bsolidified\b", "확정되다/구체화되다"),
+        ),
+        style_hint_ko="Use accurate Korean courtroom/legal terms and consistent respectful tone for analysis (반대신문, 변호인, 공판 기록, 증언).",
+    ),
+    DomainProfile(
+        domain_id="sports_climbing",
+        label_en="Rock Climbing & Movement Sports",
+        label_ko="클라이밍·스포츠 기술",
+        keywords_re=re.compile(
+            r"\b(?:climbing|rock\s+climbing|bouldering|footwork|hold|holds|foothold|smear|smearing|"
+            r"edging|heel\s+hook|toe\s+hook|instep|power\s+point|climbing\s+shoe|rubber\s+contact|"
+            r"drop\s+knee|flagging|wall|volume)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("tip (of toe/shoe)", r"\btips?\b(?=\s+(?:of|on))|\buse\s+that\s+tip\b", "암벽화 앞코/발가락 끝(NEVER '조언/팁')"),
+            _anchor("smear", r"\bsmear(?:s|ing|ed)?\b", "스미어링(고무창 마찰로 디딤)"),
+            _anchor("volume", r"\bvolumes?\b", "볼륨(대형 입체 홀드, NEVER '부피/음량')"),
+            _anchor("hold / hole", r"\b(?:that|the|a)\s+(?:hold|hole)\b", "홀드(손·발 디딤돌)"),
+            _anchor("power point", r"\bpower\s+point\b", "파워 포인트(발끝 힘점, NEVER '프레젠테이션 파워포인트')"),
+            _anchor("rock in", r"\brock(?:ing|s)?\s+in\b", "발을 축으로 골반을 벽 쪽으로 밀어 넣다"),
+            _anchor("rubber contact", r"\brubber\s+(?:contact|content)\b", "암벽화 고무창 접지면"),
+            _anchor("sensitivity", r"\bsensitivity\b", "발끝 감각/접지 감각"),
+        ),
+        style_hint_ko="Use authentic Korean climbing terminology (홀드, 스미어링, 볼륨, 암벽화 앞코, 고무창 접지면, 발끝 감각).",
     ),
 )
 
@@ -288,27 +357,43 @@ def classify_media_domain(
     return best_profile
 
 
+def _match_dynamic_sense_in_text(term: str, src_blob: str) -> bool:
+    clean = re.sub(r"\([^)]*\)", "", term).strip().lower()
+    if not clean or not src_blob:
+        return False
+    if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", clean):
+        return clean in src_blob
+    return bool(re.search(rf"(?<!\w){re.escape(clean)}(?:s|es|ed|ing)?(?!\w)", src_blob, re.IGNORECASE))
+
+
 def format_topic_context_block(
     *,
     video_title: str = "",
     media_context: str = "",
     sample_lines: Sequence[str] = (),
     source_lines: Iterable[str] = (),
+    window_context_lines: Sequence[str] = (),
     target_lang: str = "Korean",
     topic_premise: str = "",
+    dynamic_word_senses: Sequence[str] = (),
     max_anchors: int = 8,
 ) -> str:
     """번역 프롬프트에 삽입할 간결한 주제·도메인 다의어 가이드를 생성합니다."""
     clean_title = _CLEAN_TITLE_SPACE_RE.sub(" ", str(video_title or "").strip())[:140]
-    clean_premise = _CLEAN_TITLE_SPACE_RE.sub(" ", str(topic_premise or "").strip())[:180]
+    clean_premise = _CLEAN_TITLE_SPACE_RE.sub(" ", str(topic_premise or "").strip())[:220]
     src_list = [str(line or "").strip() for line in source_lines if str(line or "").strip()]
-    merged_samples = tuple(dict.fromkeys([*(str(x or "").strip() for x in sample_lines[:48]), *src_list[:24]]))
+    win_list = [str(line or "").strip() for line in window_context_lines if str(line or "").strip()]
+    dyn_senses = [str(item or "").strip() for item in dynamic_word_senses if "=" in str(item or "")]
+
+    merged_samples = tuple(
+        dict.fromkeys([*(str(x or "").strip() for x in sample_lines[:32]), *win_list[:16], *src_list[:24]])
+    )
     profile = classify_media_domain(
         title=clean_title,
-        media_context=media_context,
+        media_context=f"{clean_premise} {media_context or ''}".strip(),
         sample_lines=merged_samples,
     )
-    if not clean_title and not clean_premise and profile is None:
+    if not clean_title and not clean_premise and not dyn_senses and profile is None:
         return ""
 
     tgt_low = str(target_lang or "ko").strip().lower()
@@ -321,18 +406,53 @@ def format_topic_context_block(
         parts.append(f"- Topic Brief: {clean_premise}")
     if profile is not None:
         parts.append(f"- Domain: {profile.label_en}")
-        if is_ko:
-            if profile.style_hint_ko:
-                parts.append(f"- Style: {profile.style_hint_ko}")
-            src_blob = " ".join(src_list)
-            matched_anchors = [
-                f"{anc.term}={anc.ko_hint}"
-                for anc in profile.anchors
-                if src_blob and anc.src_pattern.search(src_blob)
-            ]
-            # 현재 배치에 직접 등장한 다의어가 없더라도 핵심 상위 2개만 가볍게 힌트
-            selected = (matched_anchors or [f"{anc.term}={anc.ko_hint}" for anc in profile.anchors[:2]])[:max_anchors]
-            if selected:
-                parts.append("- Domain Word Sense: " + "; ".join(selected))
+        if is_ko and profile.style_hint_ko:
+            parts.append(f"- Style: {profile.style_hint_ko}")
+
+    if is_ko:
+        src_blob = " ".join(src_list)
+        win_blob = " ".join([*src_list, *win_list]).lower()
+        combined_senses: list[str] = []
+        seen_sense_keys: set[str] = set()
+
+        # 1) 동적 다의어 가이드 중 현재 배치·윈도우에 등장한 항목 우선
+        for entry in dyn_senses:
+            k, _, v = entry.partition("=")
+            k_clean, v_clean = k.strip(), v.strip()
+            if not k_clean or not v_clean:
+                continue
+            low_k = k_clean.lower()
+            if low_k in seen_sense_keys:
+                continue
+            if _match_dynamic_sense_in_text(k_clean, win_blob):
+                seen_sense_keys.add(low_k)
+                combined_senses.append(f"{k_clean}={v_clean}")
+
+        # 2) 정적 도메인 앵커 중 현재 배치에 등장한 항목 추가
+        if profile is not None:
+            for anc in profile.anchors:
+                if src_blob and anc.src_pattern.search(src_blob):
+                    low_k = anc.term.lower()
+                    if low_k not in seen_sense_keys:
+                        seen_sense_keys.add(low_k)
+                        combined_senses.append(f"{anc.term}={anc.ko_hint}")
+
+        # 3) 현재 배치 직접 매칭이 적으면 동적 다의어 상위·정적 앵커 상위로 가볍게 보충
+        if len(combined_senses) < 4:
+            for entry in dyn_senses:
+                k, _, v = entry.partition("=")
+                k_clean, v_clean = k.strip(), v.strip()
+                low_k = k_clean.lower()
+                if k_clean and v_clean and low_k not in seen_sense_keys:
+                    seen_sense_keys.add(low_k)
+                    combined_senses.append(f"{k_clean}={v_clean}")
+                    if len(combined_senses) >= 4:
+                        break
+        if profile is not None and not combined_senses:
+            for anc in profile.anchors[:2]:
+                combined_senses.append(f"{anc.term}={anc.ko_hint}")
+
+        if combined_senses:
+            parts.append("- Domain Word Sense: " + "; ".join(combined_senses[:max_anchors]))
 
     return "\n".join(parts) + "\n\n"

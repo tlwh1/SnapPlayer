@@ -62,7 +62,7 @@ from core.infra.subtitle.muxer import mux_segments_into_video
 from core.infra.subtitle.portable_backup import save_substream_backup, build_portable_quality_signature
 from core.infra.subtitle.source_profile import build_subtitle_input_profile
 from core.infra.subtitle.writers import get_subtitle_writer
-from core.infra.translation.glossary_extractor import extract_glossary_with_translator
+from core.infra.translation.glossary_extractor import extract_topic_guidance_with_translator
 from core.infra.translation.register_consistency import (
     SpeakerRegisterTracker,
     format_bilingual_context_entry,
@@ -153,10 +153,13 @@ class PipelineService:
         context_after: Optional[list[str]] = None,
         max_line_chars: int = 22,
         glossary: str = "",
+        explicit_glossary: Optional[str] = None,
         reflection_pass: bool = False,
         selective_reflection: bool = False,
         register_tracker: Optional[SpeakerRegisterTracker] = None,
         video_title: str = "",
+        topic_premise: str = "",
+        dynamic_word_senses: Sequence[str] = (),
     ) -> list[SubtitleSegment]:
         """캐시를 우선 조회한 뒤 미스된 대사만 번역기에 전달합니다."""
         return translate_chunk_with_cache(
@@ -171,10 +174,13 @@ class PipelineService:
             context_after=context_after,
             max_line_chars=max_line_chars,
             glossary=glossary,
+            explicit_glossary=explicit_glossary,
             reflection_pass=reflection_pass,
             selective_reflection=selective_reflection,
             register_tracker=register_tracker,
             video_title=video_title,
+            topic_premise=topic_premise,
+            dynamic_word_senses=dynamic_word_senses,
             merge_clause_pairs=True,
             work_priority=BATCH,
             allow_unresolved_fallback=True,
@@ -321,6 +327,8 @@ class PipelineService:
                 reg_decision.lock_session,
             )
         eff_glossary = options.glossary
+        topic_premise = ""
+        dynamic_word_senses: list[str] = []
         if (
             bool(getattr(options, "auto_glossary", True))
             and getattr(translator, "translator_id", "") != "passthrough"
@@ -332,19 +340,22 @@ class PipelineService:
             sample_txt = "\n".join(s.text.strip() for s in segments[:20] if s.text.strip())
             if len(sample_txt) >= 120:
                 try:
-                    _, merged_glossary, added_terms = extract_glossary_with_translator(
+                    guidance, merged_glossary, added_terms = extract_topic_guidance_with_translator(
                         translator,
                         sample_text=sample_txt,
                         title=video_title,
+                        media_context=str(getattr(options, "media_context", "") or ""),
                         source_lang=detected_language or "en",
                         target_lang=eff_target_lang or "ko",
                         existing_glossary=eff_glossary or "",
-                        max_entries=10,
+                        max_glossary=10,
                     )
+                    topic_premise = guidance.topic_premise
+                    dynamic_word_senses = list(guidance.word_senses)
                     if added_terms:
                         eff_glossary = merged_glossary
                 except Exception as exc:
-                    logger.debug("일괄 작업 자동 용어집 추출 생략: %s", exc)
+                    logger.debug("일괄 작업 자동 용어집·주제 가이드 추출 생략: %s", exc)
 
         use_selective = (
             not bool(options.reflection_pass)
@@ -365,10 +376,13 @@ class PipelineService:
                 context_after=[seg.text for seg in segments[end_idx : end_idx + 2]],
                 max_line_chars=options.max_line_chars,
                 glossary=eff_glossary,
+                explicit_glossary=options.glossary,
                 reflection_pass=options.reflection_pass,
                 selective_reflection=use_selective,
                 register_tracker=reg_tracker,
                 video_title=video_title,
+                topic_premise=topic_premise,
+                dynamic_word_senses=dynamic_word_senses,
             )
             pct = pct_start + ((start_idx + len(chunk)) / total) * pct_span
             for sub in batch_sub:
@@ -723,6 +737,9 @@ class PipelineService:
                         speaker=speaker_label,
                         speaker_gender=speaker_gender,
                         voice_id=speaker_voice_id,
+                        speech_onset_sec=(
+                            seg.speech_onset_sec + time_offset if seg.speech_onset_sec is not None else None
+                        ),
                     )
                     raw_asr_segments.append(adjusted_seg)
 
