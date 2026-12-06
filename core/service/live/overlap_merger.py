@@ -178,13 +178,23 @@ def _analyze_overlap_duplicate(
         return True, cand_is_fuller
 
     # 4) 청크 이음매에서 직전 문장 꼬리(3+단어)를 그대로 반복한 짧은 꼬리 파편 차단
+    #    (새로운 핵심 내용어 'consciousness' 등이나 공백이 넓은 병렬 대사 "'...arousal.' / 'It shuts off consciousness, right?'" 오인 삭제 방지)
     if -0.10 <= seam_gap <= 0.45 and len(ex_words) >= 4 and 2 <= len(cand_words) <= 8:
         tail_set = set(ex_words[-6:])
         head_words = cand_words[: min(5, len(cand_words))]
         head_overlap = sum(1 for w in head_words if w in tail_set)
+        head_content_overlap = sum(1 for w in head_words if w in tail_set and w not in _DUP_STOPWORDS)
         novel_words = [w for w in cand_words if w not in tail_set]
         novel_content = [w for w in novel_words if w not in _DUP_STOPWORDS]
-        if head_overlap >= 3 and (len(novel_words) <= 2 or (len(novel_words) <= 3 and len(novel_content) <= 1)):
+        if head_overlap >= 3 and (
+            len(novel_content) == 0
+            or (
+                seam_gap <= 0.12
+                and head_content_overlap >= 2
+                and len(novel_words) <= 3
+                and len(novel_content) <= 1
+            )
+        ):
             return True, False
 
     return False, False

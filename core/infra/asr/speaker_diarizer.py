@@ -860,10 +860,10 @@ class OnlineSpeakerClusterer:
                     and gender_pred.gender in ("male", "female")
                     and gender_pred.gender != item.gender
                 ):
-                    if confident_gender:
+                    if confident_gender and (dur >= 0.85 or gender_pred.confidence >= 0.68):
                         eff_sim -= 0.45
                         raw_sim -= 0.40
-                    elif gender_pred.confidence >= 0.12:
+                    elif gender_pred.confidence >= 0.12 and (dur >= 0.85 or gender_pred.confidence >= 0.68):
                         eff_sim -= 0.15
                         raw_sim -= 0.15
                 if (
@@ -892,9 +892,26 @@ class OnlineSpeakerClusterer:
                 same_gender_sims = [p for p in sims if p[2].gender == gender_pred.gender]
                 if same_gender_sims:
                     same_best = max(same_gender_sims, key=lambda pair: pair[0])
-                    # 초단편(<1.6s) 발화의 음높이 오탐만으로 이미 성문이 강하게 일치하는 주 화자를 반대 성별로 뒤집지 않도록 보호
-                    if dur >= 1.60 or best_raw < 0.72 or same_best[1] >= best_raw - 0.14:
+                    # 초단편(<0.85s) 저신뢰 구간은 직전 활성 화자 성별 유지, 명확한 발화/고신뢰 전환만 반대 성별 대표로 전환
+                    can_flip_existing = (
+                        (best_item.gender not in ("male", "female"))
+                        or (best_item.gender == gender_pred.gender)
+                        or dur >= 0.85
+                        or gender_pred.confidence >= 0.68
+                    )
+                    if can_flip_existing and (dur >= 1.60 or best_raw < 0.72 or same_best[1] >= best_raw - 0.14):
                         best_eff, best_raw, best_item = same_best
+
+            # 초단편(<0.75s)이 성문 유사도도 낮고(<0.45) 성별 신뢰도도 낮으면(<0.65) 직전 활성 화자 연속성을 유지
+            if (
+                dur < 0.75
+                and best_raw < 0.45
+                and (gender_pred is None or gender_pred.confidence < 0.65)
+                and self._last_speaker
+            ):
+                last_c = next((c for c in self._centroids if c.label == self._last_speaker), None)
+                if last_c is not None and (last_c.total_sec >= 1.5 or last_c.count >= 2):
+                    best_item = last_c
 
             gender_mismatch_with_best = bool(
                 confident_gender
@@ -913,7 +930,7 @@ class OnlineSpeakerClusterer:
                 and same_gender_count == 0
                 and gender_pred is not None
                 and (
-                    (dur >= 0.40 and gender_pred.confidence >= 0.70)
+                    (dur >= 0.40 and gender_pred.confidence >= 0.70 and gender_pred.f0_hz > 0.0)
                     or (dur >= 0.85 and gender_pred.confidence >= 0.50)
                     or (dur >= 1.20 and gender_pred.confidence >= 0.40)
                 )

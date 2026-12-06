@@ -204,6 +204,13 @@ def sanitize_extracted_glossary_entries(
         ):
             repaired.append(f"{left_clean}={v.replace('연소 순환', '연소 사이클').replace('순환 과정', '작동 사이클').replace('순환', '사이클')}")
             continue
+        # 표준 거시경제 약어 교정 (LLM 초기 시드에서 GDP를 GNP로 오표기하는 혼동 차단)
+        if k == "gdp" and re.search(r"국내\s*총생산|gnp", v, re.IGNORECASE):
+            repaired.append(f"{left_clean}=국내총생산(GDP)")
+            continue
+        if k == "gnp" and re.search(r"국민\s*총생산|gdp", v, re.IGNORECASE):
+            repaired.append(f"{left_clean}=국민총생산(GNP)")
+            continue
         repaired.append(f"{left_clean}={v}")
     return repaired
 

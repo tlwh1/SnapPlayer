@@ -264,3 +264,51 @@ def test_prompt_utils_includes_korean_syllable_budget_in_line_hints() -> None:
     block = format_cue_hints_block(hints, len(segs), target_lang="ko")
     assert "Korean syllables" in block
     assert "Dubbing Concise Mode" in block
+
+
+def test_overlap_merger_preserves_parallel_clause_and_glossary_fixes_gdp_gnp() -> None:
+    # sleep_neuro 405~410s 실사례: 직전 문장 끝 3단어('it shuts off')를 공유해도 신규 내용어('consciousness')가 있는 순차 문장은 삭제 금지
+    s1 = SubtitleSegment(
+        index=1,
+        start_sec=405.12,
+        end_sec=407.39,
+        source_text="So we're not thinking it shuts off that arousal.",
+        translated_text="그래서 그 각성을 차단한다고 생각하지 않죠.",
+    )
+    s2 = SubtitleSegment(
+        index=2,
+        start_sec=407.72,
+        end_sec=409.80,
+        source_text="It shuts off consciousness, right?",
+        translated_text="의식을 차단하는 거 맞죠?",
+    )
+    s3 = SubtitleSegment(
+        index=3,
+        start_sec=410.13,
+        end_sec=412.75,
+        source_text="So there's a first part that is our reticular formation.",
+        translated_text="그 첫 부분이 바로 망상체입니다.",
+    )
+    added, _ = merge_candidate_segments([], 1, [s1, s2, s3])
+    assert len(added) == 3
+    assert any("consciousness" in x.source_text for x in added)
+
+    # 진짜 청크 이음매 꼬리 반복(novel content 없음, seam_gap<=0.12)은 여전히 중복 차단
+    tail_echo = SubtitleSegment(
+        index=4,
+        start_sec=407.42,
+        end_sec=407.90,
+        source_text="shuts off that arousal.",
+        translated_text="각성을 차단하죠.",
+    )
+    added_echo, _ = merge_candidate_segments(list(added), 4, [tail_echo])
+    assert not added_echo
+
+    cleaned = sanitize_extracted_glossary_entries(
+        ["GDP=국내총생산(GNP)", "GNP=국민총생산(GDP)"],
+        title="Macroeconomics Made Simple",
+        sample_text="GDP inflation monetary policy",
+        target_lang="ko",
+    )
+    assert "GDP=국내총생산(GDP)" in cleaned
+    assert "GNP=국민총생산(GNP)" in cleaned

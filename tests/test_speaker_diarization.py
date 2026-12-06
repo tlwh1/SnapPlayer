@@ -697,3 +697,59 @@ def test_yin_f0_prevents_harmonic_octave_doubling_and_grey_zone_ecapa_promotion(
     clf._aux_ecapa_session = _FakeSess([-0.50, 0.50])
     blocked = clf.predict(fem_sig, sample_rate=sr)
     assert blocked.gender == "male"
+
+
+def test_micro_unvoiced_or_low_conf_fragments_do_not_flip_active_speaker_gender() -> None:
+    from core.infra.asr.speaker_gender_classifier import GenderPrediction
+
+    clusterer = OnlineSpeakerClusterer(
+        max_speakers=6,
+        speaker_mode="gender_fixed",
+        enable_neural_embedding=True,
+    )
+    rng = np.random.default_rng(7)
+    base_fem = rng.normal(size=512).astype(np.float32)
+    base_fem /= np.linalg.norm(base_fem)
+    base_male = rng.normal(size=512).astype(np.float32)
+    base_male /= np.linalg.norm(base_male)
+
+    # S1 여성 모더레이터 -> S2 남성 발표자 전환
+    assert clusterer._assign_embedding_internal(
+        base_fem,
+        duration_sec=3.0,
+        gender_pred=GenderPrediction("female", 0.94, 0.06, 225.0, 0.88, "onnx-w2v2"),
+    ).gender == "female"
+    assert clusterer._assign_embedding_internal(
+        base_male,
+        duration_sec=3.0,
+        gender_pred=GenderPrediction("male", 0.05, 0.95, 112.0, 0.90, "onnx-w2v2"),
+    ).gender == "male"
+
+    # 0.52s 저신뢰 파편(conf=0.44)은 과거 S1 여성 클러스터로 섣불리 플립되지 않고 활성 남성 유지
+    frag = rng.normal(size=512).astype(np.float32)
+    frag /= np.linalg.norm(frag)
+    res_low = clusterer._assign_embedding_internal(
+        frag,
+        duration_sec=0.52,
+        gender_pred=GenderPrediction("female", 0.72, 0.28, 260.0, 0.44, "onnx-w2v2"),
+    )
+    assert res_low.gender == "male"
+
+    # 단일 남성 화자 모드에서 0.40s 무성(f0=0.0) 단어는 유령 S2 여성 생성 금지
+    mono_clusterer = OnlineSpeakerClusterer(
+        max_speakers=6,
+        speaker_mode="gender_fixed",
+        enable_neural_embedding=True,
+    )
+    assert mono_clusterer._assign_embedding_internal(
+        base_male,
+        duration_sec=3.0,
+        gender_pred=GenderPrediction("male", 0.05, 0.95, 112.0, 0.90, "onnx-w2v2"),
+    ).gender == "male"
+    res_unvoiced = mono_clusterer._assign_embedding_internal(
+        frag,
+        duration_sec=0.40,
+        gender_pred=GenderPrediction("female", 0.96, 0.04, 0.0, 0.92, "onnx-w2v2"),
+    )
+    assert res_unvoiced.gender == "male"
+    assert mono_clusterer.speaker_count == 1
