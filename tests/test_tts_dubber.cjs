@@ -2963,3 +2963,115 @@ test("seek preserves matching in-flight synthesis across seeked and plays the cl
     globalThis.fetch = origFetch;
   }
 });
+
+test("clicking continuation cue inside a merged Korean dubbing group splits the merge and dubs the clicked cue even on sub-frame keyframe drift", async () => {
+  const sourcesCreated = [];
+  const synthRequests = [];
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 1.8 }); }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start(when, off) { node.startedAt = { when, off }; },
+        stop() { node.stopped = true; },
+      };
+      sourcesCreated.push(node);
+      return node;
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    const body = JSON.parse(init?.body || "{}");
+    synthRequests.push(body.text);
+    return { ok: true, status: 200, headers: new Headers({ "X-Substream-TTS-Duration": "1.8" }), arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  let dubber = null;
+  try {
+    // 실제 제보 사례(#95: 774.239~777.119 + #96: 777.119~779.279 '마스크...') 재현
+    const segs = [
+      {
+        index: 95,
+        start_sec: 774.239,
+        end_sec: 777.119,
+        speaker: "S1",
+        speaker_gender: "male",
+        voice_id: "M3",
+        source_lang: "en",
+        target_lang: "ko",
+        source_text: "Is that not only can you use it on your entire image globally,",
+        translated_text: "전체 이미지에 한 번에 적용할 수도 있고,",
+      },
+      {
+        index: 96,
+        start_sec: 777.119,
+        end_sec: 779.279,
+        speaker: "S1",
+        speaker_gender: "male",
+        voice_id: "M3",
+        source_lang: "en",
+        target_lang: "ko",
+        source_text: "but you can also use it inside of a mask.",
+        translated_text: "마스크 안에서도 쓸 수 있다는 거지.",
+      },
+      {
+        index: 97,
+        start_sec: 779.444,
+        end_sec: 783.359,
+        speaker: "S1",
+        speaker_gender: "male",
+        voice_id: "M3",
+        source_lang: "en",
+        target_lang: "ko",
+        source_text: "And what that means is obviously you can get very targeted with where you apply the glow",
+        translated_text: "그래서 글로우를 아주 정밀하게 원하는 곳에 적용할 수 있는 거야.",
+      },
+    ];
+    const fakeVideo = { currentTime: 770.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      getSegmentsRevision: () => 1,
+      engine: "supertonic",
+      voiceId: "auto",
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 30));
+
+    // 선형 재생 중에는 #95+#96이 자연스럽게 병합되어 프리페치됨
+    assert.ok(synthRequests.some((t) => t.includes("전체 이미지에 한 번에 적용할 수도 있고") && t.includes("마스크 안에서도")));
+
+    // 사용자가 #96 ('마스크...') 클릭 -> seeked가 keyframe 오차로 777.08s(직전 #95 끝 직전)로 보고되더라도 #96을 분리 재생
+    synthRequests.length = 0;
+    fakeVideo.currentTime = 777.119;
+    dubber.handleSeek({ seekTargetSec: 777.119, targetSegIndex: 96 });
+    fakeVideo.currentTime = 777.08;
+    dubber.handleSeek({ seekTargetSec: 777.08 });
+    await new Promise((r) => setTimeout(r, 35));
+    dubber.tick();
+
+    assert.equal(dubber.getSpeakingSegment()?.segIndex, 96);
+    assert.ok(synthRequests.includes("마스크 안에서도 쓸 수 있다는 거지."));
+    assert.equal(synthRequests.some((t) => t.includes("전체 이미지에 한 번에")), false);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});

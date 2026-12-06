@@ -838,31 +838,98 @@
     const isRealtimeVocalCancelActive = options.isRealtimeVocalCancelActive || (() => false);
     const readSegments = options.getSegments || (() => []);
     let planned = null;
+    let seekSplitBoundary = null;
     function getSegments() {
       const rows = readSegments();
       const revision = options.getSegmentsRevision?.();
       const joinTurns = isochronousMode !== false && lang === "ko";
+      const offset = Number(getSubtitleOffsetSec() || 0);
       if (revision !== undefined && planned && planned.rows === rows && planned.revision === revision &&
-          planned.speed === speed && planned.length === rows.length && planned.joinTurns === joinTurns) {
+          planned.speed === speed && planned.length === rows.length && planned.joinTurns === joinTurns &&
+          planned.offset === offset && planned.splitKey === (seekSplitBoundary ? `${seekSplitBoundary.timeSec}|${seekSplitBoundary.targetSegIndex ?? ""}` : "")) {
         return planned.timeline;
       }
       let source = rows;
+      const splitPin = seekSplitBoundary;
       if (joinTurns) {
-        const previousPairs = new Map(planned?.timeline.filter(s => s?.dubbingContinuationIndex != null)
-          .map(s => [s.index, s.dubbingContinuationIndices || [s.dubbingContinuationIndex]]));
+        const rowsByIdx = new Map();
+        for (const r of rows) {
+          if (r && r.index != null) rowsByIdx.set(r.index, r);
+        }
+        const previousPairs = new Map();
+        for (const s of planned?.timeline || []) {
+          if (!s || s.dubbingContinuationIndex == null || s.index == null) continue;
+          const contList = s.dubbingContinuationIndices || [s.dubbingContinuationIndex];
+          if (splitPin) {
+            const firstRawStart = Number(s.start_sec || 0) + offset;
+            const splitHitsCont = contList.some((cIdx) => {
+              if (splitPin.targetSegIndex != null && cIdx === splitPin.targetSegIndex) return true;
+              const cRow = rowsByIdx.get(cIdx);
+              if (!cRow) return false;
+              const cStart = Number(cRow.start_sec || 0) + offset;
+              return firstRawStart < splitPin.timeSec - 0.15 && Math.abs(cStart - splitPin.timeSec) <= 0.45;
+            });
+            if (splitHitsCont) continue;
+          }
+          previousPairs.set(s.index, contList);
+        }
         const video = getVideo();
         const earliest = Number(video?.currentTime || 0) + (video && !video.paused ? 0.7 : -0.03);
-        const offset = Number(getSubtitleOffsetSec() || 0);
         source = joinKoreanDubbingCues(rows, (first, next) => {
           if (first.index == null || next.index == null) return false;
+          if (splitPin) {
+            if (splitPin.targetSegIndex != null && next.index === splitPin.targetSegIndex) {
+              return false;
+            }
+            const firstRawStart = Number(first.start_sec || 0) + offset;
+            const nextRawStart = Number(next.start_sec || 0) + offset;
+            if (firstRawStart < splitPin.timeSec - 0.15 &&
+                nextRawStart >= splitPin.timeSec - 0.35 &&
+                nextRawStart <= splitPin.timeSec + 0.45) {
+              return false;
+            }
+          }
           const prevCont = previousPairs.get(first.index);
           return (Array.isArray(prevCont) && prevCont.includes(next.index)) ||
             getSegmentSyncStart(first, offset, false) >= earliest;
         });
       }
       const baseTimeline = planDubbingTimeline(source, speed);
-      const timeline = isochronousMode === true ? applyOverflowSlackBorrowing(baseTimeline, speed) : baseTimeline;
-      planned = { rows, length: rows.length, revision, speed, joinTurns, timeline };
+      let timeline = isochronousMode === true ? applyOverflowSlackBorrowing(baseTimeline, speed) : baseTimeline;
+      if (splitPin && Array.isArray(timeline) && timeline.length) {
+        let splitIdx = -1;
+        if (splitPin.targetSegIndex != null) {
+          splitIdx = timeline.findIndex((s) => s && s.index === splitPin.targetSegIndex);
+        }
+        if (splitIdx < 0) {
+          splitIdx = timeline.findIndex((s) => {
+            if (!s) return false;
+            const rStart = Number(s.start_sec || 0) + offset;
+            return Math.abs(rStart - splitPin.timeSec) <= 0.35;
+          });
+        }
+        if (splitIdx > 0 && timeline[splitIdx]?.dubbingStartSec != null) {
+          const prevStart = Number(timeline[splitIdx - 1]?.start_sec || 0) + offset;
+          const targetRawStart = Number(timeline[splitIdx]?.start_sec || 0) + offset;
+          if (prevStart < targetRawStart - 0.15) {
+            const copy = { ...timeline[splitIdx] };
+            delete copy.dubbingStartSec;
+            delete copy.dubbingTargetSec;
+            timeline = timeline.slice();
+            timeline[splitIdx] = copy;
+          }
+        }
+      }
+      planned = {
+        rows,
+        length: rows.length,
+        revision,
+        speed,
+        joinTurns,
+        offset,
+        splitKey: splitPin ? `${splitPin.timeSec}|${splitPin.targetSegIndex ?? ""}` : "",
+        timeline,
+      };
       return timeline;
     }
     const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
@@ -2139,10 +2206,25 @@
       const indices = selectPrefetchIndices(segments, currentTime, 30, offsetSec, 8);
       const nowMs = Date.now();
       const gpuMode = isGpuEngine();
+      const seekPinRef =
+        (recentSeekPin && nowMs - recentSeekPin.atMs <= 4500 ? recentSeekPin : null) ||
+        seekSplitBoundary;
+      const seekExplicitIdx =
+        seekPinRef && seekPinRef.targetSegIndex != null
+          ? segments.findIndex((s) => s && s.index === seekPinRef.targetSegIndex)
+          : -1;
       for (let pos = 0; pos < indices.length; pos += 1) {
         if (inflight.size >= maxConc) break;
         const idx = indices[pos];
+        if (seekExplicitIdx >= 0 && idx < seekExplicitIdx) continue;
         const seg = segments[idx];
+        if (seekPinRef && pos + 1 < indices.length && idx !== seekExplicitIdx) {
+          const rStart = Number(seg?.start_sec || 0) + offsetSec;
+          const rEnd = Number(seg?.end_sec || 0) + offsetSec;
+          if (rStart < seekPinRef.timeSec - 0.25 && rEnd <= seekPinRef.timeSec + 0.05) {
+            continue;
+          }
+        }
         const text = resolveEffectiveTtsText(segments, idx, offsetSec);
         if (!text) continue;
         const cap = computeSlotMaxDuration(segments, idx, offsetSec);
@@ -2401,15 +2483,31 @@
       }
       if (seekPinActive && !activeSource) {
         const pin = recentSeekPin.timeSec;
-        if (idx >= 0) {
+        const targetSegIdx = recentSeekPin.targetSegIndex;
+        let resolvedSeekIdx = -1;
+        if (targetSegIdx != null) {
+          const explicitIdx = segments.findIndex((s) => s && s.index === targetSegIdx);
+          if (explicitIdx >= 0) {
+            const expSeg = segments[explicitIdx];
+            const expRawStart = Number(expSeg?.start_sec || 0) + offsetSec;
+            const expEnd = Math.max(getSegmentSyncStart(expSeg, offsetSec) + 0.4, Number(expSeg?.end_sec || 0) + offsetSec);
+            if (t >= expRawStart - 0.85 && t <= expEnd + 2.2) {
+              resolvedSeekIdx = explicitIdx;
+            }
+          }
+        }
+        if (resolvedSeekIdx >= 0) {
+          idx = resolvedSeekIdx;
+        } else if (idx >= 0) {
           const picked = segments[idx];
           const pickedRawStart = Number(picked?.start_sec || 0) + offsetSec;
           const pickedEnd = Math.max(getSegmentSyncStart(picked, offsetSec) + 0.4, Number(picked?.end_sec || 0) + offsetSec);
-          if (pickedRawStart < pin - 0.15 && pickedEnd <= pin + 0.12 && idx + 1 < segments.length) {
+          if (pickedRawStart < pin - 0.15 && idx + 1 < segments.length) {
             const nxt = segments[idx + 1];
             const nxtRawStart = Number(nxt?.start_sec || 0) + offsetSec;
             const nxtSyncStart = getSegmentSyncStart(nxt, offsetSec);
-            if (nxtRawStart >= pin - 0.25 && nxtSyncStart <= t + 0.85) {
+            if ((Math.abs(nxtRawStart - pin) <= 0.35 || pickedEnd <= pin + 0.12) &&
+                nxtRawStart >= pin - 0.35 && nxtSyncStart <= t + 0.85) {
               idx = idx + 1;
             }
           }
@@ -2623,24 +2721,45 @@
       pausedResume = null;
       stopActivePlayback(true);
       const v = getVideo();
-      const targetSec = Number.isFinite(Number(seekOpts?.seekTargetSec))
+      const rawTargetSec = Number.isFinite(Number(seekOpts?.seekTargetSec))
         ? Number(seekOpts.seekTargetSec)
         : Number(v?.currentTime || 0);
+      const safeRawTarget = Math.max(0, Number.isFinite(rawTargetSec) ? rawTargetSec : 0);
+      const explicitSegIdx =
+        seekOpts && seekOpts.targetSegIndex !== undefined && seekOpts.targetSegIndex !== null &&
+        Number.isFinite(Number(seekOpts.targetSegIndex))
+          ? Number(seekOpts.targetSegIndex)
+          : null;
+      const keepRecentPin = Boolean(
+        explicitSegIdx === null &&
+        recentSeekPin &&
+        recentSeekPin.targetSegIndex != null &&
+        Date.now() - recentSeekPin.atMs <= 1800 &&
+        Math.abs(safeRawTarget - recentSeekPin.timeSec) <= 1.2
+      );
+      const pinTime = keepRecentPin ? recentSeekPin.timeSec : safeRawTarget;
+      const pinSegIndex = keepRecentPin ? recentSeekPin.targetSegIndex : explicitSegIdx;
+      recentSeekPin = {
+        timeSec: pinTime,
+        targetSegIndex: pinSegIndex,
+        atMs: Date.now(),
+      };
+      seekSplitBoundary = {
+        timeSec: pinTime,
+        targetSegIndex: pinSegIndex,
+      };
+      planned = null;
       const segments = getSegments();
-      const hasAnchor = (v || Number.isFinite(Number(seekOpts?.seekTargetSec))) && segments.length > 0;
+      const hasAnchor = (v || Number.isFinite(Number(seekOpts?.seekTargetSec)) || keepRecentPin) && segments.length > 0;
       if (seekOpts?.abortAll || !hasAnchor) {
         abortAllInflight();
       } else {
-        abortStaleInflightForTime(Math.max(0, targetSec));
+        abortStaleInflightForTime(pinTime);
       }
-      recentSeekPin = {
-        timeSec: Math.max(0, Number.isFinite(targetSec) ? targetSec : 0),
-        atMs: Date.now(),
-      };
       triggeredKeys.clear();
       resetTelemetryRate();
       if (enabled && warmedUp && !seekOpts?.skipPrefetch) {
-        schedulePrefetch(recentSeekPin.timeSec);
+        schedulePrefetch(pinTime);
       }
     }
 
@@ -2665,6 +2784,7 @@
         tick();
       } else {
         recentSeekPin = null;
+        seekSplitBoundary = null;
         pausedResume = null;
         stopActivePlayback(true);
         abortAllInflight();
@@ -2772,6 +2892,8 @@
 
     function resetMedia() {
       planned = null;
+      recentSeekPin = null;
+      seekSplitBoundary = null;
       pausedResume = null;
       stopActivePlayback(true);
       abortAllInflight();
@@ -3040,7 +3162,7 @@
       }
     }
 
-    function assessFirstDubReadiness(targetTimeSec = null, sessionStatus = "running") {
+    function assessFirstDubReadiness(targetTimeSec = null, sessionStatus = "running", targetSegIndex = null) {
       if (!enabled) {
         return { ready: true, reason: "dubbing_disabled", targetIndex: -1 };
       }
@@ -3051,21 +3173,39 @@
           : Math.max(0, Number(video?.currentTime || 0));
       const segments = getSegments();
       const offsetSec = Number(getSubtitleOffsetSec() || 0);
+      const hasClip = (seg, idx, text) => {
+        const cap = computeSlotMaxDuration(segments, idx, offsetSec);
+        const segVoice = resolveScopedVoice(seg);
+        const segLang = normalizeTtsLang(seg?.target_lang || lang);
+        const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
+        if (bufferCache.has(clipKey)) return true;
+        const effText = resolveEffectiveTtsText(segments, idx, offsetSec);
+        if (effText && effText !== text) {
+          const effClipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, effText);
+          if (bufferCache.has(effClipKey)) return true;
+        }
+        return false;
+      };
+      const effSegIndex =
+        targetSegIndex !== null && targetSegIndex !== undefined && Number.isFinite(Number(targetSegIndex))
+          ? Number(targetSegIndex)
+          : (recentSeekPin && Date.now() - recentSeekPin.atMs <= 4500 ? recentSeekPin.targetSegIndex : null);
+      if (effSegIndex != null) {
+        const explicitIdx = segments.findIndex((s) => s && s.index === effSegIndex);
+        if (explicitIdx >= 0) {
+          const explicitSeg = segments[explicitIdx];
+          const explicitText = resolveSegmentTtsText(segments, explicitIdx, offsetSec);
+          if (!explicitText) {
+            return { ready: true, reason: "empty_target_cue", targetIndex: explicitIdx };
+          }
+          return hasClip(explicitSeg, explicitIdx, explicitText)
+            ? { ready: true, reason: "first_dub_ready", targetIndex: explicitIdx }
+            : { ready: false, reason: "awaiting_first_dub", targetIndex: explicitIdx };
+        }
+      }
       return assessInitialDubReadiness(
         segments,
-        (seg, idx, text) => {
-          const cap = computeSlotMaxDuration(segments, idx, offsetSec);
-          const segVoice = resolveScopedVoice(seg);
-          const segLang = normalizeTtsLang(seg?.target_lang || lang);
-          const clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
-          if (bufferCache.has(clipKey)) return true;
-          const effText = resolveEffectiveTtsText(segments, idx, offsetSec);
-          if (effText && effText !== text) {
-            const effClipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, effText);
-            if (bufferCache.has(effClipKey)) return true;
-          }
-          return false;
-        },
+        hasClip,
         t,
         offsetSec,
         sessionStatus

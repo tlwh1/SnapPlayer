@@ -8255,7 +8255,7 @@ function buildLiveTranscriptCard(seg, dispStart, dispEnd) {
 
   const jumpToCard = () => {
     const targetStart = Math.max(0, Number(card.dataset.startSec || 0) + (state.liveSubtitleOffsetSec || 0));
-    jumpLiveVideoTo(targetStart, true);
+    jumpLiveVideoTo(targetStart, true, { targetSegIndex: seg.index });
   };
   const retranslateBtn = card.querySelector(".card-retranslate-btn");
   retranslateBtn?.addEventListener("click", async (e) => {
@@ -8977,13 +8977,13 @@ function cancelSeekDubGate() {
   state.liveSeekDubToken = (state.liveSeekDubToken || 0) + 1;
 }
 
-function startSeekDubPlaybackHold(video, targetSec, timeoutMs = 2200) {
+function startSeekDubPlaybackHold(video, targetSec, timeoutMs = 2200, targetSegIndex = null) {
   cancelSeekDubGate();
   if (!video) return false;
   const dubEnabled = Boolean(liveTtsDubber?.isEnabled?.() && el("liveTtsEnabled")?.checked);
   if (!dubEnabled || typeof liveTtsDubber?.assessFirstDubReadiness !== "function") return false;
   const status = state.liveCompleted ? "completed" : "running";
-  const initial = liveTtsDubber.assessFirstDubReadiness(targetSec, status);
+  const initial = liveTtsDubber.assessFirstDubReadiness(targetSec, status, targetSegIndex);
   if (!initial || initial.ready || initial.reason !== "awaiting_first_dub") return false;
 
   const token = state.liveSeekDubToken;
@@ -9028,7 +9028,11 @@ function startSeekDubPlaybackHold(video, targetSec, timeoutMs = 2200) {
       return;
     }
     const curStatus = state.liveCompleted ? "completed" : "running";
-    const probe = liveTtsDubber?.assessFirstDubReadiness?.(Number(video.currentTime || targetSec), curStatus);
+    const probe = liveTtsDubber?.assessFirstDubReadiness?.(
+      Number(video.currentTime || targetSec),
+      curStatus,
+      targetSegIndex
+    );
     const errMsg = liveTtsDubber?.getState?.()?.lastErrorMessage;
     if (probe?.ready || errMsg || Date.now() - startedAt >= timeoutMs) {
       release();
@@ -9037,19 +9041,24 @@ function startSeekDubPlaybackHold(video, targetSec, timeoutMs = 2200) {
   return true;
 }
 
-function jumpLiveVideoTo(targetSec, autoPlay = false) {
+function jumpLiveVideoTo(targetSec, autoPlay = false, opts = null) {
   const video = el("liveVideo");
   const dur = getLiveSeekDuration(video);
   const clamped = Math.max(0, dur > 0 ? Math.min(dur - 0.1, targetSec) : targetSec);
+  const rawSegIdx = opts && opts.targetSegIndex !== undefined && opts.targetSegIndex !== null
+    ? Number(opts.targetSegIndex)
+    : null;
+  const targetSegIndex = Number.isFinite(rawSegIdx) ? rawSegIdx : null;
+  state.livePendingSeekTarget = { sec: clamped, segIndex: targetSegIndex, setAtMs: performance.now() };
   cancelSeekDubGate();
   if (!state.liveHandoffPreload && state.liveHandoffAudio && state.liveHandoffAudio.phase !== "staging") {
     state.liveHandoffAudio = null;
     syncVideoInternalAudioRouting();
   }
   video.currentTime = clamped;
-  liveTtsDubber?.handleSeek?.({ seekTargetSec: clamped });
+  liveTtsDubber?.handleSeek?.({ seekTargetSec: clamped, targetSegIndex });
   if (autoPlay) {
-    if (!startSeekDubPlaybackHold(video, clamped)) {
+    if (!startSeekDubPlaybackHold(video, clamped, 2200, targetSegIndex)) {
       requestLivePlayback(video);
     }
   }
@@ -11739,7 +11748,16 @@ function setupLivePlayerControls() {
       liveBgmPreserver?.syncPlayback(true);
     }
     syncPairedAudioNow(false, true);
-    liveTtsDubber?.handleSeek({ seekTargetSec: video.currentTime || 0 });
+    const pendingSeek =
+      state.livePendingSeekTarget &&
+      performance.now() - state.livePendingSeekTarget.setAtMs <= 2000 &&
+      Math.abs(Number(video.currentTime || 0) - state.livePendingSeekTarget.sec) <= 1.2
+        ? state.livePendingSeekTarget
+        : null;
+    liveTtsDubber?.handleSeek({
+      seekTargetSec: pendingSeek ? pendingSeek.sec : (video.currentTime || 0),
+      targetSegIndex: pendingSeek?.segIndex ?? null,
+    });
   });
   video.addEventListener("ratechange", () => syncPairedAudioNow(false));
   video.addEventListener("volumechange", () => {
@@ -11766,7 +11784,17 @@ function setupLivePlayerControls() {
   video.addEventListener("seeked", () => {
     state.ytLastSeekAt = performance.now();
     syncPairedAudioNow(false, true);
-    liveTtsDubber?.handleSeek({ seekTargetSec: video.currentTime || 0 });
+    const pendingSeek =
+      state.livePendingSeekTarget &&
+      performance.now() - state.livePendingSeekTarget.setAtMs <= 2000 &&
+      Math.abs(Number(video.currentTime || 0) - state.livePendingSeekTarget.sec) <= 1.2
+        ? state.livePendingSeekTarget
+        : null;
+    state.livePendingSeekTarget = null;
+    liveTtsDubber?.handleSeek({
+      seekTargetSec: pendingSeek ? pendingSeek.sec : (video.currentTime || 0),
+      targetSegIndex: pendingSeek?.segIndex ?? null,
+    });
     liveTtsDubber?.tick();
     liveBgmPreserver?.syncPlayback?.(true);
     renderBufferMap();
@@ -15610,7 +15638,7 @@ function replayCurrentSegment(segment = null) {
   state.shadowing.playedCount = 1;
   state.shadowing.pausedForSegIndex = null;
   state.shadowing.seekGuardUntil = performance.now() + 260;
-  jumpLiveVideoTo(Math.max(0, Number(target.start_sec || 0) + off), true);
+  jumpLiveVideoTo(Math.max(0, Number(target.start_sec || 0) + off), true, { targetSegIndex: target.index });
   syncShadowingBadge(target);
   liveOverlayCtrl?.showHud?.(_tr("hud.shadow.replayHudToast", "↻ 현재 대사 #{idx}", { idx: target.index }));
 }
@@ -15643,7 +15671,7 @@ function jumpToRelativeSegment(delta) {
   state.shadowing.playedCount = 1;
   state.shadowing.pausedForSegIndex = null;
   state.shadowing.seekGuardUntil = performance.now() + 260;
-  jumpLiveVideoTo(Math.max(0, Number(target.start_sec || 0) + off), true);
+  jumpLiveVideoTo(Math.max(0, Number(target.start_sec || 0) + off), true, { targetSegIndex: target.index });
   syncShadowingBadge(target);
   const navPrefix = delta < 0 ? _tr("playlist.prevBtn", "◀ 이전") : _tr("playlist.nextBtn", "다음 ▶");
   liveOverlayCtrl?.showHud?.(_tr("hud.shadow.jumpHudToast", "{dir} 대사 #{idx}", { dir: navPrefix, idx: target.index }));

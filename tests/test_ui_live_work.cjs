@@ -3728,30 +3728,39 @@ test("자막 이동(jumpLiveVideoTo) 시 핸드오프 바닥값을 해제하고 
 
   let clipReady = false;
   let seekAnchor = null;
+  let seekSegIdx = null;
   let tickCount = 0;
   ctx.__setTestSeekStub = ({
     getReady: () => clipReady,
-    onSeek: (sec) => { seekAnchor = sec; },
+    onSeek: (sec, idx) => { seekAnchor = sec; seekSegIdx = idx; },
     onTick: () => { tickCount += 1; },
   });
   vm.runInContext(`
     liveTtsDubber = {
       isEnabled: () => true,
       syncMediaRouting: () => {},
-      handleSeek: (opts) => { __setTestSeekStub.onSeek(opts?.seekTargetSec ?? null); },
-      assessFirstDubReadiness: () =>
+      handleSeek: (opts) => { __setTestSeekStub.onSeek(opts?.seekTargetSec ?? null, opts?.targetSegIndex ?? null); },
+      assessFirstDubReadiness: (_t, _st, idx) =>
         __setTestSeekStub.getReady()
-          ? { ready: true, reason: "first_dub_ready", targetIndex: 1 }
-          : { ready: false, reason: "awaiting_first_dub", targetIndex: 1 },
+          ? { ready: true, reason: "first_dub_ready", targetIndex: idx ?? 1 }
+          : { ready: false, reason: "awaiting_first_dub", targetIndex: idx ?? 1 },
       getState: () => ({ enabled: true, lastErrorMessage: "" }),
       tick: () => { __setTestSeekStub.onTick(); },
     };
   `, ctx);
 
-  ctx.jumpLiveVideoTo(45.0, true);
+  ctx.jumpLiveVideoTo(45.0, true, { targetSegIndex: 96 });
   assert.equal(state.liveHandoffAudio, null);
   assert.equal(seekAnchor, 45.0);
+  assert.equal(seekSegIdx, 96);
   assert.equal(playCalls, 0);
+
+  // seeking/seeked 이벤트가 연쇄 발생해도 targetSegIndex=96 보존
+  video.currentTime = 44.96;
+  for (const fn of video.listeners.get("seeking") || []) fn();
+  assert.equal(seekSegIdx, 96);
+  for (const fn of video.listeners.get("seeked") || []) fn();
+  assert.equal(seekSegIdx, 96);
 
   const seekProbe = [...intervals.values()].find(({ ms }) => ms === 60);
   assert.ok(seekProbe);
