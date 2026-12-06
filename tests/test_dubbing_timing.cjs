@@ -255,6 +255,31 @@ test("live synthesis uses the planned slot and sends the original source coordin
   }
 });
 
+test("the synthesis budget excludes silence before the source speech onset", async () => {
+  const row = {...cue(1, 0, 2.6, "S1", "이제 시작할게요."), speech_onset_sec: 0.4};
+  const savedFetch = globalThis.fetch;
+  let synthesis;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("synthesize")) {
+      synthesis = JSON.parse(init.body);
+      return {ok: true, status: 204};
+    }
+    return {ok: true, json: async () => ({ok: true})};
+  };
+  const video = {currentTime: 0.4, paused: false, ended: false, readyState: 4, playbackRate: 1};
+  const dubber = createTtsDubber({getSegments: () => [row], getVideo: () => video, getSegmentsRevision: () => 0});
+  try {
+    dubber.setEnabled(true);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(synthesis.segment_start_sec, 0);
+    assert.equal(synthesis.segment_end_sec, 2.6);
+    assert.equal(synthesis.target_duration_sec, 2.2);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.fetch = savedFetch;
+  }
+});
+
 test("computeTtsContiguousReadyUntil preserves silence gaps and stops at missing speech", () => {
   const rows = [
     cue(1, 0, 2, "S1", "첫 문장."),
@@ -345,6 +370,138 @@ function makeAudioArrayBuf(durationSec) {
   const arr = new Float64Array([durationSec]);
   return arr.buffer;
 }
+
+test("handoff prefetches while staged, keeps the in-progress original line, and starts the next dub at its onset", async () => {
+  let clock;
+  const scheduled = [];
+  const events = [];
+  const previousAudio = globalThis.AudioContext;
+  const previousFetch = globalThis.fetch;
+  const BaseAudio = createFakeAudioCtxClass();
+  globalThis.AudioContext = class extends BaseAudio {
+    constructor() { super(); clock = this; }
+    createBufferSource() {
+      const node = super.createBufferSource();
+      node.start = (when, offset) => scheduled.push({ node, when, offset });
+      return node;
+    }
+  };
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("synthesize")) {
+      calls.push(JSON.parse(init.body).text);
+      return { ok: true, status: 200, headers: new Headers(), arrayBuffer: async () => makeAudioArrayBuf(1) };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const rows = [cue(1, 3, 4.5, "S1", "이미 진행 중인 대사"), cue(2, 4.55, 5.8, "S2", "다음 대사")];
+  const video = { currentTime: 3.4, paused: false, readyState: 4, playbackRate: 1 };
+  let staged = true;
+  let dubFloor = 3.62;
+  const dubber = createTtsDubber({ getSegments: () => rows, getVideo: () => video, isPlaybackStaged: () => staged,
+    getPlaybackFloor: () => dubFloor, engine: "supertonic",
+    onCueAudioStart: () => { events.push("dub-start"); dubFloor = null; },
+    onCueAudioEnd: () => events.push("dub-end"),
+  });
+  try {
+    dubber.setEnabled(true);
+    dubber.tick();
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.ok(calls.includes("다음 대사"));
+    assert.equal(scheduled.length, 0);
+    staged = false;
+    dubber.tick();
+    assert.equal(scheduled.length, 0);
+    video.currentTime = 4.49;
+    dubber.tick();
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0].offset, 0);
+    assert.ok(scheduled[0].when > clock.currentTime);
+    assert.equal(dubber.getState().ducked, false);
+    assert.deepEqual(events, []);
+    clock.currentTime = scheduled[0].when + 0.01;
+    video.currentTime = 4.56;
+    dubber.tick();
+    assert.deepEqual(events, ["dub-start"]);
+    assert.equal(dubber.getState().ducked, true);
+    scheduled[0].node.onended();
+    assert.deepEqual(events, ["dub-start", "dub-end"]);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.AudioContext = previousAudio;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a playing cue survives subtitle revisions and a late tick, and the following clip starts at its first syllable", async () => {
+  let clock;
+  const sources = [];
+  const BaseAudio = createFakeAudioCtxClass();
+  const oldAudio = globalThis.AudioContext;
+  const oldFetch = globalThis.fetch;
+  globalThis.AudioContext = class extends BaseAudio {
+    constructor() { super(); clock = this; }
+    createBufferSource() {
+      const source = super.createBufferSource();
+      source.start = (_at, offset) => { source.offset = offset; sources.push(source); };
+      source.stop = () => { source.stopped = true; };
+      return source;
+    }
+  };
+  const fetched = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("synthesize")) {
+      const body = JSON.parse(init.body);
+      fetched.push(body.text);
+      return { ok: true, status: 200, headers: new Headers(), arrayBuffer: async () => makeAudioArrayBuf(2.5) };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  let revision = 0;
+  const rows = [cue(10, 0.4, 1.2, "S1", "첫 대사"), cue(11, 1.25, 4.5, "S2", "다음 대사")];
+  const video = { currentTime: 0, paused: false, readyState: 4, playbackRate: 1 };
+  const dubber = createTtsDubber({ getSegments: () => rows, getVideo: () => video,
+    getSegmentsRevision: () => revision, engine: "edge", voiceId: "ko-KR-SunHiNeural" });
+  try {
+    dubber.setEnabled(true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    video.currentTime = 0.42;
+    dubber.tick();
+    assert.equal(sources.length, 1);
+    rows[0] = { ...rows[0], translated_text: "반영된 첫 대사", tier: "final" };
+    revision++;
+    clock.currentTime = 0.23;
+    video.currentTime = 0.65;
+    dubber.tick();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    dubber.tick();
+    assert.equal(sources.length, 1);
+    assert.equal(sources[0].stopped, undefined);
+
+    clock.currentTime = 0.77;
+    video.currentTime = 2.9;
+    dubber.tick();
+    assert.equal(sources[0].stopped, undefined);
+
+    assert.ok(fetched.includes("다음 대사"));
+    sources[0].onended();
+    dubber.tick();
+    assert.equal(sources.length, 2);
+    assert.equal(sources[1].offset, 0);
+
+    clock.currentTime = 1.67;
+    video.paused = true;
+    dubber.tick();
+    video.paused = false;
+    dubber.tick();
+    assert.equal(sources.length, 3);
+    assert.ok(sources[2].offset > 0.7 && sources[2].offset < 1.0, `resume offset ${sources[2].offset}`);
+  } finally {
+    dubber.setEnabled(false);
+    globalThis.AudioContext = oldAudio;
+    globalThis.fetch = oldFetch;
+  }
+});
 
 test("closedLoopRecompress defaults to false and avoids condense-dub call", async () => {
   const rows = [
@@ -792,4 +949,114 @@ test("short overbudget unlabeled cue borrows headroom without shifting subtitle 
   assert.equal(joinKoreanDubbingCues(unlabeledPair, () => true).length, 1);
   assert.ok(estimateSegmentSpeechSec(rows[0], 1.08) > 3.0);
   assert.equal(computePlaybackSlotEnd(rows, 1, 0), 8.04);
+});
+
+test("invalidateSegments does not replay unrelated or past cues when joined turns are active", async () => {
+  const fetchOrig = globalThis.fetch;
+  const audioOrig = globalThis.AudioContext;
+  const startedTexts = [];
+
+  const startedSources = [];
+
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    async resume() {}
+    async decodeAudioData() { return { duration: 1.0 }; }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start() {
+          startedTexts.push(src._label || "started");
+          startedSources.push(src);
+        },
+        stop() {},
+      };
+      return src;
+    }
+  }
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/tts/warmup")) {
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ "X-Substream-TTS-Duration": "1.0" }),
+      arrayBuffer: async () => new ArrayBuffer(64),
+    };
+  };
+
+  let dubber = null;
+  try {
+    const segs = [
+      { index: 1, start_sec: 1.0, end_sec: 2.0, speaker: "S1", source_lang: "en", target_lang: "ko",
+        source_text: "Right now we are", translated_text: "지금 우리는" },
+      { index: 2, start_sec: 2.04, end_sec: 3.5, speaker: "S1", source_lang: "en", target_lang: "ko",
+        source_text: "opening the panel.", translated_text: "패널을 열고 있어." },
+      { index: 3, start_sec: 5.0, end_sec: 7.0, speaker: "S1", source_lang: "en", target_lang: "ko",
+        source_text: "Look at the sky.", translated_text: "하늘을 봐." },
+      { index: 4, start_sec: 10.0, end_sec: 12.0, speaker: "S1", source_lang: "en", target_lang: "ko",
+        source_text: "And adjust contrast.", translated_text: "그리고 대비를 조절해." },
+    ];
+    const video = { currentTime: 1.1, paused: false, ended: false, readyState: 4, playbackRate: 1 };
+    dubber = createTtsDubber({
+      getVideo: () => video,
+      getSegments: () => segs,
+      getSegmentsRevision: () => 1,
+      isochronousMode: true,
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 35));
+    dubber.tick();
+    assert.equal(startedTexts.length, 1);
+
+    // 4번 자막이 수정되어 invalidateSegments([4])를 호출해도, 방금 시작한 1+2 합본이 중복 재발화되지 않아야 함
+    segs[3].translated_text = "대비를 조금 높여 봐.";
+    dubber.invalidateSegments([4]);
+    await new Promise((r) => setTimeout(r, 20));
+    dubber.tick();
+    assert.equal(startedTexts.length, 1);
+
+    // 1+2 합본 재생이 끝난 뒤 5.1초에 3번을 재생하고, 과거 완료된 1번을 무효화해도 이미 지난 1번을 다시 읽지 않아야 함
+    startedSources[0].onended?.();
+    video.currentTime = 5.1;
+    dubber.tick();
+    assert.equal(startedTexts.length, 2);
+    startedSources[1].onended?.();
+    dubber.invalidateSegments([1]);
+    dubber.tick();
+    assert.equal(startedTexts.length, 2);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = audioOrig;
+    globalThis.fetch = fetchOrig;
+  }
+});
+
+test("joinKoreanDubbingCues combines up to 3 broken clause fragments into one fluent line", () => {
+  const rows = [
+    { index: 4, start_sec: 11.92, end_sec: 15.20, speaker: "S1", speaker_gender: "male", voice_id: "M3",
+      source_lang: "en", target_lang: "ko",
+      source_text: "make sure to grab the raw file from the link,", translated_text: "링크에서 원본 파일을 꼭 받아두고," },
+    { index: 5, start_sec: 15.20, end_sec: 15.92, speaker: "S1", speaker_gender: "male", voice_id: "M3",
+      source_lang: "en", target_lang: "ko",
+      source_text: "and now let's", translated_text: "자, 이제" },
+    { index: 6, start_sec: 15.92, end_sec: 16.80, speaker: "S1", speaker_gender: "male", voice_id: "M3",
+      source_lang: "en", target_lang: "ko",
+      source_text: "jump into it.", translated_text: "바로 시작해 보자." },
+  ];
+  const joined = joinKoreanDubbingCues(rows, () => true);
+  assert.equal(joined.length, 1);
+  assert.deepEqual(joined[0].dubbingContinuationIndices, [5, 6]);
+  assert.equal(joined[0].end_sec, 16.80);
 });

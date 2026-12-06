@@ -32,11 +32,25 @@ _EN_QUANTITY_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _EN_QUANTITY_SCALE_RE = re.compile(r"^(?:thousand|million|billion|trillion)\b", re.IGNORECASE)
+_EN_DURATION_NUMBER_TAIL_RE = re.compile(
+    r"(?<![\w.])(?:\d+(?:[.,]\d+)*|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)$",
+    re.IGNORECASE,
+)
+_EN_DURATION_MODIFIER = r"(?:more|extra|whole|full|long|short|hard|grueling|gruelling|consecutive|straight|solid)"
+_EN_DURATION_MODIFIER_TAIL_RE = re.compile(rf"(?:\s+{_EN_DURATION_MODIFIER}){{1,2}}$", re.IGNORECASE)
+_EN_DURATION_CONTINUATION_RE = re.compile(
+    rf"^(?:{_EN_DURATION_MODIFIER}\s+){{0,2}}"
+    r"(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b",
+    re.IGNORECASE,
+)
 _EN_QUANTITY_UNIT_TAIL_RE = re.compile(
     r"^(?:degrees?|percent|kilometers?|meters?|seconds?|minutes?|hours?|watts?|dollars?|grams?|kilograms?)[.?!,]?$",
     re.IGNORECASE,
 )
 _EN_ATTACHED_NUMBER_RE = re.compile(r"(?<=[A-Za-z])(?=\d+(?:[.,]\d+)*\s*$)")
+_JA_BENEFACTIVE_AUX_RE = re.compile(r"^(?:くれ(?:て|た|る|ない|ます)|くださ(?:って|った|る|います)|もら(?:って|った|う|え))")
 
 _STAGE_CUE_ALIASES: dict[str, str] = {
     "music": "music",
@@ -279,7 +293,13 @@ def has_unfinished_english_quantity(segment: AsrSegment) -> bool:
 
 
 def splits_english_quantity(left: str, right: str) -> bool:
-    return bool(_EN_QUANTITY_PREFIX_RE.search(left.strip()) and _EN_QUANTITY_SCALE_RE.match(right.lstrip()))
+    left, right = left.strip(), right.lstrip()
+    duration_prefix = _EN_DURATION_MODIFIER_TAIL_RE.sub("", left)
+    return bool(
+        (_EN_QUANTITY_SCALE_RE.match(right)
+         and (_EN_QUANTITY_PREFIX_RE.search(left) or _EN_DURATION_NUMBER_TAIL_RE.search(left)))
+        or (_EN_DURATION_NUMBER_TAIL_RE.search(duration_prefix) and _EN_DURATION_CONTINUATION_RE.match(right))
+    )
 
 
 def _should_coalesce_pair(
@@ -309,9 +329,7 @@ def _should_coalesce_pair(
         return False
 
     new_span = float(cur.end_sec) - float(prev.start_sec)
-    # 화자 분리/성별 추론이 활성화된 경우 서로 다른 화자는 절대 합치지 않음
-    if prev.speaker_gender and cur.speaker_gender and prev.speaker_gender != cur.speaker_gender:
-        return False
+    # 명시적 화자가 서로 다르면 절대 합치지 않음
     if prev.speaker and cur.speaker and prev.speaker != cur.speaker:
         return False
 
@@ -328,6 +346,19 @@ def _should_coalesce_pair(
     c_dedup_len = len(c_dedup_txt)
     has_edge_overlap = (not spaceless) and (not prev_done) and (c_dedup_txt != c_txt)
     combined_len = len(p_txt) + sep_len + c_dedup_len
+
+    # 성별 불일치 시 원칙적으로 분리하되, 동일 화자(또는 미지정)에서 0.16s 이하 간격으로 붙은
+    # 초단편 미완결 파편(<1.05s, e.g. "and now let's")의 단독 성별 오분류는 병합 허용
+    is_micro_unclosed_frag = (
+        not prev_done
+        and not ends_with_sentence_punct(c_txt)
+        and -0.08 <= gap <= 0.16
+        and cur_dur < 1.05
+        and (len(c_txt) <= 5 if spaceless else len(c_txt.split()) <= 3)
+    )
+    if prev.speaker_gender and cur.speaker_gender and prev.speaker_gender != cur.speaker_gender:
+        if not is_micro_unclosed_frag:
+            return False
     if (
         not is_cjk and -0.08 <= gap <= 0.25
         and new_span <= max_duration_sec + 3.0 and combined_len <= 2 * max_latin_chars
@@ -350,7 +381,12 @@ def _should_coalesce_pair(
     last_token = p_tokens[-1].lower() if p_tokens else ""
     comma_tail = p_txt.endswith((",", ";", ":"))
     c_low = c_txt.lower()
-    if (not is_cjk) and (not prev_done) and is_clean_comma_clause_split(p_txt, c_txt):
+    is_short_unclosed_after_comma = (
+        cur_dur < 1.1
+        and len(c_txt.split()) <= 4
+        and not ends_with_sentence_punct(c_txt)
+    )
+    if (not is_cjk) and (not prev_done) and is_clean_comma_clause_split(p_txt, c_txt) and not is_short_unclosed_after_comma:
         return False
     dangling_en = (not is_cjk) and (last_token in EN_DANGLING_TAIL_WORDS or comma_tail)
     starts_conj_or_rel = (
@@ -358,7 +394,17 @@ def _should_coalesce_pair(
         and not prev_done
         and (c_low.startswith(_EN_CONT_STARTERS) or comma_tail)
     )
-    grammatical_cont = (not prev_done) and (dangling_en or starts_conj_or_rel or has_edge_overlap)
+    # 짧은 미완결 절("I'm going to target") 뒤 목적어/보어 소문자 명사구("the darker parts...")가 0.72s 내로 이어질 때 결합
+    is_short_pred_to_obj = (
+        not is_cjk
+        and not prev_done
+        and prev_dur <= 1.35
+        and len(p_tokens) <= 5
+        and gap <= 0.72
+        and c_txt[0].islower()
+        and c_low.startswith(("the ", "a ", "an ", "this ", "that ", "my ", "your ", "our ", "its ", "some ", "of ", "to ", "in ", "on ", "for ", "with "))
+    )
+    grammatical_cont = (not prev_done) and (dangling_en or starts_conj_or_rel or has_edge_overlap or is_short_pred_to_obj)
     # 비CJK 미완결 절 직후 소문자 꼬리 파편(<=3단어, <=1.25s: 'will tell.', 'any energy.', 'about it.')은 짧은 호흡 간격(<=1.1s)까지 결합
     is_en_tail_fragment = (
         not is_cjk
@@ -377,14 +423,33 @@ def _should_coalesce_pair(
     if new_span > eff_max_dur or combined_len > eff_max_chars:
         return False
 
-    eff_gap_limit = max(max_gap_sec, 0.65) if starts_conj_or_rel else max_gap_sec
+    if (
+        str(lang_hint or "").lower().split("-")[0] == "ja"
+        and (not cur.language or cur.language.lower().split("-")[0] == "ja")
+        and p_txt.endswith(("て", "で"))
+        and -0.08 <= gap <= 0.40
+        and _JA_BENEFACTIVE_AUX_RE.match(c_txt)
+    ):
+        return True
+
+    # 일본어 단어/어절 중간 절단(예: 買 / ったお菓子, 美味 / しい)은 짧은 간격 내 적극 결합
+    if (
+        spaceless
+        and not prev_done
+        and -0.08 <= gap <= 0.18
+        and (len(p_txt) <= 4 or len(c_txt) <= 4)
+        and combined_len <= max_chars
+    ):
+        return True
+
+    eff_gap_limit = max(max_gap_sec, 0.72) if (starts_conj_or_rel or is_short_pred_to_obj) else max_gap_sec
     if gap > eff_gap_limit and not is_en_tail_fragment:
         return False
 
     # 일본어 조사·접속어미로 시작하거나 영문 미완결 단어(관사·전치사·접속사·조동사·관계사)로 끝난 경우
     if spaceless and c_txt.startswith(JA_CONTINUATION_PREFIXES):
         return True
-    if dangling_en or starts_conj_or_rel or has_edge_overlap:
+    if dangling_en or starts_conj_or_rel or has_edge_overlap or is_short_pred_to_obj:
         return True
 
     if is_en_tail_fragment:
@@ -653,6 +718,36 @@ def coalesce_asr_segments(
         return []
 
     ordered = sorted(segments, key=lambda s: (float(s.start_sec), float(s.end_sec)))
+    # 동일 화자(S1) 미완결 발화 사이에 0.12s 이내로 끼인 초단편(<0.9s, <=3단어)의 화자·성별 오분류 스무딩
+    if len(ordered) >= 3:
+        smoothed = list(ordered)
+        for idx in range(1, len(smoothed) - 1):
+            p_seg, m_seg, n_seg = smoothed[idx - 1], smoothed[idx], smoothed[idx + 1]
+            if not (p_seg.speaker and n_seg.speaker and p_seg.speaker == n_seg.speaker):
+                continue
+            if m_seg.speaker == p_seg.speaker:
+                continue
+            m_txt = (m_seg.text or "").strip()
+            p_txt = (p_seg.text or "").strip()
+            m_dur = max(0.0, float(m_seg.end_sec) - float(m_seg.start_sec))
+            gap_l = float(m_seg.start_sec) - float(p_seg.end_sec)
+            gap_r = float(n_seg.start_sec) - float(m_seg.end_sec)
+            if (
+                m_txt
+                and m_dur < 0.90
+                and -0.15 <= gap_l <= 0.12
+                and -0.15 <= gap_r <= 0.12
+                and not ends_with_sentence_punct(p_txt)
+                and not ends_with_sentence_punct(m_txt)
+                and (len(m_txt) <= 5 if _has_cjk_text(m_txt, m_seg.language) else len(m_txt.split()) <= 3)
+            ):
+                smoothed[idx] = replace(
+                    m_seg,
+                    speaker=p_seg.speaker,
+                    speaker_gender=p_seg.speaker_gender,
+                    voice_id=p_seg.voice_id,
+                )
+        ordered = smoothed
     coalesced: list[AsrSegment] = []
 
     for item in ordered:

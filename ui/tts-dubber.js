@@ -26,6 +26,11 @@
     return raw + off;
   }
 
+  // A freshly translated text has a new clip key but is still the same playback cue.
+  function getCuePlaybackKey(seg, idx) {
+    return String(seg?.index ?? idx);
+  }
+
   function normalizeSegmentText(rawText) {
     return String(rawText || "")
       .replace(/\r\n/g, " ")
@@ -87,51 +92,70 @@
   function joinKoreanDubbingCues(rows, mayJoin) {
     const joined = [];
     for (let i = 0; i < rows.length; i += 1) {
-      const first = rows[i];
-      const next = rows[i + 1];
-      const spkMismatch = (first?.speaker || next?.speaker) && first?.speaker !== next?.speaker;
-      if (!next || !first || spkMismatch ||
-          first.speaker_gender !== next.speaker_gender || first.voice_id !== next.voice_id ||
-          !first.source_text || !next.source_text || !first.translated_text || !next.translated_text ||
-          first.dub_text || next.dub_text || first.source_lang !== next.source_lang ||
-          normalizeTtsLang(first.target_lang) !== "ko" || normalizeTtsLang(next.target_lang) !== "ko") {
-        joined.push(first);
+      let cur = rows[i];
+      if (!cur || !cur.source_text || !cur.translated_text || cur.dub_text ||
+          normalizeTtsLang(cur.target_lang) !== "ko") {
+        joined.push(cur);
         continue;
       }
-      const firstText = resolveSegmentTtsText(rows, i);
-      const nextText = resolveSegmentTtsText(rows, i + 1);
-      const firstStart = getSegmentSyncStart(first, 0, false);
-      const nextStart = getSegmentSyncStart(next, 0, false);
-      const gap = nextStart - Number(first.end_sec);
-      const span = Number(next.end_sec) - firstStart;
-      const nextBoundary = rows[i + 2] ? getSegmentSyncStart(rows[i + 2], 0, false) : Infinity;
-      const firstSource = normalizeSegmentText(first.source_text);
-      const continuesClause = !/[.!?。！？…]["'”’」』)]*$/u.test(firstSource)
-        && !/[.!?。！？…]["'”’」』)]*$/u.test(firstText)
-        && (/[가-힣](?:고|서|면|지만|는데|으며|니까|기에|에|의|을|를|은|는|로)[, ]*$/u.test(firstText)
-          || /^[a-z]/u.test(normalizeSegmentText(next.source_text)));
-      if (!continuesClause || !/[가-힣]/u.test(firstText) || !/[가-힣]/u.test(nextText) ||
-          /^[[(（【]/u.test(firstText) || /^[[(（【]/u.test(nextText) ||
-          nextStart <= firstStart || !(gap >= -0.03 && gap <= 0.16) ||
-          !(Number(next.end_sec) > Number(first.end_sec) && span >= 0.9 && span <= 5.5) ||
-          nextBoundary < Number(next.end_sec) - 0.03 || firstText.length + nextText.length > 120 ||
-          !mayJoin(first, next)) {
-        joined.push(first);
-        continue;
+      const contIndices = [];
+      let mergedCount = 0;
+      while (mergedCount < 2 && i + 1 < rows.length) {
+        const next = rows[i + 1];
+        const spkMismatch = (cur?.speaker || next?.speaker) && cur?.speaker !== next?.speaker;
+        if (!next || spkMismatch ||
+            cur.speaker_gender !== next.speaker_gender || cur.voice_id !== next.voice_id ||
+            !next.source_text || !next.translated_text ||
+            next.dub_text || cur.source_lang !== next.source_lang ||
+            normalizeTtsLang(next.target_lang) !== "ko") {
+          break;
+        }
+        const firstText = mergedCount === 0
+          ? resolveSegmentTtsText(rows, i)
+          : normalizeSegmentText(cur.translated_text);
+        const nextText = resolveSegmentTtsText(rows, i + 1);
+        const firstStart = getSegmentSyncStart(cur, 0, false);
+        const nextStart = getSegmentSyncStart(next, 0, false);
+        const gap = nextStart - Number(cur.end_sec);
+        const span = Number(next.end_sec) - firstStart;
+        const nextBoundary = rows[i + 2] ? getSegmentSyncStart(rows[i + 2], 0, false) : Infinity;
+        const firstSource = normalizeSegmentText(cur.source_text);
+        const nextSource = normalizeSegmentText(next.source_text);
+        const nextDur = Math.max(0, Number(next.end_sec) - nextStart);
+        const isShortContFrag = nextDur <= 1.15 && nextSource.split(" ").length <= 4;
+        const continuesClause = !/[.!?。！？…]["'”’」』)]*$/u.test(firstSource)
+          && !/[.!?。！？…]["'”’」』)]*$/u.test(firstText)
+          && (/[가-힣](?:고|서|면|지만|는데|으며|니까|기에|에|의|을|를|은|는|로|는)[, ]*$/u.test(firstText)
+            || /^[a-z]/u.test(nextSource)
+            || isShortContFrag);
+        const maxSpan = mergedCount === 0 ? 5.5 : 6.4;
+        const maxChars = mergedCount === 0 ? 120 : 135;
+        if (!continuesClause || !/[가-힣]/u.test(firstText) || !/[가-힣]/u.test(nextText) ||
+            /^[[(（【]/u.test(firstText) || /^[[(（【]/u.test(nextText) ||
+            nextStart <= firstStart || !(gap >= -0.03 && gap <= 0.18) ||
+            !(Number(next.end_sec) > Number(cur.end_sec) && span >= 0.9 && span <= maxSpan) ||
+            nextBoundary < Number(next.end_sec) - 0.03 || firstText.length + nextText.length > maxChars ||
+            !mayJoin(cur, next)) {
+          break;
+        }
+        const bridge = /(?:요|니다|죠)$/u.test(firstText)
+          ? `${firstText},`
+          : /[,，]$/u.test(firstText) && gap <= 0.08 && !/(?:요|니다|죠)[,，]$/u.test(firstText)
+            ? firstText.slice(0, -1)
+            : firstText;
+        contIndices.push(next.index);
+        cur = {
+          ...cur,
+          source_text: `${firstSource} ${nextSource}`,
+          translated_text: `${bridge} ${nextText}`,
+          end_sec: next.end_sec,
+          dubbingContinuationIndex: contIndices[0],
+          dubbingContinuationIndices: contIndices.slice(),
+        };
+        i += 1;
+        mergedCount += 1;
       }
-      const bridge = /(?:요|니다|죠)$/u.test(firstText)
-        ? `${firstText},`
-        : /[,，]$/u.test(firstText) && gap <= 0.08 && !/(?:요|니다|죠)[,，]$/u.test(firstText)
-          ? firstText.slice(0, -1)
-          : firstText;
-      joined.push({
-        ...first,
-        source_text: `${firstSource} ${normalizeSegmentText(next.source_text)}`,
-        translated_text: `${bridge} ${nextText}`,
-        end_sec: next.end_sec,
-        dubbingContinuationIndex: next.index,
-      });
-      i += 1;
+      joined.push(cur);
     }
     return joined;
   }
@@ -817,7 +841,7 @@
     function getSegments() {
       const rows = readSegments();
       const revision = options.getSegmentsRevision?.();
-      const joinTurns = isochronousMode === true && lang === "ko";
+      const joinTurns = isochronousMode !== false && lang === "ko";
       if (revision !== undefined && planned && planned.rows === rows && planned.revision === revision &&
           planned.speed === speed && planned.length === rows.length && planned.joinTurns === joinTurns) {
         return planned.timeline;
@@ -825,12 +849,16 @@
       let source = rows;
       if (joinTurns) {
         const previousPairs = new Map(planned?.timeline.filter(s => s?.dubbingContinuationIndex != null)
-          .map(s => [s.index, s.dubbingContinuationIndex]));
+          .map(s => [s.index, s.dubbingContinuationIndices || [s.dubbingContinuationIndex]]));
         const video = getVideo();
         const earliest = Number(video?.currentTime || 0) + (video && !video.paused ? 0.7 : -0.03);
         const offset = Number(getSubtitleOffsetSec() || 0);
-        source = joinKoreanDubbingCues(rows, (first, next) => first.index != null && next.index != null &&
-          (previousPairs.get(first.index) === next.index || getSegmentSyncStart(first, offset, false) >= earliest));
+        source = joinKoreanDubbingCues(rows, (first, next) => {
+          if (first.index == null || next.index == null) return false;
+          const prevCont = previousPairs.get(first.index);
+          return (Array.isArray(prevCont) && prevCont.includes(next.index)) ||
+            getSegmentSyncStart(first, offset, false) >= earliest;
+        });
       }
       const baseTimeline = planDubbingTimeline(source, speed);
       const timeline = isochronousMode === true ? applyOverflowSlackBorrowing(baseTimeline, speed) : baseTimeline;
@@ -840,7 +868,8 @@
     const getSubtitleOffsetSec = options.getSubtitleOffsetSec || (() => 0);
     const getPlaybackFloor = options.getPlaybackFloor || (() => null);
     const isPlaybackStaged = options.isPlaybackStaged || (() => false);
-    let begunHandoffFloor = null;
+    const onCueAudioStart = options.onCueAudioStart || (() => {});
+    const onCueAudioEnd = options.onCueAudioEnd || (() => {});
     const getSessionId = options.getSessionId || (() => "");
     const getGenerationId = options.getGenerationId || (() => null);
     const onStatus = options.onStatus || (() => {});
@@ -852,6 +881,24 @@
     const inflight = new Map(); // clipKey -> AbortController
     const failedClips = new Map(); // clipKey -> retryAllowedAtMs
     const triggeredKeys = new Set();
+    function markSegmentTriggered(seg, segKey) {
+      if (segKey) {
+        triggeredKeys.add(segKey);
+      }
+      const contList = Array.isArray(seg?.dubbingContinuationIndices)
+        ? seg.dubbingContinuationIndices
+        : seg?.dubbingContinuationIndex != null
+          ? [seg.dubbingContinuationIndex]
+          : [];
+      for (const cIdx of contList) {
+        if (cIdx !== undefined && cIdx !== null) {
+          triggeredKeys.add(String(cIdx));
+        }
+      }
+      while (triggeredKeys.size > 400) {
+        triggeredKeys.delete(triggeredKeys.values().next().value);
+      }
+    }
     const elementSources = new WeakMap();
     const speakerVoiceOverrides = new Map();
     const dubTextOverrides = new Map(); // condenseKey -> condensed dub text (자막 원문과 분리)
@@ -939,6 +986,7 @@
     let videoWetGain = null;
     let pairedDryGain = null;
     let pairedWetGain = null;
+    const stemOutputs = new WeakMap();
     let ttsGain = null;
     let testSampleGain = null;
     let ttsOutputNode = null;
@@ -1167,7 +1215,7 @@
       const shouldDuck = Boolean(enabled && ducked && !realtimeCancel);
       const duckScale = shouldDuck ? Math.max(0, Math.min(1, duckLevel)) : 1;
       const now = ctx.currentTime;
-      const tau = immediate ? 0.005 : shouldDuck ? 0.045 : 0.14;
+      const tau = immediate ? 0.005 : bgmActive ? 0.038 : shouldDuck ? 0.045 : 0.14;
       const filterTau = immediate ? 0.005 : 0.015;
       const dryTarget = realtimeCancel ? 0 : 1;
       const wetTarget = realtimeCancel ? 1 : 0;
@@ -1217,6 +1265,35 @@
       }
     }
 
+    function setStemOutput(element, audible, immediate = false) {
+      let output = stemOutputs.get(element);
+      if (!output) {
+        if (!audible) return false;
+        const ctx = ensureAudioGraph(true);
+        if (!ctx || ctx.state === "suspended") return false;
+        try {
+          const gain = ctx.createGain();
+          gain.gain.value = 0;
+          ctx.createMediaElementSource(element).connect(gain);
+          gain.connect(ctx.destination);
+          output = { gain, audible: false };
+          stemOutputs.set(element, output);
+        } catch {
+          return false;
+        }
+      }
+      if (output.audible !== audible || immediate) {
+        output.audible = audible;
+        if (immediate) {
+          output.gain.gain.cancelScheduledValues(audioCtx.currentTime);
+          output.gain.gain.setValueAtTime(audible ? 1 : 0, audioCtx.currentTime);
+        } else {
+          output.gain.gain.setTargetAtTime(audible ? 1 : 0, audioCtx.currentTime, 0.038);
+        }
+      }
+      return true;
+    }
+
     function setDucked(flag) {
       if (ducked === Boolean(flag)) return;
       ducked = Boolean(flag);
@@ -1227,12 +1304,13 @@
       pendingQueue.length = 0;
     }
 
-    function advanceActiveBufferCursor(nowMs = Date.now()) {
+    function advanceActiveBufferCursor() {
       if (!activeMeta) return 0;
-      const dtSec = Math.max(0, (nowMs - Number(activeMeta.lastTickPerfMs || nowMs)) / 1000);
+      const audioNow = Number(audioCtx?.currentTime || 0);
+      const dtSec = Math.max(0, audioNow - activeMeta.lastAudioSec);
       const rate = Math.max(0.5, Number(activeMeta.playbackRate || 1));
       activeMeta.bufferPosSec = Number(activeMeta.bufferPosSec || 0) + dtSec * rate;
-      activeMeta.lastTickPerfMs = nowMs;
+      activeMeta.lastAudioSec = Math.max(activeMeta.lastAudioSec, audioNow);
       return activeMeta.bufferPosSec;
     }
 
@@ -1311,14 +1389,13 @@
 
     function snapshotPausedResume(videoTimeSec) {
       if (!activeSource || !activeMeta || !activeSource.buffer) return;
-      const nowMs = Date.now();
-      const notYetStarted = Number(activeMeta.startedPerfMs || 0) > nowMs + 10;
+      const notYetStarted = Number(audioCtx?.currentTime || 0) < activeMeta.audioStartSec;
       const playedPos = notYetStarted
         ? Number(activeMeta.startOffsetSec || 0)
-        : advanceActiveBufferCursor(nowMs);
+        : advanceActiveBufferCursor();
       const bufDur = Number(activeMeta.bufferDurationSec || activeSource.buffer.duration || 0);
       const remainingAudio = Math.max(0, bufDur - playedPos);
-      if (remainingAudio <= 0.14) return;
+      if (remainingAudio <= 0.02) return;
       const resumeOffset = notYetStarted
         ? Math.max(0, playedPos)
         : Math.max(0, playedPos - 0.10);
@@ -1728,7 +1805,7 @@
       const startGenId = getGenerationId();
       const startRevision = options.getSegmentsRevision?.();
       const segUid = seg?.index !== undefined && seg?.index !== null ? seg.index : segIdxHint;
-      const origSegKey = `${segUid}:${buildClipKey(seg, resolvedVoiceId, speed, 0, engine, reqLang, text)}`;
+      const origSegKey = getCuePlaybackKey(seg, segIdxHint);
       const isAlreadyQueuedOrScheduled = () => {
         if (triggeredKeys.has(origSegKey) || activeSegKey === origSegKey) return true;
         if (activeMeta && activeMeta.idx >= 0 && activeMeta.idx === segIdxHint) return true;
@@ -1840,17 +1917,8 @@
           reqLang,
           candidateText
         );
-        const condensedSegKey = `${segUid}:${buildClipKey(
-          seg,
-          resolvedVoiceId,
-          speed,
-          0,
-          engine,
-          reqLang,
-          candidateText
-        )}`;
         dubTextOverrides.set(condenseKey, candidateText);
-        condensedSegKeys.add(condensedSegKey);
+        condensedSegKeys.add(origSegKey);
         condenseStats.accepted += 1;
         if (adoption.reason === "accepted_cap_cross") condenseStats.acceptedCapCross += 1;
         else if (adoption.reason === "accepted_target_cross") condenseStats.acceptedTargetCross += 1;
@@ -1913,9 +1981,10 @@
         const sid = String(getSessionId() || "").trim();
         const rawStart = Number(seg?.start_sec);
         const rawEnd = Number(seg?.end_sec);
+        const speechDuration = Number(seg?.dubbingTargetSec ?? (rawEnd - getSegmentSyncStart(seg)));
         const targetDurationSec =
-          Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawEnd - rawStart >= 0.45
-            ? Number(Math.min(60, seg.dubbingTargetSec ?? (rawEnd - rawStart)).toFixed(3))
+          Number.isFinite(speechDuration) && speechDuration >= 0.45
+            ? Number(Math.min(60, speechDuration).toFixed(3))
             : null;
         const slot = targetDurationSec > 0 && maxDurationSec > 0
           ? Math.min(targetDurationSec, maxDurationSec)
@@ -2071,16 +2140,17 @@
       activeSegKey = segKey;
       const startOffset = Math.max(0, Math.min(Math.max(0, Number(buffer.duration || 0) - 0.05), offsetSec));
       const delaySec = Math.max(0, Math.min(0.65, Number(scheduleDelaySec || 0)));
-      const nowMs = Date.now();
+      const audioStartSec = Number(ctx.currentTime || 0) + delaySec;
       const curVidRate = Math.max(0.5, Math.min(2.0, Number(getVideo()?.playbackRate || 1)));
       activeMeta = {
         idx: metaIdx,
         segIndex: segMeta?.segIndex ?? null,
         sStart: Number(segMeta?.sStart || 0),
         sEnd: Number(segMeta?.sEnd || 0),
+        sSlotEnd: Number(segMeta?.sSlotEnd || segMeta?.sEnd || 0),
         segKey,
-        startedPerfMs: nowMs + delaySec * 1000,
-        lastTickPerfMs: nowMs,
+        audioStartSec,
+        lastAudioSec: audioStartSec,
         bufferPosSec: startOffset,
         bufferDurationSec: Number(buffer.duration || 0),
         startOffsetSec: startOffset,
@@ -2089,31 +2159,23 @@
         segVoice: activeVoiceLabel,
       };
       const handoffFloor = getPlaybackFloor();
-      if (Number.isFinite(handoffFloor) && begunHandoffFloor !== handoffFloor) {
-        begunHandoffFloor = handoffFloor;
-        if (delaySec > 0.004) {
-          setTimeout(() => { if (activeSource === src) setDucked(true); }, delaySec * 1000);
-        } else {
-          setDucked(true);
-        }
-      } else {
-        setDucked(true);
-      }
       const statusTxt = activeVoiceLabel ? `더빙 중 · ${activeVoiceLabel}` : "더빙 재생 중";
       emitStatus(statusTxt, "speaking");
       notifySpeakingSegment();
 
       src.onended = () => {
         if (activeSource !== src) return;
+        notifyCueAudioStarted();
         activeSource = null;
         activeSegKey = "";
         activeMeta = null;
+        onCueAudioEnd();
 
         // 직후 1개 대기 대사만 허용하되, 앞 대사가 일찍 끝나면 정시까지 예약 대기, 지연되면 가속 추격
         while (pendingQueue.length > 0 && enabled) {
           const nextItem = pendingQueue.shift();
           const video = getVideo();
-          if (!video || video.paused || video.ended) {
+          if (!video || video.paused || video.ended || (video.readyState !== undefined && video.readyState < 3)) {
             continue;
           }
           const offsetNow = Number(getSubtitleOffsetSec() || 0);
@@ -2142,7 +2204,7 @@
           const minHandOffSlot = gpuMode ? -0.8 : 0.35;
           const slotSlack = gpuMode ? 1.8 : 0.25;
           if (lagSec <= maxHandOffLag && remainingSlot >= minHandOffSlot && minNeededTime <= remainingSlot + slotSlack) {
-            triggeredKeys.add(nextItem.segKey);
+            markSegmentTriggered(nextItem.seg, nextItem.segKey);
             const catchRate = computeCatchupRate(videoRateNow, lagSec, Math.max(0.35, remainingSlot), clipDur);
             playBufferForSegment(
               nextItem.segKey,
@@ -2156,7 +2218,6 @@
             );
             return;
           }
-          triggeredKeys.add(nextItem.segKey);
         }
 
         setDucked(false);
@@ -2165,12 +2226,25 @@
       };
 
       try {
-        const ctxNow = Number(ctx.currentTime || 0);
-        const startWhen = delaySec > 0.004 ? ctxNow + delaySec : 0;
-        src.start(startWhen, startOffset);
+        src.start(audioStartSec, startOffset);
+        if (Number.isFinite(handoffFloor) && delaySec > 0.004) {
+          setTimeout(() => { if (activeSource === src) notifyCueAudioStarted(); }, delaySec * 1000);
+        } else if (!Number.isFinite(handoffFloor)) {
+          setDucked(true);
+        }
+        notifyCueAudioStarted();
       } catch {
+        triggeredKeys.delete(segKey);
         stopActivePlayback(true);
       }
+    }
+
+    function notifyCueAudioStarted() {
+      if (!activeMeta || activeMeta.audioStarted || audioCtx?.state === "suspended" ||
+          Number(audioCtx?.currentTime || 0) < activeMeta.audioStartSec) return;
+      activeMeta.audioStarted = true;
+      setDucked(true);
+      onCueAudioStart();
     }
 
     function findReadyRecentGpuSegment(segments, t, offsetSec, maxSearchIdx) {
@@ -2186,8 +2260,7 @@
         const cCap = computeSlotMaxDuration(segments, i, offsetSec);
         const cVoice = resolveScopedVoice(cand);
         const cClipKey = buildClipKey(cand, cVoice, speed, cCap, engine, lang, cText);
-        const cUid = cand?.index !== undefined ? cand.index : i;
-        const cSegKey = `${cUid}:${buildClipKey(cand, cVoice, speed, 0, engine, lang, cText)}`;
+        const cSegKey = getCuePlaybackKey(cand, i);
         if (!triggeredKeys.has(cSegKey) && bufferCache.get(cClipKey)) {
           return i;
         }
@@ -2200,13 +2273,16 @@
       if (!enabled) return;
       if (isPlaybackStaged()) {
         if (activeSource) stopActivePlayback(true);
+        const video = getVideo();
+        if (video && !video.seeking) schedulePrefetch(Number(video.currentTime || 0));
         return;
       }
       const video = getVideo();
       if (!video) return;
       const t = Number(video.currentTime || 0);
 
-      if (lastObservedTime >= 0 && Math.abs(t - lastObservedTime) > 1.0) {
+      // The video seeking event handles forward seeks. A delayed tick can also move forward by seconds.
+      if (lastObservedTime >= 0 && t < lastObservedTime - 1.0) {
         handleSeek();
       }
       lastObservedTime = t;
@@ -2229,6 +2305,7 @@
         if (activeSource || pendingQueue.length > 0) stopActivePlayback(true);
         return;
       }
+      notifyCueAudioStarted();
 
       if (pausedResume) {
         const sameSpot = Math.abs(t - pausedResume.videoTime) <= 0.85;
@@ -2265,8 +2342,11 @@
       if (!segments.length) return;
       const offsetSec = Number(getSubtitleOffsetSec() || 0);
       const gpuMode = isGpuEngine();
+      const handoffFloor = getPlaybackFloor();
+      const hasHandoffFloor = Number.isFinite(handoffFloor);
+      const eligibleStart = hasHandoffFloor ? Math.max(handoffFloor, t - 0.18) : -Infinity;
       let idx = findActiveSegmentIndex(segments, t, offsetSec, 0.2);
-      if (idx < 0 && gpuMode && !activeSource) {
+      if (idx < 0 && gpuMode && !activeSource && !hasHandoffFloor) {
         idx = findActiveSegmentIndex(segments, t, offsetSec, 2.4);
       }
       const lookIdx = findActiveSegmentIndex(segments, t + PRE_SCHEDULE_SEC, offsetSec, 0.2);
@@ -2275,11 +2355,10 @@
           idx = lookIdx;
         } else {
           const curSeg = segments[idx];
-          const curVoice = resolveScopedVoice(curSeg);
-          const curText = resolveSegmentTtsText(segments, idx, offsetSec);
-          const curKey = `${curSeg?.index !== undefined ? curSeg.index : idx}:${buildClipKey(curSeg, curVoice, speed, 0, engine, lang, curText)}`;
+          const curKey = getCuePlaybackKey(curSeg, idx);
           const lookStart = getSegmentSyncStart(segments[lookIdx], offsetSec);
-          if (triggeredKeys.has(curKey) && lookStart - t >= 0 && lookStart - t <= PRE_SCHEDULE_SEC) {
+          if ((triggeredKeys.has(curKey) || getSegmentSyncStart(curSeg, offsetSec) < eligibleStart) &&
+              lookStart >= eligibleStart && lookStart - t >= 0 && lookStart - t <= PRE_SCHEDULE_SEC) {
             idx = lookIdx;
           }
         }
@@ -2287,9 +2366,7 @@
       if (idx < 0) return;
 
       let seg = segments[idx];
-      const handoffFloor = getPlaybackFloor();
-      if (Number.isFinite(handoffFloor) && begunHandoffFloor !== handoffFloor &&
-          getSegmentSyncStart(seg, offsetSec) < Math.max(handoffFloor, t - 0.18)) return;
+      if (getSegmentSyncStart(seg, offsetSec) < eligibleStart) return;
       let text = resolveEffectiveTtsText(segments, idx, offsetSec);
       if (!text) return;
 
@@ -2297,8 +2374,7 @@
       let segVoice = resolveScopedVoice(seg);
       let segLang = normalizeTtsLang(seg?.target_lang || lang);
       let clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
-      let segUid = seg?.index !== undefined ? seg.index : idx;
-      let segKey = `${segUid}:${buildClipKey(seg, segVoice, speed, 0, engine, segLang, text)}`;
+      let segKey = getCuePlaybackKey(seg, idx);
       const videoRate = Math.max(0.5, Math.min(2.0, Number(video.playbackRate || 1)));
       let segStart = getSegmentSyncStart(seg, offsetSec);
       let segEnd = Math.max(segStart + 0.4, Number(seg.end_sec || 0) + offsetSec);
@@ -2359,10 +2435,10 @@
           }
           const queuedDecoded = bufferCache.get(clipKey);
           if (queuedDecoded === null) {
-            triggeredKeys.add(segKey);
+            markSegmentTriggered(seg, segKey);
             return;
           }
-          // 누적 지연 방지를 위해 직후 1개 세그먼트만 대기열 허용 (실제 재생/폐기 시점에 triggeredKeys 기록)
+          // 누적 지연 방지를 위해 직후 1개 세그먼트만 대기열 허용 (중복 트리거 방지를 위해 큐 진입과 동시에 후속 인덱스 보호)
           if (pendingQueue.length < 1 && t - segStart <= maxQueueLag) {
             const gMark = genderMarkForVoice(segVoice, seg?.speaker_gender);
             pendingQueue.push({
@@ -2376,9 +2452,10 @@
           }
           return;
         }
-        // 누적 지연 상한 초과 시 이전 대사를 중단하고 즉시 현재 시점 대사로 재동기화
-        stopActivePlayback(true, false);
       }
+
+      // Finish the audible line even when the next cue is too late to queue.
+      if (activeSource) return;
 
       if (triggeredKeys.has(segKey)) return;
 
@@ -2386,7 +2463,7 @@
         if (!inflight.has(clipKey)) {
           void fetchAndDecodeClip(text, segVoice, cap, clipKey, seg, segLang, idx);
         }
-        if (gpuMode && !activeSource && idx > 0) {
+        if (gpuMode && !hasHandoffFloor && !activeSource && idx > 0) {
           const readyPrevIdx = findReadyRecentGpuSegment(segments, t, offsetSec, idx - 1);
           if (readyPrevIdx >= 0) {
             idx = readyPrevIdx;
@@ -2396,8 +2473,7 @@
             segVoice = resolveScopedVoice(seg);
             segLang = normalizeTtsLang(seg?.target_lang || lang);
             clipKey = buildClipKey(seg, segVoice, speed, cap, engine, segLang, text);
-            segUid = seg?.index !== undefined ? seg.index : idx;
-            segKey = `${segUid}:${buildClipKey(seg, segVoice, speed, 0, engine, segLang, text)}`;
+            segKey = getCuePlaybackKey(seg, idx);
             segStart = getSegmentSyncStart(seg, offsetSec);
             segEnd = Math.max(segStart + 0.4, Number(seg.end_sec || 0) + offsetSec);
             slotEnd = Math.max(segEnd, computePlaybackSlotEnd(segments, idx, offsetSec));
@@ -2411,7 +2487,7 @@
 
       const decoded = bufferCache.get(clipKey);
       if (decoded === null) {
-        triggeredKeys.add(segKey);
+        markSegmentTriggered(seg, segKey);
         return;
       }
 
@@ -2420,23 +2496,17 @@
       if (gpuMode) {
         const maxGpuLagSec = Math.max(Number(decoded.duration || 0) + 1.8, (slotEnd - segStart) + 1.8);
         if (rawElapsed >= maxGpuLagSec) {
-          triggeredKeys.add(segKey);
+          markSegmentTriggered(seg, segKey);
           return;
         }
       } else if (rawElapsed >= decoded.duration - 0.12) {
-        triggeredKeys.add(segKey);
+        markSegmentTriggered(seg, segKey);
         return;
       }
 
-      // GPU 엔진은 온디맨드 합성 후에도 첫 음절 절단 없이 항상 0초부터 재생 + 배속 보정
-      const startOffsetSec = gpuMode ? 0 : (rawElapsed <= NO_CLIP_LATE_TOLERANCE_SEC ? 0 : rawElapsed);
       const scheduleDelaySec = leadSec > 0.004 ? leadSec / videoRate : 0;
 
-      triggeredKeys.add(segKey);
-      if (triggeredKeys.size > 400) {
-        triggeredKeys.clear();
-        triggeredKeys.add(segKey);
-      }
+      markSegmentTriggered(seg, segKey);
       const genderMark = genderMarkForVoice(segVoice, seg?.speaker_gender);
       const effectiveSlotEnd = cap > 0 ? Math.max(slotEnd, segStart + cap) : slotEnd;
       const remainingSlot = Math.max(0.3, effectiveSlotEnd - Math.max(t, segStart));
@@ -2445,12 +2515,12 @@
         videoRate,
         lagForRate,
         remainingSlot,
-        Math.max(0.1, decoded.duration - startOffsetSec)
+        Math.max(0.1, decoded.duration)
       );
       playBufferForSegment(
         segKey,
         decoded,
-        startOffsetSec,
+        0,
         playRate,
         `${genderMark} ${segVoice}`,
         idx,
@@ -2621,7 +2691,6 @@
     }
 
     function resetMedia() {
-      begunHandoffFloor = null;
       planned = null;
       pausedResume = null;
       stopActivePlayback(true);
@@ -2765,16 +2834,33 @@
      * 사용자가 자막이나 화자/성별을 실시간 교정했을 때 해당 구간의 프리페치/재생 잠금 캐시를 무효화하고 즉시 재합성합니다.
      */
     function invalidateSegments(indices = null, { clearAudioCache = true } = {}) {
-      const grouped = planned?.joinTurns;
+      const prevTimeline = Array.isArray(planned?.timeline) ? planned.timeline : [];
       planned = null;
       resetTelemetryRate();
-      const targetSet = grouped ? null : indices instanceof Set
-        ? indices
+      const rawTargetSet = indices instanceof Set
+        ? new Set(Array.from(indices, (n) => String(n)))
         : Array.isArray(indices)
           ? new Set(indices.map((n) => String(n)))
           : indices !== null && indices !== undefined
             ? new Set([String(indices)])
             : null;
+      const targetSet = rawTargetSet ? new Set(rawTargetSet) : null;
+      if (targetSet && prevTimeline.length) {
+        // 합본(joinKoreanDubbingCues)의 앞·뒤 조각 중 하나가 수정되면 연결된 짝 인덱스만 함께 타겟에 포함 (전체 초기화 금지)
+        for (const pSeg of prevTimeline) {
+          if (!pSeg) continue;
+          const pKey = String(pSeg.index ?? "");
+          const conts = Array.isArray(pSeg.dubbingContinuationIndices)
+            ? pSeg.dubbingContinuationIndices.map((x) => String(x))
+            : pSeg.dubbingContinuationIndex != null
+              ? [String(pSeg.dubbingContinuationIndex)]
+              : [];
+          if (conts.length && (targetSet.has(pKey) || conts.some((c) => targetSet.has(c)))) {
+            if (pKey) targetSet.add(pKey);
+            for (const c of conts) targetSet.add(c);
+          }
+        }
+      }
 
       if (!targetSet) {
         pausedResume = null;
@@ -2806,11 +2892,24 @@
             pausedResume = null;
           }
         }
+        const curVideo = getVideo();
+        const curTimeNow = Number(curVideo?.currentTime || 0);
+        const curOffset = Number(getSubtitleOffsetSec() || 0);
+        const endByKey = new Map();
+        for (const row of readSegments() || []) {
+          if (row && row.index !== undefined && row.index !== null) {
+            endByKey.set(String(row.index), Number(row.end_sec || 0) + curOffset);
+          }
+        }
         for (const tKey of Array.from(triggeredKeys)) {
           const prefix = String(tKey).split(":")[0];
-          if (targetSet.has(prefix)) {
-            triggeredKeys.delete(tKey);
+          if (!targetSet.has(prefix)) continue;
+          // 이미 재생이 끝난 과거 대사는 무효화 시에도 재발화하지 않음 (현재·미래 대사만 재합성 허용)
+          const rowEnd = endByKey.get(prefix);
+          if (rowEnd !== undefined && rowEnd <= curTimeNow - 0.15 && String(activeSegKey).split(":")[0] !== prefix) {
+            continue;
           }
+          triggeredKeys.delete(tKey);
         }
         for (let i = pendingQueue.length - 1; i >= 0; i -= 1) {
           const item = pendingQueue[i];
@@ -2901,6 +3000,7 @@
       updateConfig,
       resetMedia,
       syncMediaRouting: () => applyGainTargets(false),
+      setStemOutput,
       preparePlaybackAudio: () => {
         const ctx = ensureAudioGraph(Boolean(isPairedAudioActive()));
         if (ctx?.state === "suspended") void ctx.resume().catch(() => {});

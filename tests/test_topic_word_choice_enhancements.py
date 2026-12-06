@@ -213,3 +213,34 @@ def test_translate_chunk_passes_topic_premise_and_dynamic_senses() -> None:
     assert captured_topics
     assert "Woodturning lathe chisel techniques." in captured_topics[0]
     assert "gouge=둥근 끌(목선반용 조각도)" in captured_topics[0]
+
+
+def test_coalescer_merges_micro_fragment_and_lightroom_asr_repairs() -> None:
+    from core.infra.asr.segment_coalescer import coalesce_asr_segments
+    from core.infra.translation.terminology_ko import repair_contextual_asr_terms
+
+    # 1) 0.72초 단독 화자·성별 오분류(S2/F2) 미완결 파편 + 직후 동사구 결합, 타동사 미완결 단편 결합
+    segs = [
+        AsrSegment(4, 11.92, 15.20, "make sure to grab the raw file from the link,", language="en", speaker="S1", speaker_gender="male", voice_id="M3"),
+        AsrSegment(5, 15.20, 15.92, "and now let's", language="en", speaker="S2", speaker_gender="female", voice_id="F2"),
+        AsrSegment(6, 15.92, 16.80, "jump into it.", language="en", speaker="S1", speaker_gender="male", voice_id="M3"),
+        AsrSegment(60, 190.57, 191.53, "I'm going to target", language="en", speaker="S1", speaker_gender="male", voice_id="M3"),
+        AsrSegment(61, 192.14, 195.02, "the darker parts of the foreground.", language="en", speaker="S1", speaker_gender="male", voice_id="M3"),
+    ]
+    merged = coalesce_asr_segments(segs)
+    assert len(merged) == 2
+    assert "and now let's jump into it." in merged[0].text
+    assert merged[0].speaker == "S1" and merged[0].speaker_gender == "male"
+    assert merged[1].text == "I'm going to target the darker parts of the foreground."
+
+    # 2) Lightroom ASR 오인식 복원 및 용어 통일
+    ctx = "Lightroom highlights shadows exposure sharpness clarity"
+    assert repair_contextual_asr_terms("bring up the text here", source_lang="en", context=ctx) == "bring up the texture here"
+    assert repair_contextual_asr_terms("draw up the D Haze", source_lang="en", context=ctx) == "draw up the Dehaze"
+    assert repair_contextual_asr_terms("Aduby Landscape", source_lang="en", context=ctx) == "Adobe Landscape"
+    assert "디헤이즈" in correct_korean_translation_calques(
+        "draw up the D Haze", "D 헤이즈까지 그려줄 거야.", source_lang="en", target_lang="ko", batch_source_context=ctx
+    )
+    assert "선형 그라데이션" in correct_korean_translation_calques(
+        "use a linear gradient", "선형 그라디언트를 써서", source_lang="en", target_lang="ko", batch_source_context=ctx
+    )

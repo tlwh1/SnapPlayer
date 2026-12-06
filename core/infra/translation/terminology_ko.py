@@ -1111,6 +1111,30 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
         src_context_pattern=re.compile(r"\b(?:climb|climbing|hold|holds|heel|toe|rubber|volume|wall|footwork)\b", re.IGNORECASE),
         prompt_note="스미어링 (rock climbing footwork, NOT 바르다)",
     ),
+    _rule(
+        "linear gradient",
+        "선형 그라데이션",
+        r"\blinear\s+gradients?\b",
+        r"선형\s*그라디언트",
+        src_context_pattern=_EDITING_DEVELOP_CTX_RE,
+        prompt_note="선형 그라데이션 (consistent Lightroom/Photoshop gradient term)",
+    ),
+    _rule(
+        "dehaze (ASR D Haze)",
+        "디헤이즈",
+        r"\b(?:de[\s\-]?haze|d\s+haze)\b",
+        r"D\s*헤이즈",
+        src_context_pattern=_EDITING_DEVELOP_CTX_RE,
+        prompt_note="디헤이즈 (Lightroom Dehaze slider, NOT D 헤이즈)",
+    ),
+    _rule(
+        "texture (ASR text in Lightroom)",
+        "텍스처",
+        r"\b(?:bring\s+up|increase|add|adjust)\s+(?:the\s+)?text(?:ure)?\b",
+        r"(?<![가-힣])텍스트(?=(?:를|을|가|이|도|\s|$))",
+        src_context_pattern=re.compile(r"\b(?:lightroom|sharpness|clarity|dehaze|vibrance|highlights|shadows)\b", re.IGNORECASE),
+        prompt_note="텍스처 (Lightroom Texture slider, NOT 텍스트)",
+    ),
 )
 
 
@@ -1160,9 +1184,19 @@ def _builtin_rules_for_source(source_lang: Optional[str]) -> tuple[TerminologyRu
 
 def repair_contextual_asr_terms(text: str, *, source_lang: str, context: str) -> str:
     """Correct ambiguous English product homophones only when the source supports that reading."""
-    if not is_english_or_auto_source(source_lang) or not _CODEX_CONTEXT_RE.search(context):
+    if not is_english_or_auto_source(source_lang):
         return text
-    recovered = _CODEX_ALIAS_RE.sub(lambda match: (match["app"] or "") + "Codex", text)
+    recovered = text
+    if re.search(r"\b(?:lightroom|photoshop|highlights|shadows|white\s+balance|exposure|clarity|sharpness)\b", context, re.IGNORECASE):
+        recovered = re.sub(r"\bAduby\b", "Adobe", recovered)
+        recovered = re.sub(r"\brawfire\b", "RAW file", recovered, flags=re.IGNORECASE)
+        recovered = re.sub(r"\bD\s+Haze\b", "Dehaze", recovered)
+        recovered = re.sub(r"\bclar\s+ity\b", "clarity", recovered, flags=re.IGNORECASE)
+        recovered = re.sub(r"\bvibrants\b", "vibrance", recovered, flags=re.IGNORECASE)
+        recovered = re.sub(r"\b(bring\s+up\s+the\s+)text\b", r"\1texture", recovered, flags=re.IGNORECASE)
+    if not _CODEX_CONTEXT_RE.search(context):
+        return recovered
+    recovered = _CODEX_ALIAS_RE.sub(lambda match: (match["app"] or "") + "Codex", recovered)
     if _CHATGPT_DOT_CTX_RE.search(context) or re.search(r"\b(?:agents?|codex|tools?|skills?)\b", context, re.IGNORECASE):
         recovered = _SPLIT_MCP_RE.sub("MCP", recovered)
     return recovered
