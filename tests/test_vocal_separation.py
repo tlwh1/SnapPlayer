@@ -1151,3 +1151,84 @@ def test_vocal_separation_prioritizes_initial_subtitles_and_trims_r2_when_subtit
     r2_items = [dur for sid, dur in seen_calls if sid.endswith("_r2")]
     assert r2_items and r2_items[0] <= 25.0, f"자막 버퍼 13s(<18s)에서는 _r2가 24s(+overlap) 이하로 절제되어야 합니다: {r2_items}"
 
+
+def test_vocal_separation_yields_when_subtitles_starved_and_resumes_after_sub_recovers(tmp_path: Path) -> None:
+    """실시간 우선순위: BGM 안전 버퍼(>=14s) 확보 상태에서 자막 버퍼가 10초 미만이면 GPU를 양보하고 회복 후 재개합니다."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not available")
+    import subprocess
+    import threading
+
+    long_wav = tmp_path / "long_95s_yield.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "95", str(long_wav)],
+        check=True,
+    )
+    r2_started_at = []
+    p1_finished_at = []
+    sub_ahead = [12.0]
+    cur_pb = [1.0]
+
+    class _YieldCheckAdapter:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, progress_callback=None) -> VocalSeparationResult:
+            with wave.open(str(inp), "rb") as wf:
+                dur = float(wf.getnframes()) / float(max(1, wf.getframerate()))
+            if stem_id.endswith("_p1"):
+                p1_finished_at.append(time.monotonic())
+                # p1 완료 직후 자막 버퍼가 위험 구간(4.0s)으로 하락한 상태 모사 -> BGM은 최소 14s 있으므로 양보 대기해야 함
+                sub_ahead[0] = 4.0
+
+                def _recover_sub_after_delay() -> None:
+                    time.sleep(0.45)
+                    sub_ahead[0] = 20.0
+
+                threading.Thread(target=_recover_sub_after_delay, daemon=True).start()
+            elif stem_id.endswith("_r2"):
+                r2_started_at.append((sub_ahead[0], time.monotonic()))
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_wav = out_dir / "instrumental.wav"
+            shutil.copyfile(inp, out_wav)
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_wav,
+                vocals_path=None,
+                backend_id="htdemucs",
+                model_name="htdemucs",
+                duration_sec=dur,
+                cached=False,
+            )
+
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models_yield")
+    reg.get = lambda _backend="auto": _YieldCheckAdapter()  # type: ignore[method-assign]
+    svc = VocalSeparationService(
+        registry=reg,
+        cache_dir=tmp_path / "stems_yield",
+        progressive_min_duration_sec=40.0,
+        progressive_preview_sec=18.0,
+    )
+    started = svc.start_separation(
+        media_source=long_wav,
+        media_identity="long_95s_yield",
+        backend="auto",
+        run_async=True,
+        live_status_fn=lambda: (cur_pb[0], sub_ahead[0]),
+    )
+    deadline = time.monotonic() + 10.0
+    final_st = None
+    while time.monotonic() < deadline:
+        final_st = svc.get_status(started["stem_id"])
+        if final_st and final_st["status"] == "completed":
+            break
+        time.sleep(0.05)
+
+    assert final_st is not None and final_st["status"] == "completed"
+    assert r2_started_at and p1_finished_at
+    assert r2_started_at[0][0] >= 10.0, f"자막 회복 전 BGM이 선점했습니다: {r2_started_at}"
+    assert r2_started_at[0][1] - p1_finished_at[0] >= 0.35
+
+

@@ -975,13 +975,15 @@ class VocalSeparationService:
                     target_sub_ahead: float,
                     max_wait_sec: float,
                     abort_if_relocate: bool = True,
+                    wake_bgm_below: Optional[float] = None,
                 ) -> tuple[float, Optional[float], float]:
                     cur_pb_val, sub_val = _read_live_playback_and_sub_ahead(anchor_start)
                     bgm_val = max(0.0, rolling_end - cur_pb_val) if rolling_end > anchor_start else 0.0
-                    if not run_async or live_status_fn is None or sub_val is None:
+                    if not run_async or live_status_fn is None or sub_val is None or sub_val >= 900.0:
                         return cur_pb_val, sub_val, bgm_val
                     if bgm_val < min_bgm_ahead or sub_val >= target_sub_ahead:
                         return cur_pb_val, sub_val, bgm_val
+                    floor_bgm = float(wake_bgm_below) if wake_bgm_below is not None else max(4.0, min_bgm_ahead - 4.0)
                     deadline_t = time.monotonic() + max(0.1, float(max_wait_sec))
                     while time.monotonic() < deadline_t:
                         if _is_cancelled():
@@ -990,7 +992,7 @@ class VocalSeparationService:
                         bgm_val = max(0.0, rolling_end - cur_pb_val) if rolling_end > anchor_start else 0.0
                         if sub_val is None or sub_val >= target_sub_ahead:
                             break
-                        if min_bgm_ahead > 0.0 and bgm_val < max(4.0, min_bgm_ahead - 4.0):
+                        if min_bgm_ahead > 0.0 and bgm_val < floor_bgm:
                             break
                         if abort_if_relocate and total_dur > 0 and cur_pb_val < total_dur - 2.0 and (
                             cur_pb_val > rolling_end + 8.0 or cur_pb_val < anchor_start - 2.0
@@ -1168,21 +1170,40 @@ class VocalSeparationService:
                                     jump_wav.unlink(missing_ok=True)
                                 except OSError:
                                     pass
+                        # 1) 자막·번역 여유가 위험 구간(<10s)이고 BGM 안전 버퍼(>=14s)가 이미 있으면 GPU 양보 (보컬 제거는 끊기지 않음)
                         cur_pb, cur_sub_ahead, bgm_ahead = _yield_bgm_if_subtitles_need_gpu(
                             rolling_anchor_start,
-                            min_bgm_ahead=20.0,
-                            target_sub_ahead=14.0,
-                            max_wait_sec=2.0,
+                            min_bgm_ahead=14.0,
+                            target_sub_ahead=10.0,
+                            max_wait_sec=8.0,
                             abort_if_relocate=True,
+                            wake_bgm_below=12.0,
                         )
-                        if bgm_ahead >= 45.0 and cur_sub_ahead is not None and cur_sub_ahead < 28.0:
-                            cur_pb, cur_sub_ahead, bgm_ahead = _yield_bgm_if_subtitles_need_gpu(
-                                rolling_anchor_start,
-                                min_bgm_ahead=42.0,
-                                target_sub_ahead=28.0,
-                                max_wait_sec=1.5,
-                                abort_if_relocate=True,
-                            )
+                        if (
+                            run_async
+                            and cur_sub_ahead is not None
+                            and cur_sub_ahead < 900.0
+                            and cur_sub_ahead < 10.0
+                            and bgm_ahead >= 14.0
+                        ):
+                            continue
+                        # 2) 자막 여유가 충분치 않은데(<28s) BGM이 48s+ 앞서갔으면 폭주 방지(최대 버퍼 유지한 채 양보)
+                        cur_pb, cur_sub_ahead, bgm_ahead = _yield_bgm_if_subtitles_need_gpu(
+                            rolling_anchor_start,
+                            min_bgm_ahead=48.0,
+                            target_sub_ahead=28.0,
+                            max_wait_sec=8.0,
+                            abort_if_relocate=True,
+                            wake_bgm_below=32.0,
+                        )
+                        if (
+                            run_async
+                            and cur_sub_ahead is not None
+                            and cur_sub_ahead < 900.0
+                            and cur_sub_ahead < 28.0
+                            and bgm_ahead >= 48.0
+                        ):
+                            continue
 
                         chunk_span = span_schedule[min(step_idx - 2, len(span_schedule) - 1)]
                         is_urgent_bgm = bool(

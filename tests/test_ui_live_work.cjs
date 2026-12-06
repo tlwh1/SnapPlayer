@@ -4046,6 +4046,7 @@ test("handoff vocal suppression stays off in original phase, engages immediately
         setEnabled() {},
         updateConfig() {},
         syncMediaRouting() {},
+        handleSeek() {},
         resetMedia() {},
         destroy() {},
       };
@@ -4163,5 +4164,126 @@ test("unified toolbar stop button renders inline 4-stage priority pipeline (asr,
   ctx.syncLiveWorkUI();
   assert.equal(btn.classList.contains("hidden"), true);
 });
+
+test("sequential pipeline enforces video original -> subtitle -> dubbing -> vocal removal order across cutover grace seeking", () => {
+  let ttsOpts = null;
+  let bgmOpts = null;
+  const { ctx, state, elements } = bootUiRuntime();
+  ctx.window.SubstreamTtsDubber = {
+    createTtsDubber(opts) {
+      ttsOpts = opts;
+      return {
+        isEnabled: () => true,
+        setEnabled() {},
+        updateConfig() {},
+        syncMediaRouting() {},
+        handleSeek() {},
+        resetMedia() {},
+        destroy() {},
+      };
+    },
+  };
+  ctx.window.SnapPlayerBgmPreserver = {
+    createBgmPreserver(opts) {
+      bgmOpts = opts;
+      return {
+        isEnabled: () => true,
+        isActive: () => false,
+        getProgressInfo: () => ({ phase: "idle", progressPct: 0 }),
+        setEnabled() {},
+        syncState() {},
+        syncPlayback() {},
+        resetMedia() {},
+      };
+    },
+  };
+  const getEl = (id) => ctx.document.getElementById(id);
+  getEl("liveTtsEnabled").checked = true;
+  getEl("liveHudTtsPreserveBgmChk").checked = true;
+  vm.runInContext("liveTtsDubber = null; liveBgmPreserver = null;", ctx);
+  ctx.ensureTtsDubber();
+  ctx.ensureBgmPreserver();
+  assert.ok(ttsOpts && bgmOpts);
+
+  // 1) 컷오버 직후 original 단계 + 비동기 seeking 유예 내에서는 보컬 제거/AI 분리 차단
+  state.liveHandoffAudio = {
+    phase: "original",
+    positionSec: 30,
+    firstDubComplete: false,
+    vocalSuppressionLatched: false,
+    cutoverGraceUntilMs: ctx.performance.now() + 1400,
+  };
+  assert.equal(ttsOpts.isRealtimeVocalCancelActive(), false);
+  assert.equal(bgmOpts.canRouteStem(), false);
+  assert.equal(bgmOpts.canStartSeparation(), false);
+
+  // 컷오버 seeking 유예 중에는 original 상태가 소실되지 않아야 함
+  const video = elements.get("liveVideo");
+  for (const fn of video.listeners.get("seeking") || []) fn();
+  assert.equal(state.liveHandoffAudio?.phase, "original");
+  assert.equal(ttsOpts.isRealtimeVocalCancelActive(), false);
+  assert.equal(bgmOpts.canStartSeparation(), false);
+
+  // 2) 첫 더빙 발화(onCueAudioStart)가 시작되면 즉시 보컬 제거·AI 분리 개방
+  ttsOpts.onCueAudioStart();
+  assert.equal(state.liveHandoffAudio?.phase, "dubbing");
+  assert.equal(ttsOpts.isRealtimeVocalCancelActive(), true);
+  assert.equal(bgmOpts.canRouteStem(), true);
+  assert.equal(bgmOpts.canStartSeparation(), true);
+});
+
+test("dub pipeline waits until subtitles cover playback and avoids premature vocal unlock before first sub", () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  let fakeNow = 50000;
+  ctx.performance.now = () => fakeNow;
+  let cachedCount = 0;
+  ctx.window.SubstreamTtsDubber = {
+    createTtsDubber: () => ({
+      isEnabled: () => true,
+      getTelemetry: () => ({ cachedCount, inflightCount: 0 }),
+      setEnabled() {}, updateConfig() {}, syncMediaRouting() {}, resetMedia() {}, destroy() {},
+    }),
+  };
+  ctx.window.SnapPlayerBgmPreserver = {
+    createBgmPreserver: () => ({
+      isEnabled: () => true,
+      isActive: () => false,
+      getProgressInfo: () => ({ phase: "idle", progressPct: 0 }),
+      setEnabled() {}, syncState() {}, syncPlayback() {}, resetMedia() {},
+    }),
+  };
+  const getEl = (id) => ctx.document.getElementById(id);
+  getEl("liveTtsEnabled").checked = true;
+  getEl("liveHudTtsPreserveBgmChk").checked = true;
+  vm.runInContext("liveTtsDubber = null; liveBgmPreserver = null;", ctx);
+  ctx.ensureTtsDubber();
+  ctx.ensureBgmPreserver();
+
+  const video = elements.get("liveVideo");
+  video.currentTime = 40;
+  state.liveWaitingForFirstDub = true;
+  state.liveDubSessionStartedAtMs = 10000; // 스테이징이 40초 걸렸더라도 아직 자막 미도착이면 차단
+  state.liveFirstSubArrivedAtMs = 0;
+  state.liveSegments = [];
+  state.liveIntervals = [];
+  state.liveLastTtsPhase = "ready";
+
+  // 자막이 없으면 ttsPhase=ready여도 더빙 완료(done)로 표시하면 안 됨
+  assert.equal(ctx.resolveLivePipelineStages().dub.status, "queued");
+  assert.equal(ctx.canStartBgmSeparation(), false);
+
+  // 자막 1개가 0~10초에 도착했지만 재생 위치(40초)를 덮지 못하고 있으면 여전히 보컬 제거 대기
+  state.liveFirstSubArrivedAtMs = 15000;
+  state.liveSegments = [{ start_sec: 0, end_sec: 10, translated_text: "intro" }];
+  assert.equal(ctx.resolveLivePipelineStages().dub.status, "queued");
+  assert.equal(ctx.canStartBgmSeparation(), false);
+
+  // 현재 재생 위치(40초)에 자막이 도달하고 무음 폴백 12초가 지나면 안전하게 개방
+  state.liveIntervals = [{ start_sec: 35, end_sec: 45 }];
+  assert.equal(ctx.canStartBgmSeparation(), true);
+  cachedCount = 1;
+  assert.equal(ctx.resolveLivePipelineStages().dub.status, "done");
+});
+
 
 

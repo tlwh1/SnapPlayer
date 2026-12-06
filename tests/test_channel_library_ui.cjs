@@ -1825,6 +1825,52 @@ test("prepareHandoffPlayback retries on transient inspect null and AbortError fr
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
   assert.ok(playAttempt >= 2);
   assert.ok(commands.includes("capture"));
+  assert.ok(Number.isFinite(h.state.liveHandoffAudio?.cutoverGraceUntilMs));
+});
+
+test("prepareHandoffPlayback falls back to unconditioned capture after repeated drift misses instead of timing out at deadline", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const capturePayloads = [];
+  let ytSec = 80.0;
+  const h = loadInlineYoutubeHarness({
+    stateOverride: { liveVideoPath: url, liveSessionId: "existing", liveLoadToken: 1 },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action, payload) {
+        if (action === "inspect") {
+          ytSec += 0.9;
+          return { id, seconds: ytSec, playing: true };
+        }
+        if (action === "capture") {
+          capturePayloads.push(payload);
+          if (payload && "expectedSeconds" in payload) {
+            return null;
+          }
+          return { id, seconds: ytSec, playing: true };
+        }
+        return true;
+      },
+    },
+  });
+  h.liveVideo.readyState = 4;
+  h.liveVideo.duration = 240;
+  h.liveVideo.currentTime = 80.0;
+  h.liveVideo.playbackRate = 1;
+  const origPlay = h.liveVideo.play.bind(h.liveVideo);
+  h.liveVideo.play = async () => {
+    h.liveVideo.paused = false;
+    h.liveVideo.currentTime += 0.04;
+    return origPlay();
+  };
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.ok(capturePayloads.length >= 4);
+  assert.equal("expectedSeconds" in capturePayloads.at(-1), false);
 });
 
 

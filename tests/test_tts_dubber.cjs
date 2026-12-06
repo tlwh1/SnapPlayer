@@ -3075,3 +3075,62 @@ test("clicking continuation cue inside a merged Korean dubbing group splits the 
     globalThis.fetch = origFetch;
   }
 });
+
+test("preparePlaybackAudio defers createMediaElementSource while AudioContext is suspended and attaches after running", async () => {
+  const dubberMod = require("../ui/tts-dubber.js");
+  const origAudioCtx = globalThis.AudioContext;
+  const mediaSourceAttached = [];
+  let createdCtx = null;
+
+  class SuspendedAudioCtx {
+    constructor() {
+      this.state = "suspended";
+      this.currentTime = 0;
+      this.destination = { id: "dest" };
+      this._listeners = new Map();
+      createdCtx = this;
+    }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, []);
+      this._listeners.get(type).push(fn);
+    }
+    createGain() {
+      return { gain: { value: 1, setValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} }, connect() {} };
+    }
+    createMediaElementSource(el) {
+      mediaSourceAttached.push(el.id);
+      return { connect() {} };
+    }
+    async resume() {
+      // 배경에서는 suspended 유지(사용자 제스처 전)
+    }
+  }
+  globalThis.AudioContext = SuspendedAudioCtx;
+  try {
+    const video = { id: "liveVideo", muted: false, volume: 1, playbackRate: 1 };
+    const paired = { id: "livePairedAudio", muted: false, volume: 1, playbackRate: 1 };
+    const dubber = dubberMod.createTtsDubber({
+      getVideo: () => video,
+      getPairedAudio: () => paired,
+      isPairedAudioActive: () => true,
+      getSegments: () => [],
+      engine: "supertonic",
+    });
+
+    const isUnlocked = dubber.preparePlaybackAudio();
+    assert.equal(isUnlocked(), false);
+    assert.deepEqual(mediaSourceAttached, []);
+
+    dubber.syncMediaRouting();
+    assert.deepEqual(mediaSourceAttached, []);
+
+    createdCtx.state = "running";
+    for (const fn of createdCtx._listeners.get("statechange") || []) fn();
+    assert.equal(isUnlocked(), true);
+    assert.ok(mediaSourceAttached.includes("liveVideo"));
+    assert.ok(mediaSourceAttached.includes("livePairedAudio"));
+  } finally {
+    globalThis.AudioContext = origAudioCtx;
+  }
+});
+

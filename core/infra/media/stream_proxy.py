@@ -611,7 +611,7 @@ class UpstreamMediaStreamProxy:
                 select_headers=select_headers,
                 refresh_info=refresh_info,
                 fallback_media_type=fallback_media_type,
-                local_fallback=None if low_latency else local_fallback,
+                local_fallback=local_fallback,
                 use_pooled_client=True,
             )
 

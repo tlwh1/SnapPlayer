@@ -664,7 +664,10 @@
           }
         } else {
           state.livePlaybackToken = (state.livePlaybackToken || 0) + 1;
-          attachLiveVideo(resolvedPath, mediaMeta, opts.prepareYoutubeHandoff ? requestedStartSec : undefined);
+          if (opts.prepareYoutubeHandoff) {
+            el("playerWorkspace")?.classList.add("is-handoff-staging");
+          }
+          attachLiveVideo(resolvedPath, mediaMeta);
           startSessionOpts = {
             mediaMeta,
             loadToken,
@@ -695,7 +698,9 @@
           syncPlayerWorkAction();
         }
       }
-      if (loadToken !== state.liveLoadToken || !startSessionOpts || opts.signal?.aborted) return;
+      if (loadToken !== state.liveLoadToken || !startSessionOpts || opts.signal?.aborted) {
+        return;
+      }
 
       if (opts.prepareYoutubeHandoff) {
         const requiresSubtitles = Boolean((el("liveOverlayEnabled")?.checked ?? true) || el("liveTtsEnabled")?.checked);
@@ -761,6 +766,7 @@
           if (loadToken === state.liveLoadToken) {
             hideYouTubeBootOverlay();
             if (!cutover) {
+              el("playerWorkspace")?.classList.remove("is-handoff-staging");
               state.liveHandoffAudio = null;
               if (sessionId && state.liveSessionId === sessionId) await stopLiveSession(true);
             }

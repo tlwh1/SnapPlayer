@@ -486,6 +486,7 @@ def prepare_clipboard_video(video_id: str = Query(pattern=r"^[A-Za-z0-9_-]{11}$"
 def resolve_youtube_media(
     url: str = Query(...),
     quality: str = Query(default="auto"),
+    warmup: bool = False,
 ) -> dict[str, Any]:
     """유튜브 영상 URL에서 제목/길이/가용 화질 목록 및 실시간 프록시 재생 URL을 조회합니다."""
     import server as srv
@@ -493,10 +494,12 @@ def resolve_youtube_media(
     if not is_youtube_url(url):
         raise HTTPException(status_code=400, detail="유효한 유튜브 영상 URL을 입력하세요.")
     try:
-        info = srv.youtube_resolver.resolve(url)
+        info = srv.youtube_resolver.resolve(url, allow_download_fallback=False) if warmup else srv.youtube_resolver.resolve(url)
     except YouTubeResolveError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    if warmup:
+        return {"video_id": info.video_id}
     srv.youtube_resolver.start_audio_prefetch(info)
     q_norm = str(quality or "auto").strip().lower()
     matched_variant: Optional[dict[str, Any]] = None
@@ -1120,7 +1123,7 @@ async def stream_youtube_media(
         select_url=_select_url,
         select_headers=_select_headers,
         fallback_media_type=fallback_mime,
-        local_fallback=srv.youtube_resolver.ensure_local_playback,
+        local_fallback=None if handoff else srv.youtube_resolver.ensure_local_playback,
         low_latency=handoff,
     )
 

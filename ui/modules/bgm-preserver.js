@@ -42,6 +42,7 @@
     const getSessionId = opts.getSessionId || (() => "");
     const getVideoPath = opts.getVideoPath || (() => "");
     const isTtsEnabled = opts.isTtsEnabled || (() => false);
+    const canStartSeparation = opts.canStartSeparation || (() => true);
     const canRouteStem = opts.canRouteStem || (() => true);
     const hasCustomStemOutput = typeof opts.setStemOutput === "function";
     const setStemOutput = opts.setStemOutput || (() => false);
@@ -620,6 +621,11 @@
       const sessionId = String(getSessionId() || "").trim();
       const videoPath = String(getVideoPath() || "").trim();
       if (!sessionId && !videoPath) {
+        currentPhase = "idle";
+        onStatus(buildStatusPayload());
+        return;
+      }
+      if (!canStartSeparation()) {
         currentPhase = "idle";
         onStatus(buildStatusPayload());
         return;

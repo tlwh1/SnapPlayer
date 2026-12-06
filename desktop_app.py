@@ -4305,6 +4305,11 @@ def run_desktop_app(*, restart: bool = True, preferred_port: Optional[int] = Non
         ).start()
 
     try:
+        # 데스크톱 WebView2에서 사용자 제스처 없이도 WebAudio(더빙/보컬 필터)가 suspended로 잠기지 않게 허용
+        os.environ.setdefault(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--autoplay-policy=no-user-gesture-required",
+        )
         webview.start(
             _bootstrap_worker,
             gui="edgechromium" if sys.platform == "win32" else None,

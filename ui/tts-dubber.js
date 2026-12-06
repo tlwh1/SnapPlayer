@@ -1216,6 +1216,30 @@
       return { dryGain, wetGain };
     }
 
+    function bindAudioUnlockListeners() {
+      if (!audioCtx || audioCtx.__snapUnlockBound) return;
+      audioCtx.__snapUnlockBound = true;
+      const syncOnResume = () => {
+        if (!audioCtx || audioCtx.state !== "running") return;
+        applyGainTargets(true);
+      };
+      if (typeof audioCtx.addEventListener === "function") {
+        audioCtx.addEventListener("statechange", syncOnResume);
+      }
+      if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        const tryUnlock = () => {
+          if (!audioCtx) return;
+          if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+            void Promise.resolve(audioCtx.resume()).then(syncOnResume).catch(() => {});
+          } else {
+            syncOnResume();
+          }
+        };
+        document.addEventListener("pointerdown", tryUnlock, { capture: true, passive: true });
+        document.addEventListener("keydown", tryUnlock, { capture: true, passive: true });
+      }
+    }
+
     function ensureAudioGraph(allowCreate = false) {
       const AudioCtx = root.AudioContext || root.webkitAudioContext;
       if (!AudioCtx) return null;
@@ -1223,6 +1247,7 @@
         if (!allowCreate) return null;
         try {
           audioCtx = new AudioCtx();
+          bindAudioUnlockListeners();
           ttsGain = audioCtx.createGain();
           ttsGain.gain.value = ttsVolume;
           // 100% 초과 부스트 구간에서도 파형이 찢어지지 않도록 소프트 리미터 연결
@@ -1243,6 +1268,16 @@
         } catch {
           audioCtx = null;
           return null;
+        }
+      }
+
+      if (audioCtx.state === "suspended") {
+        if (typeof audioCtx.resume === "function") {
+          void Promise.resolve(audioCtx.resume()).catch(() => {});
+        }
+        // Chromium에서 suspended 상태 AudioContext에 createMediaElementSource를 연결하면 원음 <video>/<audio>가 완전 무음되므로 running 전환 전까지 연결 지연
+        if (audioCtx.state === "suspended") {
+          return audioCtx;
         }
       }
 
@@ -3234,7 +3269,7 @@
       syncMediaRouting: () => applyGainTargets(false),
       setStemOutput,
       preparePlaybackAudio: () => {
-        const ctx = ensureAudioGraph(Boolean(isPairedAudioActive()));
+        const ctx = ensureAudioGraph(true);
         if (ctx?.state === "suspended") void ctx.resume().catch(() => {});
         return () => !ctx || ctx.state === "running";
       },

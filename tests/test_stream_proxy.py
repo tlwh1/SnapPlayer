@@ -178,3 +178,32 @@ def test_stream_proxy_403_recovers_with_local_fallback_file(tmp_path: Path) -> N
         await proxy.aclose()
 
     asyncio.run(scenario())
+
+
+def test_stream_proxy_low_latency_handoff_still_uses_explicit_local_fallback_on_403(tmp_path: Path) -> None:
+    fallback_m4a = tmp_path / "cached_audio.m4a"
+    fallback_m4a.write_bytes(b"\x00\x00\x00\x18ftypM4A audiofallback")
+
+    def always_403(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, content=b"forbidden")
+
+    async def scenario() -> None:
+        loop = asyncio.get_running_loop()
+        proxy = UpstreamMediaStreamProxy(block_bytes=256 * 1024, prefetch_blocks=0)
+        proxy._loop_clients[id(loop)] = httpx.AsyncClient(transport=httpx.MockTransport(always_403))
+
+        resp = await proxy.proxy_media(
+            SimpleNamespace(headers={"range": "bytes=0-"}),
+            cache_key="vid403:audio",
+            info=SimpleNamespace(url="https://cdn.example/audio.m4a", is_live=False),
+            select_url=lambda si: si.url,
+            select_headers=lambda si: {},
+            fallback_media_type="audio/mp4",
+            local_fallback=lambda: fallback_m4a,
+            low_latency=True,
+        )
+        assert resp.status_code == 200
+        assert Path(resp.path) == fallback_m4a
+        await proxy.aclose()
+
+    asyncio.run(scenario())

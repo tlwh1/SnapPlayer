@@ -6481,6 +6481,62 @@ function renderTtsStatusBadge(statusObj) {
 
 let liveDubbingRevision = 0;
 
+function isVocalRemovalUnlocked() {
+  if (state.liveHandoffPreload) return false;
+  const handoffAudio = state.liveHandoffAudio;
+  if (handoffAudio) {
+    if (handoffAudio.phase === "staging") return false;
+    if (handoffAudio.phase === "original" && !handoffAudio.vocalSuppressionLatched) return false;
+    return true;
+  }
+  if (state.liveWaitingForFirstDub) return false;
+  return true;
+}
+
+function hasCurrentTimeCoveredBySubtitles() {
+  if (state.liveCompleted) return true;
+  const video = el("liveVideo");
+  const curTime = Math.max(0, Number(video?.currentTime || 0));
+  const subtitleTime = Math.max(0, curTime - (Number(state.liveSubtitleOffsetSec) || 0));
+  const lookEnd = state.liveDurationSec > 0
+    ? Math.min(subtitleTime + 0.5, Number(state.liveDurationSec))
+    : subtitleTime + 0.5;
+  if (
+    Array.isArray(state.liveIntervals) &&
+    state.liveIntervals.some(
+      (span) => Number(span.start_sec) <= subtitleTime + 0.25 && Number(span.end_sec) >= lookEnd
+    )
+  ) {
+    return true;
+  }
+  return Boolean(
+    Array.isArray(state.liveSegments) &&
+      state.liveSegments.some(
+        (seg) =>
+          Number(seg.start_sec) <= subtitleTime + 0.75 &&
+          Number(seg.end_sec) >= Math.max(0, subtitleTime - 0.5)
+      )
+  );
+}
+
+function canStartBgmSeparation() {
+  const ttsOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
+  if (!ttsOn) return false;
+  if (state.liveCompleted) return true;
+  if (isVocalRemovalUnlocked()) return true;
+  if (state.liveHandoffPreload || state.liveHandoffAudio?.phase === "staging") return false;
+  const firstSubAt = Number(state.liveFirstSubArrivedAtMs || 0);
+  if (!firstSubAt || !Array.isArray(state.liveSegments) || state.liveSegments.length === 0) {
+    return false;
+  }
+  if (state.liveLastTtsPhase === "loading" || state.liveLastTtsPhase === "synth") {
+    return false;
+  }
+  if (!hasCurrentTimeCoveredBySubtitles()) return false;
+  const anchorAt = Math.max(Number(state.liveDubSessionStartedAtMs || 0), firstSubAt);
+  return anchorAt > 0 && performance.now() - anchorAt >= 12000;
+}
+
 function ensureTtsDubber() {
   if (liveTtsDubber || !window.SubstreamTtsDubber) return liveTtsDubber;
   const prefs = loadTtsPrefs();
@@ -6490,34 +6546,36 @@ function ensureTtsDubber() {
     isPairedAudioActive: () => Boolean(state.livePairedAudioActive),
     isBgmStemActive: () => Boolean(liveBgmPreserver?.isActive?.()),
     isRealtimeVocalCancelActive: () => {
-      if (state.liveHandoffPreload) return false;
+      if (!isVocalRemovalUnlocked()) return false;
       if (!liveBgmPreserver?.isEnabled?.()) return false;
       const ttsOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
       if (!ttsOn || liveBgmPreserver?.isActive?.()) return false;
-      const handoffAudio = state.liveHandoffAudio;
-      if (handoffAudio && handoffAudio.phase === "original" && !handoffAudio.vocalSuppressionLatched) {
-        return false;
-      }
       return true;
     },
     getSegments: () => state.liveSegments || [],
     getPlaybackFloor: () => state.liveHandoffAudio?.phase === "original" ? state.liveHandoffAudio.positionSec + 0.22 : null,
     isPlaybackStaged: () => Boolean(state.liveHandoffPreload || state.liveHandoffAudio?.phase === "staging"),
     onCueAudioStart: () => {
+      state.liveWaitingForFirstDub = false;
       const handoffAudio = state.liveHandoffAudio;
-      if (!handoffAudio) return;
-      handoffAudio.vocalSuppressionLatched = true;
-      if (handoffAudio.phase === "original") handoffAudio.phase = "dubbing";
+      if (handoffAudio) {
+        handoffAudio.vocalSuppressionLatched = true;
+        if (handoffAudio.phase === "original") handoffAudio.phase = "dubbing";
+      }
       syncVideoInternalAudioRouting();
+      liveBgmPreserver?.syncState?.();
       liveBgmPreserver?.syncPlayback?.();
       syncPreserveBgmControls();
     },
     onCueAudioEnd: () => {
+      state.liveWaitingForFirstDub = false;
       const handoffAudio = state.liveHandoffAudio;
-      if (!handoffAudio) return;
-      handoffAudio.firstDubComplete = true;
-      handoffAudio.vocalSuppressionLatched = true;
-      if (handoffAudio.phase === "original") handoffAudio.phase = "dubbing";
+      if (handoffAudio) {
+        handoffAudio.firstDubComplete = true;
+        handoffAudio.vocalSuppressionLatched = true;
+        if (handoffAudio.phase === "original") handoffAudio.phase = "dubbing";
+      }
+      liveBgmPreserver?.syncState?.();
       liveBgmPreserver?.syncPlayback();
       syncVideoInternalAudioRouting();
     },
@@ -6794,11 +6852,8 @@ function ensureBgmPreserver() {
     getSessionId: () => state.liveSessionId || "",
     getVideoPath: () => state.liveVideoPath || el("playerVideoPath")?.value || "",
     isTtsEnabled: () => Boolean(liveTtsDubber?.isEnabled?.()),
-    canRouteStem: () =>
-      !state.liveHandoffPreload &&
-      (!state.liveHandoffAudio ||
-        state.liveHandoffAudio.phase !== "original" ||
-        Boolean(state.liveHandoffAudio.vocalSuppressionLatched || state.liveHandoffAudio.firstDubComplete)),
+    canStartSeparation: () => canStartBgmSeparation(),
+    canRouteStem: () => isVocalRemovalUnlocked(),
     setStemOutput: (element, audible, immediate) => Boolean(liveTtsDubber?.setStemOutput?.(element, audible, immediate)),
     onStatus: (info) => {
       if (!info) return;
@@ -6907,6 +6962,7 @@ function syncVideoInternalAudioRouting() {
 }
 
 function syncPairedAudioNow(forcePlay = false, forceSeek = false) {
+  if (state.liveHandoffPreload) return;
   const video = el("liveVideo");
   const audio = el("livePairedAudio");
   if (!video || !audio || !state.livePairedAudioActive || !audio.getAttribute("src")) return;
@@ -7241,6 +7297,9 @@ function attachLiveVideo(videoPath, mediaMeta = null, initialPreviewSec = null) 
     hideYouTubeBootOverlay();
     state.liveVideoPath = videoPath;
     state.liveHandoffAudio = null;
+    state.liveWaitingForFirstDub = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
+    state.liveDubSessionStartedAtMs = performance.now();
+    state.liveFirstSubArrivedAtMs = 0;
     state.liveModelBlockedPath = "";
     state.livePreviewPrepToken = (state.livePreviewPrepToken || 0) + 1;
     state.livePendingPreviewPlay = false;
@@ -8801,11 +8860,18 @@ function resolveLivePipelineStages() {
       el("liveTtsEnabled")?.checked
   );
   const ttsPhase = String(state.liveLastTtsPhase || "idle");
+  const ttsTelemetry = typeof liveTtsDubber !== "undefined" ? liveTtsDubber?.getTelemetry?.() : null;
+  const hasPreparedDub = Boolean(
+    !state.liveWaitingForFirstDub ||
+      Number(ttsTelemetry?.cachedCount || 0) > 0 ||
+      Number(ttsTelemetry?.inflightCount || 0) > 0
+  );
   let dubStatus = "off";
   if (dubOn) {
     if (ttsPhase === "error") dubStatus = "error";
     else if (ttsPhase === "loading" || ttsPhase === "synth") dubStatus = "active";
-    else if (ttsPhase === "speaking" || ttsPhase === "ready") dubStatus = "done";
+    else if (ttsPhase === "speaking") dubStatus = hasSubs ? "done" : "queued";
+    else if (ttsPhase === "ready") dubStatus = hasSubs && hasPreparedDub ? "done" : "queued";
     else dubStatus = "queued";
   }
 
@@ -9237,6 +9303,10 @@ function jumpLiveVideoTo(targetSec, autoPlay = false, opts = null) {
     state.liveHandoffAudio = null;
     syncVideoInternalAudioRouting();
   }
+  state.liveWaitingForFirstDub = Boolean(
+    (liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked) && !state.liveCompleted
+  );
+  state.liveDubSessionStartedAtMs = performance.now();
   video.currentTime = clamped;
   liveTtsDubber?.handleSeek?.({ seekTargetSec: clamped, targetSegIndex });
   if (autoPlay) {
@@ -9491,6 +9561,8 @@ async function stopLiveSession(notifyServer = true, opts = {}) {
   const sid = state.liveSessionId;
   state.liveSessionId = null;
   state.liveCompleted = false;
+  state.liveWaitingForFirstDub = false;
+  state.liveDubSessionStartedAtMs = 0;
   state.liveActiveChunk = null;
   renderBufferMap();
   state.liveFirstDubDelayed = false;
@@ -9526,6 +9598,8 @@ async function stopLiveSession(notifyServer = true, opts = {}) {
 
 function markLiveSessionCompleted(msg = {}) {
   state.liveCompleted = true;
+  state.liveWaitingForFirstDub = false;
+  ensureBgmPreserver()?.syncState?.();
   state.liveActiveChunk = null;
   clearInterval(state.liveHeartbeatTimer);
   state.liveHeartbeatTimer = null;
@@ -10065,6 +10139,7 @@ async function startLiveSession(opts = {}) {
           syncLiveAutoGlossaryState(msg);
         }
         if (Array.isArray(msg.segments) && msg.segments.length) {
+          if (!state.liveFirstSubArrivedAtMs) state.liveFirstSubArrivedAtMs = performance.now();
           rebuildLiveTranscript(msg.segments);
         }
         setLiveStatusBadge(msg.status);
@@ -10225,6 +10300,7 @@ async function startLiveSession(opts = {}) {
         }
         renderBufferMap();
       } else if (msg.type === "subtitle_segment" && msg.segment) {
+        if (!state.liveFirstSubArrivedAtMs) state.liveFirstSubArrivedAtMs = performance.now();
         upsertLiveTranscriptCard(msg.segment);
         setLiveWorkProgress({
           active: true,
@@ -10236,6 +10312,10 @@ async function startLiveSession(opts = {}) {
               : state.liveWorkChunkPercent,
         });
         liveOverlayCtrl.sync();
+        if (liveTtsDubber?.isEnabled?.()) {
+          liveTtsDubber.refreshPrefetch?.();
+          liveTtsDubber.tick?.();
+        }
         renderBufferMap();
         if (state.liveActiveSegIndex === null) {
           scrollLiveTranscriptToTime(el("liveVideo")?.currentTime || 0);
@@ -11924,7 +12004,7 @@ function setupLivePlayerControls() {
     liveTtsDubber?.tick();
   });
   video.addEventListener("waiting", () => {
-    if (state.livePairedAudioActive && pairedAudio && !pairedAudio.paused) {
+    if (!state.liveHandoffPreload && state.livePairedAudioActive && pairedAudio && !pairedAudio.paused) {
       pairedAudio.pause();
     }
     if (
@@ -11956,7 +12036,13 @@ function setupLivePlayerControls() {
     }
   });
   video.addEventListener("seeking", () => {
-    if (!state.liveHandoffPreload && state.liveHandoffAudio && state.liveHandoffAudio.phase !== "staging") {
+    const handoffAudio = state.liveHandoffAudio;
+    const inCutoverGrace = Boolean(
+      handoffAudio &&
+        !state.livePendingSeekTarget &&
+        Number(handoffAudio.cutoverGraceUntilMs || 0) > performance.now()
+    );
+    if (!state.liveHandoffPreload && handoffAudio && handoffAudio.phase !== "staging" && !inCutoverGrace) {
       state.liveHandoffAudio = null;
       syncVideoInternalAudioRouting();
       liveBgmPreserver?.syncPlayback(true);
