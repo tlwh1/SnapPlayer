@@ -4,6 +4,9 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
+| [5×15분(+유사 영상) 실시간 자막·더빙 품질 딥 감사 (`HTML` / `MD`)](deep-quality-5x15-2026-12-06/report.html) · ([`report.md`](deep-quality-5x15-2026-12-06/report.md)) | 2026-12-06 | 5개 주제 15분 영어 영상+유사 경제 5분 영상의 CUDA ASR/LLM+JS 플래너+Supertonic 4단계(`Baseline→After→Final→V2`) 실측 비교 및 505.8초 타깃 단축 벤치(`V3`) 검증 |
+| [주제별 단어 선택 번역 개선 전후 비교검증](topic-word-choice-2026-12-06/report.html) | 2026-12-06 | 자동차 정비·법정·게임·요리 등 다양한 주제 5분 구간 대상 `Index-Translate-9B` 주제 브리프·용어 원장·다의어 번역 품질 블라인드 비교 |
+| [SnapPlayer 자막·더빙 비교검수 (2026-12-05)](translation-quality-2026-12-05/report.html) | 2026-12-05 | 고정 대조와 공개 영→한 전문가 주석에서 기존 규칙·MetricX·독립 검수 비교, 오전·오후 자동 수정, 합성음 전후 재검증 |
 | [SnapPlayer 작업 트리 심층 리뷰 (2026-12-03)](snapplayer-working-tree-deep-review-2026-12-03/index.html) | 2026-12-03 | `d58371a` + 작업 트리 변경분 점검, YouTube 양방향 전환·내보내기 목록·실시간 교정 보존·혼합 언어·병합 덮어쓰기 P1/P2 재현 및 후속 수정 검증 |
 | [SnapPlayer v0.5.3 심층 리뷰 (2026-12-03)](snapplayer-v0.5.3-deep-review-2026-12-03/index.html) | 2026-12-03 | `3f1903b` 로컬 후보와 공개 v0.5.2 비교, 실제 WebView2 YouTube 홈, 저장 리비전·기존 다국어 자막·GPU 번역 실측 |
 | [SnapPlayer v0.5.2 심층 리뷰 (2026-12-03)](snapplayer-v0.5.2-deep-review-2026-12-03/index.html) | 2026-12-03 | 공개 태그와 `0d07d2b` 비교, 무모델 데모·교정 리비전·내보내기 재검증, GPU 번역과 Windows CI |

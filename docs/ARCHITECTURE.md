@@ -69,9 +69,9 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | **UI (`ui/`)** | `index.html`, `app.js`, `tts-dubber.js`, `locales/{ko,en,ja}.js`, `modules/{i18n,bgm-preserver,channel-library,clipboard-youtube,media-session,player-exports,lexicon-modal,store,...}.js` | 플레이어 제어, `SnapI18n` 다국어 UI(`ko`/`en`/`ja`), 인라인 `YouTube 홈 ↔ 플레이어` 스테이지 전환, 미디어 열기·세션 경계·내보내기 대기열 관리, 클립보드 YouTube 감지·썸네일 팝업, SSE 수신, BGM 스템 동기화, 통합 사전 UI | HTTP/SSE → `api/` |
 | **API (`api/`, `server.py`)** | `api/schemas.py`, `api/routers/{audio,jobs,lexicon,media,player,summary_vocab,system,tts}.py` | Pydantic 요청 검증, 로컬 접근 제어(`LocalAccessMiddleware`), 서비스 싱글턴 조립 | `api/` → `core/service/` |
-| **Service (`core/service/`)** | `live_player_service.py`, `pipeline_service.py`, `vocal_separation_service.py`, `visual_context_service.py`, `tts_dubbing_service.py`, `lexicon_service.py`, `model_manager_service.py`, `summary_service.py` | 유스케이스 조율, 비동기 작업 코얼레싱, 모델 번들 온보딩, 캐시 수명·LRU 관리 | `core/service/` → `core/domain/` + `core/infra/` |
-| **Domain (`core/domain/`)** | `models.py`, `interfaces.py` | 불변 도메인 모델(`AsrSegment`, `SubtitleSegment`, `VocalSeparationResult`, `VisualContextSnapshot`) 및 ABC 계약 | 외부 프레임워크 무의존 |
-| **Infra (`core/infra/`)** | `asr/`, `translation/`, `tts/`, `subtitle/`, `media/`, `repository/`, `dictionary/` | 외부 모델/엔진 어댑터, SQLite 저장소, FFmpeg/OpenCV/RapidOCR/ONNX/HTTP 연동 | `core/domain/` 구현 |
+| **Service (`core/service/`)** | `live_player_service.py`, `live/{overlap_merger,chunk_word_boundary,manager}.py`, `domain_memory_service.py`, `pipeline_service.py`, `vocal_separation_service.py`, `visual_context_service.py`, `tts_dubbing_service.py`, `lexicon_service.py`, `model_manager_service.py`, `summary_service.py` | 유스케이스 조율, 실시간 스트리밍 스케줄링·병합, 유사 영상 무VRAM 지식 예열, 비동기 작업 코얼레싱, 모델 번들 온보딩, 캐시 수명·LRU 관리 | `core/service/` → `core/domain/` + `core/infra/` |
+| **Domain (`core/domain/`)** | `models.py`, `domain_memory.py`, `interfaces.py` | 불변 도메인 모델(`AsrSegment`, `SubtitleSegment`, `VocalSeparationResult`, `VisualContextSnapshot`) 및 ABC 계약 | 외부 프레임워크 무의존 |
+| **Infra (`core/infra/`)** | `asr/`, `translation/`, `tts/`, `subtitle/`, `media/`, `repository/` (`domain_memory_repo.py` 등), `dictionary/` | 외부 모델/엔진 어댑터, SQLite 저장소, FFmpeg/OpenCV/RapidOCR/ONNX/HTTP 연동 | `core/domain/` 구현 |
 
 ---
 
