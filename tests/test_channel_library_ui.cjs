@@ -85,7 +85,7 @@ function makeNode(tagName, id = "") {
   return node;
 }
 
-function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, stateOverride = null, resolveMetadata } = {}) {
+function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, stateOverride = null, resolveMetadata, targetBuffer = () => 5 } = {}) {
   const storeMap = new Map(Object.entries(initialStorage || {}));
   const elementsById = new Map();
   const playedPaths = [];
@@ -101,10 +101,12 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     "openYoutubeExplore",
     "showPlayerModeBtn",
     "resumeInYoutubeBtn",
+    "youtubeReturnStatus",
     "youtubeHandoffFallbackBtn",
     "emptyYoutubeBtn",
     "liveVideo",
     "livePairedAudio",
+    "liveTtsEnabled",
     "liveVideoStage",
     "settingsModal",
     "playerDownloadsModal",
@@ -214,6 +216,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
     AbortController,
     performance,
     formatClock: (seconds) => String(seconds),
+    getVideoForwardBufferSec: targetBuffer,
     state: {
       mode: "player",
       liveVideoPath: "",
@@ -361,15 +364,19 @@ test("inline YouTube keeps native navigation and transfers position in both dire
   h.liveVideo.paused = false;
   const returning = youtubeBtn.listeners.get("click")[0]();
   assert.equal(h.liveVideo.paused, true);
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.equal(youtubeBtn.getAttribute("aria-label"), "취소");
   const [action, { requestId, ...target }] = playbackCalls.at(-1);
   assert.equal(action, "restore");
   assert.deepEqual(target, { id: snapshot.id, seconds: 848.5, playing: true });
   await Promise.resolve();
   h.sandboxWindow.__snapYoutubeRestoreResult({ requestId: "stale", result: "unavailable" });
-  assert.match(h.homeTipEl.textContent, /복원하는 중/);
+  assert.match(h.elementsById.get("youtubeReturnStatus").textContent, /재생 위치 맞추는 중/);
+  assert.equal(bridgeCalls.at(-1).visible, false);
   h.sandboxWindow.__snapYoutubeRestoreResult({ requestId, result: "restored" });
   await returning;
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
+  assert.equal(h.elementsById.get("youtubeReturnStatus").hidden, true);
   h.sandboxWindow.__snapYoutubeHome.leave();
 
   // 5) 시청 중 상단 'YouTube 홈' 버튼 클릭 시 영상 일시정지 후 이전 탐색 화면 복귀, '영상으로' 복귀 시 이어재생
@@ -449,15 +456,17 @@ test("Shorts handoff preserves the route and resumes the same video in both dire
   await returning;
 });
 
-test("canceling handoff aborts preparation while YouTube keeps playing", async () => {
+test("cold handoff describes the dubbing setting and can be canceled without interrupting YouTube", async () => {
   const id = "abc12345678";
   const url = `https://www.youtube.com/watch?v=${id}`;
   const snapshot = { id, seconds: 42.75, playing: true };
   const calls = [];
+  const notices = [];
   let requestSignal;
   const h = loadInlineYoutubeHarness({
     pywebviewApi: {
       async sync_youtube_home_browser() { return { url, ready: true }; },
+      async sync_youtube_handoff_control(payload) { notices.push({ ...payload }); return true; },
       async youtube_home_playback(action, payload) {
         calls.push([action, payload && { ...payload }]);
         return action === "inspect" || action === "capture" ? snapshot : true;
@@ -471,12 +480,19 @@ test("canceling handoff aborts preparation while YouTube keeps playing", async (
   h.sandboxWindow.__snapYoutubeHome.enter();
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
   const action = () => h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
-  const preparing = action();
-  await new Promise((resolve) => setImmediate(resolve));
-  await action();
-  await preparing;
-  assert.equal(requestSignal.aborted, true);
-  assert.deepEqual(calls, [["inspect", { id }]]);
+  for (const [enabled, detail] of [
+    [true, "AI 더빙 켜짐"],
+    [false, "AI 더빙 꺼짐"],
+  ]) {
+    h.elementsById.get("liveTtsEnabled").checked = enabled;
+    const preparing = action();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(notices.at(-1)?.detail, detail);
+    h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "cancel", id });
+    await preparing;
+    assert.equal(requestSignal.aborted, true);
+  }
+  assert.deepEqual(calls, [["inspect", { id }], ["inspect", { id }]]);
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
   assert.deepEqual(h.playedPaths, []);
 });
@@ -500,12 +516,79 @@ test("a delayed native navigation update leaves the active video handoff intact"
   await new Promise((resolve) => setImmediate(resolve));
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ revision: 2, url: "https://www.youtube.com/watch?v=older123456" });
   const extBtn = h.homeActionButtons.find((b) => b.dataset.homeAction === "open_external");
-  assert.ok(h.homeTipEl.title.includes(url));
   assert.ok(extBtn.title.includes(url));
+  assert.ok(!extBtn.title.includes("older123456"));
   assert.match(h.homeTipEl.textContent, /이어보기 준비 중/);
   finishMetadata({ title: "Current" });
   await opening;
   assert.equal(h.playedPaths[0].url, url);
+});
+
+test("a moving standby keeps YouTube visible until there is playback buffer beyond the cut", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const commands = [];
+  let buffer = 0.1;
+  const h = loadInlineYoutubeHarness({
+    targetBuffer: () => buffer,
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        commands.push(action);
+        return { id, seconds: 11, playing: true };
+      },
+    },
+  });
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  const opening = h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+  await new Promise((resolve) => setTimeout(resolve, 55));
+  assert.equal(h.liveVideo.paused, false);
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
+  assert.ok(!commands.includes("capture"));
+  buffer = 1.2;
+  await opening;
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.equal(commands.at(-1), "capture");
+});
+
+test("returning to a prepared player waits for subtitle coverage at the actual YouTube position", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const commands = [];
+  const h = loadInlineYoutubeHarness({
+    stateOverride: {
+      liveVideoPath: url, liveSessionId: "existing", liveLoadToken: 1,
+      liveSegments: [{ start_sec: 1, end_sec: 3, translated_text: "이전 구간 자막" }],
+      liveIntervals: [{ start_sec: 0, end_sec: 5 }],
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        commands.push(action);
+        return { id, seconds: 11, playing: false };
+      },
+    },
+  });
+  h.liveVideo.readyState = 4;
+  h.liveVideo.duration = 60;
+  h.liveVideo.currentTime = 1;
+  h.liveVideo.playbackRate = 1;
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  const opening = h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
+  assert.ok(!commands.includes("capture"));
+  assert.match(h.homeTipEl.textContent, /현재 구간 자막 준비 중/);
+
+  // Completed coverage with no cue at exactly 11s is a valid silent gap.
+  h.state.liveIntervals = [{ start_sec: 10, end_sec: 14 }];
+  await opening;
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.equal(commands.at(-1), "capture");
+  assert.equal(h.liveVideo.currentTime, 11);
+  assert.equal(h.liveVideo.paused, true);
 });
 
 test("an unsuccessful YouTube restore returns to the previously playing SnapPlayer video", async () => {
@@ -547,7 +630,7 @@ test("injected YouTube playback reads only the active content video and confirms
   let autoplayBlocked = false;
   const messages = [];
   const video = {
-    paused: false, ended: false, currentTime: 123.45, duration: 150, readyState: 1,
+    paused: false, ended: false, currentTime: 123.45, duration: 150, readyState: 2,
     pause() { this.paused = true; },
     play() {
       if (autoplayBlocked) return Promise.reject(new Error("autoplay blocked"));
@@ -1530,4 +1613,57 @@ test("separate mode buttons preserve the workspace and its playback on return", 
   assert.equal(h.playerWorkspace.classList.contains("is-youtube-home"), false);
   assert.equal(h.openExploreBtn.getAttribute("aria-pressed"), "false");
   assert.equal(h.playerModeBtn.getAttribute("aria-pressed"), "true");
+});
+
+test("handoff with AI dubbing enabled completes cutover even when AudioContext stays suspended or playback crosses subtitle edge", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const commands = [];
+  let ytSec = 20.0;
+  const h = loadInlineYoutubeHarness({
+    targetBuffer: () => 2.0,
+    stateOverride: {
+      liveVideoPath: url,
+      liveSessionId: "sess-dub-handoff",
+      liveLoadToken: 1,
+      liveSegments: [{ start_sec: 18.0, end_sec: 20.5, translated_text: "현재 구간 자막" }],
+      liveIntervals: [{ start_sec: 16.0, end_sec: 20.5 }],
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        commands.push(action);
+        if (action === "inspect") {
+          const cur = ytSec;
+          ytSec += 0.25;
+          return { id, seconds: cur, playing: true };
+        }
+        if (action === "capture") return { id, seconds: ytSec, playing: true };
+        return true;
+      },
+    },
+  });
+  h.elementsById.get("liveTtsEnabled").checked = true;
+  // 부모 WebView2에 사용자 제스처가 없어 AudioContext가 suspended 상태로 남는 조건 모사
+  h.sandboxWindow.ensureTtsDubber = () => ({
+    preparePlaybackAudio: () => () => false,
+  });
+  h.liveVideo.readyState = 4;
+  h.liveVideo.duration = 120;
+  h.liveVideo.currentTime = 20.0;
+  h.liveVideo.playbackRate = 1;
+  // play() 시 currentTime이 살짝 앞으로 이동하며 20.5s 경계를 막 지나가더라도 1.5s 최근 커버리지로 컷오버 유지
+  const origPlay = h.liveVideo.play.bind(h.liveVideo);
+  h.liveVideo.play = async () => {
+    await origPlay();
+    h.liveVideo.currentTime = 20.9;
+  };
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.ok(commands.includes("capture"));
+  assert.equal(h.state.liveHandoffAudio?.phase, "original");
 });

@@ -1001,6 +1001,7 @@ function fitLiveMediaMetaItems() {
   if (!barEl || !textEl) return;
   const hostEl = barEl.parentElement;
   const available = Number(hostEl?.clientWidth || 0);
+  const fits = () => barEl.scrollWidth <= available + 1 && textEl.scrollWidth <= textEl.clientWidth + 1;
 
   if (barEl.classList.contains("is-empty")) {
     const fullEmpty = _tr("status.metaEmptyFull", "영상 정보 대기 중");
@@ -1013,7 +1014,7 @@ function fitLiveMediaMetaItems() {
       textEl.textContent === "대기 중"
     ) {
       textEl.textContent = fullEmpty;
-      if (available > 0 && barEl.scrollWidth > available + 1) {
+      if (available > 0 && !fits()) {
         textEl.textContent = shortEmpty;
       }
       if (textEl.dataset) textEl.dataset.emptyBase = "1";
@@ -1039,52 +1040,34 @@ function fitLiveMediaMetaItems() {
   const syncSeparators = () => {
     const children = Array.from(textEl.children || []);
     let sawVisibleItem = false;
-    let lastVisibleSep = null;
+    let pendingSeparator = null;
     for (const child of children) {
       const hidden = child.getAttribute?.("data-meta-hidden") === "1";
       if (child.classList?.contains("meta-sep")) {
-        if (!sawVisibleItem) {
-          child.setAttribute?.("data-meta-hidden", "1");
-        } else {
-          child.removeAttribute?.("data-meta-hidden");
-          lastVisibleSep = child;
-        }
+        child.setAttribute("data-meta-hidden", "1");
+        if (sawVisibleItem) pendingSeparator = child;
       } else if (!hidden) {
+        pendingSeparator?.removeAttribute("data-meta-hidden");
+        pendingSeparator = null;
         sawVisibleItem = true;
-        lastVisibleSep = null;
       }
-    }
-    if (lastVisibleSep) {
-      lastVisibleSep.setAttribute?.("data-meta-hidden", "1");
     }
   };
 
-  if (available <= 0 || barEl.scrollWidth <= available + 1) {
-    syncSeparators();
-    return;
-  }
+  syncSeparators();
+  if (available <= 0 || fits()) return;
 
-  // 차등 우선순위: 화질(P4) -> 날짜(P2)/확장자(P2) -> 조회수 축약(P1 보조) -> 조회수(P1) -> 닉네임(P1)
-  const dropSelectors = ['[data-meta-kind="quality"]', '[data-meta-kind="date"]', '[data-meta-kind="ext"]'];
-  for (const sel of dropSelectors) {
-    const target = textEl.querySelector?.(sel);
-    if (!target) continue;
-    target.setAttribute?.("data-meta-hidden", "1");
+  // Keep the channel or local resolution readable before removing the primary item.
+  for (const kind of ["quality", "date", "ext", "views"]) {
+    const item = textEl.querySelector(`[data-meta-kind="${kind}"]`);
+    if (!item) continue;
+    if (item.dataset.compactText) {
+      item.textContent = item.dataset.compactText;
+      if (fits()) return;
+    }
+    item.setAttribute("data-meta-hidden", "1");
     syncSeparators();
-    if (barEl.scrollWidth <= available + 1) return;
-  }
-
-  const viewsEl = textEl.querySelector?.('[data-meta-kind="views"]');
-  if (viewsEl && viewsEl.dataset?.compactText) {
-    viewsEl.textContent = viewsEl.dataset.compactText;
-    syncSeparators();
-    if (barEl.scrollWidth <= available + 1) return;
-  }
-
-  if (viewsEl) {
-    viewsEl.setAttribute?.("data-meta-hidden", "1");
-    syncSeparators();
-    if (barEl.scrollWidth <= available + 1) return;
+    if (fits()) return;
   }
 
   if (barEl.classList.contains("has-channel-avatar")) {
@@ -1222,7 +1205,6 @@ function syncLiveMediaMetaBar() {
     } else {
       avatarEl.removeAttribute?.("href");
     }
-    avatarEl.title = _tr("player.openChannelMenu", "채널 메뉴 열기");
     if (avatarEl.dataset.avatarKey !== avatarKey) {
       avatarEl.dataset.avatarKey = avatarKey;
       avatarEl.style.background = getChannelAvatarGradient(ytUploader);
@@ -1246,6 +1228,10 @@ function syncLiveMediaMetaBar() {
 
   const titlePrefix = state.liveMediaTitle ? `${state.liveMediaTitle} — ` : "";
   barEl.title = `${titlePrefix}${items.map((it) => it.text).join(" · ")}`;
+  if (isYt && ytUploader && avatarEl) {
+    avatarEl.title = `${_tr("player.openChannelMenu", "채널 메뉴 열기")} · ${barEl.title}`;
+    avatarEl.setAttribute("aria-label", `${ytUploader} · ${_tr("channel.menuAria", "채널 메뉴")}`);
+  }
   textEl.innerHTML = items
     .map((it) => {
       const cls = it.cls ? ` ${it.cls}` : "";
@@ -1274,6 +1260,7 @@ function setLiveStatusBadge(rawStatus) {
   } else if (el("liveStatusPill")) {
     el("liveStatusPill").textContent = label;
   }
+  el("liveStatusPill")?.setAttribute("aria-label", label);
   const wrapEl = el("liveWorkProgressWrap");
   if (wrapEl) {
     const completed = String(rawStatus || "").trim().toLowerCase() === "completed";
@@ -3179,7 +3166,9 @@ function createOverlayController(cfg) {
     const ov = cfg.overlayEl;
     if (ov) {
       applyLayout();
-      ov.title = _tr("hud.caption.overlayTitle", "클릭: 번역/원문/원문+번역 전환 · 드래그: 위치 이동 · 휠: 글자 크기 · Shift+더블클릭/Shift+R: 초기화");
+      if (!cfg.customHud) {
+        ov.title = _tr("hud.caption.overlayTitle", "클릭: 번역/원문/원문+번역 전환 · 드래그: 위치 이동 · 휠: 글자 크기 · Shift+더블클릭/Shift+R: 초기화");
+      }
       let dragState = null;
       let suppressNextClick = false;
 
@@ -5752,8 +5741,14 @@ function syncCurrentChapterUI(curSec) {
         : isGen
         ? _tr("chapter.btnPrefixSummary", "요약 · ")
         : "";
-    const label = `${prefix}${formatClock(active.start_sec)} · ${disp}`;
-    if (btnText.textContent !== label) btnText.textContent = label;
+    const time = formatClock(active.start_sec);
+    const label = `${prefix}${time} · ${disp}`;
+    if (btnText.textContent !== label) {
+      btnText.textContent = label;
+      const btnTime = el("liveChapterBtnTime");
+      if (btnTime) btnTime.textContent = time;
+      btn.setAttribute("aria-label", label);
+    }
     const openMenuTip = _tr("chapter.btnClickHint", "클릭해 챕터 목록 열기");
     if (isGen) {
       const tagNote = state.liveChapterSource === "ai_summary"
@@ -6459,12 +6454,21 @@ function ensureTtsDubber() {
       Boolean(
         liveBgmPreserver?.isEnabled?.() &&
           (liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked) &&
-          !state.liveHandoffDryAudio &&
+          !state.liveHandoffAudio && !state.liveHandoffPreload &&
           !liveBgmPreserver?.isActive?.()
       ),
     getSegments: () => state.liveSegments || [],
-    getPlaybackFloor: () => state.liveHandoffDubFloor,
-    isPlaybackStaged: () => Boolean(state.liveHandoffPreload),
+    getPlaybackFloor: () => state.liveHandoffAudio?.phase === "original" ? state.liveHandoffAudio.positionSec + 0.22 : null,
+    isPlaybackStaged: () => Boolean(state.liveHandoffPreload || state.liveHandoffAudio?.phase === "staging"),
+    onCueAudioStart: () => {
+      if (state.liveHandoffAudio?.phase === "original") state.liveHandoffAudio.phase = "dubbing";
+    },
+    onCueAudioEnd: () => {
+      const handoffAudio = state.liveHandoffAudio;
+      if (handoffAudio?.phase !== "dubbing") return;
+      handoffAudio.firstDubComplete = true;
+      liveBgmPreserver?.syncPlayback();
+    },
     getSegmentsRevision: () => liveDubbingRevision,
     getSubtitleOffsetSec: () => Number(state.liveSubtitleOffsetSec || 0),
     getSessionId: () => state.liveSessionId || "",
@@ -6596,7 +6600,10 @@ function syncPreserveBgmControls() {
   const ttsOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
   const info = bgmCtrl?.getProgressInfo?.() || liveBgmProgressInfo || {};
   const phase = String(info.phase || liveBgmPhase || "idle");
-  const keepOriginal = Boolean(state.liveHandoffDryAudio && wanted && ttsOn && state.liveVideoPath && !active);
+  const keepOriginal = Boolean(state.liveHandoffAudio && wanted && ttsOn && state.liveVideoPath && !active);
+  const dryAudioLabel = phase === "error"
+    ? _tr("bgm.separationFailed", "보컬 제거 실패")
+    : _tr("bgm.waitingForSeparation", "보컬 제거 대기");
   const pct = phase === "ready" ? 100 : Math.max(0, Math.min(100, Math.round(Number(info.progressPct || 0))));
   const etaText = formatBgmEtaText(info.etaSec);
   const endSec = Math.max(0, Number(info.readyEndSec || 0));
@@ -6625,7 +6632,7 @@ function syncPreserveBgmControls() {
             ? _tr("bgm.badgeAiPct", "보컬 제거(AI {pct}%)", { pct })
             : _tr("bgm.badgeAi", "보컬 제거(AI)");
       } else if (keepOriginal) {
-        badge.textContent = _tr("bgm.keepsOriginal", "원음 재생 중");
+        badge.textContent = dryAudioLabel;
       } else if (phase === "error") {
         badge.textContent = _tr("bgm.badgeFilter", "보컬 제거(실시간 필터)");
       } else {
@@ -6649,7 +6656,7 @@ function syncPreserveBgmControls() {
     chip.style.setProperty("--bgm-pct", "0%");
     const preparing = wanted && ttsOn && state.liveVideoPath && (phase === "separating" || phase === "partial");
     const chipLabel = keepOriginal
-      ? _tr("bgm.keepsOriginal", "원음 재생 중")
+      ? dryAudioLabel
       : !preparing
       ? _tr("hud.bgm.chipLabel", "보컬 제거")
       : pct > 0 && pct < 100
@@ -6661,6 +6668,7 @@ function syncPreserveBgmControls() {
     if (wanted && ttsOn && state.liveVideoPath) {
       chip.style.setProperty("--bgm-pct", `${pct}%`);
       if (keepOriginal) {
+        chip.classList.toggle("is-error", phase === "error");
         chip.title = phase === "error"
           ? _tr("bgm.originalOnError", "보컬 제거에 실패해 원음을 유지합니다")
           : _tr("bgm.waitForStem", "현재 구간의 반주가 준비되면 원음 보컬을 제거합니다");
@@ -6699,6 +6707,7 @@ function syncPreserveBgmControls() {
         ].filter(Boolean).join(" · ");
       }
     }
+    chip.setAttribute("aria-label", chip.title);
   }
 
   renderBgmTimelineLayer();
@@ -6724,6 +6733,9 @@ function ensureBgmPreserver() {
     getSessionId: () => state.liveSessionId || "",
     getVideoPath: () => state.liveVideoPath || el("playerVideoPath")?.value || "",
     isTtsEnabled: () => Boolean(liveTtsDubber?.isEnabled?.()),
+    canRouteStem: (alreadyRouted) => !state.liveHandoffPreload && (!state.liveHandoffAudio ||
+      (state.liveHandoffAudio.firstDubComplete && (alreadyRouted || (liveTtsDubber?.getSpeakingSegmentIndex?.() ?? -1) < 0))),
+    setStemOutput: (element, audible, immediate) => Boolean(liveTtsDubber?.setStemOutput?.(element, audible, immediate)),
     onStatus: (info) => {
       if (!info) return;
       const prevPhase = liveBgmPhase;
@@ -6739,7 +6751,7 @@ function ensureBgmPreserver() {
       }
       // 일반 진행/전환(separating/partial/ready)은 상단 상태 칩·타임라인·믹서 진행률 바로 상시 노출되므로 중복 토스트 생략
       if (liveBgmPhase === "error" && prevPhase !== "error" && info.error) {
-        if (state.liveHandoffDryAudio) {
+        if (state.liveHandoffAudio) {
           showToast(_tr("bgm.originalOnError", "보컬 제거에 실패해 원음을 유지합니다"), info.error, true);
         } else {
           showToast(_tr("toast.bgmFallbackTitle", "BGM 실시간 필터 유지"), _tr("toast.bgmFallbackBody", "{err} (내장 실시간 필터 유지)", { err: info.error }), true);
@@ -6747,7 +6759,10 @@ function ensureBgmPreserver() {
       }
     },
     onRestoreRouting: () => {
-      if (liveBgmPreserver?.isActive()) state.liveHandoffDryAudio = false;
+      const handoffAudio = state.liveHandoffAudio;
+      if (handoffAudio?.firstDubComplete) {
+        handoffAudio.phase = liveBgmPreserver?.isActive() ? "instrumental" : "dubbing";
+      }
       syncVideoInternalAudioRouting();
       syncPreserveBgmControls();
       if (typeof syncTtsMixerUI === "function") {
@@ -7147,7 +7162,7 @@ async function prepareAndAttachLocalPreview(video, videoPath, prepToken) {
   }
 }
 
-function attachLiveVideo(videoPath, mediaMeta = null) {
+function attachLiveVideo(videoPath, mediaMeta = null, initialPreviewSec = null) {
   if (!videoPath) return false;
   const video = el("liveVideo");
   const pairedAudio = el("livePairedAudio");
@@ -7161,8 +7176,7 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
   if (changed) {
     hideYouTubeBootOverlay();
     state.liveVideoPath = videoPath;
-    state.liveHandoffDubFloor = null;
-    state.liveHandoffDryAudio = false;
+    state.liveHandoffAudio = null;
     state.liveModelBlockedPath = "";
     state.livePreviewPrepToken = (state.livePreviewPrepToken || 0) + 1;
     state.livePendingPreviewPlay = false;
@@ -7203,6 +7217,11 @@ function attachLiveVideo(videoPath, mediaMeta = null) {
       pairedAudio,
       hlsAttached && !mediaMeta?.force_paired_audio ? null : mediaMeta
     );
+    if (!hlsAttached && Number.isFinite(initialPreviewSec) && initialPreviewSec > 0) {
+      // Set the initial position before the decoder starts buffering the preview.
+      video.currentTime = initialPreviewSec;
+      if (state.livePairedAudioActive) pairedAudio.currentTime = initialPreviewSec;
+    }
     setupYouTubeQualityForMedia(videoPath, mediaMeta);
     state.ytNativeDubActive = Boolean(mediaMeta?.yt_native_dub_active);
     state.liveOfficialChapters = Array.isArray(mediaMeta?.chapters)
@@ -8696,7 +8715,9 @@ function syncLiveWorkUI() {
   const pillEl = el("liveStatusPill");
   if (pillEl && msgEl) {
     const labelText = (el("liveStatusText")?.textContent || pillEl.textContent || "").trim();
-    pillEl.title = msgEl.textContent ? `${labelText}: ${msgEl.textContent}` : labelText;
+    const progress = active || ready ? `${labelText} · ${pct}%` : labelText;
+    pillEl.title = msgEl.textContent ? `${progress} · ${msgEl.textContent}` : progress;
+    pillEl.setAttribute("aria-label", progress);
   }
   syncBufferHoverTooltip();
 
@@ -8710,6 +8731,11 @@ function syncLiveWorkUI() {
     syncLiveHeaderTitle();
     const pctEl = el("liveWorkPercent");
     if (pctEl) pctEl.textContent = `${pct}%`;
+    const detailPctEl = el("liveWorkDetailPercent");
+    if (detailPctEl) {
+      detailPctEl.textContent = `${pct}%`;
+      detailPctEl.classList.toggle("hidden", !active && !ready);
+    }
     const workFillEl = el("liveWorkFill");
     if (workFillEl) {
       workFillEl.style.width = `${pct}%`;
@@ -8961,7 +8987,7 @@ function jumpLiveVideoTo(targetSec, autoPlay = false) {
 
 async function sendLiveHeartbeat() {
   const sessionId = state.liveSessionId;
-  if (!sessionId || state.liveCompleted) return;
+  if (!sessionId || state.liveCompleted || state.liveHandoffPreload) return;
   const coverage = state.liveIntervals;
   const video = el("liveVideo");
   const ttsTelemetry = liveTtsDubber?.getTelemetry?.();
@@ -9328,6 +9354,9 @@ function syncPlayerWorkAction() {
 }
 
 async function startLiveSession(opts = {}) {
+  const stagedHandoff = Boolean(opts.stageYoutubeHandoff);
+  const staleHandoff = () => stagedHandoff &&
+    (opts.handoffSignal?.aborted || opts.loadToken !== state.liveLoadToken);
   const sourceOverride = opts.sourceOverride || "";
   const rerunMode = opts.rerunMode || "none";
   const ignoreSavedState = Boolean(
@@ -9344,7 +9373,7 @@ async function startLiveSession(opts = {}) {
   );
   const useTranslationCache =
     typeof opts.useTranslationCache === "boolean" ? opts.useTranslationCache : true;
-  if (state.liveStarting || state.liveResolving) return;
+  if (state.liveStarting || state.liveResolving || staleHandoff()) return;
   let videoPath = (opts.videoPath || el("playerVideoPath").value).trim();
   if (!videoPath) {
     await showAppAlert(_tr("toast.inputReqBody", "재생할 영상 파일이나 유튜브 주소를 입력해 주세요."), { title: _tr("toast.inputReqTitle", "입력 확인") });
@@ -9437,7 +9466,8 @@ async function startLiveSession(opts = {}) {
   const allowAutoResumePos = !ignoreSavedState && useSavedState;
   const handoff = opts.youtubePlayback;
   const autoPlay = handoff?.playing !== false;
-  let pendingResumeApplied = Boolean(opts.playbackAlreadyStarted);
+  let pendingResumeApplied = stagedHandoff;
+  let stagedSessionId = null;
 
   state.liveStarting = true;
   try {
@@ -9450,21 +9480,19 @@ async function startLiveSession(opts = {}) {
     recordRecentVideo(videoPath);
     syncPlayerReprocessBtn();
     await stopLiveSession(true, { preserveBootUi: Boolean(state.liveBooting) });
+    if (staleHandoff()) return false;
     if (!opts.preserveNativeDubAudio) {
       state.ytNativeDubActive = false;
     }
     if (forgottenCurrentMediaKey === recentMediaKey(videoPath)) forgottenCurrentMediaKey = "";
-    const pathChanged = opts.playbackAlreadyStarted && state.liveVideoPath === videoPath
+    const pathChanged = stagedHandoff && state.liveVideoPath === videoPath
       ? false : attachLiveVideo(videoPath, mediaMeta);
     rebuildLiveTranscript([]);
     state.liveIntervals = [];
     syncBufferModeSelection();
 
     const video = el("liveVideo");
-    const requestedStartSec = Number(handoff?.seconds ?? opts.initialStartSec ?? 0);
-    const currentHandoffSec = Number(video.currentTime);
-    const handedOff = handoff && opts.playbackAlreadyStarted && Number.isFinite(currentHandoffSec);
-    const explicitStartSec = Math.max(0, handedOff ? currentHandoffSec : requestedStartSec);
+    const explicitStartSec = Math.max(0, Number(handoff?.seconds ?? opts.initialStartSec ?? 0));
     const startPos =
       handoff || explicitStartSec > 0
         ? explicitStartSec
@@ -9617,8 +9645,13 @@ async function startLiveSession(opts = {}) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || _tr("live.startSessionFail", "실시간 세션 시작 실패"));
+    if (staleHandoff()) {
+      if (data.session_id) void fetch(`/api/player/sessions/${data.session_id}/stop`, { method: "POST" }).catch(() => {});
+      return false;
+    }
 
     state.liveSessionId = data.session_id;
+    if (stagedHandoff) stagedSessionId = data.session_id;
     state.liveModelDirty = false;
     _settingsModalDirty = false;
     _settingsModalLastReapplyScope = null;
@@ -9672,7 +9705,7 @@ async function startLiveSession(opts = {}) {
     };
 
     const appliedExplicitStart =
-      !opts.playbackAlreadyStarted &&
+      !stagedHandoff &&
       (handoff || explicitStartSec > 0) &&
       applyResumeAtSec(
         explicitStartSec,
@@ -9681,7 +9714,7 @@ async function startLiveSession(opts = {}) {
         true
       );
     const deferInitialPlay =
-      opts.playbackAlreadyStarted || appliedExplicitStart ||
+      stagedHandoff || appliedExplicitStart ||
       (allowAutoResumePos &&
         Boolean(data.restored_from_save) &&
         applyResumeAtSec(
@@ -9981,9 +10014,11 @@ async function startLiveSession(opts = {}) {
     };
 
     es.onerror = () => {
-      if (state.liveSessionId && !state.liveCompleted) {
-        stopLiveSession(false);
-      }
+      if (state.liveEventSource !== es || !state.liveSessionId || state.liveCompleted) return;
+      // EventSource 일시 재연결(CONNECTING) 중에는 세션을 즉시 중단하지 않음 (staged handoff 중 조기 취소 방지)
+      const isConnecting = typeof EventSource !== "undefined" && es.readyState === EventSource.CONNECTING;
+      if (isConnecting) return;
+      stopLiveSession(false);
     };
 
     if (!state.liveCompleted) {
@@ -9994,11 +10029,17 @@ async function startLiveSession(opts = {}) {
     }
     return true;
   } catch (err) {
+    if (stagedHandoff) {
+      if (stagedSessionId && state.liveSessionId === stagedSessionId) await stopLiveSession(true);
+      return false;
+    }
     await showAppAlert(err.message, { title: _tr("toast.liveSubErrTitle", "실시간 자막 오류"), tone: "danger" });
     await stopLiveSession(false);
   } finally {
-    state.liveStarting = false;
-    syncPlayerWorkAction();
+    if (!stagedHandoff || opts.loadToken === state.liveLoadToken) {
+      state.liveStarting = false;
+      syncPlayerWorkAction();
+    }
   }
 }
 
@@ -10554,6 +10595,7 @@ function setupCustomPlayerHud(video) {
     if (ttsHudBtn) {
       ttsHudBtn.classList.toggle("is-active", ttsOn);
       ttsHudBtn.setAttribute("aria-pressed", String(ttsOn));
+      ttsHudBtn.setAttribute("aria-label", _tr("hud.tts.btnLabel", "한국어 더빙"));
       let voiceTag = "";
       if (ttsOn) {
         const engVal = normalizeTtsEngineChoice(el("liveTtsEngine")?.value || "supertonic");
@@ -11615,7 +11657,10 @@ function setupLivePlayerControls() {
     }
   });
   video.addEventListener("seeking", () => {
-    if (!state.liveHandoffPreload) state.liveHandoffDubFloor = null;
+    if (!state.liveHandoffPreload && state.liveHandoffAudio && state.liveHandoffAudio.phase !== "staging") {
+      state.liveHandoffAudio = { phase: "original", positionSec: video.currentTime, firstDubComplete: false };
+      liveBgmPreserver?.syncPlayback(true);
+    }
     syncPairedAudioNow(false, true);
     liveTtsDubber?.handleSeek();
   });
@@ -11647,7 +11692,7 @@ function setupLivePlayerControls() {
     liveTtsDubber?.handleSeek();
     liveTtsDubber?.tick();
     renderBufferMap();
-    notifyLiveSeekImmediate(video.currentTime || 0);
+    if (!state.liveHandoffPreload) notifyLiveSeekImmediate(video.currentTime || 0);
     scrollLiveTranscriptToTime(video.currentTime || 0);
   });
   video.addEventListener("error", () => {
@@ -13391,6 +13436,8 @@ function syncAbLoopUi() {
       badge.classList.remove("hidden");
       badge.textContent = `A? → B ${formatClock(b)}`;
     }
+    badge.dataset.points = a !== null && b !== null ? "both" : a !== null ? "start" : "end";
+    badge.title = badge.textContent;
   }
 }
 
@@ -15098,6 +15145,7 @@ async function resetWorkspaceToInitial() {
   state.livePendingPreviewPlay = false;
   state.livePairedAudioActive = false;
   state.liveVideoPath = "";
+  state.liveHandoffAudio = null;
   state.liveMediaTitle = "";
   state.liveTranslatedMediaTitle = "";
   state.liveTranslatedMediaLang = "";
