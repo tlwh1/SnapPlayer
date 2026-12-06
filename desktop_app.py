@@ -1429,7 +1429,7 @@ _YT_HOME_INJECT_JS = r"""
           return { ...result, muted: video.muted, rate: video.playbackRate };
         }
         if (target.expectedSeconds !== undefined) {
-          if (Math.abs(result.seconds - target.expectedSeconds) > 0.28 || result.playing !== target.playing) return null;
+          if (Math.abs(result.seconds - target.expectedSeconds) > 0.45 || result.playing !== target.playing) return null;
           result.muted = video.muted;
         }
         video.pause();
@@ -1635,7 +1635,8 @@ _YT_HOME_HANDOFF_JS = r"""
       if (detail.textContent !== control.detail) detail.textContent = control.detail;
       if (cancel.textContent !== control.cancelLabel) cancel.textContent = control.cancelLabel;
       animation?.play();
-      if (hadButtonFocus) cancel.focus({ preventScroll: true });
+      // 포커스를 취소 버튼으로 강제 이동하면 전환 직전 Space/Enter 키로 오작동 취소될 수 있으므로 기존 버튼 포커스만 해제합니다.
+      if (hadButtonFocus) button.blur();
     } else {
       animation?.pause();
       if (hadCancelFocus) button.focus({ preventScroll: true });
@@ -1730,7 +1731,9 @@ _YT_HOME_HANDOFF_JS = r"""
     event.stopPropagation();
     window.chrome.webview.postMessage({ type: "handoff_control", action, id });
   }
-  button.addEventListener("click", (event) => sendHandoffAction(event, "activate"));
+  button.addEventListener("click", (event) => {
+    if (!control?.busy) sendHandoffAction(event, "activate");
+  });
   cancel.addEventListener("click", (event) => {
     if (control?.id === watchId() && control?.busy) sendHandoffAction(event, "cancel");
   });

@@ -927,6 +927,81 @@ class VocalSeparationService:
                         job.duration_sec = total_dur
                         job.updated_at = time.time()
 
+                def _refresh_src_if_remote(force: bool = False) -> None:
+                    nonlocal actual_src
+                    if source_resolver is None:
+                        return
+                    if force or str(actual_src).startswith(("http://", "https://")):
+                        try:
+                            cand = source_resolver()
+                            if cand:
+                                actual_src = cand
+                        except Exception:
+                            pass
+
+                def _extract_stereo_resilient(
+                    out_wav: Path,
+                    *,
+                    start_sec: Optional[float] = None,
+                    duration_sec: Optional[float] = None,
+                ) -> Path:
+                    _refresh_src_if_remote(force=False)
+                    try:
+                        return self._extract_stereo_source(
+                            actual_src,
+                            out_wav,
+                            start_sec=start_sec,
+                            duration_sec=duration_sec,
+                            cancel_check=_is_cancelled,
+                        )
+                    except VocalSeparationCancelled:
+                        raise
+                    except Exception:
+                        if source_resolver is None:
+                            raise
+                        _refresh_src_if_remote(force=True)
+                        return self._extract_stereo_source(
+                            actual_src,
+                            out_wav,
+                            start_sec=start_sec,
+                            duration_sec=duration_sec,
+                            cancel_check=_is_cancelled,
+                        )
+
+                def _yield_bgm_if_subtitles_need_gpu(
+                    anchor_start: float,
+                    *,
+                    min_bgm_ahead: float,
+                    target_sub_ahead: float,
+                    max_wait_sec: float,
+                    abort_if_relocate: bool = True,
+                ) -> tuple[float, Optional[float], float]:
+                    cur_pb_val, sub_val = _read_live_playback_and_sub_ahead(anchor_start)
+                    bgm_val = max(0.0, rolling_end - cur_pb_val) if rolling_end > anchor_start else 0.0
+                    if not run_async or live_status_fn is None or sub_val is None:
+                        return cur_pb_val, sub_val, bgm_val
+                    if bgm_val < min_bgm_ahead or sub_val >= target_sub_ahead:
+                        return cur_pb_val, sub_val, bgm_val
+                    deadline_t = time.monotonic() + max(0.1, float(max_wait_sec))
+                    while time.monotonic() < deadline_t:
+                        if _is_cancelled():
+                            raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                        cur_pb_val, sub_val = _read_live_playback_and_sub_ahead(anchor_start)
+                        bgm_val = max(0.0, rolling_end - cur_pb_val) if rolling_end > anchor_start else 0.0
+                        if sub_val is None or sub_val >= target_sub_ahead:
+                            break
+                        if min_bgm_ahead > 0.0 and bgm_val < max(4.0, min_bgm_ahead - 4.0):
+                            break
+                        if abort_if_relocate and total_dur > 0 and cur_pb_val < total_dur - 2.0 and (
+                            cur_pb_val > rolling_end + 8.0 or cur_pb_val < anchor_start - 2.0
+                        ):
+                            break
+                        time.sleep(0.12)
+                    return cur_pb_val, sub_val, bgm_val
+
+                rolling_anchor_start = 0.0
+                rolling_end = 0.0
+
                 # 장시간 영상 + 신경망 분리 백엔드(mel_band_roformer 등)는 1단계 선행 프리뷰(~18초)를 먼저 완료해 즉시 BGM 활성화
                 should_progressive = (
                     start_sec is None
@@ -943,13 +1018,21 @@ class VocalSeparationService:
                             preview_start = max(0.0, total_dur - self._progressive_preview_sec)
                         preview_dur = min(self._progressive_preview_sec, max(1.0, total_dur - preview_start))
                         preview_span_pct = min(22.0, max(6.0, (preview_dur / max(1.0, total_dur)) * 100.0))
-                        with (urgent_vocal_sep_activity() if run_async else nullcontext()):
-                            preview_in = self._extract_stereo_source(
-                                actual_src,
+                        # 실시간 우선순위(음성인식->자막->더빙->보이스제거): 초기 자막 10초 안전 버퍼가 확보될 때까지 짧게 양보
+                        _yield_bgm_if_subtitles_need_gpu(
+                            preview_start,
+                            min_bgm_ahead=0.0,
+                            target_sub_ahead=10.0,
+                            max_wait_sec=3.2,
+                            abort_if_relocate=False,
+                        )
+                        _, p1_sub_ahead = _read_live_playback_and_sub_ahead(preview_start)
+                        p1_urgent = bool(run_async and (p1_sub_ahead is None or p1_sub_ahead >= 10.0))
+                        with (urgent_vocal_sep_activity() if p1_urgent else nullcontext()):
+                            preview_in = _extract_stereo_resilient(
                                 preview_wav,
                                 start_sec=preview_start,
                                 duration_sec=preview_dur,
-                                cancel_check=_is_cancelled,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -1036,12 +1119,10 @@ class VocalSeparationService:
                             jump_partial = stem_dir / f"instrumental_partial_r{next_rev}{partial_file.suffix or '.m4a'}"
                             try:
                                 with urgent_vocal_sep_activity():
-                                    jump_in = self._extract_stereo_source(
-                                        actual_src,
+                                    jump_in = _extract_stereo_resilient(
                                         jump_wav,
                                         start_sec=jump_start,
                                         duration_sec=jump_dur,
-                                        cancel_check=_is_cancelled,
                                     )
                                     if _is_cancelled():
                                         raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -1087,25 +1168,40 @@ class VocalSeparationService:
                                     jump_wav.unlink(missing_ok=True)
                                 except OSError:
                                     pass
-                        bgm_ahead = rolling_end - cur_pb
-                        if run_async and bgm_ahead >= 24.0 and cur_sub_ahead is not None and cur_sub_ahead < 12.0:
-                            # 반주 여유(24초+)가 충분하고 실시간 자막 버퍼가 12초 미만이면 자막·번역에 GPU를 잠시 양보
-                            wait_deadline = time.monotonic() + 1.0
-                            while time.monotonic() < wait_deadline:
-                                if _is_cancelled():
-                                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
-                                cur_pb, cur_sub_ahead = _read_live_playback_and_sub_ahead(rolling_anchor_start)
-                                if (rolling_end - cur_pb) < 20.0 or cur_sub_ahead is None or cur_sub_ahead >= 12.0:
-                                    break
-                                time.sleep(0.15)
-                            bgm_ahead = rolling_end - cur_pb
+                        cur_pb, cur_sub_ahead, bgm_ahead = _yield_bgm_if_subtitles_need_gpu(
+                            rolling_anchor_start,
+                            min_bgm_ahead=20.0,
+                            target_sub_ahead=14.0,
+                            max_wait_sec=2.0,
+                            abort_if_relocate=True,
+                        )
+                        if bgm_ahead >= 45.0 and cur_sub_ahead is not None and cur_sub_ahead < 28.0:
+                            cur_pb, cur_sub_ahead, bgm_ahead = _yield_bgm_if_subtitles_need_gpu(
+                                rolling_anchor_start,
+                                min_bgm_ahead=42.0,
+                                target_sub_ahead=28.0,
+                                max_wait_sec=1.5,
+                                abort_if_relocate=True,
+                            )
 
                         chunk_span = span_schedule[min(step_idx - 2, len(span_schedule) - 1)]
-                        is_urgent_bgm = bool(run_async and bgm_ahead < 28.0)
+                        is_urgent_bgm = bool(
+                            run_async
+                            and bgm_ahead < 28.0
+                            and (cur_sub_ahead is None or cur_sub_ahead >= 10.0)
+                        )
                         remaining_after = total_dur - rolling_end
                         if is_urgent_bgm and step_idx == 2 and remaining_after > 32.0:
                             # 직전 18초 프리뷰 소진 전 2차 청크를 빠르게 이어 붙이기 위해 초기 롤링 폭을 20초로 민첩하게 분할
                             chunk_span = min(chunk_span, 20.0)
+                        elif (
+                            run_async
+                            and cur_sub_ahead is not None
+                            and cur_sub_ahead < 18.0
+                            and bgm_ahead >= 18.0
+                        ):
+                            # 자막·번역 여유가 아직 18초 미만이면 GPU 점유 시간을 줄이기 위해 보컬 청크를 24초 이하로 절제
+                            chunk_span = min(chunk_span, 24.0)
                         # 남은 길이가 이번 청크 스팬 이하(또는 15초 이하)이면 마지막 꼬리 병합 단계로 넘겨 불필요한 2중 병합 방지
                         if remaining_after <= chunk_span + 12.0:
                             break
@@ -1124,14 +1220,12 @@ class VocalSeparationService:
                         try:
                             # 실시간 ASR/LLM과 GPU 스케줄링 경합을 줄이기 위한 짧은 양보 (긴급 BGM 구간 제외)
                             if not is_urgent_bgm:
-                                time.sleep(0.05)
+                                time.sleep(0.08 if (cur_sub_ahead is not None and cur_sub_ahead < 18.0) else 0.04)
                             with (urgent_vocal_sep_activity() if is_urgent_bgm else nullcontext()):
-                                chunk_in = self._extract_stereo_source(
-                                    actual_src,
+                                chunk_in = _extract_stereo_resilient(
                                     chunk_wav,
                                     start_sec=seg_start,
                                     duration_sec=seg_dur,
-                                    cancel_check=_is_cancelled,
                                 )
                                 if _is_cancelled():
                                     raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -1204,12 +1298,10 @@ class VocalSeparationService:
                             else stem_dir / f"instrumental_partial_r{job.revision + 1}{partial_file.suffix or '.m4a'}"
                         )
                         try:
-                            tail_in = self._extract_stereo_source(
-                                actual_src,
+                            tail_in = _extract_stereo_resilient(
                                 tail_wav,
                                 start_sec=seg_start,
                                 duration_sec=seg_dur,
-                                cancel_check=_is_cancelled,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -1283,12 +1375,10 @@ class VocalSeparationService:
                         head_dir = stem_dir / "_chunk_head"
                         final_merged = stem_dir / "instrumental.m4a"
                         try:
-                            head_in = self._extract_stereo_source(
-                                actual_src,
+                            head_in = _extract_stereo_resilient(
                                 head_wav,
                                 start_sec=0.0,
                                 duration_sec=head_dur,
-                                cancel_check=_is_cancelled,
                             )
                             if _is_cancelled():
                                 raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
@@ -1338,12 +1428,10 @@ class VocalSeparationService:
                     if src_path is not None and src_path.suffix.lower() == ".wav" and not start_sec and not duration_sec:
                         input_for_sep = src_path
                     else:
-                        input_for_sep = self._extract_stereo_source(
-                            actual_src,
+                        input_for_sep = _extract_stereo_resilient(
                             src_wav,
                             start_sec=start_sec,
                             duration_sec=duration_sec,
-                            cancel_check=_is_cancelled,
                         )
                     if _is_cancelled():
                         raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")

@@ -1721,3 +1721,110 @@ test("leave and handoff cutover synchronize live transcript viewport immediately
   assert.equal(syncCalls.at(-1).force, true);
   assert.equal(syncCalls.at(-1).instant, true);
 });
+
+test("handoff guards accidental pre-cutover cancel (no focus hijack, no busy re-activate) and starts BGM only after commit", async () => {
+  const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
+  assert.doesNotMatch(desktopPy, /if \(hadButtonFocus\) cancel\.focus/);
+  assert.match(desktopPy, /if \(!control\?\.busy\) sendHandoffAction\(event, "activate"\)/);
+
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  let bgmSyncCalls = 0;
+  let stagingWhenBgmSynced = null;
+  const h = loadInlineYoutubeHarness({
+    targetBuffer: () => 2.0,
+    extraSandbox: {
+      ensureBgmPreserver: () => ({
+        syncState() {
+          bgmSyncCalls += 1;
+          stagingWhenBgmSynced = Boolean(h.state.liveHandoffPreload);
+        },
+        syncPlayback() {},
+      }),
+    },
+    stateOverride: {
+      liveVideoPath: url,
+      liveSessionId: "sess-bgm-after-cut",
+      liveLoadToken: 1,
+      liveSegments: [{ start_sec: 44.0, end_sec: 46.5, translated_text: "그리고 바닷가 쪽도 있고." }],
+      liveIntervals: [{ start_sec: 42.0, end_sec: 46.5 }],
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        if (action === "inspect" || action === "capture") return { id, seconds: 45.0, playing: false };
+        return true;
+      },
+    },
+  });
+  h.liveVideo.readyState = 4;
+  h.liveVideo.duration = 120;
+  h.liveVideo.currentTime = 45.0;
+  h.liveVideo.playbackRate = 1;
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.equal(bgmSyncCalls >= 1, true);
+  assert.equal(stagingWhenBgmSynced, false);
+});
+
+test("prepareHandoffPlayback retries on transient inspect null and AbortError from video.play instead of aborting cutover", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  let inspectCount = 0;
+  let playAttempt = 0;
+  const commands = [];
+  const h = loadInlineYoutubeHarness({
+    targetBuffer: () => 2.0,
+    stateOverride: {
+      liveVideoPath: url,
+      liveSessionId: "sess-retry-cut",
+      liveLoadToken: 1,
+      liveSegments: [{ start_sec: 44.0, end_sec: 46.5, translated_text: "테스트 자막" }],
+      liveIntervals: [{ start_sec: 42.0, end_sec: 46.5 }],
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        commands.push(action);
+        if (action === "inspect") {
+          inspectCount += 1;
+          if (inspectCount === 2) return null; // 일시적 null 미스 시뮬레이션
+          return { id, seconds: 45.0, playing: true };
+        }
+        if (action === "capture") return { id, seconds: 45.0, playing: true };
+        return true;
+      },
+    },
+  });
+  h.liveVideo.readyState = 4;
+  h.liveVideo.duration = 120;
+  h.liveVideo.currentTime = 45.0;
+  h.liveVideo.playbackRate = 1;
+  const origPlay = h.liveVideo.play.bind(h.liveVideo);
+  h.liveVideo.play = async () => {
+    playAttempt += 1;
+    if (playAttempt === 1) {
+      h.liveVideo.paused = true;
+      const err = new Error("interrupted by pause");
+      err.name = "AbortError";
+      throw err;
+    }
+    h.liveVideo.paused = false;
+    h.liveVideo.currentTime += 0.04;
+    return origPlay();
+  };
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.ok(playAttempt >= 2);
+  assert.ok(commands.includes("capture"));
+});
+
+

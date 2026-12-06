@@ -3789,7 +3789,7 @@ class LivePlayerSession:
             return
         safe_ahead = float(ahead_sec or 0.0)
         tts_wait = safe_ahead >= 12.0 and is_gpu_tts_busy()
-        bgm_wait = safe_ahead >= 15.0 and is_urgent_vocal_sep_busy()
+        bgm_wait = safe_ahead >= 16.0 and is_urgent_vocal_sep_busy()
         if not tts_wait and not bgm_wait:
             return
         target_epoch = plan.epoch_gen if plan is not None else check_epoch
@@ -3805,7 +3805,7 @@ class LivePlayerSession:
             if safe_ahead >= 12.0 and is_gpu_tts_busy():
                 wait_while_gpu_tts_busy(min(0.25, rem))
                 continue
-            if safe_ahead >= 15.0 and is_urgent_vocal_sep_busy():
+            if safe_ahead >= 16.0 and is_urgent_vocal_sep_busy():
                 wait_while_urgent_vocal_sep_busy(min(0.25, rem))
                 continue
             return
@@ -4951,7 +4951,12 @@ class LivePlayerSession:
                     curr_ahead = self._intervals.buffered_ahead(self.playback_sec)
                     is_playing_tight = (not plan.is_backfill) and (not self.is_paused) and curr_ahead < 35.0
                 if is_playing_tight:
-                    wave_size = min(wave_size, max(12, (wave_size + 1) // 2))
+                    if curr_ahead < 16.0 and (
+                        is_gpu_tts_busy() or is_urgent_vocal_sep_busy() or self.options.playback_handoff
+                    ):
+                        wave_size = min(wave_size, max(8, wave_size // 3))
+                    else:
+                        wave_size = min(wave_size, max(12, (wave_size + 1) // 2))
 
                 for w_start in range(0, len(bulk_segments), wave_size):
                     if self._is_stale(plan.epoch_gen):

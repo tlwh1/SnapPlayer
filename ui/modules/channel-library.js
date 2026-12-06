@@ -243,13 +243,13 @@
 
   async function prepareHandoffPlayback(attempt, { video, audio, loadToken, requiresSubtitles = false }, shorts) {
     // 영상·오디오 스트림 확보 즉시 전환하고(자막/더빙/보이스제거 완료까지 차단하지 않음), 백그라운드로 실시간 반영
-    const deadline = performance.now() + 18000;
+    const deadline = performance.now() + 26000;
     const sessionId = state.liveSessionId;
     const current = () => handoff === attempt && active && !attempt.controller.signal.aborted &&
       state.liveLoadToken === loadToken && watchVideoId(homeBrowser.url) === attempt.id &&
       (!requiresSubtitles || Boolean(sessionId && state.liveSessionId === sessionId));
     const waitFor = async (ready) => {
-      const mediaDeadline = Math.min(deadline, performance.now() + 14000);
+      const mediaDeadline = Math.min(deadline, performance.now() + 18000);
       while (current() && performance.now() < mediaDeadline) {
         if (video?.error || audio?.error) return false;
         if (ready()) return true;
@@ -281,6 +281,13 @@
           if (audio) { audio.pause(); audio.muted = originalMuted; }
         }
         state.liveHandoffPreload = null;
+        if (committed) {
+          // 컷오버 확정 직후 보컬 제거(AI 반주 분리)를 지연 개시해 전환 대역폭·GPU 경합을 원천 방지
+          const bgmCtrl = typeof ensureBgmPreserver === "function"
+            ? ensureBgmPreserver()
+            : (typeof liveBgmPreserver !== "undefined" ? liveBgmPreserver : null);
+          bgmCtrl?.syncState?.();
+        }
       },
     };
     state.liveHandoffPreload = preload;
@@ -290,6 +297,7 @@
     let committed = false;
     let seekLead = 0.08;
     let previousSource = null;
+    let inspectMisses = 0;
     try {
       video.muted = true;
       if (audio) {
@@ -311,7 +319,13 @@
       if (audio) audio.pause();
       while (current() && performance.now() < deadline) {
         const source = await sendPlaybackCommand("inspect", { id: attempt.id });
-        if (!current() || !source || source.id !== attempt.id || !Number.isFinite(source.seconds)) return null;
+        if (!current()) return null;
+        if (!source || source.id !== attempt.id || !Number.isFinite(source.seconds)) {
+          if (++inspectMisses >= 4) return null;
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          continue;
+        }
+        inspectMisses = 0;
         const sourceRate = Number.isFinite(source.rate) && source.rate > 0 ? source.rate : 1;
         video.playbackRate = sourceRate;
         if (audio) audio.playbackRate = sourceRate;
@@ -347,13 +361,21 @@
         if (source.playing) {
           const start = video.currentTime;
           let refused = false;
-          void Promise.resolve(video.play()).catch(() => { refused = true; });
+          let playAborted = false;
+          void Promise.resolve(video.play()).catch((err) => {
+            if (err?.name === "AbortError") playAborted = true;
+            else refused = true;
+          });
           if (audio) void Promise.resolve(audio.play()).catch(() => {});
-          if (!await waitFor(() => refused || (!video.paused && hasLead(video, sourceRate) &&
+          if (!await waitFor(() => refused || playAborted || (!video.paused && hasLead(video, 0.45 * sourceRate) &&
             video.currentTime > start + 0.02 &&
-            (!audio || (!audio.paused && hasLead(audio, sourceRate) &&
-              Math.abs(audio.currentTime - video.currentTime) < 0.35))))) return null;
+            (!audio || (!audio.paused && hasLead(audio, 0.45 * sourceRate) &&
+              Math.abs(audio.currentTime - video.currentTime) < 0.45))))) return null;
           if (refused) return null;
+          if (playAborted) {
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            continue;
+          }
         } else {
           video.pause();
           if (audio) audio.pause();
@@ -377,9 +399,13 @@
           seekLead = Math.min(1.25, (performance.now() - sampledAt) / 1000);
           continue;
         }
-        if (source.playing && (video.paused || video.readyState < 3 || (audio && audio.readyState < 3))) {
+        if (source.playing && (video.paused || video.readyState < 2 || (audio && audio.readyState < 2))) {
           if (cutover.playing) await sendPlaybackCommand("resume", { id: attempt.id });
           continue;
+        }
+        if (Number.isFinite(cutover.seconds) && Math.abs(video.currentTime - cutover.seconds) > 0.18) {
+          video.currentTime = cutover.seconds;
+          if (audio && Math.abs(audio.currentTime - cutover.seconds) > 0.18) audio.currentTime = cutover.seconds;
         }
 
         committed = true;
@@ -420,7 +446,8 @@
 
   async function resumeInSnapPlayer() {
     if (handoff) {
-      cancelHandoff();
+      // 최종 동기화(sync) 직전 단계에서는 중복 클릭으로 전환이 취소되지 않도록 유지하고, 명시적 취소 버튼만 허용
+      if (handoff.phase !== "sync") cancelHandoff();
       return;
     }
     const id = watchVideoId(homeBrowser.url);

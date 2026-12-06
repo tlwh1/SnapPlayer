@@ -6455,6 +6455,7 @@ function renderTtsStatusBadge(statusObj) {
     state.liveFirstDubDelayed = false;
   }
   syncMinimalHudAndDevDiagnostics();
+  syncPlayerWorkAction();
   if (!badge) return;
   const text = String(statusObj.text || _tr("status.idleShort", "대기")).trim();
   const detail = String(statusObj.detail || "").trim();
@@ -6770,6 +6771,7 @@ function syncPreserveBgmControls() {
   }
 
   renderBgmTimelineLayer();
+  syncPlayerWorkAction();
 }
 
 function setPreserveBgmMode(nextVal, { fromToggle = true } = {}) {
@@ -8767,12 +8769,102 @@ function _livePhaseRank(phase) {
   return 0;
 }
 
+function resolveLivePipelineStages() {
+  const workPhase = state.liveWorkPhase || "idle";
+  const workActive = Boolean(state.liveWorkActive);
+  const workReady = !workActive && workPhase === "ready";
+  const hasSubs = Array.isArray(state.liveSegments) && state.liveSegments.length > 0;
+  const starting = Boolean(state.liveStarting || state.liveResolving);
+
+  let asrStatus = "queued";
+  if (state.liveCompleted || workReady) {
+    asrStatus = "done";
+  } else if (workActive && (workPhase === "asr" || workPhase === "extract" || workPhase === "probe")) {
+    asrStatus = "active";
+  } else if (_livePhaseRank(workPhase) >= 3 || hasSubs) {
+    asrStatus = "done";
+  } else if (workActive || starting) {
+    asrStatus = "active";
+  }
+
+  let translateStatus = "queued";
+  if (state.liveCompleted || workReady) {
+    translateStatus = "done";
+  } else if (workActive && workPhase === "translate") {
+    translateStatus = "active";
+  } else if (hasSubs) {
+    translateStatus = "done";
+  }
+
+  const dubOn = Boolean(
+    (typeof liveTtsDubber !== "undefined" && liveTtsDubber?.isEnabled?.()) ??
+      el("liveTtsEnabled")?.checked
+  );
+  const ttsPhase = String(state.liveLastTtsPhase || "idle");
+  let dubStatus = "off";
+  if (dubOn) {
+    if (ttsPhase === "error") dubStatus = "error";
+    else if (ttsPhase === "loading" || ttsPhase === "synth") dubStatus = "active";
+    else if (ttsPhase === "speaking" || ttsPhase === "ready") dubStatus = "done";
+    else dubStatus = "queued";
+  }
+
+  const bgmCtrl = typeof liveBgmPreserver !== "undefined" ? liveBgmPreserver : null;
+  const bgmChecked = Boolean(
+    bgmCtrl?.isEnabled?.() ??
+      el("liveHudTtsPreserveBgmChk")?.checked ??
+      el("quickTtsPreserveBgmChk")?.checked ??
+      el("settingsTtsPreserveBgmChk")?.checked
+  );
+  const bgmInfo = bgmCtrl?.getProgressInfo?.() || liveBgmProgressInfo || {};
+  const bgmPhase = String(bgmInfo.phase || liveBgmPhase || "idle");
+  const bgmPct =
+    bgmPhase === "ready" ? 100 : Math.max(0, Math.min(100, Math.round(Number(bgmInfo.progressPct || 0))));
+  let bgmStatus = "off";
+  if (dubOn && bgmChecked) {
+    if (bgmPhase === "error") bgmStatus = "error";
+    else if (bgmPhase === "ready" || bgmCtrl?.isActive?.()) bgmStatus = "done";
+    else if (bgmPhase === "separating" || bgmPhase === "partial" || bgmPhase === "loading") {
+      bgmStatus = "active";
+    } else {
+      bgmStatus = "queued";
+    }
+  }
+
+  return {
+    asr: { key: "asr", status: asrStatus, label: _tr("status.stepAsr", "음성인식") },
+    translate: { key: "translate", status: translateStatus, label: _tr("status.stepTranslate", "번역") },
+    dub: { key: "dub", status: dubStatus, label: _tr("status.stepDub", "더빙") },
+    bgm: { key: "bgm", status: bgmStatus, label: _tr("status.stepBgm", "보컬 제거"), pct: bgmPct },
+  };
+}
+
 function _applyStepClasses(containerEl, phase) {
   if (!containerEl) return;
   const rank = _livePhaseRank(phase);
   const map = { extract: 1, asr: 2, translate: 3 };
-  containerEl.querySelectorAll("[data-step]").forEach((node) => {
-    const stepRank = map[node.dataset.step] || 99;
+  const pipeline = resolveLivePipelineStages();
+  containerEl.querySelectorAll?.("[data-step]")?.forEach?.((node) => {
+    const stepKey = node.dataset?.step;
+    if (stepKey === "dub" || stepKey === "bgm") {
+      const st = pipeline[stepKey]?.status || "off";
+      node.classList.toggle("done", st === "done");
+      node.classList.toggle("active", st === "active");
+      node.classList.toggle("off", st === "off");
+      node.classList.toggle("error", st === "error");
+      return;
+    }
+    if (stepKey === "asr" || stepKey === "translate") {
+      const hasMultiPipe = Boolean(containerEl.querySelector?.('[data-step="dub"], [data-step="bgm"]'));
+      if (hasMultiPipe) {
+        const st = pipeline[stepKey]?.status || "queued";
+        node.classList.toggle("done", st === "done");
+        node.classList.toggle("active", st === "active");
+        node.classList.remove("off", "error");
+        return;
+      }
+    }
+    const stepRank = map[stepKey] || 99;
     node.classList.toggle("done", rank > stepRank);
     node.classList.toggle("active", rank === stepRank);
   });
@@ -8823,6 +8915,7 @@ function syncLiveWorkUI() {
       workFillEl.style.width = `${pct}%`;
     }
     _applyStepClasses(el("liveWorkSteps"), ready ? "ready" : active ? state.liveWorkPhase : "idle");
+    syncPlayerWorkAction();
   }
 
   const bootElapsedEl = el("liveYoutubeBootElapsed");
@@ -9520,9 +9613,39 @@ function syncPlayerWorkAction() {
       ? _tr("topbar.work.stop", "중단")
       : _tr("topbar.work.preparing", "준비 중");
   }
-  btn.title = running
-    ? _tr("topbar.work.stopTitle", "현재 자막 작업 중단")
-    : _tr("topbar.work.preparingTitle", "자막 작업을 시작하는 중");
+  const strip = el("playerPipelineStrip");
+  const stages = resolveLivePipelineStages();
+  if (strip) {
+    strip.classList.toggle("hidden", !running);
+    strip.querySelectorAll?.("[data-pipe]")?.forEach?.((node) => {
+      const info = stages[node.dataset?.pipe];
+      const st = info?.status || "off";
+      node.classList.toggle("is-active", st === "active");
+      node.classList.toggle("is-done", st === "done");
+      node.classList.toggle("is-queued", st === "queued");
+      node.classList.toggle("is-off", st === "off");
+      node.classList.toggle("is-error", st === "error");
+    });
+  }
+  if (running) {
+    const stateDesc = (st, extraPct = 0) => {
+      if (st === "done") return _tr("topbar.pipeStateDone", "완료");
+      if (st === "active") return extraPct > 0 ? _tr("topbar.pipeStateActivePct", "처리 중 ({pct}%)", { pct: extraPct }) : _tr("topbar.pipeStateActive", "처리 중");
+      if (st === "error") return _tr("topbar.pipeStateFilter", "실시간 필터");
+      if (st === "off") return _tr("topbar.pipeStateOff", "끔");
+      return _tr("topbar.pipeStateWait", "대기");
+    };
+    const subPct = Math.max(0, Math.min(100, Math.round(state.liveWorkPercent || 0)));
+    const summary = [
+      `①${stages.asr.label} ${stateDesc(stages.asr.status)}`,
+      `②${_tr("topbar.pipe.sub", "자막")} ${stateDesc(stages.translate.status, stages.translate.status === "active" ? subPct : 0)}`,
+      `③${stages.dub.label} ${stateDesc(stages.dub.status)}`,
+      `④${stages.bgm.label} ${stateDesc(stages.bgm.status, stages.bgm.status === "active" ? stages.bgm.pct : 0)}`,
+    ].join(" · ");
+    btn.title = `${_tr("topbar.work.stopTitle", "현재 자막 작업 중단")} (${summary})`;
+  } else {
+    btn.title = _tr("topbar.work.preparingTitle", "자막 작업을 시작하는 중");
+  }
 }
 
 async function startLiveSession(opts = {}) {
@@ -9830,8 +9953,7 @@ async function startLiveSession(opts = {}) {
     syncSettingsReapplyBar();
     state.liveExportSessionId = data.session_id;
     state.liveCompleted = data.status === "completed";
-    // 새 영상 세션이 확정되면 이미 켜져 있던 'BGM 유지' 옵션을 즉시 자동 시작
-    ensureBgmPreserver()?.syncState();
+    if (!stagedHandoff && !state.liveHandoffPreload) ensureBgmPreserver()?.syncState();
     syncPlayerWorkAction();
     if (data.subtitle_source_label || data.subtitle_source_kind) {
       updateLiveSubtitleSourceBar({

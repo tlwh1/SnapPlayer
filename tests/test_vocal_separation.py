@@ -1067,3 +1067,87 @@ def test_vocal_separation_relocates_cursor_immediately_on_forward_seek(tmp_path:
     # 중간 구간(_r2)을 순차 분리하기 전에 스킵 위치(_j1)를 2번째로 즉시 분리해야 함
     assert sep_order[1].endswith("_j1"), f"expected immediate _j1 after _p1, got {sep_order}"
     assert sep_order[-1].endswith("_head")
+
+
+def test_vocal_separation_prioritizes_initial_subtitles_and_trims_r2_when_subtitle_buffer_tight(tmp_path: Path) -> None:
+    """실시간 우선순위: 초기 자막 10초 미확보 시 잠시 양보하고, 자막 여유 <18s 구간에서는 롤링 청크를 24초 이하로 절제합니다."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not available")
+    import subprocess
+    import threading
+
+    long_wav = tmp_path / "long_110s_prio.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "110", str(long_wav)],
+        check=True,
+    )
+    t_start = time.monotonic()
+    p1_started_after_sub = []
+    seen_calls: list[tuple[str, float]] = []
+    sub_ahead = [1.5]
+    cur_pb = [1.0]
+
+    def _promote_sub_later() -> None:
+        time.sleep(0.28)
+        sub_ahead[0] = 13.0
+
+    threading.Thread(target=_promote_sub_later, daemon=True).start()
+
+    class _PriorityAdapter:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, progress_callback=None) -> VocalSeparationResult:
+            with wave.open(str(inp), "rb") as wf:
+                dur = float(wf.getnframes()) / float(max(1, wf.getframerate()))
+            seen_calls.append((stem_id, dur))
+            if stem_id.endswith("_p1"):
+                p1_started_after_sub.append((sub_ahead[0], time.monotonic() - t_start))
+                # p1 이후 BGM은 20초 앞섰으나(18s+ 충족), 자막 버퍼는 13초(<18s)인 상황 유지
+                cur_pb[0] = 2.0
+            elif stem_id.endswith("_r2"):
+                # _r2 청크 이후 번역 버퍼가 안전권(22초)으로 확장된 상태 모사
+                sub_ahead[0] = 22.0
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_wav = out_dir / "instrumental.wav"
+            shutil.copyfile(inp, out_wav)
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_wav,
+                vocals_path=None,
+                backend_id="htdemucs",
+                model_name="htdemucs",
+                duration_sec=dur,
+                cached=False,
+            )
+
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models_prio")
+    reg.get = lambda _backend="auto": _PriorityAdapter()  # type: ignore[method-assign]
+    svc = VocalSeparationService(
+        registry=reg,
+        cache_dir=tmp_path / "stems_prio",
+        progressive_min_duration_sec=45.0,
+        progressive_preview_sec=22.0,
+    )
+    started = svc.start_separation(
+        media_source=long_wav,
+        media_identity="long_110s_prio",
+        backend="auto",
+        run_async=True,
+        live_status_fn=lambda: (cur_pb[0], sub_ahead[0]),
+    )
+    deadline = time.monotonic() + 10.0
+    final_st = None
+    while time.monotonic() < deadline:
+        final_st = svc.get_status(started["stem_id"])
+        if final_st and final_st["status"] == "completed":
+            break
+        time.sleep(0.05)
+
+    assert final_st is not None and final_st["status"] == "completed"
+    assert p1_started_after_sub and p1_started_after_sub[0][0] >= 10.0
+    r2_items = [dur for sid, dur in seen_calls if sid.endswith("_r2")]
+    assert r2_items and r2_items[0] <= 25.0, f"자막 버퍼 13s(<18s)에서는 _r2가 24s(+overlap) 이하로 절제되어야 합니다: {r2_items}"
+

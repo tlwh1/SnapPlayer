@@ -4093,3 +4093,75 @@ test("handoff vocal suppression stays off in original phase, engages immediately
   assert.equal(capturedOpts.isRealtimeVocalCancelActive(), true);
 });
 
+test("unified toolbar stop button renders inline 4-stage priority pipeline (asr, translate, dub, bgm) without extra area", () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  const makeNode = (attr, val) => ({
+    dataset: { [attr]: val },
+    classList: {
+      classes: new Set(),
+      toggle(cls, force) {
+        if (force === undefined) {
+          if (this.classes.has(cls)) this.classes.delete(cls);
+          else this.classes.add(cls);
+        } else if (force) this.classes.add(cls);
+        else this.classes.delete(cls);
+      },
+      contains(cls) { return this.classes.has(cls); },
+      remove(...cls) { cls.forEach((c) => this.classes.delete(c)); },
+    },
+  });
+  const stripNodes = ["asr", "translate", "dub", "bgm"].map((k) => makeNode("pipe", k));
+  const stepNodes = ["asr", "translate", "dub", "bgm"].map((k) => makeNode("step", k));
+  const stripEl = elements.get("playerPipelineStrip");
+  stripEl.querySelectorAll = () => stripNodes;
+  const stepsEl = elements.get("liveWorkSteps");
+  stepsEl.querySelectorAll = (sel) => (sel === "[data-step]" ? stepNodes : []);
+  stepsEl.querySelector = () => stepNodes[2];
+
+  ctx.window.SubstreamTtsDubber = {
+    createTtsDubber: () => ({
+      isEnabled: () => true, setEnabled() {}, updateConfig() {},
+      syncMediaRouting() {}, resetMedia() {}, destroy() {},
+    }),
+  };
+  let bgmPhaseNow = "separating";
+  ctx.window.SnapPlayerBgmPreserver = {
+    createBgmPreserver: () => ({
+      isEnabled: () => true,
+      isActive: () => bgmPhaseNow === "ready",
+      getProgressInfo: () => ({ phase: bgmPhaseNow, progressPct: bgmPhaseNow === "ready" ? 100 : 35 }),
+      setEnabled() {}, syncState() {}, syncPlayback() {}, resetMedia() {},
+    }),
+  };
+  const getEl = (id) => ctx.document.getElementById(id);
+  getEl("liveTtsEnabled").checked = true;
+  getEl("liveHudTtsPreserveBgmChk").checked = true;
+  vm.runInContext("liveTtsDubber = null; liveBgmPreserver = null;", ctx);
+  ctx.ensureTtsDubber();
+  ctx.ensureBgmPreserver();
+
+  state.liveVideoPath = "english_demo.mp4";
+  state.liveSessionId = "pipe-ui-sess";
+  state.liveWorkActive = true;
+  state.liveWorkPhase = "translate";
+  state.liveWorkPercent = 28;
+  state.liveLastTtsPhase = "synth";
+  ctx.syncLiveWorkUI();
+
+  const btn = elements.get("playerWorkActionBtn");
+  assert.equal(btn.classList.contains("hidden"), false);
+  assert.equal(stripEl.classList.contains("hidden"), false);
+  const byPipe = Object.fromEntries(stripNodes.map((n) => [n.dataset.pipe, n.classList.classes]));
+  assert.ok(byPipe.asr.has("is-done"));
+  assert.ok(byPipe.translate.has("is-active"));
+  assert.ok(byPipe.dub.has("is-active"));
+  assert.ok(byPipe.bgm.has("is-active"));
+  assert.match(btn.title, /①음성인식.*②자막.*③더빙.*④보컬 제거/);
+
+  bgmPhaseNow = "ready";
+  state.liveCompleted = true;
+  ctx.syncLiveWorkUI();
+  assert.equal(btn.classList.contains("hidden"), true);
+});
+
+
