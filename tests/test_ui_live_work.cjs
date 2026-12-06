@@ -3927,3 +3927,91 @@ test("SnapPlayerBgmPreserver activates partial stems with 0.2s initial offset an
   }
 });
 
+test("rebuildLiveTranscript defers scroll while panel is hidden and syncLiveTranscriptViewport snaps to paused timestamp on reveal", () => {
+  const { ctx, state } = bootUiRuntime();
+  ctx.requestAnimationFrame = (fn) => {
+    if (typeof fn === "function") fn();
+    return 1;
+  };
+  const getEl = (id) => ctx.document.getElementById(id);
+  const wrap = getEl("liveTranscriptWrap");
+  const autoChk = getEl("liveAutoScroll");
+  const liveVideo = getEl("liveVideo");
+  autoChk.checked = true;
+  liveVideo.setAttribute("src", "https://www.youtube.com/watch?v=sync1234567");
+  liveVideo.paused = true;
+  liveVideo.currentTime = 45.0;
+
+  const origCreateElement = ctx.document.createElement;
+  ctx.document.createTextNode = (txt) => ({ nodeType: 3, textContent: String(txt || "") });
+  ctx.document.createElement = (tag) => {
+    const node = origCreateElement(tag);
+    node.querySelector = (sel) => {
+      if (!node._sub) node._sub = new Map();
+      if (!node._sub.has(sel)) {
+        const child = makeMockElement(sel);
+        child.value = "";
+        child.style = { width: "", height: "", setProperty() {}, removeProperty() {} };
+        node._sub.set(sel, child);
+      }
+      return node._sub.get(sel);
+    };
+    node.querySelectorAll = () => [];
+    return node;
+  };
+  const cards = new Map();
+  const scrollCalls = [];
+  wrap.scrollTop = 1800;
+  wrap.clientHeight = 0;
+  wrap.scrollHeight = 0;
+  wrap.getBoundingClientRect = () =>
+    wrap.clientHeight > 0 ? { top: 100, height: wrap.clientHeight } : { top: 0, height: 0 };
+  wrap.scrollTo = ({ top, behavior }) => {
+    wrap.scrollTop = top;
+    scrollCalls.push({ top, behavior });
+  };
+  wrap.querySelector = (sel) => {
+    const m = /^\.transcript-card\[data-index="(\d+)"\]$/.exec(sel || "");
+    if (!m) return null;
+    const idx = Number(m[1]);
+    if (!cards.has(idx)) {
+      const c = makeMockElement(`card-${idx}`);
+      c.getBoundingClientRect = () => ({
+        top: 100 + idx * 90 - wrap.scrollTop,
+        height: 80,
+      });
+      cards.set(idx, c);
+    }
+    return cards.get(idx);
+  };
+  wrap.querySelectorAll = (sel) => {
+    if (sel === ".transcript-card") return Array.from(cards.values());
+    return [];
+  };
+
+  const segments = Array.from({ length: 12 }, (_, idx) => ({
+    index: idx,
+    start_sec: idx * 4.5,
+    end_sec: (idx + 1) * 4.5,
+    source_text: `Source ${idx}`,
+    translated_text: `번역 ${idx}`,
+  }));
+
+  // 1) YouTube 홈 상태(hidden, clientHeight=0)에서 세그먼트 재구성 시 이전 scrollTop은 초기화되고 실측 전 scrollTo는 보류됨
+  ctx.rebuildLiveTranscript(segments);
+  assert.equal(wrap.scrollTop, 0);
+  assert.equal(scrollCalls.length, 0);
+  assert.equal(state.liveActiveSegIndex, null);
+  assert.equal(state.liveRecentSegIndex, 10);
+  assert.equal(cards.get(10).classList.contains("recent-seg"), true);
+
+  // 2) 플레이어 전환으로 목록이 표시되자마자 일시정지 상태여도 현재 재생 위치 카드(#10)로 즉시 스냅 정렬됨
+  wrap.clientHeight = 300;
+  wrap.scrollHeight = 1400;
+  const ok = ctx.window.__snapSyncTranscriptViewport({ force: true, instant: true });
+  assert.equal(ok, true);
+  assert.equal(scrollCalls.length, 1);
+  assert.equal(scrollCalls[0].behavior, "auto");
+  assert.ok(scrollCalls[0].top > 600, `expected scrollTop centered near card #10, got ${scrollCalls[0].top}`);
+});
+

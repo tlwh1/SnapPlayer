@@ -430,6 +430,10 @@
         }
         leave({ keepYoutubeResume: false, alreadyPaused: true });
         window.SnapTooltip?.hide?.(true);
+        window.__snapSyncTranscriptViewport?.({
+          force: Boolean(document.getElementById("liveAutoScroll")?.checked ?? true),
+          instant: true,
+        });
         document.getElementById("liveVideoStage")?.focus?.({ preventScroll: true });
         return { ...cutover, seconds: video.currentTime, ...(shorts ? { shorts: true } : {}) };
       }
@@ -897,6 +901,7 @@
     playerWorkspace?.classList?.remove?.("is-youtube-home");
     playerGrid?.classList.remove("is-youtube-home");
     updateToolbarToggleButton();
+    window.__snapSyncTranscriptViewport?.({ instant: true });
     if (resume) {
       const generation = browserSessionGen;
       void Promise.resolve(pausing).then(() => {

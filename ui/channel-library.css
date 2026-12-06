@@ -191,9 +191,15 @@ body.desktop-app .youtube-home-view {
 }
 
 #playerWorkspace.is-youtube-home .player-path-group {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   gap: 6px;
+}
+
+@media (min-width: 601px) {
+  #playerWorkspace.is-youtube-home .player-media-bar {
+    flex-wrap: nowrap;
+  }
 }
 
 #playerWorkspace .player-media-bar .btn-sm:not([hidden]):not(.hidden) {
@@ -208,8 +214,10 @@ body.desktop-app .youtube-home-view {
   justify-content: center;
 }
 
-#playerWorkspace.is-youtube-home .player-media-bar .toolbar-settings-btn span {
-  display: inline;
+@media (min-width: 1181px) {
+  #playerWorkspace.is-youtube-home .player-media-bar .toolbar-settings-btn span {
+    display: inline;
+  }
 }
 
 .youtube-home-tools {

@@ -708,7 +708,7 @@ test("injected YouTube playback reads only the active content video and confirms
   assert.equal(adjacent.paused, false);
 });
 
-test("YouTube removes ad slots from initial player data and player responses without changing media data", async () => {
+test("YouTube removes ad slots from known player inputs and leaves unrelated JSON intact", async () => {
   const desktopPy = fs.readFileSync(path.join(__dirname, "..", "desktop_app.py"), "utf8");
   const script = desktopPy.match(/_YT_HOME_INJECT_JS\s*=\s*r"""([\s\S]*?)"""/)[1];
   const media = {
@@ -741,6 +741,7 @@ test("YouTube removes ad slots from initial player data and player responses wit
       type: { value: "basic" },
       redirected: { value: true },
     }),
+    Request,
     Response: FixtureResponse,
     XMLHttpRequest: TestXHR,
     addEventListener() {},
@@ -767,10 +768,9 @@ test("YouTube removes ad slots from initial player data and player responses wit
     adPlacements: ["unrelated wrapper field"],
     playerResponse: adPlayerData,
   });
-  assert.deepEqual(structuredClone(vm.runInContext("JSON.parse(inlineText)", context)), {
-    adPlacements: ["unrelated wrapper field"], playerResponse: media,
-  });
+  assert.deepEqual(structuredClone(vm.runInContext("JSON.parse(inlineText)", context)), JSON.parse(sandbox.inlineText));
   assert.deepEqual(structuredClone(vm.runInContext("JSON.parse(inlineText, (key, value) => value)", context)), JSON.parse(sandbox.inlineText));
+  assert.deepEqual(await new FixtureResponse(body).json(), adPlayerData);
   const cachedResponse = Object.defineProperty(new FixtureResponse(body), "url", { value: "https://www.youtube.com/youtubei/v1/player" });
   assert.deepEqual(await cachedResponse.json(), media);
 
@@ -796,6 +796,10 @@ test("YouTube removes ad slots from initial player data and player responses wit
   assert.deepEqual(await (await window.fetch("https://example.net/youtubei/v1/resolve_url")).json(), prefetch);
   assert.deepEqual(await (await window.fetch("/youtubei/v1/browse")).json(), prefetch);
   responseBody = body;
+  const unrelatedRequest = new Request("data:application/json," + encodeURIComponent(body));
+  Object.defineProperty(unrelatedRequest, "url", { value: "https://www.youtube.com/youtubei/v1/player" });
+  assert.deepEqual(await (await window.fetch(unrelatedRequest)).json(), adPlayerData);
+  assert.deepEqual(await (await window.fetch(new URL("https://www.youtube.com/youtubei/v1/player"))).json(), media);
   const response = await window.fetch(new Request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false"));
   assert.ok(response instanceof Response);
   assert.equal(response.status, 201);
@@ -1666,4 +1670,48 @@ test("handoff with AI dubbing enabled completes cutover even when AudioContext s
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
   assert.ok(commands.includes("capture"));
   assert.equal(h.state.liveHandoffAudio?.phase, "original");
+});
+
+test("leave and handoff cutover synchronize live transcript viewport immediately after player workspace becomes visible", async () => {
+  const id = "abc12345678";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const syncCalls = [];
+  const h = loadInlineYoutubeHarness({
+    targetBuffer: () => 2.0,
+    stateOverride: {
+      liveVideoPath: url,
+      liveSessionId: "sess-sync-scroll",
+      liveLoadToken: 1,
+      liveSegments: [{ start_sec: 44.0, end_sec: 46.5, translated_text: "그리고 바닷가 쪽도 있고." }],
+      liveIntervals: [{ start_sec: 42.0, end_sec: 46.5 }],
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        if (action === "inspect" || action === "capture") return { id, seconds: 45.0, playing: false };
+        return true;
+      },
+    },
+  });
+  h.sandboxWindow.__snapSyncTranscriptViewport = (opts) => {
+    syncCalls.push({
+      hiddenInGrid: h.playerGrid.classList.contains("is-youtube-home"),
+      ...(opts || {}),
+    });
+    return true;
+  };
+  h.liveVideo.readyState = 4;
+  h.liveVideo.duration = 120;
+  h.liveVideo.currentTime = 45.0;
+  h.liveVideo.playbackRate = 1;
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.ok(syncCalls.length >= 1);
+  assert.equal(syncCalls.every((c) => c.hiddenInGrid === false), true);
+  assert.equal(syncCalls.at(-1).force, true);
+  assert.equal(syncCalls.at(-1).instant, true);
 });

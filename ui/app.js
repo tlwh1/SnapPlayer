@@ -5828,19 +5828,47 @@ function syncAutoScrollStatusUi(snap) {
   }
 }
 
-function scrollToCurrentLiveCue() {
+function scrollToCurrentLiveCue(opts = {}) {
   const wrap = el("liveTranscriptWrap");
-  if (!wrap || !state.liveSegments.length) return;
+  if (!wrap || !state.liveSegments.length) return false;
   const focusSegIdx = state.liveActiveSegIndex ?? state.liveRecentSegIndex;
   if (focusSegIdx !== null) {
-    const curr = wrap.querySelector(`.transcript-card[data-index="${focusSegIdx}"]`);
+    const curr = wrap.querySelector?.(`.transcript-card[data-index="${focusSegIdx}"]`);
     if (curr) {
-      scrollLiveCardToCenter(wrap, curr);
-      return;
+      return scrollLiveCardToCenter(wrap, curr, { instant: Boolean(opts.instant) });
     }
   }
   const t = Number(el("liveVideo")?.currentTime || 0);
-  scrollLiveTranscriptToTime(t, { force: true });
+  return scrollLiveTranscriptToTime(t, { force: true, instant: Boolean(opts.instant) });
+}
+
+let _pendingTranscriptScrollSync = false;
+
+function syncLiveTranscriptViewport({ force = false, instant = true } = {}) {
+  const wrap = el("liveTranscriptWrap");
+  if (!wrap || !state.liveSegments.length) {
+    _pendingTranscriptScrollSync = false;
+    return false;
+  }
+  const wrapRect = wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
+  const visibleHeight = Number(wrap.clientHeight || wrapRect?.height || 0);
+  if (visibleHeight <= 0) {
+    // YouTube 홈/요약 탭 등으로 목록이 숨겨진 상태면 표시 전환 직후 재정렬하도록 예약
+    _pendingTranscriptScrollSync = true;
+    return false;
+  }
+  liveOverlayCtrl?.sync?.();
+  const autoScrollChecked = Boolean(el("liveAutoScroll")?.checked ?? true);
+  if (!force && !isLiveAutoScrollReady()) {
+    if (!autoScrollChecked) _pendingTranscriptScrollSync = false;
+    return false;
+  }
+  if (force && !autoScrollChecked) {
+    _pendingTranscriptScrollSync = false;
+    return false;
+  }
+  resizeAllLiveKoEditors({ onlyPending: true });
+  return scrollToCurrentLiveCue({ instant });
 }
 
 const liveAutoScrollCtrl = window.SubstreamAutoScroll.createAutoScrollController({
@@ -5871,40 +5899,50 @@ function isLiveAutoScrollReady() {
   return liveAutoScrollCtrl.canAutoScroll();
 }
 
-function scrollLiveCardToCenter(wrap, card) {
-  if (!wrap || !card) return;
-  const wrapRect = wrap.getBoundingClientRect();
+function scrollLiveCardToCenter(wrap, card, opts = {}) {
+  if (!wrap || !card) return false;
+  const wrapRect = wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
+  const visibleHeight = Number(wrap.clientHeight || wrapRect?.height || 0);
+  if (!wrapRect || visibleHeight <= 0) {
+    _pendingTranscriptScrollSync = true;
+    return false;
+  }
   const cardRect = card.getBoundingClientRect();
   const deltaToCenter =
     cardRect.top + cardRect.height / 2 - (wrapRect.top + wrapRect.height / 2);
   const maxScrollTop = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
   const targetTop = Math.max(0, Math.min(maxScrollTop, wrap.scrollTop + deltaToCenter));
   if (Math.abs(targetTop - wrap.scrollTop) < 2) {
-    return;
+    _pendingTranscriptScrollSync = false;
+    return true;
   }
+  const behavior = opts.instant ? "auto" : "smooth";
+  _pendingTranscriptScrollSync = false;
   _programmaticScrollState = {
     active: true,
     targetTop,
-    expiresAt: Date.now() + 2000,
+    expiresAt: Date.now() + (behavior === "auto" ? 450 : 2000),
   };
-  liveAutoScrollCtrl.markProgrammaticScroll(1800);
+  liveAutoScrollCtrl.markProgrammaticScroll(behavior === "auto" ? 450 : 1800);
   wrap.scrollTo({
     top: targetTop,
-    behavior: "smooth",
+    behavior,
   });
+  return true;
 }
 
 function scrollLiveTranscriptToTime(timeSec, opts = {}) {
-  if (!state.liveSegments.length) return;
-  if (!opts.force && !isLiveAutoScrollReady()) return;
-  if (!opts.force && state.liveActiveSegIndex !== null) return;
+  if (!state.liveSegments.length) return false;
+  if (!opts.force && !isLiveAutoScrollReady()) return false;
+  if (!opts.force && state.liveActiveSegIndex !== null) return false;
   const wrap = el("liveTranscriptWrap");
   const nextSeg =
     state.liveSegments.find((s) => Number(s.end_sec || 0) >= timeSec - 1.0) ||
     state.liveSegments[state.liveSegments.length - 1];
-  if (!nextSeg) return;
-  const card = wrap.querySelector(`.transcript-card[data-index="${nextSeg.index}"]`);
-  if (card) scrollLiveCardToCenter(wrap, card);
+  if (!nextSeg) return false;
+  const card = wrap?.querySelector?.(`.transcript-card[data-index="${nextSeg.index}"]`);
+  if (card) return scrollLiveCardToCenter(wrap, card, { instant: Boolean(opts.instant) });
+  return false;
 }
 
 const liveOverlayCtrl = createOverlayController({
@@ -7499,23 +7537,43 @@ function resizeAllLiveKoEditors({ onlyPending = false } = {}) {
 function scheduleResizeLiveKoEditors({ onlyPending = false } = {}) {
   if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
     resizeAllLiveKoEditors({ onlyPending });
+    if (_pendingTranscriptScrollSync) {
+      syncLiveTranscriptViewport({ instant: true });
+    }
     return;
   }
   if (_koEditorResizeRafId !== null) return;
   _koEditorResizeRafId = window.requestAnimationFrame(() => {
     _koEditorResizeRafId = null;
     resizeAllLiveKoEditors({ onlyPending });
+    if (_pendingTranscriptScrollSync) {
+      syncLiveTranscriptViewport({ instant: true });
+    }
   });
+}
+
+if (typeof window !== "undefined") {
+  window.__snapSyncTranscriptViewport = syncLiveTranscriptViewport;
 }
 
 if (typeof ResizeObserver === "function" && el("liveTranscriptWrap")) {
   let _lastTranscriptWrapWidth = 0;
+  let _lastTranscriptWrapHeight = 0;
   const _transcriptWrapResizeObserver = new ResizeObserver((entries) => {
     const entry = entries[0];
     const nextW = Math.round(entry?.contentRect?.width || 0);
+    const nextH = Math.round(entry?.contentRect?.height || 0);
+    const becameVisible =
+      (_lastTranscriptWrapWidth === 0 || _lastTranscriptWrapHeight === 0) &&
+      nextW > 0 &&
+      nextH > 0;
+    _lastTranscriptWrapHeight = nextH;
     if (nextW > 0 && nextW !== _lastTranscriptWrapWidth) {
       _lastTranscriptWrapWidth = nextW;
+      if (becameVisible) _pendingTranscriptScrollSync = true;
       scheduleResizeLiveKoEditors();
+    } else if (becameVisible && _pendingTranscriptScrollSync) {
+      scheduleResizeLiveKoEditors({ onlyPending: true });
     }
   });
   _transcriptWrapResizeObserver.observe(el("liveTranscriptWrap"));
@@ -8873,7 +8931,10 @@ function rebuildLiveTranscript(segments) {
   syncLiveUndoButtonUI();
   const wrap = el("liveTranscriptWrap");
   wrap.innerHTML = "";
+  _programmaticScrollState.active = false;
+  if (typeof wrap.scrollTop === "number") wrap.scrollTop = 0;
   if (!segments || !segments.length) {
+    _pendingTranscriptScrollSync = false;
     const countEl = el("liveCountPill");
     if (countEl) countEl.textContent = _tr("live.countPillEmpty", "0개 자막");
     syncPlayerExportButtons({ disabled: true });
@@ -8938,6 +8999,9 @@ function rebuildLiveTranscript(segments) {
     }
   }
   liveOverlayCtrl.sync();
+  if (segments && segments.length) {
+    syncLiveTranscriptViewport({ instant: true });
+  }
 }
 
 function notifyLiveSeekImmediate(positionSec) {
@@ -9774,7 +9838,10 @@ async function startLiveSession(opts = {}) {
         }
         syncPairedAudioNow(false, true);
         renderBufferMap();
-        scrollLiveTranscriptToTime(resumeSec);
+        scrollLiveTranscriptToTime(resumeSec, {
+          force: Boolean(el("liveAutoScroll")?.checked ?? true),
+          instant: true,
+        });
         if (autoPlayAfterSeek && !window.__snapYoutubeHome?.isActive?.()) {
           startFirstDubGatedPlayback({ video: liveVideo, sessionId: data.session_id });
         }
