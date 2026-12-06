@@ -1508,23 +1508,42 @@ test("SnapPlayerBgmPreserver keeps ready accompaniment between dub lines and upd
   vm.runInNewContext(bgmJs, sandbox);
 
   const video = { muted: false, volume: 0.8, playbackRate: 1.0, currentTime: 5.0, paused: false, ended: false, readyState: 4 };
+  let firstDubComplete = false;
+  let speaking = false;
+  const stemTransitions = [];
   const ctrl = sandbox.SnapPlayerBgmPreserver.createBgmPreserver({
     getVideo: () => video,
     getSessionId: () => "sess_1",
     getVideoPath: () => "C:\\video\\demo.mp4",
     isTtsEnabled: () => true,
+    canRouteStem: (alreadyRouted) => firstDubComplete && (alreadyRouted || !speaking),
+    setStemOutput: (_audio, audible, immediate) => {
+      stemTransitions.push({audible, immediate});
+      return true;
+    },
   });
 
   try {
     ctrl.syncState();
     await new Promise((r) => setTimeout(r, 25));
+    assert.equal(ctrl.getProgressInfo().phase, "ready");
+    assert.equal(ctrl.isActive(), false);
+    assert.equal(stemTransitions.some(({audible}) => audible), false);
+    firstDubComplete = true;
+    speaking = true;
+    ctrl.syncPlayback();
+    assert.equal(ctrl.isActive(), false);
+    speaking = false;
+    ctrl.syncPlayback();
     assert.equal(ctrl.isActive(), true);
+    assert.deepEqual(stemTransitions.at(-1), {audible: true, immediate: false});
     assert.equal(createdAudioEl.muted, false);
     assert.equal(video.muted, false);
     createdAudioEl.readyState = 1;
     ctrl.syncPlayback();
     assert.equal(ctrl.isActive(), false);
     assert.equal(createdAudioEl.muted, true);
+    assert.deepEqual(stemTransitions.at(-1), {audible: false, immediate: true});
     assert.ok(createdAudioEl);
     assert.ok(Math.abs(createdAudioEl.volume - 0.8) < 0.001);
 
@@ -1536,6 +1555,8 @@ test("SnapPlayerBgmPreserver keeps ready accompaniment between dub lines and upd
     assert.equal(createdAudioEl.muted, false);
     assert.ok(Math.abs(createdAudioEl.volume - 0.8) < 0.001);
     assert.equal(video.muted, false);
+    ctrl.setEnabled(false);
+    assert.equal(ctrl.isActive(), false);
   } finally {
     ctrl.destroy();
   }
@@ -3349,6 +3370,32 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
   assert.equal(sessionCalls.at(-1).skip_saved_restore, true);
   assert.equal(sessionCalls.at(-1).prefer_target_subtitle, true);
   assert.ok(optionChk);
+
+  // Prepare the session at the YouTube timestamp before releasing the standby player.
+  getEl("playerPreferredRegister").value = "casual";
+  for (const useOfficial of [false, true]) {
+    getEl("playerPreferSubtitles").checked = useOfficial;
+    const before = sessionCalls.length;
+    const handoff = { seconds: 24.25, playing: true };
+    const started = await ctx.loadAndStartLiveVideo(`https://www.youtube.com/watch?v=vidSub1234${Number(useOfficial)}`, {
+      forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, skipNativeDubPrompt: true,
+      youtubePlayback: handoff, signal: new AbortController().signal,
+      async prepareYoutubeHandoff({ video, requiresSubtitles }) {
+        assert.equal(sessionCalls.length, before + 1);
+        const request = sessionCalls.at(-1);
+        assert.equal(request.playback_handoff, true);
+        assert.equal(request.start_sec, handoff.seconds);
+        assert.equal(request.preferred_register, "casual");
+        assert.equal(request.prefer_target_subtitle, useOfficial);
+        assert.equal(request.skip_saved_restore, useOfficial);
+        assert.equal(requiresSubtitles, true);
+        assert.equal(video.paused, true);
+        return useOfficial ? null : handoff;
+      },
+    });
+    assert.equal(started, !useOfficial);
+    if (useOfficial) assert.equal(state.liveSessionId, null);
+  }
 });
 
 test("전체화면 HUD 내 키보드 초점(Tab/:focus-visible) 유지 시 숨김 타이머가 HUD를 숨기지 않는다", () => {
@@ -3496,7 +3543,7 @@ test("좁은 폭 축소용 span(.cp-time-cur/.cp-cc-mode) 존재 시 JS 갱신�
   assert.ok(html.includes('class="cp-cc-mode"'));
   assert.ok(css.includes("@container video-stage (max-width: 780px)"));
   assert.ok(css.includes("@container video-stage (max-width: 680px)"));
-  assert.ok(css.includes("@container video-stage (max-width: 540px)"));
+  assert.ok(css.includes("@container video-stage (max-width: 600px)"));
   assert.equal(css.includes("order: -1;\n    flex: 1 0 100%;"), false);
 
   // 3) 2줄차 메타바에는 중복 시간(18:38)을 빼고 닉네임·조회수 1순위 클래스를 부여해야 함
@@ -3659,5 +3706,215 @@ test("AI 더빙 팝오버 속도 선택창 확장·하단 한줄 배치 및 클�
   assert.ok(html.includes('class="cp-tts-footer-row"'));
   assert.ok(css.includes("flex: 0 0 80px;"));
   assert.ok(css.includes("grid-template-columns: 54px minmax(0, 1fr);"));
+});
+
+test("자막 이동(jumpLiveVideoTo) 시 핸드오프 바닥값을 해제하고 미캐시 자막 합성을 잠시 대기해 해당 자막부터 더빙한다", async () => {
+  const { ctx, elements, state } = bootUiRuntime();
+  const intervals = new Map();
+  let intervalId = 0;
+  ctx.setInterval = (fn, ms) => { const id = ++intervalId; intervals.set(id, { fn, ms }); return id; };
+  ctx.clearInterval = (id) => { intervals.delete(id); };
+  const video = elements.get("liveVideo");
+  video.readyState = 4;
+  video.duration = 120;
+  let playCalls = 0;
+  video.pause = () => { video.paused = true; };
+  video.play = async () => { video.paused = false; playCalls += 1; };
+
+  state.liveVideoPath = "https://www.youtube.com/watch?v=test_seek_dub";
+  state.liveSessionId = "sess_seek_dub";
+  state.liveHandoffAudio = { phase: "original", positionSec: 12.0, firstDubComplete: false };
+  elements.get("liveTtsEnabled").checked = true;
+
+  let clipReady = false;
+  let seekAnchor = null;
+  let tickCount = 0;
+  ctx.__setTestSeekStub = ({
+    getReady: () => clipReady,
+    onSeek: (sec) => { seekAnchor = sec; },
+    onTick: () => { tickCount += 1; },
+  });
+  vm.runInContext(`
+    liveTtsDubber = {
+      isEnabled: () => true,
+      syncMediaRouting: () => {},
+      handleSeek: (opts) => { __setTestSeekStub.onSeek(opts?.seekTargetSec ?? null); },
+      assessFirstDubReadiness: () =>
+        __setTestSeekStub.getReady()
+          ? { ready: true, reason: "first_dub_ready", targetIndex: 1 }
+          : { ready: false, reason: "awaiting_first_dub", targetIndex: 1 },
+      getState: () => ({ enabled: true, lastErrorMessage: "" }),
+      tick: () => { __setTestSeekStub.onTick(); },
+    };
+  `, ctx);
+
+  ctx.jumpLiveVideoTo(45.0, true);
+  assert.equal(state.liveHandoffAudio, null);
+  assert.equal(seekAnchor, 45.0);
+  assert.equal(playCalls, 0);
+
+  const seekProbe = [...intervals.values()].find(({ ms }) => ms === 60);
+  assert.ok(seekProbe);
+  seekProbe.fn();
+  assert.equal(playCalls, 0);
+
+  clipReady = true;
+  seekProbe.fn();
+  assert.equal(playCalls, 1);
+  assert.ok(tickCount >= 2);
+});
+
+test("SnapPlayerBgmPreserver activates partial stems with 0.2s initial offset and swaps rolling upgrades without dropping stemRouted", async () => {
+  const rootDir = path.resolve(__dirname, "..");
+  const bgmJs = fs.readFileSync(path.join(rootDir, "ui", "modules", "bgm-preserver.js"), "utf8");
+  const makeAudio = (id) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const el = {
+      id,
+      preload: "auto",
+      style: {},
+      dataset: {},
+      paused: true,
+      seeking: false,
+      readyState: 4,
+      currentTime: 0,
+      playbackRate: 1,
+      volume: 1,
+      muted: false,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      removeEventListener(ev, fn) {
+        const arr = listeners.get(ev);
+        if (!arr) return;
+        const idx = arr.indexOf(fn);
+        if (idx >= 0) arr.splice(idx, 1);
+      },
+      dispatch(ev) {
+        for (const fn of [...(listeners.get(ev) || [])]) fn();
+      },
+      get src() { return attrs.get("src") || ""; },
+      set src(v) { attrs.set("src", String(v)); },
+      load() {},
+      play() { el.paused = false; el.dispatch("playing"); return Promise.resolve(); },
+      pause() { el.paused = true; },
+    };
+    return el;
+  };
+  const elMap = new Map();
+  const storage = new Map([["snapplayer.tts.preserve_bgm", "1"]]);
+  const pollResponses = [
+    {
+      stem_id: "stem_roll",
+      status: "partial",
+      is_partial: true,
+      revision: 2,
+      ready_start_sec: 0,
+      ready_end_sec: 60,
+      backend_id: "htdemucs",
+      instrumental_url: "/api/audio/separation/stem_roll/instrumental?stage=partial&rev=2",
+    },
+    {
+      stem_id: "stem_roll",
+      status: "partial",
+      is_partial: true,
+      revision: 3,
+      ready_start_sec: 0,
+      ready_end_sec: 120,
+      backend_id: "htdemucs",
+      instrumental_url: "/api/audio/separation/stem_roll/instrumental?stage=partial&rev=3",
+    },
+  ];
+  const timerQueue = [];
+  const sandbox = {
+    console,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+    },
+    document: {
+      getElementById: (id) => elMap.get(id) || null,
+      createElement: (tag) => (tag === "audio" ? makeAudio(`created_${elMap.size}`) : {}),
+      body: {
+        appendChild: (node) => { if (node?.id) elMap.set(node.id, node); },
+      },
+    },
+    performance: { now: () => 5000 },
+    setTimeout: (fn) => { timerQueue.push(fn); return timerQueue.length; },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: async (url) => {
+      if (String(url).includes("/start")) {
+        return {
+          ok: true,
+          json: async () => ({
+            stem_id: "stem_roll",
+            status: "partial",
+            is_partial: true,
+            revision: 1,
+            ready_start_sec: 0,
+            ready_end_sec: 24,
+            backend_id: "htdemucs",
+            instrumental_url: "/api/audio/separation/stem_roll/instrumental?stage=partial&rev=1",
+          }),
+        };
+      }
+      return { ok: true, json: async () => pollResponses.shift() || { stem_id: "stem_roll", status: "completed" } };
+    },
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(bgmJs, sandbox);
+
+  let allowStem = false;
+  const video = { muted: false, volume: 1.0, playbackRate: 1.0, currentTime: 5.0, paused: false, ended: false, readyState: 4 };
+  const activeHistory = [];
+  const ctrl = sandbox.SnapPlayerBgmPreserver.createBgmPreserver({
+    getVideo: () => video,
+    getSessionId: () => "sess_roll",
+    getVideoPath: () => "C:\\video\\roll.mp4",
+    isTtsEnabled: () => true,
+    setStemOutput: () => allowStem,
+    onRestoreRouting: () => activeHistory.push(ctrl.isActive()),
+  });
+
+  try {
+    ctrl.syncState();
+    await new Promise((r) => setTimeout(r, 15));
+    const a1 = elMap.get("liveBgmAudio");
+    assert.ok(a1);
+    // AudioContext suspended(allowStem=false)이면 거짓으로 active=true 보고 금지
+    assert.equal(ctrl.isActive(), false);
+
+    // 0.18s 초기 오차가 있더라도 DRIFT_TOLERANCE_SEC(0.25s) 이내면 partial 단계에서 즉시 보컬 제거 활성화
+    allowStem = true;
+    a1.currentTime = 4.82;
+    ctrl.syncPlayback(false);
+    assert.equal(ctrl.isActive(), true);
+
+    // rev=2 로드 중 rev=3이 덮어쓰더라도 이전 리스너가 standby.pause()를 호출하거나 stemRouted가 끊기지 않아야 함
+    video.currentTime = 12.0;
+    await timerQueue.shift()();
+    const standby = elMap.get("liveBgmAudioStandby");
+    assert.ok(standby);
+    assert.equal(ctrl.isActive(), true);
+    await timerQueue.shift()();
+    assert.equal(ctrl.isActive(), true);
+
+    activeHistory.length = 0;
+    standby.dispatch("loadedmetadata");
+    standby.dispatch("canplay");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(standby.paused, false);
+    assert.equal(ctrl.isActive(), true);
+    assert.equal(activeHistory.includes(false), false);
+  } finally {
+    ctrl.destroy();
+  }
 });
 

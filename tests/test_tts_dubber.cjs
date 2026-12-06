@@ -127,7 +127,7 @@ test("createTtsDubber manages prefetch, playback, ducking, and seek reset", asyn
     dubber.tick();
 
     assert.equal(sourcesCreated.length, 1);
-    assert.ok(sourcesCreated[0].startedAt.off >= 0.19 && sourcesCreated[0].startedAt.off <= 0.25);
+    assert.equal(sourcesCreated[0].startedAt.off, 0);
     assert.equal(dubber.getState().ducked, true);
 
     // 발화 종료 시 원음 더킹 자동 해제
@@ -534,19 +534,18 @@ test("zero-drift scheduler cuts excessive overrun, rejects stale queue (>0.75s),
     dubber.tick();
     assert.equal(dubber.getState().queuedCount, 1);
 
-    // +0.80초 추가 전진(2.0s): 이전 대사가 원 종료(1.0)보다 0.85초 초과(2.0 - 1.0 = 1.0 > 0.85)해 끌고 있으므로
-    // 앞 대사를 끊고 현재 시점(102번)을 즉시 재생해 누적 드리프트 차단
+    // +0.80초 추가 전진(2.0s): 발화 중인 대사를 단어 중간에 자르지 않고 끝까지 완결(stopped=false)한 뒤 다음 시크에 정시 전환
     fakeVideo.currentTime = 2.0;
     dubber.tick();
-    assert.equal(sourcesCreated[0].stopped, true);
-    assert.equal(sourcesCreated.length, 2);
-    assert.equal(dubber.getSpeakingSegment().segIndex, 102);
+    assert.equal(Boolean(sourcesCreated[0].stopped), false);
+    assert.equal(sourcesCreated.length, 1);
+    assert.equal(dubber.getSpeakingSegment().segIndex, 101);
 
-    // 시크 없이 +1.25초 이동해 103번 구간 정시 재생 확인
+    // 시크 후 +1.25초(3.25s) 이동해 103번 구간 정시 재생 확인
     fakeVideo.currentTime = 3.25;
     dubber.handleSeek();
     dubber.tick();
-    assert.equal(sourcesCreated.length, 3);
+    assert.equal(sourcesCreated.length, 2);
     assert.equal(dubber.getSpeakingSegment().segIndex, 103);
   } finally {
     globalThis.AudioContext = origAudioCtx;
@@ -1635,6 +1634,7 @@ test("tts-dubber: BGM 보존 스템 활성화 시 video.muted를 강제하지 �
 
 test("tts-dubber: 재생 중 일시정지 후 다시 재생 시 현재 자막을 건너뛰지 않고 멈춘 위치부터 이어 재생한다", async () => {
   const startedCalls = [];
+  let latestPauseAudioCtx = null;
 
   class FakeGain {
     constructor() {
@@ -1643,7 +1643,7 @@ test("tts-dubber: 재생 중 일시정지 후 다시 재생 시 현재 자막을
     connect() {}
   }
   class FakeAudioCtx {
-    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; latestPauseAudioCtx = this; }
     createGain() { return new FakeGain(); }
     createMediaElementSource() { return { connect() {} }; }
     resume() { return Promise.resolve(); }
@@ -1699,6 +1699,7 @@ test("tts-dubber: 재생 중 일시정지 후 다시 재생 시 현재 자막을
 
     // 0.4초가량 재생되다가 Space로 일시정지
     await new Promise((r) => setTimeout(r, 400));
+    if (latestPauseAudioCtx) latestPauseAudioCtx.currentTime = 0.4;
     fakeVideo.currentTime = 1.4;
     fakeVideo.paused = true;
     dubber.tick();
@@ -2870,6 +2871,92 @@ test("tts-dubber: 짧은 슬롯 초과 시에도 후속 자막에 여유가 있�
     dubber.tick();
     assert.equal(dubber.getState().queuedCount, 1);
     assert.equal(sourcesCreated[0].playbackRate.value, 1);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("seek preserves matching in-flight synthesis across seeked and plays the clicked short segment instead of skipping to next", async () => {
+  const sourcesCreated = [];
+  const synthRequests = [];
+  let abortedCount = 0;
+  let resolveSlowClip = null;
+  class FakeGain {
+    constructor() { this.gain = { value: 1, setTargetAtTime() {}, setValueAtTime() {} }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 0.9 }); }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        onended: null,
+        connect() {},
+        start() {},
+        stop() {},
+      };
+      sourcesCreated.push(node);
+      return node;
+    }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  const origFetch = globalThis.fetch;
+  globalThis.AudioContext = FakeAudioCtx;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/tts/warmup")) return { ok: true, json: async () => ({ ok: true }) };
+    const body = JSON.parse(init?.body || "{}");
+    synthRequests.push(body.text);
+    if (body.text === "클릭한 짧은 문장" && synthRequests.filter((t) => t === "클릭한 짧은 문장").length === 1) {
+      init?.signal?.addEventListener?.("abort", () => { abortedCount += 1; });
+      await new Promise((resolve) => { resolveSlowClip = resolve; });
+    }
+    return { ok: true, status: 200, headers: { get: () => "0.90" }, arrayBuffer: async () => new ArrayBuffer(64) };
+  };
+
+  let dubber = null;
+  try {
+    const fakeVideo = { currentTime: 1.0, paused: false, ended: false, readyState: 4, muted: false, volume: 1, playbackRate: 1 };
+    const segs = [
+      { index: 1, start_sec: 1.0, end_sec: 3.0, translated_text: "첫 번째 문장" },
+      { index: 2, start_sec: 44.0, end_sec: 44.95, translated_text: "직전 꼬리 문장" },
+      { index: 3, start_sec: 45.0, end_sec: 46.1, translated_text: "클릭한 짧은 문장" },
+      { index: 4, start_sec: 47.0, end_sec: 49.0, translated_text: "그다음 문장" },
+    ];
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getSegments: () => segs,
+      voiceId: "F1",
+    });
+    dubber.setEnabled(true);
+    await new Promise((r) => setTimeout(r, 25));
+
+    // 사용자가 45.0초 자막을 클릭 -> seeking -> 40ms 뒤 seeked
+    fakeVideo.currentTime = 45.0;
+    dubber.handleSeek({ seekTargetSec: 45.0 });
+    await new Promise((r) => setTimeout(r, 10));
+    fakeVideo.currentTime = 45.03;
+    dubber.handleSeek({ seekTargetSec: 45.03 });
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(abortedCount, 0);
+    assert.equal(synthRequests.filter((t) => t === "클릭한 짧은 문장").length, 1);
+
+    // 합성 완료 시점에 재생 위치가 이미 45.95s (rawElapsed >= decoded.duration - 0.12) 여도 클릭한 45.0s 대사를 재생해야 함
+    fakeVideo.currentTime = 45.95;
+    resolveSlowClip?.();
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(dubber.getSpeakingSegment()?.segIndex, 3);
+    assert.ok(sourcesCreated.length >= 2);
   } finally {
     dubber?.setEnabled(false);
     globalThis.AudioContext = origAudioCtx;

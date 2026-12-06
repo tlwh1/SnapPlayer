@@ -999,6 +999,7 @@
     const pendingQueue = []; // 겹침 시 현재 문장을 자르지 않고 자연 이어 말하기 대기열
     let ducked = false;
     let lastObservedTime = -1;
+    let recentSeekPin = null;
     let maxBufferEntries = 96;
     let maxConcurrentFetch = 3;
     let warmedUp = false;
@@ -1270,6 +1271,9 @@
       if (!output) {
         if (!audible) return false;
         const ctx = ensureAudioGraph(true);
+        if (ctx?.state === "suspended") {
+          void ctx.resume().catch(() => {});
+        }
         if (!ctx || ctx.state === "suspended") return false;
         try {
           const gain = ctx.createGain();
@@ -1546,6 +1550,48 @@
         }
       }
       inflight.clear();
+    }
+
+    function isRecentSeekTarget(seg, offsetSec, segStart, segEnd) {
+      if (!recentSeekPin || Date.now() - recentSeekPin.atMs > 4500) return false;
+      const pin = recentSeekPin.timeSec;
+      const rawStart = Number(seg?.start_sec ?? segStart) + offsetSec;
+      return segEnd >= pin - 0.35 && Math.min(segStart, rawStart) <= pin + 1.5;
+    }
+
+    function collectWantedPrefetchKeys(anchorTimeSec) {
+      const segments = getSegments();
+      const offsetSec = Number(getSubtitleOffsetSec() || 0);
+      const wantedKeys = new Set();
+      if (!segments.length) return wantedKeys;
+      const indices = selectPrefetchIndices(segments, anchorTimeSec, 30, offsetSec, 8);
+      for (const idx of indices) {
+        const seg = segments[idx];
+        const segVoice = resolveScopedVoice(seg);
+        const segLang = normalizeTtsLang(seg?.target_lang || lang);
+        const cap = computeSlotMaxDuration(segments, idx, offsetSec);
+        const baseText = resolveSegmentTtsText(segments, idx, offsetSec);
+        const effText = resolveEffectiveTtsText(segments, idx, offsetSec);
+        if (effText) wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine, segLang, effText));
+        if (baseText && baseText !== effText) {
+          wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine, segLang, baseText));
+        }
+      }
+      return wantedKeys;
+    }
+
+    function abortStaleInflightForTime(anchorTimeSec) {
+      const wantedKeys = collectWantedPrefetchKeys(anchorTimeSec);
+      for (const [k, ctrl] of Array.from(inflight.entries())) {
+        if (!wantedKeys.has(k)) {
+          try {
+            ctrl.abort();
+          } catch {
+            // 무시
+          }
+          inflight.delete(k);
+        }
+      }
     }
 
     function ensureWarmup() {
@@ -1964,8 +2010,10 @@
         if (vNow) {
           const curT = Number(vNow.currentTime || 0);
           const offNow = Number(getSubtitleOffsetSec() || 0);
-          const sEnd = Math.max(getSegmentSyncStart(seg, offNow) + 0.4, Number(seg.end_sec || 0) + offNow);
-          const staleGrace = isGpuEngine() ? 1.6 : 0.35;
+          const sStart = getSegmentSyncStart(seg, offNow);
+          const sEnd = Math.max(sStart + 0.4, Number(seg.end_sec || 0) + offNow);
+          const pinnedSeek = isRecentSeekTarget(seg, offNow, sStart, sEnd);
+          const staleGrace = pinnedSeek ? 2.5 : isGpuEngine() ? 1.6 : 0.35;
           if (curT > sEnd + staleGrace) return;
         }
       }
@@ -2158,6 +2206,7 @@
         baseVideoRate: Number(segMeta?.baseVideoRate || curVidRate),
         segVoice: activeVoiceLabel,
       };
+      recentSeekPin = null;
       const handoffFloor = getPlaybackFloor();
       const statusTxt = activeVoiceLabel ? `더빙 중 · ${activeVoiceLabel}` : "더빙 재생 중";
       emitStatus(statusTxt, "speaking");
@@ -2345,9 +2394,38 @@
       const handoffFloor = getPlaybackFloor();
       const hasHandoffFloor = Number.isFinite(handoffFloor);
       const eligibleStart = hasHandoffFloor ? Math.max(handoffFloor, t - 0.18) : -Infinity;
+      const seekPinActive = Boolean(!hasHandoffFloor && recentSeekPin && Date.now() - recentSeekPin.atMs <= 4500);
       let idx = findActiveSegmentIndex(segments, t, offsetSec, 0.2);
-      if (idx < 0 && gpuMode && !activeSource && !hasHandoffFloor) {
-        idx = findActiveSegmentIndex(segments, t, offsetSec, 2.4);
+      if (idx < 0 && !activeSource && !hasHandoffFloor && (gpuMode || seekPinActive)) {
+        idx = findActiveSegmentIndex(segments, t, offsetSec, seekPinActive ? 2.2 : 2.4);
+      }
+      if (seekPinActive && !activeSource) {
+        const pin = recentSeekPin.timeSec;
+        if (idx >= 0) {
+          const picked = segments[idx];
+          const pickedRawStart = Number(picked?.start_sec || 0) + offsetSec;
+          const pickedEnd = Math.max(getSegmentSyncStart(picked, offsetSec) + 0.4, Number(picked?.end_sec || 0) + offsetSec);
+          if (pickedRawStart < pin - 0.15 && pickedEnd <= pin + 0.12 && idx + 1 < segments.length) {
+            const nxt = segments[idx + 1];
+            const nxtRawStart = Number(nxt?.start_sec || 0) + offsetSec;
+            const nxtSyncStart = getSegmentSyncStart(nxt, offsetSec);
+            if (nxtRawStart >= pin - 0.25 && nxtSyncStart <= t + 0.85) {
+              idx = idx + 1;
+            }
+          }
+        } else {
+          const candList = selectPrefetchIndices(segments, Math.max(0, t - 0.4), 3, offsetSec, 3);
+          for (const candIdx of candList) {
+            const cand = segments[candIdx];
+            const candRawStart = Number(cand?.start_sec || 0) + offsetSec;
+            const candSyncStart = getSegmentSyncStart(cand, offsetSec);
+            const candEnd = Math.max(candSyncStart + 0.4, Number(cand?.end_sec || 0) + offsetSec);
+            if (candRawStart <= pin + 0.25 && candEnd >= pin - 0.1 && candSyncStart - t <= 0.65) {
+              idx = candIdx;
+              break;
+            }
+          }
+        }
       }
       const lookIdx = findActiveSegmentIndex(segments, t + PRE_SCHEDULE_SEC, offsetSec, 0.2);
       if (lookIdx >= 0 && lookIdx !== idx && !activeSource) {
@@ -2491,9 +2569,16 @@
         return;
       }
 
+      const pinnedSeek = !hasHandoffFloor && isRecentSeekTarget(seg, offsetSec, segStart, segEnd);
       const leadSec = Math.max(0, segStart - t);
       const rawElapsed = Math.max(0, t - segStart);
-      if (gpuMode) {
+      if (pinnedSeek) {
+        const maxSeekLagSec = Math.max(Number(decoded.duration || 0) + 1.8, (slotEnd - segStart) + 1.5, 2.5);
+        if (rawElapsed >= maxSeekLagSec) {
+          markSegmentTriggered(seg, segKey);
+          return;
+        }
+      } else if (gpuMode) {
         const maxGpuLagSec = Math.max(Number(decoded.duration || 0) + 1.8, (slotEnd - segStart) + 1.8);
         if (rawElapsed >= maxGpuLagSec) {
           markSegmentTriggered(seg, segKey);
@@ -2534,12 +2619,29 @@
       );
     }
 
-    function handleSeek() {
+    function handleSeek(seekOpts = {}) {
       pausedResume = null;
       stopActivePlayback(true);
-      abortAllInflight();
+      const v = getVideo();
+      const targetSec = Number.isFinite(Number(seekOpts?.seekTargetSec))
+        ? Number(seekOpts.seekTargetSec)
+        : Number(v?.currentTime || 0);
+      const segments = getSegments();
+      const hasAnchor = (v || Number.isFinite(Number(seekOpts?.seekTargetSec))) && segments.length > 0;
+      if (seekOpts?.abortAll || !hasAnchor) {
+        abortAllInflight();
+      } else {
+        abortStaleInflightForTime(Math.max(0, targetSec));
+      }
+      recentSeekPin = {
+        timeSec: Math.max(0, Number.isFinite(targetSec) ? targetSec : 0),
+        atMs: Date.now(),
+      };
       triggeredKeys.clear();
       resetTelemetryRate();
+      if (enabled && warmedUp && !seekOpts?.skipPrefetch) {
+        schedulePrefetch(recentSeekPin.timeSec);
+      }
     }
 
     function refreshPrefetch() {
@@ -2547,31 +2649,8 @@
       if (!enabled) return;
       const video = getVideo();
       const curTime = Number(video?.currentTime || 0);
-      const segments = getSegments();
-      const offsetSec = Number(getSubtitleOffsetSec() || 0);
-      const wantedKeys = new Set();
-      if (segments.length) {
-        const indices = selectPrefetchIndices(segments, curTime, 30, offsetSec, 8);
-        for (const idx of indices) {
-          const seg = segments[idx];
-          const text = resolveEffectiveTtsText(segments, idx, offsetSec);
-          if (!text) continue;
-          const cap = computeSlotMaxDuration(segments, idx, offsetSec);
-          const segVoice = resolveScopedVoice(seg);
-          wantedKeys.add(buildClipKey(seg, segVoice, speed, cap, engine, lang, text));
-        }
-      }
       // 현재·예정 세그먼트 키와 일치하는 inflight 요청은 취소하지 않고 구식 성우/과거 키만 중단
-      for (const [k, ctrl] of Array.from(inflight.entries())) {
-        if (!wantedKeys.has(k)) {
-          try {
-            ctrl.abort();
-          } catch {
-            // 무시
-          }
-          inflight.delete(k);
-        }
-      }
+      abortStaleInflightForTime(curTime);
       schedulePrefetch(curTime);
     }
 
@@ -2585,6 +2664,7 @@
         void ensureWarmup();
         tick();
       } else {
+        recentSeekPin = null;
         pausedResume = null;
         stopActivePlayback(true);
         abortAllInflight();
