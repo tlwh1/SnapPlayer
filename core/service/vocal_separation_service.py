@@ -140,8 +140,8 @@ class VocalSeparationService:
         ffmpeg_bin: str = "ffmpeg",
         ffprobe_bin: str = "ffprobe",
         max_cache_bytes: int = 512 * 1024 * 1024,
-        progressive_min_duration_sec: float = 45.0,
-        progressive_preview_sec: float = 18.0,
+        progressive_min_duration_sec: float = 24.0,
+        progressive_preview_sec: float = 14.0,
     ) -> None:
         self._registry = registry
         self._cache_dir = Path(cache_dir)
@@ -1003,26 +1003,99 @@ class VocalSeparationService:
                 rolling_enabled = (
                     partial_file is not None
                     and partial_file.is_file()
-                    and total_dur > max(90.0, self._progressive_preview_sec * 4.5)
+                    and total_dur > max(32.0, self._progressive_preview_sec * 1.6)
                 )
                 rolling_completed_full = False
                 if rolling_enabled and rolling_end > rolling_anchor_start:
                     span_schedule = (40.0, 60.0, 90.0)
                     step_idx = 2
+                    relocate_count = 0
                     rolling_failed = False
                     while rolling_end < total_dur - 0.5:
                         if _is_cancelled():
                             raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                         cur_pb, cur_sub_ahead = _read_live_playback_and_sub_ahead(rolling_anchor_start)
+                        # 사용자가 처리 범위 밖(뒤쪽 2초 이상 또는 앞쪽 8초 이상)으로 크게 스킵하면 현재 위치부터 즉시 선행 분리
+                        cursor_out_of_span = (
+                            run_async
+                            and relocate_count < 8
+                            and cur_pb < total_dur - 2.0
+                            and (cur_pb > rolling_end + 8.0 or cur_pb < rolling_anchor_start - 2.0)
+                        )
+                        if cursor_out_of_span:
+                            relocate_count += 1
+                            jump_start = max(0.0, cur_pb - 1.5)
+                            jump_span = max(18.0, self._progressive_preview_sec * 1.4)
+                            jump_end = min(total_dur, jump_start + jump_span)
+                            if total_dur - jump_end < 10.0:
+                                jump_end = total_dur
+                            jump_dur = max(1.0, jump_end - jump_start)
+                            jump_wav = stem_dir / f"_jump_{relocate_count}.wav"
+                            jump_dir = stem_dir / f"_jump_{relocate_count}"
+                            next_rev = job.revision + 1
+                            jump_partial = stem_dir / f"instrumental_partial_r{next_rev}{partial_file.suffix or '.m4a'}"
+                            try:
+                                with urgent_vocal_sep_activity():
+                                    jump_in = self._extract_stereo_source(
+                                        actual_src,
+                                        jump_wav,
+                                        start_sec=jump_start,
+                                        duration_sec=jump_dur,
+                                        cancel_check=_is_cancelled,
+                                    )
+                                    if _is_cancelled():
+                                        raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                                    jump_res = _run_adapter_with_progress(
+                                        jump_in,
+                                        jump_dir,
+                                        sub_stem_id=f"{stem_id}_j{relocate_count}",
+                                        pct_start=pct_cursor,
+                                        pct_end=min(92.0, pct_cursor + 8.0),
+                                        label=f"스킵 위치 {int(round(jump_start))}초 AI 반주 우선 분리 중",
+                                        seg_offset_sec=jump_start,
+                                        prefer_wav=True,
+                                    )
+                                if _is_cancelled():
+                                    raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                                shutil.copyfile(jump_res.instrumental_path, jump_partial)
+                                old_partials.append(partial_file)
+                                partial_file = jump_partial
+                                rolling_anchor_start = jump_start
+                                rolling_end = jump_start + float(jump_res.duration_sec or jump_dur)
+                                pct_cursor = min(92.0, pct_cursor + 8.0)
+                                step_idx = 2
+                                with self._lock:
+                                    if _is_cancelled():
+                                        raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
+                                    job.status = "partial"
+                                    job.is_partial = True
+                                    job.revision = next_rev
+                                    job.ready_start_sec = rolling_anchor_start
+                                    job.ready_end_sec = rolling_end
+                                    job.progress_pct = max(job.progress_pct, pct_cursor)
+                                    job.stage_label = f"스킵 위치 AI 반주 재생 중 · 후속 확장"
+                                    job.partial_path = partial_file
+                                    job.updated_at = time.time()
+                                continue
+                            except VocalSeparationCancelled:
+                                raise
+                            except Exception as j_exc:
+                                logger.warning("스킵 위치 우선 BGM 분리 생략(순차 확장 유지): %s", j_exc)
+                            finally:
+                                shutil.rmtree(jump_dir, ignore_errors=True)
+                                try:
+                                    jump_wav.unlink(missing_ok=True)
+                                except OSError:
+                                    pass
                         bgm_ahead = rolling_end - cur_pb
-                        if run_async and bgm_ahead >= 32.0 and cur_sub_ahead is not None and cur_sub_ahead < 14.0:
-                            # 반주 여유(32초+)가 충분하고 실시간 자막 버퍼가 14초 미만이면 자막·번역에 GPU를 잠시 양보
-                            wait_deadline = time.monotonic() + 1.2
+                        if run_async and bgm_ahead >= 24.0 and cur_sub_ahead is not None and cur_sub_ahead < 12.0:
+                            # 반주 여유(24초+)가 충분하고 실시간 자막 버퍼가 12초 미만이면 자막·번역에 GPU를 잠시 양보
+                            wait_deadline = time.monotonic() + 1.0
                             while time.monotonic() < wait_deadline:
                                 if _is_cancelled():
                                     raise VocalSeparationCancelled("음원 분리 작업이 취소되었습니다.")
                                 cur_pb, cur_sub_ahead = _read_live_playback_and_sub_ahead(rolling_anchor_start)
-                                if (rolling_end - cur_pb) < 28.0 or cur_sub_ahead is None or cur_sub_ahead >= 14.0:
+                                if (rolling_end - cur_pb) < 20.0 or cur_sub_ahead is None or cur_sub_ahead >= 12.0:
                                     break
                                 time.sleep(0.15)
                             bgm_ahead = rolling_end - cur_pb

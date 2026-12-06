@@ -242,7 +242,8 @@
   }
 
   async function prepareHandoffPlayback(attempt, { video, audio, loadToken, requiresSubtitles = false }, shorts) {
-    const deadline = performance.now() + (requiresSubtitles ? 65000 : 12000);
+    // 영상·오디오 스트림 확보 즉시 전환하고(자막/더빙/보이스제거 완료까지 차단하지 않음), 백그라운드로 실시간 반영
+    const deadline = performance.now() + 18000;
     const sessionId = state.liveSessionId;
     const current = () => handoff === attempt && active && !attempt.controller.signal.aborted &&
       state.liveLoadToken === loadToken && watchVideoId(homeBrowser.url) === attempt.id &&
@@ -289,8 +290,6 @@
     let committed = false;
     let seekLead = 0.08;
     let previousSource = null;
-    let subtitleWaitStartedAt = 0;
-    let lastForwardSyncAt = 0;
     try {
       video.muted = true;
       if (audio) {
@@ -318,44 +317,15 @@
         if (audio) audio.playbackRate = sourceRate;
 
         const sampledAt = performance.now();
-        if (requiresSubtitles && previousSource && typeof notifyLiveSeekImmediate === "function") {
-          const expected = previousSource.seconds + (previousSource.playing
-            ? (sampledAt - previousSource.sampledAt) * previousSource.rate / 1000 : 0);
-          if (Math.abs(source.seconds - expected) > 2.5 && !hasHandoffSubtitles(source.seconds, video.duration)) {
-            notifyLiveSeekImmediate(source.seconds);
-            lastForwardSyncAt = sampledAt;
-          }
+        if (requiresSubtitles && typeof notifyLiveSeekImmediate === "function" &&
+            !hasHandoffSubtitles(source.seconds, video.duration)) {
+          const drifted = previousSource
+            ? Math.abs(source.seconds - (previousSource.seconds + (previousSource.playing
+                ? (sampledAt - previousSource.sampledAt) * previousSource.rate / 1000 : 0))) > 2.5
+            : Boolean(attempt.reusePlayer);
+          if (drifted) notifyLiveSeekImmediate(source.seconds);
         }
         previousSource = { ...source, sampledAt, rate: sourceRate };
-        if (requiresSubtitles && !hasHandoffSubtitles(source.seconds, video.duration)) {
-          if (!subtitleWaitStartedAt) subtitleWaitStartedAt = sampledAt;
-          // 유튜브가 정상 재생으로 초기 청크 구간을 앞질러 간 경우 5초마다 현재 위치로 서버 ASR 우선순위를 재정렬
-          if (
-            source.playing
-            && typeof notifyLiveSeekImmediate === "function"
-            && sampledAt - subtitleWaitStartedAt >= 5000
-            && sampledAt - lastForwardSyncAt >= 5000
-          ) {
-            const subTime = Math.max(0, source.seconds - (Number(state.liveSubtitleOffsetSec) || 0));
-            const maxCovered = (state.liveIntervals || []).reduce(
-              (acc, span) => Math.max(acc, Number(span?.end_sec || 0)),
-              -1
-            );
-            if (maxCovered >= 0 && subTime > maxCovered + 2.0) {
-              notifyLiveSeekImmediate(source.seconds);
-              lastForwardSyncAt = sampledAt;
-            }
-          }
-          if (!video.paused) video.pause();
-          if (audio && !audio.paused) audio.pause();
-          if (attempt.phase !== "subtitle") {
-            attempt.phase = "subtitle";
-            renderHomeBrowser();
-          }
-          await new Promise((resolve) => setTimeout(resolve, 200));
-          continue;
-        }
-        subtitleWaitStartedAt = 0;
         const position = Math.min(source.seconds + (source.playing ? seekLead * video.playbackRate : 0),
           Math.max(0, (video.duration || Infinity) - 0.03));
         const drift = source.seconds - video.currentTime;
@@ -388,10 +358,6 @@
           video.pause();
           if (audio) audio.pause();
         }
-        const subOkNow = !requiresSubtitles
-          || hasHandoffSubtitles(video.currentTime, video.duration)
-          || hasHandoffSubtitles(Math.max(0, video.currentTime - 1.5), video.duration);
-        if (!subOkNow) continue;
 
         // The child WebView pauses only if it still matches the running standby.
         if (attempt.phase !== "sync") {
@@ -411,17 +377,26 @@
           seekLead = Math.min(1.25, (performance.now() - sampledAt) / 1000);
           continue;
         }
-        const subOkCut = !requiresSubtitles
-          || hasHandoffSubtitles(video.currentTime, video.duration)
-          || hasHandoffSubtitles(Math.max(0, video.currentTime - 1.5), video.duration);
-        if ((source.playing && (video.paused || video.readyState < 3 || (audio && audio.readyState < 3))) || !subOkCut) {
+        if (source.playing && (video.paused || video.readyState < 3 || (audio && audio.readyState < 3))) {
           if (cutover.playing) await sendPlaybackCommand("resume", { id: attempt.id });
           continue;
         }
 
         committed = true;
         handoff = null;
-        state.liveHandoffAudio = { phase: "original", positionSec: video.currentTime, firstDubComplete: false };
+        const subReadyAtCut = !requiresSubtitles
+          || hasHandoffSubtitles(video.currentTime, video.duration)
+          || hasHandoffSubtitles(Math.max(0, video.currentTime - 1.5), video.duration);
+        state.liveHandoffAudio = {
+          phase: "original",
+          positionSec: video.currentTime,
+          firstDubComplete: false,
+          vocalSuppressionLatched: false,
+          subReadyAtCut,
+          ytCaptionsOn: Boolean(cutover.captionsOn ?? source.captionsOn),
+          ytCaptionTrack: cutover.captionTrack || source.captionTrack || null,
+          ytAudioTrack: cutover.audioTrack || source.audioTrack || null,
+        };
         video.playbackRate = sourceRate;
         video.muted = Boolean(originalMuted || cutover.muted);
         if (audio) {

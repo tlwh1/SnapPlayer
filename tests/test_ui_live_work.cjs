@@ -3396,6 +3396,25 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
     assert.equal(started, !useOfficial);
     if (useOfficial) assert.equal(state.liveSessionId, null);
   }
+
+  // YouTube에서 원어 자막("en") 또는 한국어 자막("ko")을 켜고 이어보기한 경우 세팅을 자동 계승
+  getEl("playerPreferSubtitles").checked = false;
+  await ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSubEnHint", {
+    forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, skipNativeDubPrompt: true,
+    youtubePlayback: { seconds: 15.0, playing: true, captionsOn: true, captionTrack: { languageCode: "en" } },
+    signal: new AbortController().signal,
+    prepareYoutubeHandoff: async () => ({ seconds: 15.0, playing: true }),
+  });
+  assert.equal(sessionCalls.at(-1).source_lang, "en");
+
+  await ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSubKoHint", {
+    forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, skipNativeDubPrompt: true,
+    youtubePlayback: { seconds: 15.0, playing: true, captionsOn: true, captionTrack: { languageCode: "ko" } },
+    signal: new AbortController().signal,
+    prepareYoutubeHandoff: async () => ({ seconds: 15.0, playing: true }),
+  });
+  assert.equal(sessionCalls.at(-1).prefer_target_subtitle, true);
+  assert.equal(sessionCalls.at(-1).skip_saved_restore, true);
 });
 
 test("전체화면 HUD 내 키보드 초점(Tab/:focus-visible) 유지 시 숨김 타이머가 HUD를 숨기지 않는다", () => {
@@ -4013,5 +4032,64 @@ test("rebuildLiveTranscript defers scroll while panel is hidden and syncLiveTran
   assert.equal(scrollCalls.length, 1);
   assert.equal(scrollCalls[0].behavior, "auto");
   assert.ok(scrollCalls[0].top > 600, `expected scrollTop centered near card #10, got ${scrollCalls[0].top}`);
+});
+
+test("handoff vocal suppression stays off in original phase, engages immediately on first dub cue, and stays latched if stem pauses", () => {
+  let stemActiveNow = false;
+  let capturedOpts = null;
+  const { ctx, state } = bootUiRuntime();
+  ctx.window.SubstreamTtsDubber = {
+    createTtsDubber(opts) {
+      capturedOpts = opts;
+      return {
+        isEnabled: () => true,
+        setEnabled() {},
+        updateConfig() {},
+        syncMediaRouting() {},
+        resetMedia() {},
+        destroy() {},
+      };
+    },
+  };
+  ctx.window.SnapPlayerBgmPreserver = {
+    createBgmPreserver() {
+      return {
+        isEnabled: () => true,
+        isActive: () => stemActiveNow,
+        getProgressInfo: () => ({ phase: stemActiveNow ? "partial" : "separating", progressPct: 25 }),
+        setEnabled() {},
+        syncState() {},
+        syncPlayback() {},
+        resetMedia() {},
+      };
+    },
+  };
+  const getEl = (id) => ctx.document.getElementById(id);
+  getEl("liveTtsEnabled").checked = true;
+  vm.runInContext("liveTtsDubber = null; liveBgmPreserver = null;", ctx);
+  ctx.ensureTtsDubber();
+  ctx.ensureBgmPreserver();
+  assert.ok(capturedOpts);
+
+  // 1) 핸드오프 직후 original(유튜브/원어 청취) 단계에서는 보컬 억제가 꺼져 있음
+  state.liveHandoffAudio = {
+    phase: "original",
+    positionSec: 45,
+    firstDubComplete: false,
+    vocalSuppressionLatched: false,
+  };
+  assert.equal(capturedOpts.isRealtimeVocalCancelActive(), false);
+
+  // 2) 첫 더빙 발화가 시작되면 즉시 phase='dubbing', vocalSuppressionLatched=true 되어 실시간 보컬 억제 필터 즉시 가동
+  capturedOpts.onCueAudioStart();
+  assert.equal(state.liveHandoffAudio.phase, "dubbing");
+  assert.equal(state.liveHandoffAudio.vocalSuppressionLatched, true);
+  assert.equal(capturedOpts.isRealtimeVocalCancelActive(), true);
+
+  // 3) AI 스템 활성화 -> phase 전환 후 스킵 등으로 AI 스템이 일시 비활성화되어도 실시간 보컬 억제가 즉시 인계되어 꺼지지 않음
+  stemActiveNow = true;
+  assert.equal(capturedOpts.isRealtimeVocalCancelActive(), false);
+  stemActiveNow = false;
+  assert.equal(capturedOpts.isRealtimeVocalCancelActive(), true);
 });
 

@@ -74,6 +74,7 @@
     let syncTimer = null;
     let destroyed = false;
     let lastSeekAtMs = 0;
+    let lastForcedPollAtMs = 0;
     let startingInFlightKey = "";
 
     function bindAudioReadiness(element) {
@@ -271,6 +272,17 @@
             stemActive = false;
           }
           routeStem(false, true);
+          // 스킵/경계 이탈 시 백엔드 커서 추적 분리 가속을 위해 즉시 상태 폴링 예약
+          if (readyIsPartial && activeStemId && activeKey && pollTimer) {
+            const nowPollMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+            if (nowPollMs - lastForcedPollAtMs >= 280) {
+              lastForcedPollAtMs = nowPollMs;
+              clearTimeout(pollTimer);
+              const snapStemId = activeStemId;
+              const snapKey = activeKey;
+              pollTimer = setTimeout(() => pollJob(snapStemId, snapKey), 50);
+            }
+          }
           return;
         }
         if (!stemActive) {
@@ -555,7 +567,9 @@
             onStatus(buildStatusPayload());
           }
           const nearEdge =
-            readyEndSec > 0 && Number.isFinite(curPb) && readyEndSec - curPb <= 6.0;
+            readyEndSec > 0 &&
+            Number.isFinite(curPb) &&
+            (readyEndSec - curPb <= 8.0 || curPb < readyStartSec || curPb > readyEndSec);
           pollTimer = setTimeout(() => pollJob(stemId, key), nearEdge ? POLL_FAST_MS : POLL_INTERVAL_MS);
           return;
         }

@@ -461,7 +461,6 @@
       let resolvedPath = cleanPath;
       let mediaMeta = null;
       let startSessionOpts = null;
-      let cutover = null;
       let shouldAutoPlayAfterNative = false;
       try {
         if (isYtTarget) {
@@ -665,7 +664,7 @@
           }
         } else {
           state.livePlaybackToken = (state.livePlaybackToken || 0) + 1;
-          attachLiveVideo(resolvedPath, mediaMeta);
+          attachLiveVideo(resolvedPath, mediaMeta, opts.prepareYoutubeHandoff ? requestedStartSec : undefined);
           startSessionOpts = {
             mediaMeta,
             loadToken,
@@ -690,38 +689,93 @@
               : {}),
           };
         }
-        if (opts.prepareYoutubeHandoff) {
-          cutover = await opts.prepareYoutubeHandoff({
-            video: el("liveVideo"),
-            audio: state.livePairedAudioActive ? el("livePairedAudio") : null,
-            loadToken,
-          });
-          if (loadToken !== state.liveLoadToken) return false;
-          hideYouTubeBootOverlay();
-          if (!cutover) return false;
-        }
       } finally {
         if (loadToken === state.liveLoadToken) {
           state.liveResolving = false;
           syncPlayerWorkAction();
         }
       }
-      if (loadToken !== state.liveLoadToken || !startSessionOpts) return;
+      if (loadToken !== state.liveLoadToken || !startSessionOpts || opts.signal?.aborted) return;
+
+      if (opts.prepareYoutubeHandoff) {
+        const requiresSubtitles = Boolean((el("liveOverlayEnabled")?.checked ?? true) || el("liveTtsEnabled")?.checked);
+        const ytPlayback = opts.youtubePlayback || null;
+        const targetBase = resolveYoutubeTargetLangBase(mediaMeta);
+        const ytCapLang = String(ytPlayback?.captionTrack?.languageCode || "").split("-")[0].trim().toLowerCase();
+        const ytAudioLang = String(ytPlayback?.audioTrack?.languageCode || "").split("-")[0].trim().toLowerCase();
+        const ytWatchedTargetSub = Boolean(ytPlayback?.captionsOn && ytCapLang && ytCapLang === targetBase);
+        const ytWatchedSourceSub = Boolean(ytPlayback?.captionsOn && ytCapLang && ytCapLang !== targetBase);
+        const matchedOfficialSub = findMatchingYoutubeOfficialSub(mediaMeta);
+        const matchedAutoTargetSub = ytWatchedTargetSub ? findMatchingYoutubeAutoTargetSub(mediaMeta) : null;
+        const useOfficialSubtitle = Boolean(
+          (el("playerPreferSubtitles")?.checked || ytWatchedTargetSub) &&
+          (matchedOfficialSub || matchedAutoTargetSub) &&
+          !mediaMeta?.saved_state?.has_user_edits
+        );
+        const ttsOn = Boolean(el("liveTtsEnabled")?.checked);
+        const matchedYtDub = (!ttsOn && ytAudioLang && ytAudioLang === targetBase)
+          ? findMatchingYoutubeDubTrack(mediaMeta)
+          : null;
+        if (matchedYtDub) {
+          activateYoutubeNativeDubPlayback(resolvedPath, mediaMeta, matchedYtDub, {
+            skipPlay: true,
+            loadToken,
+          });
+        }
+        state.liveHandoffAudio = { phase: "staging", positionSec: null, firstDubComplete: false, vocalSuppressionLatched: false };
+        const started = await startLiveSession({
+          ...startSessionOpts,
+          youtubePlayback: opts.youtubePlayback,
+          stageYoutubeHandoff: true,
+          handoffSignal: opts.signal,
+          ...(matchedYtDub ? { preserveNativeDubAudio: true } : {}),
+          ...(ytWatchedSourceSub && !startSessionOpts.sourceLangOverride ? { sourceLangOverride: ytCapLang } : {}),
+          ...(requiresSubtitles ? {} : { skipModelReadyCheck: true }),
+          ...(useOfficialSubtitle ? {
+            sourceOverride: "sidecar",
+            preferTargetSubtitle: true,
+            allowAutoCaptions: Boolean(matchedAutoTargetSub && !matchedOfficialSub),
+            skipSavedRestore: true,
+          } : {}),
+        });
+        if ((!started && requiresSubtitles) || loadToken !== state.liveLoadToken) {
+          if (loadToken === state.liveLoadToken) {
+            state.liveHandoffAudio = null;
+            hideYouTubeBootOverlay();
+          }
+          return false;
+        }
+        const sessionId = state.liveSessionId;
+        let cutover = null;
+        try {
+          if (!opts.signal?.aborted) {
+            cutover = await opts.prepareYoutubeHandoff({
+              video: el("liveVideo"),
+              audio: state.livePairedAudioActive ? el("livePairedAudio") : null,
+              loadToken,
+              requiresSubtitles,
+            });
+          }
+          return Boolean(cutover);
+        } finally {
+          if (loadToken === state.liveLoadToken) {
+            hideYouTubeBootOverlay();
+            if (!cutover) {
+              state.liveHandoffAudio = null;
+              if (sessionId && state.liveSessionId === sessionId) await stopLiveSession(true);
+            }
+          }
+        }
+      }
 
       const started = await startLiveSession({
         ...startSessionOpts,
-        youtubePlayback: cutover || opts.youtubePlayback,
-        ...(cutover ? {
-          playbackAlreadyStarted: true,
-          ...(mediaMeta?.saved_state?.has_saved || !findMatchingYoutubeOfficialSub(mediaMeta)
-            ? {} : { sourceOverride: "sidecar", preferTargetSubtitle: true }),
-        } : {}),
+        youtubePlayback: opts.youtubePlayback,
       });
       if (shouldAutoPlayAfterNative && !opts.youtubePlayback && loadToken === state.liveLoadToken) {
         el("liveVideo")?.play().catch(() => {});
       }
-      // Subtitle setup can fail after the media has already been handed off.
-      return cutover ? true : started;
+      return started;
     }
 
     return {

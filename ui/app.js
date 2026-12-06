@@ -6488,24 +6488,37 @@ function ensureTtsDubber() {
     getPairedAudio: () => el("livePairedAudio"),
     isPairedAudioActive: () => Boolean(state.livePairedAudioActive),
     isBgmStemActive: () => Boolean(liveBgmPreserver?.isActive?.()),
-    isRealtimeVocalCancelActive: () =>
-      Boolean(
-        liveBgmPreserver?.isEnabled?.() &&
-          (liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked) &&
-          !state.liveHandoffAudio && !state.liveHandoffPreload &&
-          !liveBgmPreserver?.isActive?.()
-      ),
+    isRealtimeVocalCancelActive: () => {
+      if (state.liveHandoffPreload) return false;
+      if (!liveBgmPreserver?.isEnabled?.()) return false;
+      const ttsOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
+      if (!ttsOn || liveBgmPreserver?.isActive?.()) return false;
+      const handoffAudio = state.liveHandoffAudio;
+      if (handoffAudio && handoffAudio.phase === "original" && !handoffAudio.vocalSuppressionLatched) {
+        return false;
+      }
+      return true;
+    },
     getSegments: () => state.liveSegments || [],
     getPlaybackFloor: () => state.liveHandoffAudio?.phase === "original" ? state.liveHandoffAudio.positionSec + 0.22 : null,
     isPlaybackStaged: () => Boolean(state.liveHandoffPreload || state.liveHandoffAudio?.phase === "staging"),
     onCueAudioStart: () => {
-      if (state.liveHandoffAudio?.phase === "original") state.liveHandoffAudio.phase = "dubbing";
+      const handoffAudio = state.liveHandoffAudio;
+      if (!handoffAudio) return;
+      handoffAudio.vocalSuppressionLatched = true;
+      if (handoffAudio.phase === "original") handoffAudio.phase = "dubbing";
+      syncVideoInternalAudioRouting();
+      liveBgmPreserver?.syncPlayback?.();
+      syncPreserveBgmControls();
     },
     onCueAudioEnd: () => {
       const handoffAudio = state.liveHandoffAudio;
-      if (handoffAudio?.phase !== "dubbing") return;
+      if (!handoffAudio) return;
       handoffAudio.firstDubComplete = true;
+      handoffAudio.vocalSuppressionLatched = true;
+      if (handoffAudio.phase === "original") handoffAudio.phase = "dubbing";
       liveBgmPreserver?.syncPlayback();
+      syncVideoInternalAudioRouting();
     },
     getSegmentsRevision: () => liveDubbingRevision,
     getSubtitleOffsetSec: () => Number(state.liveSubtitleOffsetSec || 0),
@@ -6638,7 +6651,15 @@ function syncPreserveBgmControls() {
   const ttsOn = Boolean(liveTtsDubber?.isEnabled?.() ?? el("liveTtsEnabled")?.checked);
   const info = bgmCtrl?.getProgressInfo?.() || liveBgmProgressInfo || {};
   const phase = String(info.phase || liveBgmPhase || "idle");
-  const keepOriginal = Boolean(state.liveHandoffAudio && wanted && ttsOn && state.liveVideoPath && !active);
+  const keepOriginal = Boolean(
+    state.liveHandoffAudio &&
+      state.liveHandoffAudio.phase === "original" &&
+      !state.liveHandoffAudio.vocalSuppressionLatched &&
+      wanted &&
+      ttsOn &&
+      state.liveVideoPath &&
+      !active
+  );
   const dryAudioLabel = phase === "error"
     ? _tr("bgm.separationFailed", "보컬 제거 실패")
     : _tr("bgm.waitingForSeparation", "보컬 제거 대기");
@@ -6771,7 +6792,11 @@ function ensureBgmPreserver() {
     getSessionId: () => state.liveSessionId || "",
     getVideoPath: () => state.liveVideoPath || el("playerVideoPath")?.value || "",
     isTtsEnabled: () => Boolean(liveTtsDubber?.isEnabled?.()),
-    canRouteStem: () => !state.liveHandoffPreload && (!state.liveHandoffAudio || Boolean(state.liveHandoffAudio.firstDubComplete)),
+    canRouteStem: () =>
+      !state.liveHandoffPreload &&
+      (!state.liveHandoffAudio ||
+        state.liveHandoffAudio.phase !== "original" ||
+        Boolean(state.liveHandoffAudio.vocalSuppressionLatched || state.liveHandoffAudio.firstDubComplete)),
     setStemOutput: (element, audible, immediate) => Boolean(liveTtsDubber?.setStemOutput?.(element, audible, immediate)),
     onStatus: (info) => {
       if (!info) return;
@@ -6797,7 +6822,7 @@ function ensureBgmPreserver() {
     },
     onRestoreRouting: () => {
       const handoffAudio = state.liveHandoffAudio;
-      if (handoffAudio?.firstDubComplete) {
+      if (handoffAudio && (handoffAudio.phase !== "original" || handoffAudio.vocalSuppressionLatched)) {
         handoffAudio.phase = liveBgmPreserver?.isActive() ? "instrumental" : "dubbing";
       }
       syncVideoInternalAudioRouting();

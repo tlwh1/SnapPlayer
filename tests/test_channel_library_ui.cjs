@@ -85,7 +85,7 @@ function makeNode(tagName, id = "") {
   return node;
 }
 
-function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, stateOverride = null, resolveMetadata, targetBuffer = () => 5 } = {}) {
+function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, stateOverride = null, resolveMetadata, targetBuffer = () => 5, extraSandbox = null } = {}) {
   const storeMap = new Map(Object.entries(initialStorage || {}));
   const elementsById = new Map();
   const playedPaths = [];
@@ -243,6 +243,7 @@ function loadInlineYoutubeHarness({ pywebviewApi = null, initialStorage = null, 
       playedPaths.push({ url, snapshot: { ...cut } });
       return true;
     },
+    ...(extraSandbox || {}),
   };
 
   const code = fs.readFileSync(path.join(__dirname, "..", "ui", "modules", "channel-library.js"), "utf8");
@@ -552,15 +553,19 @@ test("a moving standby keeps YouTube visible until there is playback buffer beyo
   assert.equal(commands.at(-1), "capture");
 });
 
-test("returning to a prepared player waits for subtitle coverage at the actual YouTube position", async () => {
+test("returning to a prepared player triggers seek subtitles and cuts over without blocking on subtitle coverage", async () => {
   const id = "abc12345678";
   const url = `https://www.youtube.com/watch?v=${id}`;
   const commands = [];
+  const seekedPositions = [];
   const h = loadInlineYoutubeHarness({
     stateOverride: {
       liveVideoPath: url, liveSessionId: "existing", liveLoadToken: 1,
       liveSegments: [{ start_sec: 1, end_sec: 3, translated_text: "이전 구간 자막" }],
       liveIntervals: [{ start_sec: 0, end_sec: 5 }],
+    },
+    extraSandbox: {
+      notifyLiveSeekImmediate: (sec) => { seekedPositions.push(sec); },
     },
     pywebviewApi: {
       async sync_youtube_home_browser() { return { ready: true, url }; },
@@ -576,19 +581,14 @@ test("returning to a prepared player waits for subtitle coverage at the actual Y
   h.liveVideo.playbackRate = 1;
   h.sandboxWindow.__snapYoutubeHome.enter();
   h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
-  const opening = h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), true);
-  assert.ok(!commands.includes("capture"));
-  assert.match(h.homeTipEl.textContent, /현재 구간 자막 준비 중/);
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
 
-  // Completed coverage with no cue at exactly 11s is a valid silent gap.
-  h.state.liveIntervals = [{ start_sec: 10, end_sec: 14 }];
-  await opening;
+  // 자막 커버리지(11초)가 아직 없더라도 영상 위치 동기화 후 즉시 전환하고 백그라운드 시크 우선 요청을 보냄
   assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
   assert.equal(commands.at(-1), "capture");
   assert.equal(h.liveVideo.currentTime, 11);
   assert.equal(h.liveVideo.paused, true);
+  assert.ok(seekedPositions.some((p) => Math.abs(p - 11) < 0.05));
 });
 
 test("an unsuccessful YouTube restore returns to the previously playing SnapPlayer video", async () => {
@@ -671,7 +671,10 @@ test("injected YouTube playback reads only the active content video and confirms
   assert.equal(video.paused, false);
   assert.equal(playback("capture", { id, expectedSeconds: 122, playing: true }), null);
   assert.equal(video.paused, false);
-  assert.deepEqual({ ...playback("capture", { id }) }, { id, seconds: 123.45, playing: true });
+  assert.deepEqual(
+    { ...playback("capture", { id }) },
+    { id, seconds: 123.45, playing: true, captionsOn: false, captionTrack: null, audioTrack: null }
+  );
   assert.equal(video.paused, true);
   assert.equal(playback("restore", { id, seconds: 95.25, playing: false, requestId: "paused" }), true);
   assert.equal(video.currentTime, 95.25);
@@ -704,7 +707,10 @@ test("injected YouTube playback reads only the active content video and confirms
     querySelector: () => item,
   }));
   assert.equal(playback("capture", { id: "other123456" }), null);
-  assert.deepEqual({ ...playback("capture", { id }) }, { id, seconds: 3.25, playing: true });
+  assert.deepEqual(
+    { ...playback("capture", { id }) },
+    { id, seconds: 3.25, playing: true, captionsOn: false, captionTrack: null, audioTrack: null }
+  );
   assert.equal(adjacent.paused, false);
 });
 

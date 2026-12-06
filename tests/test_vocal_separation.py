@@ -995,3 +995,75 @@ def test_urgent_vocal_sep_priority_and_rolling_r2_clamping(tmp_path: Path) -> No
     assert r2_items, f"_r2 청크가 호출되어야 합니다: {seen_calls}"
     # 20s 청크 + 0.35s overlap ≈ 20.35s (기존 40.35s 대비 절반 분할)
     assert r2_items[0] <= 21.5, f"긴급 BGM 시 _r2는 20초 상한이어야 합니다: {r2_items[0]}"
+
+
+def test_vocal_separation_relocates_cursor_immediately_on_forward_seek(tmp_path: Path) -> None:
+    """재생 커서가 처리 윈도우 밖으로 크게 스킵하면 중간 구간을 다 기다리지 않고 즉시 스킵 위치 스템을 분리합니다."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not available")
+    import subprocess
+    import threading
+
+    long_wav = tmp_path / "long_150s.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "150", str(long_wav)],
+        check=True,
+    )
+    sep_order: list[str] = []
+    first_partial_seen = threading.Event()
+    cur_playback = [2.0]
+
+    class _JumpAdapter:
+        backend_id = "htdemucs"
+
+        def is_available(self) -> bool:
+            return True
+
+        def separate(self, inp: Path, out_dir: Path, *, stem_id: str, cancel_check=None, progress_callback=None) -> VocalSeparationResult:
+            sep_order.append(stem_id)
+            with wave.open(str(inp), "rb") as wf:
+                dur = float(wf.getnframes()) / float(max(1, wf.getframerate()))
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_wav = out_dir / "instrumental.wav"
+            shutil.copyfile(inp, out_wav)
+            if stem_id.endswith("_p1"):
+                cur_playback[0] = 95.0  # 1단계 완료 시점에 사용자가 95초로 크게 스킵한 상황 모사
+                first_partial_seen.set()
+            return VocalSeparationResult(
+                stem_id=stem_id,
+                instrumental_path=out_wav,
+                vocals_path=None,
+                backend_id="htdemucs",
+                model_name="htdemucs",
+                duration_sec=dur,
+                cached=False,
+            )
+
+    reg = VocalSeparatorRegistry(model_dir=tmp_path / "models_jump")
+    reg.get = lambda _backend="auto": _JumpAdapter()  # type: ignore[method-assign]
+    svc = VocalSeparationService(
+        registry=reg,
+        cache_dir=tmp_path / "stems_jump",
+        progressive_min_duration_sec=24.0,
+        progressive_preview_sec=14.0,
+    )
+    started = svc.start_separation(
+        media_source=long_wav,
+        media_identity="long_150s_jump",
+        backend="auto",
+        run_async=True,
+        live_status_fn=lambda: (cur_playback[0], 30.0),
+    )
+    deadline = time.monotonic() + 12.0
+    final_st = None
+    while time.monotonic() < deadline:
+        final_st = svc.get_status(started["stem_id"])
+        if final_st and final_st["status"] == "completed":
+            break
+        time.sleep(0.05)
+
+    assert final_st is not None and final_st["status"] == "completed"
+    assert sep_order[0].endswith("_p1")
+    # 중간 구간(_r2)을 순차 분리하기 전에 스킵 위치(_j1)를 2번째로 즉시 분리해야 함
+    assert sep_order[1].endswith("_j1"), f"expected immediate _j1 after _p1, got {sep_order}"
+    assert sep_order[-1].endswith("_head")
