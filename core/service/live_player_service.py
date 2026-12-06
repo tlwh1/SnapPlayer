@@ -232,6 +232,7 @@ class LivePlayerSession:
         preloaded_source_kind: str = "",
         preloaded_source_label: str = "",
         preloaded_restore_state: Optional[SavedSessionState] = None,
+        domain_memory_service: Optional[Any] = None,
     ) -> None:
         self.session_id = session_id
         self.options = options
@@ -241,6 +242,9 @@ class LivePlayerSession:
         self._translator_registry = translator_registry
         self._cache = cache_repo
         self._state_repo = state_repo
+        self._domain_memory = domain_memory_service
+        self._domain_memory_matched: bool = False
+        self._domain_memory_prewarmed_key: str = ""
         self._state_key = build_live_state_key(options, settings) if state_repo is not None else ""
 
         self._cond = threading.Condition()
@@ -381,6 +385,64 @@ class LivePlayerSession:
             self._restore_saved_state()
         if self._locked_source_lang:
             self._lang_lock_tracker.force_lock(self._locked_source_lang)
+        self.prewarm_from_domain_memory()
+
+    def prewarm_from_domain_memory(self, sample_lines: Sequence[str] = ()) -> bool:
+        """유사 과거 영상에서 검증된 주제·다의어·핵심 용어를 Chunk 0 전에 즉시(~0.5ms) 예열합니다."""
+        dm = getattr(self, "_domain_memory", None)
+        if dm is None:
+            return False
+        src_lang = self.detected_language
+        if not src_lang or src_lang in ("auto", "mixed"):
+            src_lang = str(getattr(self.options, "media_language_hint", "") or "").strip().lower()
+        tgt_lang = self._effective_target_lang(src_lang)
+        if not src_lang or src_lang in ("auto", "mixed") or not tgt_lang:
+            return False
+        key = f"{src_lang}|{tgt_lang}|{bool(sample_lines)}"
+        if self._domain_memory_prewarmed_key == key and self._domain_memory_matched:
+            return True
+        self._domain_memory_prewarmed_key = key
+        try:
+            match = dm.lookup_similar(
+                title=str(getattr(self.options, "media_title", "") or ""),
+                media_context=str(getattr(self.options, "media_context", "") or ""),
+                sample_lines=sample_lines,
+                source_lang=src_lang,
+                target_lang=tgt_lang,
+            )
+        except Exception as exc:
+            logger.debug("유사 영상 도메인 메모리 조회 생략: %s", exc)
+            return False
+        if match is None:
+            return False
+
+        with self._auto_glossary_lock:
+            if not self._topic_premise and match.topic_premise:
+                self._topic_premise = match.topic_premise
+            if match.word_senses:
+                self._dynamic_word_senses = list(
+                    dict.fromkeys([*self._dynamic_word_senses, *match.word_senses])
+                )[:14]
+            if match.glossary_entries:
+                merged_gl, _ = merge_glossary_text(
+                    self._auto_glossary_text,
+                    list(match.glossary_entries),
+                    max_entries=24,
+                )
+                self._auto_glossary_text = merged_gl
+            if match.hotwords:
+                ex_hw = [h.strip() for h in self._auto_glossary_hotwords.split(",") if h.strip()]
+                self._auto_glossary_hotwords = ", ".join(list(dict.fromkeys([*ex_hw, *match.hotwords]))[:10])
+            self._domain_memory_matched = True
+        logger.info(
+            "유사 영상 스마트 지식 예열 적용 (%s · 유사도 %.2f · %s): 다의어 %d개, 용어 %d개",
+            self.session_id,
+            match.similarity,
+            ", ".join(match.matched_titles[:2]) or match.domain_id or "domain",
+            len(match.word_senses),
+            len(match.glossary_entries),
+        )
+        return True
 
     def _ensure_auto_register_resolved(
         self,
@@ -2402,10 +2464,13 @@ class LivePlayerSession:
         with self._cond:
             if self._is_stale(epoch_gen) or len(self._segments) < 3:
                 return
+            is_first_seed = self._auto_glossary_epoch != epoch_gen
             if self._adaptive_enabled:
                 adaptive_decision = self._evaluate_adaptive_policy_locked()
-                # 초반 1회 용어집 시딩은 STARTUP에서도 즉시 실행하고, 실제 재생 중 버퍼 부족(CAUTION+) 시에만 유예
-                if adaptive_decision.defer_background_enrichment and not adaptive_decision.startup_fast_path:
+                # 유사 영상 메모리가 아직 예열되지 않은 첫 시딩은 단편 영상에서도 누락되지 않게 1회 허용
+                if adaptive_decision.defer_background_enrichment and not (
+                    adaptive_decision.startup_fast_path or (is_first_seed and not self._domain_memory_matched and len(self._segments) >= 6)
+                ):
                     return
             seg_count = len(self._segments)
             with self._auto_glossary_lock:
@@ -2510,6 +2575,22 @@ class LivePlayerSession:
                 len(candidates),
                 ", ".join(candidates[:5]),
             )
+            dm = getattr(self, "_domain_memory", None)
+            if dm is not None and not self._is_stale(epoch_gen):
+                try:
+                    dm.record_session_knowledge(
+                        title=str(getattr(self.options, "media_title", "") or ""),
+                        media_context=str(getattr(self.options, "media_context", "") or ""),
+                        sample_lines=sample_lines,
+                        source_lang=src_lang or "en",
+                        target_lang=tgt_lang or "ko",
+                        topic_premise=guidance.topic_premise or self._topic_premise,
+                        word_senses=guidance.word_senses or self._dynamic_word_senses,
+                        glossary_entries=candidates,
+                        hotwords=hw_terms,
+                    )
+                except Exception as exc:
+                    logger.debug("유사 영상 도메인 메모리 축적 생략: %s", exc)
 
         t = threading.Thread(
             target=_worker,

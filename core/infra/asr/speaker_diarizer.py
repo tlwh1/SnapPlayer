@@ -891,7 +891,10 @@ class OnlineSpeakerClusterer:
             if confident_gender and gender_pred is not None:
                 same_gender_sims = [p for p in sims if p[2].gender == gender_pred.gender]
                 if same_gender_sims:
-                    best_eff, best_raw, best_item = max(same_gender_sims, key=lambda pair: pair[0])
+                    same_best = max(same_gender_sims, key=lambda pair: pair[0])
+                    # 초단편(<1.6s) 발화의 음높이 오탐만으로 이미 성문이 강하게 일치하는 주 화자를 반대 성별로 뒤집지 않도록 보호
+                    if dur >= 1.60 or best_raw < 0.72 or same_best[1] >= best_raw - 0.14:
+                        best_eff, best_raw, best_item = same_best
 
             gender_mismatch_with_best = bool(
                 confident_gender

@@ -93,7 +93,8 @@
     const joined = [];
     for (let i = 0; i < rows.length; i += 1) {
       let cur = rows[i];
-      if (!cur || !cur.source_text || !cur.translated_text || cur.dub_text ||
+      const curManualDub = Boolean(cur && cur.dub_text && !cur.dub_text_auto);
+      if (!cur || !cur.source_text || !cur.translated_text || curManualDub ||
           normalizeTtsLang(cur.target_lang) !== "ko") {
         joined.push(cur);
         continue;
@@ -103,17 +104,20 @@
       while (mergedCount < 2 && i + 1 < rows.length) {
         const next = rows[i + 1];
         const spkMismatch = (cur?.speaker || next?.speaker) && cur?.speaker !== next?.speaker;
+        const nextManualDub = Boolean(next && next.dub_text && !next.dub_text_auto);
         if (!next || spkMismatch ||
             cur.speaker_gender !== next.speaker_gender || cur.voice_id !== next.voice_id ||
             !next.source_text || !next.translated_text ||
-            next.dub_text || cur.source_lang !== next.source_lang ||
+            nextManualDub || cur.source_lang !== next.source_lang ||
             normalizeTtsLang(next.target_lang) !== "ko") {
           break;
         }
         const firstText = mergedCount === 0
-          ? resolveSegmentTtsText(rows, i)
+          ? (cur.dub_text_auto ? normalizeSegmentText(cur.translated_text) : resolveSegmentTtsText(rows, i))
           : normalizeSegmentText(cur.translated_text);
-        const nextText = resolveSegmentTtsText(rows, i + 1);
+        const nextText = next.dub_text_auto
+          ? normalizeSegmentText(next.translated_text)
+          : resolveSegmentTtsText(rows, i + 1);
         const firstStart = getSegmentSyncStart(cur, 0, false);
         const nextStart = getSegmentSyncStart(next, 0, false);
         const gap = nextStart - Number(cur.end_sec);
@@ -122,17 +126,23 @@
         const firstSource = normalizeSegmentText(cur.source_text);
         const nextSource = normalizeSegmentText(next.source_text);
         const nextDur = Math.max(0, Number(next.end_sec) - nextStart);
-        const isShortContFrag = nextDur <= 1.15 && nextSource.split(" ").length <= 4;
+        const isShortContFrag = nextDur <= 1.25 && nextSource.split(" ").length <= 4;
+        const koClauseEndRe = /[가-힣](?:는데|건데|던데|면서|며|고|서|면|지만|으나|니까|기에|도록|자면|거나|든지|거든|거든요|죠|보다|처럼|위해|대해|통해|안에|밖에|속에|에|의|을|를|은|는|이|가|로|으로|와|과)[,， ]*$/u;
+        const koCommaCont = /[,，]\s*$/u.test(firstText) && !/[.!?。！？…]["'”’」』)]*$/u.test(firstSource);
         const continuesClause = !/[.!?。！？…]["'”’」』)]*$/u.test(firstSource)
           && !/[.!?。！？…]["'”’」』)]*$/u.test(firstText)
-          && (/[가-힣](?:고|서|면|지만|는데|으며|니까|기에|에|의|을|를|은|는|로|는)[, ]*$/u.test(firstText)
+          && (koClauseEndRe.test(firstText)
+            || koCommaCont
             || /^[a-z]/u.test(nextSource)
             || isShortContFrag);
-        const maxSpan = mergedCount === 0 ? 5.5 : 6.4;
-        const maxChars = mergedCount === 0 ? 120 : 135;
+        const maxSpan = mergedCount === 0 ? 6.6 : 7.4;
+        const maxChars = mergedCount === 0 ? 150 : 165;
+        const maxGapAllowed = (koClauseEndRe.test(firstText) || koCommaCont)
+          ? 0.45
+          : 0.18;
         if (!continuesClause || !/[가-힣]/u.test(firstText) || !/[가-힣]/u.test(nextText) ||
             /^[[(（【]/u.test(firstText) || /^[[(（【]/u.test(nextText) ||
-            nextStart <= firstStart || !(gap >= -0.03 && gap <= 0.18) ||
+            nextStart <= firstStart || !(gap >= -0.03 && gap <= maxGapAllowed) ||
             !(Number(next.end_sec) > Number(cur.end_sec) && span >= 0.9 && span <= maxSpan) ||
             nextBoundary < Number(next.end_sec) - 0.03 || firstText.length + nextText.length > maxChars ||
             !mayJoin(cur, next)) {
@@ -148,6 +158,8 @@
           ...cur,
           source_text: `${firstSource} ${nextSource}`,
           translated_text: `${bridge} ${nextText}`,
+          dub_text: "",
+          dub_text_auto: false,
           end_sec: next.end_sec,
           dubbingContinuationIndex: contIndices[0],
           dubbingContinuationIndices: contIndices.slice(),

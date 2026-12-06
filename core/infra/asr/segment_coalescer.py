@@ -386,7 +386,13 @@ def _should_coalesce_pair(
         and len(c_txt.split()) <= 4
         and not ends_with_sentence_punct(c_txt)
     )
-    if (not is_cjk) and (not prev_done) and is_clean_comma_clause_split(p_txt, c_txt) and not is_short_unclosed_after_comma:
+    if (
+        (not is_cjk)
+        and (not prev_done)
+        and is_clean_comma_clause_split(p_txt, c_txt)
+        and not is_short_unclosed_after_comma
+        and (combined_len > 95 or new_span > 4.6)
+    ):
         return False
     dangling_en = (not is_cjk) and (last_token in EN_DANGLING_TAIL_WORDS or comma_tail)
     starts_conj_or_rel = (
@@ -586,6 +592,115 @@ def _try_carry_forward_sentence_tail(
     return new_prev, new_cur
 
 
+_EN_UNPUNCTUATED_TAIL_BREAK_RE = re.compile(
+    r"^(?P<head>.{24,})\s+"
+    r"(?P<tail>(?:,|;\s*|\b(?:and|or|but|so)\b)\s+"
+    r"(?:(?:in\s+this|in\s+that|for\s+an?|for\s+the|on\s+the|to\s+the|every|all\s+the|this|that)\s+)?"
+    r"[A-Za-z'’]+(?:\s+[A-Za-z'’]+){0,2}"
+    r"|(?:this\s+(?:is|video|part|method|system|point|way)|that\s+(?:video|part|system)|here\s+is|in\s+this\s+\w+|for\s+(?:an|a|the)\s+\w+|every\s+\w+|will\s+\w+|going\s+to\s+\w+|all\s+(?:the|your)|(?:and|or|but|so|because|that|which|where|when|while|if)\s+\w+(?:\s+\w+)?))$",
+    re.IGNORECASE,
+)
+
+
+def _try_carry_forward_dangling_tail(
+    prev: AsrSegment,
+    cur: AsrSegment,
+    *,
+    max_gap_sec: float,
+    max_duration_sec: float,
+    max_latin_chars: int,
+) -> Optional[tuple[AsrSegment, AsrSegment]]:
+    """구두점 없는 긴 영문 run-on 끝의 미완결 수식·접속 꼬리(1~4단어)를 후속 세그먼트로 이월합니다."""
+    p_txt = (prev.text or "").strip()
+    c_txt = (cur.text or "").strip()
+    if not p_txt or not c_txt or ends_with_sentence_punct(p_txt):
+        return None
+    if not _is_english_segment(prev) or (cur.language and not _is_english_segment(cur)):
+        return None
+    if _has_cjk_text(p_txt, prev.language) or _has_cjk_text(c_txt, cur.language):
+        return None
+    if prev.speaker and cur.speaker and prev.speaker != cur.speaker:
+        return None
+    if prev.speaker_gender and cur.speaker_gender and prev.speaker_gender != cur.speaker_gender:
+        return None
+    gap = float(cur.start_sec) - float(prev.end_sec)
+    if gap < -0.25 or gap > max(max_gap_sec, 0.35):
+        return None
+    # 합쳐도 허용 길이 안이면 이월 대신 일반 병합으로 처리
+    if len(p_txt) + 1 + len(c_txt) <= max(max_latin_chars, 124):
+        return None
+    if not c_txt[0].islower():
+        # 단 고유명사/인명 결합(this is jacob / clifford)은 첫 글자 무관 허용하지 않고 소문자이거나 trailing dangling일 때만
+        last_tok = p_txt.rstrip(".,!?;:\"' ").split()[-1].lower()
+        if last_tok not in EN_DANGLING_TAIL_WORDS and not p_txt.lower().endswith(("this is", "in this quick", "every great")):
+            return None
+
+    m = _EN_UNPUNCTUATED_TAIL_BREAK_RE.match(p_txt)
+    if not m:
+        return None
+    head = m.group("head").strip(" ,;:")
+    tail = m.group("tail").strip(" ,;:")
+    head_parts = head.split()
+    while len(head_parts) >= 5 and head_parts[-1].lower().strip(",;:") in {"and", "or", "but", "so", "because"} and len(tail.split()) < 5:
+        tail = f"{head_parts.pop()} {tail}"
+        head = " ".join(head_parts).strip(" ,;:")
+    if len(head.split()) < 4 or not tail or len(tail.split()) > 5:
+        return None
+    new_cur_text = f"{tail} {c_txt}".strip()
+    if len(new_cur_text) > max_latin_chars + 28:
+        return None
+
+    head_tok_cnt = len(head.split())
+    p_words = list(prev.words or [])
+    p_span = max(0.25, float(prev.end_sec) - float(prev.start_sec))
+    ratio = max(0.35, min(0.92, len(head) / float(len(head) + len(tail))))
+    split_t = round(float(prev.start_sec) + p_span * ratio, 3)
+    head_words: list[AsrWord] = []
+    tail_words: list[AsrWord] = []
+    if p_words and 0 < head_tok_cnt < len(p_words):
+        head_words = p_words[:head_tok_cnt]
+        tail_words = p_words[head_tok_cnt:]
+        split_t = round(float(tail_words[0].start_sec), 3)
+    elif p_words:
+        head_words = [w for w in p_words if 0.5 * (float(w.start_sec) + float(w.end_sec)) <= split_t]
+        tail_words = [w for w in p_words if 0.5 * (float(w.start_sec) + float(w.end_sec)) > split_t]
+        if tail_words:
+            split_t = round(float(tail_words[0].start_sec), 3)
+
+    if split_t <= float(prev.start_sec) + 0.15 or split_t >= float(cur.end_sec) - 0.15:
+        return None
+    new_prev = AsrSegment(
+        index=prev.index,
+        start_sec=prev.start_sec,
+        end_sec=max(round(prev.start_sec + 0.15, 3), min(split_t, round(float(cur.start_sec) - 0.02, 3))),
+        text=head,
+        language=prev.language,
+        avg_logprob=prev.avg_logprob,
+        no_speech_prob=prev.no_speech_prob,
+        words=head_words,
+        speaker=prev.speaker,
+        speaker_gender=prev.speaker_gender,
+        voice_id=prev.voice_id,
+        speech_onset_sec=getattr(prev, "speech_onset_sec", None),
+    )
+    new_cur = AsrSegment(
+        index=cur.index,
+        start_sec=split_t,
+        end_sec=cur.end_sec,
+        text=new_cur_text,
+        language=cur.language or prev.language,
+        avg_logprob=cur.avg_logprob,
+        no_speech_prob=cur.no_speech_prob,
+        words=tail_words + list(cur.words or []),
+        speaker=cur.speaker or prev.speaker,
+        speaker_gender=cur.speaker_gender or prev.speaker_gender,
+        voice_id=cur.voice_id or prev.voice_id,
+        speech_onset_sec=split_t,
+    )
+    return new_prev, new_cur
+    return new_prev, new_cur
+
+
 def is_stitch_orphan_segment(seg: AsrSegment) -> bool:
     """다음 절의 첫 어절이 VAD 이음매 무음 앞단에 고립된 고아 세그먼트인지 판별합니다."""
     txt = (seg.text or "").strip()
@@ -768,6 +883,18 @@ def coalesce_asr_segments(
         )
         if carried is not None:
             coalesced[-1], next_seg = carried
+            coalesced.append(next_seg)
+            continue
+
+        carried_dangling = _try_carry_forward_dangling_tail(
+            prev,
+            item,
+            max_gap_sec=max_gap_sec,
+            max_duration_sec=max_duration_sec,
+            max_latin_chars=max_latin_chars,
+        )
+        if carried_dangling is not None:
+            coalesced[-1], next_seg = carried_dangling
             coalesced.append(next_seg)
             continue
 

@@ -213,6 +213,7 @@ class AppSettings(BaseSettings):
     session_state_db_path: Path = Field(default=DATA_DIR / "session_states.db")
     summary_db_path: Path = Field(default=DATA_DIR / "summary_cache.db")
     chapter_db_path: Path = Field(default=DATA_DIR / "chapter_cache.db")
+    domain_memory_db_path: Path = Field(default=DATA_DIR / "domain_memory.db")
     runtime_prefs_path: Path = Field(default=DATA_DIR / "runtime_prefs.json")
     jobs_dir: Path = Field(default=DATA_DIR / "jobs")
     temp_dir: Path = Field(default=DATA_DIR / "tmp")
@@ -233,6 +234,7 @@ class AppSettings(BaseSettings):
             self.session_state_db_path.parent,
             self.summary_db_path.parent,
             self.chapter_db_path.parent,
+            self.domain_memory_db_path.parent,
             self.runtime_prefs_path.parent,
             self.jobs_dir,
             self.temp_dir,
@@ -265,11 +267,11 @@ ASR_PRESETS: dict[str, dict] = {
         "model": "Systran/faster-whisper-large-v3",
         "vad_filter": True,
         "vad_parameters": {
-            "threshold": 0.33,
-            "min_speech_duration_ms": 150,
-            "max_speech_duration_s": 6.0,
+            "threshold": 0.28,
+            "min_speech_duration_ms": 140,
+            "max_speech_duration_s": 15.0,
             "min_silence_duration_ms": 250,
-            "speech_pad_ms": 120,
+            "speech_pad_ms": 150,
         },
         "beam_size": 5,
         "condition_on_previous_text": False,

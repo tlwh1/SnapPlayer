@@ -335,6 +335,104 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                     on_detected_language(detected_lang, lang_prob)
 
                 idx = 1
+                last_emitted_end = 0.0
+                total_input_sec = (audio_input.size / 16000.0) if isinstance(audio_input, np.ndarray) else 0.0
+
+                def _yield_batched_gap_rescue(gap_start: float, gap_end: float) -> Iterator[AsrSegment]:
+                    """BatchedInferencePipeline이 건너뛴 유성 구간(>=1.5s)만 단일 스트림으로 초경량 복구합니다."""
+                    if (
+                        not isinstance(audio_input, np.ndarray)
+                        or audio_input.size == 0
+                        or speech_profile is None
+                        or speech_profile.vad_probs.size == 0
+                        or (cancel_check is not None and cancel_check())
+                    ):
+                        return
+                    total_sec = audio_input.size / 16000.0
+                    g0 = max(0.0, float(gap_start))
+                    g1 = min(total_sec, float(gap_end))
+                    if g1 - g0 < 1.15:
+                        return
+                    vhop = float(getattr(speech_profile, "vad_hop_sec", 0.032) or 0.032)
+                    ehop = float(getattr(speech_profile, "hop_sec", 0.01) or 0.01)
+                    i0 = max(0, int(round(g0 / vhop)))
+                    i1 = min(speech_profile.vad_probs.size, int(round(g1 / vhop)))
+                    if i1 <= i0:
+                        return
+                    voiced_mask = speech_profile.vad_probs[i0:i1] >= 0.42
+                    if float(np.count_nonzero(voiced_mask)) * vhop < 0.85:
+                        return
+                    e0 = max(0, int(round(g0 / ehop)))
+                    e1 = min(speech_profile.rms_env.size, int(round(g1 / ehop)))
+                    mean_rms = float(np.mean(speech_profile.rms_env[e0:e1])) if e1 > e0 else 0.0
+                    if mean_rms < max(0.010, float(speech_profile.noise_floor) * 2.5):
+                        return
+                    nz = np.flatnonzero(voiced_mask)
+                    sub_s = max(g0, (i0 + int(nz[0])) * vhop - 0.18)
+                    sub_e = min(g1, (i0 + int(nz[-1]) + 1) * vhop + 0.18)
+                    if sub_e - sub_s < 1.05:
+                        return
+                    slice_arr = audio_input[int(round(sub_s * 16000)) : int(round(sub_e * 16000))]
+                    if slice_arr.size < int(1.0 * 16000):
+                        return
+                    gap_kwargs: dict[str, Any] = {
+                        "language": effective_kwargs.get("language"),
+                        "beam_size": min(3, int(effective_kwargs.get("beam_size", 5) or 3)),
+                        "vad_filter": False,
+                        "word_timestamps": use_word_ts,
+                        "without_timestamps": False,
+                        "condition_on_previous_text": False,
+                        "no_speech_threshold": 0.75,
+                        "compression_ratio_threshold": float(effective_kwargs.get("compression_ratio_threshold", 2.0) or 2.0),
+                        "log_prob_threshold": float(effective_kwargs.get("log_prob_threshold", -1.0) or -1.0),
+                    }
+                    if initial_prompt:
+                        gap_kwargs["initial_prompt"] = initial_prompt
+                    try:
+                        rescued_iter, _ = curr_model.transcribe(slice_arr, **gap_kwargs)
+                    except Exception as exc:
+                        logger.debug("배치 유성 공백 복구 생략(%.2f~%.2fs): %s", sub_s, sub_e, exc)
+                        return
+                    nonlocal idx
+                    for rseg in rescued_iter:
+                        if cancel_check is not None and cancel_check():
+                            break
+                        rtxt = (rseg.text or "").replace("\ufffd", "").strip()
+                        if not rtxt or (options.enable_hallucination_filter and is_hallucinated_text(rtxt)):
+                            continue
+                        rs = sub_s + float(rseg.start)
+                        re_t = sub_s + float(rseg.end)
+                        if re_t <= g0 - 0.10 or rs >= g1 + 0.10:
+                            continue
+                        rwords = [
+                            AsrWord(
+                                text=w.text,
+                                start_sec=sub_s + float(w.start_sec),
+                                end_sec=sub_s + float(w.end_sec),
+                                probability=w.probability,
+                            )
+                            for w in self._aligned_words(getattr(rseg, "words", None) or [])
+                        ]
+                        t_s, t_e, t_w = _tighten_seg(max(sub_s, rs), min(sub_e, re_t), rtxt, rwords)
+                        r_lang = (
+                            infer_segment_source_lang(
+                                rtxt, segment_lang=norm_info_lang, chunk_source_lang="mixed", default=detected_lang
+                            )
+                            if is_mixed_source
+                            else detected_lang
+                        )
+                        yield AsrSegment(
+                            index=idx,
+                            start_sec=t_s,
+                            end_sec=t_e,
+                            text=rtxt,
+                            language=r_lang,
+                            avg_logprob=getattr(rseg, "avg_logprob", None),
+                            no_speech_prob=getattr(rseg, "no_speech_prob", None),
+                            words=t_w,
+                            speech_onset_sec=t_s,
+                        )
+                        idx += 1
                 for seg in segments_iter:
                     if cancel_check is not None and cancel_check():
                         logger.info("사용자 요청으로 ASR 스트림이 중단되었습니다.")
@@ -344,6 +442,12 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                         continue
                     if options.enable_hallucination_filter and is_hallucinated_text(text):
                         continue
+
+                    seg_start_est = float(seg.start)
+                    if use_batched and seg_start_est - last_emitted_end >= 1.35:
+                        for rec_seg in _yield_batched_gap_rescue(last_emitted_end + 0.14, seg_start_est - 0.12):
+                            last_emitted_end = max(last_emitted_end, float(rec_seg.end_sec))
+                            yield rec_seg
 
                     seg_lang = (
                         infer_segment_source_lang(
@@ -385,6 +489,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                             words=t_words,
                             speech_onset_sec=t_start,
                         )
+                        last_emitted_end = max(last_emitted_end, float(t_end))
                         idx += 1
                         continue
 
@@ -416,7 +521,13 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                             words=t_words,
                             speech_onset_sec=t_start,
                         )
+                        last_emitted_end = max(last_emitted_end, float(t_end))
                         idx += 1
+
+                if use_batched and total_input_sec - last_emitted_end >= 1.35:
+                    for rec_seg in _yield_batched_gap_rescue(last_emitted_end + 0.14, total_input_sec - 0.08):
+                        last_emitted_end = max(last_emitted_end, float(rec_seg.end_sec))
+                        yield rec_seg
 
             yielded_any = False
             try:

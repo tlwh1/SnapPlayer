@@ -197,6 +197,13 @@ def sanitize_extracted_glossary_entries(
         if rule is not None and rule[0].match(v):
             repaired.append(f"{left_clean}={rule[1]}")
             continue
+        if (
+            k in {"cycle", "combustion cycle", "engine cycle"}
+            and re.search(r"\b(?:rocket|propulsion|turbopump|preburner|spacecraft|spacex)\b", ctx_blob, re.IGNORECASE)
+            and "순환" in v
+        ):
+            repaired.append(f"{left_clean}={v.replace('연소 순환', '연소 사이클').replace('순환 과정', '작동 사이클').replace('순환', '사이클')}")
+            continue
         repaired.append(f"{left_clean}={v}")
     return repaired
 

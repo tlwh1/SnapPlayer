@@ -810,7 +810,7 @@ def enrich_segments_with_dub_text(
         )
         dub_cand = str(outcome.get("dub_text") or "").strip()
         if outcome.get("accepted") and dub_cand and dub_cand != flat_trn:
-            updated[pos] = replace(seg, dub_text=dub_cand)
+            updated[pos] = replace(seg, dub_text=dub_cand, dub_text_auto=True)
             changed_positions.append(pos)
     return updated, changed_positions
 

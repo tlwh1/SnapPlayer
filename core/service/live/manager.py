@@ -25,6 +25,7 @@ from core.domain.models import (
 from core.infra.asr.registry import AsrEngineRegistry
 from core.infra.ffmpeg_audio import FfmpegAudioExtractor
 from core.infra.media.youtube_resolver import sanitize_media_title
+from core.infra.repository.domain_memory_repo import SqliteDomainMemoryRepository
 from core.infra.repository.session_state_repo import SqliteSessionStateRepository, recent_media_key
 from core.infra.repository.sqlite_cache import SqliteTranslationCache
 from core.infra.subtitle.extractor import ExtractedSubtitles
@@ -33,6 +34,7 @@ from core.infra.subtitle.portable_backup import delete_substream_backup, load_su
 from core.infra.subtitle.writers import get_subtitle_writer
 from core.infra.translation.registry import TranslatorRegistry
 from core.logger import get_logger
+from core.service.domain_memory_service import DomainMemoryService
 from core.service.live.overlap_merger import (
     _has_corrupted_spaceless_korean,
     shift_segments_by_offset,
@@ -58,6 +60,7 @@ class LivePlayerManager:
         translator_registry: Optional[TranslatorRegistry] = None,
         cache_repo: Optional[TranslationCacheRepositoryInterface] = None,
         state_repo: Optional[SessionStateRepositoryInterface] = None,
+        domain_memory_service: Optional[DomainMemoryService] = None,
         session_cls: Optional[Callable[..., "LivePlayerSession"]] = None,
     ) -> None:
         self._settings = settings
@@ -75,6 +78,11 @@ class LivePlayerManager:
         )
         self._state_repo = state_repo or SqliteSessionStateRepository(
             settings.resolve_path(settings.session_state_db_path)
+        )
+        self._domain_memory = domain_memory_service or DomainMemoryService(
+            SqliteDomainMemoryRepository(
+                settings.resolve_path(getattr(settings, "domain_memory_db_path", Path("data/domain_memory.db")))
+            )
         )
         self._session_cls = session_cls
         self._lock = threading.Lock()
@@ -323,6 +331,11 @@ class LivePlayerManager:
         )
         if self._dub_duration_predictor is not None:
             session._dub_duration_predictor = self._dub_duration_predictor
+        if self._domain_memory is not None:
+            session._domain_memory = self._domain_memory
+            prewarm_fn = getattr(session, "prewarm_from_domain_memory", None)
+            if callable(prewarm_fn):
+                prewarm_fn()
         with self._lock:
             for existing in self._sessions.values():
                 if not existing.stop_flag:

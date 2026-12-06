@@ -220,14 +220,23 @@ class ChunkWordBoundaryCoordinator:
             ).kept_next
 
         if self.holdback_words:
+            # 직전 청크의 보류 구간보다 앞선 미발행 단어가 새 청크 오버랩에서 뒤늦게 복구된 경우 누락 없이 보존
+            hold_start = float(self.holdback_words[0].start_sec)
+            pre_holdback_words = [
+                w for w in cleaned_next if float(w.end_sec) <= hold_start - 0.15
+            ]
+            tail_candidates = [
+                w for w in cleaned_next if float(w.end_sec) > hold_start - 0.15
+            ]
             # 보류 꼬리는 아직 발행되지 않았으므로 Center-Crop(allow_trim_prev=True)으로 최적 봉합
-            final_words = self._stitcher.stitch(
+            stitched_tail = self._stitcher.stitch(
                 self.holdback_words,
-                cleaned_next,
+                tail_candidates,
                 allow_trim_prev=True,
                 boundary_sec=chunk_start,
                 language=eff_lang,
             ).merged
+            final_words = [*pre_holdback_words, *stitched_tail]
             self.holdback_words.clear()
         else:
             final_words = cleaned_next

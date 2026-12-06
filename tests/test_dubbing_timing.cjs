@@ -39,6 +39,12 @@ test("joined dubbing uses two source cues only across an unbroken same-speaker c
     {...next, dub_text: "사용자가 고친 문장"},
     {...next, target_lang: "ja"},
   ]) assert.deepEqual(joinKoreanDubbingCues([first, unsafe], () => true), [first, unsafe]);
+  // timing_fit 자동 축약(dub_text_auto=true) 큐는 미완결 절 병합을 차단하지 않고 원 번역으로 자연 결합
+  const autoFirst = {...first, translated_text: "이 영상은", dub_text: "이 영상,", dub_text_auto: true, source_text: "And if you watch,"};
+  const autoJoined = joinKoreanDubbingCues([autoFirst, next], () => true);
+  assert.equal(autoJoined.length, 1);
+  assert.equal(autoJoined[0].dub_text, "");
+  assert.equal(autoJoined[0].translated_text, "이 영상은 교육을 받은 적이 없었어요.");
   assert.deepEqual(joinKoreanDubbingCues([first, next], () => false), [first, next]);
 });
 

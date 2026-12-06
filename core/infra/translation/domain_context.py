@@ -130,7 +130,9 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
             r"vram|gpu|weights|gemini|claude|opus|sonnet|haiku|fable|anthropic|gpt|openai|"
             r"astra|cursor|antigravity|anti[\s\-]?gravity|mcp|nas|docker|context\d*|"
             r"hydrogen|carbon|neon|argon|model\s+card|lineup|flagship|three\.?js|three\s*js|"
-            r"artificial\s+analysis|diff|stack|api|backend|frontend|compiler|algorithm|neural|benchmark)\b",
+            r"artificial\s+analysis|diff|stack|api|backend|frontend|compiler|algorithm|neural|benchmark|"
+            r"database|databases|distributed\s+(?:sql|database|system)s?|sql|postgres\w*|cockroachdb|"
+            r"raft|consensus|acid|serializable|replica|replication|partition\w*|kv\s*store|leaseholder|range)\b",
             re.IGNORECASE,
         ),
         anchors=(
@@ -147,7 +149,13 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
             _anchor("latency", r"\blatency\b", "지연 시간/레이턴시"),
             _anchor("stack", r"\bstack\b", "스택/코드베이스"),
             _anchor("diff", r"\bdiffs?\b", "디프/변경 내역"),
-            _anchor("commit", r"\bcommits?\b", "커밋"),
+            _anchor("commit", r"\bcommits?\b", "커밋/트랜잭션 확정(NEVER '저지르다')"),
+            _anchor("node", r"\bnodes?\b", "노드(서버/분산 클러스터 구성원, NEVER '마디/매듭')"),
+            _anchor("range", r"\branges?\b", "레인지(데이터 파티션 구간, NEVER '산맥')"),
+            _anchor("partition", r"\bpartition(?:s|ed|ing)?\b", "파티션/데이터 분할(NEVER '칸막이')"),
+            _anchor("Raft", r"\braft\b", "Raft(합의 알고리즘, NEVER '뗏목')"),
+            _anchor("ACID", r"\b(?:acid|asset)\s+complian\w*|\bacid\s+transaction\w*", "ACID 준수 / ACID 트랜잭션(NEVER '자산 규정')"),
+            _anchor("log", r"\blogs?\b", "로그(기록, NEVER '통나무')"),
         ),
         style_hint_ko="Use natural Korean developer/AI terminology and transliterate AI model/codenames phonetically (제미나이, 네온, 하이드로젠, 카본, 아르곤, 오푸스, 앤트로픽, 안티그래비티).",
     ),
@@ -179,49 +187,68 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
         label_en="Finance, Markets & Business",
         label_ko="경제·금융·비즈니스",
         keywords_re=re.compile(
-            r"\b(?:finance|investing|investment|stock\s+market|bond|yield|inflation|"
-            r"federal\s+reserve|fed|interest\s+rate|margin|equity|portfolio|valuation|short\s+selling|dividend)\b",
+            r"\b(?:finance|investing|investment|stock\s+market|bond|bonds|yield|inflation|"
+            r"federal\s+reserve|fed|interest\s+rate|margin|equity|portfolio|valuation|short\s+selling|dividend|"
+            r"macroeconomics?|microeconomics?|econ|gdp|unemployment|scarcity|opportunity\s+cost|"
+            r"aggregate\s+(?:demand|supply)|monetary\s+policy|fiscal\s+policy|phillips\s+curve|"
+            r"lras|loanable\s+funds|reserve\s+requirement|quantitative\s+tightening)\b",
             re.IGNORECASE,
         ),
         anchors=(
+            _anchor("supply", r"\bsuppl(?:y|ies)\b", "공급(경제 개념, NEVER '물자/보급품')"),
+            _anchor("demand", r"\bdemands?\b", "수요(경제 개념, NEVER '요구/요청')"),
+            _anchor("aggregate", r"\baggregate(?:\s+(?:demand|supply))?\b", "총(총수요/총공급, NEVER '골재')"),
             _anchor("bond", r"\bbonds?\b", "채권(NEVER '유대/접착')"),
             _anchor("yield", r"\byields?\b", "수익률(NEVER '양보')"),
+            _anchor("reserve", r"\breserves?\b", "지급준비금 / 준비금 / 연준(NEVER '예약/보존')"),
+            _anchor("tightening", r"\btightening\b", "긴축(금융·통화 긴축, NEVER '조임')"),
             _anchor("short", r"\bshort(?:ing|ed|s)?\b", "공매도/숏 포지션"),
             _anchor("equity", r"\bequity\b", "자기자본/지분"),
             _anchor("margin", r"\bmargin\b", "증거금/마진/이익률"),
             _anchor("security", r"\bsecurities\b", "증권"),
         ),
-        style_hint_ko="Use standard Korean financial terminology (채권, 수익률, 공매도, 지분).",
+        style_hint_ko="Use standard Korean economics & financial terminology (공급, 수요, 총수요/총공급, 채권, 수익률, 지급준비금, 통화·재정 정책, 긴축).",
     ),
     DomainProfile(
         domain_id="music_audio",
         label_en="Music & Audio Production",
         label_ko="음악·오디오 제작",
         keywords_re=re.compile(
-            r"\b(?:music|song|melody|chord|tempo|bpm|pitch|track|mix|mastering|eq|"
-            r"compressor|reverb|synth|guitar|piano|vocals?|chorus|bridge|gain)\b",
+            r"\b(?:music|song|melody|chord|tempo|bpm|pitch|track|mix|mixing|mastering|eq|"
+            r"compressor|compression|reverb|synth|guitar|piano|vocals?|chorus|bridge|gain|"
+            r"fader|faders|headroom|threshold|attack|release|masking|panning|lufs|daw|bus|ambience)\b",
             re.IGNORECASE,
         ),
         anchors=(
             _anchor("pitch", r"\bpitch\b", "음정/피치"),
             _anchor("bridge", r"\bbridge\b", "브리지(곡 구간, NEVER '다리')"),
+            _anchor("balance", r"\bbalance\b", "밸런스/음량 균형(NEVER '잔액/잔고')"),
+            _anchor("bus", r"\bbus(?:es|ses)?\b", "버스(오디오 신호 묶음 채널, NEVER '대중교통')"),
+            _anchor("headroom", r"\bhead\s*room\b", "헤드룸(신호 여유 폭, NEVER '머리 공간')"),
+            _anchor("threshold", r"\bthreshold\b", "스레숄드/임계값(NEVER '문지방')"),
+            _anchor("attack", r"\battack\b", "어택(컴프레서 반응 시간, NEVER '폭행')"),
+            _anchor("release", r"\brelease\b", "릴리즈(복귀 시간, NEVER '석방/출시')"),
+            _anchor("masking", r"\bmasking\b", "마스킹/주파수 차폐(NEVER '가면')"),
+            _anchor("pan", r"\bpan(?:ning|ned|s)?\b", "패닝(좌우 정위, NEVER '프라이팬/냄비')"),
             _anchor("flat", r"\bflat\b", "플랫(반음 내려감/음이 처짐)"),
             _anchor("sharp", r"\bsharp\b", "샵(반음 올라감)"),
             _anchor("key", r"\bkey\b", "조/키(음계)"),
             _anchor("gain", r"\bgain\b", "게인/입력 음량"),
         ),
-        style_hint_ko="Use Korean music/audio production terms (음정, 브리지, 트랙, 게인).",
+        style_hint_ko="Use Korean audio mixing/production terms consistently (믹싱, 밸런스, 페이더, 버스, 헤드룸, 스레숄드, 어택/릴리즈, 마스킹, 패닝, 게인).",
     ),
     DomainProfile(
         domain_id="medical_bio",
-        label_en="Medicine, Biology & Health",
-        label_ko="의학·생물·건강",
+        label_en="Medicine, Biology & Neuroscience",
+        label_ko="의학·생물·뇌과학",
         keywords_re=re.compile(
             r"\b(?:medical|doctor|patient|hospital|biology|anatomy|physiology|metabolism|"
             r"bacteria|virus|vaccine|cell|cells|tissue|tissues|organ|organs|heart|lungs|"
             r"brain|blood|muscle|muscles|bone\s+marrow|marrow|enzyme|enzymes|lactic\s+acid|"
             r"oxygen|glucose|death|dying|diagnosis|symptom|protein|dna|rna|mrna|gene|genes|"
-            r"clinical|pathology|survival\s+program)\b",
+            r"clinical|pathology|survival\s+program|sleep|circadian|melatonin|hypothalamus|"
+            r"suprachiasmatic|scn|pineal|gaba|neurotransmitter|prefrontal|cortex|brainstem|"
+            r"reticular|spindles?|alpha\s+waves?|delta\s+waves?|theta\s+waves?|rem)\b",
             re.IGNORECASE,
         ),
         anchors=(
@@ -230,10 +257,17 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
             _anchor("strain", r"\bstrains?\b", "변종/균주 또는 근육 염좌(NEVER '긴장')"),
             _anchor("positive/negative", r"\b(?:tested?\s+)?(?:positive|negative)\b", "양성/음성 판정"),
             _anchor("degenerates", r"\bdegenerat(?:e|es|ed|ing)\b", "변성·손상되다/퇴화하다"),
+            _anchor("stage (sleep)", r"\bstages?\b", "수면 단계(NEVER '무대/연극')"),
+            _anchor("wave (EEG)", r"\b(?:brain\s*|alpha\s*|beta\s*|theta\s*|delta\s*)?waves?\b", "뇌파/파형(NEVER '손 흔들기/파도')"),
+            _anchor("spindle", r"\b(?:sleep\s+)?spindles?\b", "수면 방추/방추파(NEVER '물레')"),
+            _anchor("pineal", r"\bpineal(?:\s+gland)?\b", "송과체(한 영상 내 '송과체'로 일관 통일)"),
+            _anchor("nucleus", r"\bnucleus\b", "신경핵/시교차상핵(NEVER '원자핵')"),
+            _anchor("drive (sleep)", r"\bsleep\s+drive\b|\bdrive\b", "수면 압력/생리적 욕구(NEVER '운전')"),
+            _anchor("GABA", r"\b(?:gaba|gabba)\b", "GABA(억제성 신경전달물질, NEVER '가바/옷/노래')"),
             _anchor("cell", r"\bcells?\b", "세포"),
             _anchor("carrier", r"\bcarriers?\b", "보균자/운반체"),
         ),
-        style_hint_ko="Use accurate Korean medical/biological terms (배양, 변종, 세포, 효소, 유전자 발현/단백질 합성, 양성/음성).",
+        style_hint_ko="Use accurate Korean medical/neuroscience terms (수면 단계, 뇌파, 수면 방추, 시교차상핵, 송과체, 시상하부, GABA, 신경전달물질, 세포).",
     ),
     DomainProfile(
         domain_id="gaming",
@@ -317,6 +351,30 @@ DOMAIN_PROFILES: tuple[DomainProfile, ...] = (
             _anchor("sensitivity", r"\bsensitivity\b", "발끝 감각/접지 감각"),
         ),
         style_hint_ko="Use authentic Korean climbing terminology (홀드, 스미어링, 볼륨, 암벽화 앞코, 고무창 접지면, 발끝 감각).",
+    ),
+    DomainProfile(
+        domain_id="aerospace_engineering",
+        label_en="Aerospace & Rocket Propulsion Engineering",
+        label_ko="항공우주·로켓 추진 공학",
+        keywords_re=re.compile(
+            r"\b(?:rocket|rockets|propulsion|propellant|oxidizer|turbopump|preburner|"
+            r"combustion\s+chamber|combustion\s+cycle|staged\s+combustion|gas\s+generator|"
+            r"expander\s+cycle|pressure[\s\-]?fed|injector|nozzle|thrust|specific\s+impulse|"
+            r"exhaust\s+velocity|payload|booster|raptor|merlin|spacex|aerospace|launch\s+vehicle)\b",
+            re.IGNORECASE,
+        ),
+        anchors=(
+            _anchor("engine/combustion cycle", r"\b(?:engine|combustion|open|closed|expander|tap[\s\-]?off|staged)?\s*cycles?\b", "사이클(로켓 엔진 구동 방식: 개방/폐쇄/단계적 연소 사이클, NEVER '연소 순환/자전거')"),
+            _anchor("stage", r"\b(?:first|second|upper|staged?)s?\b", "단 / 스테이지(로켓 단·다단 연소, NEVER '무대')"),
+            _anchor("bell", r"\b(?:engine\s+|nozzle\s+)?bells?\b", "노즐 벨(엔진 배기 종 모양 노즐, NEVER '종소리/방울')"),
+            _anchor("chamber", r"\b(?:combustion\s+|thrust\s+)?chambers?\b", "연소실/챔버(NEVER '방/회의실')"),
+            _anchor("rich", r"\b(?:fuel|oxidizer|oxygen)?[\s\-]?rich\b", "과농/농후(연료·산화제 과잉 혼합비, NEVER '부자/풍부한')"),
+            _anchor("exhaust", r"\bexhaust\b", "배기가스/배기류(NEVER '지치다/피곤하다')"),
+            _anchor("preburner", r"\bpre[\s\-]?burners?\b", "프리버너/예연소기"),
+            _anchor("turbopump", r"\bturbo\s*pumps?\b", "터보펌프"),
+            _anchor("injector", r"\binjectors?\b", "인젝터/분사기"),
+        ),
+        style_hint_ko="Use authentic Korean aerospace/propulsion terminology (로켓 엔진 사이클, 연소 사이클, 연소실, 노즐 벨, 프리버너, 터보펌프, 산화제, 추진제, 추력, 과농).",
     ),
 )
 

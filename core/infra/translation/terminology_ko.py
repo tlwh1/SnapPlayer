@@ -1194,6 +1194,11 @@ def repair_contextual_asr_terms(text: str, *, source_lang: str, context: str) ->
         recovered = re.sub(r"\bclar\s+ity\b", "clarity", recovered, flags=re.IGNORECASE)
         recovered = re.sub(r"\bvibrants\b", "vibrance", recovered, flags=re.IGNORECASE)
         recovered = re.sub(r"\b(bring\s+up\s+the\s+)text\b", r"\1texture", recovered, flags=re.IGNORECASE)
+    if re.search(r"\b(?:database|distributed|sql|postgres\w*|cockroach\w*|transactions?|isolation|raft)\b", context, re.IGNORECASE):
+        recovered = re.sub(r"\basset\s+compliant\b", "ACID compliant", recovered, flags=re.IGNORECASE)
+        recovered = re.sub(r"\basset\s+transactions?\b", "ACID transactions", recovered, flags=re.IGNORECASE)
+    if re.search(r"\b(?:brain|sleep|neuron\w*|neurotransmitter|hypothalamus|melatonin|cortex)\b", context, re.IGNORECASE):
+        recovered = re.sub(r"\bgabba\b", "GABA", recovered, flags=re.IGNORECASE)
     if not _CODEX_CONTEXT_RE.search(context):
         return recovered
     recovered = _CODEX_ALIAS_RE.sub(lambda match: (match["app"] or "") + "Codex", recovered)
@@ -1436,6 +1441,10 @@ def correct_korean_translation_calques(
         fixed = re.sub(r"당신은\s+누구(?:죠|세요|인가요)\??", "누구세요?", fixed)
 
     combined_ctx = f"{batch_source_context} {src}".strip() if batch_source_context else src
+    if re.search(r"\brocket|propulsion|turbopump|preburner|combustion\s+cycle\b", combined_ctx, re.IGNORECASE):
+        fixed = re.sub(r"연소\s*순환", "연소 사이클", fixed)
+    if re.search(r"\bpineal\b", src, re.IGNORECASE) and re.search(r"\b(?:sleep|melatonin|brain|hypothalamus|circadian)\b", combined_ctx, re.IGNORECASE):
+        fixed = re.sub(r"송과선", "송과체", fixed)
     if re.search(r"\bretract(?:s|ed|ing)?\b", src, re.IGNORECASE) and _TRIPOD_CTX_RE.search(combined_ctx):
         fixed = re.sub(r"거두(?:어들)?일(?=\s|$)", "접을", fixed)
         fixed = re.sub(r"거두(?:어들)?는(?=\s|$)", "접는", fixed)

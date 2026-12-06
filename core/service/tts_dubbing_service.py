@@ -16,6 +16,7 @@ from typing import Any, Iterator, Mapping, Optional
 import numpy as np
 
 from core.domain.interfaces import TtsEngineInterface
+from core.infra.financial_identifiers import normalize_retirement_plan_source
 from core.infra.tts.pronunciation_ko import (
     normalize_ko_tts_pronunciation,
     sub_with_korean_josa,
@@ -73,6 +74,8 @@ def normalize_tts_text(
     text = _STAGE_DIRECTION_RE.sub(" ", text)
     text = _DECORATIVE_TTS_SYMBOL_RE.sub(" ", text)
     if (lang or "ko").strip().lower().startswith("ko"):
+        # The parentheses in 401(k) are part of the identifier, not a pronunciation gloss.
+        text = normalize_retirement_plan_source(text, compact=True)
         # 원어 병기 중복 발음 방지: "퀸지(quinzee)를" -> "퀸지를", "quinzee(퀸지)를" -> "퀸지를"
         text = _FOREIGN_WITH_KO_GLOSS_RE.sub(r"\2", text)
         text = _FOREIGN_PAREN_GLOSS_RE.sub("", text)
@@ -573,40 +576,44 @@ class TtsDubbingService:
                 supports_native_speed=has_native_speed,
             )
 
-            eff_iso_target = (
-                round(
-                    min(
-                        slot_cap * 0.96,
-                        target_dur + min(0.70, (slot_cap - target_dur) * 0.85),
-                    ),
-                    3,
-                )
-                if (iso_enabled and slot_cap > target_dur)
-                else target_dur
-            )
+            speech_target = min(target_dur, slot_cap) if slot_cap >= 0.45 else target_dur
             single_pass = clean_engine == "supertonic" and not has_native_speed and not supports_dur_ctrl
             max_eff_speed = 1.58 if has_native_speed else min(1.58, max(1.48, base_speed * 1.45))
             if defer_stretch:
+                # Use some trailing silence only when matching the speech span would rush the delivery.
+                fit_target = speech_target
+                if iso_enabled and slot_cap > speech_target:
+                    natural_target = active_dur / (base_speed * 1.06)
+                    fit_target = min(slot_cap, max(speech_target, natural_target))
                 # 어댑터 내부 WSOLA를 생략한 1.0x 원음에 대해 내부 휴지 선제 압축 + 단일 WSOLA를 1회만 적용
                 max_cut = 0.0
-                if iso_enabled and raw_active_dur > eff_iso_target * 1.03:
-                    max_cut = max(max_cut, (active_dur / base_speed) - eff_iso_target)
+                if iso_enabled and (active_dur / base_speed) > fit_target * 1.03:
+                    max_cut = max(max_cut, (active_dur / base_speed) - fit_target)
                 if slot_cap >= 0.45 and (active_dur / base_speed) > slot_cap * 1.02:
                     max_cut = max(max_cut, (active_dur / base_speed) - slot_cap)
                 if max_cut > 0.02:
-                    compacted = compact_internal_pauses(trimmed, sr, max_reduction_sec=max_cut * base_speed)
+                    pause_kwargs = (
+                        {"min_silence_sec": 0.065, "keep_silence_sec": 0.024, "rms_thresh": 0.008}
+                        if max_cut > 0.10
+                        else {}
+                    )
+                    compacted = compact_internal_pauses(
+                        trimmed, sr, max_reduction_sec=max_cut * base_speed, **pause_kwargs
+                    )
                     if compacted.size > 0 and compacted.size < trimmed.size:
                         trimmed = compacted
                         active_dur = trimmed.size / float(sr)
 
                 desired_speed = base_speed
                 if iso_enabled:
-                    ratio_base = (active_dur / base_speed) / eff_iso_target
+                    base_duration = active_dur / base_speed
+                    ratio_base = base_duration / fit_target
                     if ratio_base > 1.03:
-                        desired_speed = min(base_speed * speed_prof["wsola_stretch_cap"], active_dur / eff_iso_target)
+                        desired_speed = min(base_speed * speed_prof["wsola_stretch_cap"], active_dur / fit_target)
                         isochronous_applied = True
-                    elif ratio_base < 0.72 and (active_dur / base_speed) >= 0.80:
-                        desired_speed = max(0.86 * base_speed, active_dur / target_dur)
+                    elif base_duration < speech_target * 0.94 and base_duration >= 0.70:
+                        # Keep short reactions crisp and lengthen eligible speech without silence padding.
+                        desired_speed = max(0.75, 0.88 * base_speed, active_dur / speech_target)
                         isochronous_applied = True
                 desired_speed = min(desired_speed, speed_prof["effective_speed_cap"])
                 if slot_cap >= 0.45 and (active_dur / max(0.5, desired_speed)) > slot_cap * 1.02:
@@ -620,18 +627,25 @@ class TtsDubbingService:
             elif single_pass:
                 # 목표 길이와 최종 슬롯 제한을 한 번에 적용하여 같은 파형의 재보정을 피한다.
                 need_cut = 0.0
-                if iso_enabled and active_dur > eff_iso_target * 1.03:
-                    need_cut = max(need_cut, active_dur - eff_iso_target)
+                if iso_enabled and active_dur > speech_target * 1.03:
+                    need_cut = max(need_cut, active_dur - speech_target)
                 if slot_cap >= 0.45 and active_dur > slot_cap * 1.02:
                     need_cut = max(need_cut, active_dur - slot_cap)
                 if need_cut > 0.02:
-                    compacted = compact_internal_pauses(trimmed, sr, max_reduction_sec=need_cut)
+                    pause_kwargs = (
+                        {"min_silence_sec": 0.065, "keep_silence_sec": 0.024, "rms_thresh": 0.008}
+                        if need_cut > 0.10
+                        else {}
+                    )
+                    compacted = compact_internal_pauses(
+                        trimmed, sr, max_reduction_sec=need_cut, **pause_kwargs
+                    )
                     if compacted.size > 0 and compacted.size < trimmed.size:
                         trimmed = compacted
                         active_dur = trimmed.size / float(sr)
                 stretch = 1.0
                 if iso_enabled:
-                    ratio = active_dur / eff_iso_target
+                    ratio = active_dur / speech_target
                     if ratio > 1.03:
                         stretch = min(speed_prof["wsola_stretch_cap"], ratio)
                     elif ratio < 0.72 and active_dur >= 0.80:
