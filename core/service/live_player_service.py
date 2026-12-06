@@ -79,6 +79,7 @@ from core.infra.asr.vad_segmenter import (
     compute_chunk_speech_profile,
     detect_speech_onset_in_profile,
     ends_with_sentence_punct,
+    is_standalone_short_utterance,
     load_wav_mono_16k,
     snap_chunk_wav_to_tail_silence,
 )
@@ -2575,22 +2576,16 @@ class LivePlayerSession:
                 len(candidates),
                 ", ".join(candidates[:5]),
             )
-            dm = getattr(self, "_domain_memory", None)
-            if dm is not None and not self._is_stale(epoch_gen):
-                try:
-                    dm.record_session_knowledge(
-                        title=str(getattr(self.options, "media_title", "") or ""),
-                        media_context=str(getattr(self.options, "media_context", "") or ""),
-                        sample_lines=sample_lines,
-                        source_lang=src_lang or "en",
-                        target_lang=tgt_lang or "ko",
-                        topic_premise=guidance.topic_premise or self._topic_premise,
-                        word_senses=guidance.word_senses or self._dynamic_word_senses,
-                        glossary_entries=candidates,
-                        hotwords=hw_terms,
-                    )
-                except Exception as exc:
-                    logger.debug("유사 영상 도메인 메모리 축적 생략: %s", exc)
+            if not self._is_stale(epoch_gen):
+                self._record_domain_memory_snapshot(
+                    sample_lines=sample_lines,
+                    src_lang=src_lang,
+                    tgt_lang=tgt_lang,
+                    topic_premise=guidance.topic_premise or self._topic_premise,
+                    word_senses=guidance.word_senses or self._dynamic_word_senses,
+                    glossary_entries=candidates,
+                    hotwords=hw_terms,
+                )
 
         t = threading.Thread(
             target=_worker,
@@ -2599,6 +2594,71 @@ class LivePlayerSession:
         )
         self._auto_glossary_thread = t
         t.start()
+
+    def _record_domain_memory_snapshot(
+        self,
+        *,
+        sample_lines: Sequence[str],
+        src_lang: str,
+        tgt_lang: str,
+        topic_premise: str,
+        word_senses: Sequence[str],
+        glossary_entries: Sequence[str],
+        hotwords: Sequence[str],
+    ) -> None:
+        """도메인 메모리에 세션 지식(용어집·단어 의미·요약)을 안전하게 기록합니다."""
+        dm = getattr(self, "_domain_memory", None)
+        if dm is None:
+            return
+        try:
+            dm.record_session_knowledge(
+                title=str(getattr(self.options, "media_title", "") or ""),
+                media_context=str(getattr(self.options, "media_context", "") or ""),
+                sample_lines=sample_lines,
+                source_lang=src_lang or "en",
+                target_lang=tgt_lang or "ko",
+                topic_premise=topic_premise,
+                word_senses=word_senses,
+                glossary_entries=glossary_entries,
+                hotwords=hotwords,
+            )
+        except Exception as exc:
+            logger.debug("유사 영상 도메인 메모리 축적 생략: %s", exc)
+
+    def _promote_domain_memory_on_completion(self) -> None:
+        """세션 완료 시 검증된 TermLedger 반복 용어쌍과 세션 지식을 도메인 메모리에 승격합니다."""
+        dm = getattr(self, "_domain_memory", None)
+        if dm is None:
+            return
+        ledger_entries = [f"{src}={ko}" for src, ko in self._term_ledger.snapshot_entries() if src and ko]
+        with self._cond:
+            segs = list(self._segments)
+            topic_premise = self._topic_premise
+            word_senses = list(self._dynamic_word_senses)
+            auto_entries = [ln.strip() for ln in self._auto_glossary_text.splitlines() if ln.strip()]
+            hotwords = [h.strip() for h in (self._auto_glossary_hotwords or "").split(",") if h.strip()]
+            src_lang = self.detected_language
+            tgt_lang = self._effective_target_lang(src_lang)
+        merged_glossary = list(dict.fromkeys([*auto_entries, *ledger_entries]))[:24]
+        if not merged_glossary and not word_senses and not topic_premise:
+            return
+        step = max(1, len(segs) // 24) if len(segs) > 24 else 1
+        sample_lines = [
+            (getattr(s, "source_text", "") or "").strip()
+            for s in segs[::step]
+            if (getattr(s, "source_text", "") or "").strip()
+        ][:24]
+        if not sample_lines:
+            return
+        self._record_domain_memory_snapshot(
+            sample_lines=sample_lines,
+            src_lang=src_lang,
+            tgt_lang=tgt_lang,
+            topic_premise=topic_premise,
+            word_senses=word_senses,
+            glossary_entries=merged_glossary,
+            hotwords=hotwords,
+        )
 
     def _tier2_loop(self) -> None:
         """Tier-1 초벌 자막을 백그라운드에서 문맥·용어집 검수(Tier-2)해 SSE `subtitle_update`로 반영합니다."""
@@ -3938,6 +3998,7 @@ class LivePlayerSession:
                     if self._tier2_worker is not None:
                         self._tier2_queue.join()
                     self._prefetcher.clear()
+                    self._promote_domain_memory_on_completion()
                     self._persist_state(is_completed=True)
                     gpu = get_gpu_status()
                     with self._cond:
@@ -4459,7 +4520,7 @@ class LivePlayerSession:
                 if queue_wait_ms is not None:
                     with self._cond:
                         self._queue_wait_latency.record(queue_wait_ms)
-                batch_segs = coalesce_asr_segments(batch_segs)
+                batch_segs = coalesce_asr_segments(batch_segs, max_latin_chars=128)
                 if not batch_segs:
                     return
                 with self._cond:
@@ -4699,14 +4760,29 @@ class LivePlayerSession:
                 tail_seg = pending_batch[-1]
                 tail_txt = (getattr(tail_seg, "text", "") or "").strip()
                 tail_tokens = tail_txt.rstrip(".,!?;:\"' ").split() if tail_txt else []
+                tail_dur = max(
+                    0.0,
+                    float(getattr(tail_seg, "end_sec", 0.0) or 0.0)
+                    - float(getattr(tail_seg, "start_sec", 0.0) or 0.0),
+                )
                 tail_dangling = bool(
                     flush_reason in ("count", "chars")
-                    and len(tail_txt) <= 65
                     and tail_tokens
                     and not ends_with_sentence_punct(tail_txt)
                     and (
-                        tail_tokens[-1].lower() in EN_DANGLING_TAIL_WORDS
-                        or has_unfinished_english_quantity(tail_seg)
+                        (
+                            len(tail_txt) <= 65
+                            and (
+                                tail_tokens[-1].lower() in EN_DANGLING_TAIL_WORDS
+                                or has_unfinished_english_quantity(tail_seg)
+                            )
+                        )
+                        or (
+                            len(tail_txt) <= 85
+                            and tail_dur <= 3.6
+                            and len(tail_tokens) >= 2
+                            and not is_standalone_short_utterance(tail_txt)
+                        )
                     )
                 )
                 if (
@@ -4855,7 +4931,7 @@ class LivePlayerSession:
                 else:
                     self._word_boundary.last_chunk_end_sec = float(plan.chunk_end)
 
-                bulk_segments = coalesce_asr_segments(bulk_segments)
+                bulk_segments = coalesce_asr_segments(bulk_segments, max_latin_chars=128)
                 is_local_llm = getattr(translator, "translator_id", "") == "llm_local"
                 if is_local_llm:
                     base_tr = getattr(translator, "delegate", translator)

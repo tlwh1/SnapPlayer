@@ -241,6 +241,10 @@ def merge_candidate_segments(
                 replace_target.translation_cache_key = cand.translation_cache_key
                 if getattr(cand, "dub_text", ""):
                     replace_target.dub_text = cand.dub_text
+                    replace_target.dub_text_auto = bool(getattr(cand, "dub_text_auto", False))
+                elif getattr(replace_target, "dub_text_auto", False):
+                    replace_target.dub_text = ""
+                    replace_target.dub_text_auto = False
                 if cand.tier:
                     replace_target.tier = cand.tier
                 if getattr(cand, "speaker", ""):

@@ -36,6 +36,27 @@ _NOISE_ENTRY_RE = re.compile(
     re.IGNORECASE,
 )
 
+# 표면 제목 어휘가 달라도 핵심 도메인 지식을 연결하기 위한 초경량 O(N) 개념 클러스터 태그
+_CONCEPT_CLUSTER_MAP: dict[str, str] = {
+    "macroeconomic": "__c_macro", "macroeconomics": "__c_macro", "microeconomic": "__c_macro",
+    "inflation": "__c_macro", "deflation": "__c_macro", "monetary": "__c_macro", "fiscal": "__c_macro",
+    "gdp": "__c_macro", "fed": "__c_macro", "federal": "__c_macro", "recession": "__c_macro",
+    "unemployment": "__c_macro", "bond": "__c_macro", "yield": "__c_macro", "reserve": "__c_macro",
+    "supply": "__c_macro", "demand": "__c_macro", "interest": "__c_macro", "currency": "__c_macro",
+    "sleep": "__c_neuro", "circadian": "__c_neuro", "melatonin": "__c_neuro", "hypothalamu": "__c_neuro",
+    "gaba": "__c_neuro", "neuron": "__c_neuro", "cortex": "__c_neuro", "neurotransmitter": "__c_neuro",
+    "rem": "__c_neuro", "spindle": "__c_neuro", "pineal": "__c_neuro", "brainstem": "__c_neuro",
+    "database": "__c_distdb", "sql": "__c_distdb", "postgres": "__c_distdb", "postgresql": "__c_distdb",
+    "cockroachdb": "__c_distdb", "raft": "__c_distdb", "consensus": "__c_distdb", "replica": "__c_distdb",
+    "partition": "__c_distdb", "transaction": "__c_distdb", "acid": "__c_distdb", "distributed": "__c_distdb",
+    "rocket": "__c_aero", "propulsion": "__c_aero", "propellant": "__c_aero", "oxidizer": "__c_aero",
+    "turbopump": "__c_aero", "preburner": "__c_aero", "combustion": "__c_aero", "nozzle": "__c_aero",
+    "injector": "__c_aero", "thrust": "__c_aero", "aerospace": "__c_aero", "expander": "__c_aero",
+    "mix": "__c_audio", "mixing": "__c_audio", "mastering": "__c_audio", "compressor": "__c_audio",
+    "compression": "__c_audio", "headroom": "__c_audio", "fader": "__c_audio", "threshold": "__c_audio",
+    "masking": "__c_audio", "panning": "__c_audio", "lufs": "__c_audio", "equalizer": "__c_audio",
+}
+
 
 def extract_channel_key(*, media_context: str = "", title: str = "") -> str:
     """미디어 컨텍스트 문자열에서 채널 키를 정규화해 추출합니다."""
@@ -62,6 +83,9 @@ def extract_informative_tokens(*texts: str, max_tokens: int = 40) -> tuple[str, 
             if len(tok) > 5 and tok.endswith("s") and not tok.endswith(("ss", "us", "is")):
                 tok = tok[:-1]
             counts[tok] = counts.get(tok, 0) + weight
+            cluster_tag = _CONCEPT_CLUSTER_MAP.get(tok)
+            if cluster_tag:
+                counts[cluster_tag] = counts.get(cluster_tag, 0) + weight
     ordered = sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0]), kv[0]))
     return tuple(tok for tok, _ in ordered[:max_tokens])
 

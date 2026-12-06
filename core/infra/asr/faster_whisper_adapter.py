@@ -459,11 +459,15 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
                         if is_mixed_source
                         else detected_lang
                     )
-                    seg_max_chars = default_max_chars_for_lang(seg_lang)
+                    base_max_chars = default_max_chars_for_lang(seg_lang)
+                    is_dense_cjk = str(seg_lang or "").split("-")[0].lower() in ("ja", "zh", "yue")
+                    seg_max_chars = max(base_max_chars, 52 if is_dense_cjk else 124)
 
                     sub_chunks = (
                         self._split_segment_by_words(
                             seg,
+                            max_dur=6.2,
+                            pause_gap=0.38,
                             max_chars=seg_max_chars,
                             lang=seg_lang,
                         )

@@ -8,6 +8,7 @@ import json
 import re
 from typing import Any, Optional
 
+from core.infra.financial_identifiers import normalize_retirement_plan_source
 from core.infra.translation.terminology_ko import format_terminology_hints_block
 
 
@@ -124,6 +125,10 @@ _ASR_DOT_EXT_SPACING_RE = re.compile(
 )
 _ASR_KNOWN_SPLIT_NAMES_RE = re.compile(r"\bGu\s+ido\b")
 _ASR_KNOWN_GLUED_PROPER_RE = re.compile(r"\bMontyPython\b")
+_ASR_TESLA_COIL_MISRECOGNITION_RE = re.compile(r"\btesticle(\s+coils?)\b", re.IGNORECASE)
+_ASR_ELECTRICAL_CONTEXT_RE = re.compile(
+    r"\b(?:electric(?:al|ity)?|electronic|zapping|voltage|sparks?|discharge)\b", re.IGNORECASE
+)
 _ASR_KNOWN_SPLIT_WORDS_RE = re.compile(
     r"\b(?:(tri)\s+(pod)|(tele)\s+(photo)|(sil)\s+(ent)|(mag)\s+(ma)|(cos)\s+(mos)|"
     r"(dwar)\s+(f)|(lop)\s+(sided)|(complet)\s+(ely)|(une)\s+(ven)|"
@@ -175,6 +180,8 @@ def repair_asr_subword_splits(text: str, *, source_lang: str = "en") -> str:
     repaired = _ASR_DOT_EXT_SPACING_RE.sub(lambda m: f"{m.group(1)} .{m.group(2)}", repaired)
     repaired = _ASR_KNOWN_SPLIT_NAMES_RE.sub("Guido", repaired)
     repaired = _ASR_KNOWN_GLUED_PROPER_RE.sub("Monty Python", repaired)
+    if _ASR_ELECTRICAL_CONTEXT_RE.search(repaired):
+        repaired = _ASR_TESLA_COIL_MISRECOGNITION_RE.sub(r"Tesla\1", repaired)
     repaired = _ASR_KNOWN_SPLIT_WORDS_RE.sub(
         lambda m: "".join(g for g in m.groups() if g is not None),
         repaired,
@@ -186,7 +193,7 @@ def repair_asr_subword_splits(text: str, *, source_lang: str = "en") -> str:
         lambda m: f"{m.group(1)} {_SPOKEN_SINGLE_DIGITS[m.group(2).lower()]}.{_SPOKEN_SINGLE_DIGITS[m.group(3).lower()]}",
         repaired,
     )
-    return repaired
+    return normalize_retirement_plan_source(repaired)
 
 
 def parse_numbered_output(raw_text: str, expected_count: int) -> Optional[list[str]]:
@@ -367,7 +374,11 @@ def format_cue_hints_block(
         max_chars = h.get("max_chars")
         spoken_budget = h.get("spoken_budget")
         if max_chars:
-            spoken_note = f" / ~{int(spoken_budget)} spoken" if spoken_budget else ""
+            spoken_note = (
+                f" / target <= {int(spoken_budget)} Korean syllables"
+                if (is_ko and spoken_budget)
+                else (f" / ~{int(spoken_budget)} spoken" if spoken_budget else "")
+            )
             parts.append(f"<= {int(max_chars)} chars{spoken_note}" + (f" ({sec:.1f}s)" if sec > 0 else ""))
         elif sec > 0:
             parts.append(f"{sec:.1f}s")
@@ -462,6 +473,7 @@ def _language_pair_style_rule(
             " Translate English idioms, phrasal verbs, fillers, and spoken nuances into vivid, expressive spoken Korean (구어체), "
             f"{reg_clause}"
             "preserve EVERY nuance, modifier, imagery, and clause detail faithfully — NEVER flatten colorful lines into generic short remarks like '정말 좋아요/멋져요', "
+            "For a dependent cue such as 'before they see it', use an open Korean phrase ('보기도 전에') without adding a main verb, action or negation from another cue. "
             "avoid stiff literal pronouns ('당신', '그것', '그들은') or translationese ('~하는 것입니다', '~되어지다'), "
             "translate common English technical/ordinary nouns (e.g., subtitle->자막, pipeline->파이프라인, contraction->축약형) naturally into Korean while preserving idiomatic photo/tech loanwords (e.g., 10-stop filter->10스탑 필터, blue hour->블루아워, leaf shutter->리프 셔터 [NEVER literal '잎 셔터'], open gate->오픈 게이트 [NEVER '열린 문'], burst shooting->연사 촬영 [NEVER '사격']; keep standard acronyms like GPU/AI/API/UI or proper names), "
             "and keep bracketed sound cues wrapped in square brackets (e.g., [음악], [박수]) so TTS skips them."
@@ -1016,9 +1028,18 @@ _EN_NEGATION_IDIOM_RE = re.compile(
     r"\b(?:not\s+(?:only|just|bad|to\s+mention)|never\s+mind|no\s+matter|don['’]t\s+worry|can['’]t\s+wait)\b",
     re.IGNORECASE,
 )
+_EN_NEGATION_TAG_RE = re.compile(
+    r",\s*(?:don|doesn|didn|isn|aren|wasn|weren|haven|hasn|hadn|can|couldn|won|wouldn|shouldn)['’]t"
+    r"\s+(?:i|you|he|she|it|we|they|there)\s*\?[\x22'”’]*$",
+    re.IGNORECASE,
+)
 _KO_NEGATION_CUE_RE = re.compile(
     r"(?:(?:^|\s)(?:안\s*|못\s*|아니))|않|없|말아|말고|마[.\s!?]|절대|별로|전혀|그만|피하|불가|금지|"
     r"글쎄|모르|몰라|실패|부족|제외|빼고|대신|덜\s*|멈추|어렵|어려|힘들|아니라|아닌|아냐|아니야|아닙니다|아니에요|아닐|말지"
+)
+_KO_LEXICAL_NEGATION_RE = re.compile(
+    r"모르|몰라|몰랐|모른|모릅|(?<![가-힣])마(?:세요|십시오|시오|라|요)(?![가-힣])|"
+    r"(?<=[가-힣]지)\s*말라(?=고|는|며|서|던|[^가-힣]|$)"
 )
 _ANCHOR_CODE_RE = re.compile(r"\b(?:f\d+|\d{2,}(?:\.\d+)?)\b", re.IGNORECASE)
 _EN_NUM_WORD_MAP: dict[str, str] = {
@@ -1216,10 +1237,15 @@ def has_source_negation_omission(
         return False
     if len(src.split()) < min_words:
         return False
-    cleaned_idioms = _EN_NEGATION_IDIOM_RE.sub(" ", src)
+    cleaned_idioms = _EN_NEGATION_IDIOM_RE.sub(" ", _EN_NEGATION_TAG_RE.sub("", src))
     if not _EN_NEGATION_RE.search(cleaned_idioms):
         return False
-    return not bool(_KO_NEGATION_CUE_RE.search(tgt))
+    return not (bool(_KO_NEGATION_CUE_RE.search(tgt)) or has_korean_lexical_negation(tgt))
+
+
+def has_korean_lexical_negation(text: str) -> bool:
+    """Recognize Korean words and polite prohibitives that carry a negative meaning."""
+    return bool(_KO_LEXICAL_NEGATION_RE.search(text))
 
 
 def has_cross_line_translation_overlap(
@@ -1677,14 +1703,14 @@ def build_korean_bleed_repair_messages(
     *,
     glossary: Optional[str] = None,
 ) -> tuple[str, str]:
-    """한자·일본어 가나가 섞인 한국어 자막을 순수 한글 구어체로 교정하는 핀포인트 프롬프트(sys, user)를 생성합니다."""
+    """외국 문자가 섞인 한국어 자막을 원문에 맞는 구어체로 교정하는 프롬프트를 생성합니다."""
     norm_glossary = normalize_glossary(glossary)
     glossary_note = f"\n[Glossary]\n{norm_glossary}" if norm_glossary else ""
     sys_msg = (
         "You are a Korean subtitle proofreader fixing mixed-script corruption.\n"
-        "Rewrite CORRUPTED Korean so every Chinese Hanzi (漢字/汉字) and Japanese Kana token is replaced with its natural spoken Korean Hangul word matching SOURCE.\n"
+        "Rewrite CORRUPTED Korean. Recover the full spoken Korean word from SOURCE when Hanzi, Kana, or another script such as Devanagari replaces part of a Korean word.\n"
         "Preserve meaning, spoken tone, punctuation, and standard English acronyms (e.g. GPU, AI, F, A7R 5).\n"
-        "NEVER output any Chinese or Japanese characters.\n"
+        "Use Hangul for the repaired words.\n"
         'Return valid JSON `{"translations": [{"id": 1, "text": "..."}]}` with the corrected Korean sentence only.'
         f"{glossary_note}"
     )

@@ -9,17 +9,19 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from core.domain.models import AsrSegment, AsrWord
+from core.domain.models import AsrSegment, AsrWord, SubtitleSegment
 from core.infra.asr.segment_coalescer import coalesce_asr_segments
 from core.infra.repository.domain_memory_repo import SqliteDomainMemoryRepository
 from core.infra.translation.domain_context import classify_media_domain
 from core.infra.translation.glossary_extractor import sanitize_extracted_glossary_entries
+from core.infra.translation.prompt_utils import build_asr_line_hints, format_cue_hints_block
 from core.infra.translation.terminology_ko import (
     correct_korean_translation_calques,
     repair_contextual_asr_terms,
 )
 from core.service.domain_memory_service import DomainMemoryService
 from core.service.live.chunk_word_boundary import ChunkWordBoundaryCoordinator
+from core.service.live.overlap_merger import merge_candidate_segments
 
 
 def test_domain_memory_transfers_clean_knowledge_to_similar_video(tmp_path: Path) -> None:
@@ -179,3 +181,86 @@ def test_aerospace_domain_asr_repair_and_cycle_sanitization() -> None:
         target_lang="ko",
         batch_source_context="rocket engine turbopump preburner",
     )
+
+
+def test_overlap_merger_preserves_dub_text_auto_on_duplicate_update() -> None:
+    existing = SubtitleSegment(
+        index=1,
+        start_sec=24.0,
+        end_sec=26.2,
+        source_text="But notice what happens when the Fed lowers interest rates quickly.",
+        translated_text="하지만 연준이 금리를 빠르게 인하할 때 무슨 일이 일어나는지 주목하세요.",
+        dub_text=None,
+        dub_text_auto=False,
+    )
+    existing_list = [existing]
+    cand_with_dub = SubtitleSegment(
+        index=1,
+        start_sec=24.0,
+        end_sec=26.2,
+        source_text="But notice what happens when the Fed lowers interest rates quickly.",
+        translated_text="하지만 연준이 금리를 빠르게 인하할 때 무슨 일이 일어나는지 주목하세요.",
+        dub_text="연준이 금리를 급히 내릴 때 주목하세요.",
+        dub_text_auto=True,
+    )
+    updated: list[SubtitleSegment] = []
+    added, _ = merge_candidate_segments(existing_list, 2, [cand_with_dub], updated_out=updated)
+    assert not added
+    assert len(updated) == 1
+    assert existing.dub_text == "연준이 금리를 급히 내릴 때 주목하세요."
+    assert existing.dub_text_auto is True
+
+    cand_without_dub = SubtitleSegment(
+        index=1,
+        start_sec=24.0,
+        end_sec=26.5,
+        source_text="But notice what happens when the Fed lowers interest rates quickly right now.",
+        translated_text="금리 인하가 빠르게 진행될 때 나타나는 효과를 지금 확인해 보세요.",
+        dub_text="",
+        dub_text_auto=False,
+    )
+    updated2: list[SubtitleSegment] = []
+    merge_candidate_segments(existing_list, 2, [cand_without_dub], updated_out=updated2)
+    assert len(updated2) == 1
+    assert existing.dub_text == ""
+    assert existing.dub_text_auto is False
+
+
+def test_domain_memory_bridges_zero_lexical_overlap_via_concept_cluster(tmp_path: Path) -> None:
+    repo = SqliteDomainMemoryRepository(tmp_path / "dm_cluster.db")
+    svc = DomainMemoryService(repo)
+    rec = svc.record_session_knowledge(
+        title="How Economic Machines Work",
+        media_context="Inflation, bond yields, central bank liquidity and GDP cycles",
+        sample_lines=[
+            "Aggregate demand expands when interest rates stay low.",
+            "Monetary policy tools target price stability.",
+        ],
+        source_lang="en",
+        target_lang="ko",
+        topic_premise="거시경제 유동성과 통화정책 메커니즘",
+        word_senses=["yield=수익률", "bond=채권"],
+        glossary_entries=["monetary policy=통화 정책", "Federal Reserve=연방준비제도"],
+        hotwords=["Federal Reserve"],
+    )
+    assert rec is not None
+
+    # 제목·컨텍스트 단어가 달라도 동일 개념 클러스터(__c_macro: central bank / interest rate / inflation 등)로 브리징
+    matched = svc.lookup_similar(
+        title="Federal Reserve Policy Explained",
+        media_context="Why borrowing costs shift across cycles",
+        source_lang="en",
+        target_lang="ko",
+    )
+    assert matched is not None
+    assert any(s.startswith("bond=채권") for s in matched.word_senses)
+
+
+def test_prompt_utils_includes_korean_syllable_budget_in_line_hints() -> None:
+    segs = [
+        AsrSegment(1, 0.0, 2.0, "Central banks adjust short term rates to cool inflation pressures rapidly."),
+    ]
+    hints = build_asr_line_hints(segs, target_lang="ko", concise_dubbing=True)
+    block = format_cue_hints_block(hints, len(segs), target_lang="ko")
+    assert "Korean syllables" in block
+    assert "Dubbing Concise Mode" in block
