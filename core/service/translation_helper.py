@@ -632,7 +632,8 @@ def condense_dubbing_candidate(
     if cur_spoken < 4:
         return {"accepted": False, "dub_text": cur, "reason": "already_short", "risks": []}
 
-    target_ratio = min(0.82, max(0.45, (float(slot_budget_sec) * 1.15) / float(raw_duration_sec)))
+    goal_factor = 1.06 if req_speed >= 1.35 else 1.15
+    target_ratio = min(0.82, max(0.45, (float(slot_budget_sec) * goal_factor) / float(raw_duration_sec)))
     target_chars = max(4, min(cur_spoken - 1, int(round(cur_spoken * target_ratio))))
     norm_expected_reg = _CLOSED_LOOP_REGISTER_ALIASES.get(
         str(expected_register or "").strip().lower(),
@@ -815,12 +816,37 @@ def enrich_segments_with_dub_text(
     return updated, changed_positions
 
 
+def _ends_with_hapsyo(text: str) -> bool:
+    """한국어 문장이 합쇼체 종결(`-ㅂ니다`/`-습니다`/`-ㅂ니까`/`-습니까`)인지 판별합니다."""
+    clean = re.sub(r"[.?!…\"'”’)\]\s]+$", "", str(text or ""))
+    if len(clean) < 3 or clean[-2:] not in {"니다", "니까"}:
+        return False
+    prev_ch = clean[-3]
+    if prev_ch == "습":
+        return True
+    code = ord(prev_ch) - 0xAC00
+    return 0 <= code <= 11171 and (code % 28) == 17
+
+
 def _assess_dubbing_candidate(
     src: str, cur: str, raw_candidate: str, *, source_lang: str, target_lang: str,
     expected_register: Optional[str], glossary: str, reason: str,
 ) -> dict[str, Any]:
     if expected_register == "casual" and (target_lang or "ko").lower().startswith("ko"):
         raw_candidate = normalize_casual_address(raw_candidate, source_text=src, source_lang=source_lang)
+    elif (
+        expected_register == "polite"
+        and (target_lang or "ko").lower().startswith("ko")
+        and not _ends_with_hapsyo(cur)
+        and _ends_with_hapsyo(raw_candidate)
+    ):
+        # 해요체 원 번역을 더빙 축약 시 딱딱한 합쇼체(-ㅂ니다/-습니다)로 어조 이탈시키지 않도록 차단
+        return {
+            "accepted": False,
+            "dub_text": cur,
+            "reason": "formal_register_shift",
+            "risks": ["register_mismatch"],
+        }
     accepted = _accept_condensed_translation(cur, raw_candidate, target_lang=target_lang)
     if accepted is None:
         return {"accepted": False, "dub_text": cur, "reason": "not_shorter_or_overcut", "risks": []}

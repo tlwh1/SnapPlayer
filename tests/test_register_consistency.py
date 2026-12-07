@@ -846,3 +846,43 @@ def test_casual_mode_eliminates_yo_ellipsis_affirmative_ne_and_honorific_leaks()
         replace(seg, translated_text="내가 생각하기 시작한 건…")
     ]
     assert persistence.segments_for_restore(replace(saved, has_user_edits=True)) == [seg]
+
+
+def test_detect_korean_register_and_dubbing_condense_prevent_polite_drift() -> None:
+    from core.infra.translation.quality_gate import detect_translation_quality_risks
+    from core.service.translation_helper import _assess_dubbing_candidate
+
+    assert detect_korean_register("안녕, 경제학도들, 잘 지내?") == "casual"
+    assert "register_mismatch" in detect_translation_quality_risks(
+        "hey how you doing econ students",
+        "안녕, 경제학도들, 잘 지내?",
+        source_lang="en",
+        target_lang="ko",
+        expected_register="polite",
+    )
+
+    out_casual = _assess_dubbing_candidate(
+        "hey how you doing econ students",
+        "안녕, 경제학도 여러분, 어떻게 지내세요?",
+        "안녕, 경제학도들, 잘 지내?",
+        source_lang="en",
+        target_lang="ko",
+        expected_register="polite",
+        glossary="",
+        reason="condensed",
+    )
+    assert out_casual["accepted"] is False
+
+    out_formal = _assess_dubbing_candidate(
+        "It shows various combinations of producing two goods.",
+        "이건 두 가지 재화를 생산하는 아주 다양한 조합을 보여줘요.",
+        "두 재화를 만드는 조합을 보여줍니다.",
+        source_lang="en",
+        target_lang="ko",
+        expected_register="polite",
+        glossary="",
+        reason="condensed",
+    )
+    assert out_formal["accepted"] is False
+    assert "register_mismatch" in out_formal["risks"]
+

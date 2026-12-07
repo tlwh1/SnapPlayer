@@ -1641,5 +1641,30 @@ def test_extract_audio_section_wav_falls_back_to_full_audio_when_slice_has_no_st
     assert any(p != full_audio for p in extracted_sources)
     assert extracted_sources[-1] == full_audio
 
+    # 동일 (video_id, audio_format_id)에서 후속 청크는 실패한 --download-sections를 재호출하지 않아야 함
+    slice_subproc_calls = 0
+
+    def counting_run(cmd, **kwargs):
+        nonlocal slice_subproc_calls
+        if "--download-sections" in cmd:
+            slice_subproc_calls += 1
+        return fake_run(cmd, **kwargs)
+
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", counting_run)
+    full_audio.unlink(missing_ok=True)
+    out_wav_2 = tmp_path / "tmp" / "chunk_2.wav"
+    res2 = resolver.extract_audio_section_wav(
+        fake_info.webpage_url,
+        out_wav_2,
+        audio_extractor=FakeAudioExtractor(),
+        start_sec=60.0,
+        duration_sec=30.0,
+        wait_cache_sec=0.5,
+    )
+    assert res2 == out_wav_2
+    assert slice_subproc_calls == 0
+    assert len(ensure_calls) == 2
+
+
 
 

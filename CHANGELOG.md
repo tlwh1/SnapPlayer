@@ -19,6 +19,9 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
   - 매번 모달을 띄우지 않고 6초 자동 닫힘 알림 칩(`#liveAutoPolicyChip`)으로 알리며, HUD 더빙 팝오버 3종 오디오 트랙 세그먼트(원어·유튜브 공식·앱 AI)와 `#liveSourcePopover` 자막 출처 전환을 분리 통합하고 설정(`#playerYoutubeTrackPolicy`: `auto`/`ai`/`prompt`)을 추가했습니다.
 - **개발·배포 내부 운영 규약 보완** ([`AGENTS.md`](AGENTS.md)):
   - 사용자가 수동으로 명시 요청하기 전까지 `scripts/build_dist.py` 스테이징 빌드 및 ZIP 아카이브 자동 생성을 실행하지 않도록 명문화했습니다.
+- **유튜브 오디오 섹션 실패 캐시 & 더빙 말투·속사 음절 최적화** ([`core/infra/media/youtube_resolver.py`](core/infra/media/youtube_resolver.py), [`core/infra/translation/register_consistency.py`](core/infra/translation/register_consistency.py), [`core/service/translation_helper.py`](core/service/translation_helper.py), [`ui/tts-dubber.js`](ui/tts-dubber.js), [실측 보고서](docs/reports/optimization-benchmark-2026-12-07/report.html)):
+  - `--download-sections` 빈 스트림 실패 포맷을 세션 내 기억해 병렬·시크 청크의 불필요한 `yt-dlp` 재실행을 차단했습니다.
+  - 더빙 축약 시 해체 질문(`잘 지내?`) 반말 붕괴와 합쇼체(`-ㅂ니다`) 이탈을 차단하고, 속사(`≥1.35x`) 음절 목표 보정 및 `resolveSegmentTtsText`의 `dub_text` 우선 반영을 적용했습니다.
 
 ### 수정 (Fixed)
 

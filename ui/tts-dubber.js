@@ -42,7 +42,7 @@
   function resolveSegmentTtsText(segments, index, subtitleOffsetSec = 0) {
     if (!Array.isArray(segments) || index < 0 || index >= segments.length) return "";
     const seg = segments[index];
-    let baseText = normalizeSegmentText(seg?.translated_text || seg?.source_text || "");
+    let baseText = normalizeSegmentText(seg?.dub_text || seg?.translated_text || seg?.source_text || "");
     if (seg?.source_lang === "ja" && /[가-힣][:：]\s/.test(baseText)) {
       // Japanese conversational transcripts sometimes prefix each turn with a single
       // kana. Only suppress a translated label when nearby turns corroborate it.

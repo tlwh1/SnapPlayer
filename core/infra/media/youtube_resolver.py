@@ -191,6 +191,7 @@ class YouTubeResolver:
         self._video_locks: Dict[str, threading.Lock] = {}
         self._audio_locks: Dict[str, threading.Lock] = {}
         self._prefetching_ids: set[str] = set()
+        self._failed_section_slice_keys: set[tuple[str, str]] = set()
         self._prune_lock = threading.Lock()
         self._access_lock = threading.Lock()
         self._last_access_ts: Dict[str, float] = {}
@@ -906,9 +907,18 @@ class YouTubeResolver:
                 duration_sec=duration_sec,
             )
 
-        # 백그라운드 전체 캐싱이 이미 진행 중이었던 경우에만 짧은 유예 대기 (방금 시작한 Cold 추출은 대기 없이 즉시 구간 추출)
+        fmt_id = info.audio_format_id or "bestaudio[ext=m4a]/bestaudio"
+        slice_key = (info.video_id, fmt_id)
+        with self._guard:
+            slice_known_failed = slice_key in self._failed_section_slice_keys
+
+        # 백그라운드 전체 캐싱이 이미 진행 중이었던 경우에만 짧은 유예 대기 (방금 시작한 Cold 추출 및 섹션 비호환 포맷은 즉시 다음 경로)
         started_now = bool(self.start_audio_prefetch(info))
-        effective_wait = 0.0 if (started_now and (start_sec <= 0.5 or info.duration_sec > 45.0)) else max(0.0, float(wait_cache_sec))
+        effective_wait = (
+            0.0
+            if (slice_known_failed or (started_now and (start_sec <= 0.5 or info.duration_sec > 45.0)))
+            else max(0.0, float(wait_cache_sec))
+        )
         deadline = time.monotonic() + effective_wait
         while time.monotonic() < deadline:
             time.sleep(0.1)
@@ -923,38 +933,42 @@ class YouTubeResolver:
                     duration_sec=duration_sec,
                 )
 
-        # 전체 파일이 아직 다운로드 중이면 해당 구간만 yt-dlp --download-sections 로 고속 수신
-        s_sec = max(0.0, float(start_sec))
-        e_sec = max(s_sec + 0.5, s_sec + float(duration_sec))
-        section_spec = f"*{self._format_section_timestamp(s_sec)}-{self._format_section_timestamp(e_sec)}"
-        fmt_id = info.audio_format_id or "bestaudio[ext=m4a]/bestaudio"
-        clean_ext = re.sub(r"[^a-z0-9]", "", (info.audio_ext or "m4a").lower()) or "m4a"
-        slice_path = wav_path.with_suffix(f".slice.{clean_ext}")
-        wav_path.parent.mkdir(parents=True, exist_ok=True)
-        slice_path.unlink(missing_ok=True)
-
-        try:
-            ok, _proc = self._run_yt_dlp_audio_download(
-                info,
-                ["-f", fmt_id, "--download-sections", section_spec],
-                slice_path,
-                timeout_sec=60,
-                swallow_errors=True,
-            )
-            if ok:
-                return audio_extractor.extract_wav(
-                    slice_path,
-                    wav_path,
-                    sample_rate=16000,
-                    audio_filter=audio_filter,
-                    start_sec=0.0,
-                    duration_sec=duration_sec,
-                )
-        except Exception as exc:
-            # 다국어 오디오 트랙 등에서 --download-sections 산출물이 빈 스트림일 경우 전체 오디오 안전 캐시로 폴백
-            logger.debug("유튜브 구간 오디오 슬라이스 추출 실패, 전체 캐시로 폴백 (%s): %s", info.video_id, exc)
-        finally:
+        if not slice_known_failed:
+            # 전체 파일이 아직 다운로드 중이면 해당 구간만 yt-dlp --download-sections 로 고속 수신
+            s_sec = max(0.0, float(start_sec))
+            e_sec = max(s_sec + 0.5, s_sec + float(duration_sec))
+            section_spec = f"*{self._format_section_timestamp(s_sec)}-{self._format_section_timestamp(e_sec)}"
+            clean_ext = re.sub(r"[^a-z0-9]", "", (info.audio_ext or "m4a").lower()) or "m4a"
+            slice_path = wav_path.with_suffix(f".slice.{clean_ext}")
+            wav_path.parent.mkdir(parents=True, exist_ok=True)
             slice_path.unlink(missing_ok=True)
+
+            try:
+                ok, _proc = self._run_yt_dlp_audio_download(
+                    info,
+                    ["-f", fmt_id, "--download-sections", section_spec],
+                    slice_path,
+                    timeout_sec=60,
+                    swallow_errors=True,
+                )
+                if ok:
+                    return audio_extractor.extract_wav(
+                        slice_path,
+                        wav_path,
+                        sample_rate=16000,
+                        audio_filter=audio_filter,
+                        start_sec=0.0,
+                        duration_sec=duration_sec,
+                    )
+                with self._guard:
+                    self._failed_section_slice_keys.add(slice_key)
+            except Exception as exc:
+                # 다국어 오디오 트랙 등에서 --download-sections 산출물이 빈 스트림일 경우 전체 오디오 안전 캐시로 폴백
+                with self._guard:
+                    self._failed_section_slice_keys.add(slice_key)
+                logger.debug("유튜브 구간 오디오 슬라이스 추출 실패, 전체 캐시로 폴백 (%s): %s", info.video_id, exc)
+            finally:
+                slice_path.unlink(missing_ok=True)
 
         # 부분 추출 실패 시 전체 오디오 캐시 완료를 대기해 로컬 추출 (원격 ffmpeg 스로틀 방지)
         local_audio = self.ensure_local_audio(raw_url)

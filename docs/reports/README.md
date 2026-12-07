@@ -4,6 +4,9 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
+| [품질 · 성능 최적화 전후 실측 보고서 (`HTML` / `MD`)](optimization-benchmark-2026-12-07/report.html) · ([`report.md`](optimization-benchmark-2026-12-07/report.md)) | 2026-12-07 | 4종 최적화 가설 실측 검증(유튜브 구간 실패 캐시·더빙 말투 이탈 0건·속사 배속 완화 채택 vs 스토리보드 2패스·ASR 공백 임계 완화 폐기) |
+| [저VRAM 첫 자막과 Index-9B 가속 비교](index9b-startup-2026-12-07/report.html) | 2026-12-07 | GPU 예산을 제한한 RTX 4080에서 영·일 첫 자막·더빙 준비 시점과 MTP·n-gram 비교, 최종 코드 45초 검증 |
+| [Index-9B 저VRAM 실행 최적화 전후 비교](index9b-low-vram-2026-12-07/report.html) | 2026-12-07 | 같은 Q4_K_M의 자동 GPU 배치, 슬롯·컨텍스트 실측, 45초 더빙 버퍼 비교 |
 | [5×15분(+유사 영상) 실시간 자막·더빙 품질 딥 감사 (`HTML` / `MD`)](deep-quality-5x15-2026-12-06/report.html) · ([`report.md`](deep-quality-5x15-2026-12-06/report.md)) | 2026-12-06 | 5개 주제 15분 영어 영상+유사 경제 5분 영상의 CUDA ASR/LLM+JS 플래너+Supertonic 4단계(`Baseline→After→Final→V2`) 실측 비교 및 505.8초 타깃 단축 벤치(`V3`) 검증 |
 | [주제별 단어 선택 번역 개선 전후 비교검증](topic-word-choice-2026-12-06/report.html) | 2026-12-06 | 자동차 정비·법정·게임·요리 등 다양한 주제 5분 구간 대상 `Index-Translate-9B` 주제 브리프·용어 원장·다의어 번역 품질 블라인드 비교 |
 | [SnapPlayer 자막·더빙 비교검수 (2026-12-05)](translation-quality-2026-12-05/report.html) | 2026-12-05 | 고정 대조와 공개 영→한 전문가 주석에서 기존 규칙·MetricX·독립 검수 비교, 오전·오후 자동 수정, 합성음 전후 재검증 |

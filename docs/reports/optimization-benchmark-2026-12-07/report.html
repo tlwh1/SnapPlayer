@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>품질 · 성능 최적화 전후 실측 보고서 · SnapPlayer (2026-12-07)</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --card: #121a2f;
+      --border: #253252;
+      --text: #e6ecf8;
+      --muted: #98a6c4;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --accent: #60a5fa;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 20px; background: var(--bg); color: var(--text); font: 14px/1.6 "Pretendard", "Segoe UI", system-ui, sans-serif; }
+    main { max-width: 1040px; margin: 0 auto; }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    h2 { font-size: 18px; margin: 28px 0 12px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    .summary { background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; padding: 14px 16px; color: var(--text); margin-bottom: 20px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 16px 0; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .card .label { color: var(--muted); font-size: 12px; }
+    .card .val { font-size: 20px; font-weight: 700; margin-top: 4px; color: var(--ok); }
+    .card .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; background: var(--card); border-radius: 10px; overflow: hidden; }
+    th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; }
+    th { background: #18233f; font-weight: 600; }
+    .keep { color: var(--ok); font-weight: 600; }
+    .drop { color: var(--bad); font-weight: 600; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code { background: #1b2540; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>품질 · 성능 최적화 전후 실측 보고서 (2026-12-07)</h1>
+    <p class="summary">
+      4가지 최적화·품질 가설을 실제 오프라인 · RTX 4080 GPU(<code>Faster-Whisper Large-v3</code> + <code>Index-Translate-9B Q4_K_M</code>) · <code>Supertonic-3</code> · FFmpeg 환경에서 직접 계측했습니다.
+      <strong>실측 성과가 입증된 2개 트랙(Track 1 · Track 3-B)만 채택</strong>하고, <strong>무성과/실익 없음이 확인된 2개 가설(Track 2 · Track 3-A)은 폐기 및 원복</strong>했습니다. (<a href="report.md">Markdown 원문 보기</a>)
+    </p>
+
+    <div class="cards">
+      <div class="card">
+        <div class="label">Track 1 · 유튜브 구간 실패 캐시</div>
+        <div class="val">-18.3% 지연 · -50% 호출</div>
+        <div class="sub">2.219s → 1.813s · slice 2회 → 1회</div>
+      </div>
+      <div class="card">
+        <div class="label">Track 3-B · 더빙 말투 이탈</div>
+        <div class="val">0건 (100% 제거)</div>
+        <div class="sub">6종 31개 dub_text 중 1(단독 2) → 0건</div>
+      </div>
+      <div class="card">
+        <div class="label">결정적 A/B · 6종 505.8초 침범/압축</div>
+        <div class="val">침범 -24% · 1.0615x</div>
+        <div class="sub">overrun 3(0.33s)→2(0.25s) · ≥1.38x 15→14</div>
+      </div>
+      <div class="card">
+        <div class="label">폐기·원복 가설 검증</div>
+        <div class="val" style="color: var(--warn);">2건 즉시 폐기</div>
+        <div class="sub">Track 2 (이미 0.33~0.70s), Track 3-A (+8s/무효과)</div>
+      </div>
+    </div>
+
+    <h2>1. 트랙별 채택 / 폐기 판정</h2>
+    <table>
+      <thead><tr><th>트랙</th><th>내용</th><th>Before → After 실측</th><th>판정</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>Track 1</strong><br/>YouTube 오디오 섹션</td>
+          <td><code>youtube_resolver.py</code><br/>실패 포맷 <code>_failed_section_slice_keys</code> 기억 및 재시도·폴링 차단</td>
+          <td>4청크 동시/시크: <code>2.219s → 1.813s</code> (-18.3%)<br/>실패 서브프로세스: <code>2회 → 1회</code> (-50%)</td>
+          <td class="keep">✅ 채택</td>
+        </tr>
+        <tr>
+          <td><strong>Track 2</strong><br/>로컬 스토리보드</td>
+          <td><code>storyboard_extractor.py</code><br/>장편 2패스 앞구간 우선 생성</td>
+          <td>20분 720p 단독 <code>0.703s</code>, 20분 1080p 전환 대기 <code>0.328s</code>로 이미 sub-second 완료</td>
+          <td class="drop">🗑️ 폐기</td>
+        </tr>
+        <tr>
+          <td><strong>Track 3-A</strong><br/>Whisper 공백 복구</td>
+          <td><code>faster_whisper_adapter.py</code><br/><code>_yield_batched_gap_rescue</code> 임계 완화</td>
+          <td><code>sleep_neuro</code> 커버리지 <code>96.34% → 96.34%</code>(무변화), 소요 <code>33.0s → 41.0s</code>(+8s)</td>
+          <td class="drop">🗑️ 폐기 (원복)</td>
+        </tr>
+        <tr>
+          <td><strong>Track 3-B</strong><br/>더빙 말투·음절·플래너</td>
+          <td><code>register_consistency.py</code> · <code>translation_helper.py</code> · <code>tts-dubber.js</code><br/>해체 반말 탐지, 합쇼체 이탈 보정, 속사 목표 <code>1.06</code>, <code>resolveSegmentTtsText</code> 정렬</td>
+          <td>말투 이탈 <code>1(단독 2) → 0건</code>, 6종 평균 배속 <code>1.0782 → 1.0615</code>, 결정적 침범 <code>0.33s → 0.25s</code></td>
+          <td class="keep">✅ 채택</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>2. Track 3-B 6종(505.8초) 실측 상세</h2>
+    <table>
+      <thead><tr><th>슬라이스</th><th>소요 시간 (전 → 후)</th><th>≥1.38x 큐 (전 → 후)</th><th>침범 (전 → 후)</th><th>평균 배속 (전 → 후)</th><th>파형 IoU (전 → 후)</th></tr></thead>
+      <tbody>
+        <tr><td><code>macro_econ</code> (100s, 단독 1:1)</td><td>60.0s → <strong>58.0s</strong></td><td>8 → <strong>7</strong></td><td>4(0.45s) → <strong>3(0.30s)</strong></td><td>1.231x → <strong>1.204x</strong></td><td>0.9670 → 0.9574</td></tr>
+        <tr><td><code>macro_econ</code> (6종 전체)</td><td>57.0s → 58.0s</td><td>9 → 9</td><td>3(0.24s) → <strong>2(0.27s)</strong></td><td>1.227x → <strong>1.208x</strong></td><td>0.9801 → 0.9568</td></tr>
+        <tr><td><code>sleep_neuro</code> (90s)</td><td>30.0s → 31.0s</td><td>1 → 1</td><td>0 → 0</td><td>1.059x → <strong>1.039x</strong></td><td>0.7848 → 0.7709</td></tr>
+        <tr><td><code>geo_dist_db</code> (75s)</td><td>25.0s → 26.0s</td><td>0 → 0</td><td>0 → 0</td><td>1.005x → <strong>0.997x</strong></td><td>0.8015 → <strong>0.8262</strong></td></tr>
+        <tr><td><code>rocket_cycles</code> (80s)</td><td>27.0s → 30.0s</td><td>4 → <strong>3</strong></td><td>0 → 0</td><td>1.121x → <strong>1.102x</strong></td><td>0.8453 → 0.8403</td></tr>
+        <tr><td><code>audio_mixing</code> (80s)</td><td>32.0s → <strong>31.0s</strong></td><td>0 → 1</td><td>0 → 1(0.07s)</td><td>1.050x → <strong>1.037x</strong></td><td>0.7861 → <strong>0.7953</strong></td></tr>
+        <tr><td><code>macro_similar</code> (80s)</td><td>22.0s → 26.0s</td><td>2 → <strong>0</strong></td><td>0 → 0</td><td>1.012x → <strong>0.993x</strong></td><td>0.7624 → <strong>0.7672</strong></td></tr>
+      </tbody>
+    </table>
+
+    <h2>3. 동일 입력 결정적 A/B 대조 (`after_all` 6종 · 505.8초)</h2>
+    <table>
+      <thead><tr><th>지표 (<code>21</code>개 큐 <code>dub_text</code> 채택)</th><th><code>dub_text</code> 미반영</th><th><code>dub_text</code> 반영</th><th>개선폭</th></tr></thead>
+      <tbody>
+        <tr><td>고압축 더빙 큐 (<code>≥1.38x</code>)</td><td>15건</td><td><strong>14건</strong></td><td>-1건 (<code>macro_similar</code> 1→0)</td></tr>
+        <tr><td>다음 대사 침범 (<code>overrun</code>)</td><td>3건 (<code>0.33s</code>)</td><td><strong>2건 (<code>0.25s</code>)</strong></td><td>-1건 · 침범 시간 -24.2%</td></tr>
+        <tr><td>평균 적용 배속</td><td>1.0782x</td><td><strong>1.0615x</strong></td><td>6종 전부 완화 (-0.0167x)</td></tr>
+        <tr><td>평균 더빙 파형 IoU</td><td>0.8292</td><td>0.8280</td><td>-0.0012 (동등)</td></tr>
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>

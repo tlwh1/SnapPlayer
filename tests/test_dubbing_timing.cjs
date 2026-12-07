@@ -1066,3 +1066,20 @@ test("joinKoreanDubbingCues combines up to 3 broken clause fragments into one fl
   assert.deepEqual(joined[0].dubbingContinuationIndices, [5, 6]);
   assert.equal(joined[0].end_sec, 16.80);
 });
+
+test("resolveSegmentTtsText prefers pre-condensed dub_text on standalone cues", () => {
+  const segs = [
+    {
+      index: 1,
+      start_sec: 1.0,
+      end_sec: 2.2,
+      source_lang: "en",
+      target_lang: "ko",
+      source_text: "Starting with scarcity.",
+      translated_text: "희소성이라는 개념부터 시작하죠.",
+      dub_text: "희소성 개념부터 시작해요.",
+      dub_text_auto: true,
+    },
+  ];
+  assert.equal(resolveSegmentTtsText(segs, 0), "희소성 개념부터 시작해요.");
+});
