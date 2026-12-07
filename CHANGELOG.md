@@ -5,6 +5,30 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## 배포 예정 (Unreleased)
+
+### 추가 · 개선 (Added & Improved)
+
+- **저VRAM Index-9B 실행**. llama.cpp가 가용 VRAM에 맞춰 GGUF 레이어를 배치하고, CPU 더빙을 사용하는 경우 번역 슬롯 수를 줄이면서 대사 문맥을 확보합니다. [전후 비교](docs/reports/index9b-low-vram-2026-12-07/report.html)
+- **영·일 첫 자막 준비**. 선택한 원음의 언어를 확인하고 ASR 모델을 로드한 뒤, VRAM과 RAM 여유가 있는 저VRAM CUDA 환경에서 번역 서버를 병렬로 준비합니다. [시작 방식 비교](docs/reports/index9b-startup-2026-12-07/report.html)
+- **탐색바 호버 미니썸네일 프리뷰 (`X-2` 카드 UI) 및 챕터 툴팁 간소화** ([`core/infra/media/storyboard_extractor.py`](core/infra/media/storyboard_extractor.py), [`core/infra/media/youtube_formats.py`](core/infra/media/youtube_formats.py), [`api/routers/media.py`](api/routers/media.py), [`ui/app.js`](ui/app.js), [`ui/index.html`](ui/index.html), [`ui/style.css`](ui/style.css)):
+  - YouTube `sb*` 스토리보드(최대 320×180 해상도 상향·SSRF 호스트 검증 프록시 `/api/media/youtube-storyboard` · 64시트 LRU RAM 캐시)와 로컬 영상 키프레임 스킵(`-skip_frame nokey`) 5×5 타일 시트(`LocalStoryboardService`, `/api/media/local-storyboard`, 최대 256MB LRU)를 `#liveHudSeekTooltip`에 통합했습니다.
+  - 중복 자막 상태(`#liveHudSeekTooltipStatus`) 및 공식 챕터 라벨을 제거하고, 썸네일 우하단 시간 알약 + 중앙 정렬 구분선 1줄 챕터 푸터(AI·요약 챕터만 `AI` 말머리 배지 표시)로 개편했습니다.
+- **유튜브 공식 더빙·자막 무모달 자동 정책 및 오디오·자막 분리 전환 (`Dual Switcher`)** ([`core/domain/models.py`](core/domain/models.py), [`core/infra/repository/session_state_repo.py`](core/infra/repository/session_state_repo.py), [`api/routers/player.py`](api/routers/player.py), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js)):
+  - `SavedSessionState`·포터블 백업·API(`/api/player/sessions/{id}/audio-mode`, `/api/media/youtube/resolve`)에 마지막 사용 트랙(`audio_mode`) 저장·복원을 추가하고, `resolveYoutubeAutoTrackPlan()`으로 저장본은 즉시 이어보고 첫 재생 시 공식 더빙+자동자막이면 자막만 앱 AI 엔진으로 조합합니다.
+  - 매번 모달을 띄우지 않고 6초 자동 닫힘 알림 칩(`#liveAutoPolicyChip`)으로 알리며, HUD 더빙 팝오버 3종 오디오 트랙 세그먼트(원어·유튜브 공식·앱 AI)와 `#liveSourcePopover` 자막 출처 전환을 분리 통합하고 설정(`#playerYoutubeTrackPolicy`: `auto`/`ai`/`prompt`)을 추가했습니다.
+- **개발·배포 내부 운영 규약 보완** ([`AGENTS.md`](AGENTS.md)):
+  - 사용자가 수동으로 명시 요청하기 전까지 `scripts/build_dist.py` 스테이징 빌드 및 ZIP 아카이브 자동 생성을 실행하지 않도록 명문화했습니다.
+
+### 수정 (Fixed)
+
+- **콜드 스타트 유튜브 이어보기 실패·버튼 복귀 해결 및 고화질 2단계 승격** ([`core/infra/media/youtube_resolver.py`](core/infra/media/youtube_resolver.py), [`desktop_app.py`](desktop_app.py), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`ui/app.js`](ui/app.js)):
+  - WebView2 `inspect`에서 초기 로딩/광고(`pending`)와 라이브 방송(`unavailable`)을 분리하고 `900ms` 클릭 디바운스 및 중복 `activate` 자폭 취소 차단을 적용했습니다.
+  - `inspect` 최대 `4.5s` 폴링 후에도 미확정 시 `fallbackPending`(`syntheticFallback`) 0s 폴백으로 전환을 이어가며, `1440p`+ 선호 시 `720p` 선컷오버 후 커밋 `1.4s` 뒤 원화질로 자동 승격합니다.
+  - `--download-sections` 빈 스트림 슬라이스 예외 시 `ensure_local_audio()` 전체 오디오 캐시로 폴백하고, 콜드 스타트 시 `refreshModelsState()`를 선행 조회합니다.
+
+---
+
 ## [0.5.5] - 2026-12-07
 
 ### 추가 · 개선 (Added & Improved)
@@ -214,7 +238,7 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 - **무콘솔 PyWebView 데스크톱 앱 & 핫리프레시** ([`desktop_app.py`](desktop_app.py), [`start_snapplayer.bat`](start_snapplayer.bat)): 창 상태 영구 저장, 서버/UI 코드 리비전 불일치 감지 토스트, 동일 창 안전 갱신(`--refresh`) 및 명시 재시작(`--restart`) 지원.
 - **최소 용량 클린 배포 & 원클릭 설치 파이프라인** ([`scripts/build_dist.py`](scripts/build_dist.py), [`scripts/setup_runtime.py`](scripts/setup_runtime.py), [`install_snapplayer.bat`](install_snapplayer.bat)): `nvidia-smi` 기반 CUDA 12.4/CPU PyTorch 자동 설치, `ffmpeg`/`ffprobe`/`yt-dlp` 자동 점검, 첫 실행 기본 AI 모델 번들(`standard` / `lite`) 온보딩 구현.
 - **중앙 다국어 인프라 (`SnapI18n`) 및 프로그램 정보 다국어 최적화** ([`ui/modules/i18n.js`](ui/modules/i18n.js), [`api/routers/system.py`](api/routers/system.py)): 시스템 로케일(`auto` → `ko`/`en`) 자동 판별, 설정 내 언어·지역 전환, 프로그램 정보·런타임 진단 다국어 표시.
-- **YouTube 내 구독 일괄 배치 조회 & 선택형 Google OAuth PKCE** ([`api/routers/youtube_account.py`](api/routers/youtube_account.py), [`core/service/youtube_subscription_feed.py`](core/service/youtube_subscription_feed.py), [`ui/modules/channel-library.js`](ui/modules/channel-library.js)): Atom RSS + Data API v3 `videos.list` 1회 일괄 조회 최적화, 공식 다국어 제목(`localizations`) 지원, Windows DPAPI 로컬 토큰 암호화 및 OAuth 심사용 정적 웹 문서(`docs/index.html`, `privacy.html`, `terms.html`) 추가.
+- **YouTube 내 구독 일괄 배치 조회 & 선택형 Google OAuth PKCE** (`api/routers/youtube_account.py`, `core/service/youtube_subscription_feed.py`, [`ui/modules/channel-library.js`](ui/modules/channel-library.js) — OAuth 백엔드는 v0.5.3에서 인라인 `YouTube 홈` 통합으로 제거): Atom RSS + Data API v3 `videos.list` 1회 일괄 조회 최적화, 공식 다국어 제목(`localizations`) 지원, Windows DPAPI 로컬 토큰 암호화 및 OAuth 심사용 정적 웹 문서(`docs/index.html`, `privacy.html`, `terms.html`) 추가.
 - **GitHub Actions CI & 실제 Chromium CDP Core E2E 스모크** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`scripts/browser_e2e_smoke.mjs`](scripts/browser_e2e_smoke.mjs), [`tests/test_browser_e2e.py`](tests/test_browser_e2e.py), [`tests/test_packaging_wheel.py`](tests/test_packaging_wheel.py)).
 - **차세대 1~4순위 AI 파이프라인**: `HTDemucs v4` (20× 실시간) 음원 분리 및 더블버퍼 BGM 보존, `FireRedVAD ONNX` + `Word-Timeline SSOT`, `OnlineSpeakerClusterer` (`CAM++` 선비교 + `w2v2-L`) + `ArrivalOrderSpeakerCache`, 키프레임 `RapidOCR`/`VLM` 시각 맥락 추출, `IndexTTS 2.5` + 벡터 WSOLA 등시성 더빙, 통합 자막·TTS 발음 사전(`data/lexicon.db`).
 

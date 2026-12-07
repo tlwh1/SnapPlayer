@@ -44,7 +44,8 @@ cd SnapPlayer
 - **즉시 시작 (`0 GB`)**: 앱 첫 화면의 **`파일 열기`**, **`링크 붙여넣기`**, **`YouTube 홈`** 버튼으로 로컬 `.mp4`/`.mkv`와 기존 `.srt`/`.smi`(또는 공식 자막 YouTube URL)를 열면 대용량 모델 없이 바로 이중 자막 오버레이, 자막 클릭 이동·인라인 교정, `A-B` 쉐도잉, 사전 검색을 사용할 수 있습니다.
 - **로컬 AI 모델 번들 (`더보기 → 모델 관리`)**:
   - **`경량 AI 패키지 (Lite · ~6.82 GB, 4GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`
-  - **`표준 AI 패키지 (Standard · ~11.75 GB, 10GB+ VRAM)`**: 위 구성 + `Qwen3-4B-Instruct` 요약 사이드카 + `Index-Translate 9B`
+  - **`표준 AI 패키지 (Standard · ~11.75 GB, 10GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `Index-Translate 9B`, 요약용 `Qwen3-4B-Instruct`
+  - 가용 VRAM이 적은 CUDA GPU에서도 **모델 관리**에서 Index-9B를 개별 설치하고 선택할 수 있습니다. 가중치 배치와 실측 범위는 [저VRAM Index-9B 가이드](docs/SETUP.md#low-vram-index-9b)를 참고하세요.
 - **UI 언어 및 시작 화면 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반**에서 UI 언어(`auto`·한국어·English·日本語)와 **시작 화면**(`플레이어 대기 화면` / `YouTube 홈`)을 선택하고, **프로그램 정보** 탭에서 앱 버전(`v0.5.5`)과 GPU/런타임 상태를 다국어로 확인합니다.
 
 ---
@@ -68,7 +69,7 @@ cd SnapPlayer
   - 선별 품질 검수는 영어·일본어·중국어 원문과 한국어 번역의 시각·수량·단위를 대조하고 값이 어긋나는 문장을 다시 검토합니다.
   - **`💎 Gemma-3 12B 정밀 · 균형`** (`unsloth/gemma-3-12b-it-GGUF`): 4줄 문맥(`group_size=4`), 전체 Reflection OFF(선별 품질 게이트 ON), 원문 어휘·관용구 뉘앙스 최상 보존
 - **단일 자동 스마트 ASR 라우팅 (`language_detector.py`) & Word-Timeline SSOT (`firered_vad.py`, `word_stitcher.py`, `coverage_guard.py`)**:
-  - **`자동 스마트`** (`auto`): 유튜브 원어 트랙 + 무VRAM CPU ONNX 언어 감지(LID) + 무음·BGM 인트로 환각 차단 가드로 초반 언어를 판별해 **영어·유럽 25개국어는 `Parakeet-TDT 0.6B v3`(무VRAM · 물리 코어 스레드 최적화)**, **일본어·기타 다국어는 `Whisper Large-v3`**로 자동 라우팅합니다.
+  - **`자동 스마트`** (`auto`)는 유튜브 원어 트랙, CPU ONNX 언어 판별, 무음·BGM 구간 확인을 통해 입력 언어를 선택합니다. Parakeet이 설치돼 있으면 **영어를 포함한 지원 유럽 언어 25개**를 CPU의 `Parakeet-TDT 0.6B v3`로 처리합니다. **일본어와 기타 언어**에는 기본적으로 `Whisper Large-v3`를 사용합니다.
   - **FireRedVAD ONNX (~2.2MB CPU · 무VRAM) + 4-State 히스테리시스 VAD** 및 **Word-Timeline SSOT 경계 봉합**으로 청크 경계 단어 잘림·중복·무음 구간 붕괴를 차단합니다.
 - **플레이어 2단 슬림 데크 · 풀화면 플로팅 사이드바 · 드래그 창 이동**:
   - 기본/와이드/풀화면 공용 2단 컨트롤 데크(재생·상태·자막·더빙·보컬제거 통합 캡슐·화질·배속·쉐도잉·`A-B` 반복·사이드바 토글)가 창 최소 폭(`1000×660`)이나 스플리터 축소 시에도 아이콘 우선순위 축소로 항상 2줄을 유지합니다.
@@ -80,9 +81,9 @@ cd SnapPlayer
 - **비파괴 편집·백업·내보내기**. 오른쪽 자막 피드에서 재생 위치를 이동하거나 문장을 교정할 수 있습니다. 교정본은 SQLite(`data/session_states.db`)와 영상 폴더의 `.substream.json`에 저장됩니다. **더보기 → 내보내기**에서 `.srt`·`.smi` 저장이나 영상과 자막의 무손실 병합을 시작하고, **더보기 → 다운로드 · 내보내기**에서 작업 상태와 결과를 확인합니다.
 
 ### 3. 실시간 선행 자막 · 유튜브 `hls.js` · 클립보드 감지 · 인라인 YouTube 홈
-- **자막 처리바**. 일반 플레이어는 현재 재생 위치 앞의 자막을 먼저 처리하고, 남은 구간은 백그라운드에서 채웁니다. 파란색은 자막이 준비된 구간, 초록색은 처리 중인 구간입니다. 회색은 재생 위치를 나타냅니다. 처리바에 마우스를 올리면 해당 시점의 자막 상태를 볼 수 있습니다.
-- **유튜브 `hls.js`, 공식 더빙·자막 감지 & 클립보드 즉시 알림**:
-  - 원어/목표 언어 다국어 공식 더빙 및 유튜버 제작 자막이 있으면 **미처리 공식 재생 / 공식 더빙 + AI 자막 / 앱 직접 AI 생성** 선택창을 제공하며, 공식 더빙 선택 시 일반 자막 → 자동 생성 자막 폴백을 지원합니다.
+- **자막 처리바 & 호버 미니썸네일 프리뷰**. 일반 플레이어는 현재 재생 위치 앞의 자막을 먼저 처리하고, 남은 구간은 백그라운드에서 채웁니다. 파란색은 자막이 준비된 구간, 초록색은 처리 중인 구간입니다. 회색은 재생 위치를 나타냅니다. 처리바에 마우스를 올리면 YouTube 스토리보드·로컬 키프레임(`-skip_frame nokey`) 기반 미니썸네일 프리뷰와 타임스탬프, 챕터 제목(AI 생성 챕터는 `AI` 배지 구분)을 바로 확인할 수 있습니다.
+- **유튜브 `hls.js`, 공식 더빙·자막 무모달 자동 정책 & 클립보드 즉시 알림**:
+  - 유튜브 공식 더빙·자막이 있는 영상도 매번 확인창으로 흐름을 끊지 않고 바로 재생(`auto` 정책: 저장된 교정본 즉시 복원 · 공식 더빙+자동자막 스마트 조합 · 상단 6초 알림 칩 표시)하며, 하단 더빙/출처 팝오버에서 오디오 트랙(원어·유튜브 공식·앱 AI)과 자막 출처를 각각 1클릭으로 독립 전환할 수 있습니다(필요 시 **설정 → 고급**에서 기존 선택창 모드 선택 가능).
   - **플레이어와 YouTube 모드 전환**. 좌상단의 **플레이어** 또는 **YouTube**를 눌러 각 모드에서 보던 화면으로 돌아갑니다. 현재 영상과 재생 위치를 넘기려면 영상 하단의 **AI 자막으로 이어보기** 또는 **YouTube에서 이어보기**를 누릅니다. 쇼츠에서는 영상 옆 조작 버튼 열에 파란 이어보기 아이콘이 있습니다. 전환 준비 중에도 YouTube 재생은 계속되며, 진행 안내 옆 **취소** 버튼으로 중단할 수 있습니다. 일반 플레이어에서는 영상 우클릭으로 작은 창(PiP), 현재 시점 링크 복사, 자막 복사, 문장 다시 듣기에 접근할 수 있습니다.
   - **내장 YouTube와 클립보드**. Edge WebView2에서 YouTube 홈·구독·검색을 이용하고, 시청 페이지에서 **필터 ON / 필터 OFF**를 바꿀 수 있습니다. 로그인 세션은 로컬 `data/webview_profile/`에 저장됩니다. YouTube 링크를 복사하면 **재생** 또는 **무시**를 선택하는 팝업을 띄울 수 있습니다.
 
@@ -143,7 +144,7 @@ cd SnapPlayer
 - [아키텍처 가이드 (GitHub)](https://github.com/tlwh1/SnapPlayer/blob/main/docs/ARCHITECTURE.md) · [유지보수 핸드북 (GitHub)](https://github.com/tlwh1/SnapPlayer/blob/main/docs/MAINTENANCE.md) · [배포·릴리스 관리 (GitHub)](https://github.com/tlwh1/SnapPlayer/blob/main/docs/DEPLOYMENT.md) · [기술 리포트 (GitHub)](https://github.com/tlwh1/SnapPlayer/blob/main/docs/reports/README.md)
 
 ```powershell
-# 오프라인 전수 테스트 및 클린 배포 빌드 (개발 환경)
+# 오프라인 전수 테스트 및 수동 릴리스 패키징 예시 (개발 환경; ZIP 빌드는 수동 릴리스 시에만 실행)
 $env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 Get-ChildItem -Path ui -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs

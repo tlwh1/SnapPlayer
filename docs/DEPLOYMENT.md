@@ -31,8 +31,11 @@
 
 ### 빌드 명령어
 
+> [!NOTE]
+> [`AGENTS.md`](../AGENTS.md) 운영 규약에 따라 `scripts/build_dist.py` 스테이징 빌드와 `--zip` 아카이브 생성은 **사용자가 수동으로 명시 요청한 릴리스 작업 시에만** 실행하며, 평소 개발·커밋 흐름에서는 자동 생성하지 않습니다.
+
 ```powershell
-# 공개 GitHub Release용 클린 배포본 + ZIP
+# 공개 GitHub Release용 클린 배포본 + ZIP (수동 릴리스 시에만 실행)
 .venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-v0.5.5-stage --clean --zip build\SnapPlayer-v0.5.5-win64-src.zip
 ```
 

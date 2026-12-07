@@ -29,8 +29,8 @@ Most tools stop at exporting a static `.srt` file. **SnapPlayer keeps watching, 
 - **Edit Inline While Watching**: Fix a mistranslation or speaker tag right in the transcript panel with domain-aware terminology (astronomy, science, camera gear), Whisper split-token repair, mixed-script BPE bleed guards, and live cache sanitization. Edits save immediately to SQLite plus a portable `.substream.json` sidecar next to your video. Use **More → Export** to save `.srt` or `.smi` subtitles or mux them into an `.mp4`/`.mkv` without re-encoding.
 - **Listen with AI Dubbing + Original BGM**: Turn on local Korean TTS dubbing (`Supertonic-3` CPU ONNX, `Edge-TTS`, `Qwen3-TTS`, or `IndexTTS 2.5`) backed by always-on adaptive buffer stabilization, closed-loop slot compression, WSOLA isochronous timing, alphanumeric designation spelling (`184JF` → Korean letter reading), and real-time WebAudio / `HTDemucs v4` BGM preservation.
 - **Extract Hard-Coded Subtitles (30fps OCR)**: Turn burned-in video subtitles into dual-language `.smi` (`KRCC`+`ENCC`) or `.srt` tracks using local `RapidOCR` or a VLM endpoint.
-- **Player and YouTube modes**. Use **Player** and **YouTube** at the top left to return to what you were watching in each view. To transfer the video and playback position, use **Continue with AI subtitles** or **Continue on YouTube** near the fullscreen button. For Shorts, use the blue icon alongside the video controls. YouTube keeps playing during preparation, and you can select **Cancel** next to the progress message. Right-click a video in Player to open Picture-in-Picture, copy the current timestamp link or subtitle, or replay the current line. The embedded Edge WebView2 view supports YouTube browsing, local sign-in, and **Filter ON / Filter OFF** on watch pages. Copying a YouTube link can open a playback prompt with **Play** and **Dismiss**.
-- **Playback controls**. In Player, scroll over the video or volume control to change the volume. On the timeline, blue marks subtitle-ready ranges, green marks the range being processed, and gray shows playback progress. Hover over the timeline to check the subtitle status at a specific time.
+- **Player and YouTube modes**. Use **Player** and **YouTube** at the top left to return to what you were watching in each view. To transfer the video and playback position, use **Continue with AI subtitles** or **Continue on YouTube** near the fullscreen button. For Shorts, use the blue icon alongside the video controls. YouTube keeps playing during preparation, and you can select **Cancel** next to the progress message. Official YouTube dubbing and captions apply automatically without interrupting playback (`auto` policy, with a 6s summary chip and 1-click independent audio/subtitle switching in the dubbing & source popovers; prompt mode remains configurable in Settings). Right-click a video in Player to open Picture-in-Picture, copy the current timestamp link or subtitle, or replay the current line. The embedded Edge WebView2 view supports YouTube browsing, local sign-in, and **Filter ON / Filter OFF** on watch pages. Copying a YouTube link can open a playback prompt with **Play** and **Dismiss**.
+- **Playback controls & Seekbar Mini-Thumbnails**. In Player, scroll over the video or volume control to change the volume. On the timeline, blue marks subtitle-ready ranges, green marks the range being processed, and gray shows playback progress. Hover over the timeline to preview YouTube storyboards or local keyframe (`-skip_frame nokey`) mini-thumbnails alongside the timestamp and chapter title (`AI` badge for AI-generated chapters).
 
 <details>
 <summary><strong>Preview More Screens (Quick Profile · Settings · AI Dubbing · Saved Jobs)</strong></summary>
@@ -70,9 +70,11 @@ cd SnapPlayer
 1. Drop any local `.mp4` / `.mkv` paired with an existing `.srt` or `.smi` file (or a YouTube URL with official captions) into SnapPlayer to test playback, dual overlays, inline editing, A-B shadowing, and dictionary lookup with **0 GB of AI weights**.
 2. When ready for local transcription and translation, open **More → Model management** (or use the first-run prompt):
    - **Lite Bundle (~6.82 GB, 4GB+ VRAM)**: `VoxLingua107 LID`, `Parakeet-TDT 0.6B v3`, `Whisper Large-v3`, `TranslateGemma E2B`
-   - **Standard Bundle (~11.75 GB, 10GB+ VRAM)**: Adds `Index-Translate 9B` and `Qwen3-4B-Instruct` summary sidecar
+   - **Standard Bundle (~11.75 GB, 10GB+ VRAM)**: `VoxLingua107 LID`, `Parakeet-TDT 0.6B v3`, `Whisper Large-v3`, `Index-Translate 9B`, `Qwen3-4B-Instruct` for summaries
 
 See **[Windows Setup Guide](docs/SETUP.md)** for manual installation, UI language switching (`English` / `한국어` / `日本語`), Startup Screen (`Player` / `YouTube Home`), and `.env` options.
+
+For Index-9B model selection and memory placement on smaller CUDA GPUs, see [Low-VRAM Index-9B](docs/SETUP.md#low-vram-index-9b).
 
 ---
 
@@ -89,7 +91,7 @@ See **[Windows Setup Guide](docs/SETUP.md)** for manual installation, UI languag
 ```
 
 ### Modular Local AI Stack
-- **ASR & Routing**: `VoxLingua107 ONNX` language ID, `FireRedVAD ONNX`, `Parakeet-TDT v3` (CPU ONNX for English/25 European languages), `Faster-Whisper Large-v3`, `Qwen3-ASR`, `CrisperWhisper 2.0`, `VibeVoice-ASR`, `Moonshine v2`
+- **ASR & Routing**: `VoxLingua107 ONNX` language ID, `FireRedVAD ONNX`, `Parakeet-TDT v3` (CPU ONNX for 25 supported European languages, including English), `Faster-Whisper Large-v3`, `Qwen3-ASR`, `CrisperWhisper 2.0`, `VibeVoice-ASR`, `Moonshine v2`
 - **Translation & Quality**: `llama.cpp` CUDA (`Index-Translate-9B`, `Gemma-3 12B`, `TranslateGemma E2B`), `Qwen3-4B-Instruct` summary sidecar, Selective Quality Gate, auto glossary extraction, keyframe `RapidOCR`/VLM context seeding
 - **Dubbing & Audio Separation**: `Supertonic-3` (CPU ONNX), `Edge-TTS`, `Qwen3-TTS 0.6B`, `IndexTTS 2.5` + WSOLA time-fitting, `HTDemucs v4` / `BS-RoFormer` / WebAudio 3-band BGM preservation, `CAM++` / `w2v2-L` speaker gender matching
 
