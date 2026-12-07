@@ -1,6 +1,6 @@
 # 품질 · 성능 최적화 전후 실측 보고서 (2026-12-07)
 
-> **요약**: 4가지 개선 가설을 실제 오프라인·GPU·FFmpeg·Supertonic-3 환경에서 계측하고, **실측 성과가 확인된 2개 트랙(YouTube 오디오 섹션 실패 캐시, 더빙 말투·속사 음절·플래너 정렬)만 채택**했으며, **무성과·실익 미미가 판명된 2개 가설(로컬 스토리보드 2패스 분할, Faster-Whisper 유성 공백 임계 완화)은 즉시 폐기·원복**했습니다.
+> **요약**: 6가지 최적화·품질 가설을 실제 오프라인 · GPU · FFmpeg · Supertonic-3 환경에서 계측하고, **실측 성과가 확인된 3개 트랙(Track 1 · Track 3-B · Track 4-A)만 채택**했으며, **무성과·역효과가 확인된 3개 가설(Track 2 · Track 3-A · Track 4-B)은 즉시 폐기·원복**했습니다. (추가로 UI 탐색바 스토리보드 제어 로직을 [`ui/modules/seek-preview.js`](../../../ui/modules/seek-preview.js)로 분리·단위테스트 보강 완료)
 
 ---
 
@@ -23,6 +23,8 @@
 | **Track 2** | [`storyboard_extractor.py`](../../../core/infra/media/storyboard_extractor.py): 2패스 앞구간 우선 생성 분할 | 실물 FFmpeg `-skip_frame nokey`에서 20분 720p **`0.703s`**, 1080p 전환 **`0.328s`**로 이미 sub-second 완료 → 2패스 분할 실익 없음 | **🗑️ 폐기** |
 | **Track 3-A** | [`faster_whisper_adapter.py`](../../../core/infra/asr/faster_whisper_adapter.py): `_yield_batched_gap_rescue` 임계 완화 (`1.35s→1.00s` 등) | `sleep_neuro` 커버리지 **`96.34% → 96.34%` (무변화)**, 누락 갭 `2건 → 2건`, 소요 시간만 `33.0s → 41.0s` (+8.0s) 악화 | **🗑️ 폐기 (원복)** |
 | **Track 3-B** | [`register_consistency.py`](../../../core/infra/translation/register_consistency.py) + [`translation_helper.py`](../../../core/service/translation_helper.py) + [`ui/tts-dubber.js`](../../../ui/tts-dubber.js): 해체 반말(`잘 지내?`) 탐지 · 합쇼체 이탈 방지 · 속사 음절 목표(`1.06`) 보정 · `resolveSegmentTtsText` `dub_text` 반영 | 6종 말투 이탈 **`1건(단독 2건) → 0건`**, 고압축(`≥1.38x`) **`16 → 14`**, 동일 입력 A/B 침범 **`3(0.33s) → 2(0.25s)`**, 평균 배속 **`1.0782 → 1.0615`** (전 6종 완화) | **✅ 채택** |
+| **Track 4-A** | [`translation_helper.py`](../../../core/service/translation_helper.py) `_find_safe_long_split_index` + [`live_player_service.py`](../../../core/service/live_player_service.py) `flush_batch`: 3줄 자막 문장 종결·종속절 외 무휴지 절 내부 재분할 차단 및 `"proximity"`·`"deadline"` 꼬리 홀드백 확장 | 6종(505.8초): 미완결 분절 **`53(28.96%) → 35(21.47%)` (-34.0%)**, 한국어 끊어읽기 **`7 → 5` (-28.6%)**, 고압축(`≥1.38x`) **`14 → 4` (-71.4%)**, 침범 **`0.34s → 0.21s` (-38.2%)**, 총 소요 **`202.1s → 193.1s` (-9.0s)** | **✅ 채택** |
+| **Track 4-B** | `live_player_service.py` `flush_batch`: `already_joins_substantial` 조기 `carry_orphan` 억제 가드 | `audio_mixing`/`macro_similar` 5→4/3→1 감소했으나 `macro_econ`에서 인명/절 역분할(`asrChop 11→12`, `4줄 줄밀림`, `54s→58s`, `≥1.38x 4→6`) 및 `macro_similar` `IoU 0.7673→0.7492` 악화 | **🗑️ 폐기 (원복)** |
 
 ---
 
@@ -78,9 +80,41 @@
 
 ---
 
+### 3.4 Track 4-A — 3줄 자막 과분할 방지 & 배치 꼬리 홀드백 확장 (후속 실측)
+
+- **원인 진단**:
+  1. `coalesce_asr_segments`가 미완결 파편을 자연스러운 1문장(`why interest rates suddenly change, or why some countries seem to grow faster than others?`, `These are the forces that shape how an economy moves over years and decades, not days.`)으로 병합한 뒤에도, `translation_helper.py` `_find_safe_long_split_index`가 22자 줄바꿈 기준 3줄(`45~65자`) 한국어 번역에 대해 문장 종결·종속절 구분 없이 단어 중간(`how an | economy`, `every great | mix`)을 재분할·재번역(2회 직렬 LLM 호출)하고 있었습니다.
+  2. `live_player_service.py` `flush_batch`의 `tail_dangling` 홀드백이 `"count"`, `"chars"` 플러시에만 한정되어 `"proximity"`·`"deadline"` 플러시 시 미완결 꼬리(`...the study of the economy` / `...It helps to compare it`)가 다음 배치 후속 구절(`as a whole.` / `with microeconomics.`)과 만나기 전에 조기 확정되었습니다.
+- **개선 구현**:
+  1. [`translation_helper.py`](../../../core/service/translation_helper.py) `_find_safe_long_split_index`: 3줄(`len(wrapped_lines) < 4`) 자막은 완전한 문장 종결 부호(`.!?。！？`) 또는 명확한 종속절 전환(`where`/`when`/`while`/`because`/`although`/`though`/`unless`/`since`) 경계에서만 분할하도록 제한하고, 4줄 이상 강제 분할 시에도 비종결 관사·전치사·접속사(`a`/`an`/`the`/`to`/`of` 등) 직후 절단을 회피.
+  2. [`live_player_service.py`](../../../core/service/live_player_service.py) `flush_batch`: `flush_reason != "end_of_chunk"` 전 구간(즉 `"count"`·`"chars"`·`"proximity"`·`"deadline"`)에서 `len(pending_batch) >= 2`일 때 미완결 꼬리 1건만 `carry_orphan`으로 이월.
+
+- **전체 6종(505.8초) 실물 엔드투엔드 비교 (`scratch/after_all` → Track 4-A)**:
+
+| 슬라이스 | 원문 세그 (`raw`, 전 → 후) | ASR 미완결 분절 (`asrInc`, 전 → 후) | `koChop` (전 → 후) | 고압축 `≥1.38x` (전 → 후) | 소요 시간 (전 → 후) | 파형 IoU (전 → 후) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `macro_econ` (100s) | 42 → **36** | 17 (40.48%) → **11 (30.56%)** | 2 → **1** | 9 → **4** | 58.0s → **54.0s** | 0.9568 → **0.9613** |
+| `sleep_neuro` (90s) | 39 → **37** | 5 (12.82%) → **3 (8.11%)** | 0 → 0 | 1 → **0** | 31.0s → 39.0s | 0.7709 → **0.7778** |
+| `geo_dist_db` (75s) | 25 → **24** | 11 (44.00%) → **10 (41.67%)** | 2 → 2 | 0 → 0 | 26.0s → **25.0s** | 0.8262 → 0.8105 |
+| `rocket_cycles` (80s) | 27 → **22** | 8 (29.63%) → **3 (13.64%)** | 0 → 0 | 3 → **0** | 30.0s → **24.0s** | 0.8403 → 0.8331 |
+| `audio_mixing` (80s) | 25 → **22** | 8 (32.00%) → **5 (22.73%)** | 0 → 0 | 1 → **0** | 31.0s → **28.0s** | 0.7953 → 0.7940 |
+| `macro_similar` (80s) | 25 → **22** | 4 (16.00%) → **3 (13.64%)** | 3 → **2** | 0 → 0 | 26.0s → **23.0s** | 0.7672 → **0.7673** |
+| **합계 / 평균 (505.8s)** | **183 → 163** | **53 (28.96%) → 35 (21.47%) (-34.0%)** | **7 → 5 (-28.6%)** | **14 → 4 (-71.4%)** | **202.1s → 193.1s (-9.0s)** | **0.8261 → 0.8240** |
+
+- **추가 지표**: 6종 다음 대사 침범 총시간 `0.34s → 0.21s` (-38.2%), 6종 중 5종 소요 시간 단축 (`rocket_cycles -20%`).
+
+### 3.5 Track 4-B — `carry_orphan` 조기 분리 가드 폐기
+
+- **가설**: `pending_batch[-2:]`가 이미 68자 / 3.4초 이상으로 병합 가능할 때 `carry_orphan` 팝을 생략해 `audio_mixing`의 `plugins || and talk...`류 분절을 추가 해소.
+- **실측 (3종 `macro_econ`, `audio_mixing`, `macro_similar`)**: `audio_mixing`(`5→4`)과 `macro_similar`(`3→1`) 분절은 줄었으나 `macro_econ`에서 선두 3문장이 과대 병합 후 4줄 재분할을 유발해 오히려 인명 중간(`jacob || clifford`)을 자르고 `asrChop 11→12`, 4줄 줄밀림 재번역(`54.0s→58.0s`), `≥1.38x 4→6`, `macro_similar` `IoU 0.7673→0.7492`로 악화되어 **즉시 폐기·원복**했습니다.
+
+---
+
 ## 4. 회귀 검증 상태
 
 - 추가된 회귀 테스트:
   - [`tests/test_youtube_support.py`](../../../tests/test_youtube_support.py): `extract_audio_section_wav` 실패 포맷 기억 후 `--download-sections` 재호출 0회 검증
   - [`tests/test_register_consistency.py`](../../../tests/test_register_consistency.py): `"잘 지내?"` 반말 탐지 및 `_assess_dubbing_candidate`의 반말·합쇼체(`formal_register_shift`) 이탈 차단 검증
   - [`tests/test_dubbing_timing.cjs`](../../../tests/test_dubbing_timing.cjs): `resolveSegmentTtsText`의 `dub_text` 우선 사용 검증
+  - [`tests/test_translation_helper.py`](../../../tests/test_translation_helper.py): `test_three_line_korean_single_clause_not_chopped_mid_phrase` 3줄 한국어 번역 무휴지·무종속절 구간 재분할 방지 검증
+  - [`tests/test_seek_preview.cjs`](../../../tests/test_seek_preview.cjs): 분리된 [`ui/modules/seek-preview.js`](../../../ui/modules/seek-preview.js) 타일 좌표·세로 영상 132px 클램프·스테일 타이머 해제 검증

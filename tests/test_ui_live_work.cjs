@@ -254,6 +254,7 @@ function bootUiRuntime({ fetchImpl } = {}) {
     "ui/modules/summary-modal.js",
     "ui/modules/bgm-preserver.js",
     "ui/modules/media-session.js",
+    "ui/modules/seek-preview.js",
     "ui/modules/player-exports.js",
     "ui/app.js",
   ];

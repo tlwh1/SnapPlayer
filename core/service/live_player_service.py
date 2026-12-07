@@ -4804,7 +4804,7 @@ class LivePlayerSession:
                     - float(getattr(tail_seg, "start_sec", 0.0) or 0.0),
                 )
                 tail_dangling = bool(
-                    flush_reason in ("count", "chars")
+                    flush_reason != "end_of_chunk"
                     and tail_tokens
                     and not ends_with_sentence_punct(tail_txt)
                     and (

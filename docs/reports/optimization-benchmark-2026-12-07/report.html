@@ -41,8 +41,8 @@
   <main>
     <h1>품질 · 성능 최적화 전후 실측 보고서 (2026-12-07)</h1>
     <p class="summary">
-      4가지 최적화·품질 가설을 실제 오프라인 · RTX 4080 GPU(<code>Faster-Whisper Large-v3</code> + <code>Index-Translate-9B Q4_K_M</code>) · <code>Supertonic-3</code> · FFmpeg 환경에서 직접 계측했습니다.
-      <strong>실측 성과가 입증된 2개 트랙(Track 1 · Track 3-B)만 채택</strong>하고, <strong>무성과/실익 없음이 확인된 2개 가설(Track 2 · Track 3-A)은 폐기 및 원복</strong>했습니다. (<a href="report.md">Markdown 원문 보기</a>)
+      6가지 최적화·품질 가설을 실제 오프라인 · RTX 4080 GPU(<code>Faster-Whisper Large-v3</code> + <code>Index-Translate-9B Q4_K_M</code>) · <code>Supertonic-3</code> · FFmpeg 환경에서 직접 계측했습니다.
+      <strong>실측 성과가 입증된 3개 트랙(Track 1 · Track 3-B · Track 4-A)만 채택</strong>하고, <strong>무성과·역효과가 확인된 3개 가설(Track 2 · Track 3-A · Track 4-B)은 즉시 폐기·원복</strong>했습니다. (<a href="report.md">Markdown 원문 보기</a>)
     </p>
 
     <div class="cards">
@@ -54,17 +54,17 @@
       <div class="card">
         <div class="label">Track 3-B · 더빙 말투 이탈</div>
         <div class="val">0건 (100% 제거)</div>
-        <div class="sub">6종 31개 dub_text 중 1(단독 2) → 0건</div>
+        <div class="sub">6종 31개 dub_text 중 1(단독 2) → 0건 · 배속 1.0615x</div>
       </div>
       <div class="card">
-        <div class="label">결정적 A/B · 6종 505.8초 침범/압축</div>
-        <div class="val">침범 -24% · 1.0615x</div>
-        <div class="sub">overrun 3(0.33s)→2(0.25s) · ≥1.38x 15→14</div>
+        <div class="label">Track 4-A · 미완결 분절 · 고압축</div>
+        <div class="val">분절 -34% · ≥1.38x -71%</div>
+        <div class="sub">53→35건 · ≥1.38x 14→4건 · 202.1s→193.1s</div>
       </div>
       <div class="card">
         <div class="label">폐기·원복 가설 검증</div>
-        <div class="val" style="color: var(--warn);">2건 즉시 폐기</div>
-        <div class="sub">Track 2 (이미 0.33~0.70s), Track 3-A (+8s/무효과)</div>
+        <div class="val" style="color: var(--warn);">3건 즉시 폐기</div>
+        <div class="sub">Track 2 (0.33~0.70s), Track 3-A (+8s), Track 4-B (역분할)</div>
       </div>
     </div>
 
@@ -96,6 +96,18 @@
           <td>말투 이탈 <code>1(단독 2) → 0건</code>, 6종 평균 배속 <code>1.0782 → 1.0615</code>, 결정적 침범 <code>0.33s → 0.25s</code></td>
           <td class="keep">✅ 채택</td>
         </tr>
+        <tr>
+          <td><strong>Track 4-A</strong><br/>3줄 자막 과분할 방지 · 꼬리 홀드백</td>
+          <td><code>translation_helper.py</code> · <code>live_player_service.py</code><br/>3줄 번역 무휴지 절 내부 재분할 차단, <code>proximity</code>·<code>deadline</code> <code>carry_orphan</code> 확장</td>
+          <td>ASR 미완결 분절 <code>53(28.96%) → 35(21.47%)</code> (-34.0%), <code>koChop 7→5</code>, <code>≥1.38x 14→4</code> (-71.4%), 소요 <code>202.1s → 193.1s</code></td>
+          <td class="keep">✅ 채택</td>
+        </tr>
+        <tr>
+          <td><strong>Track 4-B</strong><br/>조기 <code>carry_orphan</code> 억제 가드</td>
+          <td><code>live_player_service.py</code><br/><code>already_joins_substantial</code> 조건 추가</td>
+          <td><code>macro_econ</code> 인명 역분할(<code>11→12</code>)·소요 악화(<code>54s→58s</code>)·<code>≥1.38x 4→6</code>, <code>macro_similar</code> <code>IoU 0.7673→0.7492</code></td>
+          <td class="drop">🗑️ 폐기 (원복)</td>
+        </tr>
       </tbody>
     </table>
 
@@ -121,6 +133,19 @@
         <tr><td>다음 대사 침범 (<code>overrun</code>)</td><td>3건 (<code>0.33s</code>)</td><td><strong>2건 (<code>0.25s</code>)</strong></td><td>-1건 · 침범 시간 -24.2%</td></tr>
         <tr><td>평균 적용 배속</td><td>1.0782x</td><td><strong>1.0615x</strong></td><td>6종 전부 완화 (-0.0167x)</td></tr>
         <tr><td>평균 더빙 파형 IoU</td><td>0.8292</td><td>0.8280</td><td>-0.0012 (동등)</td></tr>
+      </tbody>
+    </table>
+    <h2>4. Track 4-A 6종(505.8초) 후속 실측 (`after_all` → Track 4-A)</h2>
+    <table>
+      <thead><tr><th>슬라이스</th><th>원문 세그 (전 → 후)</th><th>ASR 미완결 분절 (전 → 후)</th><th><code>koChop</code> (전 → 후)</th><th>≥1.38x 큐 (전 → 후)</th><th>소요 시간 (전 → 후)</th><th>파형 IoU (전 → 후)</th></tr></thead>
+      <tbody>
+        <tr><td><code>macro_econ</code> (100s)</td><td>42 → <strong>36</strong></td><td>17 (40.48%) → <strong>11 (30.56%)</strong></td><td>2 → <strong>1</strong></td><td>9 → <strong>4</strong></td><td>58.0s → <strong>54.0s</strong></td><td>0.9568 → <strong>0.9613</strong></td></tr>
+        <tr><td><code>sleep_neuro</code> (90s)</td><td>39 → <strong>37</strong></td><td>5 (12.82%) → <strong>3 (8.11%)</strong></td><td>0 → 0</td><td>1 → <strong>0</strong></td><td>31.0s → 39.0s</td><td>0.7709 → <strong>0.7778</strong></td></tr>
+        <tr><td><code>geo_dist_db</code> (75s)</td><td>25 → <strong>24</strong></td><td>11 (44.00%) → <strong>10 (41.67%)</strong></td><td>2 → 2</td><td>0 → 0</td><td>26.0s → <strong>25.0s</strong></td><td>0.8262 → 0.8105</td></tr>
+        <tr><td><code>rocket_cycles</code> (80s)</td><td>27 → <strong>22</strong></td><td>8 (29.63%) → <strong>3 (13.64%)</strong></td><td>0 → 0</td><td>3 → <strong>0</strong></td><td>30.0s → <strong>24.0s</strong></td><td>0.8403 → 0.8331</td></tr>
+        <tr><td><code>audio_mixing</code> (80s)</td><td>25 → <strong>22</strong></td><td>8 (32.00%) → <strong>5 (22.73%)</strong></td><td>0 → 0</td><td>1 → <strong>0</strong></td><td>31.0s → <strong>28.0s</strong></td><td>0.7953 → 0.7940</td></tr>
+        <tr><td><code>macro_similar</code> (80s)</td><td>25 → <strong>22</strong></td><td>4 (16.00%) → <strong>3 (13.64%)</strong></td><td>3 → <strong>2</strong></td><td>0 → 0</td><td>26.0s → <strong>23.0s</strong></td><td>0.7672 → <strong>0.7673</strong></td></tr>
+        <tr><td><strong>합계 / 평균</strong></td><td><strong>183 → 163</strong></td><td><strong>53 (28.96%) → 35 (21.47%)</strong></td><td><strong>7 → 5</strong></td><td><strong>14 → 4</strong></td><td><strong>202.1s → 193.1s</strong></td><td>0.8261 → 0.8240</td></tr>
       </tbody>
     </table>
   </main>

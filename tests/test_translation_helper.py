@@ -594,3 +594,57 @@ def test_timing_fit_respects_trailing_gap_and_condenses_only_crowded_overbudget_
     assert out[0].translated_text == "이 천에 들어가면 가만히 안 있거든."
     assert out[2].translated_text == "빛이 어떻게 휘어지는지 한 번 자세히 봐봐."
 
+
+def test_three_line_korean_single_clause_not_chopped_mid_phrase(tmp_path) -> None:
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+
+    # 3줄(<=3줄) 한국어 번역은 문장 종결·명시적 종속절 경계가 없으면 단어 중간('how an / economy')에서 재분할하지 않아야 함
+    words = [
+        AsrWord("These", 37.24, 37.50),
+        AsrWord(" are", 37.50, 37.68),
+        AsrWord(" the", 37.68, 37.82),
+        AsrWord(" forces", 37.82, 38.20),
+        AsrWord(" that", 38.20, 38.40),
+        AsrWord(" shape", 38.40, 38.65),
+        AsrWord(" how", 38.65, 38.80),
+        AsrWord(" an", 38.80, 38.92),
+        AsrWord(" economy", 38.92, 39.40),
+        AsrWord(" moves", 39.40, 39.80),
+        AsrWord(" over", 39.80, 40.05),
+        AsrWord(" years", 40.05, 40.45),
+        AsrWord(" and", 40.45, 40.65),
+        AsrWord(" decades,", 40.65, 41.30),
+        AsrWord(" not", 41.45, 41.70),
+        AsrWord(" days.", 41.70, 42.16),
+    ]
+    seg = AsrSegment(
+        1,
+        37.24,
+        42.16,
+        "These are the forces that shape how an economy moves over years and decades, not days.",
+        language="en",
+        words=words,
+    )
+    calls: list[list[str]] = []
+
+    class ThreeLineTranslator:
+        def translate_batch(self, texts, **kwargs):
+            calls.append(list(texts))
+            return ["이 힘들이 바로 경제가 며칠이 아니라 수십 년에 걸쳐 움직이는 방식을 결정하는 거예요."]
+
+    out = translate_chunk_with_cache(
+        [seg],
+        ThreeLineTranslator(),
+        SqliteTranslationCache(tmp_path / "three_line.db"),
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="three-line-test",
+        use_cache=False,
+        context_before=[],
+        max_line_chars=22,
+    )
+    assert len(calls) == 1
+    assert len(out) == 1
+    assert out[0].source_text == seg.text
+
+

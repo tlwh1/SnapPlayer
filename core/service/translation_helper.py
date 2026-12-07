@@ -925,6 +925,16 @@ _SEVERE_DEGRADE_RISKS = frozenset(
     }
 )
 _SAFE_WORD_SPLIT_PUNCT_TAILS = (".", "!", "?", ",", ";", ":", "。", "！", "？", "、")
+_SENTENCE_END_SPLIT_PUNCT_TAILS = (".", "!", "?", "。", "！", "？")
+_SUBORDINATE_CLAUSE_SPLIT_OPENERS = frozenset(
+    {"where", "when", "while", "because", "although", "though", "unless", "since"}
+)
+_NON_BREAKING_SPLIT_TAIL_WORDS = frozenset(
+    {
+        "a", "an", "the", "of", "to", "in", "into", "on", "at", "by", "for",
+        "with", "from", "as", "and", "or", "but", "my", "your", "our", "its", "their",
+    }
+)
 
 
 def _find_safe_long_split_index(
@@ -935,8 +945,9 @@ def _find_safe_long_split_index(
     target_lang: str,
     max_line_chars: int,
 ) -> Optional[int]:
-    """3줄 이상 긴 번역문에 대해 원문 절 경계를 해치지 않는 안전한 음향·구두점 분할 위치를 찾습니다."""
-    if len(wrap_korean_subtitle(translated_text, max_line_chars, target_lang=target_lang).splitlines()) <= 2:
+    """3줄 초과 긴 번역문에 대해 원문 절 경계를 해치지 않는 안전한 음향·구두점 분할 위치를 찾습니다."""
+    wrapped_lines = wrap_korean_subtitle(translated_text, max_line_chars, target_lang=target_lang).splitlines()
+    if len(wrapped_lines) <= 2:
         return None
     words = getattr(seg, "words", None) or []
     if len(words) <= 1:
@@ -951,19 +962,35 @@ def _find_safe_long_split_index(
     ]
     if not candidates:
         return None
-    safe_candidates = [
-        pos for pos in candidates
-        if (float(words[pos].start_sec) - float(words[pos - 1].end_sec)) >= 0.14
-        or str(words[pos - 1].text or "").rstrip().endswith(_SAFE_WORD_SPLIT_PUNCT_TAILS)
-    ]
-    tgt_base = normalize_lang_code(target_lang, default="ko")
-    if safe_candidates:
-        pool = safe_candidates
-    elif tgt_base != "ko" and len(wrap_korean_subtitle(translated_text, max_line_chars, target_lang=target_lang).splitlines()) < 4:
-        # 비한국어 출력은 휴지/구두점 없이 짧은 구절을 강제 반토막 내면 'mainly. / .post' 파편이 생기므로 분할 보류
-        return None
+    # 3줄 자막은 완전한 문장 종결 부호(.!?。！？) 또는 명확한 종속절 전환(where/when/because 등)만 허용해
+    # 쉼표나 구 내부 짧은 휴지에서 단일 문장이 다시 반토막 재번역되는 현상을 방지합니다.
+    if len(wrapped_lines) < 4:
+        sentence_or_subclause_candidates = [
+            pos for pos in candidates
+            if str(words[pos - 1].text or "").rstrip().endswith(_SENTENCE_END_SPLIT_PUNCT_TAILS)
+            or (
+                is_english
+                and str(words[pos].text or "").strip().lower().lstrip("\"'(") in _SUBORDINATE_CLAUSE_SPLIT_OPENERS
+                and str(words[pos - 1].text or "").strip().lower().rstrip(",;:") not in _NON_BREAKING_SPLIT_TAIL_WORDS
+            )
+        ]
+        if not sentence_or_subclause_candidates:
+            return None
+        pool = sentence_or_subclause_candidates
     else:
-        pool = candidates
+        safe_candidates = [
+            pos for pos in candidates
+            if (float(words[pos].start_sec) - float(words[pos - 1].end_sec)) >= 0.14
+            or str(words[pos - 1].text or "").rstrip().endswith(_SAFE_WORD_SPLIT_PUNCT_TAILS)
+        ]
+        if safe_candidates:
+            pool = safe_candidates
+        else:
+            clean_candidates = [
+                pos for pos in candidates
+                if str(words[pos - 1].text or "").strip().lower().rstrip(",;:") not in _NON_BREAKING_SPLIT_TAIL_WORDS
+            ] if is_english else candidates
+            pool = clean_candidates or candidates
     middle = len(words) // 2
     return max(
         pool,
