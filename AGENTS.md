@@ -11,7 +11,8 @@
 
 ### 1. 언제 올리는가 (릴리스 배치 원칙)
 - 작업 도중 중간 수정·단일 파일 편집·테스트 보강만으로는 버전을 올리지 않습니다.
-- **실제 릴리스 묶음 시점** — 즉 (1) GitHub Release 아카이브 생성·게시, (2) 의미 있는 버그수정·기능 묶음이 마감되는 시점에 직전 태그(`git describe --tags --abbrev=0`) 대비 누적 변경을 기준으로 승격합니다. (로컬 별도 배포 폴더 미러링은 폐기되어 수행하지 않습니다.)
+- **실제 릴리스 묶음 시점** — 즉 (1) 사용자가 수동으로 요청한 릴리스 아카이브 생성·게시, (2) 의미 있는 버그수정·기능 묶음이 마감되는 시점에 직전 태그(`git describe --tags --abbrev=0`) 대비 누적 변경을 기준으로 승격합니다. (로컬 별도 배포 폴더 미러링은 폐기되어 수행하지 않습니다.)
+- **배포·ZIP 자동 생성 금지 (사용자 지시)**: `scripts/build_dist.py` 스테이징 빌드나 `--zip` 아카이브 생성은 **사용자가 수동으로 명시 요청하지 않는 한 실행하지 않습니다.**
 - **공개 태그 불변 원칙**: 이미 GitHub Release에 공개된 `vX.Y.Z` 자산의 바이너리/ZIP 해시가 바뀌는 코드 수정이 포함되면 동일 `vX.Y.Z` 태그를 덮어쓰지 않고 최소 `PATCH` (`+0.0.1`)를 올려 새 버전으로 배포합니다.
 
 ### 2. 얼마나 올리는가 (`0.x.y` 기준)
@@ -26,7 +27,7 @@
 ### 3. 버전 반영 체크리스트
 1. **SSOT 갱신**: `pyproject.toml`의 `[project] version` 변경 (`config.APP_VERSION` → API/UI 자동 반영, 코드 내 버전 하드코딩 금지).
 2. **릴리스 문서 동기화**: `CHANGELOG.md` 상단 새 버전 섹션 추가, `README.md` / `README.ko.md` / `README.ja.md` / `docs/SETUP.md` 버전 배지 및 `docs/DEPLOYMENT.md` 예시 최신화.
-3. **검증 및 게시**: 로컬 JS/Python 오프라인 전수 테스트 및 `SnapPlayer CI` 통과 확인 → 필요 시 `scripts/build_dist.py --target build\SnapPlayer-v<VER>-stage --clean --zip build\SnapPlayer-v<VER>-win64-src.zip --no-oauth` 빌드 → 새 태그 `v<VER>` 푸시 및 `gh release create v<VER>` 게시.
+3. **검증 및 게시**: 로컬 JS/Python 오프라인 전수 테스트 및 `SnapPlayer CI` 통과 확인 (배포 스테이징/`--zip` 빌드 및 태그 푸시/`gh release create`는 **사용자 수동 요청 시에만** 실행).
 
 ---
 
