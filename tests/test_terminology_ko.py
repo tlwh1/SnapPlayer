@@ -562,3 +562,71 @@ def test_photography_tripod_chapters_asr_splits_and_mixed_bleed() -> None:
     assert has_mixed_hangul_latin_bleed("iPhone이랑 Three.js로 만든 USB가 연결됐어") is False
     risks = detect_translation_quality_risks("Inside Neptune", "네ptune 안에 있어", source_lang="en", target_lang="ko")
     assert "mixed_script_bleed" in risks
+
+
+def test_photography_fuji_focal_mil_walkaround_and_effort_mode_repairs() -> None:
+    photo_ctx = "What lenses to buy for landscape photography? Fuji GFX system Nikon Sony Canon"
+    assert (
+        correct_korean_translation_calques(
+            "Now I swapped the Fuji GFX system last year.",
+            "물론 작년에 Fuji GFX 시스템으로 바꿨고,",
+            batch_source_context=photo_ctx,
+        )
+        == "물론 작년에 후지 GFX 시스템으로 바꿨고,"
+    )
+    assert (
+        correct_korean_translation_calques(
+            "and moved from Nikon to Fuji.",
+            "니콘에서 후지미로 옮겼어요.",
+            batch_source_context=photo_ctx,
+        )
+        == "니콘에서 후지로 옮겼어요."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "before I switched out to Fuji.",
+            "내가 후지기로 바꾸기 전에.",
+            batch_source_context=photo_ctx,
+        )
+        == "내가 후지로 바꾸기 전에."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "Viewing Mount Fuji at sunrise.",
+            "일출 때 후지산을 바라보는 중이에요.",
+            batch_source_context=photo_ctx,
+        )
+        == "일출 때 후지산을 바라보는 중이에요."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "this twenty mil to thirty-five mil F four.",
+            "이거 2000만에서 3500만 화소 정도고.",
+            batch_source_context=photo_ctx,
+        )
+        == "이거 20mm에서 35mm고."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "a great walkaround lens for the GFX system",
+            "GFX 시스템에 맞는 보행용 렌즈예요.",
+            batch_source_context=photo_ctx,
+        )
+        == "GFX 시스템에 맞는 휴대용 렌즈예요."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "of foot of digital photography, at least.",
+            "디지털 사진의 발 정도는 알아야 해요.",
+            batch_source_context=photo_ctx,
+        )
+        == "디지털 사진의 발 정도는 알아야 해요."
+    )
+    assert (
+        correct_korean_translation_calques(
+            "effort mode on Mac with Claude",
+            "맥에서 클로드 노력 모드예요.",
+            batch_source_context="Gamma 5 Claude AI slide agent",
+        )
+        == "맥에서 클로드 작업 강도 모드예요."
+    )

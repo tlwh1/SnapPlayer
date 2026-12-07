@@ -55,6 +55,17 @@
     audio.muted = Boolean(video.muted);
     audio.volume = Number.isFinite(video.volume) ? video.volume : 1;
     audio.playbackRate = Number(video.playbackRate || 1);
+    const canStartPlay =
+      typeof audio.play === "function" &&
+      (forcePlay || audio.readyState === undefined || audio.readyState >= 1);
+    // 비디오가 아직 버퍼링 대기(readyState < 3) 중일 때 오디오만 먼저 0초부터 재생됐다가 되감기는 현상 방지
+    const videoReadyToPlay =
+      video.readyState === undefined || Number(video.readyState) >= 3;
+    const shouldPause = Boolean(video.paused || video.ended || !videoReadyToPlay);
+    // 일시정지/대기 전환 시 시크 이벤트보다 먼저 pause()를 확정해 진행 중인 play()나 버퍼 잔류음 누수를 차단
+    if (shouldPause && typeof audio.pause === "function") {
+      audio.pause();
+    }
     const videoTime = Number(video.currentTime || 0);
     const timeDiff = Math.abs(Number(audio.currentTime || 0) - videoTime);
     if (Number.isFinite(videoTime) &&
@@ -65,13 +76,7 @@
         // 오디오 메타데이터 로드 후 재동기화합니다.
       }
     }
-    const canStartPlay =
-      typeof audio.play === "function" &&
-      (forcePlay || audio.readyState === undefined || audio.readyState >= 1);
-    // 비디오가 아직 버퍼링 대기(readyState < 3) 중일 때 오디오만 먼저 0초부터 재생됐다가 되감기는 현상 방지
-    const videoReadyToPlay =
-      video.readyState === undefined || Number(video.readyState) >= 3;
-    if (video.paused || video.ended || !videoReadyToPlay) {
+    if (shouldPause) {
       if (!audio.paused && typeof audio.pause === "function") audio.pause();
     } else if ((audio.paused || forcePlay) && canStartPlay) {
       Promise.resolve(audio.play()).catch(() => {});

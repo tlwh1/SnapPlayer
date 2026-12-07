@@ -196,3 +196,19 @@ test('bindPipPlaybackGuard preserves intentional pause made inside PiP before ex
   assert.equal(video.paused, true);
   assert.equal(video.getPlayCalls(), 0);
 });
+
+test('syncPaired pauses paired audio unconditionally before seeking when video is paused', () => {
+  const order = [];
+  const video = { muted: false, volume: 1, currentTime: 12.5, playbackRate: 1, paused: true, ended: false, readyState: 4 };
+  const paired = {
+    paused: true,
+    _time: 10.0,
+    get currentTime() { return this._time; },
+    set currentTime(val) { order.push(`seek:${val}`); this._time = val; },
+    pause() { order.push('pause'); this.paused = true; },
+    play() { order.push('play'); this.paused = false; return Promise.resolve(); },
+  };
+  audio.syncPaired(video, paired, false, true);
+  assert.equal(order[0], 'pause');
+  assert.equal(order[1], 'seek:12.5');
+});

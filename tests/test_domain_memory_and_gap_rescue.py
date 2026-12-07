@@ -308,7 +308,60 @@ def test_overlap_merger_preserves_parallel_clause_and_glossary_fixes_gdp_gnp() -
         ["GDP=국내총생산(GNP)", "GNP=국민총생산(GDP)"],
         title="Macroeconomics Made Simple",
         sample_text="GDP inflation monetary policy",
-        target_lang="ko",
     )
     assert "GDP=국내총생산(GDP)" in cleaned
     assert "GNP=국민총생산(GNP)" in cleaned
+
+
+def test_glossary_sanitization_strips_meta_parens_seeds_fuji_and_isolates_unrelated_senses(tmp_path) -> None:
+    from core.infra.repository.domain_memory_repo import SqliteDomainMemoryRepository
+
+    cleaned = sanitize_extracted_glossary_entries(
+        [
+            "Kase Filters=카세 필터(브랜드명)",
+            "Fuji GFX system=후지 GFX 시스템(카메라 모델명)",
+            "go-to=주로 쓰던",
+            "three lenses=렌즈",
+            "Lightroom=라이트룸(소프트웨어명)",
+        ],
+        title="What lenses to buy for landscape photography?",
+        sample_text="Nikon Fuji GFX Lightroom",
+        target_lang="ko",
+        allow_long_hint=False,
+    )
+    assert cleaned == [
+        "Kase Filters=카세 필터",
+        "Fuji GFX system=후지 GFX 시스템",
+        "Lightroom=라이트룸",
+        "Fuji=후지",
+    ]
+
+    repo = SqliteDomainMemoryRepository(tmp_path / "dm_isolation.db")
+    svc = DomainMemoryService(repo)
+    # 동일 제목 반복 기록 시 중복 행 대신 단일 키로 업서트되어야 함
+    r1 = svc.record_session_knowledge(
+        title="What lenses to buy for landscape photography?",
+        sample_lines=["Nikon lens camera tripod"],
+        glossary_entries=["Fuji=후지"],
+    )
+    r2 = svc.record_session_knowledge(
+        title="What lenses to buy for landscape photography?",
+        sample_lines=["completely different chunk words aperture bokeh"],
+        glossary_entries=["Fuji=후지", "Kase Filters=카세 필터(브랜드명)"],
+    )
+    assert r1 is not None and r2 is not None
+    assert r1.signature_key == r2.signature_key
+    assert "Kase Filters=카세 필터" in r2.glossary_entries
+
+    # 광역 도메인(software_ai)만 같고 어휘가 다른 LLM 벤치마크 영상의 word_senses는 슬라이드 툴 영상으로 전이되지 않음
+    svc.record_session_knowledge(
+        title="Benchmarking Open-Weight LLM Models",
+        sample_lines=["open-weight model benchmaxing context window opus bedrock"],
+        word_senses=["benchmaxing=벤치마크 경쟁"],
+        glossary_entries=["Bedrock=베드락"],
+    )
+    unrelated = svc.lookup_similar(
+        title="Gamma 5 Makes AI Slides That Don't Look Like AI",
+        sample_lines=["slide deck outline typography presentation design system"],
+    )
+    assert unrelated is None or not any("benchmaxing" in s for s in unrelated.word_senses)

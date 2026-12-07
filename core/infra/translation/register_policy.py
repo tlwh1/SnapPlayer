@@ -36,9 +36,12 @@ _EU_CASUAL_GRAMMAR_RE = re.compile(r"\b(?:mec|pote|tío|tía|wey|güey|alter|dig
 _EN_POLITE_DISCOURSE_RE = re.compile(
     r"(?:"
     r"\bwelcome\s+(?:back|to|everybody|everyone)\b"
-    r"|\b(?:hello|good\s+(?:morning|afternoon|evening))\s+(?:everybody|everyone|folks|friends|all)\b"
-    r"|\bin\s+this\s+(?:video|tutorial|guide|lesson|course|episode|session|presentation)\b"
-    r"|\btoday\s+(?:i'm|i\s+am|we're|we\s+are|i\s+will|we\s+will)\s+(?:going\s+to\s+|gonna\s+)?(?:show|walk|explain|teach|cover|discuss|demonstrate|share)\b"
+    r"|\b(?:hi|hello|good\s+(?:morning|afternoon|evening))\s+(?:everybody|everyone|folks|friends|all)\b"
+    r"|\byou(?:'re|\s+are)\s+watching\b"
+    r"|\bin\s+(?:this|today(?:'s)?)\s+(?:video|tutorial|guide|lesson|course|episode|session|presentation|post|article|review)\b"
+    r"|\bwelcome\s+to\s+(?:the|my|our)\s+channel\b"
+    r"|\btoday\s+(?:i'm|i\s+am|we're|we\s+are|i\s+will|we\s+will)\s+(?:going\s+to\s+|gonna\s+)?(?:show|walk|explain|teach|cover|discuss|demonstrate|share|tackle|explore|compare)\b"
+    r"|\b(?:i\s+want\s+to\s+(?:tackle|cover|discuss|explain|show|share)|here\s+is\s+my\s+insight|which\s+\w+\s+should\s+you\s+buy)\b"
     r"|\b(?:first\s+of\s+all|step\s+(?:one|two|three|1|2|3)|let's\s+take\s+a\s+look|as\s+you\s+can\s+see|keep\s+in\s+mind|in\s+conclusion|in\s+summary|for\s+example|notice\s+how)\b"
     r"|\b(?:a\s+big\s+thanks\s+goes\s+out\s+to|thanks\s+goes\s+out\s+to|(?:for\s+)?sponsoring\s+(?:this|today's)\s+(?:week's\s+)?(?:video|episode))\b"
     r"|\b(?:thank\s+you|thanks)\s+(?:so\s+much\s+)?for\s+(?:watching|tuning\s+in|joining|supporting)\b"
@@ -62,7 +65,8 @@ _META_POLITE_RE = re.compile(
     r"\b(?:tutorial|course|crash\s+course|deep\s+dive|overview|lecture|lesson|guide|how\s+(?:\([^()]{1,32}\)\s+)?to|"
     r"in\s+\d+\s+seconds?|explained|walkthrough|masterclass|workshop|documentary|news|interview|"
     r"seminar|conference|keynote|presentation|ted\s+talk|ted[-\s]ed|tedx(?:\w+)?|review|breakdown|analysis|"
-    r"programming|coding|science|history)\b"
+    r"programming|coding|science|history|photography|lenses?|cameras?|slides?|workflow|tips|benchmarks?|"
+    r"best\s+way|what\s+.{1,24}\s+to\s+buy|software|tools?|ai\s+(?:slides?|agents?|tools?))\b"
     r"|(?:강의|강좌|튜토리얼|가이드|설명|해설|리뷰|인터뷰|다큐|뉴스|발표|세미나|입문|기초)"
     r")",
     re.IGNORECASE,
@@ -402,12 +406,17 @@ def resolve_auto_register(
     # 3) 발화 속도·여백 비율 (말이 많고 빠르면 반말, 느리고 여백이 많으면 존대)
     # 단, 반말 슬랭/메타 단서 없이 시청자 안내 화행(>=2)이 뚜렷한 컷편집 리뷰·강의는 속도 가중치를 감쇠
     cut_edited_polite_host = (
-        evidence.polite_discourse_hits >= 2
-        and evidence.casual_discourse_hits == 0
+        evidence.polite_discourse_hits >= 1
+        and evidence.casual_discourse_hits <= 1
         and evidence.casual_grammar_hits == 0
         and evidence.casual_meta_hits == 0
     )
-    casual_context = evidence.casual_discourse_hits or evidence.casual_meta_hits or evidence.casual_grammar_hits
+    # 단발성 완곡/감탄어("vibe" 등 1건)만으로 빠른 컷편집 리뷰가 반말로 기울지 않도록 2건+부터 발화속도 가중치 해제
+    casual_context = (
+        evidence.casual_discourse_hits >= 2
+        or evidence.casual_meta_hits > 0
+        or evidence.casual_grammar_hits > 0
+    )
     clear_polite_grammar = evidence.polite_grammar_hits >= 3 and evidence.polite_grammar_hits >= 3 * evidence.casual_grammar_hits
     fast_tempo_scale = (
         config.uncorroborated_fast_scale
@@ -463,8 +472,13 @@ def resolve_auto_register(
         chosen = "casual"
     elif evidence.polite_meta_hits > evidence.casual_meta_hits or evidence.polite_discourse_hits > evidence.casual_discourse_hits:
         chosen = "polite"
-    else:
+    elif evidence.casual_meta_hits > evidence.polite_meta_hits or evidence.casual_grammar_hits > evidence.polite_grammar_hits or (
+        evidence.multi_speaker_detected and evidence.casual_discourse_hits > evidence.polite_discourse_hits
+    ):
         chosen = "casual"
+    else:
+        # 신호 부족(초반 1~2문장)·단일 화자 무표지 경합 구간에서는 시청자 대상 기본 예의체(~해요)를 우선
+        chosen = "polite"
 
     confidence = round(min(1.0, abs(diff) / max(1.5, total_signal)) if total_signal > 0 else 0.0, 3)
 

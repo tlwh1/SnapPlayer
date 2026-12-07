@@ -18,6 +18,12 @@ _LINE_PREFIX_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s*")
 _CODE_FENCE_RE = re.compile(r"^\s*```")
 _CJK_RE = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u3400-\u9fff]")
 _KO_FORBIDDEN_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\uff65-\uff9f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_GLOSSARY_META_PAREN_RE = re.compile(
+    r"\s*\((?:[^()]{1,28}(?:명|유형|약칭|정보|부품|시스템|플랫폼|매체|프로그램|프레임워크|도구군|도구|장치|모델|제품|기업|회사|브랜드|서비스|개념|표현|강조|기능|용어))[^()]*\)\s*$"
+)
+_COMMON_NON_GLOSSARY_KEYS: frozenset[str] = frozenset(
+    {"go-to", "three lenses", "wide-angled", "angled lens", "presentation", "document", "website"}
+)
 _TOPIC_HEADER_RE = re.compile(r"^\s*(?:topic|subject|premise|주제)\s*[:：]\s*(.*)$", re.IGNORECASE)
 _WORD_SENSES_HEADER_RE = re.compile(r"^\s*(?:word[_\s-]*senses?|polysemy|domain[_\s-]*words?|다의어)\s*[:：]?\s*$", re.IGNORECASE)
 _GLOSSARY_HEADER_RE = re.compile(r"^\s*(?:glossary|terms?|proper[_\s-]*nouns?|용어집)\s*[:：]?\s*$", re.IGNORECASE)
@@ -118,6 +124,10 @@ def _is_polluted_entry(left: str, right: str, *, tgt_base: str, allow_long_hint:
     if l_clean.lower() == r_clean.lower():
         return True
     if not allow_long_hint:
+        if l_clean.lower() in _COMMON_NON_GLOSSARY_KEYS:
+            return True
+        if r_clean.count("(") != r_clean.count(")"):
+            return True
         # 지나치게 긴 문장/구절(예: '一撃４万ダメージ=일격 4만 데미지')이 용어집으로 들어와 과적용되는 것 방지
         if len(l_clean.split()) >= 5:
             return True
@@ -134,11 +144,16 @@ def _is_polluted_entry(left: str, right: str, *, tgt_base: str, allow_long_hint:
 
 
 def _clean_guidance_pair(left: str, right: str, *, allow_long_hint: bool) -> tuple[str, str]:
-    """좌변의 한국어/병기 괄호 독음(`出汁(다시)`)을 제거하고 우변 동의어 과다 반복을 압축합니다."""
+    """좌변의 한국어/병기 괄호 독음(`出汁(다시)`)을 제거하고 우변 동의어 과다 반복·메타 꼬리표를 압축합니다."""
     l_clean = re.sub(r"\s*\([^)]*[\uac00-\ud7af][^)]*\)\s*$", "", left.strip()).strip()
     if not l_clean:
         l_clean = left.strip()
     r_clean = right.strip()
+    if not allow_long_hint:
+        # GLOSSARY 우변에 붙은 분류 꼬리표('(카메라 모델명)', '(브랜드명)' 등) 제거
+        r_clean = _GLOSSARY_META_PAREN_RE.sub("", r_clean).strip()
+        if r_clean.endswith("(") or (r_clean.count("(") > r_clean.count(")")):
+            r_clean = r_clean.rsplit("(", 1)[0].strip()
     # 쉼표/슬래시로 같은 뜻이 3개 이상 반복 나열되면 앞의 핵심 2개만 유지
     parts = [p.strip() for p in re.split(r"\s*[,，]\s*", r_clean) if p.strip()]
     if len(parts) > 2:
@@ -212,6 +227,15 @@ def sanitize_extracted_glossary_entries(
             repaired.append(f"{left_clean}=국민총생산(GNP)")
             continue
         repaired.append(f"{left_clean}={v}")
+    # 'Fuji GFX system=후지 GFX 시스템' 등 복합 브랜드 추출 시 단독 'Fuji=후지'도 일관 시딩
+    if (
+        tgt_base == "ko"
+        and not allow_long_hint
+        and "fuji" not in seen_keys
+        and not re.search(r"\b(?:mount|mt\.?|volcano)\s+fuji\b", ctx_blob, re.IGNORECASE)
+        and any(k.startswith("fuji ") and v.startswith("후지") for k, v in ((e.split("=", 1)[0].lower(), e.split("=", 1)[1]) for e in repaired if "=" in e))
+    ):
+        repaired.append("Fuji=후지")
     return repaired
 
 

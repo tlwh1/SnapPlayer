@@ -333,12 +333,20 @@
 
       const videoReadyToPlay = video.readyState === undefined || Number(video.readyState) >= 3;
       if (video.paused || video.ended || !videoReadyToPlay) {
-        if (!audioEl.paused) {
+        if (typeof audioEl.pause === "function") {
           audioEl.pause();
+        }
+        if (standbyAudioEl && standbyAudioEl !== audioEl && typeof standbyAudioEl.pause === "function") {
+          standbyAudioEl.pause();
         }
       } else if (audioEl.paused && audioReady) {
         const started = audioEl;
         void started.play().then(() => {
+          const curVideo = getVideo();
+          if (!curVideo || curVideo.paused || curVideo.ended) {
+            try { started.pause(); } catch {}
+            return;
+          }
           if (started === audioEl) syncPlayback();
         }).catch(() => {});
       }
@@ -488,6 +496,11 @@
           const video = getVideo();
           if (video && !video.paused && !video.ended) {
             void Promise.resolve(standby.play()).then(() => {
+              const curVideo = getVideo();
+              if (!curVideo || curVideo.paused || curVideo.ended) {
+                try { standby.pause(); } catch {}
+                return;
+              }
               if (isSwapValid()) tryCommitSwap();
             }).catch(() => abortSwap());
           } else {

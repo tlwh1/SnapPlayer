@@ -1324,6 +1324,7 @@
       if (!ctx) return;
 
       const video = getVideo();
+      const videoPaused = Boolean(video && (video.paused || video.ended));
       const isMuted = Boolean(video?.muted);
       const masterVol = Number.isFinite(Number(video?.volume)) ? Number(video.volume) : 1;
       // 실시간 보컬 제거 중에는 이미 원음 보컬을 억제하므로 더빙 중 원음 감쇠(덕킹)를 이중 적용하지 않는다
@@ -1355,17 +1356,23 @@
       }
 
       if (videoGain) {
-        // BGM 보존 스템 활성화 시 video.muted를 건드리지 않고 WebAudio gain만 0으로 내려 마스터 볼륨·TTS 목소리를 보존
-        const targetV = (pairedActive || bgmActive) ? 0 : duckScale;
-        if (immediate) {
+        // 일시정지/종료 상태에서는 원음·실시간 보컬 제거 잔류음이 절대 새어 나오지 않도록 gain을 0으로 즉시 고정한다
+        const targetV = (videoPaused || pairedActive || bgmActive) ? 0 : duckScale;
+        if (typeof videoGain.gain.cancelScheduledValues === "function") {
+          videoGain.gain.cancelScheduledValues(now);
+        }
+        if (immediate || videoPaused) {
           videoGain.gain.setValueAtTime(targetV, now);
         } else {
           videoGain.gain.setTargetAtTime(targetV, now, tau);
         }
       }
       if (pairedGain) {
-        const targetP = (pairedActive && !bgmActive) ? duckScale : 0;
-        if (immediate) {
+        const targetP = (!videoPaused && pairedActive && !bgmActive) ? duckScale : 0;
+        if (typeof pairedGain.gain.cancelScheduledValues === "function") {
+          pairedGain.gain.cancelScheduledValues(now);
+        }
+        if (immediate || videoPaused) {
           pairedGain.gain.setValueAtTime(targetP, now);
         } else {
           pairedGain.gain.setTargetAtTime(targetP, now, tau);

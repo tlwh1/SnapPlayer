@@ -463,7 +463,14 @@ async function switchYouTubeQuality(targetId, { reason = "manual", force = false
   if (token !== state.ytSwitchToken) return false;
 
   const resumePos = Math.max(0, Number(video.currentTime || 0));
-  const wasPlaying = !video.paused && !video.ended;
+  let wasPlaying = !video.paused && !video.ended;
+  let internalSwapPause = false;
+  const onUserPauseDuringSwitch = () => {
+    if (!internalSwapPause && token === state.ytSwitchToken) {
+      wasPlaying = false;
+    }
+  };
+  video.addEventListener("pause", onUserPauseDuringSwitch);
   const rate = Number(video.playbackRate || 1.0);
   const wasMuted = Boolean(video.muted);
   const wasVolume = Number(video.volume ?? 1.0);
@@ -511,9 +518,15 @@ async function switchYouTubeQuality(targetId, { reason = "manual", force = false
   });
 
   state.ytLastSeekAt = performance.now();
-  video.src = targetUrl;
-  video.load();
+  internalSwapPause = true;
+  try {
+    video.src = targetUrl;
+    video.load();
+  } finally {
+    internalSwapPause = false;
+  }
   await swapReady;
+  video.removeEventListener("pause", onUserPauseDuringSwitch);
   if (token !== state.ytSwitchToken) {
     clearSwapSnapshot(true);
     return false;
@@ -527,6 +540,8 @@ async function switchYouTubeQuality(targetId, { reason = "manual", force = false
   syncPairedAudioNow(wasPlaying, true);
   if (wasPlaying) {
     video.play().catch(() => {});
+  } else {
+    video.pause();
   }
   const revealSwappedFrame = () => {
     clearSwapSnapshot(false);

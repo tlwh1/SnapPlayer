@@ -860,6 +860,21 @@ def _assess_dubbing_candidate(
         }
 
     glossary_keys = extract_custom_glossary_keys(glossary)
+    # 더빙 압축 시 기존 번역에 이미 반영된 용어집 목표어(후지, GFX 등)가 누락되지 않도록 보호
+    cur_folded = cur.casefold()
+    accepted_folded = accepted.casefold()
+    for gl_line in (glossary or "").splitlines():
+        _, sep, gl_target = gl_line.partition("=")
+        if not sep:
+            continue
+        gl_target_clean = re.sub(r"\([^)]*\)", "", gl_target).strip().casefold()
+        if len(gl_target_clean) >= 2 and gl_target_clean in cur_folded and gl_target_clean not in accepted_folded:
+            return {
+                "accepted": False,
+                "dub_text": cur,
+                "reason": "glossary_term_dropped",
+                "risks": ["glossary_omission"],
+            }
     base_risks = set(
         detect_translation_quality_risks(
             src,
@@ -1120,7 +1135,8 @@ def translate_chunk_with_cache(
         dynamic_word_senses=tuple(dynamic_word_senses or ()),
     )
     spk_regs = register_tracker.snapshot_hints() if register_tracker is not None else None
-    dub_aware_hints = bool(concise_dubbing or dub_duration_predictor is not None)
+    # 화면 자막(translated_text)이 TTS 길이 맞춤 프롬프트([Dubbing Conciseness ON])로 왜곡되지 않도록 명시적 concise_dubbing 시에만 활성화
+    dub_aware_hints = bool(concise_dubbing)
     all_hints = build_asr_line_hints(
         asr_chunk,
         target_lang=target_lang,

@@ -3134,3 +3134,72 @@ test("preparePlaybackAudio defers createMediaElementSource while AudioContext is
   }
 });
 
+test("tts-dubber: 보컬 제거 상태에서 일시정지 시 videoGain과 pairedGain을 0으로 즉시 고정해 -22dB 원음 보컬 잔류음을 차단한다", () => {
+  const createdGains = [];
+  class FakeGainParam {
+    constructor() { this.value = 1; this.cancelled = 0; }
+    setValueAtTime(v) { this.value = v; }
+    setTargetAtTime(v) { this.value = v; }
+    cancelScheduledValues() { this.cancelled += 1; }
+  }
+  class FakeGain {
+    constructor() { this.gain = new FakeGainParam(); createdGains.push(this); }
+    connect() {}
+  }
+  class FakeFilter {
+    constructor() { this.type = ""; this.frequency = { value: 0 }; this.Q = { value: 0 }; }
+    connect() {}
+  }
+  class FakeAudioCtx {
+    constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createGain() { return new FakeGain(); }
+    createBiquadFilter() { return new FakeFilter(); }
+    createChannelSplitter() { return { connect() {} }; }
+    createChannelMerger() { return { connect() {} }; }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const origAudioCtx = globalThis.AudioContext;
+  globalThis.AudioContext = FakeAudioCtx;
+  const fakeVideo = { id: "v", currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 1.0, playbackRate: 1 };
+  const fakePaired = { id: "p", currentTime: 10, paused: false, ended: false, readyState: 4, muted: false, volume: 1.0, playbackRate: 1 };
+  let bgmStemActive = true;
+  let realtimeCancel = true;
+  let dubber = null;
+  try {
+    dubber = dubberMod.createTtsDubber({
+      getVideo: () => fakeVideo,
+      getPairedAudio: () => fakePaired,
+      isPairedAudioActive: () => true,
+      isBgmStemActive: () => bgmStemActive,
+      isRealtimeVocalCancelActive: () => !bgmStemActive && realtimeCancel,
+      getSegments: () => [],
+    });
+    dubber.setEnabled(true);
+    dubber.syncMediaRouting();
+
+    // [0]=ttsGain, [1]=videoGain, [2..8]=vBus(7 gains), [9]=pairedGain, [10..16]=pBus
+    const videoGain = createdGains[1];
+    const pairedGain = createdGains[9];
+    assert.equal(videoGain.gain.value, 0);
+    assert.equal(pairedGain.gain.value, 0);
+
+    // 일시정지 전환 + 스템 비활성화(realtimeCancel=true) -> 영상 일시정지 중에는 videoGain/pairedGain이 0으로 즉시 유지되어야 함
+    fakeVideo.paused = true;
+    bgmStemActive = false;
+    dubber.syncMediaRouting();
+    assert.equal(videoGain.gain.value, 0);
+    assert.equal(pairedGain.gain.value, 0);
+
+    // 재개 -> pairedGain 즉시 복원
+    fakeVideo.paused = false;
+    dubber.syncMediaRouting();
+    assert.equal(videoGain.gain.value, 0);
+    assert.equal(pairedGain.gain.value, 1);
+  } finally {
+    dubber?.setEnabled(false);
+    globalThis.AudioContext = origAudioCtx;
+  }
+});
+

@@ -451,3 +451,46 @@ def test_condense_dubbing_allows_valid_korean_paraphrases_without_false_rejectio
     assert out_neg["accepted"] is True
 
 
+def test_tts_predictor_does_not_force_concise_subtitle_distortion_and_preserves_glossary(tmp_path) -> None:
+    from core.domain.models import AsrSegment
+    from core.infra.repository.sqlite_cache import SqliteTranslationCache
+    from core.service.translation_helper import translate_chunk_with_cache
+
+    seen_concise_flags: list[bool] = []
+
+    class _HintInspectingTranslator:
+        def translate_batch(self, texts, *, line_hints=None, on_group_translated=None, **kwargs):
+            seen_concise_flags.extend(bool((h or {}).get("concise")) for h in (line_hints or []))
+            out = ["작년에 후지 GFX 시스템으로 바꿨어요." for _ in texts]
+            if on_group_translated:
+                on_group_translated(list(range(len(out))), out)
+            return out
+
+    res = translate_chunk_with_cache(
+        [AsrSegment(1, 0.0, 2.0, "I swapped to the Fuji GFX system last year.", language="en")],
+        _HintInspectingTranslator(),
+        SqliteTranslationCache(tmp_path / "dub_screen_sub.db"),
+        source_lang="en",
+        target_lang="ko",
+        model_cache_key="screen-sub-no-concise",
+        use_cache=False,
+        context_before=[],
+        concise_dubbing=False,
+        dub_duration_predictor=lambda _txt: 1.5,
+    )
+    assert res[0].translated_text == "작년에 후지 GFX 시스템으로 바꿨어요."
+    assert seen_concise_flags == [False]
+
+    # 더빙 압축 후보가 용어집 목표어('후지')를 누락하면 즉시 거부되어야 함
+    dropped_gl = condense_dubbing_candidate(
+        source_text="I swapped from Nikon to Fuji last year.",
+        current_text="작년에 니콘에서 후지로 바꿨어요.",
+        slot_budget_sec=1.2,
+        raw_duration_sec=2.4,
+        translator=_StubTranslator("작년에 바꿨어요."),
+        glossary="Fuji=후지\nNikon=니콘",
+    )
+    assert dropped_gl["accepted"] is False
+    assert dropped_gl["reason"] == "glossary_term_dropped"
+
+

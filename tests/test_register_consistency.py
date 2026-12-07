@@ -886,3 +886,32 @@ def test_detect_korean_register_and_dubbing_condense_prevent_polite_drift() -> N
     assert out_formal["accepted"] is False
     assert "register_mismatch" in out_formal["risks"]
 
+
+def test_register_policy_keeps_one_speaker_tutorials_and_reviews_polite_even_early() -> None:
+    from core.infra.translation.register_policy import decide_auto_register_from_media
+
+    # 1) 초반 1문장만 있어도 'Hi everyone... you're watching...' + 사진/렌즈 주제는 반말이 아닌 해요체 확정
+    first_only = [
+        AsrSegment(1, 0.8, 5.12, "Hi everyone, I'm Alistair Ben and you're watching Expressive Photography.", language="en"),
+    ]
+    d_photo = decide_auto_register_from_media(
+        first_only,
+        source_lang="en",
+        media_title="What lenses to buy for landscape photography?",
+    )
+    assert d_photo.register == "polite"
+
+    # 2) 리뷰 중 단발성 구어 단어('vibe' 등 1건) + 빠른 편집 발화여도 AI 슬라이드 리뷰 전체가 반말로 기울지 않음
+    slide_segs = [
+        AsrSegment(1, 0.0, 2.5, "You can spot an AI created slide deck from a mile away.", language="en"),
+        AsrSegment(2, 2.52, 5.0, "They tend to share the same layout, typography, colours, themes.", language="en"),
+        AsrSegment(3, 5.02, 6.8, "There's just a vibe to them.", language="en"),
+        AsrSegment(4, 6.85, 9.6, "In this video we'll see if Gamma 5 can do better.", language="en"),
+    ]
+    d_slides = decide_auto_register_from_media(
+        slide_segs,
+        source_lang="en",
+        media_title="Gamma 5 Makes AI Slides That Don't Look Like AI",
+    )
+    assert d_slides.register == "polite"
+

@@ -152,6 +152,15 @@ _NEON_SIGN_NEG_CTX_RE = re.compile(
     r"\bneon\s+(?:sign|signs|lights?|lighting|glow|color|colour|bulb|tube|green|pink|blue)\b",
     re.IGNORECASE,
 )
+_MOUNT_FUJI_NEG_CTX_RE = re.compile(
+    r"\b(?:mount|mt\.?|volcano|mountain|peak|summit|hakone|kawaguchiko)\b|후지\s*산",
+    re.IGNORECASE,
+)
+_LENS_FOCAL_MIL_CTX_RE = re.compile(
+    r"\b(?:camera|cameras|lens|lenses|focal|wide[\s\-]+angle|telephoto|zoom|prime|gfx|nikon|sony|canon|fuji|fujifilm|"
+    r"f\s*(?:1\.\d|2(?:\.\d)?|4(?:\.\d)?|5\.6|8|11)|mm)\b",
+    re.IGNORECASE,
+)
 
 
 def _rule(
@@ -929,10 +938,54 @@ _BUILTIN_EN_KO_RULES: tuple[TerminologyRule, ...] = (
     _rule(
         "lens foot",
         "렌즈 풋",
-        r"\b(?:lens\s+(?:comes\s+with\s+(?:one|a)\s+)?foot|lens\s+foot)\b|\bfoot\b",
+        r"\b(?:lens\s+(?:comes\s+with\s+(?:one|a)\s+)?foot|lens\s+foot|tripod\s+foot|collar\s+foot|its\s+foot)\b",
         r"렌즈(?:에|의)\s*발",
         src_context_pattern=_CAMERA_CTX_RE,
-        prompt_note="telephoto lens tripod foot -> 렌즈 풋 (NEVER 렌즈에 발)",
+        prompt_note="telephoto lens tripod foot -> 렌즈 풋 (NEVER 렌즈에 발; do not convert 'foot of')",
+    ),
+    _rule(
+        "Fujifilm",
+        "후지필름",
+        r"\bfujifilm\b",
+        r"(?<![가-힣])후지\s*필름\s*[미기]|후지필름[미기]|(?<![A-Za-z0-9])Fujifilm(?![A-Za-z0-9])",
+        src_context_pattern=_CAMERA_CTX_RE,
+        negative_src_context_pattern=_MOUNT_FUJI_NEG_CTX_RE,
+        prompt_note="Fujifilm camera brand -> 후지필름",
+        consistent_product_name=True,
+    ),
+    _rule(
+        "Fuji",
+        "후지",
+        r"\bfuji\b",
+        r"(?<![가-힣])후지(?:미|기|사)(?=$|[^가-힣]|로|으로|에|에서|가|는|를|와|과|랑|도|만|의|부터|까지)|(?<![A-Za-z0-9\-])Fuji(?![A-Za-z0-9\-]|산|필름)",
+        src_context_pattern=_CAMERA_CTX_RE,
+        negative_src_context_pattern=_MOUNT_FUJI_NEG_CTX_RE,
+        prompt_note="Fuji camera brand -> 후지 (NEVER 후지미/후지기 or untranslated Fuji)",
+        consistent_product_name=True,
+    ),
+    _rule(
+        "walkaround lens",
+        "휴대용 렌즈",
+        r"\bwalk[\s\-]?around\s+lens(?:es)?\b",
+        r"(?:보행용|산책용|걷기용)\s*렌즈",
+        prompt_note="walkaround lens -> 휴대용 렌즈/스냅용 렌즈 (NEVER 보행용 렌즈)",
+    ),
+    _rule(
+        "Laowa",
+        "라오와",
+        r"\blao(?:wa|ua|uwa)\b",
+        r"(?<![A-Za-z0-9])Lau?[wu]?a(?![A-Za-z0-9])",
+        src_context_pattern=_CAMERA_CTX_RE,
+        prompt_note="Laowa lens brand -> 라오와",
+        consistent_product_name=True,
+    ),
+    _rule(
+        "effort mode",
+        "작업 강도 모드",
+        r"\beffort\s+mode\b",
+        r"노력\s*모드",
+        src_context_pattern=_AI_MODEL_CTX_RE,
+        prompt_note="AI effort mode -> 작업 강도 모드/추론 강도 모드 (NEVER 노력 모드)",
     ),
     _rule(
         "tripod knobs",
@@ -1435,6 +1488,33 @@ def correct_korean_translation_calques(
         fixed = re.sub(
             r"\b(\d+)\s*메가픽셀",
             lambda m: f"{int(m.group(1)) * 100:,}만 화소",
+            fixed,
+        )
+    if (
+        re.search(r"\bmil\b", src, re.IGNORECASE)
+        and not re.search(r"\b(?:million|megapixels?|pixels?)\b", src, re.IGNORECASE)
+        and _LENS_FOCAL_MIL_CTX_RE.search(f"{batch_source_context} {src}")
+        and "만 화소" in fixed
+    ):
+        # 구어체 렌즈 초점거리 "20 mil / 35 mil"을 million(화소)으로 오인한 '2000만에서 3500만 화소' -> '20mm에서 35mm' 교정
+        def _mil_to_mm(num_str: str) -> Optional[str]:
+            val = int(num_str.replace(",", ""))
+            if val >= 800 and val % 100 == 0:
+                return f"{val // 100}mm"
+            return None
+
+        fixed = re.sub(
+            r"(\d[\d,]*)\s*만(\s*(?:에서|부터|~|-|–)\s*)(\d[\d,]*)\s*만\s*화소(?:\s*정도)?",
+            lambda m: (
+                f"{a}{m.group(2)}{b}"
+                if (a := _mil_to_mm(m.group(1))) and (b := _mil_to_mm(m.group(3)))
+                else m.group(0)
+            ),
+            fixed,
+        )
+        fixed = re.sub(
+            r"(\d[\d,]*)\s*만\s*화소(?:\s*정도)?",
+            lambda m: _mil_to_mm(m.group(1)) or m.group(0),
             fixed,
         )
     if re.search(r"\bwho\s+are\s+you\b", src, re.IGNORECASE):

@@ -6978,7 +6978,11 @@ function syncPairedAudioNow(forcePlay = false, forceSeek = false) {
   if (state.liveHandoffPreload) return;
   const video = el("liveVideo");
   const audio = el("livePairedAudio");
-  if (!video || !audio || !state.livePairedAudioActive || !audio.getAttribute("src")) return;
+  if (!video || !audio) return;
+  if (!state.livePairedAudioActive || !audio.getAttribute("src")) {
+    if (!audio.paused && typeof audio.pause === "function") audio.pause();
+    return;
+  }
   if (performance.now() < (window.__substreamFsGuardUntil || 0) && video.paused && !forcePlay) {
     return;
   }
@@ -11160,6 +11164,7 @@ function setupCustomPlayerHud(video) {
       requestLivePlayback(video);
       triggerPlayBurst(true);
     } else {
+      window.__substreamFsGuardUntil = 0;
       window.__substreamPipGuard?.cancelGuard?.();
       video.pause();
       triggerPlayBurst(false);
@@ -12355,9 +12360,10 @@ function setupLivePlayerControls() {
     liveTtsDubber?.tick();
   });
   video.addEventListener("waiting", () => {
-    if (!state.liveHandoffPreload && state.livePairedAudioActive && pairedAudio && !pairedAudio.paused) {
+    if (!state.liveHandoffPreload && pairedAudio && !pairedAudio.paused) {
       pairedAudio.pause();
     }
+    liveBgmPreserver?.syncPlayback?.(false);
     if (
       state.ytQualityPref === "auto" &&
       !state.ytQualitySwitching &&
@@ -12369,10 +12375,14 @@ function setupLivePlayerControls() {
   });
   video.addEventListener("pause", () => {
     syncPairedAudioNow(false, true);
+    liveBgmPreserver?.syncPlayback?.(false);
+    liveTtsDubber?.syncMediaRouting?.();
     liveTtsDubber?.tick();
   });
   video.addEventListener("ended", () => {
     syncPairedAudioNow(false);
+    liveBgmPreserver?.syncPlayback?.(false);
+    liveTtsDubber?.syncMediaRouting?.();
     liveTtsDubber?.tick();
     const list = Array.isArray(state.livePlaylist) ? state.livePlaylist : [];
     const hasNext = state.livePlaylistIndex >= 0 && state.livePlaylistIndex < list.length - 1;
