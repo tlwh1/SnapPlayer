@@ -866,13 +866,28 @@ def _extract_storyboard_spec(
         if not valid or not sheets:
             continue
 
-        # 160~240px 폭(sb1 표준)을 최우선 선택하고, 없으면 320px 이상 중 최소 폭 → 160px 미만 중 최대 폭 순으로 선택
-        if 160 <= width <= 240:
-            tier = (3, -width, sum(s["count"] for s in sheets))
-        elif width > 240:
-            tier = (2, -width, sum(s["count"] for s in sheets))
+        # 30분 이하 일반 영상은 sb0(320x180) 다운샘플 선명도를 우선하고, 초장편은 시트 부담이 적은 sb1(160x90)을 우선 선택
+        total_span = cursor if cursor > 0.0 else float(duration_sec or 0.0)
+        is_long_vod = max(float(duration_sec or 0.0), total_span) > 1800.0
+        total_frames = sum(s["count"] for s in sheets)
+        if not is_long_vod:
+            if 240 <= width <= 400:
+                tier = (4, -width, total_frames)
+            elif 160 <= width < 240:
+                tier = (3, width, total_frames)
+            elif width > 400:
+                tier = (2, -width, total_frames)
+            else:
+                tier = (1, width, total_frames)
         else:
-            tier = (1, width, sum(s["count"] for s in sheets))
+            if 160 <= width < 240:
+                tier = (4, width, total_frames)
+            elif 240 <= width <= 400:
+                tier = (3, -width, total_frames)
+            elif width > 400:
+                tier = (2, -width, total_frames)
+            else:
+                tier = (1, width, total_frames)
         candidates.append((tier, {"frame_width": width, "frame_height": height, "sheets": sheets}))
 
     if not candidates:

@@ -19,8 +19,8 @@ from core.infra.media.youtube_formats import (
 )
 
 
-def test_extract_storyboard_spec_prefers_160w_and_builds_public_proxy_urls() -> None:
-    formats = [
+def test_extract_storyboard_spec_selects_hybrid_resolution_and_builds_public_proxy_urls() -> None:
+    short_formats = [
         {
             "format_id": "sb3",
             "ext": "mhtml",
@@ -30,7 +30,7 @@ def test_extract_storyboard_spec_prefers_160w_and_builds_public_proxy_urls() -> 
             "rows": 10,
             "columns": 10,
             "fps": 0.2,
-            "fragments": [{"url": "https://i.ytimg.com/sb/abc123def45/storyboard3_L0/default.jpg", "duration": 500.0}],
+            "fragments": [{"url": "https://i.ytimg.com/sb/abc123def45/storyboard3_L0/default.jpg", "duration": 135.0}],
         },
         {
             "format_id": "sb1",
@@ -55,21 +55,56 @@ def test_extract_storyboard_spec_prefers_160w_and_builds_public_proxy_urls() -> 
             "rows": 3,
             "columns": 3,
             "fps": 0.2,
-            "fragments": [{"url": "https://i.ytimg.com/sb/abc123def45/storyboard3_L3/M0.jpg", "duration": 45.0}],
+            "fragments": [
+                {"url": "https://i.ytimg.com/sb/abc123def45/storyboard3_L3/M0.jpg?sqp=3", "duration": 45.0},
+                {"url": "https://i.ytimg.com/sb/abc123def45/storyboard3_L3/M1.jpg?sqp=4", "duration": 45.0},
+                {"url": "https://i.ytimg.com/sb/abc123def45/storyboard3_L3/M2.jpg?sqp=5", "duration": 45.0},
+            ],
         },
     ]
 
-    spec = _extract_storyboard_spec(formats, duration_sec=135.0)
-    assert spec is not None
-    assert spec["frame_width"] == 160
-    assert spec["frame_height"] == 90
-    assert len(spec["sheets"]) == 2
-    assert spec["sheets"][0]["count"] == 25
-    assert spec["sheets"][0]["start_sec"] == 0.0
-    assert spec["sheets"][0]["end_sec"] == 125.0
-    assert spec["sheets"][1]["count"] == 2  # 10s * 0.2fps = 2프레임
-    assert spec["sheets"][1]["start_sec"] == 125.0
-    assert spec["sheets"][1]["end_sec"] == 135.0
+    # 30분 이하 영상은 선명한 sb0(320x180) 우선 선택
+    spec_short = _extract_storyboard_spec(short_formats, duration_sec=135.0)
+    assert spec_short is not None
+    assert spec_short["frame_width"] == 320
+    assert spec_short["frame_height"] == 180
+    assert len(spec_short["sheets"]) == 3
+    assert spec_short["sheets"][0]["count"] == 9
+    assert spec_short["sheets"][2]["start_sec"] == 90.0
+    assert spec_short["sheets"][2]["end_sec"] == 135.0
+
+    # 30분 초과 초장편은 시트 수가 적은 sb1(160x90) 우선 선택
+    long_formats = [
+        {
+            "format_id": "sb1",
+            "ext": "mhtml",
+            "vcodec": "images",
+            "width": 160,
+            "height": 90,
+            "rows": 5,
+            "columns": 5,
+            "fps": 0.05,
+            "fragments": [{"url": "https://i.ytimg.com/sb/long0000001/storyboard3_L2/M0.jpg", "duration": 2400.0}],
+        },
+        {
+            "format_id": "sb0",
+            "ext": "mhtml",
+            "vcodec": "images",
+            "width": 320,
+            "height": 180,
+            "rows": 3,
+            "columns": 3,
+            "fps": 0.05,
+            "fragments": [
+                {"url": f"https://i.ytimg.com/sb/long0000001/storyboard3_L3/M{i}.jpg", "duration": 180.0}
+                for i in range(14)
+            ],
+        },
+    ]
+    spec_long = _extract_storyboard_spec(long_formats, duration_sec=2400.0)
+    assert spec_long is not None
+    assert spec_long["frame_width"] == 160
+    assert spec_long["frame_height"] == 90
 
     info = YouTubeStreamInfo(
         video_id="abc123def45",
@@ -78,7 +113,7 @@ def test_extract_storyboard_spec_prefers_160w_and_builds_public_proxy_urls() -> 
         duration_sec=135.0,
         playback_url="https://example.invalid/video.mp4",
         audio_url="https://example.invalid/audio.m4a",
-        storyboard=spec,
+        storyboard=spec_short,
     )
     pub = info.public_storyboard()
     assert pub is not None
