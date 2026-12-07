@@ -5,6 +5,23 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
+## [0.5.5] - 2026-12-07
+
+### 추가 · 개선 (Added & Improved)
+- **YouTube 즉시 이어보기 · 순차 파이프라인 및 상단 통합 상태 표시** ([`ui/app.js`](ui/app.js), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/modules/youtube-player.js`](ui/modules/youtube-player.js), [`core/service/vocal_separation_service.py`](core/service/vocal_separation_service.py)):
+  - **AI 자막으로 이어보기** 시 영상·음성 스트림이 준비되면 즉시 전환하고, 이후 `원음 재생 → ① 음성인식 → ② 자막 → ③ 더빙 → ④ 보컬 제거` 순서대로 실시간 반영하며 활성화된 보컬 제거가 중간에 꺼지지 않도록 래치합니다.
+  - 상단 **중단** 버튼 내부에 4단계 상태(`음성 · 자막 · 더빙 · 보컬`)를 추가 레이아웃 없이 통합 표시하고, 자막 선행 여유가 부족할 때는 보컬 분리가 GPU를 양보하도록 제어합니다.
+  - 하단 화질 표기(`#liveQualityReadout`)·전환 상태(`.is-switching`) 및 1000px 이상 다중 폭 데크 레이아웃을 정비했습니다.
+- **실시간 번역·음성인식·TTS 발음 품질 가드 강화** (`core/infra/translation/*`, `core/infra/tts/pronunciation_ko.py`, `core/infra/asr/language_detector.py`, `docs/QUALITY_MAINTENANCE.md`):
+  - 주제 기반 다의어·다국어 용어 원장, 청크 이음매 문장·절 완결성, 수치·금융 식별자 검증, 말투 일관성 및 한국어 TTS 발음 규칙을 보완하고 5×15분 비교검수 보고서와 감사 스크립트를 추가했습니다.
+
+### 수정 (Fixed)
+- **첫 시도 이어보기 실패·무음 시작·HLS 폴백 동기화 및 자막 이동/보컬 제거 오류 수정** ([`desktop_app.py`](desktop_app.py), [`ui/tts-dubber.js`](ui/tts-dubber.js), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`core/infra/media/stream_proxy.py`](core/infra/media/stream_proxy.py), [`ui/style.css`](ui/style.css), [`tests/conftest.py`](tests/conftest.py)):
+  - WebView2 `--autoplay-policy=no-user-gesture-required` 및 `AudioContext` 자동 복구, `readyState >= 2` 대기 후 시크·오디오 동기화, HLS→분리 오디오 폴백 동적 추적, 저지연 프록시 오디오 로컬 폴백 보존으로 전환 직후 무음과 첫 시도 실패를 해결했습니다.
+  - 자막 클릭 시 더빙 스킵·부분 구간 보컬 제거 미동작·파이프라인 `●더빙` 조기 완료 표기, `style.css` 하드코딩 색상 토큰, 오프라인 pytest 모델 캐시 경로(`MODELS_CACHE_DIR`)를 수정했습니다.
+
+---
+
 ## [0.5.4] - 2026-12-05
 
 ### 추가 · 개선 (Added & Improved)

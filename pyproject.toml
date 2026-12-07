@@ -1,6 +1,6 @@
 [project]
 name = "snapplayer"
-version = "0.5.4"
+version = "0.5.5"
 description = "RTX 4080 최적화 실시간·배치 AI 음성인식, 문맥 번역 및 AI 더빙 스튜디오 (SnapPlayer)"
 requires-python = ">=3.11,<3.13"
 dependencies = [
