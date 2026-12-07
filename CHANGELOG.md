@@ -22,7 +22,8 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 - **유튜브 오디오 섹션 실패 캐시 & 더빙 말투·속사 음절·절 분할 최적화** ([`core/infra/media/youtube_resolver.py`](core/infra/media/youtube_resolver.py), [`core/infra/translation/register_consistency.py`](core/infra/translation/register_consistency.py), [`core/service/translation_helper.py`](core/service/translation_helper.py), [`core/service/live_player_service.py`](core/service/live_player_service.py), [`ui/tts-dubber.js`](ui/tts-dubber.js), [`ui/modules/seek-preview.js`](ui/modules/seek-preview.js), [실측 보고서](docs/reports/optimization-benchmark-2026-12-07/report.html)):
   - `--download-sections` 빈 스트림 실패 포맷을 세션 내 기억해 병렬·시크 청크의 불필요한 `yt-dlp` 재실행을 차단했습니다.
   - 더빙 축약 시 해체 질문(`잘 지내?`) 반말 붕괴와 합쇼체(`-ㅂ니다`) 이탈을 차단하고, 속사(`≥1.35x`) 음절 목표 보정 및 `resolveSegmentTtsText`의 `dub_text` 우선 반영을 적용했습니다.
-  - 3줄 이하 한국어 자막이 문장 종결·종속절 경계 없이 절 중간(`how an | economy`)에서 재분할·재번역되지 않도록 제한하고, `proximity`·`deadline` 플러시에도 미완결 꼬리 홀드백을 적용했습니다. (스토리보드 타일 제어는 `ui/modules/seek-preview.js`로 모듈 분리)
+  - 3줄 이하 한국어 자막이 문장 종결·종속절 경계 없이 절 중간(`how an | economy`)에서 재분할·재번역되지 않도록 제한하고, `proximity`·`deadline` 플러시에도 미완결 꼬리 홀드백(비쉼표 절 `≤95자/≤4.6s`)을 적용했습니다.
+  - [`core/infra/asr/word_stitcher.py`](core/infra/asr/word_stitcher.py) `split_committed_and_holdback_words`가 청크 말미 `≥0.20s` 앞에서 종결된 문장을 전량 확정하고 미완결 절은 최대 `extended_hold_sec`(~6.2s) 내 직전 휴지·종결부터 통째 이월해 청크 경계 분절을 `10→3건`(-70%)으로 줄였습니다. (스토리보드 타일 제어는 [`ui/modules/seek-preview.js`](ui/modules/seek-preview.js)로 모듈 분리)
 
 ### 수정 (Fixed)
 

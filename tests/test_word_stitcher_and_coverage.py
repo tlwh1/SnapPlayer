@@ -276,3 +276,50 @@ def test_word_stitcher_preserves_unmatched_holdback_tail_before_next_chunk() -> 
     ])
     res = stitcher.stitch(prev, nxt, allow_trim_prev=True, boundary_sec=46.15, language="en")
     assert [w.text for w in res.merged] == ["is", "to", "fortify", "foods.", "Putting", "iron"]
+
+
+def test_split_committed_and_holdback_words_commits_completed_sentence_and_avoids_mid_clause_cut() -> None:
+    # 1) 청크 끝 0.20s 이상 앞에서 마침표로 완결된 문장은 silence_flush_margin(0.65s) 이내여도 절 내부를 자르지 않고 전량 확정
+    completed_words = _mk_words([
+        ("Macroeconomics might", 11.0, 12.2),
+        ("sound", 12.2, 12.7),
+        ("complex,", 12.7, 13.29),
+        ("but", 13.91, 14.15),
+        ("in", 14.15, 14.30),
+        ("reality", 14.30, 14.80),
+        ("it's", 14.80, 15.10),
+        ("the", 15.10, 15.30),
+        ("study", 15.30, 15.80),
+        ("of", 15.80, 16.00),
+        ("economy", 16.00, 16.75),
+        ("as", 16.75, 16.95),
+        ("a", 16.95, 17.05),
+        ("whole.", 17.05, 17.51),
+    ])
+    committed, hold = split_committed_and_holdback_words(
+        completed_words, chunk_end_sec=18.0, is_final_chunk=False
+    )
+    assert len(committed) == len(completed_words)
+    assert hold == []
+
+    # 2) 청크 끝에 미완결 절이 걸렸을 때 max_holdback_sec(4.2s) 직전의 휴지/마침표(extended_hold_sec)를 찾아
+    #    짧은 절(<=5.5s) 전체를 통째 이월해 'walk into | the big ap' 같은 절 중간 절단을 방지
+    unclosed_tail = _mk_words([
+        ("Before.", 12.50, 13.20),
+        ("Master", 13.70, 14.20),
+        ("this", 14.20, 14.60),
+        ("topic", 14.60, 15.10),
+        ("and", 15.10, 15.40),
+        ("you'll", 15.40, 15.80),
+        ("have", 15.80, 16.05),
+        ("a", 16.05, 16.20),
+        ("really", 16.20, 16.55),
+        ("good", 16.55, 17.10),
+        ("grasp", 17.10, 17.70),
+    ])
+    committed2, hold2 = split_committed_and_holdback_words(
+        unclosed_tail, chunk_end_sec=18.0, is_final_chunk=False
+    )
+    assert [w.text for w in committed2] == ["Before."]
+    assert [w.text for w in hold2][0] == "Master"
+

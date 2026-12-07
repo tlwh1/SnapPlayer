@@ -41,8 +41,8 @@
   <main>
     <h1>품질 · 성능 최적화 전후 실측 보고서 (2026-12-07)</h1>
     <p class="summary">
-      6가지 최적화·품질 가설을 실제 오프라인 · RTX 4080 GPU(<code>Faster-Whisper Large-v3</code> + <code>Index-Translate-9B Q4_K_M</code>) · <code>Supertonic-3</code> · FFmpeg 환경에서 직접 계측했습니다.
-      <strong>실측 성과가 입증된 3개 트랙(Track 1 · Track 3-B · Track 4-A)만 채택</strong>하고, <strong>무성과·역효과가 확인된 3개 가설(Track 2 · Track 3-A · Track 4-B)은 즉시 폐기·원복</strong>했습니다. (<a href="report.md">Markdown 원문 보기</a>)
+      7가지 최적화·품질 가설을 실제 오프라인 · RTX 4080 GPU(<code>Faster-Whisper Large-v3</code> + <code>Index-Translate-9B Q4_K_M</code>) · <code>Supertonic-3</code> · FFmpeg 환경에서 직접 계측했습니다.
+      <strong>실측 성과가 입증된 4개 트랙(Track 1 · Track 3-B · Track 4-A · Track 5)만 채택</strong>하고, <strong>무성과/역효과가 확인된 3개 가설(Track 2 · Track 3-A · Track 4-B)은 폐기 및 원복</strong>했습니다. (<a href="report.md">Markdown 원문 보기</a>)
     </p>
 
     <div class="cards">
@@ -54,12 +54,12 @@
       <div class="card">
         <div class="label">Track 3-B · 더빙 말투 이탈</div>
         <div class="val">0건 (100% 제거)</div>
-        <div class="sub">6종 31개 dub_text 중 1(단독 2) → 0건 · 배속 1.0615x</div>
+        <div class="sub">6종 31개 dub_text 중 1(단독 2) → 0건 · 배속 1.0350x</div>
       </div>
       <div class="card">
-        <div class="label">Track 4-A · 미완결 분절 · 고압축</div>
-        <div class="val">분절 -34% · ≥1.38x -71%</div>
-        <div class="sub">53→35건 · ≥1.38x 14→4건 · 202.1s→193.1s</div>
+        <div class="label">Track 4-A + 5 · 분절 · 경계 · 고압축</div>
+        <div class="val">분절 -47% · 경계 -70%</div>
+        <div class="sub">53→28건 · edge 10→3 · ≥1.38x 14→3 · 침범 0.34s→0.13s</div>
       </div>
       <div class="card">
         <div class="label">폐기·원복 가설 검증</div>
@@ -108,6 +108,12 @@
           <td><code>macro_econ</code> 인명 역분할(<code>11→12</code>)·소요 악화(<code>54s→58s</code>)·<code>≥1.38x 4→6</code>, <code>macro_similar</code> <code>IoU 0.7673→0.7492</code></td>
           <td class="drop">🗑️ 폐기 (원복)</td>
         </tr>
+        <tr>
+          <td><strong>Track 5</strong><br/>청크 경계 종결·확장 홀드백</td>
+          <td><code>word_stitcher.py</code> · <code>live_player_service.py</code><br/><code>≥0.20s</code> 종결 전량 확정, <code>extended_hold_sec</code>, 비쉼표 <code>95자/4.6s</code></td>
+          <td>누적 분절 <code>53→28</code> (-47.2%), 경계 <code>10→3</code> (-70.0%), <code>≥1.38x 14→3</code> (-78.6%), 침범 <code>0.34s→0.13s</code>, <code>202.1s→184.1s</code></td>
+          <td class="keep">✅ 채택</td>
+        </tr>
       </tbody>
     </table>
 
@@ -146,6 +152,19 @@
         <tr><td><code>audio_mixing</code> (80s)</td><td>25 → <strong>22</strong></td><td>8 (32.00%) → <strong>5 (22.73%)</strong></td><td>0 → 0</td><td>1 → <strong>0</strong></td><td>31.0s → <strong>28.0s</strong></td><td>0.7953 → 0.7940</td></tr>
         <tr><td><code>macro_similar</code> (80s)</td><td>25 → <strong>22</strong></td><td>4 (16.00%) → <strong>3 (13.64%)</strong></td><td>3 → <strong>2</strong></td><td>0 → 0</td><td>26.0s → <strong>23.0s</strong></td><td>0.7672 → <strong>0.7673</strong></td></tr>
         <tr><td><strong>합계 / 평균</strong></td><td><strong>183 → 163</strong></td><td><strong>53 (28.96%) → 35 (21.47%)</strong></td><td><strong>7 → 5</strong></td><td><strong>14 → 4</strong></td><td><strong>202.1s → 193.1s</strong></td><td>0.8261 → 0.8240</td></tr>
+      </tbody>
+    </table>
+    <h2>5. Track 5 6종(505.8초) 3단계 누적 비교 (`after_all` → Track 4-A → Track 5)</h2>
+    <table>
+      <thead><tr><th>슬라이스</th><th>원문 세그</th><th>ASR 미완결 분절</th><th>청크 경계 분절</th><th>≥1.38x 큐</th><th>소요 시간</th><th>평균 배속</th></tr></thead>
+      <tbody>
+        <tr><td><code>macro_econ</code> (100s)</td><td>42 → 36 → <strong>36</strong></td><td>17 → 11 → <strong>11</strong></td><td>3 → 1 → <strong>1</strong></td><td>9 → 4 → <strong>3</strong></td><td>58.0s → 54.0s → 55.0s</td><td>1.208 → 1.180 → <strong>1.177x</strong></td></tr>
+        <tr><td><code>sleep_neuro</code> (90s)</td><td>39 → 37 → <strong>35</strong></td><td>5 → 3 → <strong>0</strong></td><td>2 → 2 → <strong>0</strong></td><td>1 → 0 → <strong>0</strong></td><td>31.0s → 39.0s → <strong>29.0s</strong></td><td>1.039 → 1.015 → <strong>1.011x</strong></td></tr>
+        <tr><td><code>geo_dist_db</code> (75s)</td><td>25 → 24 → <strong>24</strong></td><td>11 → 10 → <strong>9</strong></td><td>1 → 1 → <strong>0</strong></td><td>0 → 0 → <strong>0</strong></td><td>26.0s → 25.0s → 26.0s</td><td>0.997 → 1.011 → <strong>1.001x</strong></td></tr>
+        <tr><td><code>rocket_cycles</code> (80s)</td><td>27 → 22 → <strong>22</strong></td><td>8 → 3 → <strong>3</strong></td><td>2 → 2 → 2</td><td>3 → 0 → <strong>0</strong></td><td>30.0s → 24.0s → 26.0s</td><td>1.102 → 1.063 → <strong>1.062x</strong></td></tr>
+        <tr><td><code>audio_mixing</code> (80s)</td><td>25 → 22 → <strong>21</strong></td><td>8 → 5 → <strong>4</strong></td><td>0 → 0 → <strong>0</strong></td><td>1 → 0 → <strong>0</strong></td><td>31.0s → 28.0s → <strong>27.0s</strong></td><td>1.037 → 1.001 → <strong>0.990x</strong></td></tr>
+        <tr><td><code>macro_similar</code> (80s)</td><td>25 → 22 → <strong>20</strong></td><td>4 → 3 → <strong>1</strong></td><td>2 → 2 → <strong>0</strong></td><td>0 → 0 → <strong>0</strong></td><td>26.0s → 23.0s → <strong>21.0s</strong></td><td>0.993 → 0.987 → <strong>0.969x</strong></td></tr>
+        <tr><td><strong>합계 / 평균</strong></td><td><strong>183 → 163 → 158</strong></td><td><strong>53(28.96%) → 35(21.47%) → 28(17.72%)</strong></td><td><strong>10 → 8 → 3</strong></td><td><strong>14 → 4 → 3</strong></td><td><strong>202.1s → 193.1s → 184.1s</strong></td><td><strong>1.0627 → 1.0428 → 1.0350x</strong></td></tr>
       </tbody>
     </table>
   </main>

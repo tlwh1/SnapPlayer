@@ -503,8 +503,12 @@ def split_committed_and_holdback_words(
         return word_list, []
 
     last_end = float(word_list[-1].end_sec)
-    # 청크 끝이 이미 명확한 무음 휴지기라면 보류할 필요 없이 즉시 전량 확정
-    if last_end <= float(chunk_end_sec) - float(silence_flush_margin_sec):
+    # 청크 끝이 이미 명확한 무음 휴지기이거나 청크 말미 0.20s 이상 앞에서 문장이 완전 종결(.!?。！？)되었으면
+    # 절 내부를 반으로 자르지 않고 즉시 전량 확정
+    if last_end <= float(chunk_end_sec) - float(silence_flush_margin_sec) or (
+        last_end <= float(chunk_end_sec) - 0.20
+        and ends_with_sentence_punct((word_list[-1].text or "").strip())
+    ):
         return word_list, []
 
     safe_cut_sec = float(chunk_end_sec) - max(0.4, float(holdback_sec))
@@ -546,7 +550,30 @@ def split_committed_and_holdback_words(
                     continue
             return word_list[: idx + 1], word_list[idx + 1 :]
 
-    # 4순위: 문장이 길게 이어진 경우 safe_cut_sec 경계에서 보류 (일본어는 P4-B 비용 탐색으로 단어 내부 절단 회피)
+    # 4순위: 보류 한도 직전(extended_hold_sec, 최대 ~6.2s)에 최근 문장·휴지 경계가 있고
+    # 남은 미완결 절 전체가 5.5초 이하이면 절 중간 절단 대신 통째로 이월해 다음 청크에서 병합
+    extended_hold_sec = float(chunk_end_sec) - min(
+        max(float(holdback_sec) + 1.5, float(max_holdback_sec)) + 1.8,
+        6.2,
+    )
+    if extended_hold_sec < earliest_hold_sec:
+        for idx in range(len(word_list) - 1, -1, -1):
+            w = word_list[idx]
+            w_end = float(w.end_sec)
+            if w_end > safe_cut_sec:
+                continue
+            if w_end < extended_hold_sec:
+                break
+            if ends_with_sentence_punct((w.text or "").strip()):
+                if idx + 1 < len(word_list) and (last_end - float(word_list[idx + 1].start_sec)) <= 5.5:
+                    return word_list[: idx + 1], word_list[idx + 1 :]
+                break
+            if idx + 1 < len(word_list):
+                gap = float(word_list[idx + 1].start_sec) - w_end
+                if gap >= pause_cut_gap_sec and (last_end - float(word_list[idx + 1].start_sec)) <= 5.5:
+                    return word_list[: idx + 1], word_list[idx + 1 :]
+
+    # 문장이 길게 이어진 경우 safe_cut_sec 경계에서 보류 (일본어는 P4-B 비용 탐색으로 단어 내부 절단 회피)
     # (단, 전체가 max_holdback_sec 이내이고 앞쪽 확정부가 1~3단어 미완결 고아 조각이면 통째 보류)
     cut_idx = len(word_list)
     for idx, w in enumerate(word_list):
@@ -564,6 +591,17 @@ def split_committed_and_holdback_words(
             )
             if cut_idx == 0:
                 return [], word_list
+        elif cut_idx > 3:
+            # 영문·라틴어에서 쉼표가 없는 관사·전치사·접속사 직후 절단을 피하기 위해 최대 2단어 후퇴
+            for shift in range(0, min(3, cut_idx - 2)):
+                cand_idx = cut_idx - shift
+                prev_tok = (word_list[cand_idx - 1].text or "").strip().lower()
+                if prev_tok.endswith(",") or prev_tok not in {
+                    "a", "an", "the", "of", "to", "in", "into", "on", "at",
+                    "for", "with", "and", "or", "but", "my", "your", "our", "its",
+                }:
+                    cut_idx = cand_idx
+                    break
         if cut_idx > 3 or float(word_list[0].start_sec) < earliest_hold_sec or (is_ja and cut_idx >= 2):
             return word_list[:cut_idx], word_list[cut_idx:]
 

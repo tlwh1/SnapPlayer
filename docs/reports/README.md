@@ -4,7 +4,7 @@ SnapPlayer 개발·품질 고도화·모델 비교 벤치마크 및 검증 리�
 
 | 폴더 | 일자 | 주요 내용 |
 | :--- | :--- | :--- |
-| [품질 · 성능 최적화 전후 실측 보고서 (`HTML` / `MD`)](optimization-benchmark-2026-12-07/report.html) · ([`report.md`](optimization-benchmark-2026-12-07/report.md)) | 2026-12-07 | 4종 최적화 가설 실측 검증(유튜브 구간 실패 캐시·더빙 말투 이탈 0건·속사 배속 완화 채택 vs 스토리보드 2패스·ASR 공백 임계 완화 폐기) |
+| [품질 · 성능 최적화 전후 실측 보고서 (`HTML` / `MD`)](optimization-benchmark-2026-12-07/report.html) · ([`report.md`](optimization-benchmark-2026-12-07/report.md)) | 2026-12-07 | Track 1~5 실측 검증: 유튜브 구간 실패 캐시(-18.3%)·더빙 말투 0이탈·3줄 자막/청크 경계/홀드백 최적화(미완결 분절 -47.2%, 청크 경계 -70%, ≥1.38x -78.6%) 채택 vs 무성과 가설 3건 폐기 |
 | [저VRAM 첫 자막과 Index-9B 가속 비교](index9b-startup-2026-12-07/report.html) | 2026-12-07 | GPU 예산을 제한한 RTX 4080에서 영·일 첫 자막·더빙 준비 시점과 MTP·n-gram 비교, 최종 코드 45초 검증 |
 | [Index-9B 저VRAM 실행 최적화 전후 비교](index9b-low-vram-2026-12-07/report.html) | 2026-12-07 | 같은 Q4_K_M의 자동 GPU 배치, 슬롯·컨텍스트 실측, 45초 더빙 버퍼 비교 |
 | [5×15분(+유사 영상) 실시간 자막·더빙 품질 딥 감사 (`HTML` / `MD`)](deep-quality-5x15-2026-12-06/report.html) · ([`report.md`](deep-quality-5x15-2026-12-06/report.md)) | 2026-12-06 | 5개 주제 15분 영어 영상+유사 경제 5분 영상의 CUDA ASR/LLM+JS 플래너+Supertonic 4단계(`Baseline→After→Final→V2`) 실측 비교 및 505.8초 타깃 단축 벤치(`V3`) 검증 |

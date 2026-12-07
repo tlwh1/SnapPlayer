@@ -1,6 +1,6 @@
 # 품질 · 성능 최적화 전후 실측 보고서 (2026-12-07)
 
-> **요약**: 6가지 최적화·품질 가설을 실제 오프라인 · GPU · FFmpeg · Supertonic-3 환경에서 계측하고, **실측 성과가 확인된 3개 트랙(Track 1 · Track 3-B · Track 4-A)만 채택**했으며, **무성과·역효과가 확인된 3개 가설(Track 2 · Track 3-A · Track 4-B)은 즉시 폐기·원복**했습니다. (추가로 UI 탐색바 스토리보드 제어 로직을 [`ui/modules/seek-preview.js`](../../../ui/modules/seek-preview.js)로 분리·단위테스트 보강 완료)
+> **요약**: 7가지 최적화·품질 가설을 실제 오프라인 · GPU · FFmpeg · Supertonic-3 환경에서 계측하고, **실측 성과가 확인된 4개 트랙(Track 1 · Track 3-B · Track 4-A · Track 5)만 채택**했으며, **무성과·역효과가 확인된 3개 가설(Track 2 · Track 3-A · Track 4-B)은 즉시 폐기·원복**했습니다. (추가로 UI 탐색바 스토리보드 제어 로직을 [`ui/modules/seek-preview.js`](../../../ui/modules/seek-preview.js)로 분리·단위테스트 보강 완료)
 
 ---
 
@@ -25,6 +25,7 @@
 | **Track 3-B** | [`register_consistency.py`](../../../core/infra/translation/register_consistency.py) + [`translation_helper.py`](../../../core/service/translation_helper.py) + [`ui/tts-dubber.js`](../../../ui/tts-dubber.js): 해체 반말(`잘 지내?`) 탐지 · 합쇼체 이탈 방지 · 속사 음절 목표(`1.06`) 보정 · `resolveSegmentTtsText` `dub_text` 반영 | 6종 말투 이탈 **`1건(단독 2건) → 0건`**, 고압축(`≥1.38x`) **`16 → 14`**, 동일 입력 A/B 침범 **`3(0.33s) → 2(0.25s)`**, 평균 배속 **`1.0782 → 1.0615`** (전 6종 완화) | **✅ 채택** |
 | **Track 4-A** | [`translation_helper.py`](../../../core/service/translation_helper.py) `_find_safe_long_split_index` + [`live_player_service.py`](../../../core/service/live_player_service.py) `flush_batch`: 3줄 자막 문장 종결·종속절 외 무휴지 절 내부 재분할 차단 및 `"proximity"`·`"deadline"` 꼬리 홀드백 확장 | 6종(505.8초): 미완결 분절 **`53(28.96%) → 35(21.47%)` (-34.0%)**, 한국어 끊어읽기 **`7 → 5` (-28.6%)**, 고압축(`≥1.38x`) **`14 → 4` (-71.4%)**, 침범 **`0.34s → 0.21s` (-38.2%)**, 총 소요 **`202.1s → 193.1s` (-9.0s)** | **✅ 채택** |
 | **Track 4-B** | `live_player_service.py` `flush_batch`: `already_joins_substantial` 조기 `carry_orphan` 억제 가드 | `audio_mixing`/`macro_similar` 5→4/3→1 감소했으나 `macro_econ`에서 인명/절 역분할(`asrChop 11→12`, `4줄 줄밀림`, `54s→58s`, `≥1.38x 4→6`) 및 `macro_similar` `IoU 0.7673→0.7492` 악화 | **🗑️ 폐기 (원복)** |
+| **Track 5** | [`word_stitcher.py`](../../../core/infra/asr/word_stitcher.py) `split_committed_and_holdback_words` + [`live_player_service.py`](../../../core/service/live_player_service.py): 청크 말미(`≥0.20s` 여유) 문장 종결 전량 확정 · 확장 보류 탐색(`extended_hold_sec`, ≤5.5s) · 비쉼표 미완결 절(`≤95자 / ≤4.6s`) 홀드백 | Track 4-A→Track 5 (`after_all` 누적): 미완결 분절 **`35→28` (`53→28`, -47.2%)**, 청크 경계 분절 **`8→3` (`10→3`, -70.0%)**, 고압축 `≥1.38x` **`4→3` (`14→3`, -78.6%)**, 침범 **`0.21s→0.13s` (-61.8%)**, 총 소요 **`193.1s→184.1s` (-18.0s)** | **✅ 채택** |
 
 ---
 
@@ -108,6 +109,29 @@
 - **가설**: `pending_batch[-2:]`가 이미 68자 / 3.4초 이상으로 병합 가능할 때 `carry_orphan` 팝을 생략해 `audio_mixing`의 `plugins || and talk...`류 분절을 추가 해소.
 - **실측 (3종 `macro_econ`, `audio_mixing`, `macro_similar`)**: `audio_mixing`(`5→4`)과 `macro_similar`(`3→1`) 분절은 줄었으나 `macro_econ`에서 선두 3문장이 과대 병합 후 4줄 재분할을 유발해 오히려 인명 중간(`jacob || clifford`)을 자르고 `asrChop 11→12`, 4줄 줄밀림 재번역(`54.0s→58.0s`), `≥1.38x 4→6`, `macro_similar` `IoU 0.7673→0.7492`로 악화되어 **즉시 폐기·원복**했습니다.
 
+### 3.6 Track 5 — 청크 경계 종결 보존·확장 보류 탐색 & 비쉼표 미완결 절 홀드백
+
+- **원인 진단**:
+  1. `word_stitcher.py` `split_committed_and_holdback_words`는 청크 말미 `silence_flush_margin_sec(0.65s)` 안에 문장이 마침표(`.`)로 이미 완결된 경우(`as a whole.` `17.51s`, `on rocket engines.` `17.48s`, `with microeconomics.` `47.54s`)에도 무음 부족으로 간주해 Priority 4의 `safe_cut_sec`로 절을 반토막 내고 있었고, 미완결 절 역시 `max_holdback_sec(4.2s)` 바깥(`0.08~1.6s` 앞)에 직전 문장/휴지가 있으면 절 중간에서 절단했습니다.
+  2. `audio_mixing` 초반 2문장(`86자`, `4.43s`)처럼 쉼표 없는 미완결 절이 `tail_dangling` 한도(`85자`, `3.6s`)를 간발의 차로 넘어 후속 구(`mix has in common.`) 전에 조기 플러시되었습니다.
+- **개선 구현**:
+  1. [`core/infra/asr/word_stitcher.py`](../../../core/infra/asr/word_stitcher.py) `split_committed_and_holdback_words`: 청크 끝 `≥0.20s` 앞에서 문장 부호(`.!?。！？`)로 이미 종결된 경우 즉시 전량 확정하고, 미완결 꼬리는 최대 ~`6.2s`(`extended_hold_sec`) 범위 내 직전 종결·휴지부터 `≤5.5s` 절 전체를 통째 이월(불가피한 강제 분할 시에도 비종결 영어 어휘 직후 최대 2단어 후퇴 회피).
+  2. [`core/service/live_player_service.py`](../../../core/service/live_player_service.py) `flush_batch`: 쉼표·세미콜론·콜론 없는 순수 미완결 절만 `(≤95자, ≤4.6s)`로 홀드백 확장.
+
+- **전체 6종(505.8초) 3단계 누적 비교 (`after_all` → Track 4-A → Track 5)**:
+
+| 슬라이스 | 원문 세그 (`raw`) | ASR 미완결 분절 (`asrInc`) | 청크 경계 분절 (`edge`) | 고압축 `≥1.38x` | 소요 시간 | 평균 배속 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `macro_econ` (100s) | 42 → 36 → **36** | 17 → 11 → **11** | 3 → 1 → **1** | 9 → 4 → **3** | 58.0s → 54.0s → 55.0s | 1.208 → 1.180 → **1.177x** |
+| `sleep_neuro` (90s) | 39 → 37 → **35** | 5 → 3 → **0** | 2 → 2 → **0** | 1 → 0 → **0** | 31.0s → 39.0s → **29.0s** | 1.039 → 1.015 → **1.011x** |
+| `geo_dist_db` (75s) | 25 → 24 → **24** | 11 → 10 → **9** | 1 → 1 → **0** | 0 → 0 → **0** | 26.0s → 25.0s → 26.0s | 0.997 → 1.011 → **1.001x** |
+| `rocket_cycles` (80s) | 27 → 22 → **22** | 8 → 3 → **3** | 2 → 2 → 2 | 3 → 0 → **0** | 30.0s → 24.0s → 26.0s | 1.102 → 1.063 → **1.062x** |
+| `audio_mixing` (80s) | 25 → 22 → **21** | 8 → 5 → **4** | 0 → 0 → **0** | 1 → 0 → **0** | 31.0s → 28.0s → **27.0s** | 1.037 → 1.001 → **0.990x** |
+| `macro_similar` (80s) | 25 → 22 → **20** | 4 → 3 → **1** | 2 → 2 → **0** | 0 → 0 → **0** | 26.0s → 23.0s → **21.0s** | 0.993 → 0.987 → **0.969x** |
+| **합계 / 평균 (505.8s)** | **183 → 163 → 158** | **53(28.96%) → 35(21.47%) → 28(17.72%)** | **10 → 8 → 3 (-70%)** | **14 → 4 → 3 (-78.6%)** | **202.1s → 193.1s → 184.1s (-18.0s)** | **1.0627 → 1.0428 → 1.0350x** |
+
+- **추가 지표**: 6종 전체 다음 대사 침범(`overrun`) `3(0.34s) → 3(0.21s) → 1(0.13s)` (-61.8%), `envR` 6종 중 5종 향상, 자막 커버리지 `97.52%`(동등), `meanIoU` `0.8113`(문장 통합·더빙 간결화에 따른 평균 배속 `1.035x` 완화 반영).
+
 ---
 
 ## 4. 회귀 검증 상태
@@ -117,4 +141,5 @@
   - [`tests/test_register_consistency.py`](../../../tests/test_register_consistency.py): `"잘 지내?"` 반말 탐지 및 `_assess_dubbing_candidate`의 반말·합쇼체(`formal_register_shift`) 이탈 차단 검증
   - [`tests/test_dubbing_timing.cjs`](../../../tests/test_dubbing_timing.cjs): `resolveSegmentTtsText`의 `dub_text` 우선 사용 검증
   - [`tests/test_translation_helper.py`](../../../tests/test_translation_helper.py): `test_three_line_korean_single_clause_not_chopped_mid_phrase` 3줄 한국어 번역 무휴지·무종속절 구간 재분할 방지 검증
+  - [`tests/test_word_stitcher_and_coverage.py`](../../../tests/test_word_stitcher_and_coverage.py): `test_split_committed_and_holdback_words_commits_completed_sentence_and_avoids_mid_clause_cut` 완결 문장 전량 확정·확장 보류 탐색 검증
   - [`tests/test_seek_preview.cjs`](../../../tests/test_seek_preview.cjs): 분리된 [`ui/modules/seek-preview.js`](../../../ui/modules/seek-preview.js) 타일 좌표·세로 영상 132px 클램프·스테일 타이머 해제 검증

@@ -4816,10 +4816,16 @@ class LivePlayerSession:
                             )
                         )
                         or (
-                            len(tail_txt) <= 85
-                            and tail_dur <= 3.6
-                            and len(tail_tokens) >= 2
+                            len(tail_tokens) >= 2
                             and not is_standalone_short_utterance(tail_txt)
+                            and (
+                                (len(tail_txt) <= 85 and tail_dur <= 3.6)
+                                or (
+                                    not tail_txt.endswith((",", ";", ":"))
+                                    and len(tail_txt) <= 95
+                                    and tail_dur <= 4.6
+                                )
+                            )
                         )
                     )
                 )
