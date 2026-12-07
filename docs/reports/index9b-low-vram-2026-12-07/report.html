@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Index-9B 저VRAM 실행 최적화 전후 비교 · SnapPlayer</title>
+  <style>
+    :root { color-scheme: light; color: #17273a; background: #f4f7fa; font-family: system-ui, sans-serif; }
+    body { margin: 0; line-height: 1.65; }
+    main { max-width: 970px; margin: auto; padding: 2rem 1.25rem 4rem; }
+    header { border-top: 5px solid #155ca1; padding-top: 1.2rem; }
+    h1 { margin: .2rem 0 .6rem; font-size: clamp(1.85rem, 5vw, 2.8rem); line-height: 1.25; }
+    h2 { margin-top: 2.1rem; font-size: 1.35rem; }
+    p { margin: .6rem 0; }
+    .summary { background: #e7f0fa; border-left: 4px solid #155ca1; padding: .8rem 1rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; min-width: 580px; border-collapse: collapse; background: #fff; }
+    th, td { padding: .55rem .75rem; border-bottom: 1px solid #cbd7e2; text-align: left; vertical-align: top; }
+    thead { background: #e5edf5; }
+    tbody th { font-weight: 600; }
+    code { overflow-wrap: anywhere; }
+    a { color: #0755a0; }
+    .meta { color: #455973; font-size: .92rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="meta"><time datetime="2026-12-07">2026년 12월 7일</time> · SnapPlayer 개발 검증</p>
+    <h1>Index-9B 저VRAM 실행 최적화</h1>
+    <p class="summary">같은 Index-9B Q4_K_M과 영·일→한 40문장에서 CPU 폴백 기준 <strong>180.31초</strong>가 걸렸다. 번역 GPU 예산을 4,096 MiB로 제한한 자동 배치에서는 <strong>18.24초</strong>가 걸렸다. 슬롯당 컨텍스트를 2,048토큰으로 확보해 중간 단계보다 1.68초를 줄였다.</p>
+  </header>
+
+  <section>
+    <h2>원인과 수정</h2>
+    <p>설치된 GGUF는 5.38 GiB이고 메타데이터에 33개 블록이 있다. 기존 저VRAM 설정은 <code>-ngl 40</code>을 명시했다. 제한된 GPU 예산에서 llama.cpp의 배치 계산은 레이어 수가 이미 지정됐다는 오류로 종료했다. <code>-ngl auto</code>에서는 4,096 MiB 조건에 23개, 5,536 MiB 조건에 33개 GPU 레이어 설정을 계산했다. 기존 GPU 메모리 부족 시에 사용되는 CPU 실행을 처리시간 기준으로 삼았다. <a href="../../../server.py">SnapPlayer 자원 프로파일</a> · <a href="https://github.com/ggml-org/llama.cpp/blob/b12340/common/fit.cpp#L502-L507">llama.cpp b12340 배치 코드</a></p>
+    <p>Supertonic을 쓰는 경로는 슬롯당 2,048토큰을 확보하고 가용 VRAM에 따라 동시 슬롯을 조절한다. 첫 요청에서 서버가 슬롯을 줄여 기동하면 번역 워커도 확정된 슬롯 수를 사용한다. 가중치, 번역 묶음 크기와 프롬프트, 반말 힌트, 용어 처리, 더빙 엔진은 동일한 조건으로 비교했다. <a href="../../../core/infra/translation/llama_cpp_adapter.py">번역 어댑터</a></p>
+  </section>
+
+  <section>
+    <h2>번역 속도 전후 비교</h2>
+    <p>Ryzen 7 7800X3D, RTX 4080 16GB, Windows, llama.cpp b12340에서 실행했다. GPU 자동 배치 실험은 <code>--fit-target</code>으로 번역 서버에 허용할 메모리 예산을 제한했다. 영문 26줄과 일문 14줄을 4줄 단위로 번역했고 반말 힌트와 <code>temperature=0</code>을 적용했다. 처리시간은 모델 기동 뒤 영어와 일본어 배치를 순서대로 번역한 합이다. 재실행에는 같은 서버의 프롬프트 캐시 효과가 포함된다. <a href="../translation-quality-2026-12-05/contrast.tsv">영·일→한 대조 세트</a></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">실행 조건</th><th scope="col">슬롯 × 컨텍스트</th><th scope="col">첫 40줄</th><th scope="col">재실행</th><th scope="col">풀 GPU와 일치</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">변경 전 폴백 기준 · CPU</th><td>6 × 2,048</td><td>180.31초</td><td>—</td><td>36/40</td></tr>
+          <tr><th scope="row">자동 배치 1차 · 4,096 MiB</th><td>2 × 1,536</td><td>19.91초</td><td>—</td><td>26/40</td></tr>
+          <tr><th scope="row">자동 배치 최종 · 4,096 MiB</th><td>2 × 2,048</td><td><strong>18.24초</strong></td><td>15.89초</td><td>37/40</td></tr>
+          <tr><th scope="row">단일 슬롯 후보 · 4,096 MiB</th><td>1 × 2,048</td><td>22.98초</td><td>21.09초</td><td>38/40</td></tr>
+          <tr><th scope="row">자동 배치 1차 · 5,536 MiB</th><td>4 × 1,536</td><td>7.95초</td><td>—</td><td>27/40</td></tr>
+          <tr><th scope="row">자동 배치 최종 · 5,536 MiB</th><td>4 × 2,048</td><td><strong>7.52초</strong></td><td>5.34초</td><td>37/40</td></tr>
+          <tr><th scope="row">풀 GPU 참고 · RTX 4080</th><td>6 × 2,048</td><td>8.00초</td><td>—</td><td>기준</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>4,096 MiB 최종 구성은 CPU 폴백 기준 대비 약 <strong>9.9배</strong> 빠르고, 컨텍스트 1,536토큰의 1차 구성 대비 <strong>8.4%</strong> 짧았다. 1슬롯의 첫 영어 묶음은 2.42초로 2슬롯의 3.46초보다 빨랐으나, 40줄 처리에는 4.74초가 더 걸렸다. 연속 시청에 필요한 처리량을 기준으로 2슬롯을 채택했다. 5,536 MiB의 7.52초와 풀 GPU의 8.00초는 단일 첫 실행값이다.</p>
+  </section>
+
+  <section>
+    <h2>품질 확인</h2>
+    <p>비교한 구성은 모두 40줄을 반환했다. 1,536토큰에서는 실제로 4줄 번역을 나눠 처리하는 경우가 발생했다. 2,048토큰에서는 4,096 MiB와 5,536 MiB의 첫 실행 모두 풀 GPU 번역과 37줄이 일치했다. 4,096 MiB에서 달랐던 세 줄은 건조기 사용 금지, 지도를 빌려준 사람과 받은 사람, 잠들었는지를 묻는 의미를 각각 유지했다. 이미 있는 원문과 스타일 검수 표본을 사용했으며, 수치는 출력 일치도다.</p>
+  </section>
+
+  <section>
+    <h2>자막·더빙 재생 경로 검증</h2>
+    <p>실제 SnapPlayer 서버와 자막 SSE, 앱의 더빙 스케줄러, Supertonic M3 1.08× 합성을 로컬에서 연결했다. 영어는 기존 검증 영상의 음원을, 일본어는 대조 세트의 일본어 문장을 합성한 음원을 사용했다. 재생 위치와 오디오 노드는 테스트 드라이버가 모사했다. 각 시나리오가 45초 재생 지점에 도달할 때까지 측정했다.</p>
+    <p>최종 저VRAM 경로는 ASR 로드 전 1,920 MiB, 로드 후에는 기존 중간 VRAM 경로와 같은 1,280 MiB를 여유로 둔다. 2,048 MiB를 일괄 유보했던 1차 실행과 비교해, ASR 로드 뒤 번역에 최대 768 MiB를 더 배정했다. 실험에서 번역 예산은 영어 4,096→4,864 MiB, 일본어 2,600→3,368 MiB로 설정했다.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">입력과 단계</th><th scope="col">첫 자막</th><th scope="col">첫 합성 응답</th><th scope="col">합성 성공</th><th scope="col">45초 시점 더빙 버퍼</th><th scope="col">더빙 버퍼 0초 표본</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">영어 · 유보량 조정 전</th><td>11.57초</td><td>12.88초</td><td>28/28</td><td>8.35초</td><td>18/40</td></tr>
+          <tr><th scope="row">영어 · 유보량 조정 후</th><td>10.00초</td><td>11.14초</td><td>38/38</td><td><strong>17.23초</strong></td><td>3/39</td></tr>
+          <tr><th scope="row">일본어 · 유보량 조정 전</th><td>11.90초</td><td>13.03초</td><td>13/13</td><td>0.89초</td><td>16/39</td></tr>
+          <tr><th scope="row">일본어 · 유보량 조정 후</th><td>11.52초</td><td>12.71초</td><td>27/27</td><td><strong>25.97초</strong></td><td>4/40</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>버퍼 0초 표본은 재생 위치 5초부터 45초까지 약 1초 간격으로 집계했다. 발화 사이의 공백도 포함될 수 있으며 실제 청취 중 끊김의 횟수를 의미하지 않는다. 영어는 Parakeet CPU, 일본어는 Large-v3 CUDA로 라우팅됐다.</p>
+  </section>
+
+  <section>
+    <h2>검증 범위</h2>
+    <p>GPU 메모리 예산을 제한한 RTX 4080에서 측정했다. 물리 6GB·8GB GPU의 처리량, 45초를 넘는 연속 재생, 실시간 영상 디코딩과 실제 스피커 출력은 측정 범위 밖이다. CPU 전용 장치에서는 같은 9B의 사전 처리가 필요한 경우가 있다.</p>
+    <p>영어·일본어 재생 검증 4회에서 45초에 도달했고 합성 요청 106건이 모두 성공했다. 번역·ASR·자원 프로파일 관련 Python 회귀 검사 60건과 더빙 타이밍 JavaScript 검사 24건이 통과했다. <a href="../../../tests/test_llama_cpp_adapter.py">번역 회귀 검사</a> · <a href="../../../tests/test_tts_dubbing.py">GPU 프로파일 검사</a> · <a href="../../../tests/test_dubbing_timing.cjs">더빙 타이밍 검사</a></p>
+    <p>이 보고서는 GPU 배치와 여유 VRAM 조정의 실측 기록이다. 이후 추가한 첫 자막 병렬 준비와 생성 방식 비교는 별도로 기록했다. <a href="../index9b-startup-2026-12-07/report.html">후속 첫 자막·가속 비교</a></p>
+  </section>
+</main>
+</body>
+</html>

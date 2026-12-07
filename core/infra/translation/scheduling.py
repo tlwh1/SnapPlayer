@@ -143,8 +143,8 @@ class ScheduledTranslator(TranslatorInterface):
             **kwargs,
         )
 
-    def warmup(self):
-        return self._run("warmup", work_priority=LIVE)
+    def warmup(self, *, allow_cpu_fallback: bool = True):
+        return self._run("warmup", work_priority=LIVE, allow_cpu_fallback=allow_cpu_fallback)
 
     def reconfigure_for_vram_headroom(self):
         if not callable(getattr(self.delegate, "reconfigure_for_vram_headroom", None)):

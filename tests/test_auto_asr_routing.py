@@ -98,19 +98,23 @@ def test_confident_selected_audio_overrides_incorrect_video_language(tmp_path: P
     settings = AppSettings(models_cache_dir=tmp_path)
     detected = []
 
-    def probe(confidence):
+    def probe(confidence, language="ja"):
         class Detector:
             def probe_from_wav(self, path):
                 detected.append(path)
-                return LanguageProbeResult("ja", confidence, "audio_lid_onnx", "selected audio")
+                return LanguageProbeResult(language, confidence, "audio_lid_onnx", "selected audio")
         return probe_initial_asr_route(opts, wav_path=wav, settings=settings, lid_detector_getter=lambda _: Detector())
 
-    assert probe(.73).detected_language == "en"
-    assert probe(.97).detected_language == "ja"
-    assert detected == [wav, wav]
+    metadata = probe(.73)
+    assert metadata.detected_language == "en" and metadata.selected_audio_confidence == 0.0
+    selected = probe(.97)
+    assert selected.detected_language == "ja" and selected.selected_audio_confidence == .97
+    confirmed = probe(.98, "en")
+    assert confirmed.source == "youtube_auto_caption" and confirmed.selected_audio_confidence == .98
+    assert detected == [wav, wav, wav]
     opts.source_lang = "en"
     assert probe(.97) is None
-    assert detected == [wav, wav]
+    assert detected == [wav, wav, wav]
 
 
 def test_resolve_auto_asr_route_handles_en_eu_ja_other_and_uninstalled_fallback(tmp_path: Path) -> None:

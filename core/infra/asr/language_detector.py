@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -164,6 +164,7 @@ class AsrRouteDecision:
     detail: str
     routed: bool
     preset_label: str = ""
+    selected_audio_confidence: float = 0.0
 
 
 def _preset_short_label(preset_id: str) -> str:
@@ -861,6 +862,7 @@ def probe_initial_asr_route(
         return None
     cfg = settings or AppSettings()
     probe: Optional[LanguageProbeResult] = None
+    audio_probe: Optional[LanguageProbeResult] = None
     if use_youtube_info:
         probe = probe_language_from_youtube_info(
             getattr(options, "info_json_path", None),
@@ -870,7 +872,8 @@ def probe_initial_asr_route(
         getter = lid_detector_getter or get_shared_language_detector
         lid = getter(cfg)
         if lid is not None:
-            lid_res = lid.probe_from_wav(wav_path)
+            audio_probe = lid.probe_from_wav(wav_path)
+            lid_res = audio_probe
             if lid_res is not None:
                 threshold = float(min_confidence)
                 if probe is not None and probe.confidence >= threshold:
@@ -890,4 +893,8 @@ def probe_initial_asr_route(
         settings=cfg,
         min_confidence=float(min_confidence),
     )
-    return decision if (decision.routed and decision.detected_language) else None
+    if not decision.routed or not decision.detected_language:
+        return None
+    if audio_probe is not None and normalize_detected_lang_code(audio_probe.language) == decision.detected_language:
+        return replace(decision, selected_audio_confidence=audio_probe.confidence)
+    return decision

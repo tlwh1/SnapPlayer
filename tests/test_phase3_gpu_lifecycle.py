@@ -371,6 +371,35 @@ def test_lazy_llm_spawn_skips_same_language_silent_and_short_bypass_clips(tmp_pa
     assert tr_en >= 1
 
 
+def test_low_vram_warmup_after_asr_requires_headroom_and_never_spawns_cpu(monkeypatch):
+    from core.infra.translation.llama_cpp_adapter import LlamaCppTranslator
+    from core.service import live_player_service
+
+    session = LivePlayerSession.__new__(LivePlayerSession)
+    session.session_id = "low-vram-warmup"
+    session.stop_flag = False
+    session.options = SimpleNamespace(source_lang="en", device="cuda")
+    session._effective_target_lang = lambda _source: "ko"
+    session._warmup_lock = threading.Lock()
+    session._warmup_thread = None
+    gpu = SimpleNamespace(cuda_available=True, total_vram_mb=6144, free_vram_mb=3500)
+    monkeypatch.setattr(live_player_service, "get_gpu_status", lambda **_kwargs: gpu)
+    monkeypatch.setattr(live_player_service, "get_system_ram_mb", lambda: (16000, 8000))
+    monkeypatch.setattr(live_player_service, "is_gpu_tts_preferred", lambda: False)
+    delegate = LlamaCppTranslator()
+    calls = []
+    monkeypatch.setattr(delegate, "warmup", lambda *, allow_cpu_fallback=True: calls.append(allow_cpu_fallback))
+    translator = ScheduledTranslator(delegate, TranslationScheduler(), lambda: None)
+
+    assert not session._maybe_start_lazy_warmup(translator, source_lang_hint="en", after_asr_ready=True)
+    gpu.free_vram_mb = 4500
+    assert not session._maybe_start_lazy_warmup(translator, source_lang_hint="en")
+    assert not session._maybe_start_lazy_warmup(translator, source_lang_hint="ko", after_asr_ready=True)
+    assert session._maybe_start_lazy_warmup(translator, source_lang_hint="en", after_asr_ready=True)
+    session._warmup_thread.join(2)
+    assert calls == [False]
+
+
 def test_audio_separation_router_passes_completed_speech_intervals(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
     import server as srv

@@ -17,6 +17,7 @@
 | 화면 자막은 맞는데 합성음이 이름이나 숫자를 이상하게 읽음 | 자막의 뜻, `normalize_tts_text()` 결과, 실제 합성 WAV를 순서대로 대조 | [`tts_dubbing_service.py`](../core/service/tts_dubbing_service.py)의 TTS 입력 정규화, [`pronunciation_ko.py`](../core/infra/tts/pronunciation_ko.py)의 음역과 세션 발음, [`pronunciation_rules_ko.json`](../core/infra/tts/pronunciation_rules_ko.json)의 고정 발음. [TTS 회귀 테스트](../tests/test_tts_dubbing.py) |
 | 합성음은 맞는데 늦게 시작하거나 문장 끝이 잘리고 다음 화자와 겹침 | 원음·합성음의 발화 시작과 끝, 중간 쉼, 다음 화자 시각, 실제 플레이어 재생 시각 | 합성 길이·배속은 [`tts_dubbing_service.py`](../core/service/tts_dubbing_service.py), 의미 보존 축약은 [`translation_helper.py`](../core/service/translation_helper.py)의 `condense_dubbing_candidate()`, 재생 예약은 [`ui/tts-dubber.js`](../ui/tts-dubber.js). [등시성 테스트](../tests/test_isochronous_dubbing.py) · [플레이어 타이밍 테스트](../tests/test_dubbing_timing.cjs) |
 | 더빙 상태 안내나 이어보기 모드 전환이 실제 재생과 다름 | 전환 직전 위치와 오디오 상태, 전환 후 실제 트랙과 재생 시각, 사이드바와 창 폭에 따른 화면 | [`ui/modules/youtube-player.js`](../ui/modules/youtube-player.js), [`ui/modules/media-session.js`](../ui/modules/media-session.js), [`ui/app.js`](../ui/app.js), [`ui/style.css`](../ui/style.css). 전환과 화면 배치 단계에서 재현 |
+| 첫 자막이 늦거나 재생 중 번역·더빙 버퍼가 빔 | 원음 언어 판별 시각, ASR 및 번역 서버 기동 시각, 첫 자막·합성 응답, 실제 재생 위치의 버퍼, CUDA·CPU 실행 경로 | [저VRAM과 첫 자막 회귀 검증](#저vram과-첫-자막-회귀-검증) |
 
 품질 판단에 필요한 입력을 재현할 때 영상·트랙 ID, 시각, 원음, 원문, 번역, 실제 TTS 입력, 출력 WAV를 가능한 범위에서 함께 기록합니다. 저장 작업은 읽기 전용 사본으로 재현하고, 검수 로그와 임시 결과는 `build/`에 둡니다. 사람의 수동 교정과 사용자 용어집은 자동 생성 결과보다 우선합니다.
 
@@ -76,5 +77,25 @@ node --test tests/test_dubbing_timing.cjs
 ```
 
 실제 실시간 파이프라인 전반(ASR→번역→JS 플래너→Supertonic)을 소규모 슬라이스로 빠르게 검증할 때는 `build\audit_5x15\run_audit.py --manifest manifest_micro.json` 단축 벤치(6종 · 505.8초)를 활용할 수 있으며, 상세 지표는 [5×15분+유사영상 보고서](reports/deep-quality-5x15-2026-12-06/report.md)에 정리되어 있습니다.
+
+### 저VRAM과 첫 자막 회귀 검증
+
+1. 같은 오디오 트랙, ASR 프리셋, 번역 가중치·말투·용어집, 더빙 성우·배속을 고정합니다. 실제 처리 시간을 대조할 때는 저장 세션과 번역 캐시 사용 여부를 통일하고, 모델이 내려간 첫 실행과 모델 또는 프롬프트 캐시를 재사용하는 반복 실행을 따로 기록합니다.
+2. 처음 자막이 표시된 시각과 첫 합성 응답을 각각 기록합니다. 재생 중에는 같은 시점의 번역·더빙 선행 버퍼와 합성 실패를 비교합니다. 버퍼 0초 관측에는 실제 발화 사이의 공백도 포함될 수 있으므로 끊김은 재생 기록과 함께 확인합니다.
+3. 서버의 `gpu_layers`, `fit_target`, `np`, `c`와 최종 실행 장치를 확인합니다. `c`는 전체 컨텍스트이고 `np`는 슬롯 수입니다. 테스트에서 VRAM을 제한했다면 앱이 받은 장치 정보, llama.cpp에 준 메모리 예산, 실제 하드웨어를 함께 기록합니다. [현재 메모리 배치와 기동 조건](ARCHITECTURE.md#로컬-gguf-배치와-첫-자막-준비)
+4. 같은 원음에서 첫 자막의 텍스트·시각과 번역 의미를 대조합니다. 기동 실패 경로는 저VRAM 백그라운드 시도 후 실제 번역 요청이 재시도하는지 확인합니다. [GPU 배치·버퍼 실측](reports/index9b-low-vram-2026-12-07/report.html) · [첫 자막·출력 비교](reports/index9b-startup-2026-12-07/report.html)
+
+```powershell
+$env:HF_HUB_OFFLINE = '1'
+$startupChecks = @(
+  'tests/test_auto_asr_routing.py::test_confident_selected_audio_overrides_incorrect_video_language'
+  'tests/test_phase3_gpu_lifecycle.py::test_low_vram_warmup_after_asr_requires_headroom_and_never_spawns_cpu'
+  'tests/test_llama_cpp_adapter.py::test_llama_cpp_startup_only_retries_memory_errors_on_cpu'
+  'tests/test_llama_cpp_adapter.py::test_llama_cpp_first_wave_uses_negotiated_slot_count'
+  'tests/test_tts_dubbing.py::test_cpu_tts_profile_maximizes_gpu_parallel_slots_without_hybrid_throttle'
+)
+.venv\Scripts\python.exe -m pytest -q @startupChecks
+node --test tests/test_dubbing_timing.cjs
+```
 
 다음 유지보수가 재현할 수 있도록 보고서에 **영향받은 단계, 기준·변경 결과, 비교 구간·설정, 오탐·미탐, 실제 적용 범위**를 남깁니다. `build/`의 개인 작업 사본 대신 [보고서 아카이브](reports/README.md)에 공용으로 재현할 수 있는 대조 세트와 집계 결과를 연결합니다.

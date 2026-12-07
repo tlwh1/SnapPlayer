@@ -181,6 +181,7 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
         *,
         on_detected_language: Optional[Callable[[str, float], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
+        on_model_ready: Optional[Callable[[], None]] = None,
     ) -> Iterator[AsrSegment]:
         preset = ASR_PRESETS.get(options.asr_preset, ASR_PRESETS["accurate_v3"])
         model_name = options.asr_model or preset["model"]
@@ -194,6 +195,8 @@ class FasterWhisperAsrAdapter(AsrEngineInterface):
             )
 
             model = self._get_or_load_model(model_name, options.device, options.compute_type)
+            if on_model_ready is not None:
+                on_model_ready()
 
             is_mixed_source = str(getattr(options, "source_lang", "") or "").strip().lower() == "mixed"
             requested_lang_norm = normalize_detected_lang_code(options.source_lang)

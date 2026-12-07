@@ -49,6 +49,7 @@ from core.domain.runtime_metrics import (
     contiguous_ready_until,
     estimate_depletion_seconds,
 )
+from core.infra.asr.faster_whisper_adapter import FasterWhisperAsrAdapter
 from core.infra.asr.language_detector import (
     AsrRouteDecision,
     ChunkLanguageLockTracker,
@@ -57,6 +58,7 @@ from core.infra.asr.language_detector import (
     probe_initial_asr_route,
     resolve_auto_asr_route,
 )
+from core.infra.asr.parakeet_adapter import ParakeetOnnxAsrAdapter
 from core.infra.asr.registry import AsrEngineRegistry
 from core.infra.asr.japanese_reference import (
     resolve_application,
@@ -147,11 +149,13 @@ from core.infra.translation.script_bleed_ko import (
     has_foreign_script_bleed,
     sanitize_korean_mixed_script_bleed,
 )
+from core.infra.translation.llama_cpp_adapter import LlamaCppTranslator
 from core.infra.translation.registry import TranslatorRegistry
 from core.infra.translation.scheduling import BACKGROUND, WorkCancelled
 from core.logger import get_logger
 from core.runtime_env import (
     get_gpu_status,
+    get_system_ram_mb,
     is_gpu_tts_busy,
     is_gpu_tts_preferred,
     is_urgent_vocal_sep_busy,
@@ -2082,8 +2086,9 @@ class LivePlayerSession:
         *,
         source_lang_hint: Optional[str] = None,
         sample_segments: Optional[list[AsrSegment]] = None,
+        after_asr_ready: bool = False,
     ) -> bool:
-        """비동일언어·비바이패스 실제 발화가 확인됐을 때만 로컬 LLM을 백그라운드 지연 기동합니다."""
+        """원음 언어 또는 번역할 발화가 확인되면 로컬 번역 서버를 병렬로 준비합니다."""
         if self.stop_flag or translator is None:
             return False
         warmup_fn = getattr(translator, "warmup", None)
@@ -2122,8 +2127,20 @@ class LivePlayerSession:
             if not needs_llm:
                 return False
 
-        gpu_info = get_gpu_status(refresh=False)
-        if not (
+        gpu_info = get_gpu_status(refresh=after_asr_ready)
+        if after_asr_ready:
+            _, available_ram_mb = get_system_ram_mb()
+            if not (
+                self.options.device != "cpu"
+                and gpu_info.cuda_available
+                and 0 < gpu_info.total_vram_mb < 12000
+                and gpu_info.free_vram_mb >= 4096
+                and available_ram_mb >= 6000
+                and isinstance(getattr(translator, "delegate", translator), LlamaCppTranslator)
+                and not is_gpu_tts_preferred()
+            ):
+                return False
+        elif not (
             gpu_info.total_vram_mb >= 12000
             or self.options.device == "cpu"
             or not gpu_info.cuda_available
@@ -2139,7 +2156,10 @@ class LivePlayerSession:
             def _safe_warmup() -> None:
                 try:
                     if not self.stop_flag:
-                        warmup_fn()
+                        if after_asr_ready:
+                            warmup_fn(allow_cpu_fallback=False)
+                        else:
+                            warmup_fn()
                 except Exception as w_exc:
                     logger.debug("번역기 백그라운드 지연 기동 보류(청크 번역 시 재시도): %s", w_exc)
 
@@ -2150,6 +2170,8 @@ class LivePlayerSession:
             )
             self._warmup_thread = t_warm
             t_warm.start()
+            if after_asr_ready:
+                logger.info("ASR 모델 준비 직후 저VRAM 번역 서버를 병렬 기동합니다.")
             return True
 
     def _enqueue_tier2(
@@ -4311,6 +4333,7 @@ class LivePlayerSession:
                 )
             )
             # Confirm the selected audio before choosing an ASR engine, with video metadata as a fallback.
+            initial_route = None
             if is_auto_asr_routing_eligible(self.options) and not self._auto_route_resolved:
                 decision = probe_initial_asr_route(
                     self.options,
@@ -4321,6 +4344,7 @@ class LivePlayerSession:
                     lid_detector_getter=get_shared_language_detector,
                 )
                 if decision is not None and self._apply_auto_asr_route(decision):
+                    initial_route = decision
                     logger.info(
                         "LivePlayerSession %s: 초반 음성 LID(%s · %s) → %s (%s) 무스왑 자동 선택",
                         self.session_id,
@@ -4875,6 +4899,23 @@ class LivePlayerSession:
                 batch_label="일괄 고속" if plan.use_bulk_pipeline else None,
             )
 
+            asr_callbacks = {
+                "on_detected_language": on_lang,
+                "cancel_check": lambda: self._is_stale(plan.epoch_gen),
+            }
+            if (
+                plan.is_epoch_first and not plan.is_backfill
+                and initial_route is not None and initial_route.selected_audio_confidence >= 0.90
+                and isinstance(asr_engine, (FasterWhisperAsrAdapter, ParakeetOnnxAsrAdapter))
+            ):
+                def on_model_ready() -> None:
+                    if not self._is_stale(plan.epoch_gen):
+                        self._maybe_start_lazy_warmup(
+                            translator, source_lang_hint=effective_source_lang, after_asr_ready=True,
+                        )
+
+                asr_callbacks["on_model_ready"] = on_model_ready
+
             t_asr_chunk_start = time.perf_counter()
             if plan.use_bulk_pipeline:
                 bulk_segments: list[AsrSegment] = []
@@ -4882,8 +4923,7 @@ class LivePlayerSession:
                 for seg in asr_engine.transcribe_stream(
                     wav_path,
                     asr_opts,
-                    on_detected_language=on_lang,
-                    cancel_check=lambda: self._is_stale(plan.epoch_gen),
+                    **asr_callbacks,
                 ):
                     if self._is_stale(plan.epoch_gen):
                         return
@@ -5000,8 +5040,7 @@ class LivePlayerSession:
                 for seg in asr_engine.transcribe_stream(
                     wav_path,
                     asr_opts,
-                    on_detected_language=on_lang,
-                    cancel_check=lambda: self._is_stale(plan.epoch_gen),
+                    **asr_callbacks,
                 ):
                     if self._is_stale(plan.epoch_gen):
                         return

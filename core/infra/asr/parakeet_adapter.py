@@ -367,6 +367,7 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
         *,
         on_detected_language: Optional[Callable[[str, float], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
+        on_model_ready: Optional[Callable[[], None]] = None,
     ) -> Iterator[AsrSegment]:
         """오디오를 Silero VAD로 분할한 뒤 Parakeet INT8 ONNX로 인식해 스트리밍 방출합니다."""
         preset = ASR_PRESETS.get(options.asr_preset or "english_fast") or ASR_PRESETS["english_fast"]
@@ -388,6 +389,8 @@ class ParakeetOnnxAsrAdapter(AsrEngineInterface):
         )
 
         model = self._get_or_load_model(model_name)
+        if on_model_ready is not None and windows:
+            on_model_ready()
         stitcher = TimeAwareWordStitcher()
         notified_lang = False
         idx = 0

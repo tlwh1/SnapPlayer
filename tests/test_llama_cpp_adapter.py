@@ -79,13 +79,14 @@ def test_llama_cpp_fits_gpu_memory_and_reuses_server(
         tr.unload()
 
 
-@pytest.mark.parametrize("message,devices", [
-    ("cudaMalloc failed: out of memory", ["cuda", "cpu"]),
-    ("unable to allocate CUDA0 buffer", ["cuda", "cpu"]),
-    ("invalid GGUF file", ["cuda"]),
+@pytest.mark.parametrize("message,devices,allow_cpu_fallback", [
+    ("cudaMalloc failed: out of memory", ["cuda", "cpu"], True),
+    ("unable to allocate CUDA0 buffer", ["cuda", "cpu"], True),
+    ("invalid GGUF file", ["cuda"], True),
+    ("cudaMalloc failed: out of memory", ["cuda"], False),
 ])
 def test_llama_cpp_startup_only_retries_memory_errors_on_cpu(
-    tmp_path: Path, monkeypatch: Any, message: str, devices: list[str],
+    tmp_path: Path, monkeypatch: Any, message: str, devices: list[str], allow_cpu_fallback: bool,
 ) -> None:
     tr = LlamaCppTranslator(runtime_dir=tmp_path)
     seen = []
@@ -101,10 +102,10 @@ def test_llama_cpp_startup_only_retries_memory_errors_on_cpu(
 
     monkeypatch.setattr(tr, "_start_server", start)
     if len(devices) == 2:
-        assert tr._ensure_started() == ("cpu-client", "cpu-url")
+        assert tr._ensure_started(allow_cpu_fallback=allow_cpu_fallback) == ("cpu-client", "cpu-url")
     else:
         with pytest.raises(RuntimeError, match=message):
-            tr._ensure_started()
+            tr._ensure_started(allow_cpu_fallback=allow_cpu_fallback)
     assert seen == devices
 
 
@@ -254,6 +255,26 @@ def test_long_groups_and_single_paragraphs_keep_order_and_row_count(monkeypatch:
         assert translated.count(f"WORD_{index}") == 14
         assert not any(f"WORD_{other}" in translated for other in range(10) if other != index)
     assert len(accepted) > len(rows)  # Individual long rows were also split.
+
+
+def test_llama_cpp_first_wave_uses_negotiated_slot_count(monkeypatch: Any) -> None:
+    from core.infra.translation import llama_cpp_adapter
+
+    translator = LlamaCppTranslator(parallel_groups=6)
+    executor_type = llama_cpp_adapter.concurrent.futures.ThreadPoolExecutor
+    worker_counts = []
+
+    def start():
+        translator._active_parallel_groups = 2
+
+    def create_pool(*, max_workers: int):
+        worker_counts.append(max_workers)
+        return executor_type(max_workers=max_workers)
+
+    monkeypatch.setattr(translator, "_ensure_started", start)
+    monkeypatch.setattr(llama_cpp_adapter.concurrent.futures, "ThreadPoolExecutor", create_pool)
+    assert translator._run_wave_parallel([0, 1, 2, 3], lambda item: [str(item)]) == ["0", "1", "2", "3"]
+    assert worker_counts == [2]
 
 
 def test_llama_cpp_translator_parallel_wave_context_empty_slots_and_split_retry(
@@ -469,7 +490,7 @@ def test_llama_cpp_runtime_profile_and_vram_reconfigure(tmp_path: Path, monkeypa
                 "parallel_groups": 2,
                 "ctx_per_slot": 1536,
                 "fit_target_mb": 4600,
-                "gpu_layers": 38,
+                "gpu_layers": None,
                 "hybrid_mode": True,
             }
         return {
@@ -503,7 +524,7 @@ def test_llama_cpp_runtime_profile_and_vram_reconfigure(tmp_path: Path, monkeypa
 
         tr._start_server(rt_dir / exe_name, gguf_file, "cuda")
         cmd2 = profile_state["cmds"][-1]
-        assert cmd2[cmd2.index("-ngl") + 1] == "38"
+        assert cmd2[cmd2.index("-ngl") + 1] == "auto"
         assert cmd2[cmd2.index("--fit-target") + 1] == "4600"
         assert cmd2[cmd2.index("-np") + 1] == "2"
         assert cmd2[cmd2.index("-c") + 1] == "3072"
@@ -738,6 +759,7 @@ def test_index_translate_9b_filename_and_thinking_disabled_launch(tmp_path: Path
     monkeypatch.setattr(lc_mod.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(lc_mod.httpx, "Client", FakeClient)
     monkeypatch.setattr(lc_mod, "assign_to_process_job", lambda proc: None)
+    monkeypatch.setattr(lc_mod, "release_cuda_memory", lambda: None)
 
     exe_path = tmp_path / "llama-server.exe"
     gguf_path = tmp_path / "Index-Translate-9B.Q4_K_M.gguf"

@@ -461,7 +461,7 @@ def test_gpu_tts_activity_yield_and_live_hybrid_vram_reconfigure(monkeypatch: An
         assert runtime_env.is_gpu_tts_busy() is False
         assert runtime_env.wait_while_gpu_tts_busy(timeout_sec=0.05) is True
 
-        # 16GB GPU + 32GB RAM 환경에서 Qwen3 선호 시 하이브리드 RAM 프로파일(ngl=38, np=2) 반환 검증
+        # Qwen3와 공존할 때 llama.cpp가 여유 VRAM에 맞춰 레이어를 배치한다.
         monkeypatch.setattr(
             server,
             "get_gpu_status",
@@ -480,7 +480,7 @@ def test_gpu_tts_activity_yield_and_live_hybrid_vram_reconfigure(monkeypatch: An
         assert prof is not None
         assert prof["parallel_groups"] == 2
         assert prof["ctx_per_slot"] == 1536
-        assert prof["gpu_layers"] == 38
+        assert prof["gpu_layers"] is None
         assert prof["hybrid_mode"] is True
 
         # 바쁜 상태에서도 translator 재구성으로 VRAM 확보 시 503 없이 통과
@@ -548,8 +548,25 @@ def test_cpu_tts_profile_maximizes_gpu_parallel_slots_without_hybrid_throttle(mo
     prof_mid = server._build_live_translator_profile()
     assert prof_mid is not None
     assert prof_mid["parallel_groups"] == 4
+    assert prof_mid["ctx_per_slot"] == 2048
     assert prof_mid["hybrid_mode"] is False
     assert prof_mid["fit_target_mb"] == 1280
+
+    monkeypatch.setattr(
+        server,
+        "get_gpu_status",
+        lambda refresh=True: SimpleNamespace(cuda_available=True, total_vram_mb=6144, free_vram_mb=5000),
+    )
+    prof_low = server._build_live_translator_profile()
+    assert prof_low is not None
+    assert prof_low["parallel_groups"] == 2
+    assert prof_low["ctx_per_slot"] == 2048
+    assert prof_low["fit_target_mb"] == 1280
+    assert prof_low["gpu_layers"] is None
+    assert prof_low["hybrid_mode"] is True
+
+    monkeypatch.setattr(server.player_manager, "has_loaded_asr", lambda: False)
+    assert server._build_live_translator_profile()["fit_target_mb"] == 1920
 
 
 def test_tts_clone_speaker_ref_filters_bgm_and_clusters_same_voice(tmp_path: Path, monkeypatch: Any) -> None:

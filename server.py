@@ -165,7 +165,7 @@ settings = load_settings()
 
 
 def _build_live_translator_profile() -> Optional[dict[str, Any]]:
-    """16GB급 GPU에서 시스템 RAM(32GB)을 활용해 Whisper·Gemma-3·Qwen3 동시 공존 예산을 계산합니다."""
+    """ASR·번역·더빙이 공유하는 VRAM과 시스템 RAM의 실행 예산을 계산합니다."""
     gpu = get_gpu_status(refresh=False)
     total_vram = int(getattr(gpu, "total_vram_mb", 0) or 0)
     if not getattr(gpu, "cuda_available", False) or total_vram <= 0 or total_vram > 18500:
@@ -189,7 +189,7 @@ def _build_live_translator_profile() -> Optional[dict[str, Any]]:
             "parallel_groups": 2,
             "ctx_per_slot": 1536,
             "fit_target_mb": fit_target,
-            "gpu_layers": 38,
+            "gpu_layers": None,
             "hybrid_mode": True,
         }
 
@@ -197,12 +197,15 @@ def _build_live_translator_profile() -> Optional[dict[str, Any]]:
     fresh_gpu = get_gpu_status(refresh=True)
     free_vram = int(getattr(fresh_gpu, "free_vram_mb", 0) or getattr(gpu, "free_vram_mb", 0) or 0)
     max_par = max(1, int(settings.live_full_llm_parallel_groups))
+    fit_target = 1280 if asr_loaded else 1920
+    # Preserve space for the four-line prompt and output. Reduce slots to save VRAM first.
     if free_vram < 5600:
         return {
             "parallel_groups": min(max_par, 2),
-            "ctx_per_slot": 1536,
-            "fit_target_mb": 2048,
-            "gpu_layers": 40,
+            "ctx_per_slot": 2048,
+            "fit_target_mb": fit_target,
+            # A fixed layer count prevents llama.cpp from fitting the model to available VRAM.
+            "gpu_layers": None,
             "hybrid_mode": True,
         }
     if free_vram >= 9200:
@@ -215,8 +218,8 @@ def _build_live_translator_profile() -> Optional[dict[str, Any]]:
         target_par = min(max_par, 3)
     return {
         "parallel_groups": target_par,
-        "ctx_per_slot": 2048 if free_vram >= 7200 else 1536,
-        "fit_target_mb": 1280 if asr_loaded else 1920,
+        "ctx_per_slot": 2048,
+        "fit_target_mb": fit_target,
         "gpu_layers": None,
         "hybrid_mode": False,
     }

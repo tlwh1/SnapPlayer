@@ -326,7 +326,7 @@ class LlamaCppTranslator(TranslatorInterface):
             )
             return Path(downloaded)
 
-    def _ensure_started(self) -> tuple[httpx.Client, str]:
+    def _ensure_started(self, *, allow_cpu_fallback: bool = True) -> tuple[httpx.Client, str]:
         with self._state_lock:
             resolved_device = select_device(self._device_req)
             key = (self._model_name, resolved_device)
@@ -350,7 +350,7 @@ class LlamaCppTranslator(TranslatorInterface):
                 # VRAM can change after llama.cpp's fit pass (ASR/other apps share it).
                 # Retrying the same full-GPU allocation cannot recover from this.
                 message = str(exc).lower()
-                if resolved_device != "cuda" or not any(
+                if not allow_cpu_fallback or resolved_device != "cuda" or not any(
                     token in message
                     for token in ("out of memory", "cudamalloc", "unable to allocate cuda", "failed to allocate cuda")
                 ):
@@ -1170,7 +1170,8 @@ class LlamaCppTranslator(TranslatorInterface):
         """병렬 슬롯(-np) 워커들이 동시에 접근하기 전에 서버 기동을 보장하고 웨이브를 실행합니다."""
         self._ensure_started()
         out_map: dict[int, list[str]] = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(wave), self._parallel_groups)) as pool:
+        # The launch profile can reduce slots on the first request, after the wave was built.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(wave), self._active_parallel_groups)) as pool:
             future_to_idx = {pool.submit(worker_fn, item): idx for idx, item in enumerate(wave)}
             for fut in concurrent.futures.as_completed(future_to_idx):
                 idx = future_to_idx[fut]
@@ -1215,10 +1216,10 @@ class LlamaCppTranslator(TranslatorInterface):
             on_item_done=on_item_done,
         )
 
-    def warmup(self) -> None:
+    def warmup(self, *, allow_cpu_fallback: bool = True) -> None:
         """첫 청크 오디오 추출/ASR과 병렬로 llama-server를 사전 기동합니다."""
         with self._state_lock:
-            self._ensure_started()
+            self._ensure_started(allow_cpu_fallback=allow_cpu_fallback)
 
     @property
     def max_prompt_token_budget(self) -> int:

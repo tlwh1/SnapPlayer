@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>저VRAM 첫 자막·Index-9B 가속 비교 · SnapPlayer</title>
+  <style>
+    :root { color-scheme: light; color: #17273a; background: #f4f7fa; font-family: system-ui, sans-serif; }
+    body { margin: 0; line-height: 1.65; }
+    main { max-width: 970px; margin: auto; padding: 2rem 1.25rem 4rem; }
+    header { border-top: 5px solid #155ca1; padding-top: 1.2rem; }
+    h1 { margin: .2rem 0 .6rem; font-size: clamp(1.85rem, 5vw, 2.8rem); line-height: 1.25; }
+    h2 { margin-top: 2.1rem; font-size: 1.35rem; }
+    p { margin: .6rem 0; }
+    .summary { background: #e7f0fa; border-left: 4px solid #155ca1; padding: .8rem 1rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; min-width: 540px; border-collapse: collapse; background: #fff; }
+    th, td { padding: .55rem .75rem; border-bottom: 1px solid #cbd7e2; text-align: left; vertical-align: top; }
+    thead { background: #e5edf5; }
+    tbody th { font-weight: 600; }
+    a { color: #0755a0; }
+    .meta { color: #455973; font-size: .92rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="meta"><time datetime="2026-12-07">2026년 12월 7일</time> · SnapPlayer 개발 검증</p>
+    <h1>저VRAM 첫 자막과 Index-9B 가속 비교</h1>
+    <p class="summary">저VRAM에서 ASR 모델이 준비된 직후 Index-9B를 병렬로 시작하는 경로를 채택했다. 첫 청크 길이와 번역·더빙 모델을 유지한다. 같은 영어·일본어 표본의 생성 단계에서는 기본 디코딩이 가장 빨랐다.</p>
+  </header>
+
+  <section>
+    <h2>같은 Index-9B의 생성 방식 비교</h2>
+    <p>Ryzen 7 7800X3D, RTX 4080, llama.cpp b12340에서 번역 GPU 예산을 4,096 MiB로 제한했다. 같은 Index-9B Q4_K_M, 슬롯 2개, 슬롯당 컨텍스트 2,048토큰으로 영→한 26줄과 일→한 14줄을 번역했다. 모델 기동 이후의 처리시간이며, 재실행은 같은 서버의 프롬프트 캐시를 사용한다. <a href="../translation-quality-2026-12-05/contrast.tsv">대조 세트</a> · <a href="https://github.com/ggml-org/llama.cpp/blob/b12340/docs/speculative.md">llama.cpp 가속 옵션</a></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">생성 방식</th><th scope="col">첫 40줄</th><th scope="col">재실행</th><th scope="col">후보 토큰 채택</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">기본 생성</th><td><strong>16.81초</strong></td><td><strong>14.78초</strong></td><td>—</td></tr>
+          <tr><th scope="row">모델 내장 MTP · 2토큰 후보</th><td>19.81초</td><td>17.98초</td><td>690/1,088</td></tr>
+          <tr><th scope="row">n-gram 기반 예측</th><td>16.99초</td><td>15.20초</td><td>10/792</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>MTP는 후보를 약 63% 채택했지만 첫 실행과 재실행 모두 기본보다 오래 걸렸다. n-gram도 이 자막 묶음에서 속도 이득이 없었다. 두 후보 모두 40줄을 반환했으며, 기본 생성과의 문자열 일치도는 MTP 34~36줄, n-gram 37줄이었다. 제품에는 기본 생성 방식을 사용한다.</p>
+  </section>
+
+  <section>
+    <h2>첫 자막과 더빙 준비 비교</h2>
+    <p>SnapPlayer에 6,144 MiB CUDA 장치 상태를 전달해 총 VRAM 12,000 MiB 미만의 시작 분기를 재현했다. RTX 4080의 번역 서버 메모리 배치에도 별도 상한을 적용했다. 실제 영어 영상 음원과 일본어 대조 문장을 합성한 음원을 사용했다. 더빙 스케줄러와 M3 1.08× 합성은 실제 코드로 실행했다. 시작 방식 비교는 24초까지, 최종 적용 코드 검증은 45초까지 테스트 드라이버로 재생 위치와 오디오 노드를 모사했다. <a href="../index9b-low-vram-2026-12-07/report.html">이전 저VRAM 검증</a></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">시작 방식</th><th scope="col">영어 첫 자막 / 합성</th><th scope="col">일본어 첫 자막 / 합성</th><th scope="col">24초의 더빙 버퍼 · 영 / 일</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">기존 18초 청크</th><td>9.04 / 10.12초</td><td>11.56 / 12.72초</td><td>24.07 / 4.87초</td></tr>
+          <tr><th scope="row">첫 인식 자막 뒤 번역 준비</th><td>9.01 / 10.08초</td><td>12.07 / 13.38초</td><td>22.23 / 4.87초</td></tr>
+          <tr><th scope="row">10초 첫 청크</th><td>8.17 / 9.27초</td><td>11.34 / 12.58초</td><td>12.31 / 10.81초</td></tr>
+          <tr><th scope="row">영어 언어 판별 직후 번역 준비</th><td>6.25 / 7.50초</td><td>—</td><td>0.76 / —</td></tr>
+          <tr><th scope="row">영어 언어 판별 직후 · GPU 여유 조정</th><td>5.90 / 7.27초</td><td>—</td><td>12.33 / —</td></tr>
+          <tr><th scope="row">ASR 로드 직후 번역 준비 · 채택 실험</th><td><strong>8.51 / 9.57초</strong></td><td><strong>11.00 / 12.15초</strong></td><td>20.33 / 4.87초</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>영어를 감지하자마자 번역을 올리면 첫 자막이 2.79초 빨랐고, 24초 끝의 더빙 버퍼는 24.07초에서 0.76초로 줄었다. 번역에 VRAM을 더 배정하자 첫 자막은 5.90초, 버퍼는 12.33초였다. 첫 청크를 10초로 줄이는 구성도 영어에서 선행 버퍼가 감소했다. ASR 로드 뒤 시작한 구성은 두 언어에서 약 0.5초씩 첫 자막을 앞당기며, 영어 버퍼를 20.33초 확보하고 일본어 버퍼를 유지했다.</p>
+  </section>
+
+  <section>
+    <h2>적용 조건과 최종 재생 검증</h2>
+    <p>자동 라우팅의 첫 처리 구간에서, 선택한 원음의 언어 신뢰도가 90% 이상이고 목표 언어와 다르면 Parakeet 또는 Faster-Whisper 모델을 올린 뒤 번역 서버를 병렬로 준비한다. 총 VRAM이 12,000 MiB 미만인 CUDA 장치에서 ASR 적재 직후 조회한 가용 VRAM이 4,096 MiB 이상이고 가용 RAM이 6,000 MiB 이상일 때 적용한다. GPU 더빙이 우선일 때는 기존 처리 순서를 사용한다. 병렬 기동에서 CUDA 메모리 부족이 발생하면 실제 번역 요청에서 다시 시도한다. <a href="../../ARCHITECTURE.md#로컬-gguf-배치와-첫-자막-준비">현재 실행 조건</a> · <a href="../../QUALITY_MAINTENANCE.md#저vram과-첫-자막-회귀-검증">회귀 검증 절차</a></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">최종 적용 코드</th><th scope="col">첫 자막</th><th scope="col">첫 합성 응답</th><th scope="col">45초 더빙 버퍼</th><th scope="col">합성 성공</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">영어 · Parakeet CPU</th><td>8.58초</td><td>9.72초</td><td>17.23초</td><td>33/33</td></tr>
+          <tr><th scope="row">일본어 · Large-v3 CUDA</th><td>10.90초</td><td>12.10초</td><td>5.71초</td><td>21/21</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>두 영상에서 실제 코드의 병렬 준비 경로가 한 번씩 실행됐다. 기존 시작과 비교해 처음 10초의 원문 자막과 구간 경계는 언어별 세 줄 모두 일치했다. 일본어 번역 세 줄도 같았다. 영어는 ‘입문 거시경제학’과 ‘입문용 거시경제학’처럼 의미가 같은 표현 차이를 확인했다. Python 회귀 검사 60건과 JavaScript 더빙 타이밍 검사 24건이 통과했다.</p>
+    <p>물리 6GB·8GB 카드와 실제 WebView2 영상 디코딩·스피커 출력은 실측 범위 밖이다. 첫 자막과 합성 응답은 단일 실험 실행값이다. 일본어 합성 입력으로 얻은 결과는 자연 발화의 소음·억양을 대표하는 품질 평가는 아니다.</p>
+  </section>
+</main>
+</body>
+</html>
