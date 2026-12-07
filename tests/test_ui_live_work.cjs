@@ -4290,5 +4290,50 @@ test("dub pipeline waits until subtitles cover playback and avoids premature voc
   assert.equal(ctx.resolveLivePipelineStages().dub.status, "done");
 });
 
+test("seekbar chapter tooltip shows only timestamp, compact AI prefix badge for AI chapters, and chapter title", () => {
+  const { ctx, state, elements } = bootUiRuntime();
+  const rafQueue = [];
+  ctx.requestAnimationFrame = (fn) => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  ctx.cancelAnimationFrame = () => {};
+  const flushRaf = () => {
+    while (rafQueue.length > 0) rafQueue.shift()();
+  };
+  const seekBar = elements.get("liveHudSeekBar");
+  seekBar.getBoundingClientRect = () => ({ left: 0, width: 100 });
+  const video = elements.get("liveVideo");
+  video.duration = 200;
+  state.liveDurationSec = 200;
+
+  ctx.setupLivePlayerControls();
+  const pointerMoveHandlers = seekBar.listeners.get("pointermove") || [];
+  assert.ok(pointerMoveHandlers.length > 0);
+
+  // 1) 공식 챕터: 자막 미처리·공식 챕터 문구 없이 시간 + 챕터 제목만 표시
+  ctx.setupChaptersForMedia([{ start_sec: 40, end_sec: 90, title: "빛·기상 조건" }], { source: "official" });
+  for (const fn of pointerMoveHandlers) fn({ clientX: 25 }); // 50s
+  flushRaf();
+
+  const tooltip = elements.get("liveHudSeekTooltip");
+  assert.equal(elements.get("liveHudSeekTooltipTime").textContent, "00:50");
+  assert.equal(elements.get("liveHudSeekTooltipSource").textContent, "");
+  assert.equal(elements.get("liveHudSeekTooltipChapter").textContent, "빛·기상 조건");
+  assert.equal(tooltip.classList.contains("has-chapter"), true);
+  assert.equal(tooltip.classList.contains("is-ai-chapter"), false);
+
+  // 2) AI 생성 챕터: 짧은 AI 말머리 배지 + 챕터 제목 표시
+  ctx.setupChaptersForMedia([{ start_sec: 40, end_sec: 90, title: "핵심 원리 요약" }], { source: "ai_summary" });
+  for (const fn of pointerMoveHandlers) fn({ clientX: 30 }); // 60s
+  flushRaf();
+
+  assert.equal(elements.get("liveHudSeekTooltipTime").textContent, "01:00");
+  assert.equal(elements.get("liveHudSeekTooltipSource").textContent, "AI");
+  assert.equal(elements.get("liveHudSeekTooltipChapter").textContent, "핵심 원리 요약");
+  assert.equal(tooltip.classList.contains("has-chapter"), true);
+  assert.equal(tooltip.classList.contains("is-ai-chapter"), true);
+});
+
 
 

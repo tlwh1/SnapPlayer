@@ -10794,7 +10794,6 @@ function setupCustomPlayerHud(video) {
   const seekThumb = el("liveHudSeekThumb");
   const seekTooltip = el("liveHudSeekTooltip");
   const seekTooltipTime = el("liveHudSeekTooltipTime");
-  const seekTooltipStatus = el("liveHudSeekTooltipStatus");
   const seekTooltipSource = el("liveHudSeekTooltipSource");
   const seekTooltipChapter = el("liveHudSeekTooltipChapter");
   const seekChapterHover = el("liveHudSeekChapterHover");
@@ -11828,6 +11827,7 @@ function setupCustomPlayerHud(video) {
     let previewFrame = 0;
     let previewClientX = 0;
     let previewChapter = null;
+    let previewChapterSource = "";
     const ratioFromClientX = (clientX) => {
       const rect = seekBar.getBoundingClientRect();
       if (!rect.width) return 0;
@@ -11843,15 +11843,17 @@ function setupCustomPlayerHud(video) {
       const entry = entries[index] ?? null;
       const label = formatClock(time);
       if (seekTooltipTime.textContent !== label) seekTooltipTime.textContent = label;
-      if (seekTooltipStatus) seekTooltipStatus.textContent = subtitleStatusAt(time, dur);
-      if (entry !== previewChapter) {
+      if (entry !== previewChapter || source !== previewChapterSource) {
         previewChapter = entry;
-        const sourceLabel = source === "ai_summary" ? _tr("chapter.srcAi", "AI 챕터")
-          : source === "extractive_summary" ? _tr("chapter.srcSummary", "요약 챕터") : _tr("chapter.srcOfficial", "공식 챕터");
-        seekTooltipSource.textContent = entry ? sourceLabel : "";
-        seekTooltipChapter.textContent = entry ? getChapterDisplayTitle(entry.chapter, entry.index) : "";
-        seekTooltip.classList.toggle("has-chapter", Boolean(entry));
+        previewChapterSource = source;
         const isGenerated = isGeneratedChapterSource(source);
+        if (seekTooltipSource) {
+          seekTooltipSource.textContent = entry && isGenerated ? "AI" : "";
+        }
+        if (seekTooltipChapter) {
+          seekTooltipChapter.textContent = entry ? getChapterDisplayTitle(entry.chapter, entry.index) : "";
+        }
+        seekTooltip.classList.toggle("has-chapter", Boolean(entry));
         seekTooltip.classList.toggle("is-ai-chapter", isGenerated);
         if (entry && seekChapterHover) {
           const end = entries[index + 1]?.start ?? dur;
