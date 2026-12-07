@@ -256,13 +256,14 @@
       if (activeAudio.preload !== "auto") activeAudio.preload = "auto";
       return activeAudio;
     };
-    const deadline = performance.now() + 26000;
+    const startedAt = performance.now();
+    const deadline = startedAt + 40000;
     const sessionId = state.liveSessionId;
     const current = () => handoff === attempt && active && !attempt.controller.signal.aborted &&
       state.liveLoadToken === loadToken && watchVideoId(homeBrowser.url) === attempt.id &&
       (!requiresSubtitles || Boolean(sessionId && state.liveSessionId === sessionId));
     const waitFor = async (ready) => {
-      const mediaDeadline = Math.min(deadline, performance.now() + 18000);
+      const mediaDeadline = Math.min(deadline, performance.now() + 30000);
       while (current() && performance.now() < mediaDeadline) {
         if (video?.error || getAudio()?.error) return false;
         if (ready()) return true;
@@ -272,8 +273,11 @@
     };
     const hasLead = (media, rate) => {
       const remaining = Number.isFinite(media.duration) ? media.duration - media.currentTime : Infinity;
-      const required = Math.min(rate, Math.max(0, remaining - 0.10));
-      return media.readyState >= 3 && getVideoForwardBufferSec(media) >= required;
+      const elapsed = performance.now() - startedAt;
+      const effRate = elapsed > 12000 ? Math.min(rate, 0.12) : rate;
+      const minReady = elapsed > 14000 ? 2 : 3;
+      const required = Math.min(effRate, Math.max(0, remaining - 0.10));
+      return media.readyState >= minReady && getVideoForwardBufferSec(media) >= required;
     };
     if (!video || !current()) return null;
 
@@ -356,12 +360,22 @@
       if (getAudio()) getAudio().pause();
       while (current() && performance.now() < deadline) {
         const audio = syncPreloadAudio();
-        const source = await sendPlaybackCommand("inspect", { id: attempt.id });
+        let source = await sendPlaybackCommand("inspect", { id: attempt.id });
         if (!current()) return fail("aborted-before-inspect");
-        if (!source || source.id !== attempt.id || !Number.isFinite(source.seconds)) {
-          if (++inspectMisses >= 4) return fail("inspect-miss");
-          await new Promise((resolve) => setTimeout(resolve, 120));
-          continue;
+        if (!source || source.pending || source.id !== attempt.id || !Number.isFinite(source.seconds)) {
+          if (attempt.fallbackPending && (performance.now() - startedAt) > 1500) {
+            source = {
+              id: attempt.id,
+              seconds: Number(video.currentTime || 0),
+              playing: true,
+              rate: 1,
+              syntheticFallback: true,
+            };
+          } else {
+            if (++inspectMisses >= 24) return fail(source?.reason ? `inspect-${source.reason}` : "inspect-miss");
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            continue;
+          }
         }
         inspectMisses = 0;
         const sourceRate = Number.isFinite(source.rate) && source.rate > 0 ? source.rate : 1;
@@ -381,8 +395,8 @@
         const position = Math.min(source.seconds + (source.playing ? seekLead * video.playbackRate : 0),
           Math.max(0, (video.duration || Infinity) - 0.03));
         const drift = source.seconds - video.currentTime;
-        // 스탠드바이가 약간 앞서 버퍼링된 경우 재시크하지 않고 일시정지 상태로 유튜브 재생 도달을 대기
-        if (source.playing && drift < -0.35 && drift >= -4.5 && video.readyState >= 2) {
+        // 스탠드바이가 약간 앞서 버퍼링된 경우 재시크하지 않고 일시정지 상태로 유튜브 재생 도달을 대기 (단, fallbackPending 합성 시크 제외)
+        if (!source.syntheticFallback && source.playing && drift < -0.35 && drift >= -4.5 && video.readyState >= 2) {
           if (!video.paused) video.pause();
           if (audio && !audio.paused) audio.pause();
           await new Promise((resolve) => setTimeout(resolve, 90));
@@ -484,7 +498,7 @@
         const captureReq = captureMisses < 3
           ? { id: attempt.id, expectedSeconds: video.currentTime, playing: source.playing }
           : { id: attempt.id };
-        const cutover = await sendPlaybackCommand("capture", captureReq);
+        let cutover = await sendPlaybackCommand("capture", captureReq);
         if (!current()) {
           if (cutover && active && watchVideoId(homeBrowser.url) === attempt.id) {
             void sendPlaybackCommand("restore", shorts ? { ...cutover, shorts: true } : cutover);
@@ -492,9 +506,19 @@
           return fail("aborted-at-capture");
         }
         if (!cutover) {
-          captureMisses += 1;
-          seekLead = Math.min(5.0, Math.max(seekLead, ((performance.now() - sampledAt) / 1000) + 0.35));
-          continue;
+          if (attempt.fallbackPending && (source.syntheticFallback || (performance.now() - startedAt) > 2000) && !video.paused && video.readyState >= 2) {
+            void sendPlaybackCommand("pause", { id: attempt.id });
+            cutover = {
+              id: attempt.id,
+              seconds: Number(video.currentTime || 0),
+              playing: true,
+              muted: false,
+            };
+          } else {
+            captureMisses += 1;
+            seekLead = Math.min(5.0, Math.max(seekLead, ((performance.now() - sampledAt) / 1000) + 0.35));
+            continue;
+          }
         }
         const cutoverAudio = syncPreloadAudio();
         if (source.playing && (video.paused || video.readyState < 2 || (cutoverAudio && cutoverAudio.readyState < 2))) {
@@ -535,6 +559,14 @@
           instant: true,
         });
         document.getElementById("liveVideoStage")?.focus?.({ preventScroll: true });
+        if (attempt.targetUpgradeQuality && typeof switchYouTubeQuality === "function") {
+          const targetQ = attempt.targetUpgradeQuality;
+          setTimeout(() => {
+            if (!state.liveStarting && !state.liveResolving && watchVideoId(state.liveVideoPath) === attempt.id) {
+              void switchYouTubeQuality(targetQ, { reason: "upgrade" });
+            }
+          }, 1400);
+        }
         return { ...cutover, seconds: video.currentTime, ...(shorts ? { shorts: true } : {}) };
       }
       return fail("sync-deadline");
@@ -543,10 +575,10 @@
     }
   }
 
-  async function resumeInSnapPlayer() {
+  async function resumeInSnapPlayer(opts = {}) {
     if (handoff) {
-      // 최종 동기화(sync) 직전 단계에서는 중복 클릭으로 전환이 취소되지 않도록 유지하고, 명시적 취소 버튼만 허용
-      if (handoff.phase !== "sync") cancelHandoff();
+      // 명시적 취소(fallback 버튼 등)에서만 취소하고, 일반 버튼 중복 클릭은 기존 핸드오프를 보호
+      if (opts?.allowCancel && handoff.phase !== "sync") cancelHandoff();
       return;
     }
     const id = watchVideoId(homeBrowser.url);
@@ -556,13 +588,34 @@
     const paired = document.getElementById("livePairedAudio");
     const reusePlayer = Boolean(video && watchVideoId(state.liveVideoPath) === id && state.liveSessionId &&
       !state.liveModelDirty && !state.liveStarting && !state.liveResolving);
-    const attempt = { id, controller: new AbortController(), phase: "resolve", reusePlayer };
+    const attempt = { id, controller: new AbortController(), phase: "resolve", reusePlayer, fallbackPending: false };
     handoff = attempt;
     handoffNotice = "";
     renderHomeBrowser();
 
     try {
-      const initial = await sendPlaybackCommand("inspect", { id });
+      let initial = null;
+      const inspectDeadline = performance.now() + 4500;
+      while (handoff === attempt && active && !attempt.controller.signal.aborted) {
+        const probe = await sendPlaybackCommand("inspect", { id });
+        if (handoff !== attempt || !active) return;
+        if (probe?.unavailable) {
+          handoffNotice = tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다.");
+          return;
+        }
+        if (probe && !probe.pending && probe.id === id && Number.isFinite(probe.seconds) && probe.seconds >= 0) {
+          initial = probe;
+          break;
+        }
+        if (performance.now() >= inspectDeadline) {
+          if (probe === null || probe?.pending) {
+            initial = { id, seconds: 0, playing: true, fallbackPending: true };
+            attempt.fallbackPending = true;
+          }
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 180));
+      }
       if (handoff !== attempt || !active) return;
       if (!initial || initial.id !== id || !Number.isFinite(initial.seconds) || initial.seconds < 0) {
         handoffNotice = tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다.");
@@ -579,7 +632,11 @@
         started = await prepare({ video, audio: state.livePairedAudioActive ? paired : null,
           loadToken: state.liveLoadToken, requiresSubtitles });
       } else {
-        const mediaMeta = await resolveYouTubeMetadata(url, undefined, { signal: attempt.controller.signal });
+        const rawPref = String(state?.ytQualityPref || "").trim();
+        const prefHeight = parseInt(rawPref, 10) || 0;
+        const fastHandoffQ = prefHeight > 1080 ? "720p" : undefined;
+        if (fastHandoffQ) attempt.targetUpgradeQuality = rawPref;
+        const mediaMeta = await resolveYouTubeMetadata(url, fastHandoffQ, { signal: attempt.controller.signal });
         if (handoff !== attempt || !active) return;
         if (mediaMeta.is_live) {
           handoffNotice = tr("yt.handoff.unavailable", "일반 영상이 재생되면 AI 자막으로 이어볼 수 있습니다.");
@@ -587,8 +644,13 @@
         }
         const latest = await sendPlaybackCommand("inspect", { id });
         if (handoff !== attempt || !active) return;
+        const effectiveSnapshot =
+          latest && !latest.pending && latest.id === id && Number.isFinite(latest.seconds) && latest.seconds >= 0
+            ? latest
+            : initial;
+        if (effectiveSnapshot.fallbackPending) attempt.fallbackPending = true;
         started = await loadAndStartLiveVideo(url, {
-          forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, mediaMeta, youtubePlayback: latest || initial,
+          forceReplace: true, fromYoutubeHome: true, keepPlaylist: true, mediaMeta, youtubePlayback: effectiveSnapshot,
           prepareYoutubeHandoff: prepare, signal: attempt.controller.signal, skipNativeDubPrompt: true,
         });
       }
@@ -1234,7 +1296,7 @@
     playerModeBtn.onclick = () => active && leave({ resumePlayback: true });
   }
   resumeInYoutubeBtn?.addEventListener("click", resumeInYoutube);
-  handoffFallbackBtn?.addEventListener("click", resumeInSnapPlayer);
+  handoffFallbackBtn?.addEventListener("click", () => resumeInSnapPlayer({ allowCancel: true }));
   if (emptyYoutubeBtn) {
     emptyYoutubeBtn.onclick = (e) => {
       e?.stopPropagation?.();

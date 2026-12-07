@@ -1575,3 +1575,71 @@ def test_youtube_dubbed_tracks_exclude_descriptive_and_resolve_exposes_saved_sta
     assert saved_meta["has_user_edits"] is True
 
 
+def test_extract_audio_section_wav_falls_back_to_full_audio_when_slice_has_no_stream(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    test_settings = AppSettings(base_dir=tmp_path, youtube_cache_dir=tmp_path / "youtube_cache")
+    test_settings.ensure_directories()
+    resolver = YouTubeResolver(test_settings)
+    fake_info = YouTubeStreamInfo(
+        video_id="XNlfTH9XX5w",
+        webpage_url="https://www.youtube.com/watch?v=XNlfTH9XX5w",
+        title="Fallback Test",
+        duration_sec=600.0,
+        playback_url="https://video.example/136.mp4",
+        audio_url="https://audio.example/139.m4a",
+        audio_format_id="139-20",
+        audio_ext="m4a",
+        paired_audio=True,
+    )
+    monkeypatch.setattr(resolver, "resolve", lambda url, **kwargs: fake_info)
+    monkeypatch.setattr(resolver, "start_audio_prefetch", lambda info: None)
+    monkeypatch.setattr(resolver, "resolve_yt_dlp_bin", lambda: "yt-dlp.exe")
+
+    def fake_run(cmd, **kwargs):
+        out_idx = cmd.index("-o") + 1
+        Path(cmd[out_idx]).parent.mkdir(parents=True, exist_ok=True)
+        Path(cmd[out_idx]).write_bytes(b"EMPTY_SLICE")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("core.infra.media.youtube_resolver.subprocess.run", fake_run)
+
+    full_audio = tmp_path / "youtube_cache" / "XNlfTH9XX5w_audio_139-20.m4a"
+    ensure_calls: list[str] = []
+
+    def fake_ensure_local_audio(url, **kwargs):
+        ensure_calls.append(url)
+        full_audio.parent.mkdir(parents=True, exist_ok=True)
+        full_audio.write_bytes(b"FULL_AUDIO_M4A")
+        return full_audio
+
+    monkeypatch.setattr(resolver, "ensure_local_audio", fake_ensure_local_audio)
+
+    extracted_sources: list[Path] = []
+
+    class FakeAudioExtractor:
+        def extract_wav(self, source, wav_path, *, sample_rate=16000, audio_filter=None, start_sec=0.0, duration_sec=0.0):
+            src_path = Path(source)
+            extracted_sources.append(src_path)
+            if src_path != full_audio:
+                raise RuntimeError("FFmpeg 오디오 추출 실패: Output file does not contain any stream")
+            wav_path.write_bytes(b"FALLBACK_RIFF_WAV")
+            return wav_path
+
+    out_wav = tmp_path / "tmp" / "chunk_1.wav"
+    res = resolver.extract_audio_section_wav(
+        fake_info.webpage_url,
+        out_wav,
+        audio_extractor=FakeAudioExtractor(),
+        start_sec=0.0,
+        duration_sec=35.0,
+        wait_cache_sec=0.0,
+    )
+    assert res == out_wav
+    assert out_wav.read_bytes() == b"FALLBACK_RIFF_WAV"
+    assert len(ensure_calls) == 1
+    assert any(p != full_audio for p in extracted_sources)
+    assert extracted_sources[-1] == full_audio
+
+
+

@@ -1421,8 +1421,22 @@ _YT_HOME_INJECT_JS = r"""
         const id = playbackId();
         if (id !== target?.id) return null;
         const ctx = activeMediaContext(id);
-        const video = ctx?.video;
-        if (!video || !Number.isFinite(video.currentTime)) return null;
+        if (!ctx) {
+          if (action === "inspect") {
+            const player = shortsId()
+              ? [...document.querySelectorAll("#shorts-player, ytd-shorts .html5-video-player")]
+                .find((node) => node.getClientRects().length)
+              : document.getElementById("movie_player");
+            const data = player?.getVideoData?.();
+            if (data?.isLive || data?.isLiveContent || player?.classList?.contains("ytp-live")) {
+              return { id, unavailable: true, reason: "live" };
+            }
+            const reason = isShowingAd(player) ? "ad" : "loading";
+            return { id, pending: true, reason };
+          }
+          return null;
+        }
+        const video = ctx.video;
         const prefs = readPlayerMediaPrefs(ctx.player);
         const result = { id, seconds: video.currentTime, playing: !video.paused && !video.ended, ...prefs };
         if (action === "inspect") {
@@ -1725,9 +1739,17 @@ _YT_HOME_HANDOFF_JS = r"""
     render();
     scheduleMount();
   };
+  let localActivateUntil = 0;
   function sendHandoffAction(event, action) {
     const id = watchId();
     if (!event.isTrusted || button.hidden || !id) return;
+    if (action === "activate") {
+      const now = Date.now();
+      if (now < localActivateUntil) return;
+      localActivateUntil = now + 900;
+    } else if (action === "cancel") {
+      localActivateUntil = 0;
+    }
     event.stopPropagation();
     window.chrome.webview.postMessage({ type: "handoff_control", action, id });
   }

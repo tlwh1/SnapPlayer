@@ -1951,4 +1951,146 @@ test("prepareHandoffPlayback tracks paired audio dynamically when fallback attac
   assert.equal(pairedAudio.muted, h.liveVideo.muted);
 });
 
+test("resumeInSnapPlayer refuses only unavailable inspect and falls back cleanly when pending persists", async () => {
+  const id = "pendfb12345";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+
+  // 1) unavailable: true -> 즉시 거절하고 loadAndStartLiveVideo를 호출하지 않음
+  let unavailableLoads = 0;
+  const hUnavail = loadInlineYoutubeHarness({
+    extraSandbox: {
+      async resolveYouTubeMetadata(targetUrl) {
+        return { video_id: id, title: "Live demo", webpage_url: targetUrl, is_live: false };
+      },
+      async loadAndStartLiveVideo() {
+        unavailableLoads += 1;
+        return true;
+      },
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        if (action === "inspect") return { id, unavailable: true, reason: "live" };
+        return null;
+      },
+    },
+  });
+  hUnavail.sandboxWindow.__snapYoutubeHome.enter();
+  hUnavail.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await hUnavail.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+  assert.equal(unavailableLoads, 0);
+  assert.equal(hUnavail.sandboxWindow.__snapYoutubeHome.isActive(), true);
+
+  // 2) pending: true 가 4.5s 이상 지속돼도 0s fallbackPending 으로 전환 진행
+  let fallbackLoads = 0;
+  let captured = false;
+  const hPend = loadInlineYoutubeHarness({
+    targetBuffer: () => 2.0,
+    extraSandbox: {
+      async resolveYouTubeMetadata(targetUrl) {
+        return { video_id: id, title: "Pending demo", webpage_url: targetUrl, is_live: false };
+      },
+      async loadAndStartLiveVideo(_u, opts) {
+        fallbackLoads += 1;
+        const cut = await opts.prepareYoutubeHandoff({ video: hPend.liveVideo, audio: null });
+        return Boolean(cut);
+      },
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        if (action === "inspect") return { id, pending: true, reason: "loading" };
+        if (action === "capture") {
+          captured = true;
+          return null;
+        }
+        return true;
+      },
+    },
+  });
+  hPend.liveVideo.readyState = 4;
+  hPend.liveVideo.duration = 120;
+  hPend.liveVideo.currentTime = 0;
+  hPend.liveVideo.playbackRate = 1;
+  const origPlay = hPend.liveVideo.play.bind(hPend.liveVideo);
+  hPend.liveVideo.play = async () => {
+    hPend.liveVideo.paused = false;
+    hPend.liveVideo.currentTime += 0.05;
+    return origPlay();
+  };
+
+  hPend.sandboxWindow.__snapYoutubeHome.enter();
+  hPend.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await hPend.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+  assert.equal(fallbackLoads, 1);
+  assert.equal(captured, true);
+  assert.equal(hPend.sandboxWindow.__snapYoutubeHome.isActive(), false);
+});
+
+test("duplicate activate events do not self-cancel handoff and 1440p cuts via 720p then upgrades", async () => {
+  const id = "duphq123456";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const loadCalls = [];
+  const resolveQualities = [];
+  const upgradedQualities = [];
+  let releaseLoad;
+  const loadGate = new Promise((resolve) => { releaseLoad = resolve; });
+
+  const h = loadInlineYoutubeHarness({
+    targetBuffer: () => 2.0,
+    stateOverride: { ytQualityPref: "1440p" },
+    extraSandbox: {
+      async resolveYouTubeMetadata(targetUrl, qualityPref) {
+        resolveQualities.push(qualityPref || null);
+        return { video_id: id, title: "QHD demo", webpage_url: targetUrl, is_live: false };
+      },
+      async switchYouTubeQuality(q, opts) {
+        upgradedQualities.push({ q, reason: opts?.reason || null });
+        return true;
+      },
+      async loadAndStartLiveVideo(targetUrl, opts) {
+        h.state.liveVideoPath = targetUrl;
+        loadCalls.push({ targetUrl, mediaMeta: opts?.mediaMeta || null });
+        await loadGate;
+        const cut = await opts.prepareYoutubeHandoff({ video: h.liveVideo, audio: null });
+        return Boolean(cut);
+      },
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        if (action === "inspect") return { id, seconds: 10.0, playing: true };
+        if (action === "capture") return { id, seconds: 10.0, playing: true };
+        return true;
+      },
+    },
+  });
+  h.liveVideo.readyState = 4;
+  h.liveVideo.duration = 200;
+  h.liveVideo.currentTime = 10.0;
+  h.liveVideo.playbackRate = 1;
+  const origPlay = h.liveVideo.play.bind(h.liveVideo);
+  h.liveVideo.play = async () => {
+    h.liveVideo.paused = false;
+    h.liveVideo.currentTime += 0.05;
+    return origPlay();
+  };
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  const firstRun = h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+  await new Promise((r) => setTimeout(r, 30));
+  // 진행 중 중복 activate는 자폭 취소되지 않아야 함
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+  releaseLoad();
+  await firstRun;
+
+  assert.equal(resolveQualities[0], "720p");
+  assert.equal(loadCalls.length, 1);
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  await new Promise((r) => setTimeout(r, 1550));
+  assert.ok(upgradedQualities.some((u) => u.q === "1440p" && u.reason === "upgrade"));
+});
+
+
 

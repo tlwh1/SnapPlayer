@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -45,6 +46,8 @@ from core.infra.media.youtube_formats import (
     normalize_youtube_url,
     sanitize_media_title,
 )
+
+logger = logging.getLogger(__name__)
 
 
 _ALLOWED_AVATAR_HOSTS = frozenset({
@@ -947,6 +950,9 @@ class YouTubeResolver:
                     start_sec=0.0,
                     duration_sec=duration_sec,
                 )
+        except Exception as exc:
+            # 다국어 오디오 트랙 등에서 --download-sections 산출물이 빈 스트림일 경우 전체 오디오 안전 캐시로 폴백
+            logger.debug("유튜브 구간 오디오 슬라이스 추출 실패, 전체 캐시로 폴백 (%s): %s", info.video_id, exc)
         finally:
             slice_path.unlink(missing_ok=True)
 

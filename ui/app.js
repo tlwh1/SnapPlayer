@@ -10146,6 +10146,13 @@ async function startLiveSession(opts = {}) {
   }
   let skipModelReadyCheck = Boolean(opts.skipModelReadyCheck || opts.preferTargetSubtitle);
   const translatorBackendVal = el("playerTranslatorBackend").value;
+  if (!skipModelReadyCheck && translatorBackendVal === "llm_local" && !state.modelsData && typeof refreshModelsState === "function") {
+    try {
+      await refreshModelsState();
+    } catch {
+      // 초기 모델 목록 조회 실패 시 아래 가드에서 처리
+    }
+  }
   if (!skipModelReadyCheck && translatorBackendVal === "llm_local") {
     const selectedModel = state.modelsData?.models?.find((m) => m.model_id === state.localLlmModel);
     if (selectedModel && selectedModel.installed === false && !isYouTubeUrl(videoPath)) {
