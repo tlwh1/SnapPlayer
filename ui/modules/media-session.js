@@ -757,6 +757,7 @@
             cutover = await opts.prepareYoutubeHandoff({
               video: el("liveVideo"),
               audio: state.livePairedAudioActive ? el("livePairedAudio") : null,
+              getAudio: () => (state.livePairedAudioActive ? el("livePairedAudio") : null),
               loadToken,
               requiresSubtitles,
             });

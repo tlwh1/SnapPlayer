@@ -439,39 +439,91 @@ async function run() {
         }
         narrowDeckMetrics.push(metrics);
       }
-      // 2줄차 유튜브 메타 우선순위 축소(조회수·닉네임 1순위, 중복 시간 미노출, 숫자 잘림 없음) 실측 검증
-      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 660, deviceScaleFactor: 1, mobile: false });
-      const metaCheck = await cdp.eval(`(() => {
-        const prevPath = state.liveVideoPath;
-        const prevMeta = state.liveMediaMeta;
-        state.liveVideoPath = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-        state.liveMediaMeta = {
-          uploader: "Mads Peter Iversen",
-          view_count: 125000,
-          upload_date: "20260115",
-          active_quality: "1440p60",
-          duration_sec: 1118,
-        };
-        syncLiveMediaMetaBar();
-        const textEl = document.getElementById("liveMediaMetaText");
-        const ch = textEl?.querySelector('[data-meta-kind="channel"]');
-        const vw = textEl?.querySelector('[data-meta-kind="views"]');
-        const q = textEl?.querySelector('[data-meta-kind="quality"]');
-        const res = {
-          hasViews: Boolean(vw && vw.getAttribute("data-meta-hidden") !== "1"),
-          viewsText: vw ? vw.textContent : "",
-          viewsClipped: Boolean(vw && vw.scrollWidth > vw.clientWidth + 1),
-          qualityHidden: Boolean(q && q.getAttribute("data-meta-hidden") === "1"),
-          hasChannel: Boolean(ch && ch.getAttribute("data-meta-hidden") !== "1"),
-          noDurationText: !(textEl?.textContent || "").includes("18:38"),
-        };
-        state.liveVideoPath = prevPath;
-        state.liveMediaMeta = prevMeta;
-        syncLiveMediaMetaBar();
-        return res;
-      })()`);
-      if (!metaCheck?.hasViews || metaCheck.viewsClipped || !metaCheck.hasChannel || !metaCheck.noDurationText) {
-        throw new Error(`Meta priority check failed at 1000px: ${JSON.stringify(metaCheck)}`);
+      // Check a dense YouTube deck without loading a remote video or requiring network access.
+      for (const width of [1600, 1260, 1000]) {
+        await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
+        for (const sidebar of [true, false]) {
+          const metrics = await cdp.eval(`(() => {
+            const media = {
+              liveVideoPath: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+              liveMediaMeta: { uploader: "Mads Peter Iversen Photography", view_count: 125000,
+                upload_date: "20260115", active_quality: "1080p60", duration_sec: 4865 },
+              ytQualities: [{ id: "720p", height: 720 }, { id: "1080p60", height: 1080 }],
+              ytActiveQuality: "1080p60",
+            };
+            const previousMedia = Object.fromEntries(Object.keys(media).map(key => [key, state[key]]));
+            const grid = el("playerGrid");
+            const previousWide = state.playerWideMode;
+            const previousDesktop = document.body.classList.contains("desktop-app");
+            const previousWidth = grid.style.getPropertyValue("--transcript-width");
+            const time = el("liveHudTime");
+            const current = time.querySelector(".cp-time-cur");
+            const total = time.querySelector(".cp-time-total");
+            const fixtureIds = ["liveWorkProgressWrap", "liveWorkMetaBox", "liveBgmStatusChip", "liveChapterWrap",
+              "liveShadowBadge", "liveLoopClearBtn", "liveLoopBadge", "resumeInYoutubeBtn"];
+            const classes = fixtureIds.map(id => [el(id), el(id).className]);
+            const originalTime = [current.textContent, total.textContent];
+            const content = [["liveWorkPercent", "73%"], ["liveShadowBadge", "2/3회"],
+              ["liveLoopBadge", "1:01:32 ↔ 1:02:25"], ["liveChapterBtnText", "1:03:22 · A detailed chapter title"]];
+            const originalContent = content.map(([id]) => [el(id), el(id).textContent]);
+            const bgm = el("liveBgmStatusChip");
+            const wasDisabled = bgm.disabled;
+            try {
+              Object.assign(state, media);
+              document.body.classList.add("desktop-app");
+              setPlayerWideMode(${!sidebar}, { persist: false, focusScroll: false });
+              grid.style.setProperty("--transcript-width", "45%");
+              for (const [node] of classes) node.classList.remove("hidden", "is-idle", "is-completed");
+              bgm.disabled = false;
+              for (const [id, label] of content) el(id).textContent = label;
+              current.textContent = "1:07:42";
+              total.textContent = " / 1:21:05";
+              syncYouTubeQualityUI("1080p60");
+              const row = el("liveStageActions");
+              const toolbar = el("playerBottomToolbar");
+              const metaText = el("liveMediaMetaText");
+              const stage = el("liveVideoStage").getBoundingClientRect();
+              const quality = el("liveQualitySelect");
+              const visible = node => node && node.getBoundingClientRect().width > 0;
+              const priorFocus = document.activeElement;
+              quality.focus({ preventScroll: true });
+              const qualityFocusable = document.activeElement === quality;
+              if (priorFocus === document.body) quality.blur();
+              else priorFocus?.focus({ preventScroll: true });
+              const controls = ["liveHudPlayBtn", "liveStageMuteBtn", "liveHudCaptionBtn", "liveHudTtsBtn",
+                "liveHudSpeedBtn", "resumeInYoutubeBtn", "liveInlineFullscreenBtn", "playerTranscriptToggleBtn",
+                "liveChapterBtn", "liveLoopClearBtn", "liveQualitySelect"];
+              const clipped = controls.filter(id => {
+                const rect = el(id).getBoundingClientRect();
+                return !visible(el(id)) || rect.right > stage.right + 1;
+              });
+              return { width: innerWidth, sidebar: ${sidebar}, stage: Math.round(stage.width), clipped,
+                rowOverflow: row.scrollWidth - row.clientWidth, toolbarOverflow: toolbar.scrollWidth - toolbar.clientWidth,
+                total: visible(total), channel: visible(metaText.querySelector(".is-channel")),
+                metaOverflow: metaText.scrollWidth - metaText.clientWidth,
+                qualityFocusable,
+                qualityOptions: Array.from(quality.options, option => option.value),
+                activeQuality: el("liveQualityReadout").textContent };
+            } finally {
+              Object.assign(state, previousMedia);
+              document.body.classList.toggle("desktop-app", previousDesktop);
+              for (const [node, className] of classes) node.className = className;
+              for (const [node, label] of originalContent) node.textContent = label;
+              bgm.disabled = wasDisabled;
+              [current.textContent, total.textContent] = originalTime;
+              setPlayerWideMode(previousWide, { persist: false, focusScroll: false });
+              grid.style.setProperty("--transcript-width", previousWidth);
+              syncYouTubeQualityUI();
+            }
+          })()`);
+          if (metrics.clipped.length || metrics.rowOverflow > 1 || metrics.toolbarOverflow > 1 ||
+              metrics.metaOverflow > 1 || !metrics.total || !metrics.channel || !metrics.qualityFocusable ||
+              metrics.activeQuality !== "1080p60" ||
+              metrics.qualityOptions.join(",") !== "auto,720p,1080p60") {
+            throw new Error(`Dense YouTube deck at ${width}px: ${JSON.stringify(metrics)}`);
+          }
+          narrowDeckMetrics.push(metrics);
+        }
       }
     } finally {
       await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});

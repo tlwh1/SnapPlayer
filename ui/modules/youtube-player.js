@@ -177,26 +177,38 @@ function attachLiveHlsStream(video, videoPath, hlsUrl, mediaMeta = null) {
     }
 
     // HLS 복구 불가 시 기존 직접 프록시 URL로 자동 폴백
+    const handoffStaging = Boolean(state.liveHandoffPreload);
     const resumeAt = Math.max(0, Number(video.currentTime || 0));
     const wasPlaying = !video.paused;
     destroyLiveHlsPlayer();
     state.ytHlsUrl = "";
     video.src = buildMediaPreviewSrc(videoPath, mediaMeta?.preview_url || null);
-    video.load();
-    attachPairedAudioMeta(video, el("livePairedAudio"), mediaMeta);
-    if (resumeAt > 0.25) {
-      video.addEventListener(
-        "loadedmetadata",
-        () => {
-          try { video.currentTime = resumeAt; } catch {}
-          if (wasPlaying) video.play().catch(() => {});
-        },
-        { once: true }
-      );
-    } else if (wasPlaying) {
-      video.play().catch(() => {});
+    if (handoffStaging) {
+      video.muted = true;
+      video.preload = "auto";
     }
-    showToast(_ytTr("mod.ytStableTitle", "안정 스트림으로 전환"), _ytTr("mod.ytStableBody", "HLS 스트림 응답이 지연되어 표준 스트림으로 전환했습니다."));
+    video.load();
+    const paired = el("livePairedAudio");
+    attachPairedAudioMeta(video, paired, mediaMeta);
+    if (handoffStaging && paired) {
+      paired.muted = true;
+      paired.preload = "auto";
+    }
+    if (!handoffStaging) {
+      if (resumeAt > 0.25) {
+        video.addEventListener(
+          "loadedmetadata",
+          () => {
+            try { video.currentTime = resumeAt; } catch {}
+            if (wasPlaying) video.play().catch(() => {});
+          },
+          { once: true }
+        );
+      } else if (wasPlaying) {
+        video.play().catch(() => {});
+      }
+      showToast(_ytTr("mod.ytStableTitle", "안정 스트림으로 전환"), _ytTr("mod.ytStableBody", "HLS 스트림 응답이 지연되어 표준 스트림으로 전환했습니다."));
+    }
   });
 
   hls.attachMedia(video);
@@ -220,6 +232,7 @@ function getVideoForwardBufferSec(video) {
 function syncYouTubeQualityUI(switchingLabel = "") {
   const wrap = el("liveQualityWrap");
   const select = el("liveQualitySelect");
+  const readout = el("liveQualityReadout");
   const badge = el("liveQualityBadge");
   if (!wrap || !select || !badge) return;
 
@@ -234,7 +247,11 @@ function syncYouTubeQualityUI(switchingLabel = "") {
   wrap.classList.remove("hidden");
   const activeId = state.ytActiveQuality || variants[variants.length - 1]?.id || "";
   const activeVar = variants.find((v) => v.id === activeId);
-  const activeLabel = activeVar?.label || activeId;
+  const activeLabel = String(activeVar?.label || activeId);
+  if (readout) {
+    readout.textContent = activeLabel.match(/\b\d{3,4}p(?:\d{2})?\b/i)?.[0] ||
+      (activeVar?.height ? `${activeVar.height}p` : activeLabel);
+  }
   const autoSuffix = activeId
     ? _ytTr("yt.qualityAutoNamed", "자동 · {label}", { label: activeLabel })
     : _ytTr("yt.qualityAutoBest", "자동 · 최적");
@@ -275,11 +292,17 @@ function syncYouTubeQualityUI(switchingLabel = "") {
   }
 
   wrap.classList.toggle("is-hd", isHdActive && !switchingLabel);
+  wrap.classList.toggle("is-switching", Boolean(switchingLabel));
   if (switchingLabel) {
-    badge.textContent = _ytTr("yt.qualitySwitching", "{label} 전환 중", { label: switchingLabel });
+    const switchingText = _ytTr("yt.qualitySwitching", "{label} 전환 중", { label: switchingLabel });
+    select.title = switchingText;
+    select.setAttribute("aria-description", switchingText);
+    badge.textContent = switchingText;
     badge.classList.remove("hidden", "is-hd");
     badge.classList.add("is-switching");
   } else {
+    select.title = "";
+    select.removeAttribute("aria-description");
     badge.classList.add("hidden");
     badge.classList.remove("is-switching", "is-hd");
   }

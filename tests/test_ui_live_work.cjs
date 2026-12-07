@@ -4237,10 +4237,11 @@ test("dub pipeline waits until subtitles cover playback and avoids premature voc
   let fakeNow = 50000;
   ctx.performance.now = () => fakeNow;
   let cachedCount = 0;
+  let inflightCount = 0;
   ctx.window.SubstreamTtsDubber = {
     createTtsDubber: () => ({
       isEnabled: () => true,
-      getTelemetry: () => ({ cachedCount, inflightCount: 0 }),
+      getTelemetry: () => ({ cachedCount, inflightCount }),
       setEnabled() {}, updateConfig() {}, syncMediaRouting() {}, resetMedia() {}, destroy() {},
     }),
   };
@@ -4277,6 +4278,10 @@ test("dub pipeline waits until subtitles cover playback and avoids premature voc
   state.liveSegments = [{ start_sec: 0, end_sec: 10, translated_text: "intro" }];
   assert.equal(ctx.resolveLivePipelineStages().dub.status, "queued");
   assert.equal(ctx.canStartBgmSeparation(), false);
+
+  // 첫 더빙 합성 중(inflightCount > 0, cachedCount === 0)에는 완료(초록) 대신 진행 중(active)으로 표시
+  inflightCount = 1;
+  assert.equal(ctx.resolveLivePipelineStages().dub.status, "active");
 
   // 현재 재생 위치(40초)에 자막이 도달하고 무음 폴백 12초가 지나면 안전하게 개방
   state.liveIntervals = [{ start_sec: 35, end_sec: 45 }];

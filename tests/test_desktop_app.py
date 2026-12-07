@@ -738,12 +738,17 @@ def test_youtube_home_playback_uses_child_and_preserves_main_control_lookup(tmp_
             return _Task()
 
     session._run_on_ui_thread = lambda callback: callback(_Native())
+    initialization_requests: list[object] = []
+    session._ensure_youtube_home_browser = initialization_requests.append
     assert session.youtube_home_playback("restore", {**snapshot, "seconds": float("nan")}) is None
     assert session.youtube_home_playback("restore", {**snapshot, "requestId": "invalid token!"}) is None
     assert session.youtube_home_playback("restore", {**snapshot, "requestId": "yt-1"}) is True
+    assert len(initialization_requests) == 1
+    assert session._yt_home_return_preparing is True
     assert session._yt_home_pending_playback == {**snapshot, "requestId": "yt-1"}
     assert session._yt_home_pending_url == "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=754s"
     session.youtube_home_playback("pause", {"requestId": "yt-1"})
+    assert session._yt_home_return_preparing is False
     assert session._yt_home_pending_playback is None
     assert session.youtube_home_playback("restore", {**snapshot, "requestId": "yt-1"}) is False
     session._yt_home_core = _Core()

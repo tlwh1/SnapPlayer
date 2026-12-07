@@ -8861,18 +8861,19 @@ function resolveLivePipelineStages() {
   );
   const ttsPhase = String(state.liveLastTtsPhase || "idle");
   const ttsTelemetry = typeof liveTtsDubber !== "undefined" ? liveTtsDubber?.getTelemetry?.() : null;
-  const hasPreparedDub = Boolean(
-    !state.liveWaitingForFirstDub ||
-      Number(ttsTelemetry?.cachedCount || 0) > 0 ||
-      Number(ttsTelemetry?.inflightCount || 0) > 0
-  );
+  const cachedCount = Number(ttsTelemetry?.cachedCount || 0);
+  const inflightCount = Number(ttsTelemetry?.inflightCount || 0);
+  const hasPreparedDub = Boolean(!state.liveWaitingForFirstDub || cachedCount > 0);
   let dubStatus = "off";
   if (dubOn) {
     if (ttsPhase === "error") dubStatus = "error";
     else if (ttsPhase === "loading" || ttsPhase === "synth") dubStatus = "active";
     else if (ttsPhase === "speaking") dubStatus = hasSubs ? "done" : "queued";
-    else if (ttsPhase === "ready") dubStatus = hasSubs && hasPreparedDub ? "done" : "queued";
-    else dubStatus = "queued";
+    else if (ttsPhase === "ready") {
+      if (!hasSubs) dubStatus = "queued";
+      else if (hasPreparedDub) dubStatus = "done";
+      else dubStatus = inflightCount > 0 ? "active" : "queued";
+    } else dubStatus = "queued";
   }
 
   const bgmCtrl = typeof liveBgmPreserver !== "undefined" ? liveBgmPreserver : null;

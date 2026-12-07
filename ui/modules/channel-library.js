@@ -241,8 +241,21 @@
       Number(span.start_sec) <= subtitleTime && Number(span.end_sec) >= through);
   }
 
-  async function prepareHandoffPlayback(attempt, { video, audio, loadToken, requiresSubtitles = false }, shorts) {
+  async function prepareHandoffPlayback(attempt, target, shorts) {
     // 영상·오디오 스트림 확보 즉시 전환하고(자막/더빙/보이스제거 완료까지 차단하지 않음), 백그라운드로 실시간 반영
+    const { video, loadToken, requiresSubtitles = false } = target || {};
+    const getAudio = () => {
+      if (typeof target?.getAudio === "function") return target.getAudio() || null;
+      if (target?.audio) return target.audio;
+      return state.livePairedAudioActive ? document.getElementById("livePairedAudio") : null;
+    };
+    const syncPreloadAudio = () => {
+      const activeAudio = getAudio();
+      if (!activeAudio) return null;
+      if (!activeAudio.muted) activeAudio.muted = true;
+      if (activeAudio.preload !== "auto") activeAudio.preload = "auto";
+      return activeAudio;
+    };
     const deadline = performance.now() + 26000;
     const sessionId = state.liveSessionId;
     const current = () => handoff === attempt && active && !attempt.controller.signal.aborted &&
@@ -251,7 +264,7 @@
     const waitFor = async (ready) => {
       const mediaDeadline = Math.min(deadline, performance.now() + 18000);
       while (current() && performance.now() < mediaDeadline) {
-        if (video?.error || audio?.error) return false;
+        if (video?.error || getAudio()?.error) return false;
         if (ready()) return true;
         await new Promise((resolve) => setTimeout(resolve, 32));
       }
@@ -267,18 +280,20 @@
     const originalMuted = video.muted;
     const originalRate = video.playbackRate;
     const originalPreload = video.preload;
-    const originalAudioPreload = audio ? audio.preload : "";
+    const initialAudio = getAudio();
+    const originalAudioPreload = initialAudio ? initialAudio.preload : "";
     const preload = {
       release() {
         if (state.liveHandoffPreload !== preload) return;
         playerWorkspace?.classList.remove("is-handoff-staging");
         video.preload = originalPreload;
-        if (audio) audio.preload = originalAudioPreload;
+        const activeAudio = getAudio();
+        if (activeAudio) activeAudio.preload = originalAudioPreload;
         if (!committed) {
           video.pause();
           video.muted = originalMuted;
           video.playbackRate = originalRate;
-          if (audio) { audio.pause(); audio.muted = originalMuted; }
+          if (activeAudio) { activeAudio.pause(); activeAudio.muted = originalMuted; }
         }
         state.liveHandoffPreload = null;
         if (committed) {
@@ -319,26 +334,28 @@
     };
     try {
       video.muted = true;
-      if (audio) {
-        audio.muted = true;
-        audio.preload = "auto";
-      }
+      const startAudio = syncPreloadAudio();
       if (typeof liveBgmPreserver !== "undefined") liveBgmPreserver?.syncPlayback();
       video.preload = "auto";
       // Chromium may defer loading a hidden element indefinitely until play is requested.
       // Keep the standby muted until the remote player has acknowledged the cutover.
       if (video.readyState < 2) void video.play().catch(() => {});
-      if (audio && audio.readyState < 2) void audio.play().catch(() => {});
+      if (startAudio && startAudio.readyState < 2) void startAudio.play().catch(() => {});
       // 부모 WebView2에는 사용자 제스처가 없어 AudioContext가 suspended일 수 있으므로 pre-warm만 시도하고 컷오버를 차단하지 않음
       if (typeof ensureTtsDubber === "function") {
         void ensureTtsDubber()?.preparePlaybackAudio?.();
       }
-      if (!await waitFor(() => video.readyState >= 2 && (!audio || audio.readyState >= 2))) {
-        return fail(video?.error ? `meta-video-err-${video.error.code}` : audio?.error ? `meta-audio-err-${audio.error.code}` : "meta-timeout");
+      if (!await waitFor(() => {
+        const a = syncPreloadAudio();
+        return video.readyState >= 2 && (!a || a.readyState >= 2);
+      })) {
+        const a = getAudio();
+        return fail(video?.error ? `meta-video-err-${video.error.code}` : a?.error ? `meta-audio-err-${a.error.code}` : "meta-timeout");
       }
       video.pause();
-      if (audio) audio.pause();
+      if (getAudio()) getAudio().pause();
       while (current() && performance.now() < deadline) {
+        const audio = syncPreloadAudio();
         const source = await sendPlaybackCommand("inspect", { id: attempt.id });
         if (!current()) return fail("aborted-before-inspect");
         if (!source || source.id !== attempt.id || !Number.isFinite(source.seconds)) {
@@ -393,10 +410,14 @@
             void Promise.resolve(video.play()).catch(() => {});
           }
         }
-        if (!await waitFor(() => !video.seeking && video.readyState >= 2 &&
-          (!audio || (!audio.seeking && audio.readyState >= 2)))) {
-          return fail(video?.error ? `seek-video-err-${video.error.code}` : audio?.error ? `seek-audio-err-${audio.error.code}` : "seek-timeout");
+        if (!await waitFor(() => {
+          const a = syncPreloadAudio();
+          return !video.seeking && video.readyState >= 2 && (!a || (!a.seeking && a.readyState >= 2));
+        })) {
+          const a = getAudio();
+          return fail(video?.error ? `seek-video-err-${video.error.code}` : a?.error ? `seek-audio-err-${a.error.code}` : "seek-timeout");
         }
+        const activeAudio = syncPreloadAudio();
         if (needSeek) {
           const seekSec = Math.max(0, (performance.now() - seekStartedAt) / 1000);
           seekLead = Math.min(5.0, Math.max(0.25, seekSec + 0.35));
@@ -410,9 +431,9 @@
         }
 
         if (source.playing) {
-          if (audio && Math.abs(audio.currentTime - video.currentTime) > 0.12) {
-            audio.currentTime = video.currentTime;
-            await waitFor(() => !audio.seeking && audio.readyState >= 2);
+          if (activeAudio && Math.abs(activeAudio.currentTime - video.currentTime) > 0.12) {
+            activeAudio.currentTime = video.currentTime;
+            await waitFor(() => !activeAudio.seeking && activeAudio.readyState >= 2);
           }
           const start = video.currentTime;
           let refused = false;
@@ -421,8 +442,8 @@
             if (err?.name === "AbortError") playAborted = true;
             else refused = true;
           });
-          if (audio) {
-            void Promise.resolve(audio.play()).catch((err) => {
+          if (activeAudio) {
+            void Promise.resolve(activeAudio.play()).catch((err) => {
               if (err?.name === "AbortError") playAborted = true;
               else refused = true;
             });
@@ -430,18 +451,20 @@
           let resyncedAudioAt = 0;
           if (!await waitFor(() => {
             if (refused || playAborted) return true;
-            if (audio && !video.seeking && video.readyState >= 3 && !audio.seeking &&
-                Math.abs(audio.currentTime - video.currentTime) >= 0.45 &&
+            const liveAudio = syncPreloadAudio();
+            if (liveAudio && !video.seeking && video.readyState >= 3 && !liveAudio.seeking &&
+                Math.abs(liveAudio.currentTime - video.currentTime) >= 0.45 &&
                 performance.now() - resyncedAudioAt > 450) {
               resyncedAudioAt = performance.now();
-              audio.currentTime = video.currentTime;
+              liveAudio.currentTime = video.currentTime;
             }
             return !video.paused && hasLead(video, 0.45 * sourceRate) &&
               video.currentTime > start + 0.02 &&
-              (!audio || (!audio.paused && hasLead(audio, 0.45 * sourceRate) &&
-                Math.abs(audio.currentTime - video.currentTime) < 0.45));
+              (!liveAudio || (!liveAudio.paused && hasLead(liveAudio, 0.45 * sourceRate) &&
+                Math.abs(liveAudio.currentTime - video.currentTime) < 0.45));
           })) {
-            return fail(video?.error ? `play-video-err-${video.error.code}` : audio?.error ? `play-audio-err-${audio.error.code}` : "play-timeout");
+            const a = getAudio();
+            return fail(video?.error ? `play-video-err-${video.error.code}` : a?.error ? `play-audio-err-${a.error.code}` : "play-timeout");
           }
           if (refused) return fail("play-refused");
           if (playAborted) {
@@ -450,7 +473,7 @@
           }
         } else {
           video.pause();
-          if (audio) audio.pause();
+          if (activeAudio) activeAudio.pause();
         }
 
         // The child WebView pauses only if it still matches the running standby.
@@ -473,13 +496,14 @@
           seekLead = Math.min(5.0, Math.max(seekLead, ((performance.now() - sampledAt) / 1000) + 0.35));
           continue;
         }
-        if (source.playing && (video.paused || video.readyState < 2 || (audio && audio.readyState < 2))) {
+        const cutoverAudio = syncPreloadAudio();
+        if (source.playing && (video.paused || video.readyState < 2 || (cutoverAudio && cutoverAudio.readyState < 2))) {
           if (cutover.playing) await sendPlaybackCommand("resume", { id: attempt.id });
           continue;
         }
         if (Number.isFinite(cutover.seconds) && Math.abs(video.currentTime - cutover.seconds) > 0.18) {
           video.currentTime = cutover.seconds;
-          if (audio && Math.abs(audio.currentTime - cutover.seconds) > 0.18) audio.currentTime = cutover.seconds;
+          if (cutoverAudio && Math.abs(cutoverAudio.currentTime - cutover.seconds) > 0.18) cutoverAudio.currentTime = cutover.seconds;
         }
 
         committed = true;
@@ -500,9 +524,9 @@
         };
         video.playbackRate = sourceRate;
         video.muted = Boolean(originalMuted || cutover.muted);
-        if (audio) {
-          audio.playbackRate = sourceRate;
-          audio.muted = video.muted;
+        if (cutoverAudio) {
+          cutoverAudio.playbackRate = sourceRate;
+          cutoverAudio.muted = video.muted;
         }
         leave({ keepYoutubeResume: false, alreadyPaused: true });
         window.SnapTooltip?.hide?.(true);

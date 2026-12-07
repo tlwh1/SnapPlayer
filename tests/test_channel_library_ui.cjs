@@ -1873,4 +1873,82 @@ test("prepareHandoffPlayback falls back to unconditioned capture after repeated 
   assert.equal("expectedSeconds" in capturePayloads.at(-1), false);
 });
 
+test("prepareHandoffPlayback tracks paired audio dynamically when fallback attaches livePairedAudio mid-staging", async () => {
+  const id = "hlsfb123456";
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  const pairedAudio = {
+    currentTime: 0,
+    duration: 180,
+    readyState: 1,
+    seeking: false,
+    paused: true,
+    muted: false,
+    preload: "metadata",
+    playbackRate: 1,
+    async play() {
+      this.paused = false;
+      this.currentTime += 0.05;
+    },
+    pause() { this.paused = true; },
+  };
+  let inspectCount = 0;
+  let captured = false;
+  const h = loadInlineYoutubeHarness({
+    targetBuffer: () => 2.0,
+    stateOverride: { liveLoadToken: 1, livePairedAudioActive: false },
+    extraSandbox: {
+      async resolveYouTubeMetadata(targetUrl) {
+        return { video_id: id, title: "HLS fallback demo", webpage_url: targetUrl, is_live: false };
+      },
+      async loadAndStartLiveVideo(_u, opts) {
+        h.state.livePairedAudioActive = false;
+        const cut = await opts.prepareYoutubeHandoff({
+          video: h.liveVideo,
+          audio: null,
+          getAudio: () => (h.state.livePairedAudioActive ? pairedAudio : null),
+          loadToken: h.state.liveLoadToken,
+        });
+        return Boolean(cut);
+      },
+    },
+    pywebviewApi: {
+      async sync_youtube_home_browser() { return { ready: true, url }; },
+      async youtube_home_playback(action) {
+        if (action === "inspect") {
+          inspectCount += 1;
+          if (inspectCount >= 3) {
+            h.state.livePairedAudioActive = true;
+            pairedAudio.readyState = 4;
+          }
+          return { id, seconds: 20.0, playing: true };
+        }
+        if (action === "capture") {
+          captured = true;
+          return { id, seconds: 20.0, playing: true };
+        }
+        return true;
+      },
+    },
+  });
+  h.liveVideo.readyState = 4;
+  h.liveVideo.duration = 180;
+  h.liveVideo.currentTime = 20.0;
+  h.liveVideo.playbackRate = 1;
+  const origPlay = h.liveVideo.play.bind(h.liveVideo);
+  h.liveVideo.play = async () => {
+    h.liveVideo.paused = false;
+    h.liveVideo.currentTime += 0.05;
+    return origPlay();
+  };
+
+  h.sandboxWindow.__snapYoutubeHome.enter();
+  h.sandboxWindow.__snapUpdateYoutubeHomeState({ url, ready: true });
+  await h.sandboxWindow.__snapYoutubeHandoffEvent({ action: "activate", id });
+
+  assert.equal(captured, true);
+  assert.equal(h.sandboxWindow.__snapYoutubeHome.isActive(), false);
+  assert.equal(Math.abs(pairedAudio.currentTime - 20.0) < 0.25, true);
+  assert.equal(pairedAudio.muted, h.liveVideo.muted);
+});
+
 

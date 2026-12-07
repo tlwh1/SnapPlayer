@@ -4412,7 +4412,7 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
   gap: 5px;
   margin-left: 2px;
   padding-left: 7px;
-  border-left: 1px solid rgb(255 255 255 / 0.22);
+  border-left: 1px solid rgb(var(--gray-0-rgb) / 0.22);
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
@@ -4443,25 +4443,25 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 
 .tpipe-stage.is-done {
   opacity: 1;
-  color: #86efac;
+  color: var(--green-300);
 }
 
 .tpipe-stage.is-done .tpipe-dot {
-  background: #34d399;
+  background: var(--green-400);
   opacity: 1;
-  box-shadow: 0 0 0 1px rgb(52 211 153 / 0.35);
+  box-shadow: 0 0 0 1px rgb(var(--green-400-rgb) / 0.35);
 }
 
 .tpipe-stage.is-active {
   opacity: 1;
-  color: #fde68a;
+  color: var(--amber-200);
   font-weight: 700;
 }
 
 .tpipe-stage.is-active .tpipe-dot {
-  background: #fbbf24;
+  background: var(--amber-400);
   opacity: 1;
-  box-shadow: 0 0 0 2px rgb(251 191 36 / 0.35);
+  box-shadow: 0 0 0 2px rgb(var(--amber-400-rgb) / 0.35);
   animation: tpipePulse 1.1s ease-in-out infinite;
 }
 
@@ -4479,11 +4479,11 @@ html[data-sub-outline="strong"] .sub-color-preview-src {
 
 .tpipe-stage.is-error {
   opacity: 0.95;
-  color: #fecaca;
+  color: var(--red-200);
 }
 
 .tpipe-stage.is-error .tpipe-dot {
-  background: #fb7185;
+  background: var(--red-400);
   opacity: 1;
 }
 
@@ -6867,8 +6867,8 @@ button.speaker-badge:hover,
 }
 
 .live-step.error {
-  border-color: rgb(251 113 133 / 0.45);
-  color: #fda4af;
+  border-color: rgb(var(--red-400-rgb) / 0.45);
+  color: var(--red-300);
 }
 
 .live-step.error .step-state-icon::before {
