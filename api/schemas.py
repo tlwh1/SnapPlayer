@@ -199,6 +199,7 @@ class CreatePlayerSessionRequest(BaseModel):
     custom_subtitle_name: str = ""
     embedded_stream_index: Optional[int] = None
     restore_previous_source: bool = False
+    audio_mode: str = ""
     mux_video: bool = False
     mux_container: str = "auto"
 
@@ -211,6 +212,10 @@ class UpdatePlayerDubbingOptionsRequest(BaseModel):
     enable_adaptive_degradation: Optional[bool] = None
     enable_closed_loop_dubbing: Optional[bool] = None
     enable_isochronous_dubbing: Optional[bool] = None
+
+
+class UpdatePlayerAudioModeRequest(BaseModel):
+    audio_mode: str = ""
 
 
 class PlayerHeartbeatRequest(BaseModel):

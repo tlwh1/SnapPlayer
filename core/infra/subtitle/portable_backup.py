@@ -285,6 +285,7 @@ def save_substream_backup(
             "title": str(state.media_title or "").strip(),
             "subtitle_source_kind": str(getattr(state, "subtitle_source_kind", "") or "").strip(),
             "subtitle_source_label": str(getattr(state, "subtitle_source_label", "") or "").strip(),
+            "audio_mode": str(getattr(state, "audio_mode", "") or "").strip(),
         },
         "options": {
             "glossary": str(glossary or "").strip(),
@@ -504,6 +505,7 @@ def load_substream_backup(
         has_user_edits=has_edits,
         subtitle_source_kind=str(media.get("subtitle_source_kind") or "").strip(),
         subtitle_source_label=str(media.get("subtitle_source_label") or "").strip(),
+        audio_mode=str(media.get("audio_mode") or "").strip(),
         user_edited_indices=frozenset(edited_indices) if edited_indices else None,
     )
     return state, edited_indices

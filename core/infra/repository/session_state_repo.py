@@ -319,6 +319,7 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             has_user_edits=has_user_edits,
             subtitle_source_kind=str(data.get("sk") or "").strip(),
             subtitle_source_label=str(data.get("slb") or "").strip(),
+            audio_mode=str(data.get("am") or "").strip(),
             user_edited_indices=frozenset(edited) if isinstance(edited, list) else None,
         )
 
@@ -474,6 +475,8 @@ class SqliteSessionStateRepository(SessionStateRepositoryInterface):
             compact["sk"] = str(state.subtitle_source_kind).strip()
         if getattr(state, "subtitle_source_label", ""):
             compact["slb"] = str(state.subtitle_source_label).strip()
+        if getattr(state, "audio_mode", ""):
+            compact["am"] = str(state.audio_mode).strip()
         non_final_tiers = {
             str(i): str(getattr(seg, "tier", "") or "").strip()
             for i, seg in enumerate(state.segments)

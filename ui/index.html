@@ -524,6 +524,14 @@
               </div>
               <div id="liveHudTtsPopover" class="cp-caption-popover cp-tts-popover hidden" role="dialog" aria-label="플레이어 AI 더빙 설정" data-i18n-aria-label="hud.tts.dialogLabel">
                 <div id="liveTtsGroup" class="cp-tts-pop-group" role="group" aria-label="실시간 한국어 AI 더빙(TTS)" data-i18n-aria-label="hud.tts.groupLabel">
+                  <div id="liveHudAudioTrackRow" class="cp-caption-pop-row cp-audio-track-row hidden">
+                    <span class="cp-caption-pop-label" data-i18n="hud.tts.audioSource">더빙 오디오</span>
+                    <div class="cp-audio-track-seg" role="group" aria-label="재생 오디오 트랙 선택" data-i18n-aria-label="hud.tts.audioSourceAria">
+                      <button type="button" class="cp-pop-mode-btn" data-audio-track-mode="original" data-i18n="hud.tts.trackOrig">원어</button>
+                      <button type="button" id="liveHudYtDubTrackBtn" class="cp-pop-mode-btn" data-audio-track-mode="yt_dub" data-i18n="hud.tts.trackYt">유튜브 공식</button>
+                      <button type="button" class="cp-pop-mode-btn" data-audio-track-mode="ai_dub" data-i18n="hud.tts.trackAi">앱 AI</button>
+                    </div>
+                  </div>
                   <div class="cp-caption-pop-row cp-pop-head-row">
                     <label class="toggle tts-main-toggle" title="실시간 한국어 AI 더빙 켜기/끄기" data-i18n-title="hud.tts.toggleTitle">
                       <input id="liveTtsEnabled" type="checkbox">
@@ -1005,6 +1013,13 @@
               >
                 ↩ 직전 소스로
               </button>
+            </div>
+            <div id="liveAutoPolicyChip" class="auto-policy-chip hidden" role="status" aria-live="polite">
+              <span id="liveAutoPolicyText" class="auto-policy-text"></span>
+              <div class="auto-policy-actions">
+                <button id="liveAutoPolicyActionBtn" type="button" class="btn btn-secondary btn-xs auto-policy-action-btn hidden"></button>
+                <button id="liveAutoPolicyDismissBtn" type="button" class="auto-policy-close-btn" aria-label="AI 더빙 설정 닫기" title="닫기 (Esc)" data-i18n-aria-label="hud.tts.closeLabel" data-i18n-title="hud.tts.closeTitle">×</button>
+              </div>
             </div>
           </div>
           <div id="liveSubDropOverlay" class="sub-drop-overlay hidden" aria-hidden="true">
@@ -1744,6 +1759,14 @@
                     </div>
                     <input id="playerUseSavedState" type="checkbox" checked>
                   </label>
+                  <div class="field-group" style="margin-top:10px;">
+                    <label for="playerYoutubeTrackPolicy" data-i18n="settings.adv.ytTrackPolicyLabel">유튜브 공식 더빙 · 자막 감지 시</label>
+                    <select id="playerYoutubeTrackPolicy" title="유튜브 공식 더빙이나 공식 자막이 있는 영상을 열 때 처리 방식을 선택합니다" data-i18n-title="settings.adv.ytTrackPolicyTitle">
+                      <option value="auto" selected data-i18n="settings.adv.ytPolicyAuto">스마트 자동 (창 없이 즉시 재생 · 권장)</option>
+                      <option value="ai" data-i18n="settings.adv.ytPolicyAi">항상 앱 AI 엔진 우선 (저장본은 이어보기)</option>
+                      <option value="prompt" data-i18n="settings.adv.ytPolicyPrompt">열 때마다 선택 창 표시</option>
+                    </select>
+                  </div>
                 </section>
 
                 <section class="settings-storage-card">

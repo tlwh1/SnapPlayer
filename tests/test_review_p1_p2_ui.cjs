@@ -591,6 +591,7 @@ test("canceling official YouTube modal keeps existing playback session, clipboar
   state.liveSegments = [{ index: 1, start_sec: 0, end_sec: 2, source_text: "Old", translated_text: "기존" }];
   getEl("playerVideoPath").value = state.liveVideoPath;
   getEl("liveOverlayEnabled").checked = true;
+  getEl("playerYoutubeTrackPolicy").value = "prompt";
   ctx.showAppDialog = () => new Promise((resolve) => { modalOpen = resolve; });
 
   const loadPromise = ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=newVid99999");
@@ -932,6 +933,7 @@ test("English UI dynamic sync keeps zero Korean leakage, and media-session handl
       if (id === "playerVideoPath") return { value: "" };
       if (id === "liveOverlayEnabled") return { checked: true };
       if (id === "liveTtsEnabled") return { checked: false };
+      if (id === "playerYoutubeTrackPolicy") return { value: "prompt" };
       if (id === "liveStatusMessage") return { textContent: "" };
       return null;
     },

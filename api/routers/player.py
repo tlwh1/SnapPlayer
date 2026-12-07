@@ -22,6 +22,7 @@ from api.schemas import (
     PlayerSeekRequest,
     RetranslateSegmentsRequest,
     SegmentEditItem,
+    UpdatePlayerAudioModeRequest,
     UpdatePlayerDubbingOptionsRequest,
 )
 from config import resolve_asr_backend
@@ -223,6 +224,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         custom_subtitle_name=str(req.custom_subtitle_name or "").strip(),
         embedded_stream_index=req.embedded_stream_index,
         restore_previous_source=bool(req.restore_previous_source),
+        audio_mode=str(req.audio_mode or "").strip(),
         source_url=resolved.source_url,
         media_key=resolved.media_key,
         media_title=resolved.media_title,
@@ -255,6 +257,7 @@ def create_player_session(req: CreatePlayerSessionRequest) -> dict[str, Any]:
         "restored_from_save": session.restored_from_save,
         "subtitle_source_kind": session.subtitle_source_kind,
         "subtitle_source_label": session.subtitle_source_label,
+        "audio_mode": str(getattr(session, "audio_mode", "") or ""),
         "position_sec": round(float(getattr(session, "playback_sec", 0.0) or 0.0), 2),
         "status": session.status.value,
         "saved_bytes": session.saved_compressed_bytes,
@@ -327,6 +330,20 @@ def update_player_dubbing_options(
         enable_closed_loop_dubbing=req.enable_closed_loop_dubbing,
         enable_isochronous_dubbing=req.enable_isochronous_dubbing,
     )
+
+
+@router.post("/api/player/sessions/{session_id}/audio-mode")
+def update_player_audio_mode(
+    session_id: str,
+    req: UpdatePlayerAudioModeRequest,
+) -> dict[str, Any]:
+    """실시간 세션의 재생 오디오 트랙 모드를 저장 상태와 동기화합니다."""
+    import server as srv
+
+    session = srv.player_manager.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="실시간 플레이어 세션을 찾을 수 없습니다.")
+    return session.set_audio_mode(req.audio_mode)
 
 
 @router.post("/api/player/sessions/{session_id}/enable-speaker-analysis")

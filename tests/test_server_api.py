@@ -1215,5 +1215,56 @@ def test_dubbing_optimization_defaults_true_and_ui_options_removed(tmp_path, mon
     assert tel2["generation_id"] == gen_init + 2
 
 
+def test_player_audio_mode_update_and_saved_state_roundtrip(tmp_path, monkeypatch) -> None:
+    from config import AppSettings
+    from core.domain.models import LivePlayerOptions, SavedSessionState, SubtitleSegment
+    from core.infra.ffmpeg_audio import FfmpegAudioExtractor
+    from core.infra.repository.session_state_repo import SqliteSessionStateRepository
+    from core.service.live_player_service import LivePlayerSession
+    import server
+
+    repo = SqliteSessionStateRepository(tmp_path / "states.db")
+    saved = SavedSessionState(
+        state_key="yt_audio_mode_k1",
+        video_path="https://www.youtube.com/watch?v=dubTrack11",
+        duration_sec=90.0,
+        playback_sec=12.5,
+        detected_language="en",
+        source_lang="en",
+        target_lang="ko",
+        intervals=[(0.0, 90.0)],
+        segments=[SubtitleSegment(index=1, start_sec=0.0, end_sec=3.0, source_text="Hello", translated_text="안녕하세요")],
+        is_completed=True,
+        audio_mode="yt_dub:ko",
+    )
+    repo.save(saved)
+    loaded = repo.load("yt_audio_mode_k1")
+    assert loaded is not None
+    assert loaded.audio_mode == "yt_dub:ko"
+
+    video_file = tmp_path / "audio_mode.mp4"
+    video_file.write_bytes(b"00")
+    sess = LivePlayerSession(
+        session_id="sess_am_1",
+        options=LivePlayerOptions(video_path=video_file, media_duration_sec=90.0, audio_mode="yt_dub:ko"),
+        settings=AppSettings(_env_file=None),
+        audio_extractor=FfmpegAudioExtractor("ffmpeg", "ffprobe"),
+        asr_registry=None,
+        translator_registry=None,
+        cache_repo=None,
+    )
+    assert sess.audio_mode == "yt_dub:ko"
+    monkeypatch.setattr(server.player_manager, "get_session", lambda sid: sess if sid == "sess_am_1" else None)
+
+    resp = client.post("/api/player/sessions/sess_am_1/audio-mode", json={"audio_mode": ""})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["audio_mode"] == ""
+    assert body["changed"] is True
+    assert sess.audio_mode == ""
+
+
+
 
 

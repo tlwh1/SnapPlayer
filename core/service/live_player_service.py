@@ -282,6 +282,7 @@ class LivePlayerSession:
         self._preloaded_completed: bool = False
         self.subtitle_source_kind: str = str(preloaded_source_kind or "").strip()
         self.subtitle_source_label: str = str(preloaded_source_label or "").strip()
+        self.audio_mode: str = str(getattr(options, "audio_mode", "") or "").strip()
 
         self._intervals = IntervalTracker()
         self._asr_intervals = IntervalTracker()
@@ -559,6 +560,8 @@ class LivePlayerSession:
                 str(getattr(snap, "subtitle_source_label", "") or "").strip()
                 or "직전 자막 복원"
             )
+            if not self.audio_mode:
+                self.audio_mode = str(getattr(snap, "audio_mode", "") or "").strip()
             self.restored_from_save = True
             self._preloaded_completed = True
             self.status = LiveSessionStatus.COMPLETED
@@ -1686,6 +1689,16 @@ class LivePlayerSession:
             tel = self._build_telemetry_locked()
             return {"ok": True, "changed": changed, "telemetry": tel}
 
+    def set_audio_mode(self, audio_mode: str) -> dict[str, Any]:
+        """세션의 재생 오디오 트랙 모드(예: 원어 / yt_dub:<lang>)를 갱신하고 저장합니다."""
+        normalized = str(audio_mode or "").strip()
+        with self._cond:
+            changed = normalized != self.audio_mode
+            self.audio_mode = normalized
+        if changed:
+            self._persist_state()
+        return {"ok": True, "audio_mode": normalized, "changed": changed}
+
     def _build_snapshot_locked(self) -> dict[str, Any]:
         gpu = get_gpu_status()
         cur_policy = self._current_policy_locked()
@@ -1720,6 +1733,7 @@ class LivePlayerSession:
             "restored_from_save": self.restored_from_save,
             "subtitle_source_kind": self.subtitle_source_kind,
             "subtitle_source_label": self.subtitle_source_label,
+            "audio_mode": self.audio_mode,
             "saved_bytes": self.saved_compressed_bytes,
             "gpu_used_vram_mb": gpu.used_vram_mb,
             "gpu_total_vram_mb": gpu.total_vram_mb,

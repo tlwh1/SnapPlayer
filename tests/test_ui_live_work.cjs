@@ -3280,6 +3280,7 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
   ttsChk.checked = true;
   sourceSel.value = "auto";
   targetSel.value = "ko";
+  getEl("playerYoutubeTrackPolicy").value = "prompt";
 
   const clickWhenModalOpen = async (btn, promise) => {
     for (let i = 0; i < 40; i += 1) {
@@ -3415,6 +3416,157 @@ test("초기 오디오 기본값(배경음 15%·보컬제거 OFF) 및 유튜브 
   });
   assert.equal(sessionCalls.at(-1).prefer_target_subtitle, true);
   assert.equal(sessionCalls.at(-1).skip_saved_restore, true);
+});
+
+test("무모달 스마트 자동 정책·저장본 트랙 메모리 복원·듀얼 오디오/자막 전환 및 알림 칩을 검증한다", async () => {
+  const sessionCalls = [];
+  const audioModeCalls = [];
+  let modalPromptCount = 0;
+
+  const fetchImpl = async (url, init = {}) => {
+    const rawUrl = String(url || "");
+    if (rawUrl.includes("/api/media/youtube/resolve")) {
+      const parsedUrl = new URL(rawUrl, "http://localhost");
+      const urlStr = String(parsedUrl.searchParams.get("url") || "");
+      const hasDub = urlStr.includes("vidDub") || urlStr.includes("vidBoth") || urlStr.includes("vidSavedDub");
+      const hasOfficialSub = urlStr.includes("vidOfficialSub") || urlStr.includes("vidBoth");
+      const hasSavedDub = urlStr.includes("vidSavedDub");
+      const hasSavedOnly = urlStr.includes("vidSavedPlain");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          video_id: urlStr.split("v=")[1] || "vid_auto_1",
+          webpage_url: urlStr,
+          title: "Smart Auto Video",
+          duration_sec: 120,
+          preview_url: "/api/media/youtube-stream?url=" + encodeURIComponent(urlStr),
+          paired_audio: true,
+          audio_preview_url: "/api/media/youtube-audio?url=" + encodeURIComponent(urlStr),
+          original_language: "en",
+          dubbed_audio_tracks: hasDub
+            ? [{ lang: "ko", lang_base: "ko", label: "한국어", format_id: "140-ko", format_note: "Korean, dubbed" }]
+            : [],
+          subtitle_info: {
+            has_official: hasOfficialSub,
+            has_auto: true,
+            official_langs: hasOfficialSub ? ["en", "ko"] : ["en"],
+            auto_langs: ["en"],
+            auto_target_langs: ["en", "ko"],
+          },
+          saved_state: hasSavedDub
+            ? {
+                has_saved: true,
+                state_key: "sk_dub_1",
+                segment_count: 14,
+                has_user_edits: false,
+                audio_mode: "yt_dub:ko",
+              }
+            : hasSavedOnly
+            ? {
+                has_saved: true,
+                state_key: "sk_plain_1",
+                segment_count: 253,
+                has_user_edits: false,
+                audio_mode: "",
+              }
+            : { has_saved: false, state_key: "", segment_count: 0, has_user_edits: false, audio_mode: "" },
+          qualities: [{ id: "720p", label: "720p", height: 720, has_audio: false }],
+        }),
+      };
+    }
+    if (rawUrl === "/api/player/sessions") {
+      const body = JSON.parse(init.body || "{}");
+      sessionCalls.push(body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          session_id: "sess_auto_" + sessionCalls.length,
+          status: "loading",
+          duration_sec: 120,
+          restored_from_save: !body.ignore_saved_state && !body.skip_saved_restore && rawUrl === "/api/player/sessions"
+            ? Boolean(body.resume_state_key)
+            : false,
+          audio_mode: body.audio_mode || "",
+        }),
+      };
+    }
+    if (rawUrl.includes("/audio-mode")) {
+      audioModeCalls.push(JSON.parse(init.body || "{}"));
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const { ctx, state } = bootUiRuntime({ fetchImpl });
+  const getEl = (id) => ctx.document.getElementById(id);
+  state.localLlmModel = "translate_gemma4_sub-E2B-Q4_K_XL.gguf";
+  getEl("liveOverlayEnabled").checked = true;
+  getEl("liveTtsEnabled").checked = true;
+  getEl("playerTargetLang").value = "ko";
+  getEl("playerYoutubeTrackPolicy").value = "auto";
+  const origShowAppDialog = ctx.showAppDialog;
+  ctx.showAppDialog = async (...args) => {
+    modalPromptCount += 1;
+    return origShowAppDialog(...args);
+  };
+
+  // 1) 스크린샷 상황: 공식 더빙·자동 자막 + 이전 저장(253문장) -> 모달 0회 + 즉시 이어보기 + 알림 칩 표시
+  await ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidDubSavedPlain_vidSavedPlain");
+  assert.equal(modalPromptCount, 0);
+  assert.equal(sessionCalls.at(-1).resume_state_key, "sk_plain_1");
+  assert.equal(sessionCalls.at(-1).skip_saved_restore, false);
+  assert.equal(getEl("liveAutoPolicyChip").classList.contains("hidden"), false);
+  assert.match(getEl("liveAutoPolicyText").textContent, /253문장/);
+
+  // 2) 이전 저장본에 yt_dub:ko 트랙 메모리가 있으면 재방문 시 유튜브 공식 더빙 오디오도 함께 복원
+  await ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidSavedDub1");
+  assert.equal(modalPromptCount, 0);
+  assert.equal(state.ytNativeDubActive, true);
+  assert.equal(sessionCalls.at(-1).resume_state_key, "sk_dub_1");
+  assert.equal(sessionCalls.at(-1).audio_mode, "yt_dub:ko");
+  assert.match(getEl("liveAutoPolicyText").textContent, /유튜브 더빙/);
+
+  // 3) 첫 재생 + 공식 더빙 O + 자동 자막만 O -> 공식 더빙 유지 + 자막은 앱 AI 생성(creator_dub_ai_sub)
+  await ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidDubOnly1");
+  assert.equal(modalPromptCount, 0);
+  assert.equal(state.ytNativeDubActive, true);
+  assert.equal(sessionCalls.at(-1).prefer_target_subtitle, false);
+  assert.equal(sessionCalls.at(-1).audio_mode, "yt_dub:ko");
+  assert.match(getEl("liveAutoPolicyText").textContent, /자막은 앱 AI/);
+
+  // 4) HUD 오디오 트랙 독립 전환(유튜브 공식 -> 앱 AI 더빙 -> 원어 -> 유튜브 공식), <video> 리로드 없이 전환
+  const pairedAudio = getEl("livePairedAudio");
+  ctx.switchYoutubeAudioTrackMode("ai_dub");
+  assert.equal(state.ytNativeDubActive, false);
+  assert.equal(getEl("liveTtsEnabled").checked, true);
+  assert.equal(String(pairedAudio.src || "").includes("audio_lang=ko"), false);
+  assert.equal(audioModeCalls.at(-1).audio_mode, "");
+
+  ctx.switchYoutubeAudioTrackMode("original");
+  assert.equal(state.ytNativeDubActive, false);
+  assert.equal(getEl("liveTtsEnabled").checked, false);
+
+  ctx.switchYoutubeAudioTrackMode("yt_dub");
+  assert.equal(state.ytNativeDubActive, true);
+  assert.ok(String(pairedAudio.src || "").includes("audio_lang=ko"));
+  assert.equal(audioModeCalls.at(-1).audio_mode, "yt_dub:ko");
+
+  // 5) 첫 재생 + 공식 더빙 O + 공식 자막 O -> 즉시 공식 더빙 + 공식 자막
+  await ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidBothAuto1");
+  assert.equal(modalPromptCount, 0);
+  assert.equal(state.ytNativeDubActive, true);
+  assert.equal(sessionCalls.at(-1).prefer_target_subtitle, true);
+  assert.equal(sessionCalls.at(-1).prefer_existing_subtitles, true);
+
+  // 6) "ai" 정책에서는 공식 더빙/공식 자막을 무시하고 앱 AI로 즉시 시작
+  getEl("playerYoutubeTrackPolicy").value = "ai";
+  await ctx.loadAndStartLiveVideo("https://www.youtube.com/watch?v=vidBothAuto2");
+  assert.equal(modalPromptCount, 0);
+  assert.equal(state.ytNativeDubActive, false);
+  assert.equal(sessionCalls.at(-1).prefer_existing_subtitles, false);
+  assert.equal(sessionCalls.at(-1).audio_mode, "");
 });
 
 test("전체화면 HUD 내 키보드 초점(Tab/:focus-visible) 유지 시 숨김 타이머가 HUD를 숨기지 않는다", () => {

@@ -350,6 +350,7 @@ class LivePlayerOptions:
         repr=False,
         compare=False,
     )
+    audio_mode: str = ""
 
     def __post_init__(self) -> None:
         if self.buffer_mode is None:
@@ -376,6 +377,7 @@ class SavedSessionState:
     has_user_edits: bool = False
     subtitle_source_kind: str = ""
     subtitle_source_label: str = ""
+    audio_mode: str = ""
     user_edited_indices: Optional[frozenset[int]] = None
 
 

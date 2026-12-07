@@ -553,6 +553,7 @@ def resolve_youtube_media(
         "has_user_edits": False,
         "subtitle_source_label": "",
         "subtitle_source_kind": "",
+        "audio_mode": "",
     }
     try:
         state_repo = getattr(getattr(srv, "player_manager", None), "_state_repo", None)
@@ -570,6 +571,7 @@ def resolve_youtube_media(
                     "has_user_edits": bool(getattr(saved_latest, "has_user_edits", False)),
                     "subtitle_source_label": str(getattr(saved_latest, "subtitle_source_label", "") or ""),
                     "subtitle_source_kind": str(getattr(saved_latest, "subtitle_source_kind", "") or ""),
+                    "audio_mode": str(getattr(saved_latest, "audio_mode", "") or ""),
                 }
     except Exception:
         pass

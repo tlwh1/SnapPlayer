@@ -328,6 +328,8 @@ class LiveStatePersistence:
             str(getattr(effective_saved, "subtitle_source_label", "") or "").strip()
             or "저장된 자막 (출처 미기록)"
         )
+        if not getattr(s, "audio_mode", ""):
+            s.audio_mode = str(getattr(effective_saved, "audio_mode", "") or "").strip()
         s.saved_compressed_bytes = int(getattr(effective_saved, "compressed_bytes", 0) or 0)
 
         fully_covered = bool(effective_saved.is_completed) or (
@@ -385,6 +387,7 @@ class LiveStatePersistence:
             has_user_edits=bool(s._has_user_edits),
             subtitle_source_kind=str(getattr(s, "subtitle_source_kind", "") or "").strip(),
             subtitle_source_label=str(getattr(s, "subtitle_source_label", "") or "").strip(),
+            audio_mode=str(getattr(s, "audio_mode", "") or "").strip(),
             user_edited_indices=frozenset(s._user_edited_indices),
         )
 
@@ -484,6 +487,7 @@ class LiveStatePersistence:
                 bool(snapshot.is_completed),
                 bool(snapshot.has_user_edits),
                 len(s._user_edited_indices),
+                str(getattr(snapshot, "audio_mode", "") or ""),
                 tuple(
                     (
                         int(seg.index),
