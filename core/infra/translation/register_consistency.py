@@ -334,7 +334,6 @@ _POLITE_TO_CASUAL_TABLE: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"좋습니다$"), "좋아"),
     (re.compile(r"맞습니다$"), "맞아"),
     (re.compile(r"괜찮습니다$"), "괜찮아"),
-    (re.compile(r"입니다$"), "이야"),
     (re.compile(r"합니다$"), "해"),
     (re.compile(r"됩니다$"), "돼"),
     (re.compile(r"있습니다$"), "있어"),
@@ -403,6 +402,16 @@ def _convert_narrative_da_to_casual(last_tok: str) -> Optional[str]:
     return None
 
 
+def _formal_copula_stem(token: str) -> Optional[str]:
+    if not token.endswith("입니다"):
+        return None
+    stem = token[:-3]
+    # These common verb forms also end in 입니다, for example 작게 보입니다 and 크기를 줄입니다.
+    if not stem or stem in {"보", "줄", "붙", "높", "끓", "죽", "속", "움직", "녹", "섞", "먹", "쌓"}:
+        return None
+    return stem
+
+
 def _convert_last_token(last_tok: str, target_register: str) -> Optional[str]:
     if target_register == "polite":
         if len(last_tok) >= 2 and last_tok.endswith("어") and _is_past_or_exist_stem(last_tok[-2]):
@@ -425,6 +434,9 @@ def _convert_last_token(last_tok: str, target_register: str) -> Optional[str]:
         return None
 
     if target_register == "casual":
+        copula = _formal_copula_stem(last_tok)
+        if copula:
+            return copula + ("이야" if _has_jongseong(copula[-1]) else "야")
         if len(last_tok) >= 3 and last_tok.endswith("어요") and _is_past_or_exist_stem(last_tok[-3]):
             return last_tok[:-1]
         if len(last_tok) >= 4 and last_tok.endswith("이요") and _has_jongseong(last_tok[-3]):
@@ -958,9 +970,10 @@ def _convert_single_clause(
 
     if harmonize_formal and target_register == "polite" and last_tok.endswith("니다"):
         # '보입니다/줄입니다' 같은 동사를 명사+서술격 조사로 오인하지 않는다.
-        if last_tok.endswith(("것입니다", "셈입니다", "뜻입니다", "예시입니다", "이유입니다", "문제입니다")):
-            ending = "이에요" if _has_jongseong(last_tok[-4]) else "예요"
-            return f"{prefix}{last_tok[:-3]}{ending}{punct}"
+        copula = _formal_copula_stem(last_tok)
+        if copula:
+            ending = "이에요" if _has_jongseong(copula[-1]) else "예요"
+            return f"{prefix}{copula}{ending}{punct}"
         if len(last_tok) > 3 and last_tok.endswith("습니다") and _is_past_or_exist_stem(last_tok[-4]):
             return f"{prefix}{last_tok[:-3]}어요{punct}"
         for pat, repl in _FORMAL_TO_HAEYO_TABLE:

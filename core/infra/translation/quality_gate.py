@@ -18,11 +18,12 @@ from core.infra.translation.language_profiles import (
 )
 from core.infra.translation.prompt_utils import (
     has_cross_line_translation_overlap,
+    has_korean_lexical_negation,
     has_source_negation_omission,
 )
 from core.infra.translation.quantity_check import has_quantity_mismatch
 from core.infra.translation.register_consistency import detect_korean_register, has_casual_register_leak
-from core.infra.translation.script_bleed_ko import has_mixed_hangul_latin_bleed
+from core.infra.translation.script_bleed_ko import has_foreign_script_bleed, has_mixed_hangul_latin_bleed
 from core.infra.translation.register_ja import (
     check_japanese_style_risks,
     detect_japanese_first_person,
@@ -108,6 +109,8 @@ def _detect_universal_quality_risks(
     if tgt_base == "ko":
         if _KANA_RE.search(tgt) or _HANZI_RE.search(tgt):
             risks.append("untranslated_cjk")
+        elif has_foreign_script_bleed(tgt):
+            risks.append("foreign_script_bleed")
     elif tgt_profile.forbidden_script_re is not None and tgt_profile.forbidden_script_re.search(tgt):
         risks.append("foreign_script_bleed")
 
@@ -491,7 +494,10 @@ def detect_condense_semantic_risks(
 
     # 기존 번역의 부정 의미가 축약본에서 사라진 경우 차단 ("뿐만 아니라" 관용 접속은 부정어에서 제외)
     cur_neg_check = re.sub(r"뿐(?:만)?\s*아니라", " ", cur)
-    if _KO_NEGATION_RE.search(cur_neg_check) and not _KO_NEGATION_RE.search(cand):
+    cand_neg_check = re.sub(r"뿐(?:만)?\s*아니라", " ", cand)
+    cur_has_negation = bool(_KO_NEGATION_RE.search(cur_neg_check)) or has_korean_lexical_negation(cur_neg_check)
+    cand_has_negation = bool(_KO_NEGATION_RE.search(cand_neg_check)) or has_korean_lexical_negation(cand_neg_check)
+    if cur_has_negation and not cand_has_negation:
         risks.append("negation_omission_condense")
 
     # 원문·기존 번역이 모두 질문형인데 축약본이 평서형으로 바뀐 경우 차단

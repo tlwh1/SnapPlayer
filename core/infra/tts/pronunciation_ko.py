@@ -21,6 +21,7 @@ import re
 import threading
 from typing import Any, Callable, Mapping, Optional
 
+from core.infra.financial_identifiers import normalize_retirement_plan_source, read_retirement_plan_ids
 from core.infra.korean_josa import sub_with_korean_josa
 from core.infra.term_pattern import build_flexible_term_regex_str
 from core.infra.tts.korean_number_reader import convert_korean_numbers_for_tts, int_to_sino_ko
@@ -115,6 +116,7 @@ class PronunciationRuleSet:
     sino_counters: tuple[str, ...]
     custom_overrides: dict[str, str]
     unit_regex: re.Pattern[str]
+    brand_phrases: tuple[tuple[re.Pattern[str], str], ...] = ()
 
 
 _RULES_LOCK = threading.Lock()
@@ -147,6 +149,19 @@ def _build_unit_regex(units: Mapping[str, str]) -> re.Pattern[str]:
     alt = "|".join(re.escape(u) for u in ordered)
     return re.compile(
         rf"(\d+(?:\.\d+)?)\s*({alt})(?=$|[\s.,?!~·/()가-힣])",
+        re.IGNORECASE,
+    )
+
+
+def _pronunciation_pattern(term: str) -> re.Pattern[str]:
+    if re.match(r"[A-Za-z0-9]", term):
+        prefix = r"(?<![A-Za-z0-9])"
+    elif re.match(r"[가-힣]", term):
+        prefix = r"(?<![가-힣])"
+    else:
+        prefix = ""
+    return re.compile(
+        rf"{prefix}{build_flexible_term_regex_str(term)}(?=$|[\s.,?!~·:;/()\[\]가-힣])",
         re.IGNORECASE,
     )
 
@@ -204,6 +219,11 @@ def _load_rule_set_unlocked(
         sino_counters=sino_counters,
         custom_overrides=custom_overrides,
         unit_regex=_build_unit_regex(units),
+        brand_phrases=tuple(
+            (_pronunciation_pattern(term), brand_terms[term])
+            for term in sorted(brand_terms, key=len, reverse=True)
+            if any(separator in term for separator in (" ", "-", "_"))
+        ),
     )
 
 
@@ -366,6 +386,9 @@ _SECTOR_TRAILING_CODE_RE = re.compile(
 
 _ASCII_WORD_RE = re.compile(rf"{_TOKEN_BOUNDARY_LEFT}([A-Za-z][A-Za-z0-9'\-]{{1,28}})(?=$|[\s.,?!~·/()가-힣])")
 _LATIN_EXTRACT_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9'\-]{1,28}\b")
+_LATIN_PROPER_NAME_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:[A-Z][a-z]+(?:[-'’][A-Z]?[a-z]+)*\s+){1,3}[A-Z][a-z]+(?:[-'’][A-Z]?[a-z]+)*(?![A-Za-z0-9])"
+)
 
 
 def _spell_letters_ko(letters: str) -> str:
@@ -476,15 +499,7 @@ def _apply_custom_pronunciations(text: str, custom_map: Optional[Mapping[str, st
     for src, dst in items:
         if src.lower() == dst.lower():
             continue
-        starts_alnum = bool(re.match(r"[A-Za-z0-9]", src[0]))
-        starts_hangul = bool(re.match(r"[가-힣]", src[0]))
-        prefix = r"(?<![A-Za-z0-9])" if starts_alnum else (r"(?<![가-힣])" if starts_hangul else "")
-        flex_body = build_flexible_term_regex_str(src)
-        pattern = re.compile(
-            rf"{prefix}{flex_body}(?=$|[\s.,?!~·:;/()\[\]가-힣])",
-            re.IGNORECASE,
-        )
-        out = sub_with_korean_josa(pattern, lambda _m, d=dst: d, out)
+        out = sub_with_korean_josa(_pronunciation_pattern(src), lambda _m, d=dst: d, out)
     return out
 
 
@@ -772,7 +787,13 @@ def normalize_ko_tts_pronunciation(
     merged_custom: dict[str, str] = dict(active_rules.custom_overrides)
     if custom_pronunciations:
         merged_custom.update(custom_pronunciations)
-    out = _apply_custom_pronunciations(text, merged_custom)
+    if merged_custom:
+        merged_custom = {normalize_retirement_plan_source(key, compact=True): value for key, value in merged_custom.items()}
+        text = normalize_retirement_plan_source(text, compact=True)
+    out = read_retirement_plan_ids(_apply_custom_pronunciations(text, merged_custom))
+    if re.search(r"[A-Za-z]", out):
+        for pattern, reading in active_rules.brand_phrases:
+            out = sub_with_korean_josa(pattern, lambda _m, reading=reading: reading, out)
 
     # Stage 1~4: 기술 표기 · 단위 · 천체/식별 코드 · 모델명/로마숫자 · 약어/브랜드
     out = _stage_compound_tech(out)
@@ -798,7 +819,13 @@ def extract_unhandled_latin_tokens(normalized_text: str) -> list[str]:
     rules = get_pronunciation_rules()
     tokens: list[str] = []
     seen: set[str] = set()
-    for tok in _LATIN_EXTRACT_RE.findall(normalized_text):
+    names = [name for name in _LATIN_PROPER_NAME_RE.finditer(normalized_text) if len(name[0]) <= 40]
+    singles = [
+        word for word in _LATIN_EXTRACT_RE.finditer(normalized_text)
+        if not any(name.start() <= word.start() < name.end() for name in names)
+    ]
+    for match in sorted((*names, *singles), key=lambda item: item.start()):
+        tok = match[0]
         clean = tok.strip("'-")
         if len(clean) < 3:
             continue
@@ -930,12 +957,12 @@ class SessionPronunciationResolver:
 
         thread = threading.Thread(
             target=self._resolve_tokens_worker,
-            args=(sid, opts, to_fetch),
+            args=(sid, opts, to_fetch, inflight),
             daemon=True,
         )
         thread.start()
 
-    def _resolve_tokens_worker(self, sid: str, opts: Any, tokens: list[str]) -> None:
+    def _resolve_tokens_worker(self, sid: str, opts: Any, tokens: list[str], pending: set[str]) -> None:
         try:
             translator = self._translator_getter(opts)
             if translator is None:
@@ -956,23 +983,26 @@ class SessionPronunciationResolver:
                 }
             else:
                 sys_prompt = (
-                    "Convert each English/foreign brand, camera/tech term, or name into its natural Korean Hangul pronunciation (외래어 표기/구어체 발음) for Korean TTS. "
-                    "Output strictly one per line as Term=한글발음. No commentary."
+                    "Give each complete brand, technical term, or person's name its natural Hangul pronunciation for Korean dubbing. "
+                    "Keep a multiword name together and transliterate it without explaining its meaning. "
+                    "Copy the complete input on the left of 'Term=한글발음'. Output one line per term."
                 )
                 user_prompt = "\n".join(tokens)
                 raw = translator.complete_chat(sys_prompt, user_prompt, max_tokens=160)
                 parsed = parse_pronunciation_pairs(raw)
 
             if parsed:
+                requested = {token.casefold(): token for token in tokens}
                 with self._lock:
-                    bucket = self._session_maps.setdefault(sid, {})
-                    for k, v in parsed.items():
-                        bucket[k] = v
+                    if self._inflight_tokens.get(sid) is pending:
+                        bucket = self._session_maps.setdefault(sid, {})
+                        for k, v in parsed.items():
+                            if term := requested.get(k.casefold()):
+                                bucket.setdefault(term, v)
         except Exception as exc:
             logger.debug("백그라운드 TTS 발음 사전 보강 생략: %s", exc)
         finally:
             with self._lock:
-                inflight = self._inflight_tokens.get(sid)
-                if inflight:
+                if self._inflight_tokens.get(sid) is pending:
                     for tok in tokens:
-                        inflight.discard(tok.lower())
+                        pending.discard(tok.lower())

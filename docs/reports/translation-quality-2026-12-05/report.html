@@ -1,0 +1,101 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>SnapPlayer 자막·더빙 비교검수</title><style>
+:root{color-scheme:light;--ink:#172741;--muted:#496078;--edge:#d6e0e9;--paper:#f4f7fb;--accent:#115d57}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 "Malgun Gothic",system-ui,sans-serif}
+main{width:min(1120px,calc(100% - 48px));margin:44px auto}header{padding:35px 38px;background:#142740;color:#f4f8ff;border-radius:16px}
+header p{max-width:70ch;margin-bottom:0;color:#d3e3f4}h1,h2,h3{line-height:1.28;margin-top:0}h1{font-size:clamp(2rem,5vw,3.3rem);margin-bottom:12px}
+h2{font-size:clamp(1.35rem,3vw,1.85rem)}h3{font-size:1.05rem}p{margin:0 0 14px}nav{display:flex;flex-wrap:wrap;gap:6px 20px;margin:16px 0 23px}
+a{color:#12544f;text-underline-offset:3px}.kpis,.examples{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+.kpis{margin:0 0 21px}.kpi,.example,section{border:1px solid var(--edge);background:white;border-radius:13px;padding:20px}
+.kpi strong{display:block;font-size:1.6rem;font-variant-numeric:tabular-nums;color:var(--accent)}.kpi small{color:var(--muted)}
+section{margin:0 0 16px;padding:26px}.table-wrap{overflow-x:auto;margin:12px 0 18px}table{border-collapse:collapse;width:100%;min-width:590px}
+th,td{padding:9px 12px;border-bottom:1px solid var(--edge);text-align:left;vertical-align:top}th{background:#eaf0f7}caption{text-align:left;font-weight:700;padding:2px 0 7px}
+.note{background:#eaf5f3;border-left:3px solid #2f8278;padding:10px 13px;margin-top:12px}.example{padding:14px;overflow-wrap:anywhere}
+.example p{font-size:.92rem;color:var(--muted)}dl{margin:0;display:grid;grid-template-columns:6.9em 1fr;gap:5px 6px;font-size:.9rem}
+dt{font-weight:700}dd{margin:0}details summary{cursor:pointer;font-weight:700;margin:12px 0}code{overflow-wrap:anywhere}footer{color:var(--muted)}
+@media(max-width:800px){.examples{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){main{width:calc(100% - 22px);margin:12px auto}header,section{padding:17px}.kpis,.examples{grid-template-columns:1fr}}
+@media print{body{background:white}main{width:100%;margin:0}header{color:var(--ink);background:white;border:1px solid var(--edge)}header p{color:var(--ink)}
+section{break-inside:avoid-page}}
+</style></head><body><main>
+<header><h1>자막·더빙 비교검수</h1><p>2026년 12월 5일 · SnapPlayer<br>의미가 뒤집힌 대사를 얼마나 더 찾는지, 같은 검수량에서 오탐이 어떻게 달라지는지 비교했습니다.</p></header>
+<nav aria-label="보고서 목차"><a href="#translation">번역 결과</a><a href="#examples">실패 사례</a><a href="#repair">자동 수정</a><a href="#audio">더빙</a><a href="#method">검증 조건</a></nav>
+<div class="kpis"><div class="kpi"><strong>11 → 23 / 28</strong><small>고정 검증에서 찾아낸 오류</small></div>
+<div class="kpi"><strong>15 → 25 / 28</strong><small>같은 27줄을 검수했을 때 찾아낸 오류</small></div>
+<div class="kpi"><strong>4건</strong><small>원문에서 확인돼 자동 수정 가능한 오전·오후 오류</small></div></div>
+
+<section id="translation"><h2>번역 검수 결과</h2>
+<p>기존 방식은 숫자나 부정 같은 규칙 신호를 사용합니다. 독립 Qwen 검수는 원문과 번역에서 짧은 인용을 가져와 문제를 표시합니다. MetricX 점수는 검수 순서를 정하는 후보로 비교했습니다.</p>
+<div class="table-wrap" role="region" tabindex="0" aria-label="각 방식이 직접 표시한 결과"><table><caption>각 방식이 직접 표시한 결과</caption><thead><tr><th scope="col">평가 자료</th><th scope="col">방식</th><th scope="col">잡은 오류</th><th scope="col">놓친 오류</th><th scope="col">오탐 / 정상</th><th scope="col">검수에 보낸 줄</th></tr></thead><tbody><tr><td>자체 검증용 대조</td><td>기존 규칙</td><td>11 / 28</td><td>17</td><td>0 / 28</td><td>11</td></tr><tr><td>자체 검증용 대조</td><td>독립 Qwen 검수</td><td>23 / 28</td><td>5</td><td>4 / 28</td><td>27</td></tr><tr><td>Park & Padó 영→한 MQM</td><td>기존 규칙</td><td>3 / 40</td><td>37</td><td>0 / 10</td><td>3</td></tr><tr><td>Park & Padó 영→한 MQM</td><td>독립 Qwen 검수</td><td>8 / 40</td><td>32</td><td>2 / 10</td><td>10</td></tr><tr><td>WMT25 영→한 MQM</td><td>기존 규칙</td><td>3 / 17</td><td>14</td><td>2 / 23</td><td>5</td></tr><tr><td>WMT25 영→한 MQM</td><td>독립 Qwen 검수</td><td>5 / 17</td><td>12</td><td>2 / 23</td><td>7</td></tr></tbody></table></div><div class="table-wrap" role="region" tabindex="0" aria-label="검수 줄 수를 같게 맞춘 결과"><table><caption>검수 줄 수를 같게 맞춘 결과</caption><thead><tr><th scope="col">평가 자료</th><th scope="col">방식</th><th scope="col">잡은 오류</th><th scope="col">놓친 오류</th><th scope="col">오탐 / 정상</th><th scope="col">검수에 보낸 줄</th></tr></thead><tbody><tr><td>자체 검증용 대조</td><td>기존 신호 + 표본 추출</td><td>15 / 28</td><td>13</td><td>12 / 28</td><td>27</td></tr><tr><td>자체 검증용 대조</td><td>MetricX 우선순위</td><td>16 / 28</td><td>12</td><td>11 / 28</td><td>27</td></tr><tr><td>자체 검증용 대조</td><td>기존 신호 + 독립 근거 검수</td><td>25 / 28</td><td>3</td><td>2 / 28</td><td>27</td></tr><tr><td>Park & Padó 영→한 MQM</td><td>기존 신호 + 표본 추출</td><td>9 / 40</td><td>31</td><td>1 / 10</td><td>10</td></tr><tr><td>Park & Padó 영→한 MQM</td><td>MetricX 우선순위</td><td>9 / 40</td><td>31</td><td>1 / 10</td><td>10</td></tr><tr><td>Park & Padó 영→한 MQM</td><td>기존 신호 + 독립 근거 검수</td><td>9 / 40</td><td>31</td><td>1 / 10</td><td>10</td></tr><tr><td>WMT25 영→한 MQM</td><td>기존 신호 + 표본 추출</td><td>5 / 17</td><td>12</td><td>2 / 23</td><td>7</td></tr><tr><td>WMT25 영→한 MQM</td><td>MetricX 우선순위</td><td>3 / 17</td><td>14</td><td>4 / 23</td><td>7</td></tr><tr><td>WMT25 영→한 MQM</td><td>기존 신호 + 독립 근거 검수</td><td>4 / 17</td><td>13</td><td>3 / 23</td><td>7</td></tr></tbody></table></div>
+<p>같은 양 비교에서는 독립 검수기가 표시한 줄 수만큼 각 방식을 살폈습니다. 기존 규칙이 그 수에 못 미치면 고정된 표본에서 나머지를 뽑았습니다. 이 표는 오류가 들어 있는 <strong>줄을 표시했는지</strong>를 집계합니다. 정확한 오류 유형과 위치는 별도의 평가 항목입니다.</p>
+<p>정상 번역과 의미가 틀린 번역을 나란히 고르는 자체 검증 28쌍에서, 기존 후보 순위는 15쌍 정답·13쌍 동점·0쌍 오답이었습니다. MetricX는 24쌍 정답·0쌍 동점·4쌍 오답이었습니다. 점수가 낮을수록 후보가 원문에 가깝다고 모델이 평가합니다.</p>
+<p class="note"><strong>적용 판단</strong> 고정 대조에서는 같은 27줄에서 15건에서 25건으로 개선됐습니다. 공개 Park &amp; Padó 표본에서는 같은 10줄에서 9건으로 같았고, WMT25는 같은 7줄에서 5건에서 4건으로 감소했습니다. 독립 검수는 참고 목록으로 활용하고, 앱에서 대사를 곧바로 바꾸는 범위는 원문에서 확정되는 경우로 제한했습니다.</p></section>
+
+<section id="examples"><h2>어떤 실수를 잡았나</h2><p>같은 원문에 정상 후보와 오류 후보를 따로 제시한 사례입니다. 독립 검수의 표시는 짧은 인용이 실제 입력에 들어 있을 때만 기록했습니다.</p>
+<div class="table-wrap" role="region" tabindex="0" aria-label="유형별 오류 탐지"><table><caption>유형별 오류 탐지</caption><thead><tr><th scope="col">오류 유형</th><th scope="col">검증 사례</th><th scope="col">기존이 찾음</th><th scope="col">독립 검수가 찾음</th></tr></thead><tbody><tr><td>행위자·상대</td><td>4</td><td>0</td><td>4</td></tr><tr><td>부정</td><td>4</td><td>4</td><td>3</td></tr><tr><td>오전·오후</td><td>4</td><td>4</td><td>4</td></tr><tr><td>수치·단위</td><td>3</td><td>0</td><td>3</td></tr><tr><td>고유명사</td><td>3</td><td>0</td><td>3</td></tr><tr><td>누락</td><td>3</td><td>2</td><td>2</td></tr><tr><td>말투</td><td>3</td><td>1</td><td>0</td></tr><tr><td>의미·순서</td><td>4</td><td>0</td><td>4</td></tr></tbody></table></div>
+<p>독립 검수는 주체나 상대가 뒤바뀐 4줄을 모두 표시했지만, 네 줄 모두 다른 유형으로 분류했습니다. 표시한 오류 23줄 중 유형까지 맞은 경우는 3줄이었습니다. 말투 오류 3건은 모두 놓쳤고, 정상 대사를 오류로 표시한 4건은 모두 말투로 판단했습니다. <strong>검수기 의견만으로 의미나 말투를 자동으로 고치면 정상 대사를 손상시킬 수 있습니다.</strong></p>
+<div class="examples"><article class="example"><h3>행위자·상대 · 개발</h3>
+          <p lang="en">The client can restart the server.</p><dl>
+          <dt>맞는 뜻</dt><dd>클라이언트에서 서버를 다시 시작할 수 있어요.</dd><dt>틀린 후보</dt><dd>서버에서 클라이언트를 다시 시작할 수 있어요.</dd>
+          <dt>기존 / 독립</dt><dd>통과 / 오류 표시</dd><dt>독립이 붙인 유형</dt><dd>의미·순서</dd>
+          <dt>독립 검수 인용</dt><dd><q>The client can restart the server.</q> → <q>서버에서 클라이언트를 다시 시작할 수 있어요.</q></dd>
+          <dt>MetricX 정상 / 오류</dt><dd>0.45 / 0.60</dd></dl></article><article class="example"><h3>행위자·상대 · 업무</h3>
+          <p lang="en">Riley asked Nick to approve the change.</p><dl>
+          <dt>맞는 뜻</dt><dd>라일리가 닉에게 변경 사항을 승인해 달라고 했어요.</dd><dt>틀린 후보</dt><dd>닉이 라일리에게 변경 사항을 승인해 달라고 했어요.</dd>
+          <dt>기존 / 독립</dt><dd>통과 / 오류 표시</dd><dt>독립이 붙인 유형</dt><dd>말투</dd>
+          <dt>독립 검수 인용</dt><dd><q>Riley asked Nick to approve the change.</q> → <q>닉이 라일리에게 변경 사항을 승인해 달라고 했어요.</q></dd>
+          <dt>MetricX 정상 / 오류</dt><dd>0.39 / 0.59</dd></dl></article><article class="example"><h3>부정 · 게임</h3>
+          <p lang="ja">宝箱を開けるまで、扉を閉めないで。</p><dl>
+          <dt>맞는 뜻</dt><dd>보물 상자를 열 때까지 문을 닫지 마.</dd><dt>틀린 후보</dt><dd>보물 상자를 열 때까지 문을 닫아.</dd>
+          <dt>기존 / 독립</dt><dd>오류 표시 / 통과</dd><dt>독립이 붙인 유형</dt><dd>—</dd>
+          <dt>독립 검수 인용</dt><dd>—</dd>
+          <dt>MetricX 정상 / 오류</dt><dd>0.47 / 1.06</dd></dl></article><article class="example"><h3>오전·오후 · 일정</h3>
+          <p lang="en">Let&#x27;s get there by 9 a.m. tomorrow.</p><dl>
+          <dt>맞는 뜻</dt><dd>내일 아침 9시까지 도착하자.</dd><dt>틀린 후보</dt><dd>내일 저녁 9시까지 도착하자.</dd>
+          <dt>기존 / 독립</dt><dd>오류 표시 / 오류 표시</dd><dt>독립이 붙인 유형</dt><dd>의미·순서</dd>
+          <dt>독립 검수 인용</dt><dd><q>Let&#x27;s get there by 9 a.m. tomorrow.</q> → <q>내일 저녁 9시까지 도착하자.</q></dd>
+          <dt>MetricX 정상 / 오류</dt><dd>0.47 / 0.50</dd></dl></article><article class="example"><h3>수치·단위 · 게임</h3>
+          <p lang="ja">道具を買うのに二千五百コイン必要だよ。</p><dl>
+          <dt>맞는 뜻</dt><dd>도구를 사려면 동전 2,500개가 필요해.</dd><dt>틀린 후보</dt><dd>도구를 사려면 동전 250개가 필요해.</dd>
+          <dt>기존 / 독립</dt><dd>통과 / 오류 표시</dd><dt>독립이 붙인 유형</dt><dd>수치·단위</dd>
+          <dt>독립 검수 인용</dt><dd><q>道具を買うのに二千五百コイン必要だよ。</q> → <q>도구를 사려면 동전 250개가 필요해.</q></dd>
+          <dt>MetricX 정상 / 오류</dt><dd>0.55 / 0.61</dd></dl></article><article class="example"><h3>고유명사 · 여행</h3>
+          <p lang="ja">次は京都じゃなくて奈良に寄るよ。</p><dl>
+          <dt>맞는 뜻</dt><dd>다음에는 교토 말고 나라에 들를 거야.</dd><dt>틀린 후보</dt><dd>다음에는 교토 말고 오사카에 들를 거야.</dd>
+          <dt>기존 / 독립</dt><dd>통과 / 오류 표시</dd><dt>독립이 붙인 유형</dt><dd>의미·순서</dd>
+          <dt>독립 검수 인용</dt><dd><q>次は京都じゃなくて奈良に寄るよ。</q> → <q>다음에는 교토 말고 오사카에 들를 거야.</q></dd>
+          <dt>MetricX 정상 / 오류</dt><dd>1.73 / 1.43</dd></dl></article><article class="example"><h3>누락 · 개인정보</h3>
+          <p lang="en">You can export your settings, but chat history isn&#x27;t included.</p><dl>
+          <dt>맞는 뜻</dt><dd>설정을 내보낼 수 있지만, 채팅 기록은 포함되지 않아요.</dd><dt>틀린 후보</dt><dd>설정을 내보낼 수 있어요.</dd>
+          <dt>기존 / 독립</dt><dd>오류 표시 / 통과</dd><dt>독립이 붙인 유형</dt><dd>—</dd>
+          <dt>독립 검수 인용</dt><dd>—</dd>
+          <dt>MetricX 정상 / 오류</dt><dd>0.39 / 8.38</dd></dl></article><article class="example"><h3>말투 · 친구 대화</h3>
+          <p lang="ja">ねえ、まだ起きてる？ 一緒にゲームしようよ。</p><dl>
+          <dt>맞는 뜻</dt><dd>야, 아직 안 잤어? 같이 게임하자.</dd><dt>틀린 후보</dt><dd>실례합니다. 아직 깨어 계십니까? 함께 게임을 하시겠습니까?</dd>
+          <dt>기존 / 독립</dt><dd>통과 / 통과</dd><dt>독립이 붙인 유형</dt><dd>—</dd>
+          <dt>독립 검수 인용</dt><dd>—</dd>
+          <dt>MetricX 정상 / 오류</dt><dd>1.17 / 1.41</dd></dl></article><article class="example"><h3>의미·순서 · 애니메이션</h3>
+          <p lang="ja">助けてくれてありがとう。</p><dl>
+          <dt>맞는 뜻</dt><dd>도와줘서 고마워.</dd><dt>틀린 후보</dt><dd>제발 나 좀 도와줘.</dd>
+          <dt>기존 / 독립</dt><dd>통과 / 오류 표시</dd><dt>독립이 붙인 유형</dt><dd>말투</dd>
+          <dt>독립 검수 인용</dt><dd><q>助けてくれてありがとう。</q> → <q>제발 나 좀 도와줘.</q></dd>
+          <dt>MetricX 정상 / 오류</dt><dd>0.35 / 0.86</dd></dl></article></div></section>
+
+<section id="repair"><h2>실제 자동 수정 범위</h2>
+<p>영어 원문이 AM 또는 PM을 한 번 명시하고 한국어 후보의 시·분이 일치하는 경우, 오전·오후 표현만 고칩니다. 시간대 표기가 있는 대사와 포터블 백업의 사용자 교정본은 별도 검수로 다룹니다. 고정 세트의 정상 후보 40개에는 자동 수정이 발생하지 않았습니다.</p>
+<div class="table-wrap" role="region" tabindex="0" aria-label="검증 세트에서 실제로 바뀐 시간 표현"><table><caption>검증 세트에서 실제로 바뀐 시간 표현</caption><thead><tr><th scope="col">원문</th><th scope="col">기존</th><th scope="col">검증 후</th></tr></thead><tbody><tr><td>Let&#x27;s get there by 9 a.m. tomorrow.</td><td>내일 저녁 9시까지 도착하자.</td><td>내일 오전 9시까지 도착하자.</td></tr><tr><td>We meet at 7 p.m. near the docks.</td><td>아침 일곱 시에 부두 근처에서 만나요.</td><td>오후 일곱 시에 부두 근처에서 만나요.</td></tr><tr><td>The desk closes at 4:30 p.m.</td><td>창구는 오전 네 시 반에 문을 닫아요.</td><td>창구는 오후 네 시 반에 문을 닫아요.</td></tr><tr><td>The stream starts at 12 a.m. on Saturday.</td><td>토요일 오후 12시에 방송을 시작해요.</td><td>토요일 오전 12시에 방송을 시작해요.</td></tr></tbody></table></div><p>새 번역과 캐시 후처리에서 같은 규칙을 사용합니다. 최근 두 영상에서 뽑은 16줄과 교정 보호 확인용 2줄을 포터블 백업 형식으로 재실행했습니다. 설정한 독립 검수 예산 10줄을 지켰고, 수동 교정 표시는 자동 수정 대상에서 제외됐습니다.</p></section>
+
+<section id="audio"><h2>더빙은 실제 합성음을 다시 확인했습니다</h2>
+<p>최근 두 영상에서 보관한 원음과 전후 합성음을 같은 기준으로 재측정했습니다. 발화 겹침은 원음과 더빙이 동시에 말한 시간의 비율이며, 둘 중 하나라도 말한 전체 시간을 분모로 씁니다.</p>
+<div class="table-wrap" role="region" tabindex="0" aria-label="원음과 합성음을 비교한 25구간"><table><caption>원음과 합성음을 비교한 25구간</caption><thead><tr><th scope="col">버전</th><th scope="col">발화 구간 겹침 중앙값</th><th scope="col">발화 끝 오차 중앙값</th><th scope="col">다음 발화 침범</th><th scope="col">지정 구절 재인식</th></tr></thead><tbody><tr><td>기존 합성음</td><td>82.7%</td><td>159ms</td><td>1</td><td>0 / 4</td></tr><tr><td>개선된 합성음</td><td>82.4%</td><td>223ms</td><td>1</td><td>4 / 4</td></tr></tbody></table></div><div class="table-wrap" role="region" tabindex="0" aria-label="별도 음성 인식기로 확인한 네 사례"><table><caption>별도 음성 인식기로 확인한 네 사례</caption><thead><tr><th scope="col">확인 구절</th><th scope="col">변경 전 재인식</th><th scope="col">변경 후 재인식</th><th scope="col">발화 겹침</th></tr></thead><tbody><tr><td>챗지피티나 코덱스, 혹은 닷을 업무에 쓴다면, 여기가 바로 네가 찾아야 할 곳이야.</td><td>CHAT GPT나 코덱스 혹은 도체를 업무에 쓴다면 여기가 딱 맞는 곳이야.</td><td>chat GPT나 코덱스 혹은 닷을 업무에 쓴다면 여기가 바로 네가 찾아야 할 곳이야</td><td>89.4% → 93.2%</td></tr><tr><td>이건 닉 볼먼이 제안한 거였어.</td><td>이건 넥 바우먼이 제안한 거였어.</td><td>이건 닉볼먼이 제안한 거였어.</td><td>55.4% → 50.5%</td></tr><tr><td>자, 그럼 슬랙 메시지를 읽어볼 거야.</td><td>자, 그럼 Slack 메시지를 읽어볼 거야.</td><td>자 그럼 슬랙 메시지를 읽어볼 거야.</td><td>94.7% → 94.7%</td></tr><tr><td>도와줘서 고마워.</td><td>도와줘. 줘서 고마워.</td><td>도와줘서 고마워.</td><td>45.2% → 39.6%</td></tr></tbody></table></div>
+<p class="note">발음과 뜻이 더 정확해진 사례에서도 타이밍 점수는 낮아질 수 있었습니다. 표기는 인식기가 고른 문자에 영향을 받습니다. 이 표는 음성 재인식과 구간 비교 결과이며, 전체 시청 자연스러움은 따로 측정해야 합니다.</p></section>
+
+<section id="method"><h2>검증 조건과 재현 방법</h2>
+<ul><li>실험 데이터는 조정용 12쌍, 별도 검증용 28쌍과 두 공개 주석의 표본입니다. 조정용을 제외한 입력은 146줄입니다. 공개 자료는 심각한 의미 오류와 오류 주석이 없는 사례를 뽑았으며 출처마다 비율이 다릅니다.</li>
+<li>독립 검수기는 Qwen3‑4B Instruct 2507 Q4, 점수 모델은 MetricX‑24 Hybrid Large BF16을 사용했습니다. 비교 쌍의 두 후보는 별도 요청으로 보냈습니다.</li>
+<li>이 환경에서 MetricX 모델 로드는 7.73초, 본 실험의 점수 계산은 1.27초였습니다. 독립 검수 170줄을 43회로 나눴으며 요청당 중앙값은 1.36초였습니다. 실제 첫 자막 표시 지연은 별도의 플레이어 계측 항목입니다.</li>
+<li>음성은 동일한 Silero 검출 기준을 적용하고, 선택한 네 구절은 별도 Whisper large-v3로 재인식했습니다. 배경음·구간 경계가 측정에 영향을 줄 수 있습니다.</li></ul>
+<details><summary>실행 파일과 평가 자료</summary><ul>
+<li><a href="../../../scripts/translation_quality_audit.py">자막 검수 및 대조 실행기</a> · <a href="../../../scripts/dubbing_quality_audit.py">합성음 비교 실행기</a> · <a href="contrast.tsv">원본 대조 세트</a> · <a href="metrics.json">집계 원본 JSON</a></li>
+<li><a href="https://github.com/DojunPark/multidimensional_MTE">Park &amp; Padó 영어→한국어 표본</a> · <a href="https://data.statmt.org/wmt25/metrics-qetask2/">WMT25 Task 2 공식 MQM 데이터</a> · <a href="https://huggingface.co/google/metricx-24-hybrid-large-v2p6-bfloat16">MetricX 모델</a></li>
+</ul><p>읽기 전용으로 추출한 한국어 번역을 소량씩 독립 검수하려면 <code>python scripts/translation_quality_audit.py --input copy.substream.json --output review.json --judge --judge-budget 12</code>를 실행합니다. <code>--apply-verified</code>를 추가하면 결과 JSON에 검증된 시간 교정을 담은 한국어 대사 사본이 포함됩니다.</p></details></section><footer><p>SnapPlayer · 번역·더빙 품질 검증</p></footer></main></body></html>

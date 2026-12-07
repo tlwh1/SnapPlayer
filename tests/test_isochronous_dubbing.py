@@ -44,6 +44,29 @@ class _DummyEngine(TtsEngineInterface):
         return _sine_wave(self._dur, sr=self._sr), self._sr
 
 
+def test_supertonic_fits_moderately_short_speech_without_padding_reactions(monkeypatch):
+    class DeferredEngine(_DummyEngine):
+        def synthesize_waveform(self, text: str, *, defer_time_stretch=False, **kwargs):
+            assert defer_time_stretch
+            return super().synthesize_waveform(text, **kwargs)
+
+    engine = DeferredEngine(duration_sec=1.5)
+    registry = TtsEngineRegistry(AppSettings())
+    monkeypatch.setattr(registry, "get", lambda _: engine)
+    service = TtsDubbingService(registry)
+    baseline = service.synthesize_clip("보통 길이의 문장이야.", target_duration_sec=1.75, max_duration_sec=2.2)
+    aligned = service.synthesize_clip("보통 길이의 문장이야.", target_duration_sec=1.75,
+                                      max_duration_sec=2.2, isochronous_mode=True)
+    assert baseline and aligned
+    assert baseline.duration_sec + 0.12 < aligned.duration_sec <= 1.75
+    assert aligned.applied_speed >= 0.95
+
+    engine._dur = 0.5
+    reaction = service.synthesize_clip("응!", target_duration_sec=1.75,
+                                       max_duration_sec=2.2, isochronous_mode=True)
+    assert reaction and reaction.duration_sec < 0.55
+
+
 def test_indextts2_duration_tokens_payload_and_http_mock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert compute_duration_token_budget(None) is None
     assert compute_duration_token_budget(2.4) == 120

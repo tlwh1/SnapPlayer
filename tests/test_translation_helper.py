@@ -1,8 +1,95 @@
 """Subtitle length recovery must preserve acoustic word boundaries."""
 
 from core.domain.models import AsrSegment, AsrWord
+from core.infra.asr.segment_coalescer import coalesce_asr_segments
 from core.infra.subtitle.postprocessor import wrap_korean_subtitle
+from core.infra.translation.prompt_utils import repair_asr_subword_splits
+from core.infra.translation.quality_gate import detect_condense_semantic_risks, detect_translation_quality_risks
+from core.infra.translation.terminology_ko import correct_korean_translation_calques, repair_contextual_asr_terms
 from core.service.translation_helper import translate_chunk_with_cache
+
+
+def test_software_homophones_and_product_names_remain_contextual():
+    context = "How to give ChatGPT Dots real jobs"
+    ambiguous = "Use ChatGPT, Codec, or Dots for work."
+    assert repair_contextual_asr_terms(ambiguous, source_lang="en", context=context) == ambiguous.replace("Codec", "Codex")
+    assert repair_contextual_asr_terms("Use an audio codec.", source_lang="en", context=context) == "Use an audio codec."
+    assert repair_contextual_asr_terms("Use M CP to edit.", source_lang="en", context=context) == "Use MCP to edit."
+
+    class Translator:
+        def translate_batch(self, texts, **kwargs):
+            assert texts == [ambiguous.replace("Codec", "Codex")]
+            assert "Dots=닷" in kwargs["glossary"].splitlines()
+            return ["챗지피티나 코덱스, 혹은 Dots를 써요."]
+    [cue] = translate_chunk_with_cache(
+        [AsrSegment(1, 0, 4, ambiguous, language="en")], Translator(), None,
+        source_lang="en", target_lang="ko", model_cache_key="test", use_cache=False,
+        context_before=[], video_title=context, glossary="Dot=도트", explicit_glossary="",
+    )
+    assert cue.source_text == ambiguous.replace("Codec", "Codex")
+    assert "닷을 써요" in cue.translated_text
+    assert correct_korean_translation_calques(
+        "Use the dot product.", "도트 곱을 쓰세요.", batch_source_context=context,
+    ) == "도트 곱을 쓰세요."
+    assert correct_korean_translation_calques(
+        "Use the Dot.", "도트를 써요.", batch_source_context=context,
+        explicit_glossary="Dot=도트",
+    ) == "도트를 써요."
+
+
+def test_japanese_auxiliary_attaches_to_preceding_te_form_with_same_speaker():
+    from dataclasses import replace
+
+    left = AsrSegment(1, 25.98, 26.40, "助けて", language="ja", speaker="S2", speech_onset_sec=25.98)
+    right = AsrSegment(2, 26.725, 27.12, "くれてありがとう", language="ja", speaker="S2")
+    [merged] = coalesce_asr_segments([left, right])
+    assert (merged.text, merged.start_sec, merged.end_sec, merged.speech_onset_sec) == (
+        "助けてくれてありがとう", 25.98, 27.12, 25.98,
+    )
+    assert len(coalesce_asr_segments([left, replace(right, speaker="S3")])) == 2
+    assert len(coalesce_asr_segments([replace(left, text="助けて！"), right])) == 2
+
+
+def test_asr_repairs_tesla_coil_only_in_electrical_context():
+    assert repair_asr_subword_splits("The electronic zapping you hear from the testicle coils") == (
+        "The electronic zapping you hear from the Tesla coils"
+    )
+    assert repair_asr_subword_splits("They said testicle coils as a joke.") == (
+        "They said testicle coils as a joke."
+    )
+
+
+def test_asr_preserves_retirement_account_ids_in_savings_context():
+    assert repair_asr_subword_splits("They cannot save through the four one cable.") == (
+        "They cannot save through the 401(k)."
+    )
+    assert repair_asr_subword_splits("They can join a403b plan.") == "They can join a 403(b) plan."
+    assert repair_asr_subword_splits("We route the four one cable to its port.") == (
+        "We route the four one cable to its port."
+    )
+
+
+def test_spoken_korean_preserves_lexical_negation_and_polite_prohibitives():
+    source = "I didn't know anything about fish."
+    translated = "저는 물고기에 대해 아무것도 몰랐어요."
+    assert "missing_negation" not in detect_translation_quality_risks(source, translated, source_lang="en")
+    assert "missing_negation" in detect_translation_quality_risks(source, "물고기에 대해 잘 알았어요.", source_lang="en")
+    assert "negation_omission_condense" in detect_condense_semantic_risks(source, translated, "물고기를 잘 알았어요.")
+    assert "missing_negation" not in detect_translation_quality_risks(
+        "Don't get me wrong, I really enjoyed the trip.",
+        "오해는 마세요. 여행은 정말 즐거웠어요.",
+        source_lang="en",
+    )
+    assert "missing_negation" not in detect_translation_quality_risks(
+        "I recommend that you do not start with thirty different tasks.",
+        "처음부터 서른 가지 일을 시작하지 말라는 뜻이에요.",
+        source_lang="en",
+    )
+    assert "missing_negation" not in detect_translation_quality_risks(
+        "It looks like the watch I was wearing, doesn't it?",
+        "제가 차고 있던 시계랑 비슷해 보이죠?",
+        source_lang="en",
+    )
 
 
 def test_long_translation_retranslates_at_word_times_instead_of_character_ratios():

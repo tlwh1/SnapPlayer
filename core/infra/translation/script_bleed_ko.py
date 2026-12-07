@@ -12,6 +12,7 @@ import re
 _HANGUL_SYLLABLE_RE = re.compile(r"[\uac00-\ud7af]")
 _KATAKANA_RUN_RE = re.compile(r"[\u30a0-\u30ff]+")
 _FOREIGN_CJK_BLEED_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff65-\uff9f]")
+_MIXED_HANGUL_DEVANAGARI_RE = re.compile(r"[\u0900-\u097f][가-힣]|[가-힣][\u0900-\u097f]")
 # '네ptune', '트립odal'처럼 한글 음절 직후 공백 없이 영문 소문자 2자 이상이 붙은 BPE 토큰 혼입 탐지
 _MIXED_HANGUL_LOWER_LATIN_RE = re.compile(r"[\uac00-\ud7af][a-z]{2,}")
 _PAREN_FOREIGN_GLOSS_RE = re.compile(
@@ -148,14 +149,14 @@ def sanitize_korean_mixed_script_bleed(text: str, *, target_lang: str = "ko") ->
 
 
 def has_foreign_script_bleed(text: str, *, target_lang: str = "ko") -> bool:
-    """목표 언어가 한국어일 때 가나(히라가나/가타카나) 또는 한자가 잔존하는지 반환합니다."""
+    """한국어 출력에 남은 가나·한자 또는 한글 어미에 붙은 데바나가리 조각을 판별합니다."""
     tgt_base = (target_lang or "ko").split("-")[0].strip().lower()
     if tgt_base != "ko":
         return False
     clean = str(text or "").strip()
     if not clean:
         return False
-    return bool(_FOREIGN_CJK_BLEED_RE.search(clean))
+    return bool(_FOREIGN_CJK_BLEED_RE.search(clean) or _MIXED_HANGUL_DEVANAGARI_RE.search(clean))
 
 
 def has_mixed_hangul_latin_bleed(text: str, *, target_lang: str = "ko") -> bool:

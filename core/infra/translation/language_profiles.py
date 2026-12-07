@@ -11,6 +11,8 @@ from dataclasses import dataclass
 import re
 from typing import Optional
 
+from core.infra.translation.script_bleed_ko import has_foreign_script_bleed
+
 
 _HANGUL_RE = re.compile(r"[\uac00-\ud7af]")
 _KANA_RE = re.compile(r"[\u3040-\u30ff\uff65-\uff9f]")
@@ -245,6 +247,8 @@ def has_target_script_bleed(text: str, *, target_lang: str = "ko") -> bool:
     if not clean:
         return False
     profile = get_target_language_profile(target_lang)
+    if profile.code == "ko":
+        return has_foreign_script_bleed(clean)
     if profile.forbidden_script_re is None:
         return False
     return bool(profile.forbidden_script_re.search(clean))

@@ -14,6 +14,7 @@ import re
 from typing import Any, Optional, Sequence
 
 from core.domain.models import AsrSegment
+from core.infra.asr.segment_coalescer import splits_english_quantity
 from core.infra.asr.vad_segmenter import (
     ends_with_sentence_punct,
     is_cjk_language,
@@ -25,6 +26,10 @@ _LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
 _KO_PUNCT_SPLIT_TAIL_RE = re.compile(r"[,.;:!?]$")
 _KO_CONNECTIVE_TAIL_RE = re.compile(
     r"(?:는데|은데|ㄴ데|거든|지만|니까|면서|으면|면|다면|라면|도록|려고|하고|해서|돼서|라서|이고|거나|는지|인지|잖아|네요|구요|고요|으며|며|기에|길래)$"
+)
+_KO_ADNOMINAL_TAIL_RE = re.compile(
+    r"(?:[가-힣]+(?:하는|되는|했던|하던|해낼|하려는|하려던|있던|없던|할|될|된)|"
+    r"[가-힣]{2,}한|있는|없는|고된|좋은|나쁜|어려운|새로운|많은|적은|큰|작은)$"
 )
 _DANGLING_LEFT_MODIFIERS: frozenset[str] = frozenset(
     {
@@ -102,11 +107,13 @@ def can_merge_clause_pair(prev: AsrSegment, cur: AsrSegment) -> bool:
     cur_txt = (cur.text or "").strip()
     if not cur_txt or _STAGE_CUE_ONLY_RE.match(cur_txt):
         return False
-    starts_lowercase = bool(cur_txt and cur_txt[0].islower())
-    if not _looks_like_dangling_en_clause(prev.text, allow_short=starts_lowercase):
-        return False
-    if len(cur_txt.split()) < 3 or not _LATIN_LETTER_RE.search(cur_txt):
-        return False
+    quantity_pair = is_split_english_quantity_pair(prev, cur)
+    if not quantity_pair:
+        starts_lowercase = cur_txt[0].islower()
+        if not _looks_like_dangling_en_clause(prev.text, allow_short=starts_lowercase):
+            return False
+        if len(cur_txt.split()) < 3 or not _LATIN_LETTER_RE.search(cur_txt):
+            return False
 
     # 다른 화자/성별 경계는 절대 합치지 않음
     if prev.speaker and cur.speaker and prev.speaker != cur.speaker:
@@ -131,6 +138,8 @@ def can_merge_clause_pair(prev: AsrSegment, cur: AsrSegment) -> bool:
     combined_len = len(prev_clean) + 1 + len(cur_txt)
     if combined_len > 135:
         return False
+    if quantity_pair:
+        return True
 
     # 앞 큐가 쉼표로 완결된 독립 절(4단어·24자 이상)이고 뒷 큐도 충분한 길이의 절(4단어·22자 이상)이면
     # 합본 번역 후 한국어 어순 역전·구절 오배분('..., 사용하면')을 피하기 위해 각자 독립 번역 유지
@@ -158,6 +167,14 @@ def can_merge_clause_pair(prev: AsrSegment, cur: AsrSegment) -> bool:
 
     # 뒤 큐가 소문자로 이어지거나 앞 큐가 문장 부호 없이 절이 열려 있으면 합본 대상
     return True
+
+
+def is_split_english_quantity_pair(prev: AsrSegment, cur: AsrSegment) -> bool:
+    return (
+        all(str(seg.language or "en").split("-", 1)[0].lower() == "en" for seg in (prev, cur))
+        and -0.08 <= cur.start_sec - prev.end_sec <= 0.25
+        and splits_english_quantity(prev.text, cur.text)
+    )
 
 
 def _merge_line_hints(h_a: dict[str, Any], h_b: dict[str, Any]) -> dict[str, Any]:
@@ -206,7 +223,15 @@ def build_clause_merge_plan(
         idx_a = missing_indices[pos]
         if pos + 1 < n:
             idx_b = missing_indices[pos + 1]
-            if idx_b == idx_a + 1 and can_merge_clause_pair(segments[idx_a], segments[idx_b]):
+            next_has_quantity = (
+                pos + 2 < n and missing_indices[pos + 2] == idx_b + 1
+                and is_split_english_quantity_pair(segments[idx_b], segments[idx_b + 1])
+                and can_merge_clause_pair(segments[idx_b], segments[idx_b + 1])
+            )
+            if (
+                idx_b == idx_a + 1 and can_merge_clause_pair(segments[idx_a], segments[idx_b])
+                and (not next_has_quantity or is_split_english_quantity_pair(segments[idx_a], segments[idx_b]))
+            ):
                 seg_a = segments[idx_a]
                 seg_b = segments[idx_b]
                 t_a = (seg_a.text or "").strip()
@@ -285,8 +310,10 @@ def project_merged_korean_pair(
             else:
                 cost -= 0.18
 
-        if stripped_left in _DANGLING_LEFT_MODIFIERS:
-            cost += 0.22
+        if stripped_left in _DANGLING_LEFT_MODIFIERS or (
+            not _KO_PUNCT_SPLIT_TAIL_RE.search(last_left) and _KO_ADNOMINAL_TAIL_RE.fullmatch(stripped_left)
+        ):
+            cost += 0.30
         if cur_ratio < 0.20 or cur_ratio > 0.80:
             cost += 0.35
 

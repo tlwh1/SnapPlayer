@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import io
 import wave
 from pathlib import Path
@@ -20,6 +21,22 @@ from core.service.tts_dubbing_service import (
     normalize_tts_text,
     trim_silence,
 )
+
+
+def test_korean_dubbing_keeps_foreign_brand_phrases_and_corrects_josa():
+    assert normalize_tts_text("Crunch Labs가 NASA를 방문했어.", lang="ko") == "크런치 랩스가 나사를 방문했어."
+    assert normalize_tts_text("Kurz-Gazak Shop이 Human Era를 팔아.", lang="ko") == "쿠르츠게작트 숍이 휴먼 에라를 팔아."
+    assert normalize_tts_text("Crunch Labs를 방문했어.", lang="ko",
+                              custom_pronunciations={"Crunch Labs": "크런치 연구소"}) == "크런치 연구소를 방문했어."
+
+
+def test_retirement_plan_letters_survive_parenthetical_gloss_cleanup():
+    assert normalize_tts_text("401(k)을 고르고 403(b)를 비교해요.", lang="ko") == (
+        "포 오 원 케이를 고르고 포 오 쓰리 비를 비교해요."
+    )
+    assert normalize_tts_text("457b도 있어요.", lang="ko") == "포 파이브 세븐 비도 있어요."
+    assert normalize_tts_text("401(k)를 비교해요.", lang="ko",
+                              custom_pronunciations={"401(k)": "개인 연금"}) == "개인 연금을 비교해요."
 
 
 class _FakeTtsEngine(TtsEngineInterface):
@@ -153,10 +170,15 @@ def test_tts_api_endpoints_and_supertonic_real_synthesis(monkeypatch: Any) -> No
     empty_resp = client.post("/api/tts/synthesize", json={"text": "[음악] ♪"})
     assert empty_resp.status_code == 204
 
-    from core.infra.tts.supertonic_adapter import has_supertonic_weights
+    from core.infra.tts.supertonic_adapter import SupertonicTtsAdapter, has_supertonic_weights
 
     if not has_supertonic_weights(model_dir):
         pytest.skip("Supertonic-3 로컬 모델 미다운로드 환경")
+    adapter = SupertonicTtsAdapter(model_dir=model_dir.resolve(), auto_download=False)
+    registry = server.tts_dubbing_service._registry
+    get_engine = registry.get
+    monkeypatch.setattr(registry, "get", lambda engine_id="supertonic":
+                        adapter if engine_id == "supertonic" else get_engine(engine_id))
 
     # 실제 Supertonic-3 ONNX 한국어 합성 E2E
     warm_resp = client.post("/api/tts/warmup")
@@ -798,7 +820,8 @@ def test_ko_tts_pronunciation_normalization_and_session_cache() -> None:
         def complete_chat(self, sys_prompt: str, user_prompt: str, *, max_tokens: int = 160) -> str:
             lines = [ln.strip() for ln in user_prompt.splitlines() if ln.strip()]
             calls.append(lines)
-            return "\n".join(f"{tok}=샤인블룸" if tok == "Shainblum" else f"{tok}=보익트랜더" for tok in lines)
+            readings = {"Shainblum": "샤인블룸", "Riley Brown": "라일리 브라운"}
+            return "\n".join([*(f"{tok}={readings[tok]}" for tok in lines), "Unrequested=엉뚱한 응답"])
 
     resolver = SessionPronunciationResolver(translator_getter=lambda opts: _StubPronTranslator())
     resolver.seed_session("s-pron", "Z9 II=지나인 투\nVoigtlander=보익트랜더|보익트랜더\nKenji=켄지 (반말)")
@@ -824,6 +847,16 @@ def test_ko_tts_pronunciation_normalization_and_session_cache() -> None:
         normalize_tts_text("Shainblum 작가가 찍은 풍경입니다.", custom_pronunciations=updated)
         == "샤인블룸 작가가 찍은 풍경입니다."
     )
+    name_text = normalize_tts_text("Riley Brown이 검토했어요.")
+    assert extract_unhandled_latin_tokens(name_text) == ["Riley Brown"]
+    resolver.maybe_enqueue_unknown_tokens("s-pron", name_text, session=fake_sess)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and "Riley Brown" not in resolver.get_session_map("s-pron"):
+        time.sleep(0.02)
+    updated = resolver.get_session_map("s-pron")
+    assert updated["Riley Brown"] == "라일리 브라운"
+    assert "Unrequested" not in updated
+    assert normalize_tts_text(name_text, custom_pronunciations=updated) == "라일리 브라운이 검토했어요."
     resolver.clear_session("s-pron")
     assert resolver.get_session_map("s-pron") == {}
 

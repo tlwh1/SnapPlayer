@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+import pytest
+
 from config import AppSettings
 from core.domain.models import AsrSegment, LivePlayerOptions, SubtitleSegment
 from core.infra.repository.sqlite_cache import SqliteTranslationCache
@@ -257,7 +259,8 @@ def test_selective_reflection_fixes_auto_mode_first_line_register_drift(tmp_path
     )
 
 
-def test_foreign_script_bleed_triggers_rescue_even_without_selective_reflection(tmp_path: Path) -> None:
+@pytest.mark.parametrize("corrupted", ["이 렌즈는 정말 すごい네요.", "이 렌즈는 정말 शानदार네요."])
+def test_foreign_script_bleed_triggers_rescue_even_without_selective_reflection(tmp_path: Path, corrupted: str) -> None:
     cache = SqliteTranslationCache(tmp_path / "bleed_rescue.db")
     segs = [AsrSegment(1, 0.0, 2.5, "This lens is really amazing.", language="en")]
 
@@ -266,7 +269,7 @@ def test_foreign_script_bleed_triggers_rescue_even_without_selective_reflection(
             self.refine_calls = 0
 
         def translate_batch(self, texts, *, on_group_translated=None, **kwargs):
-            out = ["이 렌즈는 정말 すごい네요."]
+            out = [corrupted]
             if on_group_translated is not None:
                 on_group_translated([0], out)
             return out

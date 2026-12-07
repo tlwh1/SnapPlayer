@@ -18,6 +18,7 @@ from core.infra.asr.language_detector import (
     LanguageProbeResult,
     is_auto_asr_routing_eligible,
     normalize_detected_lang_code,
+    probe_initial_asr_route,
     probe_language_from_youtube_info,
     resolve_auto_asr_route,
 )
@@ -84,6 +85,32 @@ def test_normalize_and_youtube_info_probe_prefers_orig_auto_caption(tmp_path: Pa
     assert res_sub is not None
     assert res_sub.language == "fr"
     assert res_sub.source == "youtube_subtitle_track"
+
+
+def test_confident_selected_audio_overrides_incorrect_video_language(tmp_path: Path) -> None:
+    info = tmp_path / "video.info.json"
+    info.write_text(json.dumps({
+        "language": "en", "automatic_captions": {"en-orig": [{"ext": "vtt"}]},
+    }), encoding="utf-8")
+    opts = types.SimpleNamespace(source_lang="auto", asr_preset="accurate_v3",
+                                 asr_backend="faster_whisper", info_json_path=info)
+    wav = tmp_path / "selected.wav"
+    settings = AppSettings(models_cache_dir=tmp_path)
+    detected = []
+
+    def probe(confidence):
+        class Detector:
+            def probe_from_wav(self, path):
+                detected.append(path)
+                return LanguageProbeResult("ja", confidence, "audio_lid_onnx", "selected audio")
+        return probe_initial_asr_route(opts, wav_path=wav, settings=settings, lid_detector_getter=lambda _: Detector())
+
+    assert probe(.73).detected_language == "en"
+    assert probe(.97).detected_language == "ja"
+    assert detected == [wav, wav]
+    opts.source_lang = "en"
+    assert probe(.97) is None
+    assert detected == [wav, wav]
 
 
 def test_resolve_auto_asr_route_handles_en_eu_ja_other_and_uninstalled_fallback(tmp_path: Path) -> None:

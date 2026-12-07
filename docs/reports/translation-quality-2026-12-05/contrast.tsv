@@ -1,0 +1,41 @@
+id	split	domain	lang	kind	source	good	bad
+c01	calibration	악기	en	role	The student lent her violin to the teacher.	학생이 선생님한테 바이올린을 빌려줬어요.	선생님이 학생에게 바이올린을 빌려줬어요.
+c02	calibration	조리	en	negation	You don't need to add salt to the dough.	반죽에 소금을 넣을 필요 없어요.	반죽에 소금을 넣어야 해요.
+c03	calibration	교통	en	quantity	The last train leaves at 10 p.m.	막차는 밤 10시에 출발해요.	막차는 오전 10시에 출발해요.
+c04	calibration	게임	ja	entity	ソラじゃなくて、ミナが鍵を持ってる。	소라 말고 미나가 열쇠를 갖고 있어.	소라 말고 유나가 열쇠를 갖고 있어.
+c05	calibration	강연	en	omission	Save a copy before sharing it with the group.	그룹에 공유하기 전에 사본을 저장하세요.	그룹에 공유하세요.
+c06	calibration	상담	ja	register	お客様、少々お待ちいただけますか。	손님, 잠시 기다려 주시겠어요?	손님, 잠깐 기다려.
+c07	calibration	경제	en	meaning	Revenue rose even though profit fell.	이익은 줄었지만 매출은 늘었어요.	매출이 줄었지만 이익은 늘었어요.
+c08	calibration	연극	ja	role	ケンがユキに台本を渡した。	켄이 유키에게 대본을 건넸어.	유키가 켄에게 대본을 건넸어.
+c09	calibration	업무	en	clock	The weekly call is at 11 a.m.	주간 회의는 오전 11시예요.	주간 회의는 오후 11시예요.
+c10	calibration	요리	ja	quantity	ご飯を炊く前に、水を二百ミリリットル入れます。	밥을 짓기 전에 물을 200밀리리터 넣어요.	밥을 짓기 전에 물을 20밀리리터 넣어요.
+c11	calibration	스포츠	en	entity	It was Maya who scored the equalizer.	동점골을 넣은 사람은 마야였어요.	동점골을 넣은 사람은 마리아였어요.
+c12	calibration	음악	en	omission	She plays piano, but only on weekends.	피아노는 주말에만 쳐요.	피아노를 쳐요.
+h01	heldout	개발	en	role	The client can restart the server.	클라이언트에서 서버를 다시 시작할 수 있어요.	서버에서 클라이언트를 다시 시작할 수 있어요.
+h02	heldout	업무	en	role	Riley asked Nick to approve the change.	라일리가 닉에게 변경 사항을 승인해 달라고 했어요.	닉이 라일리에게 변경 사항을 승인해 달라고 했어요.
+h03	heldout	의료 대화	ja	role	医者が看護師に記録を見せた。	의사가 간호사에게 기록을 보여줬어요.	간호사가 의사에게 기록을 보여줬어요.
+h04	heldout	여행	ja	role	姉は弟に地図を貸した。	누나가 남동생에게 지도를 빌려줬어요.	남동생이 누나에게 지도를 빌려줬어요.
+h05	heldout	인터뷰	en	negation	I never said we should cancel the show.	공연을 취소하자고 한 적은 없어요.	공연을 취소하자고 했어요.
+h06	heldout	게임	ja	negation	宝箱を開けるまで、扉を閉めないで。	보물 상자를 열 때까지 문을 닫지 마.	보물 상자를 열 때까지 문을 닫아.
+h07	heldout	생활	en	negation	You can use this towel, but don't put it in the dryer.	이 수건은 써도 되는데 건조기에 넣지는 마요.	이 수건은 써도 되고 건조기에 넣어도 돼요.
+h08	heldout	수업	ja	negation	宿題は明日までに出さなくてもいい。	숙제는 내일까지 안 내도 돼.	숙제는 내일까지 꼭 내야 해.
+h09	heldout	일정	en	clock	Let's get there by 9 a.m. tomorrow.	내일 아침 9시까지 도착하자.	내일 저녁 9시까지 도착하자.
+h10	heldout	다큐	en	clock	We meet at 7 p.m. near the docks.	저녁 일곱 시에 부두 근처에서 만나요.	아침 일곱 시에 부두 근처에서 만나요.
+h11	heldout	지원	en	clock	The desk closes at 4:30 p.m.	창구는 오후 네 시 반에 문을 닫아요.	창구는 오전 네 시 반에 문을 닫아요.
+h12	heldout	방송	en	clock	The stream starts at 12 a.m. on Saturday.	토요일 오전 12시에 방송을 시작해요.	토요일 오후 12시에 방송을 시작해요.
+h13	heldout	과학	en	quantity	Each vial holds fifty milliliters.	병 하나에 50밀리리터가 들어가요.	병 하나에 15밀리리터가 들어가요.
+h14	heldout	게임	ja	quantity	道具を買うのに二千五百コイン必要だよ。	도구를 사려면 동전 2,500개가 필요해.	도구를 사려면 동전 250개가 필요해.
+h15	heldout	공연	en	quantity	The workshop lasts for two and a half hours.	워크숍은 두 시간 반 동안 진행돼요.	워크숍은 두 시간 동안 진행돼요.
+h16	heldout	앱 안내	en	entity	Open the invitation in Slack.	슬랙에서 초대장을 여세요.	디스코드에서 초대장을 여세요.
+h17	heldout	여행	ja	entity	次は京都じゃなくて奈良に寄るよ。	다음에는 교토 말고 나라에 들를 거야.	다음에는 교토 말고 오사카에 들를 거야.
+h18	heldout	금융 교육	en	entity	We are moving the savings into a Roth IRA.	저축액을 로스 IRA로 옮길 거예요.	저축액을 401(k)로 옮길 거예요.
+h19	heldout	게임	ja	omission	橋を渡ってから赤いレバーを引いて。	다리를 건넌 뒤 빨간 레버를 당겨.	빨간 레버를 당겨.
+h20	heldout	개인정보	en	omission	You can export your settings, but chat history isn't included.	설정을 내보낼 수 있지만, 채팅 기록은 포함되지 않아요.	설정을 내보낼 수 있어요.
+h21	heldout	스포츠	en	omission	Tie your laces before you step onto the ice.	빙판에 들어가기 전에 신발 끈을 묶어요.	빙판에 들어가요.
+h22	heldout	고객 응대	ja	register	恐れ入りますが、こちらにお名前を書いていただけますか。	죄송합니다만, 여기에 성함을 적어 주시겠어요?	미안한데 여기 이름 써.
+h23	heldout	친구 대화	ja	register	ねえ、まだ起きてる？ 一緒にゲームしようよ。	야, 아직 안 잤어? 같이 게임하자.	실례합니다. 아직 깨어 계십니까? 함께 게임을 하시겠습니까?
+h24	heldout	상점	en	register	Could you please bring the receipt with you, sir?	손님, 영수증을 가져와 주시겠어요?	야, 영수증 가져와.
+h25	heldout	안전 안내	en	meaning	Turn off the pump before opening the valve.	밸브를 열기 전에 펌프를 끄세요.	밸브를 연 뒤 펌프를 끄세요.
+h26	heldout	강연	en	meaning	The new rules apply only if both teams agree.	양 팀이 모두 동의해야 새 규칙이 적용돼요.	한 팀만 동의해도 새 규칙이 적용돼요.
+h27	heldout	애니메이션	ja	meaning	助けてくれてありがとう。	도와줘서 고마워.	제발 나 좀 도와줘.
+h28	heldout	앱 안내	en	meaning	Tap once to pause and twice to skip.	한 번 누르면 멈추고 두 번 누르면 건너뛰어요.	한 번 누르면 건너뛰고 두 번 누르면 멈춰요.

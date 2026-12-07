@@ -1,0 +1,258 @@
+{
+  "benchmark_rows_excluding_calibration": 146,
+  "translation": {
+    "calibration": {
+      "baseline": {
+        "selected": 4,
+        "caught": 4,
+        "missed": 8,
+        "false_alarms": 0,
+        "positives": 12,
+        "negatives": 12
+      },
+      "judge": {
+        "selected": 12,
+        "caught": 11,
+        "missed": 1,
+        "false_alarms": 1,
+        "positives": 12,
+        "negatives": 12
+      },
+      "undecided": 0,
+      "metricx_equal_budget": {
+        "selected": 4,
+        "caught": 4,
+        "missed": 8,
+        "false_alarms": 0,
+        "positives": 12,
+        "negatives": 12
+      },
+      "metricx_auc": 0.7013888888888888,
+      "at_judge_budget": {
+        "baseline_then_sample": {
+          "selected": 12,
+          "caught": 8,
+          "missed": 4,
+          "false_alarms": 4,
+          "positives": 12,
+          "negatives": 12
+        },
+        "rules_then_evidence": {
+          "selected": 12,
+          "caught": 11,
+          "missed": 1,
+          "false_alarms": 1,
+          "positives": 12,
+          "negatives": 12
+        },
+        "metricx": {
+          "selected": 12,
+          "caught": 8,
+          "missed": 4,
+          "false_alarms": 4,
+          "positives": 12,
+          "negatives": 12
+        }
+      },
+      "pair_correct_tie_wrong": {
+        "baseline": [
+          6,
+          6,
+          0
+        ],
+        "metricx": [
+          10,
+          0,
+          2
+        ]
+      }
+    },
+    "heldout": {
+      "baseline": {
+        "selected": 11,
+        "caught": 11,
+        "missed": 17,
+        "false_alarms": 0,
+        "positives": 28,
+        "negatives": 28
+      },
+      "judge": {
+        "selected": 27,
+        "caught": 23,
+        "missed": 5,
+        "false_alarms": 4,
+        "positives": 28,
+        "negatives": 28
+      },
+      "undecided": 0,
+      "metricx_equal_budget": {
+        "selected": 11,
+        "caught": 9,
+        "missed": 19,
+        "false_alarms": 2,
+        "positives": 28,
+        "negatives": 28
+      },
+      "metricx_auc": 0.6836734693877551,
+      "at_judge_budget": {
+        "baseline_then_sample": {
+          "selected": 27,
+          "caught": 15,
+          "missed": 13,
+          "false_alarms": 12,
+          "positives": 28,
+          "negatives": 28
+        },
+        "rules_then_evidence": {
+          "selected": 27,
+          "caught": 25,
+          "missed": 3,
+          "false_alarms": 2,
+          "positives": 28,
+          "negatives": 28
+        },
+        "metricx": {
+          "selected": 27,
+          "caught": 16,
+          "missed": 12,
+          "false_alarms": 11,
+          "positives": 28,
+          "negatives": 28
+        }
+      },
+      "pair_correct_tie_wrong": {
+        "baseline": [
+          15,
+          13,
+          0
+        ],
+        "metricx": [
+          24,
+          0,
+          4
+        ]
+      }
+    },
+    "mqm": {
+      "baseline": {
+        "selected": 3,
+        "caught": 3,
+        "missed": 37,
+        "false_alarms": 0,
+        "positives": 40,
+        "negatives": 10
+      },
+      "judge": {
+        "selected": 10,
+        "caught": 8,
+        "missed": 32,
+        "false_alarms": 2,
+        "positives": 40,
+        "negatives": 10
+      },
+      "undecided": 0,
+      "metricx_equal_budget": {
+        "selected": 3,
+        "caught": 2,
+        "missed": 38,
+        "false_alarms": 1,
+        "positives": 40,
+        "negatives": 10
+      },
+      "metricx_auc": 0.76,
+      "at_judge_budget": {
+        "baseline_then_sample": {
+          "selected": 10,
+          "caught": 9,
+          "missed": 31,
+          "false_alarms": 1,
+          "positives": 40,
+          "negatives": 10
+        },
+        "rules_then_evidence": {
+          "selected": 10,
+          "caught": 9,
+          "missed": 31,
+          "false_alarms": 1,
+          "positives": 40,
+          "negatives": 10
+        },
+        "metricx": {
+          "selected": 10,
+          "caught": 9,
+          "missed": 31,
+          "false_alarms": 1,
+          "positives": 40,
+          "negatives": 10
+        }
+      }
+    },
+    "wmt25": {
+      "baseline": {
+        "selected": 5,
+        "caught": 3,
+        "missed": 14,
+        "false_alarms": 2,
+        "positives": 17,
+        "negatives": 23
+      },
+      "judge": {
+        "selected": 7,
+        "caught": 5,
+        "missed": 12,
+        "false_alarms": 2,
+        "positives": 17,
+        "negatives": 23
+      },
+      "undecided": 5,
+      "metricx_equal_budget": {
+        "selected": 5,
+        "caught": 1,
+        "missed": 16,
+        "false_alarms": 4,
+        "positives": 17,
+        "negatives": 23
+      },
+      "metricx_auc": 0.47570332480818417,
+      "at_judge_budget": {
+        "baseline_then_sample": {
+          "selected": 7,
+          "caught": 5,
+          "missed": 12,
+          "false_alarms": 2,
+          "positives": 17,
+          "negatives": 23
+        },
+        "rules_then_evidence": {
+          "selected": 7,
+          "caught": 4,
+          "missed": 13,
+          "false_alarms": 3,
+          "positives": 17,
+          "negatives": 23
+        },
+        "metricx": {
+          "selected": 7,
+          "caught": 3,
+          "missed": 14,
+          "false_alarms": 4,
+          "positives": 17,
+          "negatives": 23
+        }
+      }
+    }
+  },
+  "seconds": {
+    "baseline_and_repair_sec": 0.0544,
+    "metricx_load_sec": 7.7271,
+    "metricx_score_sec": 1.2733,
+    "judge_requests": 43,
+    "judge_rows": 170,
+    "judge_sec": 61.4733,
+    "judge_request_p50_sec": 1.3617,
+    "total_sec": 71.27
+  },
+  "audio_count": 25,
+  "verified_clock_repairs": 4,
+  "correct_kind_among_flagged_heldout": 3
+}

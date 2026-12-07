@@ -30,9 +30,17 @@
 
 ---
 
+## 자막 · 더빙 품질 유지보수
+
+- ASR, 번역, TTS 발음, 더빙 타이밍을 수정하기 전에 [자막·더빙 품질 유지보수](docs/QUALITY_MAINTENANCE.md)에서 증상에 해당하는 단계와 담당 코드를 확인합니다.
+- 실제 선택된 원음부터 원문·번역·TTS 입력·합성음·플레이어 출력까지 대조해 최초로 어긋난 단계를 수정합니다. 같은 유형의 오답과 정상 사례를 함께 비교하고 사용자 교정과 명시적 용어집을 우선합니다.
+- [비교검수 보고서](docs/reports/translation-quality-2026-12-05/report.html)의 실측 범위를 유지합니다. 독립 Qwen·MetricX는 검수 후보를 찾는 실험 경로이며, 자동 수정은 원문 근거로 검증된 유형별로 판단합니다.
+
+---
+
 ## YouTube 광고 · 재생 지연 회귀 대응
 
-내장 YouTube에서 광고 영상이나 검은 광고 대기 화면이 다시 나오거나, 건너뛰기가 실패하거나, 광고 필터 사용 시 본영상 시작까지 2~4초 이상 지연·버퍼링 스톨이 발생하거나, 광고 필터 변경 뒤 본영상 재생이 멈추면 [`snapplayer-youtube-ad-triage`](.agents/skills/snapplayer-youtube-ad-triage/SKILL.md)를 먼저 읽고 적용합니다.
+내장 YouTube에서 **광고 차단 프로그램 경고창**, 광고 영상·검은 광고 대기 화면, 건너뛰기 실패, 초기 2~4초 버퍼링 또는 필터 변경 뒤 재생 중단이 발생하면 [`snapplayer-youtube-ad-triage`](.agents/skills/snapplayer-youtube-ad-triage/SKILL.md)를 먼저 읽고 적용합니다. 경고창과 초기 재생 지연은 각각의 기준으로 재현하고, [YouTube 유지보수 기록](docs/MAINTENANCE.md#내장-youtube-광고-차단-경고와-초기-재생-지연)에 확인 범위를 남깁니다.
 
 ---
 

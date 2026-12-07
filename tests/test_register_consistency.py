@@ -566,6 +566,18 @@ def test_casual_saved_subtitles_are_cleaned_on_restore_without_overwriting_edits
     ]
     assert persistence.segments_for_restore(replace(saved, has_user_edits=True)) == [segment]
 
+    formal = replace(segment, index=4, translated_text="사진의 예시입니다.")
+    partly_edited = replace(saved, segments=[segment, formal], has_user_edits=True, user_edited_indices=frozenset({3}))
+    assert persistence.segments_for_restore(partly_edited) == [segment, replace(formal, translated_text="사진의 예시야.")]
+    polite = LiveStatePersistence(SimpleNamespace(options=SimpleNamespace(preferred_register="polite")))
+    assert polite.segments_for_restore(partly_edited) == [segment, replace(formal, translated_text="사진의 예시예요.")]
+    official = LiveStatePersistence(SimpleNamespace(options=SimpleNamespace(
+        preferred_register="casual", prefer_target_subtitle=True,
+    )))
+    assert official.segments_for_restore(partly_edited) == [segment, formal]
+    korean_origin = replace(formal, source_lang="ko")
+    assert persistence.segments_for_restore(replace(saved, segments=[korean_origin])) == [korean_origin]
+
 
 def test_casual_cached_translation_is_corrected_before_emission() -> None:
     class OldTranslationCache:

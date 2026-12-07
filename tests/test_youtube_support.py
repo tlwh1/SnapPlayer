@@ -412,6 +412,31 @@ def test_youtube_resolver_prefers_original_non_drc_and_pairs_hd_on_dub_mismatch(
     assert "MW_OU5duS3w_audio_139-20.m4a" in cached_path.name
 
 
+def test_youtube_resolve_warmup_does_not_start_audio_or_media_download(monkeypatch: pytest.MonkeyPatch) -> None:
+    from api.routers.media import resolve_youtube_media
+
+    info = YouTubeStreamInfo(
+        video_id="aqz-KE-bpKQ",
+        webpage_url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+        title="Sample",
+        duration_sec=120,
+        playback_url="https://video.example/18.mp4",
+        audio_url="https://audio.example/139.m4a",
+    )
+    resolve_options = []
+    audio_prefetches = []
+
+    def resolve(_url, **kwargs):
+        resolve_options.append(kwargs)
+        return info
+
+    monkeypatch.setattr(server.youtube_resolver, "resolve", resolve)
+    monkeypatch.setattr(server.youtube_resolver, "start_audio_prefetch", audio_prefetches.append)
+    assert resolve_youtube_media(url=info.webpage_url, warmup=True) == {"video_id": info.video_id}
+    assert resolve_options == [{"allow_download_fallback": False}]
+    assert audio_prefetches == []
+
+
 def test_youtube_endpoints_resolve_stream_and_download(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     fake_info = YouTubeStreamInfo(
         video_id="aqz-KE-bpKQ",

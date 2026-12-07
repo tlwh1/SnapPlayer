@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 import re
 import unicodedata
 
+from core.infra.financial_identifiers import retirement_plan_ids
 from core.infra.tts.korean_number_reader import int_to_native_ko, int_to_sino_ko
 
 
@@ -19,6 +20,7 @@ _EN = {word: n for n, word in enumerate(_EN_WORDS)}
 for tens, word in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2):
     _EN[word] = tens * 10
     _EN.update({f"{word} {one}": tens * 10 + n for n, one in enumerate(_EN_WORDS[1:10], 1)})
+_KO_NATIVE_NUMBERS = {int_to_native_ko(n) for n in range(1, 100)}
 _KO = {form(n): n for n in range(100) for form in (int_to_native_ko, int_to_sino_ko)}
 _DIGITS = r"[+-]?(?:\d{1,3}(?:[.,\s]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
 _EN_NUM = rf"(?:{_DIGITS}|{_choices(_EN).replace(re.escape(' '), '[ -]')})"
@@ -36,7 +38,8 @@ for kind, factor, aliases in (
     ("length", Decimal("0.01"), "centimeters centimeter cm 센티미터 厘米 センチメートル centímetros centimetro centimètres centimètre zentimeter"),
     ("percent", 1, "% percent 퍼센트 프로 パーセント porciento prozent"),
     ("count", 1, "items item pieces piece 개 個 个"),
-    ("people", 1, "people persons 명 사람 人 personas persona personnes personne personen"),
+    ("people", 1, "people person persons 명 사람 人 personas persona personnes personne personen"),
+    ("clicks", 1, "click clicks"),
 ):
     _UNITS.update({alias: (kind, factor) for alias in aliases.split()})
 
@@ -44,7 +47,13 @@ _UNIT = _choices(_UNITS)
 # Do not extract suffixes from identifiers, fractions or partially understood compound numerals.
 _LEFT = r"(?<![A-Za-z0-9.,/+가-힣])"
 _EN_Q = re.compile(rf"{_LEFT}({_EN_NUM})\s*({_UNIT})(?![a-z])")
-_KO_Q = re.compile(rf"{_LEFT}({_KO_NUM})\s*({_UNIT})(?![a-z])")
+_KO_Q = re.compile(rf"{_LEFT}({_KO_NUM})\s*({_UNIT})(?![a-z]|(?<=개)월)")
+_EN_CALENDAR_DURATION = re.compile(
+    rf"{_LEFT}({_EN_NUM})\s+(?:(?:more|extra|whole|full|long|short|hard|grueling|gruelling|"
+    r"consecutive|straight|solid)\s+){0,2}(years?|months?)\b(?!\s+old\b)"
+)
+_KO_CALENDAR_DURATION = re.compile(rf"{_LEFT}({_KO_NUM})\s*(년|해|개월|달)(?!생|도|식|님|력)")
+_KO_CLICK_COUNT = re.compile(rf"{_LEFT}({_KO_NUM})\s*(?:번|회)?\s*(?:클릭|눌러|누르|누른|눌렀)")
 _EU_NUM_MAP: dict[str, int] = {
     "uno": 1, "una": 1, "un": 1, "une": 1, "eins": 1, "eine": 1,
     "dos": 2, "deux": 2, "zwei": 2, "tres": 3, "trois": 3, "drei": 3,
@@ -75,7 +84,12 @@ _EN_CLOCK = re.compile(
     rf"(?<![\w:])(?:(?:by|at|until|before|after|around)\s+({_EN_NUM})(?=:\d{{2}}|\s+(?:today|tomorrow|tonight|yesterday|o'clock|[ap]\.?m)\b|[.?!,]?$)"
     rf"|({_EN_NUM})(?=:\d{{2}}\b|\s*(?:[ap]\.?m\.?|o'clock)\b))(?::(\d{{2}}))?\s*(?:o'clock\s*)?([ap]\.?m\.?)?"
 )
-_KO_CLOCK = re.compile(rf"{_LEFT}(?:(오전|오후)\s*)?({_KO_NUM})\s*시(?!간)(?:\s*({_KO_NUM})\s*분|\s*(반))?")
+_KO_CLOCK = re.compile(rf"{_LEFT}(?:(오전|오후|아침|점심|낮|저녁|밤|새벽)\s*)?({_KO_NUM})\s*시(?!간)(?:\s*({_KO_NUM})\s*분|\s*(반))?")
+_EN_PERIOD_MARKER = re.compile(r"(?<![a-z])[ap]\.?m\b", re.IGNORECASE)
+_TIME_ZONE_MARKER = re.compile(
+    r"\b(?:time\s*zones?|local\s+time|(?:UTC|GMT|PST|PDT|MST|MDT|CST|CDT|EST|EDT|KST|JST|CET|CEST|IST|AEST|AEDT|NZST|NZDT))\b"
+    r"|시간대|현지\s*(?:시각|시간)|표준시|(?:한국|미국|영국|일본)\s*(?:시각|시간)", re.IGNORECASE,
+)
 _EAST_CLOCK = re.compile(rf"{_EAST_LEFT}({_EAST_NUM})\s*(?:時(?!間)|时(?!间)|点|點)(?:\s*({_EAST_NUM})\s*分|\s*(半))?(?![零一二两兩三四五六七八九十\d])")
 _COMPLEX_PREFIX = re.compile(r"(?:hundred|thousand|million|billion|point|minus|negative)(?:\s+and)?[\s-]+$")
 
@@ -123,7 +137,7 @@ def _number(raw: str, words: dict[str, int], *, lang: str = "") -> Decimal | Non
         return None
 
 
-def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
+def _quantities(text: str, lang: str, *, expect_people: bool = False) -> dict[str, list[Decimal]]:
     text = unicodedata.normalize("NFKC", text).lower().replace("−", "-")
     quantities: dict[str, list[Decimal]] = defaultdict(list)
     words, clock, pattern = _PARSERS[lang]
@@ -135,7 +149,14 @@ def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
         elif lang == "ko":
             hour = _number(match[2], words)
             minute = _number(match[3], words) if match[3] else (Decimal(30) if match[4] else Decimal(0))
-            period = {"오전": "am", "오후": "pm"}.get(match[1], "")
+            daypart = match[1]
+            if daypart == "밤":
+                period = "am" if hour is not None and (hour < 6 or hour == 12) else "pm"
+            else:
+                period = {
+                    "오전": "am", "아침": "am", "새벽": "am",
+                    "오후": "pm", "점심": "pm", "낮": "pm", "저녁": "pm",
+                }.get(daypart, "")
         elif lang in {"es", "fr", "de"}:
             hour = _number(match[1], words, lang=lang)
             minute = _number(match[2], words, lang=lang)
@@ -158,6 +179,8 @@ def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
         if lang == "en" and _COMPLEX_PREFIX.search(text[:match.start()]):
             continue
         kind, factor = _UNITS[match[2]]
+        if lang == "ko" and expect_people and match[2] == "분" and match[1] in _KO_NATIVE_NUMBERS:
+            kind, factor = "people", 1
         number = _number(match[1], words, lang=lang)
         if number is None:
             continue
@@ -171,7 +194,40 @@ def _quantities(text: str, lang: str) -> dict[str, list[Decimal]]:
         halves = re.findall(r"\bhalf (?:an? )?hour\b", text)
     if halves:
         quantities["duration"].extend([Decimal(1800)] * len(halves))
+    if lang == "ko":
+        for match in _KO_CLICK_COUNT.finditer(text):
+            amount = _number(match[1], words)
+            if amount is not None:
+                quantities["clicks"].append(amount)
     return quantities
+
+
+def correct_explicit_en_ko_clock_period(source: str, translation: str) -> str | None:
+    """Correct the day period of one unambiguous clock time without rewriting the line."""
+    if not _EN_PERIOD_MARKER.search(source) or _TIME_ZONE_MARKER.search(source) or _TIME_ZONE_MARKER.search(translation):
+        return None
+    source_times = list(_EN_CLOCK.finditer(unicodedata.normalize("NFKC", source).lower()))
+    target_times = list(_KO_CLOCK.finditer(translation))
+    if len(source_times) != 1 or len(target_times) != 1:
+        return None
+    src, dst = source_times[0], target_times[0]
+    source_period = (src[4] or "").replace(".", "")
+    if source_period not in {"am", "pm"} or not dst[1]:
+        return None
+    # Limit automatic edits to 12-hour expressions with the same hour and minute.
+    source_hour = _number(src[1] or src[2], _EN)
+    target_hour = _number(dst[2], _KO)
+    if source_hour is None or not (1 <= source_hour <= 12) or source_hour != target_hour:
+        return None
+    original = _quantities(source, "en")
+    translated = _quantities(translation, "ko")
+    if original["clock"] != translated["clock"] or original["clock24"] == translated["clock24"]:
+        return None
+    replacement = "오전" if source_period == "am" else "오후"
+    fixed = translation[:dst.start(1)] + replacement + translation[dst.end(1):]
+    if not has_quantity_mismatch(source, translation, "en", "ko") or has_quantity_mismatch(source, fixed, "en", "ko"):
+        return None
+    return fixed
 
 
 def has_quantity_mismatch(source: str, translation: str, source_lang: str, target_lang: str = "ko") -> bool:
@@ -180,10 +236,27 @@ def has_quantity_mismatch(source: str, translation: str, source_lang: str, targe
     tgt_base = (target_lang or "ko").lower().split("-")[0].strip()
     if src_base == tgt_base or src_base not in _PARSERS or tgt_base not in _PARSERS:
         return False
-    original = _quantities(source, src_base)
+    source_plans = retirement_plan_ids(source)
+    if source_plans and source_plans != retirement_plan_ids(translation):
+        return True
+    if src_base == "ko":
+        translated = _quantities(translation, tgt_base)
+        original = _quantities(source, src_base, expect_people=bool(translated.get("people")))
+    else:
+        original = _quantities(source, src_base)
+        translated = _quantities(translation, tgt_base, expect_people=bool(original.get("people")))
+    if {src_base, tgt_base} == {"en", "ko"}:
+        for text, lang, quantities in ((source, src_base, original), (translation, tgt_base, translated)):
+            english = lang == "en"
+            pattern = _EN_CALENDAR_DURATION if english else _KO_CALENDAR_DURATION
+            words = _EN if english else _KO
+            for match in pattern.finditer(unicodedata.normalize("NFKC", text).lower()):
+                amount = _number(match[1], words, lang=lang)
+                if amount is not None and 0 <= amount < 200:
+                    is_year = match[2] in {"year", "years", "년", "해"}
+                    quantities["calendar_duration"].append(amount * (12 if is_year else 1))
     if not original:
         return False
-    translated = _quantities(translation, tgt_base)
     physical = {"mass", "length"}
     source_units = physical.intersection(original)
     target_units = physical.intersection(translated)

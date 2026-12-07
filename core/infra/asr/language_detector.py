@@ -91,6 +91,7 @@ RARE_HALLUCINATED_LANGS: frozenset[str] = frozenset({
 })
 
 MIN_LANG_LOCK_CONFIDENCE: float = 0.65
+MIN_AUDIO_OVERRIDE_CONFIDENCE: float = 0.82
 MIN_RARE_LANG_LOCK_CONFIDENCE: float = 0.85
 MIN_RARE_LANG_SPEECH_CHARS: int = 12
 MIN_SPEECH_CHARS_FOR_VOTE: int = 2
@@ -324,26 +325,21 @@ class VoxLinguaOnnxLanguageDetector:
 
     def _resolve_model_files(self) -> tuple[Path, Path]:
         from huggingface_hub import hf_hub_download
+        from huggingface_hub.errors import LocalEntryNotFoundError
 
         cache_arg = str(self._models_cache_dir) if self._models_cache_dir else None
-        local_only = not self._auto_download
-        onnx_path = Path(
-            hf_hub_download(
-                repo_id=self._repo_id,
-                filename=_VOXLINGUA_ONNX_FILE,
-                cache_dir=cache_arg,
-                local_files_only=local_only,
-            )
-        )
-        map_path = Path(
-            hf_hub_download(
-                repo_id=self._repo_id,
-                filename=_VOXLINGUA_LANG_MAP_FILE,
-                cache_dir=cache_arg,
-                local_files_only=local_only,
-            )
-        )
-        return onnx_path, map_path
+
+        def resolve_file(filename: str) -> Path:
+            try:
+                return Path(hf_hub_download(
+                    repo_id=self._repo_id, filename=filename, cache_dir=cache_arg, local_files_only=True,
+                ))
+            except LocalEntryNotFoundError:
+                if not self._auto_download:
+                    raise
+                return Path(hf_hub_download(repo_id=self._repo_id, filename=filename, cache_dir=cache_arg))
+
+        return resolve_file(_VOXLINGUA_ONNX_FILE), resolve_file(_VOXLINGUA_LANG_MAP_FILE)
 
     def _ensure_loaded(self) -> bool:
         with self._lock:
@@ -860,7 +856,7 @@ def probe_initial_asr_route(
     min_confidence: float = MIN_LANG_LOCK_CONFIDENCE,
     lid_detector_getter: Optional[Callable[[Optional[AppSettings]], Any]] = None,
 ) -> Optional[AsrRouteDecision]:
-    """자동 스마트 모드 시 유튜브 메타·무VRAM ONNX LID를 일관 순서로 조회해 ASR 라우팅 결정을 반환합니다."""
+    """선택된 원음에서 확인한 언어를 우선하고, 증거가 부족할 때 유튜브 메타를 사용합니다."""
     if not is_auto_asr_routing_eligible(options):
         return None
     cfg = settings or AppSettings()
@@ -870,13 +866,20 @@ def probe_initial_asr_route(
             getattr(options, "info_json_path", None),
             video_language_hint=str(getattr(options, "media_language_hint", "") or ""),
         )
-    if (probe is None or probe.confidence < float(min_confidence)) and use_audio_lid and wav_path is not None:
+    if use_audio_lid and wav_path is not None:
         getter = lid_detector_getter or get_shared_language_detector
         lid = getter(cfg)
         if lid is not None:
             lid_res = lid.probe_from_wav(wav_path)
-            if lid_res is not None and lid_res.confidence >= float(min_confidence):
-                probe = lid_res
+            if lid_res is not None:
+                threshold = float(min_confidence)
+                if probe is not None and probe.confidence >= threshold:
+                    if probe.language != lid_res.language:
+                        threshold = max(threshold, MIN_AUDIO_OVERRIDE_CONFIDENCE)
+                    else:
+                        lid_res = None  # Keep the metadata attribution when the selected audio agrees.
+                if lid_res is not None and lid_res.confidence >= threshold:
+                    probe = lid_res
     if probe is None or probe.confidence < float(min_confidence):
         return None
     decision = resolve_auto_asr_route(

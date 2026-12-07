@@ -116,7 +116,7 @@ flowchart LR
 ### 자주 확인하는 트러블슈팅 포인트
 
 - **수정된 UI·런처가 브라우저/창에 안 보일 때**: 브라우저 강력 새로고침(`Ctrl+F5`) 또는 `start_snapplayer.bat` 재실행(`--refresh`가 UI/백엔드 인플레이스 갱신뿐 아니라 `desktop_app.py` 변경 시 `_launcher_changed_for_refresh()` 감지로 자동 인계 재시작을 수행하며, 강제 초기화가 필요할 때는 `start_snapplayer.bat --restart` 사용).
-- **내장 YouTube 광고·초기 재생 지연(2~4초 버퍼링) 점검**: 상단 **🛡 필터 ON / 필터 OFF**(`toggle_ad_filter`)로 필터 영향 여부를 먼저 대조하고, `desktop_app.py` 수정 후에는 자식 WebView2 문서 스크립트 재등록을 위해 런처를 재실행(`start_snapplayer.bat --restart`)하며, `node --test tests/test_channel_library_ui.cjs` 및 `.venv\Scripts\python.exe -m pytest -q tests/test_desktop_app.py -k youtube`로 회귀를 검증합니다.
+- 내장 YouTube의 광고 차단 경고창과 초기 버퍼링은 [아래 점검 절차](#내장-youtube-광고-차단-경고와-초기-재생-지연)를 따릅니다.
 - **이전 번역 결과가 캐시에서 계속 나올 때**: 플레이어 `재처리` 모달에서 **"기존 번역 캐시 무시하고 새로 번역"** 체크 후 재실행.
 - **자동 말투(`auto`)가 의도와 다르게 선택될 때**: 서버 로그(`자동 말투 확정: ... (polite=..., casual=...)`)에서 판단 근거를 확인하고 [`core/infra/translation/register_policy.py`](../core/infra/translation/register_policy.py)의 `RegisterPolicyConfig` 임계값·가중치만 조정하면 실시간/일괄 전체에 일관 반영됩니다.
 - **특정 언어 챕터만 다시 만들고 싶을 때**: 플레이어 하단 챕터 팝오버 상단에서 방식(`공식`/`✨ AI`)과 언어를 고른 뒤 `↻`(개별 재시도) 또는 `✕`(개별 삭제)를 클릭합니다.
@@ -132,6 +132,14 @@ flowchart LR
   - 브라우저 E2E 스모크([`scripts/browser_e2e_smoke.mjs`](../scripts/browser_e2e_smoke.mjs))는 `en-US` 등 비한국어 OS 로케일에서도 `.ko.srt` 픽스처가 동일하게 동작하도록 `#playerTargetLang`을 명시 고정합니다.
 - **버전 관리 SSOT**: 앱 버전은 [`pyproject.toml`](../pyproject.toml)의 `project.version`만 단일 수정하면 [`config.py`](../config.py) `APP_VERSION`, [`server.py`](../server.py), `/api/system/info`, 프로그램 정보 탭에 자동 반영됩니다.
 - **개발자 전용 로컬 관제 대시보드 (배포본 미포함)**: 루트의 [`open_dev_dashboard.bat`](../open_dev_dashboard.bat) 또는 `python scripts/dev_dashboard.py`를 실행하면 `127.0.0.1:4988` 루프백 전용 페이지에서 CI 통과, GitHub Traffic, 릴리스 다운로드, Issues, Pages 헬스, 로컬 워크스페이스 및 실행 중 앱(`:4900`) 상태를 한눈에 확인하고 빠른 테스트를 실행할 수 있습니다(`--snapshot build/dev-dashboard/index.html` 정적 스냅샷 지원).
+
+### 내장 YouTube 광고 차단 경고와 초기 재생 지연
+
+- **광고 차단 프로그램이 허용되지 않는다는 경고창**이 뜨면 영상 URL, 로그인 여부, 첫 진입·추천 영상 클릭 등 진입 경로와 경고가 뜬 시점을 기록합니다. 같은 WebView2에서 같은 영상의 **필터 ON / 필터 OFF**를 비교하고, 수정 확인은 **필터 ON**에서 진행합니다. Chrome용 AdGuard는 내장 WebView2에 자동으로 적용되지 않습니다.
+- 경고 조사에서는 광고 요소 숨김이 `ytd-app`·`ytm-app` 내부에 한정되고, 일반 `JSON.parse()` 호출과 재생 경로 밖의 응답이 보존되는지 확인합니다. 광고 필드 제거는 확인된 플레이어 데이터와 재생 응답에 적용합니다. `Request` 객체는 브라우저의 URL 접근자로 재생 요청 여부를 판별합니다. [SnapPlayer 필터 코드](../desktop_app.py) · [AdGuard의 YouTube 예외 규칙](https://github.com/AdguardTeam/AdguardFilters/blob/master/BaseFilter/sections/antiadblock.txt#L6452-L6455) · [YouTube 감지 동작 공개 분석](https://gist.github.com/insin/5e462777544270adcc469dfcc0c013c6)
+- **첫 재생까지 2~4초 버퍼링 또는 ‘동영상 끊김 현상이 발생하나요?’ 알림**이 있으면 첫 `videoplayback` 응답과 `installSabrDelayRecovery`를 확인합니다. 팝업의 발생 여부와 본영상 시작 시간은 각각 측정합니다. [SnapPlayer 재생 복구 코드](../desktop_app.py)
+- `desktop_app.py`를 수정한 뒤 `start_snapplayer.bat --restart`로 자식 WebView2에 문서 스크립트를 다시 등록합니다. `node --test tests/test_channel_library_ui.cjs`와 `.venv\Scripts\python.exe -m pytest -q tests/test_desktop_app.py -k youtube`로 회귀를 확인합니다.
+- **2026-12-06 비교 결과.** 임시 Edge 프로필의 합성 페이지에서 수정 후에는 페이지 바깥의 검사 요소와 일반·합성 JSON이 보존됐습니다. **필터 ON**에서 앱 내부 광고 요소는 숨겨졌고, 합성 재생 응답의 광고 필드는 제거되면서 스트림과 자막 정보는 유지됐습니다. JavaScript 188건과 YouTube 데스크톱 Python 검사 11건이 통과했습니다. 사용자에게 경고가 뜬 실제 YouTube 세션에서의 재확인은 남아 있습니다.
 
 ---
 

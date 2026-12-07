@@ -94,11 +94,15 @@ class LiveStatePersistence:
 
     def segments_for_restore(self, saved: SavedSessionState) -> list[SubtitleSegment]:
         segments = list(saved.segments or [])
-        if saved.has_user_edits or str(self._s.options.preferred_register or "").strip().lower() != "casual":
+        register = str(self._s.options.preferred_register or "").strip().lower()
+        edited = saved.user_edited_indices
+        if (register not in ("casual", "polite") or (saved.has_user_edits and edited is None)
+                or getattr(self._s.options, "prefer_target_subtitle", False)):
             return segments
+        edited = edited or frozenset()
         normalized = []
         for seg in segments:
-            if not seg.target_lang.lower().startswith("ko"):
+            if seg.index in edited or not (seg.target_lang or saved.target_lang or "").lower().startswith("ko"):
                 normalized.append(seg)
                 continue
             source_lang = seg.source_lang
@@ -109,7 +113,8 @@ class LiveStatePersistence:
                 continue
             text = convert_korean_register(
                 seg.translated_text,
-                "casual",
+                register,
+                harmonize_formal=register == "polite",
                 source_text=seg.source_text,
                 source_lang=source_lang,
             )
