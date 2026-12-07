@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -36,6 +37,7 @@ from core.infra.media.youtube_resolver import (
     is_youtube_url,
     sanitize_media_title,
 )
+from core.infra.media.youtube_formats import is_valid_storyboard_url
 from core.infra.repository.chapter_repo import (
     canonical_chapter_media_key,
     normalize_chapter_lang,
@@ -595,6 +597,11 @@ def resolve_youtube_media(
         "recommended_hd_quality": recommended_hd_quality,
         "active_quality": active_quality,
         "chapters": list(getattr(info, "chapters", []) or []),
+        "storyboard": (
+            info.public_storyboard()
+            if callable(getattr(info, "public_storyboard", None))
+            else None
+        ),
         "original_language": str(getattr(info, "language", "") or ""),
         "dubbed_audio_tracks": (
             info.public_dubbed_audio_tracks()
@@ -1168,6 +1175,112 @@ async def proxy_youtube_hls_segment(
     import server as srv
 
     return await srv.hls_proxy.serve_segment(request, video_id=vid, token=tid)
+
+
+_STORYBOARD_CACHE_MAX_ITEMS = 64
+_MAX_STORYBOARD_SHEET_BYTES = 2 * 1024 * 1024
+_storyboard_cache_lock = threading.Lock()
+_storyboard_sheet_cache: OrderedDict[tuple[str, int, str], tuple[bytes, str]] = OrderedDict()
+
+
+@router.get("/api/media/youtube-storyboard")
+async def proxy_youtube_storyboard_sheet(
+    url: str = Query(..., min_length=8),
+    sheet: int = Query(default=0, ge=0, le=500),
+) -> Response:
+    """유튜브 탐색바 호버 미리보기용 스토리보드 스프라이트 시트 이미지를 프록시 서빙합니다."""
+    import server as srv
+
+    if not is_youtube_url(url):
+        raise HTTPException(status_code=400, detail="유효한 유튜브 URL이 아닙니다.")
+    try:
+        info = await asyncio.to_thread(srv.youtube_resolver.resolve, url)
+    except YouTubeResolveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async def _fetch_sheet(stream_info: Any) -> Optional[tuple[bytes, str]]:
+        sb = getattr(stream_info, "storyboard", None)
+        sheets = sb.get("sheets") if isinstance(sb, dict) else None
+        if not isinstance(sheets, list) or sheet >= len(sheets):
+            return None
+        entry = sheets[sheet]
+        target_url = str((entry or {}).get("url") or "").strip()
+        if not is_valid_storyboard_url(target_url):
+            return None
+        vid = getattr(stream_info, "video_id", "") or url
+        cache_key = (vid, sheet, target_url)
+        with _storyboard_cache_lock:
+            cached = _storyboard_sheet_cache.get(cache_key)
+            if cached is not None:
+                _storyboard_sheet_cache.move_to_end(cache_key)
+                return cached
+
+        req_headers: dict[str, str] = {}
+        for k, v in (getattr(stream_info, "http_headers", None) or {}).items():
+            if str(k).lower() in {"user-agent", "accept-language"} and v:
+                req_headers[str(k)] = str(v)
+
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=False) as client:
+            resp = await client.get(target_url, headers=req_headers)
+        if resp.status_code in {403, 410}:
+            return ("expired", str(resp.status_code))  # type: ignore[return-value]
+        if resp.status_code != 200:
+            return None
+        ctype = (resp.headers.get("content-type") or "image/jpeg").split(";")[0].strip().lower()
+        if not ctype.startswith("image/") or len(resp.content) > _MAX_STORYBOARD_SHEET_BYTES:
+            return None
+        result = (resp.content, ctype)
+        with _storyboard_cache_lock:
+            _storyboard_sheet_cache[cache_key] = result
+            _storyboard_sheet_cache.move_to_end(cache_key)
+            while len(_storyboard_sheet_cache) > _STORYBOARD_CACHE_MAX_ITEMS:
+                _storyboard_sheet_cache.popitem(last=False)
+        return result
+
+    fetched = await _fetch_sheet(info)
+    if isinstance(fetched, tuple) and fetched[0] == "expired":
+        refreshed = await asyncio.to_thread(srv.youtube_resolver.resolve, url, force_refresh=True)
+        fetched = await _fetch_sheet(refreshed)
+    if not fetched or (isinstance(fetched, tuple) and fetched[0] == "expired"):
+        raise HTTPException(status_code=404, detail="스토리보드 이미지를 가져올 수 없습니다.")
+
+    payload, media_type = fetched
+    return Response(
+        payload,
+        status_code=200,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=1800"},
+    )
+
+
+@router.get("/api/media/local-storyboard")
+def get_local_media_storyboard(
+    path: str = Query(..., min_length=1, max_length=4096),
+    duration: float = Query(default=0.0, ge=0.0),
+) -> dict[str, Any]:
+    """로컬 영상의 탐색바 미니썸네일 시트를 캐시 조회하거나 백그라운드로 비동기 생성합니다."""
+    import server as srv
+
+    media_path = _validate_preview_media_path(path.strip())
+    return srv.storyboard_service.get_or_start(media_path, duration_sec=duration)
+
+
+@router.get("/api/media/local-storyboard-sheet")
+def get_local_media_storyboard_sheet(
+    key: str = Query(..., min_length=16, max_length=32),
+    sheet: int = Query(default=0, ge=0, le=200),
+) -> Response:
+    """생성된 로컬 영상 스토리보드 타일 JPEG 시트를 서빙합니다."""
+    import server as srv
+
+    sheet_path = srv.storyboard_service.get_sheet_path(key, sheet)
+    if sheet_path is None:
+        raise HTTPException(status_code=404, detail="로컬 스토리보드 시트를 찾을 수 없습니다.")
+    return FileResponse(
+        sheet_path,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @router.post("/api/subtitles/hardsub-ocr")

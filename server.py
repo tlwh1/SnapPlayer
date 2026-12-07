@@ -129,6 +129,7 @@ from core.infra.dictionary.vocabulary_repo import SqliteVocabularyRepository
 from core.infra.local_access import LocalAccessMiddleware
 from core.infra.media.hls_proxy import YouTubeHlsProxy
 from core.infra.media.preview_transcoder import MediaPreviewService
+from core.infra.media.storyboard_extractor import LocalStoryboardService
 from core.infra.media.stream_proxy import UpstreamMediaStreamProxy
 from core.infra.media.vocal_separator import VocalSeparatorRegistry
 from core.infra.media.youtube_resolver import YouTubeResolver
@@ -252,6 +253,11 @@ preview_service = MediaPreviewService(
     settings.resolve_path(settings.temp_dir) / "preview_cache",
     player_manager.audio_extractor,
     max_cache_bytes=16 * 1024 * 1024 * 1024,
+)
+storyboard_service = LocalStoryboardService(
+    settings.resolve_path(settings.temp_dir) / "storyboard_cache",
+    ffmpeg_bin=settings.ffmpeg_bin,
+    ffprobe_bin=settings.ffprobe_bin,
 )
 dictionary_service = DictionaryLookupService(
     local_dict_dir=settings.resolve_path(Path("data/dictionary")),
@@ -614,6 +620,7 @@ def _shutdown_resources() -> None:
         _unload_all_cached_models()
     else:
         logger.info("진행 상태 저장 완료. 남은 추론 프로세스는 콘솔 소유자가 정리합니다.")
+    storyboard_service.shutdown()
 
 
 def _run_graceful_shutdown_sequence() -> None:

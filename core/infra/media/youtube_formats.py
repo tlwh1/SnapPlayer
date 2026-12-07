@@ -106,6 +106,7 @@ class YouTubeStreamInfo:
     hls_audio_url: str = ""
     language: str = ""
     description: str = ""
+    storyboard: Optional[Dict[str, Any]] = None
     dubbed_audio_tracks: list[dict[str, Any]] = field(default_factory=list)
 
     def public_dubbed_audio_tracks(self) -> list[dict[str, Any]]:
@@ -221,6 +222,41 @@ class YouTubeStreamInfo:
                 }
             )
         return items
+
+    def public_storyboard(self) -> Optional[Dict[str, Any]]:
+        """업스트림 URL을 숨기고 프록시 경로만 노출한 호버 미리보기 스토리보드 메타를 반환합니다."""
+        sb = self.storyboard
+        if not isinstance(sb, dict):
+            return None
+        sheets = sb.get("sheets") or []
+        if not sheets:
+            return None
+        from urllib.parse import quote
+
+        encoded = quote(self.webpage_url, safe="")
+        public_sheets: list[Dict[str, Any]] = []
+        for idx, sheet in enumerate(sheets):
+            if not isinstance(sheet, dict):
+                continue
+            public_sheets.append(
+                {
+                    "url": f"/api/media/youtube-storyboard?url={encoded}&sheet={idx}",
+                    "cols": int(sheet.get("cols") or 1),
+                    "rows": int(sheet.get("rows") or 1),
+                    "count": int(sheet.get("count") or 1),
+                    "start_sec": float(sheet.get("start_sec") or 0.0),
+                    "end_sec": float(sheet.get("end_sec") or 0.0),
+                }
+            )
+        if not public_sheets:
+            return None
+        return {
+            "kind": "youtube",
+            "status": "ready",
+            "frame_width": int(sb.get("frame_width") or 160),
+            "frame_height": int(sb.get("frame_height") or 90),
+            "sheets": public_sheets,
+        }
 
 
 def _build_hls_variants(
@@ -738,5 +774,109 @@ def _extract_dubbed_audio_tracks(
         key=lambda item: (0 if item["lang_base"] == "ko" else 1, item["lang_base"]),
     )
     return ordered
+
+
+_STORYBOARD_DOMAIN_SUFFIXES: tuple[str, ...] = (
+    "ytimg.com",
+    "ggpht.com",
+    "googleusercontent.com",
+)
+
+
+def is_valid_storyboard_url(raw_url: str) -> bool:
+    """유튜브 CDN 도메인에 속한 스토리보드 이미지 URL인지 검증합니다."""
+    clean = str(raw_url or "").strip()
+    if not clean:
+        return False
+    try:
+        parsed = urlparse(clean)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"https", "http"}:
+        return False
+    host = (parsed.hostname or "").lower()
+    return any(host == suffix or host.endswith(f".{suffix}") for suffix in _STORYBOARD_DOMAIN_SUFFIXES)
+
+
+def _extract_storyboard_spec(
+    formats: list[Dict[str, Any]],
+    *,
+    duration_sec: float = 0.0,
+) -> Optional[Dict[str, Any]]:
+    """yt-dlp 포맷 목록에서 탐색바 미니썸네일용 최적 스토리보드 스프라이트 사양을 추출합니다."""
+    candidates: list[tuple[tuple[int, int, int], Dict[str, Any]]] = []
+    for fmt in formats or []:
+        if not isinstance(fmt, dict):
+            continue
+        fmt_id = str(fmt.get("format_id") or "").lower()
+        vcodec = str(fmt.get("vcodec") or "").lower()
+        ext = str(fmt.get("ext") or "").lower()
+        if not (vcodec == "images" or ext == "mhtml" or fmt_id.startswith("sb")):
+            continue
+        width = int(fmt.get("width") or 0)
+        height = int(fmt.get("height") or 0)
+        rows = int(fmt.get("rows") or 0)
+        cols = int(fmt.get("columns") or 0)
+        fragments = fmt.get("fragments") or []
+        if width <= 0 or height <= 0 or rows <= 0 or cols <= 0 or not isinstance(fragments, list) or not fragments:
+            continue
+
+        try:
+            fps = float(fmt.get("fps") or 0.0)
+        except (TypeError, ValueError):
+            fps = 0.0
+        capacity = rows * cols
+        cursor = 0.0
+        sheets: list[Dict[str, Any]] = []
+        valid = True
+        for frag in fragments:
+            if not isinstance(frag, dict):
+                continue
+            frag_url = str(frag.get("url") or "").strip()
+            if not is_valid_storyboard_url(frag_url):
+                valid = False
+                break
+            try:
+                frag_dur = float(frag.get("duration") or 0.0)
+            except (TypeError, ValueError):
+                frag_dur = 0.0
+            if frag_dur <= 0.0:
+                if fps > 0.0:
+                    frag_dur = capacity / fps
+                elif len(fragments) == 1 and duration_sec > 0.0:
+                    frag_dur = float(duration_sec)
+            if frag_dur <= 0.0:
+                valid = False
+                break
+            count = max(1, min(capacity, int(round(frag_dur * fps)))) if fps > 0.0 else capacity
+            start_sec = round(cursor, 4)
+            end_sec = round(cursor + frag_dur, 4)
+            sheets.append(
+                {
+                    "url": frag_url,
+                    "cols": cols,
+                    "rows": rows,
+                    "count": count,
+                    "start_sec": start_sec,
+                    "end_sec": end_sec,
+                }
+            )
+            cursor += frag_dur
+
+        if not valid or not sheets:
+            continue
+
+        # 160~240px 폭(sb1 표준)을 최우선 선택하고, 없으면 320px 이상 중 최소 폭 → 160px 미만 중 최대 폭 순으로 선택
+        if 160 <= width <= 240:
+            tier = (3, -width, sum(s["count"] for s in sheets))
+        elif width > 240:
+            tier = (2, -width, sum(s["count"] for s in sheets))
+        else:
+            tier = (1, width, sum(s["count"] for s in sheets))
+        candidates.append((tier, {"frame_width": width, "frame_height": height, "sheets": sheets}))
+
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item[0])[1]
 
 

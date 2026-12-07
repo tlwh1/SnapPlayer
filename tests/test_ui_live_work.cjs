@@ -4335,5 +4335,91 @@ test("seekbar chapter tooltip shows only timestamp, compact AI prefix badge for 
   assert.equal(tooltip.classList.contains("is-ai-chapter"), true);
 });
 
+test("seekbar thumbnail preview slices sprite coordinates across YouTube sheets and handles async local storyboard polling", async () => {
+  const { ctx, state, elements } = bootUiRuntime({
+    fetchImpl: async (reqUrl) => {
+      if (String(reqUrl).includes("/api/media/local-storyboard")) {
+        return {
+          ok: true,
+          json: async () => ({
+            kind: "local",
+            status: "ready",
+            frame_width: 176,
+            frame_height: 99,
+            sheets: [
+              { url: "/api/media/local-storyboard-sheet?key=0123456789abcdef&sheet=0", cols: 5, rows: 5, count: 10, start_sec: 0, end_sec: 100 },
+            ],
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    },
+  });
+  const rafQueue = [];
+  ctx.requestAnimationFrame = (fn) => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  ctx.cancelAnimationFrame = () => {};
+  const flushRaf = () => {
+    while (rafQueue.length > 0) rafQueue.shift()();
+  };
+
+  const seekBar = elements.get("liveHudSeekBar");
+  seekBar.getBoundingClientRect = () => ({ left: 0, width: 100 });
+  const video = elements.get("liveVideo");
+  video.duration = 200;
+  state.liveDurationSec = 200;
+  ctx.setupLivePlayerControls();
+  const pointerMoveHandlers = seekBar.listeners.get("pointermove") || [];
+
+  // 1) YouTube 스토리보드 2장 시트 좌표 슬라이싱 검증
+  ctx.attachLiveVideo("https://www.youtube.com/watch?v=sbUiTest0001", {
+    title: "SB Demo",
+    duration_sec: 200,
+    preview_url: "/api/media/youtube-stream?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DsbUiTest0001",
+    storyboard: {
+      kind: "youtube",
+      status: "ready",
+      frame_width: 160,
+      frame_height: 90,
+      sheets: [
+        { url: "/api/media/youtube-storyboard?url=x&sheet=0", cols: 5, rows: 5, count: 25, start_sec: 0, end_sec: 100 },
+        { url: "/api/media/youtube-storyboard?url=x&sheet=1", cols: 5, rows: 5, count: 25, start_sec: 100, end_sec: 200 },
+      ],
+    },
+  });
+  video.duration = 200;
+  state.liveDurationSec = 200;
+
+  // 108s -> 시트 1, localRatio = 0.08 -> frameIdx = 2 -> col=2, row=0 -> -352px 0px
+  for (const fn of pointerMoveHandlers) fn({ clientX: 54 });
+  flushRaf();
+
+  const tooltip = elements.get("liveHudSeekTooltip");
+  const thumb = elements.get("liveHudSeekTooltipThumb");
+  assert.equal(tooltip.classList.contains("has-thumb"), true);
+  assert.equal(thumb.style.width, "176px");
+  assert.equal(thumb.style.height, "99px");
+  assert.equal(thumb.style.backgroundSize, "880px auto");
+  assert.equal(thumb.style.backgroundPosition, "-352px -0px");
+  assert.match(thumb.style.backgroundImage, /youtube-storyboard\?url=x&sheet=1/);
+
+  // 2) 로컬 영상 연결 시 /api/media/local-storyboard 자동 조회 및 썸네일 적용
+  ctx.attachLiveVideo("C:\\videos\\sample_local.mp4", { title: "Local Demo", duration_sec: 100 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  video.duration = 100;
+  state.liveDurationSec = 100;
+
+  // 55s -> frameIdx = 5 -> col=0, row=1 -> -0px -99px
+  for (const fn of pointerMoveHandlers) fn({ clientX: 55 });
+  flushRaf();
+
+  assert.equal(tooltip.classList.contains("has-thumb"), true);
+  assert.equal(thumb.style.backgroundPosition, "-0px -99px");
+  assert.match(thumb.style.backgroundImage, /local-storyboard-sheet\?key=0123456789abcdef&sheet=0/);
+});
+
+
 
 

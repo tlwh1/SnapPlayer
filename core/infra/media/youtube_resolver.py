@@ -29,6 +29,7 @@ from core.infra.media.youtube_formats import (
     _extract_chapters,
     _extract_dubbed_audio_tracks,
     _extract_fmt_headers,
+    _extract_storyboard_spec,
     _is_valid_cached_audio_file,
     _lang_base,
     _parse_youtube_url,
@@ -595,6 +596,14 @@ class YouTubeResolver:
                     if isinstance(t, (str, int, float)) and str(t).strip()
                 ],
                 chapters=_extract_chapters(payload),
+                storyboard=(
+                    None
+                    if payload.get("is_live")
+                    else _extract_storyboard_spec(
+                        formats,
+                        duration_sec=float(payload.get("duration") or 0.0),
+                    )
+                ),
             )
             info.info_json_path = self._save_info_json(video_id, payload)
 
