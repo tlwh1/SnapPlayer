@@ -2680,16 +2680,9 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
   max-width: 100%;
   vertical-align: top;
   background: rgb(var(--gray-1000-rgb) / var(--sub-bg-opacity));
-  backdrop-filter: blur(var(--sub-bg-blur, 6px));
-  -webkit-backdrop-filter: blur(var(--sub-bg-blur, 6px));
   border-radius: var(--sub-bg-radius, 6px);
   padding: 0.18em 0.5em;
   overflow-wrap: anywhere;
-}
-
-html[data-sub-bg-blur="0"] .subtitle-language-block {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .subtitle-overlay.is-dragging {

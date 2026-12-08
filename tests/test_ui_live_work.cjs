@@ -2245,19 +2245,19 @@ test("subtitle background opacity persists, including the transparent setting", 
   const cssProps = new Map();
   ctx.document.documentElement.style.setProperty = (key, value) => cssProps.set(key, value);
   const slider = elements.get("playerSubBgOpacity");
-  assert.equal(slider.value, "50");
+  assert.equal(slider.value, "35");
   slider.value = "0";
   slider.listeners.get("input")[0]({ target: slider });
   assert.equal(elements.get("playerSubBgOpacityValue").textContent, "0%");
   assert.equal(cssProps.get("--sub-bg-opacity"), "0");
 
   ctx.applyPlayerDisplaySettings({});
-  assert.equal(cssProps.get("--sub-bg-opacity"), "0.5");
+  assert.equal(cssProps.get("--sub-bg-opacity"), "0.35");
   ctx.loadSavedPlayerSettings();
   assert.equal(slider.value, "0");
 });
 
-test("subtitle background blur and presets sync across HUD and settings and persist", () => {
+test("subtitle background opacity and presets (0/35/65) sync across HUD and settings without blur", () => {
   const { ctx, elements } = bootUiRuntime();
   const storage = new Map();
   ctx.window.localStorage = {
@@ -2269,42 +2269,31 @@ test("subtitle background blur and presets sync across HUD and settings and pers
 
   const hudOpacity = elements.get("liveHudSubBgOpacity");
   const settingsOpacity = elements.get("playerSubBgOpacity");
-  const hudBlur = elements.get("liveHudSubBgBlur");
-  const settingsBlur = elements.get("playerSubBgBlur");
 
   ctx.applyPlayerDisplaySettings({});
-  assert.equal(cssProps.get("--sub-bg-opacity"), "0.5");
-  assert.equal(cssProps.get("--sub-bg-blur"), "6px");
-  assert.equal(ctx.document.documentElement.dataset.subBgBlur, "30");
-  assert.equal(hudOpacity.value, "50");
-  assert.equal(hudBlur.value, "30");
+  assert.equal(cssProps.get("--sub-bg-opacity"), "0.35");
+  assert.equal(cssProps.get("--sub-bg-blur"), undefined);
+  assert.equal(hudOpacity.value, "35");
+  assert.equal(settingsOpacity.value, "35");
 
-  hudOpacity.value = "0";
+  hudOpacity.value = "65";
   hudOpacity.listeners.get("input")[0]({ target: hudOpacity });
-  assert.equal(settingsOpacity.value, "0");
-  assert.equal(elements.get("playerSubBgOpacityValue").textContent, "0%");
-  assert.equal(elements.get("liveHudSubBgOpacityValue").textContent, "0%");
-  assert.equal(cssProps.get("--sub-bg-opacity"), "0");
-
-  hudBlur.value = "70";
-  hudBlur.listeners.get("input")[0]({ target: hudBlur });
-  assert.equal(settingsBlur.value, "70");
-  assert.equal(elements.get("playerSubBgBlurValue").textContent, "70%");
-  assert.equal(elements.get("liveHudSubBgBlurValue").textContent, "70%");
-  assert.equal(cssProps.get("--sub-bg-blur"), "14px");
-  assert.equal(ctx.document.documentElement.dataset.subBgBlur, "70");
+  assert.equal(settingsOpacity.value, "65");
+  assert.equal(elements.get("playerSubBgOpacityValue").textContent, "65%");
+  assert.equal(elements.get("liveHudSubBgOpacityValue").textContent, "65%");
+  assert.equal(cssProps.get("--sub-bg-opacity"), "0.65");
 
   ctx.applyPlayerDisplaySettings({ subBgStyle: "clear" });
   assert.equal(cssProps.get("--sub-bg-opacity"), "0");
-  assert.equal(cssProps.get("--sub-bg-blur"), "0px");
-  assert.equal(ctx.document.documentElement.dataset.subBgBlur, "0");
 
   ctx.loadSavedPlayerSettings();
-  assert.equal(settingsOpacity.value, "0");
-  assert.equal(hudOpacity.value, "0");
-  assert.equal(settingsBlur.value, "70");
-  assert.equal(hudBlur.value, "70");
-  assert.equal(cssProps.get("--sub-bg-blur"), "14px");
+  assert.equal(settingsOpacity.value, "65");
+  assert.equal(hudOpacity.value, "65");
+  assert.equal(cssProps.get("--sub-bg-opacity"), "0.65");
+  const presets = vm.runInContext("SUBTITLE_BG_PRESETS", ctx);
+  assert.equal(presets.clear, 0);
+  assert.equal(presets.soft, 35);
+  assert.equal(presets.dark, 65);
 });
 
 test("the player bar BGM toggle can be switched off and back on and respects its visibility preference", () => {

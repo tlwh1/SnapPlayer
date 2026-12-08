@@ -2264,11 +2264,14 @@ def test_bundled_subtitle_fonts_and_violet_ai_summary_theme_contract() -> None:
     for font_key in ("pretendard", "nanum_square_neo", "suite", "suit", "maruburi"):
         assert f'data-sub-font="{font_key}"' in index_html
 
-    for elem_id in ("liveHudSubBgOpacity", "liveHudSubBgBlur", "playerSubBgOpacity", "playerSubBgBlur"):
+    for elem_id in ("liveHudSubBgOpacity", "playerSubBgOpacity"):
         assert f'id="{elem_id}"' in index_html
-    for preset in ("clear", "dark", "glass"):
+    for deprecated_id in ("liveHudSubBgBlur", "playerSubBgBlur"):
+        assert f'id="{deprecated_id}"' not in index_html
+    for preset in ("clear", "soft", "dark"):
         assert f'data-sub-bg-preset="{preset}"' in index_html
-    assert 'html[data-sub-bg-blur="0"] .subtitle-language-block' in style_css
+    assert "--sub-bg-blur" not in style_css
+    assert "data-sub-bg-blur" not in style_css
     for popover_sel in (
         r"\.cp-caption-popover\s*\{[^}]*width:\s*min\(328px",
         r"\.cp-tts-popover\s*\{[^}]*width:\s*min\(324px",
