@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.5 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
+**v0.6.0 · 作者: SnapSketch** · [English](README.md) · [한국어](README.ko.md) · **日本語**
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20Download)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -9,7 +9,7 @@
 
 > **海外動画をローカル AI による対訳字幕付きで視聴しながら、同じ画面でセリフをクリックして移動・修正でき、必要に応じて BGM 保持付きの韓国語 AI 吹き替えや 30fps ハードサブ OCR まで実行できる Windows デスクトッププレーヤーです。**
 >
-> *プレビュー開発中（`v0.5.x` Pre-1.0）: 正式リリースに向けて機能・設定・既定プリセットは継続的に改善されています。*
+> *プレビュー開発中（`v0.6.x` Pre-1.0）: 正式リリースに向けて機能・設定・既定プリセットは継続的に改善されています。*
 
 **[最新の Windows ZIP をダウンロード](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[セットアップガイド](docs/SETUP.md)** · **[公式サイト](https://tlwh1.github.io/SnapPlayer/)**
 
@@ -19,7 +19,7 @@
 
 ## 主なできること
 
-- **再生しながら字幕を確認・その場で修正**: 対訳／単一字幕オーバーレイ、非フルスクリーン時の映像・キャンバスドラッグによるウィンドウ移動、キーボード操作を邪魔しないマウス専用フルスクリーン HUD、最小幅対応の 2 段デッキ、`A-B` シャドーイング、SQLite と `.substream.json` への保存に対応します。**その他 → 書き出し**から `.srt`・`.smi` の保存や、再エンコードなしの MP4／MKV への字幕結合ができます。
+- **再生しながら字幕を確認・その場で修正**: 対訳／単一字幕オーバーレイ（HUD・設定連動の背景不透明度 `0% 透明 / 35% 半透明 / 65% 濃め` プリセット＋コンパクトポップオーバー）、非フルスクリーン時の映像・キャンバスドラッグによるウィンドウ移動、キーボード操作を邪魔しないマウス専用フルスクリーン HUD、最小幅対応の 2 段デッキ、`A-B` シャドーイング、SQLite と `.substream.json` への保存に対応します。**その他 → 書き出し**から `.srt`・`.smi` の保存や、再エンコードなしの MP4／MKV への字幕結合ができます。
 - **ローカル AI 音声認識 & 文脈翻訳**: `Parakeet-TDT v3`（VRAM 不要 ONNX）、`Faster-Whisper Large-v3`、`Qwen3-ASR`、`CrisperWhisper 2.0`、`Moonshine v2` とローカル GGUF 翻訳（`Index-Translate-9B`、`Gemma-3 12B`、`TranslateGemma E2B`）を組み合わせ、専門用語・BPE 文字混入ガードで品質を安定化します。
 - **AI 音声吹き替え & BGM 保持**: `Supertonic-3`・`Edge-TTS`・`Qwen3-TTS 0.6B`・`IndexTTS 2.5` に加え、常時有効な適応制御・閉ループ圧縮・WSOLA 等時性調整、天体符号などの英数字 TTS 読み補正、`HTDemucs v4`（20× 高速分離）による BGM 保持と `CAM++`/`w2v2-L` 話者性別マッチングを備えます。
 - **プレーヤーと YouTube の切り替え**。左上の **プレーヤー** と **YouTube** で、それぞれの視聴画面に戻れます。動画と再生位置を引き継ぐには、全画面ボタンの近くにある **AI字幕で続きを見る** または **YouTube で続きを見る** を選びます。ショート動画では映像の横にある青いアイコンを使います。切り替えの準備中も YouTube は再生を続け、進捗表示の横にある **キャンセル** で中止できます。公式吹き替え・公式字幕がある動画もモーダルで遮らず自動で最適トラックを適用し（6 秒通知チップ＋HUD での音声・字幕ソース独立切替、設定で従来の確認モーダルも選択可）、プレーヤーでは右クリックから小窓（PiP）、現在時点のリンク／字幕コピー、セリフ再生を利用できます。

@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.5 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
+**v0.6.0 · 작성자: SnapSketch** · [English](README.md) · **한국어** · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Windows%20ZIP%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -10,7 +10,7 @@
 
 > **영어·일본어 등 해외 영상을 한국어 이중 자막으로 보다가, 같은 화면에서 문장을 클릭해 이동·교정하고 필요할 때 배경음을 살린 한국어 AI 더빙까지 바로 켜는 Windows 로컬 미디어 스튜디오입니다.**
 >
-> *개발 진행 중 (`v0.5.x` Pre-1.0): 정식 `1.0.0` 출시 전까지 기능과 기본 설정이 빠르게 개선·변경될 수 있습니다.*
+> *개발 진행 중 (`v0.6.x` Pre-1.0): 정식 `1.0.0` 출시 전까지 기능과 기본 설정이 빠르게 개선·변경될 수 있습니다.*
 
 **[Windows 최신 ZIP 다운로드](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1분 설치 · 첫 실행 가이드](docs/SETUP.md)** · **[제품 소개 페이지](https://tlwh1.github.io/SnapPlayer/)**
 
@@ -46,7 +46,7 @@ cd SnapPlayer
   - **`경량 AI 패키지 (Lite · ~6.82 GB, 4GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `TranslateGemma E2B`
   - **`표준 AI 패키지 (Standard · ~11.75 GB, 10GB+ VRAM)`**: `VoxLingua107 LID`, `Parakeet v3`, `Faster-Whisper Large-v3`, `Index-Translate 9B`, 요약용 `Qwen3-4B-Instruct`
   - 가용 VRAM이 적은 CUDA GPU에서도 **모델 관리**에서 Index-9B를 개별 설치하고 선택할 수 있습니다. 가중치 배치와 실측 범위는 [저VRAM Index-9B 가이드](docs/SETUP.md#low-vram-index-9b)를 참고하세요.
-- **UI 언어 및 시작 화면 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반**에서 UI 언어(`auto`·한국어·English·日本語)와 **시작 화면**(`플레이어 대기 화면` / `YouTube 홈`)을 선택하고, **프로그램 정보** 탭에서 앱 버전(`v0.5.5`)과 GPU/런타임 상태를 다국어로 확인합니다.
+- **UI 언어 및 시작 화면 전환 (`SnapI18n`)**: **설정(`Ctrl+,`) → 일반**에서 UI 언어(`auto`·한국어·English·日本語)와 **시작 화면**(`플레이어 대기 화면` / `YouTube 홈`)을 선택하고, **프로그램 정보** 탭에서 앱 버전(`v0.6.0`)과 GPU/런타임 상태를 다국어로 확인합니다.
 
 ---
 
@@ -74,6 +74,7 @@ cd SnapPlayer
 - **플레이어 2단 슬림 데크 · 풀화면 플로팅 사이드바 · 드래그 창 이동**:
   - 기본/와이드/풀화면 공용 2단 컨트롤 데크(재생·상태·자막·더빙·보컬제거 통합 캡슐·화질·배속·쉐도잉·`A-B` 반복·사이드바 토글)가 창 최소 폭(`1000×660`)이나 스플리터 축소 시에도 아이콘 우선순위 축소로 항상 2줄을 유지합니다.
   - 비전체화면 상태에서는 영상 본체나 빈 캔버스를 드래그해 창을 바로 옮길 수 있으며(드래그 후 클릭 재생/일시정지 오작동 방지), 미디어 바 2줄차는 `닉네임·조회수`를 최우선으로 깔끔하게 배치합니다.
+  - 자막 빠른 설정 팝오버와 전체 설정에서 **투명(0%) · 반투명(35%) · 진하게(65%)** 배경 프리셋과 불투명도 슬라이더를 실시간 양방향 조절할 수 있으며, 플레이어 옵션 팝오버 폭을 컴팩트(`312~328px`)하게 정리했습니다.
   - 풀화면에서는 우측 자막 사이드바를 플로팅 오버레이로 전환하고, 하단 컨트롤 HUD는 **마우스 움직임에만 반응**(키보드 단축키 조작 시 화면 가림 없음)하며 우측 벽 호버 사이드바와 즉시 상호 배타 전환됩니다. 유튜브 `32px` 원형 채널 아바타와 PiP 해제 재생 유지도 지원합니다.
 
 ### 2. 자막 품질 고도화 · 실시간 교정 · 포터블 백업
@@ -148,7 +149,7 @@ cd SnapPlayer
 $env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q
 Get-ChildItem -Path ui -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
-.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.5.5-win64-src.zip
+.venv\Scripts\python.exe scripts\build_dist.py --target build\SnapPlayer-dist --clean --zip build\SnapPlayer-v0.6.0-win64-src.zip
 ```
 
 ## 라이선스 및 상용 이용

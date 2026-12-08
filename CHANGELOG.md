@@ -5,32 +5,35 @@ SnapPlayer의 주요 버전별 변경 내역을 기록합니다.
 
 ---
 
-## 배포 예정 (Unreleased)
+## [0.6.0] - 2026-12-08
 
 ### 추가 · 개선 (Added & Improved)
 
 - **저VRAM Index-9B 실행**. llama.cpp가 가용 VRAM에 맞춰 GGUF 레이어를 배치하고, CPU 더빙을 사용하는 경우 번역 슬롯 수를 줄이면서 대사 문맥을 확보합니다. [전후 비교](docs/reports/index9b-low-vram-2026-12-07/report.html)
 - **영·일 첫 자막 준비**. 선택한 원음의 언어를 확인하고 ASR 모델을 로드한 뒤, VRAM과 RAM 여유가 있는 저VRAM CUDA 환경에서 번역 서버를 병렬로 준비합니다. [시작 방식 비교](docs/reports/index9b-startup-2026-12-07/report.html)
-- **탐색바 호버 미니썸네일 프리뷰 (`X-2` 카드 UI) 및 챕터 툴팁 간소화** ([`core/infra/media/storyboard_extractor.py`](core/infra/media/storyboard_extractor.py), [`core/infra/media/youtube_formats.py`](core/infra/media/youtube_formats.py), [`api/routers/media.py`](api/routers/media.py), [`ui/app.js`](ui/app.js), [`ui/index.html`](ui/index.html), [`ui/style.css`](ui/style.css)):
+- **탐색바 호버 미니썸네일 프리뷰 (`X-2` 카드 UI) 및 챕터 툴팁 간소화** ([`core/infra/media/storyboard_extractor.py`](core/infra/media/storyboard_extractor.py), [`core/infra/media/youtube_formats.py`](core/infra/media/youtube_formats.py), [`api/routers/media.py`](api/routers/media.py), [`ui/modules/seek-preview.js`](ui/modules/seek-preview.js), [`ui/app.js`](ui/app.js), [`ui/index.html`](ui/index.html), [`ui/style.css`](ui/style.css)):
   - YouTube `sb*` 스토리보드(최대 320×180 해상도 상향·SSRF 호스트 검증 프록시 `/api/media/youtube-storyboard` · 64시트 LRU RAM 캐시)와 로컬 영상 키프레임 스킵(`-skip_frame nokey`) 5×5 타일 시트(`LocalStoryboardService`, `/api/media/local-storyboard`, 최대 256MB LRU)를 `#liveHudSeekTooltip`에 통합했습니다.
   - 중복 자막 상태(`#liveHudSeekTooltipStatus`) 및 공식 챕터 라벨을 제거하고, 썸네일 우하단 시간 알약 + 중앙 정렬 구분선 1줄 챕터 푸터(AI·요약 챕터만 `AI` 말머리 배지 표시)로 개편했습니다.
 - **유튜브 공식 더빙·자막 무모달 자동 정책 및 오디오·자막 분리 전환 (`Dual Switcher`)** ([`core/domain/models.py`](core/domain/models.py), [`core/infra/repository/session_state_repo.py`](core/infra/repository/session_state_repo.py), [`api/routers/player.py`](api/routers/player.py), [`ui/modules/media-session.js`](ui/modules/media-session.js), [`ui/app.js`](ui/app.js)):
   - `SavedSessionState`·포터블 백업·API(`/api/player/sessions/{id}/audio-mode`, `/api/media/youtube/resolve`)에 마지막 사용 트랙(`audio_mode`) 저장·복원을 추가하고, `resolveYoutubeAutoTrackPlan()`으로 저장본은 즉시 이어보고 첫 재생 시 공식 더빙+자동자막이면 자막만 앱 AI 엔진으로 조합합니다.
   - 매번 모달을 띄우지 않고 6초 자동 닫힘 알림 칩(`#liveAutoPolicyChip`)으로 알리며, HUD 더빙 팝오버 3종 오디오 트랙 세그먼트(원어·유튜브 공식·앱 AI)와 `#liveSourcePopover` 자막 출처 전환을 분리 통합하고 설정(`#playerYoutubeTrackPolicy`: `auto`/`ai`/`prompt`)을 추가했습니다.
-- **개발·배포 내부 운영 규약 보완** ([`AGENTS.md`](AGENTS.md)):
-  - 사용자가 수동으로 명시 요청하기 전까지 `scripts/build_dist.py` 스테이징 빌드 및 ZIP 아카이브 자동 생성을 실행하지 않도록 명문화했습니다.
-- **유튜브 오디오 섹션 실패 캐시 & 더빙 말투·속사 음절·절 분할 최적화** ([`core/infra/media/youtube_resolver.py`](core/infra/media/youtube_resolver.py), [`core/infra/translation/register_consistency.py`](core/infra/translation/register_consistency.py), [`core/service/translation_helper.py`](core/service/translation_helper.py), [`core/service/live_player_service.py`](core/service/live_player_service.py), [`ui/tts-dubber.js`](ui/tts-dubber.js), [`ui/modules/seek-preview.js`](ui/modules/seek-preview.js), [실측 보고서](docs/reports/optimization-benchmark-2026-12-07/report.html)):
-  - `--download-sections` 빈 스트림 실패 포맷을 세션 내 기억해 병렬·시크 청크의 불필요한 `yt-dlp` 재실행을 차단했습니다.
-  - 더빙 축약 시 해체 질문(`잘 지내?`) 반말 붕괴와 합쇼체(`-ㅂ니다`) 이탈을 차단하고, 속사(`≥1.35x`) 음절 목표 보정 및 `resolveSegmentTtsText`의 `dub_text` 우선 반영을 적용했습니다.
-  - 3줄 이하 한국어 자막이 문장 종결·종속절 경계 없이 절 중간(`how an | economy`)에서 재분할·재번역되지 않도록 제한하고, `proximity`·`deadline` 플러시에도 미완결 꼬리 홀드백(비쉼표 절 `≤95자/≤4.6s`)을 적용했습니다.
-  - [`core/infra/asr/word_stitcher.py`](core/infra/asr/word_stitcher.py) `split_committed_and_holdback_words`가 청크 말미 `≥0.20s` 앞에서 종결된 문장을 전량 확정하고 미완결 절은 최대 `extended_hold_sec`(~6.2s) 내 직전 휴지·종결부터 통째 이월해 청크 경계 분절을 `10→3건`(-70%)으로 줄였습니다. (스토리보드 타일 제어는 [`ui/modules/seek-preview.js`](ui/modules/seek-preview.js)로 모듈 분리)
+- **자막 배경 불투명도 HUD·설정 동기화(`0/35/65%`) & 플레이어 옵션 팝오버 폭 슬림화** ([`ui/tokens.css`](ui/tokens.css), [`ui/style.css`](ui/style.css), [`ui/index.html`](ui/index.html), [`ui/app.js`](ui/app.js), [`ui/locales/ko.js`](ui/locales/ko.js), [`ui/locales/en.js`](ui/locales/en.js), [`ui/locales/ja.js`](ui/locales/ja.js)):
+  - 자막 박스의 `backdrop-filter` 유리 흐림 효과를 제거해 영상 가림과 합성 부담을 없애고, 기본 배경 불투명도를 `35%`로 조정했습니다.
+  - HUD 자막 설정 팝오버(`#liveHudCaptionPopover`)와 전체 설정(`#settingsModal`)에서 **투명(0%) · 반투명(35%) · 진하게(65%)** 원클릭 프리셋과 `0~100%` 슬라이더가 양방향 실시간 동기화됩니다.
+  - `.cp-caption-popover` (`328px`)를 비롯해 `.cp-tts-popover`, `.cp-speed-popover`, `.tts-mixer-popover`, `.quick-profile-popover`, `.cp-work-detail-popover` 폭을 `312~360px` 범위로 슬림화했습니다.
+- **유튜브 오디오 섹션 실패 캐시 & 더빙 말투·속사 음절·청크 경계 종결 최적화** ([`core/infra/media/youtube_resolver.py`](core/infra/media/youtube_resolver.py), [`core/infra/translation/register_consistency.py`](core/infra/translation/register_consistency.py), [`core/service/translation_helper.py`](core/service/translation_helper.py), [`core/service/live_player_service.py`](core/service/live_player_service.py), [`core/infra/asr/word_stitcher.py`](core/infra/asr/word_stitcher.py), [`ui/tts-dubber.js`](ui/tts-dubber.js), [실측 보고서](docs/reports/optimization-benchmark-2026-12-07/report.html)):
+  - `--download-sections` 빈 스트림 실패 포맷을 세션 내 기억해 병렬·시크 청크의 불필요한 `yt-dlp` 재실행을 차단하고, 더빙 축약 시 해체 질문·합쇼체 이탈 방지 및 속사(`≥1.35x`) 음절 보정을 적용했습니다.
+  - 3줄 이하 한국어 자막의 절 중간 과분할과 `proximity`/`deadline` 조기 플러시를 막고, `split_committed_and_holdback_words` 확장 홀드백(~6.2s)으로 청크 경계 분절을 `10→3건`(-70%)으로 줄였습니다.
+- **개발·배포 내부 운영 규약 및 테스트 스위트 정비** ([`AGENTS.md`](AGENTS.md), `tests/`):
+  - 사용자가 수동으로 명시 요청하기 전까지 `scripts/build_dist.py` 스테이징 빌드 및 ZIP 아카이브 자동 생성을 실행하지 않도록 명문화하고, 분산되어 있던 테스트 스위트를 도메인별 20개 파일(`14` Python + `6` Node)로 통합했습니다.
 
 ### 수정 (Fixed)
 
 - **콜드 스타트 유튜브 이어보기 실패·버튼 복귀 해결 및 고화질 2단계 승격** ([`core/infra/media/youtube_resolver.py`](core/infra/media/youtube_resolver.py), [`desktop_app.py`](desktop_app.py), [`ui/modules/channel-library.js`](ui/modules/channel-library.js), [`ui/app.js`](ui/app.js)):
-  - WebView2 `inspect`에서 초기 로딩/광고(`pending`)와 라이브 방송(`unavailable`)을 분리하고 `900ms` 클릭 디바운스 및 중복 `activate` 자폭 취소 차단을 적용했습니다.
-  - `inspect` 최대 `4.5s` 폴링 후에도 미확정 시 `fallbackPending`(`syntheticFallback`) 0s 폴백으로 전환을 이어가며, `1440p`+ 선호 시 `720p` 선컷오버 후 커밋 `1.4s` 뒤 원화질로 자동 승격합니다.
-  - `--download-sections` 빈 스트림 슬라이스 예외 시 `ensure_local_audio()` 전체 오디오 캐시로 폴백하고, 콜드 스타트 시 `refreshModelsState()`를 선행 조회합니다.
+  - WebView2 `inspect`에서 초기 로딩/광고(`pending`)와 라이브 방송(`unavailable`)을 분리하고 `900ms` 클릭 디바운스·`4.5s` 폴링/`syntheticFallback` 0s 폴백·`720p` 선컷오버 후 `1.4s` 원화질 승격 및 전체 오디오 캐시 폴백을 적용했습니다.
+- **보컬 제거 일시정지 잔류음 차단 및 도메인·고유명사·더빙 말투 품질 보정** ([`ui/modules/bgm-preserver.js`](ui/modules/bgm-preserver.js), [`core/infra/translation/terminology_ko.py`](core/infra/translation/terminology_ko.py), [`core/infra/tts/pronunciation_ko.py`](core/infra/tts/pronunciation_ko.py)):
+  - 보컬 제거 상태에서 영상 일시정지 시 WebAudio/스탠바이 보컬 노드로 원음 보컬이 미세하게 새어 나오던 잔류음을 차단했습니다.
+  - 카메라·사진 분야 고유명사(`Fujifilm`/`Fuji` 등) 및 도메인 용어·말투 보존 가드를 보완했습니다.
 
 ---
 

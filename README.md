@@ -1,6 +1,6 @@
 # SnapPlayer
 
-**v0.5.5 · Created by SnapSketch** · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
+**v0.6.0 · Created by SnapSketch** · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
 
 [![SnapPlayer CI](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/tlwh1/SnapPlayer/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/tlwh1/SnapPlayer?label=Download%20ZIP)](https://github.com/tlwh1/SnapPlayer/releases/latest)
@@ -11,7 +11,7 @@
 
 > **Watch English, Japanese, and multilingual videos with dual AI subtitles, click any line in the feed to jump or edit translations live, and turn on Korean AI dubbing with background-music preservation — running locally on your Windows PC.**
 >
-> *Active Preview (`v0.5.x`): SnapPlayer is under active pre-1.0 development. Features, defaults, and model presets continue to evolve.*
+> *Active Preview (`v0.6.x`): SnapPlayer is under active pre-1.0 development. Features, defaults, and model presets continue to evolve.*
 
 **[Download Windows ZIP (Latest Release)](https://github.com/tlwh1/SnapPlayer/releases/latest)** · **[1-Minute Setup Guide](docs/SETUP.md)** · **[Product Page](https://tlwh1.github.io/SnapPlayer/)**
 
@@ -25,7 +25,7 @@
 
 Most tools stop at exporting a static `.srt` file. **SnapPlayer keeps watching, fixing, listening, and exporting in one desktop window:**
 
-- **Watch & Navigate by Sentence**: Bilingual/monolingual subtitle overlays (`C` / `B`), unified 2-row responsive player deck (stays strictly 2 rows down to minimum window width with prioritized channel metadata), window drag-to-move directly from the video or empty canvas outside fullscreen, mouse-only fullscreen HUD reveal (keyboard shortcuts stay unobtrusive), floating fullscreen sidebar, middle-click fullscreen toggle, `A-B` shadowing loops (`[`/`]`/`N`), `Z`/`X`/`S` speed hotkeys, and persistent chapter timelines.
+- **Watch & Navigate by Sentence**: Bilingual/monolingual subtitle overlays (`C` / `B`) with synced HUD & Settings background opacity (`0% Clear / 35% Soft / 65% Dark` presets + fine slider) and compact player popovers, unified 2-row responsive player deck (stays strictly 2 rows down to minimum window width with prioritized channel metadata), window drag-to-move directly from the video or empty canvas outside fullscreen, mouse-only fullscreen HUD reveal (keyboard shortcuts stay unobtrusive), floating fullscreen sidebar, middle-click fullscreen toggle, `A-B` shadowing loops (`[`/`]`/`N`), `Z`/`X`/`S` speed hotkeys, and persistent chapter timelines.
 - **Edit Inline While Watching**: Fix a mistranslation or speaker tag right in the transcript panel with domain-aware terminology (astronomy, science, camera gear), Whisper split-token repair, mixed-script BPE bleed guards, and live cache sanitization. Edits save immediately to SQLite plus a portable `.substream.json` sidecar next to your video. Use **More → Export** to save `.srt` or `.smi` subtitles or mux them into an `.mp4`/`.mkv` without re-encoding.
 - **Listen with AI Dubbing + Original BGM**: Turn on local Korean TTS dubbing (`Supertonic-3` CPU ONNX, `Edge-TTS`, `Qwen3-TTS`, or `IndexTTS 2.5`) backed by always-on adaptive buffer stabilization, closed-loop slot compression, WSOLA isochronous timing, alphanumeric designation spelling (`184JF` → Korean letter reading), and real-time WebAudio / `HTDemucs v4` BGM preservation.
 - **Extract Hard-Coded Subtitles (30fps OCR)**: Turn burned-in video subtitles into dual-language `.smi` (`KRCC`+`ENCC`) or `.srt` tracks using local `RapidOCR` or a VLM endpoint.
@@ -106,7 +106,7 @@ Model weights, SQLite caches, WebView2 browser profile (`data/webview_profile/`)
 | Document | Audience | Summary |
 | :--- | :--- | :--- |
 | [Windows Setup Guide](docs/SETUP.md) | Users · Developers | Prerequisites, ZIP & manual install, first-run model bundles, inline YouTube Home, `--refresh` workflow |
-| [Changelog](CHANGELOG.md) | All | Version history and release notes (`v0.5.5`) |
+| [Changelog](CHANGELOG.md) | All | Version history and release notes (`v0.6.0`) |
 | [Third-Party Notices](THIRD_PARTY_NOTICES.md) | Legal · Distribution | Licenses for bundled assets in `ui/vendor/` and upstream runtime components |
 | [Architecture Guide](https://github.com/tlwh1/SnapPlayer/blob/main/docs/ARCHITECTURE.md) | Contributors · Architects | 5-layer architecture, End-to-End AI pipeline, ABC extension contracts, VRAM budget matrix |
 | [Maintenance Handbook](https://github.com/tlwh1/SnapPlayer/blob/main/docs/MAINTENANCE.md) | Maintainers | Quality rules, option checklist, cross-locale/offline CI guards, troubleshooting |

@@ -56,7 +56,7 @@
 ```powershell
 $env:HF_HUB_OFFLINE = '1'
 .venv\Scripts\python.exe scripts\translation_quality_audit.py --output build\quality-maintenance\baseline.json
-.venv\Scripts\python.exe -m pytest -q tests/test_auto_asr_routing.py tests/test_translation_helper.py tests/test_translation_quantities.py tests/test_quality_gate_and_auto_glossary.py tests/test_independent_review.py tests/test_tts_dubbing.py tests/test_isochronous_dubbing.py
+.venv\Scripts\python.exe -m pytest -q tests/test_asr_routing_and_engines.py tests/test_translation_orchestration.py tests/test_translation_terminology_and_domain.py tests/test_tts_and_dubbing_pipeline.py
 node --test tests/test_dubbing_timing.cjs
 ```
 
@@ -88,11 +88,11 @@ node --test tests/test_dubbing_timing.cjs
 ```powershell
 $env:HF_HUB_OFFLINE = '1'
 $startupChecks = @(
-  'tests/test_auto_asr_routing.py::test_confident_selected_audio_overrides_incorrect_video_language'
-  'tests/test_phase3_gpu_lifecycle.py::test_low_vram_warmup_after_asr_requires_headroom_and_never_spawns_cpu'
-  'tests/test_llama_cpp_adapter.py::test_llama_cpp_startup_only_retries_memory_errors_on_cpu'
-  'tests/test_llama_cpp_adapter.py::test_llama_cpp_first_wave_uses_negotiated_slot_count'
-  'tests/test_tts_dubbing.py::test_cpu_tts_profile_maximizes_gpu_parallel_slots_without_hybrid_throttle'
+  'tests/test_asr_routing_and_engines.py::test_confident_selected_audio_overrides_incorrect_video_language'
+  'tests/test_server_api_and_runtime.py::test_low_vram_warmup_after_asr_requires_headroom_and_never_spawns_cpu'
+  'tests/test_translation_register_and_multilingual.py::test_llama_cpp_startup_only_retries_memory_errors_on_cpu'
+  'tests/test_translation_register_and_multilingual.py::test_llama_cpp_first_wave_uses_negotiated_slot_count'
+  'tests/test_tts_and_dubbing_pipeline.py::test_cpu_tts_profile_maximizes_gpu_parallel_slots_without_hybrid_throttle'
 )
 .venv\Scripts\python.exe -m pytest -q @startupChecks
 node --test tests/test_dubbing_timing.cjs
