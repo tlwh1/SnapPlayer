@@ -1606,16 +1606,25 @@ select:focus {
 }
 
 @container video-stage (max-width: 680px) {
-  #livePlayerHud :is(.cp-controls-row, .cp-controls-right) {
-    gap: 3px;
+  #livePlayerHud {
+    padding-inline: 8px;
+  }
+
+  #livePlayerHud :is(.cp-controls-row, .cp-controls-left, .cp-controls-right) {
+    gap: 2px;
   }
 
   #livePlayerHud .cp-time {
-    padding-left: 2px;
+    padding-left: 1px;
+  }
+
+  #livePlayerHud .cp-work-status-wrap #liveStatusPill {
+    padding-inline: 4px;
+    min-width: 20px;
   }
 
   #livePlayerHud .cp-quality-readout {
-    padding-inline: 5px;
+    padding-inline: 4px;
     font-size: 11px;
   }
 
@@ -1629,8 +1638,14 @@ select:focus {
   }
 
   #liveHudTtsBtn {
-    padding: 0 6px;
-    gap: 4px;
+    padding: 0 5px;
+    gap: 3px;
+  }
+
+  #livePlayerHud .cp-tts-split .live-bgm-chip {
+    min-width: 22px;
+    padding: 0 3px;
+    gap: 2px;
   }
 
   .cp-tts-toggle-btn .cp-tts-ico {
@@ -1647,8 +1662,8 @@ select:focus {
   }
 
   #livePlayerHud #liveHudSpeedBtn {
-    min-width: 36px;
-    padding: 0 5px;
+    min-width: 34px;
+    padding: 0 4px;
     font-size: 11px;
   }
 
