@@ -1605,7 +1605,7 @@ select:focus {
   }
 }
 
-@container video-stage (max-width: 680px) {
+@container video-stage (max-width: 700px) {
   #livePlayerHud {
     padding-inline: 8px;
   }
