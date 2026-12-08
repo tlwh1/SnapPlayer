@@ -1322,8 +1322,8 @@ select:focus {
   left: 12px;
   bottom: 84px;
   z-index: 2147483647;
-  min-width: 280px;
-  max-width: min(440px, 72vw);
+  min-width: 268px;
+  max-width: min(360px, 72vw);
   padding: 10px 12px;
   border-radius: var(--r-lg);
   border: 1px solid var(--line-2);
@@ -2085,7 +2085,10 @@ select:focus {
   right: auto;
   bottom: auto;
   z-index: 2147483647;
-  min-width: 256px;
+  width: min(328px, calc(100vw - 24px));
+  min-width: 280px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
   padding: 10px 11px;
   border-radius: var(--r-lg);
   border: 1px solid var(--line-2);
@@ -2095,6 +2098,47 @@ select:focus {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.cp-caption-popover .cp-caption-help {
+  margin: 0;
+  white-space: normal;
+  line-height: 1.42;
+  word-break: keep-all;
+}
+
+.cp-caption-bg-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--gray-800);
+  background: rgb(var(--gray-950-rgb) / 0.62);
+}
+
+.cp-caption-bg-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.cp-caption-bg-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.cp-caption-bg-slider-row .cp-caption-pop-label {
+  min-width: 72px;
+  font-size: 11px;
+}
+
+.cp-caption-bg-slider-row .sub-bg-opacity-slider {
+  flex: 1;
+  width: auto;
+  min-width: 0;
 }
 
 .cp-caption-pop-row {
@@ -2225,8 +2269,8 @@ select:focus {
 }
 
 .cp-tts-popover {
-  min-width: 318px;
-  width: min(348px, calc(100vw - 24px));
+  min-width: 296px;
+  width: min(324px, calc(100vw - 24px));
 }
 
 .cp-pop-head-row {
@@ -2266,7 +2310,8 @@ select:focus {
 }
 
 .cp-speed-popover {
-  min-width: 304px;
+  min-width: 288px;
+  width: min(312px, calc(100vw - 24px));
 }
 
 .cp-speed-title-wrap {
@@ -2640,6 +2685,11 @@ html[data-sub-font="maruburi"] { --sub-font-family: var(--sub-font-maruburi); }
   border-radius: var(--sub-bg-radius, 6px);
   padding: 0.18em 0.5em;
   overflow-wrap: anywhere;
+}
+
+html[data-sub-bg-blur="0"] .subtitle-language-block {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .subtitle-overlay.is-dragging {
@@ -8955,7 +9005,7 @@ button.speaker-badge:hover,
 }
 
 .quick-profile-popover {
-  width: 348px;
+  width: min(328px, 92vw);
   max-width: 92vw;
   padding: 10px 11px;
   display: flex;
@@ -11593,7 +11643,7 @@ body:not(.desktop-app) .player-grid.is-stacked .live-summary-wrap {
 .tts-mixer-popover {
   position: fixed;
   z-index: 2147483647;
-  width: min(334px, calc(100vw - 24px));
+  width: min(324px, calc(100vw - 24px));
   max-height: calc(100vh - 24px);
   overflow-y: auto;
   background: rgb(var(--gray-900-rgb) / 0.97);

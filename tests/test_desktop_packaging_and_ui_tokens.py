@@ -2259,9 +2259,25 @@ def test_bundled_subtitle_fonts_and_violet_ai_summary_theme_contract() -> None:
         assert token_name in tokens_css
 
     index_html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+    style_css = (UI_DIR / "style.css").read_text(encoding="utf-8")
     assert 'id="liveHudSubFontSelect"' in index_html
     for font_key in ("pretendard", "nanum_square_neo", "suite", "suit", "maruburi"):
         assert f'data-sub-font="{font_key}"' in index_html
+
+    for elem_id in ("liveHudSubBgOpacity", "liveHudSubBgBlur", "playerSubBgOpacity", "playerSubBgBlur"):
+        assert f'id="{elem_id}"' in index_html
+    for preset in ("clear", "dark", "glass"):
+        assert f'data-sub-bg-preset="{preset}"' in index_html
+    assert 'html[data-sub-bg-blur="0"] .subtitle-language-block' in style_css
+    for popover_sel in (
+        r"\.cp-caption-popover\s*\{[^}]*width:\s*min\(328px",
+        r"\.cp-tts-popover\s*\{[^}]*width:\s*min\(324px",
+        r"\.cp-speed-popover\s*\{[^}]*width:\s*min\(312px",
+        r"\.tts-mixer-popover\s*\{[^}]*width:\s*min\(324px",
+        r"\.quick-profile-popover\s*\{[^}]*width:\s*min\(328px",
+    ):
+        assert re.search(popover_sel, style_css, flags=re.S), f"Compact popover width rule missing: {popover_sel}"
+
 
     style_css = (UI_DIR / "style.css").read_text(encoding="utf-8")
     assert ".chapter-control-wrap.is-official-chapters" in style_css

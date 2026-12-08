@@ -4281,6 +4281,13 @@ function applySummaryToolbarSelectChange(selectedValue) {
 
 const DEFAULT_SUBTITLE_TRANSLATED_COLOR = "#fde68a";
 const DEFAULT_SUBTITLE_BG_OPACITY = 50;
+const DEFAULT_SUBTITLE_BG_BLUR = 30;
+const SUBTITLE_BG_MAX_BLUR_PX = 20;
+const SUBTITLE_BG_PRESETS = {
+  clear: { opacity: 0, blur: 0 },
+  dark: { opacity: 65, blur: 0 },
+  glass: { opacity: 50, blur: 70 },
+};
 const DEFAULT_SUBTITLE_OUTLINE = "none";
 const DEFAULT_SUBTITLE_FONT = "suite";
 
@@ -4300,6 +4307,17 @@ function normalizeSubtitleHexColor(rawColor) {
 function normalizeSubtitleBgOpacity(rawOpacity) {
   const opacity = Number(rawOpacity ?? DEFAULT_SUBTITLE_BG_OPACITY);
   return Number.isFinite(opacity) ? Math.max(0, Math.min(100, Math.round(opacity))) : DEFAULT_SUBTITLE_BG_OPACITY;
+}
+
+function normalizeSubtitleBgBlur(rawBlur) {
+  const blur = Number(rawBlur ?? DEFAULT_SUBTITLE_BG_BLUR);
+  return Number.isFinite(blur) ? Math.max(0, Math.min(100, Math.round(blur))) : DEFAULT_SUBTITLE_BG_BLUR;
+}
+
+function formatSubtitleBgBlurPx(blurPct) {
+  const normalized = normalizeSubtitleBgBlur(blurPct);
+  const px = Math.round(((normalized / 100) * SUBTITLE_BG_MAX_BLUR_PX) * 10) / 10;
+  return `${px}px`;
 }
 
 function normalizeSubtitleOutline(rawOutline) {
@@ -4328,16 +4346,37 @@ function applySubtitleFontSetting(fontKey = null) {
   });
 }
 
-function applySubtitleStyleSettings(bgOpacity = null, outlineStyle = null) {
+function applySubtitleStyleSettings(bgOpacity = null, outlineStyle = null, bgBlur = null) {
   const slider = el("playerSubBgOpacity");
-  const opacity = normalizeSubtitleBgOpacity(bgOpacity ?? slider?.value);
+  const hudOpacitySlider = el("liveHudSubBgOpacity");
+  const blurSlider = el("playerSubBgBlur");
+  const hudBlurSlider = el("liveHudSubBgBlur");
+  const opacity = normalizeSubtitleBgOpacity(bgOpacity ?? slider?.value ?? hudOpacitySlider?.value);
+  const blur = normalizeSubtitleBgBlur(bgBlur ?? blurSlider?.value ?? hudBlurSlider?.value);
   const resolvedOutline = normalizeSubtitleOutline(outlineStyle ?? document.documentElement.dataset.subOutline);
   document.documentElement.style.setProperty("--sub-bg-opacity", String(opacity / 100));
+  document.documentElement.style.setProperty("--sub-bg-blur", formatSubtitleBgBlurPx(blur));
+  document.documentElement.dataset.subBgBlur = String(blur);
   document.documentElement.dataset.subOutline = resolvedOutline;
 
   if (slider) slider.value = String(opacity);
+  if (hudOpacitySlider) hudOpacitySlider.value = String(opacity);
+  if (blurSlider) blurSlider.value = String(blur);
+  if (hudBlurSlider) hudBlurSlider.value = String(blur);
   const opacityLabel = el("playerSubBgOpacityValue");
   if (opacityLabel) opacityLabel.textContent = `${opacity}%`;
+  const hudOpacityLabel = el("liveHudSubBgOpacityValue");
+  if (hudOpacityLabel) hudOpacityLabel.textContent = `${opacity}%`;
+  const blurLabel = el("playerSubBgBlurValue");
+  if (blurLabel) blurLabel.textContent = `${blur}%`;
+  const hudBlurLabel = el("liveHudSubBgBlurValue");
+  if (hudBlurLabel) hudBlurLabel.textContent = `${blur}%`;
+  document.querySelectorAll(".sub-style-chip[data-sub-bg-preset]").forEach((btn) => {
+    const preset = SUBTITLE_BG_PRESETS[btn.dataset.subBgPreset];
+    const active = Boolean(preset && preset.opacity === opacity && preset.blur === blur);
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
   document.querySelectorAll(".sub-style-chip[data-sub-outline]").forEach((btn) => {
     const active = btn.dataset.subOutline === resolvedOutline;
     btn.classList.toggle("is-active", active);
@@ -4347,7 +4386,12 @@ function applySubtitleStyleSettings(bgOpacity = null, outlineStyle = null) {
 
 function applyPlayerDisplaySettings(saved) {
   const legacyOpacity = saved.subBgStyle === "clear" ? 0 : DEFAULT_SUBTITLE_BG_OPACITY;
-  applySubtitleStyleSettings(saved.subBgOpacity ?? legacyOpacity, saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE);
+  const legacyBlur = saved.subBgStyle === "clear" ? 0 : DEFAULT_SUBTITLE_BG_BLUR;
+  applySubtitleStyleSettings(
+    saved.subBgOpacity ?? legacyOpacity,
+    saved.subOutlineStyle || DEFAULT_SUBTITLE_OUTLINE,
+    saved.subBgBlur ?? legacyBlur
+  );
   applySubtitleFontSetting(saved.subFont || DEFAULT_SUBTITLE_FONT);
   const showBgmStatus = el("settingsShowBgmStatusChip");
   if (showBgmStatus) showBgmStatus.checked = saved.showBgmStatusChip !== false;
@@ -4405,6 +4449,7 @@ function savePlayerSettings() {
       subTranslatedColor: normalizeSubtitleHexColor(el("playerSubColorPicker")?.value),
       subColorBilingualOnly: Boolean(el("playerSubColorBilingualOnly")?.checked ?? true),
       subBgOpacity: normalizeSubtitleBgOpacity(el("playerSubBgOpacity")?.value),
+      subBgBlur: normalizeSubtitleBgBlur(el("playerSubBgBlur")?.value),
       subOutlineStyle: normalizeSubtitleOutline(document.documentElement.dataset.subOutline),
       subFont: normalizeSubtitleFont(document.documentElement.dataset.subFont),
       showBgmStatusChip: el("settingsShowBgmStatusChip")?.checked ?? true,
@@ -14160,9 +14205,27 @@ el("playerSubColorBilingualOnly")?.addEventListener("change", () => {
   applySubtitleColorSettings(null, Boolean(el("playerSubColorBilingualOnly")?.checked ?? true));
   savePlayerSettings();
 });
-el("playerSubBgOpacity")?.addEventListener("input", (e) => {
-  applySubtitleStyleSettings(e.target.value);
+const handleSubtitleBgOpacityInput = (e) => {
+  applySubtitleStyleSettings(e?.target?.value ?? null);
   savePlayerSettings();
+};
+el("playerSubBgOpacity")?.addEventListener("input", handleSubtitleBgOpacityInput);
+el("liveHudSubBgOpacity")?.addEventListener("input", handleSubtitleBgOpacityInput);
+
+const handleSubtitleBgBlurInput = (e) => {
+  applySubtitleStyleSettings(null, null, e?.target?.value ?? null);
+  savePlayerSettings();
+};
+el("playerSubBgBlur")?.addEventListener("input", handleSubtitleBgBlurInput);
+el("liveHudSubBgBlur")?.addEventListener("input", handleSubtitleBgBlurInput);
+
+document.querySelectorAll(".sub-style-chip[data-sub-bg-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const preset = SUBTITLE_BG_PRESETS[btn.dataset.subBgPreset];
+    if (!preset) return;
+    applySubtitleStyleSettings(preset.opacity, null, preset.blur);
+    savePlayerSettings();
+  });
 });
 el("settingsShowBgmStatusChip")?.addEventListener("change", () => {
   syncPreserveBgmControls();
