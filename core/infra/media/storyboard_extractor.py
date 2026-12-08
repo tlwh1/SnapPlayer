@@ -233,30 +233,46 @@ class LocalStoryboardService:
             f"scale={_DEFAULT_CELL_WIDTH}:{_DEFAULT_CELL_HEIGHT}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
             f"setsar=1,tile={_DEFAULT_COLS}x{_DEFAULT_ROWS}:padding=0:margin=0"
         )
-        cmd = [self._ffmpeg_bin, "-y", "-nostdin", "-v", "error"]
-        if skip_non_key:
-            cmd.extend(["-skip_frame", "nokey"])
-        cmd.extend([
-            "-protocol_whitelist", "file",
-            "-i", str(path),
-            "-map", "0:V:0",
-            "-an", "-sn", "-dn",
-            "-threads", "2",
-            "-vf", vf,
-            "-start_number", "0",
-            "-vsync", "vfr",
-            "-q:v", "5",
-            "-pix_fmt", "yuvj420p",
-            str(out_pattern),
-        ])
+
+        def _build_cmd(sync_flag: str) -> list[str]:
+            cmd = [self._ffmpeg_bin, "-y", "-nostdin", "-v", "error"]
+            if skip_non_key:
+                cmd.extend(["-skip_frame", "nokey"])
+            cmd.extend([
+                "-protocol_whitelist", "file",
+                "-i", str(path),
+                "-map", "0:V:0",
+                "-an", "-sn", "-dn",
+                "-threads", "2",
+                "-vf", vf,
+                "-start_number", "0",
+                sync_flag, "vfr",
+                "-q:v", "5",
+                str(out_pattern),
+            ])
+            return cmd
+
         try:
             proc = subprocess.run(
-                cmd,
+                _build_cmd("-fps_mode"),
                 capture_output=True,
                 timeout=self._timeout_sec,
                 check=False,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            if proc.returncode != 0:
+                err_txt = (proc.stderr or b"").decode("utf-8", errors="replace")
+                if "fps_mode" in err_txt and "unrecognized" in err_txt.lower():
+                    proc = subprocess.run(
+                        _build_cmd("-vsync"),
+                        capture_output=True,
+                        timeout=self._timeout_sec,
+                        check=False,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    err_txt = (proc.stderr or b"").decode("utf-8", errors="replace")
+                if proc.returncode != 0:
+                    logger.debug("로컬 스토리보드 ffmpeg 실패(%s, rc=%s): %s", path.name, proc.returncode, err_txt.strip())
             return proc.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False

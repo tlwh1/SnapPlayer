@@ -1190,7 +1190,7 @@
     "quick.btnTitleDetected": "言語 · 口調 · AI吹き替え設定 (検出: {detail})",
     "quick.chipDefault": "翻訳設定",
     "quick.dialogLabel": "言語 · 口調 · 吹き替え クイック設定",
-    "quick.dubShort": "吹き替え",
+    "quick.dubShort": "吹替",
     "quick.dubTitle": "AI 音声吹き替え",
     "quick.openAdvanced": "詳細 · モデル…",
     "quick.openSettings": "字幕·吹き替え設定…",

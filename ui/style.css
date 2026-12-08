@@ -1606,6 +1606,19 @@ select:focus {
 }
 
 @container video-stage (max-width: 680px) {
+  #livePlayerHud :is(.cp-controls-row, .cp-controls-right) {
+    gap: 3px;
+  }
+
+  #livePlayerHud .cp-time {
+    padding-left: 2px;
+  }
+
+  #livePlayerHud .cp-quality-readout {
+    padding-inline: 5px;
+    font-size: 11px;
+  }
+
   #liveHudCaptionBtn {
     min-width: 0;
     padding: 0 6px;

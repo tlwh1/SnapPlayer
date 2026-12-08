@@ -525,6 +525,68 @@ async function run() {
           narrowDeckMetrics.push(metrics);
         }
       }
+      const prevLang = await cdp.eval(`window.SnapI18n?.getLanguage?.() || "auto"`);
+      await cdp.eval(`window.SnapI18n?.setLanguage?.("en")`);
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1260, height: 760, deviceScaleFactor: 1, mobile: false,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      const enDenseMetrics = await cdp.eval(`(() => {
+        const media = {
+          liveVideoPath: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          liveMediaMeta: { uploader: "Mads Peter Iversen Photography", view_count: 125000,
+            upload_date: "20260115", active_quality: "1080p60", duration_sec: 4865 },
+          ytQualities: [{ id: "720p", height: 720 }, { id: "1080p60", height: 1080 }],
+          ytActiveQuality: "1080p60",
+        };
+        const previousMedia = Object.fromEntries(Object.keys(media).map(key => [key, state[key]]));
+        const grid = el("playerGrid");
+        const previousWide = state.playerWideMode;
+        const previousDesktop = document.body.classList.contains("desktop-app");
+        const previousWidth = grid.style.getPropertyValue("--transcript-width");
+        const time = el("liveHudTime");
+        const current = time.querySelector(".cp-time-cur");
+        const total = time.querySelector(".cp-time-total");
+        const fixtureIds = ["liveWorkProgressWrap", "liveWorkMetaBox", "liveBgmStatusChip", "liveChapterWrap",
+          "liveShadowBadge", "liveLoopClearBtn", "liveLoopBadge", "resumeInYoutubeBtn"];
+        const classes = fixtureIds.map(id => [el(id), el(id).className]);
+        const originalTime = [current.textContent, total.textContent];
+        const bgm = el("liveBgmStatusChip");
+        const wasDisabled = bgm.disabled;
+        try {
+          Object.assign(state, media);
+          document.body.classList.add("desktop-app");
+          setPlayerWideMode(false, { persist: false, focusScroll: false });
+          grid.style.setProperty("--transcript-width", "45%");
+          for (const [node] of classes) node.classList.remove("hidden", "is-idle", "is-completed");
+          bgm.disabled = false;
+          el("liveWorkPercent").textContent = "73%";
+          current.textContent = "1:07:42";
+          total.textContent = " / 1:21:05";
+          syncYouTubeQualityUI("1080p60");
+          const row = el("liveStageActions");
+          const stage = el("liveVideoStage").getBoundingClientRect();
+          const fsRect = el("liveInlineFullscreenBtn").getBoundingClientRect();
+          return {
+            stage: Math.round(stage.width),
+            rowOverflow: row.scrollWidth - row.clientWidth,
+            fsClipped: fsRect.width <= 0 || fsRect.right > stage.right + 1,
+          };
+        } finally {
+          Object.assign(state, previousMedia);
+          document.body.classList.toggle("desktop-app", previousDesktop);
+          for (const [node, className] of classes) node.className = className;
+          bgm.disabled = wasDisabled;
+          [current.textContent, total.textContent] = originalTime;
+          setPlayerWideMode(previousWide, { persist: false, focusScroll: false });
+          grid.style.setProperty("--transcript-width", previousWidth);
+          syncYouTubeQualityUI();
+        }
+      })()`);
+      await cdp.eval(`window.SnapI18n?.setLanguage?.(${JSON.stringify("auto")}); if (${JSON.stringify(prevLang)} && ${JSON.stringify(prevLang)} !== "auto") window.SnapI18n?.setLanguage?.(${JSON.stringify(prevLang)});`);
+      if (enDenseMetrics.fsClipped || enDenseMetrics.rowOverflow > 1) {
+        throw new Error(`Dense English YouTube deck at 1260px: ${JSON.stringify(enDenseMetrics)}`);
+      }
     } finally {
       await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
     }

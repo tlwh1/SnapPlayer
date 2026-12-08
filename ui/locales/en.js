@@ -1190,7 +1190,7 @@
     "quick.btnTitleDetected": "Quick Language · Register · AI Dubbing (Detected: {detail})",
     "quick.chipDefault": "Translation settings",
     "quick.dialogLabel": "Quick Language, Register, and Dubbing Settings",
-    "quick.dubShort": "Dubbing",
+    "quick.dubShort": "Dub",
     "quick.dubTitle": "AI Voice Dubbing",
     "quick.openAdvanced": "Advanced · Models…",
     "quick.openSettings": "Subtitles & Dubbing…",
