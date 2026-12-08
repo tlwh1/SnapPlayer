@@ -3753,7 +3753,7 @@ test("좁은 폭 축소용 span(.cp-time-cur/.cp-cc-mode) 존재 시 JS 갱신�
   assert.ok(html.includes('class="ui-ico pause-end-ico"'));
   assert.ok(html.includes('class="cp-cc-mode"'));
   assert.ok(css.includes("@container video-stage (max-width: 780px)"));
-  assert.ok(css.includes("@container video-stage (max-width: 680px)"));
+  assert.ok(css.includes("@container video-stage (max-width: 700px)"));
   assert.ok(css.includes("@container video-stage (max-width: 600px)"));
   assert.equal(css.includes("order: -1;\n    flex: 1 0 100%;"), false);
 
