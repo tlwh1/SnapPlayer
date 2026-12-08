@@ -89,8 +89,8 @@ flowchart LR
    - [`ui/app.js`](../ui/app.js): `savePlayerSettings()`, `loadSavedPlayerSettings()`, `resetPlayerSettingsBtn`, `startLiveSession()` 요청 본문, `openReprocessModal` / `confirmReprocessModalBtn` 동기화, 이벤트 리스너
    - [`ui/modules/batch-studio.js`](../ui/modules/batch-studio.js): `buildBatchJobPayload()` (`forcePassthrough` 분기 포함)
 5. **계약 & 회귀 테스트**:
-   - [`tests/test_server_api.py`](../tests/test_server_api.py): API 스키마/옵션 전달 및 HTML/JS ID 계약 검증
-   - [`tests/test_batch_studio_mode.cjs`](../tests/test_batch_studio_mode.cjs) 및 [`tests/test_ui_live_work.cjs`](../tests/test_ui_live_work.cjs): 프론트엔드 페이로드 및 상태 검증
+   - [`tests/test_server_api_and_runtime.py`](../tests/test_server_api_and_runtime.py): API 스키마/옵션 전달 및 HTML/JS ID 계약 검증
+   - [`tests/test_ui_workspace_and_i18n.cjs`](../tests/test_ui_workspace_and_i18n.cjs) 및 [`tests/test_ui_live_work.cjs`](../tests/test_ui_live_work.cjs): 프론트엔드 페이로드 및 상태 검증
 
 ---
 
@@ -141,7 +141,7 @@ flowchart LR
 - **광고 차단 프로그램이 허용되지 않는다는 경고창**이 뜨면 영상 URL, 로그인 여부, 첫 진입·추천 영상 클릭 등 진입 경로와 경고가 뜬 시점을 기록합니다. 같은 WebView2에서 같은 영상의 **필터 ON / 필터 OFF**를 비교하고, 수정 확인은 **필터 ON**에서 진행합니다. Chrome용 AdGuard는 내장 WebView2에 자동으로 적용되지 않습니다.
 - 경고 조사에서는 광고 요소 숨김이 `ytd-app`·`ytm-app` 내부에 한정되고, 일반 `JSON.parse()` 호출과 재생 경로 밖의 응답이 보존되는지 확인합니다. 광고 필드 제거는 확인된 플레이어 데이터와 재생 응답에 적용합니다. `Request` 객체는 브라우저의 URL 접근자로 재생 요청 여부를 판별합니다. [SnapPlayer 필터 코드](../desktop_app.py) · [AdGuard의 YouTube 예외 규칙](https://github.com/AdguardTeam/AdguardFilters/blob/master/BaseFilter/sections/antiadblock.txt#L6452-L6455) · [YouTube 감지 동작 공개 분석](https://gist.github.com/insin/5e462777544270adcc469dfcc0c013c6)
 - **첫 재생까지 2~4초 버퍼링 또는 ‘동영상 끊김 현상이 발생하나요?’ 알림**이 있으면 첫 `videoplayback` 응답과 `installSabrDelayRecovery`를 확인합니다. 팝업의 발생 여부와 본영상 시작 시간은 각각 측정합니다. [SnapPlayer 재생 복구 코드](../desktop_app.py)
-- `desktop_app.py`를 수정한 뒤 `start_snapplayer.bat --restart`로 자식 WebView2에 문서 스크립트를 다시 등록합니다. `node --test tests/test_channel_library_ui.cjs`와 `.venv\Scripts\python.exe -m pytest -q tests/test_desktop_app.py -k youtube`로 회귀를 확인합니다.
+- `desktop_app.py`를 수정한 뒤 `start_snapplayer.bat --restart`로 자식 WebView2에 문서 스크립트를 다시 등록합니다. `node --test tests/test_channel_library_ui.cjs`와 `.venv\Scripts\python.exe -m pytest -q tests/test_desktop_packaging_and_ui_tokens.py -k youtube`로 회귀를 확인합니다.
 - **2026-12-06 비교 결과.** 임시 Edge 프로필의 합성 페이지에서 수정 후에는 페이지 바깥의 검사 요소와 일반·합성 JSON이 보존됐습니다. **필터 ON**에서 앱 내부 광고 요소는 숨겨졌고, 합성 재생 응답의 광고 필드는 제거되면서 스트림과 자막 정보는 유지됐습니다. JavaScript 188건과 YouTube 데스크톱 Python 검사 11건이 통과했습니다. 사용자에게 경고가 뜬 실제 YouTube 세션에서의 재확인은 남아 있습니다.
 
 ---
@@ -151,8 +151,8 @@ flowchart LR
 코드 변경 후 아래 전체 검증 통과를 기준으로 커밋합니다. (GitHub Actions [`SnapPlayer CI`](../.github/workflows/ci.yml) 게이트와 동일)
 
 ```powershell
-# 1. 차세대 1~4순위 파이프라인 · 스토리보드 · 핵심 품질 · API 회귀 테스트
-.venv\Scripts\python.exe -m pytest -q tests/test_vocal_separation.py tests/test_nextgen_asr_and_sortformer.py tests/test_visual_context.py tests/test_isochronous_dubbing.py tests/test_register_consistency.py tests/test_summary_timeline.py tests/test_storyboard.py tests/test_storage_cache_reset.py tests/test_server_api.py tests/test_quality_gate_and_auto_glossary.py
+# 1. 차세대 파이프라인 · 스토리보드 · 핵심 품질 · API 회귀 테스트
+.venv\Scripts\python.exe -m pytest -q tests/test_vocal_separation.py tests/test_asr_routing_and_engines.py tests/test_tts_and_dubbing_pipeline.py tests/test_translation_register_and_multilingual.py tests/test_summary_timeline.py tests/test_youtube_and_streaming.py tests/test_storage_models_and_regressions.py tests/test_server_api_and_runtime.py tests/test_translation_orchestration.py
 
 # 2. Python 전체 회귀 테스트 (CI 오프라인 환경 시뮬레이션)
 $env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q

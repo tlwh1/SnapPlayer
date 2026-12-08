@@ -4573,6 +4573,1056 @@ test("seekbar thumbnail preview slices sprite coordinates across YouTube sheets 
   assert.match(thumb.style.backgroundImage, /local-storyboard-sheet\?key=0123456789abcdef&sheet=0/);
 });
 
+// ── 병합 섹션: test_overlay_speaker.cjs ──
+(() => {
+const test = require("node:test");
+const assert = require("node:assert/strict");
 
+const overlaySpk = require("../ui/overlay-speaker.js");
 
+test("shouldShowOverlaySpeakerPrefix는 AI 더빙 남·여 자동 매칭(auto) + 남·여 혼재 시에만 표시한다", () => {
+  const mixedSegs = [
+    { index: 1, speaker: "S1", speaker_gender: "male" },
+    { index: 2, speaker: "S2", speaker_gender: "female" },
+  ];
+  const singleGenderSegs = [
+    { index: 1, speaker: "S1", speaker_gender: "male" },
+    { index: 2, speaker: "S3", speaker_gender: "male" },
+  ];
 
+  // 동일 성별만 있는 영상은 자동 더빙이어도 오버레이 접두 생략
+  assert.equal(
+    overlaySpk.shouldShowOverlaySpeakerPrefix({
+      segments: singleGenderSegs,
+      ttsEnabled: true,
+      ttsVoiceId: "auto",
+    }),
+    false
+  );
+
+  // 남·여 혼재 + AI 더빙 자동 매칭 -> 표시
+  assert.equal(
+    overlaySpk.shouldShowOverlaySpeakerPrefix({
+      segments: mixedSegs,
+      ttsEnabled: true,
+      ttsVoiceId: "auto",
+    }),
+    true
+  );
+
+  // 남자 성우(M4) / 여자 성우(F1) 고정 선택 -> 숨김
+  assert.equal(
+    overlaySpk.shouldShowOverlaySpeakerPrefix({
+      segments: mixedSegs,
+      ttsEnabled: true,
+      ttsVoiceId: "M4",
+    }),
+    false
+  );
+  assert.equal(
+    overlaySpk.shouldShowOverlaySpeakerPrefix({
+      segments: mixedSegs,
+      ttsEnabled: true,
+      ttsVoiceId: "F1",
+    }),
+    false
+  );
+
+  // AI 더빙 꺼짐 -> 숨김
+  assert.equal(
+    overlaySpk.shouldShowOverlaySpeakerPrefix({
+      segments: mixedSegs,
+      ttsEnabled: false,
+      ttsVoiceId: "auto",
+    }),
+    false
+  );
+});
+
+test("formatOverlaySpeakerPrefix는 남/여 2분류만 반환하고 화자 번호·기호를 붙이지 않는다", () => {
+  const segs = [
+    { speaker: "S1", speaker_gender: "male" },
+    { speaker: "S2", speaker_gender: "female" },
+    { speaker: "S3", speaker_gender: "male" },
+    { speaker: "S4", speaker_gender: "" },
+  ];
+  assert.equal(overlaySpk.formatOverlaySpeakerPrefix(segs[0], segs), "남");
+  assert.equal(overlaySpk.formatOverlaySpeakerPrefix(segs[1], segs), "여");
+  assert.equal(overlaySpk.formatOverlaySpeakerPrefix(segs[2], segs), "남");
+  assert.equal(overlaySpk.formatOverlaySpeakerPrefix(segs[3], segs), "");
+});
+
+test("speakerColorClass는 화자 번호(S1/S2)가 아닌 성별 기준으로 남자=파랑(gender-male), 여자=분홍(gender-female) 클래스를 반환한다", () => {
+  assert.equal(overlaySpk.speakerColorClass("S2", "male"), "gender-male");
+  assert.equal(overlaySpk.speakerColorClass("S1", "female"), "gender-female");
+  assert.equal(overlaySpk.speakerColorClass("S1", ""), "gender-unset");
+});
+
+test("shouldShowTranscriptSpeakerBadge는 TTS 남·여 자동 매칭(auto)이 켜졌을 때만 자막 목록 성별 배지를 표시한다", () => {
+  assert.equal(
+    overlaySpk.shouldShowTranscriptSpeakerBadge({
+      ttsEnabled: false,
+      ttsEngine: "supertonic",
+      ttsVoiceId: "auto",
+    }),
+    false
+  );
+  assert.equal(
+    overlaySpk.shouldShowTranscriptSpeakerBadge({
+      ttsEnabled: true,
+      ttsEngine: "supertonic",
+      ttsVoiceId: "M3",
+    }),
+    false
+  );
+  assert.equal(
+    overlaySpk.shouldShowTranscriptSpeakerBadge({
+      ttsEnabled: true,
+      ttsEngine: "qwen3_clone",
+      ttsVoiceId: "clone",
+    }),
+    false
+  );
+  assert.equal(
+    overlaySpk.shouldShowTranscriptSpeakerBadge({
+      ttsEnabled: true,
+      ttsEngine: "supertonic",
+      ttsVoiceId: "auto",
+    }),
+    true
+  );
+});
+})();
+
+// ── 병합 섹션: test_seek_preview.cjs ──
+(() => {
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { createController } = require("../ui/modules/seek-preview.js");
+
+function makeHarness({ isYouTube = false, imageCtor = null, fetchImpl = null } = {}) {
+  const state = {
+    liveStoryboard: null,
+    liveStoryboardPollTimer: null,
+    liveStoryboardToken: 0,
+    liveVideoPath: "sample.mp4",
+    liveDurationSec: 120,
+  };
+  const ctrl = createController({
+    state,
+    el: (id) => (id === "liveVideo" ? { duration: 120 } : null),
+    isYouTubeUrl: () => isYouTube,
+    imageCtor,
+    fetchImpl,
+  });
+  return { state, ctrl };
+}
+
+test("resolveSeekStoryboardTile computes sprite coordinates and clamps portrait frame height to 132px", () => {
+  const { state, ctrl } = makeHarness();
+  const landscape = ctrl.setLiveStoryboardSpec(
+    {
+      frame_width: 160,
+      frame_height: 90,
+      sheets: [
+        {
+          url: "/sb0.jpg",
+          start_sec: 0,
+          end_sec: 100,
+          cols: 5,
+          rows: 2,
+          count: 10,
+        },
+      ],
+    },
+    "sample.mp4",
+  );
+  assert.ok(landscape);
+  // t=55 -> localRatio=0.55 -> frameIdx=5 -> col=0, row=1
+  const tile = ctrl.resolveSeekStoryboardTile(55);
+  assert.equal(tile.ready, true);
+  assert.equal(tile.cardW, 176);
+  assert.equal(tile.cardH, 99);
+  assert.equal(tile.bgSize, "880px auto");
+  assert.equal(tile.bgPos, "-0px -99px");
+
+  // 세로 영상(9:16)은 카드 높이를 132px 이하로 제한하고 너비를 비율 축소
+  ctrl.setLiveStoryboardSpec(
+    {
+      frame_width: 90,
+      frame_height: 160,
+      sheets: [{ url: "/portrait.jpg", start_sec: 0, end_sec: 60, cols: 4, rows: 1, count: 4 }],
+    },
+    "portrait.mp4",
+  );
+  state.liveVideoPath = "portrait.mp4";
+  const portraitTile = ctrl.resolveSeekStoryboardTile(30);
+  assert.equal(portraitTile.ready, true);
+  assert.equal(portraitTile.cardH, 132);
+  assert.ok(portraitTile.cardW >= 76 && portraitTile.cardW < 100);
+});
+
+test("setupLiveStoryboardForMedia invalidates stale requests and clears pending poll timers on media switch", async () => {
+  const fetchUrls = [];
+  const fakeImages = [];
+  class FakeImage {
+    constructor() {
+      this.onload = null;
+      this.onerror = null;
+      this._src = "";
+      fakeImages.push(this);
+    }
+    set src(val) {
+      this._src = val;
+    }
+  }
+  const { state, ctrl } = makeHarness({
+    imageCtor: FakeImage,
+    fetchImpl: async (url) => {
+      fetchUrls.push(url);
+      return { ok: true, json: async () => ({ status: "generating" }) };
+    },
+  });
+
+  state.liveVideoPath = "first.mp4";
+  ctrl.setupLiveStoryboardForMedia("first.mp4", null);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(fetchUrls.length, 1);
+  assert.ok(state.liveStoryboardPollTimer !== null);
+
+  state.liveVideoPath = "second.mp4";
+  ctrl.setupLiveStoryboardForMedia("second.mp4", {
+    storyboard: {
+      frame_width: 160,
+      frame_height: 90,
+      sheets: [{ url: "/second.jpg", start_sec: 0, end_sec: 30, cols: 3, rows: 1, count: 3 }],
+    },
+  });
+  assert.equal(state.liveStoryboardPollTimer, null);
+  assert.equal(state.liveStoryboardToken, 2);
+
+  let loadedFired = 0;
+  const pendingTile = ctrl.resolveSeekStoryboardTile(10, () => {
+    loadedFired += 1;
+  });
+  assert.deepEqual(pendingTile, { ready: false });
+  assert.equal(fakeImages.length, 1);
+  fakeImages[0].onload();
+  assert.equal(loadedFired, 1);
+  const readyTile = ctrl.resolveSeekStoryboardTile(10);
+  assert.equal(readyTile.ready, true);
+});
+})();
+
+// ── 병합 섹션: test_auto_scroll_controller.cjs ──
+(() => {
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createAutoScrollController } = require('../ui/auto-scroll-controller.js');
+
+function makeFakeClock() {
+  let nowMs = 1000;
+  let nextId = 1;
+  const timers = new Map();
+
+  return {
+    now: () => nowMs,
+    setTimeout(fn, delay) {
+      const id = nextId++;
+      timers.set(id, { at: nowMs + delay, every: null, fn });
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+    setInterval(fn, interval) {
+      const id = nextId++;
+      timers.set(id, { at: nowMs + interval, every: interval, fn });
+      return id;
+    },
+    clearInterval(id) {
+      timers.delete(id);
+    },
+    advance(ms) {
+      const target = nowMs + ms;
+      while (true) {
+        let earliestId = null;
+        let earliestAt = Infinity;
+        for (const [id, entry] of timers.entries()) {
+          if (entry.at <= target && entry.at < earliestAt) {
+            earliestAt = entry.at;
+            earliestId = id;
+          }
+        }
+        if (earliestId === null) break;
+        const entry = timers.get(earliestId);
+        nowMs = entry.at;
+        if (entry.every !== null) {
+          entry.at = nowMs + entry.every;
+        } else {
+          timers.delete(earliestId);
+        }
+        entry.fn();
+      }
+      nowMs = target;
+    },
+  };
+}
+
+test('ignores programmatic scroll guard and pauses on manual scroll until 5s inactivity', () => {
+  const clock = makeFakeClock();
+  const states = [];
+  let resumeCount = 0;
+
+  const ctrl = createAutoScrollController({
+    resumeDelayMs: 5000,
+    programmaticGuardMs: 600,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+    onStateChange: (snap) => states.push(snap),
+    onResume: () => { resumeCount += 1; },
+  });
+
+  assert.equal(ctrl.canAutoScroll(), true);
+
+  // 프로그램 스크롤 보호 시간 내 scroll 이벤트는 수동 스크롤로 오인하지 않아야 함
+  ctrl.markProgrammaticScroll();
+  clock.advance(200);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.canAutoScroll(), true);
+
+  // 사용자가 직접 스크롤하면 일시 수동 모드로 전환되고 5초 카운트다운 시작
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.canAutoScroll(), false);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.getSnapshot().remainingSec, 5);
+
+  // 3초 뒤 다시 수동 스크롤하면 타이머가 5초로 재연장됨
+  clock.advance(3000);
+  assert.equal(ctrl.getSnapshot().remainingSec, 2);
+  ctrl.notifyManualScroll();
+  assert.equal(ctrl.getSnapshot().remainingSec, 5);
+
+  // 4초 경과 시 아직 수동 모드, 5초 도달 시 자동 스크롤 복귀
+  clock.advance(4000);
+  assert.equal(ctrl.canAutoScroll(), false);
+  clock.advance(1000);
+  assert.equal(ctrl.canAutoScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, false);
+  assert.equal(ctrl.getSnapshot().resumeNoticeVisible, true);
+  assert.equal(resumeCount, 1);
+
+  // 1.4초 후 복귀 완료 배지 자동 숨김
+  clock.advance(1500);
+  assert.equal(ctrl.getSnapshot().resumeNoticeVisible, false);
+  assert.ok(states.length >= 4);
+});
+
+test('disabling checkbox cancels pending auto-resume and immediate resume works', () => {
+  const clock = makeFakeClock();
+  let resumeCount = 0;
+
+  const ctrl = createAutoScrollController({
+    resumeDelayMs: 5000,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+    onResume: () => { resumeCount += 1; },
+  });
+
+  ctrl.notifyManualScroll();
+  assert.equal(ctrl.getSnapshot().paused, true);
+
+  // 배지 클릭 등으로 즉시 복귀
+  ctrl.resumeNow();
+  assert.equal(ctrl.canAutoScroll(), true);
+  assert.equal(resumeCount, 1);
+
+  // 수동 스크롤 도중 사용자가 자동 스크롤 체크박스를 끄면 자동 복귀하지 않음
+  ctrl.notifyManualScroll();
+  ctrl.setEnabled(false);
+  clock.advance(6000);
+  assert.equal(ctrl.canAutoScroll(), false);
+  assert.equal(ctrl.notifyManualScroll(), false);
+  assert.equal(resumeCount, 1);
+});
+
+test('resumeNow protects long smooth-scroll tail frames and wheel cancels guard immediately', () => {
+  const clock = makeFakeClock();
+  const ctrl = createAutoScrollController({
+    resumeDelayMs: 5000,
+    programmaticGuardMs: 650,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+  });
+
+  ctrl.notifyManualScroll();
+  assert.equal(ctrl.getSnapshot().paused, true);
+
+  // resumeNow 직후 장거리 smooth scroll 중 900ms 시점까지 발생하는 scroll 이벤트는 수동 스크롤로 오인하지 않아야 함
+  ctrl.resumeNow({ showNotice: true, triggerScroll: true });
+  clock.advance(900);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.canAutoScroll(), true);
+
+  // 반면 사용자가 직접 wheel 조작으로 notifyManualScroll을 호출하면 보호 중이라도 즉시 일시 수동 모드로 전환됨
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.canAutoScroll(), false);
+
+  // scrollend 후 짧은 tail 보호 동작 검증
+  ctrl.resumeNow({ showNotice: true, triggerScroll: true });
+  ctrl.clearProgrammaticScroll(120);
+  clock.advance(80);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  clock.advance(100);
+  assert.equal(ctrl.handleScrollEvent(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+});
+
+test('requireManualIntent ignores layout/resize/tab-switch scroll events and only pauses on intentional user scroll', () => {
+  const clock = makeFakeClock();
+  const ctrl = createAutoScrollController({
+    resumeDelayMs: 5000,
+    programmaticGuardMs: 600,
+    requireManualIntent: true,
+    manualIntentHoldTimeoutMs: 1200,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+  });
+
+  // 1) 의도적 입력(휠/스크롤바/터치/키보드) 없이 발생한 scroll 이벤트(리사이즈·탭전환·스크롤 앵커링)는 무시됨
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.canAutoScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, false);
+
+  // 2) 스크롤바 드래그 시작(hold: true) 후 scroll 발생 시 수동 스크롤 모드 진입
+  assert.equal(ctrl.armManualIntent(800, { hold: true }), true);
+  clock.advance(100);
+  assert.equal(ctrl.handleScrollEvent(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+
+  // 드래그를 놓은 뒤 tailMs(250ms)가 지나면 의도 상태가 자동 해제됨
+  ctrl.releaseManualIntent(250);
+  clock.advance(300);
+  assert.equal(ctrl.isManualIntentActive(), false);
+
+  // 5초 뒤 자동 복귀 후, 다시 의도 없는 scroll 이벤트가 와도 수동 알림이 뜨지 않음
+  clock.advance(5000);
+  assert.equal(ctrl.canAutoScroll(), true);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.getSnapshot().paused, false);
+
+  // 3) 키보드/트랙 클릭 의도(450ms) 중 레이아웃 리사이즈 억제가 걸리면 일시 차단됨
+  ctrl.armManualIntent(450);
+  ctrl.suppressScrollDetection(650);
+  assert.equal(ctrl.handleScrollEvent(), false);
+  assert.equal(ctrl.getSnapshot().paused, false);
+
+  // 반면 직접 휠/터치(notifyManualScroll)는 레이아웃 억제 중에도 즉시 수동 전환됨
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+});
+
+test('overlay controller keeps tracking active segment for feed auto-scroll even when video subtitle overlay is unchecked', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'ui', 'app.js'), 'utf8');
+  const fnStart = appSrc.indexOf('function createOverlayController(cfg) {');
+  const fnEnd = appSrc.indexOf('\n// ============================================================================\n// 파일 / 결과 로딩', fnStart);
+  const altEnd = appSrc.indexOf('\nfunction scrollCardIntoView', fnStart);
+  const sliceEnd = fnEnd > fnStart ? fnEnd : (altEnd > fnStart ? altEnd : appSrc.indexOf('\nfunction ', fnStart + 40));
+  assert.ok(fnStart >= 0 && sliceEnd > fnStart, 'createOverlayController definition must be located');
+
+  // 중괄호 균형으로 createOverlayController 함수 본문을 정확히 추출
+  let depth = 0;
+  let endIdx = -1;
+  for (let i = appSrc.indexOf('{', fnStart); i < appSrc.length; i += 1) {
+    const ch = appSrc[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        endIdx = i + 1;
+        break;
+      }
+    }
+  }
+  assert.ok(endIdx > fnStart);
+  const controllerSrc = appSrc.slice(fnStart, endIdx);
+
+  function makeClassList(initial = []) {
+    const set = new Set(initial);
+    return {
+      add: (...cls) => cls.forEach((c) => set.add(c)),
+      remove: (...cls) => cls.forEach((c) => set.delete(c)),
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (set.has(c)) set.delete(c);
+          else set.add(c);
+        } else if (force) set.add(c);
+        else set.delete(c);
+      },
+      contains: (c) => set.has(c),
+    };
+  }
+
+  function makeNode(initialClasses = []) {
+    return {
+      classList: makeClassList(initialClasses),
+      className: '',
+      dataset: {},
+      style: { setProperty: () => {} },
+      textContent: '',
+      children: [],
+      appendChild(child) {
+        this.children.push(child);
+        if (child && typeof child.textContent === 'string') {
+          this.textContent += child.textContent;
+        }
+      },
+      replaceChildren(...nodes) {
+        this.children = [];
+        this.textContent = '';
+        for (const node of nodes) {
+          this.appendChild(node);
+        }
+      },
+    };
+  }
+
+  const sandbox = {
+    OVERLAY_LAYOUT_STORAGE_KEY: 'k1',
+    OVERLAY_FULLSCREEN_LAYOUT_STORAGE_KEY: 'k2',
+    OVERLAY_DISPLAY_MODES: ['translated', 'source', 'both'],
+    loadSavedOverlayLayout: () => ({ scale: 1, bottomPct: null }),
+    saveOverlayLayout: () => {},
+    loadSavedOverlayMode: () => 'translated',
+    saveOverlayMode: () => {},
+    findActiveSegmentInList: (list, t) =>
+      list.find((s) => t >= s.start_sec && t <= s.end_sec) || null,
+    normalizeComparableSubtitleText: (s) => String(s || '').trim().toLowerCase(),
+    hasMultipleSpeakers: () => false,
+    formatOverlaySpeakerPrefix: () => '',
+    speakerColorClass: () => '',
+    document: {
+      fullscreenElement: null,
+      pictureInPictureElement: null,
+      createElement: () => makeNode(),
+      createTextNode: (txt) => ({ textContent: String(txt) }),
+    },
+    window: {},
+    performance: { now: () => 0 },
+  };
+
+  vm.runInNewContext(`${controllerSrc}; this.createOverlayController = createOverlayController;`, sandbox);
+
+  const segments = [
+    { index: 1, start_sec: 0.0, end_sec: 3.0, source_text: 'Hello', translated_text: '안녕' },
+    { index: 2, start_sec: 3.5, end_sec: 6.5, source_text: 'World', translated_text: '세상' },
+  ];
+  const videoEl = { currentTime: 1.2, paused: false, ended: false, textTracks: [] };
+  const overlayEl = makeNode(['hidden']);
+  const speakerEl = makeNode(['hidden']);
+  const koEl = makeNode();
+  const srcEl = makeNode(['hidden']);
+  const enabledEl = { checked: false }; // 영상 자막 언체크 상태
+  const activeHistory = [];
+
+  const ctrl = sandbox.createOverlayController({
+    videoEl,
+    overlayEl,
+    speakerEl,
+    koEl,
+    srcEl,
+    enabledEl,
+    modeStorageKey: 'test.mode',
+    getSegments: () => segments,
+    isVisible: () => true,
+    onActiveSegment: (idx) => activeHistory.push(idx),
+  });
+
+  // 1) 영상 자막이 꺼져 있어도 1번 세그먼트가 활성 추적되어야 하고, 오버레이는 숨김 유지
+  ctrl.sync();
+  assert.equal(activeHistory.at(-1), 1);
+  assert.equal(overlayEl.classList.contains('hidden'), true);
+
+  // 2) 다음 세그먼트로 재생 시간이 이동하면 영상 자막이 꺼져 있어도 2번 세그먼트로 활성 이동(자동 스크롤 트리거)
+  videoEl.currentTime = 4.2;
+  ctrl.sync();
+  assert.equal(activeHistory.at(-1), 2);
+  assert.equal(overlayEl.classList.contains('hidden'), true);
+
+  // 3) 영상 자막을 다시 체크하면 오버레이가 즉시 표시됨
+  enabledEl.checked = true;
+  ctrl.sync();
+  assert.equal(overlayEl.classList.contains('hidden'), false);
+  assert.equal(koEl.textContent, '세상');
+
+  // 4) 영상 자막을 다시 언체크해도 오버레이만 숨겨지고 활성 세그먼트가 null로 리셋되지 않음
+  enabledEl.checked = false;
+  ctrl.sync();
+  assert.equal(overlayEl.classList.contains('hidden'), true);
+  assert.equal(activeHistory.at(-1), 2);
+});
+
+test('does not auto-resume while media is paused, and automatically resumes when playback starts if enabled', () => {
+  const clock = makeFakeClock();
+  const states = [];
+  let resumeCount = 0;
+
+  const ctrl = createAutoScrollController({
+    resumeDelayMs: 5000,
+    initialEnabled: true,
+    initialMediaPaused: true,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+    onStateChange: (snap) => states.push(snap),
+    onResume: () => { resumeCount += 1; },
+  });
+
+  // 1) 일시정지 상태에서 수동 스크롤해도 5초 후 자동 복귀하지 않고 수동 대기 유지
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.getSnapshot().mediaPaused, true);
+  assert.equal(ctrl.getSnapshot().remainingSec, 0);
+  assert.equal(ctrl.canAutoScroll(), false);
+
+  clock.advance(15000);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.canAutoScroll(), false);
+  assert.equal(resumeCount, 0);
+
+  // 2) 영상 재생이 시작되면 자동 스크롤 체크가 켜져 있으므로 즉시 자동 복귀
+  ctrl.setMediaPaused(false);
+  assert.equal(ctrl.getSnapshot().mediaPaused, false);
+  assert.equal(ctrl.getSnapshot().paused, false);
+  assert.equal(ctrl.canAutoScroll(), true);
+  assert.equal(ctrl.getSnapshot().resumeNoticeVisible, true);
+  assert.equal(resumeCount, 1);
+
+  // 3) 재생 중 수동 스크롤 카운트다운 도중 다시 일시정지하면 카운트다운이 중단되어 스크롤 방해 없음
+  assert.equal(ctrl.notifyManualScroll(), true);
+  assert.equal(ctrl.getSnapshot().remainingSec, 5);
+  clock.advance(2000);
+  assert.equal(ctrl.getSnapshot().remainingSec, 3);
+  ctrl.setMediaPaused(true);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.getSnapshot().mediaPaused, true);
+  assert.equal(ctrl.getSnapshot().remainingSec, 0);
+
+  clock.advance(10000);
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(resumeCount, 1);
+
+  // 4) 자동 스크롤 체크가 꺼져 있을 때 재생을 시작해도 자동으로 이동하지 않음
+  ctrl.setEnabled(false);
+  ctrl.setMediaPaused(false);
+  assert.equal(ctrl.canAutoScroll(), false);
+  assert.equal(resumeCount, 1);
+});
+})();
+
+// ── 병합 섹션: test_tooltip_manager.cjs ──
+(() => {
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  isTooltipEligible,
+  promoteElementTitle,
+  computeTooltipPosition,
+  createTooltipManager,
+} = require("../ui/modules/tooltip-manager.js");
+
+function makeNode(tagName = "BUTTON", attrs = {}) {
+  const attrMap = new Map(Object.entries(attrs));
+  const classes = new Set();
+  const children = [];
+  const styleProps = new Map();
+  const node = {
+    nodeType: 1,
+    tagName,
+    namespaceURI: "http://www.w3.org/1999/xhtml",
+    parentNode: null,
+    parentElement: null,
+    children,
+    textContent: "",
+    id: attrs.id || "",
+    dataset: {},
+    style: {
+      left: "",
+      top: "",
+      setProperty(k, v) { styleProps.set(k, v); },
+      removeProperty(k) { styleProps.delete(k); },
+      getPropertyValue(k) { return styleProps.get(k) || ""; },
+    },
+    classList: {
+      add(...names) { names.forEach((n) => classes.add(n)); },
+      remove(...names) { names.forEach((n) => classes.delete(n)); },
+      contains(n) { return classes.has(n); },
+    },
+    getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+    setAttribute(k, v) { attrMap.set(k, String(v)); },
+    removeAttribute(k) { attrMap.delete(k); },
+    hasAttribute(k) { return attrMap.has(k); },
+    appendChild(child) {
+      child.parentNode = node;
+      child.parentElement = node;
+      children.push(child);
+      return child;
+    },
+    remove() {
+      if (node.parentNode) {
+        const idx = node.parentNode.children.indexOf(node);
+        if (idx >= 0) node.parentNode.children.splice(idx, 1);
+      }
+      node.parentNode = null;
+      node.parentElement = null;
+    },
+    contains(other) {
+      if (other === node) return true;
+      return children.some((c) => c.contains?.(other));
+    },
+    querySelectorAll(sel) {
+      if (sel !== "[title]") return [];
+      const res = [];
+      const walk = (cur) => {
+        for (const c of cur.children) {
+          if (c.hasAttribute?.("title")) res.push(c);
+          walk(c);
+        }
+      };
+      walk(node);
+      return res;
+    },
+    getBoundingClientRect() {
+      return node._rect || { left: 200, top: 200, width: 80, height: 28 };
+    },
+    offsetWidth: 120,
+    offsetHeight: 32,
+  };
+  return node;
+}
+
+test("isTooltipEligible excludes non-UI/native tags and opt-out elements", () => {
+  assert.equal(isTooltipEligible(makeNode("BUTTON")), true);
+  assert.equal(isTooltipEligible(makeNode("SPAN")), true);
+  assert.equal(isTooltipEligible(makeNode("TITLE")), false);
+  assert.equal(isTooltipEligible(makeNode("OPTION")), false);
+  assert.equal(isTooltipEligible(makeNode("IFRAME")), false);
+  assert.equal(isTooltipEligible(makeNode("BUTTON", { "data-native-title": "true" })), false);
+  assert.equal(isTooltipEligible(makeNode("BUTTON", { "data-tooltip-disabled": "true" })), false);
+});
+
+test("promoteElementTitle moves title attribute to data-tooltip and removes native title", () => {
+  const btn = makeNode("BUTTON", { title: "더빙 준비 완료" });
+  const promoted = promoteElementTitle(btn);
+  assert.equal(promoted, "더빙 준비 완료");
+  assert.equal(btn.getAttribute("data-tooltip"), "더빙 준비 완료");
+  assert.equal(btn.hasAttribute("title"), false);
+
+  btn.setAttribute("title", "");
+  assert.equal(promoteElementTitle(btn), null);
+  assert.equal(btn.hasAttribute("data-tooltip"), false);
+});
+
+test("computeTooltipPosition flips top->bottom near upper edge and clamps horizontally", () => {
+  const topFlip = computeTooltipPosition({
+    anchorRect: { left: 100, top: 10, width: 40, height: 24 },
+    tooltipSize: { width: 120, height: 32 },
+    viewport: { width: 800, height: 600 },
+    placement: "top",
+  });
+  assert.equal(topFlip.placement, "bottom");
+  assert.equal(topFlip.top, 10 + 24 + 9);
+
+  const rightEdgeClamp = computeTooltipPosition({
+    anchorRect: { left: 760, top: 200, width: 32, height: 24 },
+    tooltipSize: { width: 160, height: 32 },
+    viewport: { width: 800, height: 600 },
+    placement: "top",
+  });
+  assert.equal(rightEdgeClamp.placement, "top");
+  assert.equal(rightEdgeClamp.left, 800 - 160 - 8);
+  assert.equal(rightEdgeClamp.arrowLeft, 760 + 16 - rightEdgeClamp.left);
+
+  // When a native WebView2 overlay (blockedRect) sits below a top-bar button, avoid flipping downward into it
+  const blockedTopKeep = computeTooltipPosition({
+    anchorRect: { left: 260, top: 50, width: 35, height: 34 },
+    tooltipSize: { width: 100, height: 28 },
+    viewport: { width: 1000, height: 660 },
+    placement: "top",
+    blockedRect: { left: 24, top: 90, width: 952, height: 550 },
+  });
+  assert.equal(blockedTopKeep.placement, "top");
+  assert.ok(blockedTopKeep.top + 28 <= 88);
+
+  // Multi-line tall tooltip in top-bar falls back sideways (never downwards into blockedRect)
+  const blockedSideFallback = computeTooltipPosition({
+    anchorRect: { left: 890, top: 50, width: 32, height: 34 },
+    tooltipSize: { width: 220, height: 48 },
+    viewport: { width: 1000, height: 660 },
+    placement: "top",
+    blockedRect: { left: 24, top: 90, width: 952, height: 550 },
+  });
+  assert.equal(blockedSideFallback.placement, "left");
+  assert.ok(blockedSideFallback.top + 48 <= 88);
+});
+
+test("createTooltipManager manages portal, tone, aria-describedby, fullscreen host, and setThemeTokens", () => {
+  const docEl = makeNode("HTML");
+  const body = makeNode("BODY");
+  const stage = makeNode("DIV", { id: "stage" });
+  const btn = makeNode("BUTTON", { title: "재생/일시정지", "data-tooltip-tone": "success" });
+  btn._rect = { left: 300, top: 300, width: 40, height: 28 };
+  stage.appendChild(btn);
+  body.appendChild(stage);
+  docEl.appendChild(body);
+
+  const listeners = new Map();
+  const fakeDoc = {
+    documentElement: docEl,
+    body,
+    fullscreenElement: null,
+    createElement: (tag) => makeNode(tag.toUpperCase()),
+    contains: (node) => docEl.contains(node),
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); },
+  };
+  const fakeWin = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const mgr = createTooltipManager({ document: fakeDoc, window: fakeWin });
+  mgr.init();
+
+  assert.equal(btn.hasAttribute("title"), false);
+  assert.equal(btn.getAttribute("data-tooltip"), "재생/일시정지");
+
+  mgr.show(btn, { immediate: true });
+  const portal = body.children.find((c) => c.id === "snapAppTooltip");
+  assert.ok(portal, "tooltip portal must be mounted in body");
+  assert.equal(portal.classList.contains("is-visible"), true);
+  assert.equal(portal.dataset.tone, "success");
+  assert.equal(portal.children[0].textContent, "재생/일시정지");
+  assert.equal(btn.getAttribute("aria-describedby"), "snapAppTooltip");
+
+  // 전체화면 진입 시 fullscreenElement 내부로 포털 이동
+  fakeDoc.fullscreenElement = stage;
+  listeners.get("fullscreenchange")?.();
+  assert.equal(portal.parentNode, stage);
+
+  // 중앙 테마 토큰 일괄 변경
+  mgr.setThemeTokens({ bg: "#101828", radius: "10px" });
+  assert.equal(docEl.style.getPropertyValue("--tooltip-bg"), "#101828");
+  assert.equal(docEl.style.getPropertyValue("--tooltip-radius"), "10px");
+
+  mgr.hide(true);
+  assert.equal(portal.classList.contains("is-visible"), false);
+  assert.equal(btn.getAttribute("aria-describedby"), null);
+
+  mgr.destroy();
+});
+})();
+
+// ── 병합 섹션: test_ui_store.cjs ──
+(() => {
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const { createStore } = require("../ui/modules/store.js");
+
+test("createStore set/patch/subscribe dispatches only on real changes and supports unsubscribe", () => {
+  const store = createStore({ mode: "player", wide: false, count: 0 });
+  const events = [];
+  const offWide = store.subscribe("wide", (ev) => events.push(["wide", ev.value, ev.prev]));
+  const offAny = store.subscribe("*", (ev) => events.push(["*", ev.topic]));
+
+  assert.equal(store.subscriberCount("wide"), 1);
+  assert.equal(store.subscriberCount(), 2);
+
+  // 동일 값 대입 시 중복 알림 금지
+  store.set("wide", false);
+  assert.deepEqual(events, []);
+
+  store.set("wide", true);
+  assert.deepEqual(events, [
+    ["wide", true, false],
+    ["*", "wide"],
+  ]);
+
+  store.patch({ wide: true, count: 3, mode: "batch" });
+  assert.equal(store.get("count"), 3);
+  assert.equal(store.get("mode"), "batch");
+
+  offWide();
+  offAny();
+  assert.equal(store.subscriberCount(), 0);
+  store.set("wide", false);
+  assert.equal(events.length, 4);
+});
+
+test("createStore isolates subscriber exceptions so downstream listeners still execute", () => {
+  const store = createStore({ liveSegments: [] });
+  const seen = [];
+  store.subscribe("segments", () => {
+    throw new Error("broken subscriber");
+  });
+  store.subscribe("segments", (payload) => {
+    seen.push(payload.count);
+  });
+
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    store.emit("segments", { count: 4 });
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.deepEqual(seen, [4]);
+});
+
+test("store.js and core-state.js boot cleanly together in browser global scope", () => {
+  const sandbox = {
+    window: null,
+    document: { getElementById: () => null },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+  for (const rel of ["ui/modules/store.js", "ui/modules/core-state.js"]) {
+    const code = fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+    vm.runInContext(code, ctx, { filename: rel });
+  }
+  const res = vm.runInContext(
+    "(() => { let notified = false; appStore.subscribe('playerWideMode', () => { notified = true; }); appStore.set('playerWideMode', true); return JSON.stringify({ notified, wide: state.playerWideMode }); })()",
+    ctx
+  );
+  assert.deepEqual(JSON.parse(res), { notified: true, wide: true });
+});
+})();
+
+// ── 병합 섹션: test_dev_reload_ui.cjs ──
+(() => {
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function extractFunctionSource(code, name) {
+  const re = new RegExp(`(?:function ${name}|window\\.${name}\\s*=)\\s*`);
+  const m = re.exec(code);
+  assert.ok(m, `${name} not found in ui/app.js`);
+  const start = m.index;
+  const braceStart = code.indexOf("{", start);
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let escaped = false;
+  for (let i = braceStart; i < code.length; i += 1) {
+    const ch = code[i];
+    if (escaped) { escaped = false; continue; }
+    if (ch === "\\") { escaped = true; continue; }
+    if (!inDouble && !inTemplate && ch === "'") inSingle = !inSingle;
+    else if (!inSingle && !inTemplate && ch === '"') inDouble = !inDouble;
+    else if (!inSingle && !inDouble && ch === "`") inTemplate = !inTemplate;
+    else if (!inSingle && !inDouble && !inTemplate) {
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          let end = i + 1;
+          if (code[end] === ";") end += 1;
+          return code.slice(start, end);
+        }
+      }
+    }
+  }
+  throw new Error(`Unbalanced braces for ${name}`);
+}
+
+test("dev-reload verification distinguishes confirmed updates, server mismatches, launcher restarts, and runtime badges", () => {
+  const appJs = fs.readFileSync(path.join(__dirname, "..", "ui", "app.js"), "utf8");
+  const snippets = [
+    extractFunctionSource(appJs, "formatRuntimeCodeRevisionText"),
+    extractFunctionSource(appJs, "__snapVerifyDevReloadPayload"),
+  ].join("\n;\n");
+  const sandbox = { window: {} };
+  vm.runInNewContext(snippets, sandbox);
+
+  const okVerdict = sandbox.window.__snapVerifyDevReloadPayload(
+    {
+      message: "서버 재시작과 화면 새로고침으로 최신 코드를 적용했습니다.",
+      serverChanged: true,
+      launcherChanged: false,
+      prevPid: 1111,
+      nextUiRev: "a1b2c3d4",
+      nextServerRev: "e5f6a7b8",
+    },
+    { pid: 2222, ui_rev: "a1b2c3d4", server_rev: "e5f6a7b8", server_restart_needed: false },
+  );
+  assert.equal(okVerdict.title, "코드 갱신 확인됨");
+  assert.equal(okVerdict.isError, false);
+  assert.match(okVerdict.body, /UI a1b2c3 · Server e5f6a7 · PID 1111→2222/);
+
+  const mismatchVerdict = sandbox.window.__snapVerifyDevReloadPayload(
+    { message: "새로고침", serverChanged: true, nextServerRev: "newrev12" },
+    { pid: 1111, ui_rev: "a1b2c3d4", server_rev: "oldrev99", server_restart_needed: true },
+  );
+  assert.equal(mismatchVerdict.title, "서버 코드 불일치 감지");
+  assert.equal(mismatchVerdict.isError, true);
+
+  const launcherVerdict = sandbox.window.__snapVerifyDevReloadPayload(
+    { message: "화면을 초기화했습니다.", launcherChanged: true, nextUiRev: "a1b2c3d4" },
+    { pid: 1111, ui_rev: "a1b2c3d4", server_rev: "e5f6a7b8", server_restart_needed: false },
+  );
+  assert.equal(launcherVerdict.title, "화면 갱신 · 런처 재시작 필요");
+  assert.equal(launcherVerdict.isError, true);
+
+  const revClean = sandbox.formatRuntimeCodeRevisionText({
+    ui_rev: "a1b2c3d4",
+    server_rev: "e5f6a7b8",
+    ui_reload_needed: false,
+    server_restart_needed: false,
+    launcher_restart_needed: false,
+  });
+  assert.equal(revClean, "UI a1b2c3 · Server e5f6a7 (최신 일치)");
+
+  const revStale = sandbox.formatRuntimeCodeRevisionText({
+    ui_rev: "a1b2c3d4",
+    server_rev: "e5f6a7b8",
+    ui_reload_needed: true,
+    server_restart_needed: true,
+    launcher_restart_needed: false,
+  });
+  assert.equal(revStale, "UI a1b2c3 · Server e5f6a7 (서버 재시작 필요 · 화면 새로고침 필요)");
+});
+})();

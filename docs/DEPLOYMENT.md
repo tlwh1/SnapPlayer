@@ -75,7 +75,7 @@ robocopy build\dist_stage C:\SnapPlayer /E /XD .venv data __pycache__
 로컬에서 CI와 동일한 오프라인 조건으로 사전 검증하려면:
 
 ```powershell
-$env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q tests/test_dist_packaging.py tests/test_packaging_wheel.py tests/test_browser_e2e.py
+$env:HF_HUB_OFFLINE='1'; .venv\Scripts\python.exe -m pytest -q tests/test_desktop_packaging_and_ui_tokens.py
 Get-ChildItem ui\*.js, ui\modules\*.js, ui\locales\*.js | ForEach-Object { node --check $_.FullName }
 node --test tests\*.cjs
 ```
